@@ -18,6 +18,8 @@ from share.contracts.distribution_risk_contracts import (
     DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
     DistributionPlanAdjustment,
     DistributionRiskFact,
+    DistributionRiskFactDict,
+    DistributionRiskSourceDatesDict,
 )
 
 
@@ -69,6 +71,19 @@ def test_distribution_risk_fact_round_trip_preserves_core_fields() -> None:
     assert restored.risk_score == 82.5
     assert restored.source_dates["fact_generated_at"] == "2026-05-30T09:00:00+08:00"
     assert restored.validate_minimal() == []
+
+
+def test_distribution_risk_fact_dict_covers_current_producer_fields() -> None:
+    fact_fields = set(DistributionRiskFactDict.__annotations__)
+    source_date_fields = set(DistributionRiskSourceDatesDict.__annotations__)
+
+    assert "producer_version" in fact_fields
+    assert "symbol" in fact_fields
+    assert "market_intraday_confirmation_score" in fact_fields
+    assert "research_only" in fact_fields
+    assert "formal_use_allowed" in fact_fields
+    assert "diagnostics" in fact_fields
+    assert "market_intraday_confirmation_trade_date" in source_date_fields
 
 
 def test_distribution_risk_fact_validate_minimal_marks_missing_fact_generated_at() -> None:

@@ -13,7 +13,7 @@ import json
 import numbers
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -43,6 +43,12 @@ STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS: tuple[str, ...] = (
     "quiet_pullback_quality",
 )
 _DEFAULT_LOOKBACK_DAYS = 70
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+class _Closable(Protocol):
+    def close(self) -> None: ...
 
 
 def _utc_now_iso() -> str:
@@ -51,6 +57,32 @@ def _utc_now_iso() -> str:
 
 def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    if isinstance(value, numbers.Real):
+        return int(float(value))
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return int(default)
+    return int(default)
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    if isinstance(value, (str, bytes, bytearray, numbers.Real)):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return float(default)
+    return float(default)
 
 
 def _unified_root() -> Path:
@@ -73,7 +105,7 @@ def _stock_behavior_last_path() -> Path:
     return get_path_manager().get_runtime_dir() / "stock_behavior_last.json"
 
 
-def _refresh_stock_behavior_asset_index_best_effort(*, daily_path: Path, manifest_path: Path) -> dict[str, Any]:
+def _refresh_stock_behavior_asset_index_best_effort(*, daily_path: Path, manifest_path: Path) -> JsonDict:
     try:
         from zservices.data.trad_data_asset_index.index_service import (
             get_trad_data_asset_index_collection,
@@ -88,11 +120,11 @@ def _refresh_stock_behavior_asset_index_best_effort(*, daily_path: Path, manifes
                 unified_root=_unified_root(),
             )
         finally:
-            client.close()
+            cast(_Closable, client).close()
         return {
             "status": str(result.get("status") or "ok"),
-            "upserted_count": int(result.get("upserted_count") or 0),
-            "indexed_files": int(result.get("indexed_files") or 0),
+            "upserted_count": _int_value(result.get("upserted_count")),
+            "indexed_files": _int_value(result.get("indexed_files")),
             "collection": str(result.get("collection") or ""),
             "formal_consumer_changed": False,
         }
@@ -240,7 +272,7 @@ def _compute_symbol_behavior(
     *,
     target_ts: pd.Timestamp,
     market_return_20d_by_date: dict[pd.Timestamp, float] | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     work = symbol_df.copy()
     work = work.sort_values("trade_date").drop_duplicates(subset=["trade_date"], keep="last").reset_index(drop=True)
     if work.empty:
@@ -386,7 +418,7 @@ def build_stock_behavior_frame_for_date(
     *,
     trade_date: str,
     lookback_days: int = _DEFAULT_LOOKBACK_DAYS,
-) -> tuple[pd.DataFrame, dict[str, Any]]:
+) -> tuple[pd.DataFrame, JsonDict]:
     target_ymd = _normalize_yyyymmdd(trade_date)
     target_ts = pd.Timestamp(_yyyymmdd_to_iso(target_ymd)).normalize()
     days = _list_snapshot_days(end_date=target_ymd, lookback_days=max(_DEFAULT_LOOKBACK_DAYS, int(lookback_days)))
@@ -426,7 +458,7 @@ def build_stock_behavior_frame_for_date(
         if np.isfinite(float(value))
     }
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     grouped = {str(sym): grp.copy() for sym, grp in panel.groupby("symbol", sort=False)}
     for sym in target_symbols:
         grp = grouped.get(str(sym))
@@ -470,7 +502,7 @@ def build_stock_behavior_frame_for_date(
     ratios = {}
     for col in STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS:
         ratios[col] = float(pd.to_numeric(out[col], errors="coerce").notna().mean()) if total > 0 else 0.0
-    manifest = {
+    manifest: JsonDict = {
         "status": "ready",
         "schema_version": str(STOCK_BEHAVIOR_SCHEMA_VERSION),
         "feature_version": str(STOCK_BEHAVIOR_FEATURE_VERSION),
@@ -493,7 +525,7 @@ def refresh_stock_behavior_for_date(
     trade_date: str,
     lookback_days: int = _DEFAULT_LOOKBACK_DAYS,
     refresh_reason: str = "",
-) -> dict[str, Any]:
+) -> JsonDict:
     target_ymd = _normalize_yyyymmdd(trade_date)
     daily_dir = _stock_behavior_daily_dir()
     manifest_dir = _stock_behavior_manifest_dir()
@@ -518,7 +550,7 @@ def refresh_stock_behavior_for_date(
     daily_path = daily_dir / f"{target_ymd}_stock_behavior.csv"
     manifest_path = manifest_dir / f"{target_ymd}_stock_behavior_manifest.json"
     frame.to_csv(daily_path, index=False, encoding="utf-8")
-    manifest_payload = {
+    manifest_payload: JsonDict = {
         **dict(manifest),
         "daily_path": str(daily_path).replace("\\", "/"),
         "manifest_path": str(manifest_path).replace("\\", "/"),
@@ -535,9 +567,9 @@ def refresh_stock_behavior_for_date(
         "daily_path": str(daily_path).replace("\\", "/"),
         "manifest_path": str(manifest_path).replace("\\", "/"),
         "refresh_reason": str(refresh_reason or ""),
-        "ready_ratio": float(manifest_payload.get("ready_ratio") or 0.0),
-        "symbol_count_total": int(manifest_payload.get("symbol_count_total") or 0),
-        "symbol_count_ready": int(manifest_payload.get("symbol_count_ready") or 0),
+        "ready_ratio": _float_value(manifest_payload.get("ready_ratio")),
+        "symbol_count_total": _int_value(manifest_payload.get("symbol_count_total")),
+        "symbol_count_ready": _int_value(manifest_payload.get("symbol_count_ready")),
     }
     pointer_path.write_text(json.dumps(pointer_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     asset_index_refresh = _refresh_stock_behavior_asset_index_best_effort(
@@ -548,7 +580,7 @@ def refresh_stock_behavior_for_date(
         "status": "ready",
         "success": True,
         **pointer_payload,
-        "non_null_ratio_by_feature": dict(manifest_payload.get("non_null_ratio_by_feature") or {}),
+        "non_null_ratio_by_feature": _json_dict(manifest_payload.get("non_null_ratio_by_feature")),
         "trad_data_asset_index_refresh": asset_index_refresh,
     }
 
@@ -556,7 +588,7 @@ def refresh_stock_behavior_for_date(
 def load_stock_behavior_daily_frame(
     *,
     trade_date: str,
-) -> tuple[pd.DataFrame, dict[str, Any]]:
+) -> tuple[pd.DataFrame, JsonDict]:
     target_ymd = _normalize_yyyymmdd(trade_date)
     path = _stock_behavior_daily_dir() / f"{target_ymd}_stock_behavior.csv"
     if not path.exists():
@@ -598,7 +630,7 @@ def ensure_stock_behavior_ready(
     allow_refresh: bool = True,
     refresh_reason: str = "",
     lookback_days: int = _DEFAULT_LOOKBACK_DAYS,
-) -> dict[str, Any]:
+) -> JsonDict:
     if required_end_date:
         target_ymd = _normalize_yyyymmdd(required_end_date)
     else:
@@ -642,7 +674,7 @@ def ensure_stock_behavior_range_ready(
     allow_refresh: bool = True,
     refresh_reason: str = "",
     lookback_days: int = _DEFAULT_LOOKBACK_DAYS,
-) -> dict[str, Any]:
+) -> JsonDict:
     start_ymd = _normalize_yyyymmdd(start_date)
     end_ymd = _normalize_yyyymmdd(end_date)
     if start_ymd > end_ymd:
@@ -742,7 +774,7 @@ def backfill_stock_behavior_range(
     end_date: str,
     lookback_days: int = _DEFAULT_LOOKBACK_DAYS,
     refresh_reason: str = "backfill_stock_behavior_range",
-) -> dict[str, Any]:
+) -> JsonDict:
     start_ymd = _normalize_yyyymmdd(start_date)
     end_ymd = _normalize_yyyymmdd(end_date)
     all_days = sorted(
@@ -750,7 +782,7 @@ def backfill_stock_behavior_range(
         for ymd in _list_snapshot_days(end_date=end_ymd, lookback_days=100000)
         if start_ymd <= ymd <= end_ymd
     )
-    results: list[dict[str, Any]] = []
+    results: JsonRows = []
     success = 0
     for ymd in all_days:
         out = refresh_stock_behavior_for_date(

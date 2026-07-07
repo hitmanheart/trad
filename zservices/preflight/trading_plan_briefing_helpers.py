@@ -8,14 +8,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 from zservices.preflight.review_case_pack_service import (
     resolve_cognitive_evidence_mode,
     resolve_cognitive_issue_contract,
 )
 
-JsonDict = dict[str, Any]
+JsonDict = dict[str, object]
 
 RUNTIME_ROOT = Path("runtime_data")
 RUNTIME_REVIEW_DIR = "review"
@@ -33,6 +32,32 @@ def _safe_dict(value: object) -> JsonDict:
 
 def _safe_list(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
+
+
+def _string_items(value: object) -> list[str]:
+    return [str(item) for item in _safe_list(value) if str(item or "").strip()]
+
+
+def _int_or_zero(value: object) -> int:
+    try:
+        if value is None or (isinstance(value, str) and value == ""):
+            return 0
+        if not isinstance(value, (str, bytes, int, float)):
+            return 0
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _float_or_zero(value: object) -> float:
+    try:
+        if value is None or (isinstance(value, str) and value == ""):
+            return 0.0
+        if not isinstance(value, (str, bytes, int, float)):
+            return 0.0
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
 
 
 def build_upstream_selection_repair_priority_summary(rootcause: JsonDict | None) -> JsonDict:
@@ -87,27 +112,18 @@ def summarize_rl_step_c_system_review(
                 apply_path = "bounded_responsibility_transfer"
             else:
                 apply_path = "readonly_or_zero_behavior"
-        path_blockers = [str(item) for item in (raw.get("path_blockers") or []) if str(item or "").strip()]
+        path_blockers = _string_items(raw.get("path_blockers"))
         if not path_blockers:
             if apply_path == "readonly_or_zero_behavior":
-                path_blockers = [
-                    str(item)
-                    for item in (
-                        raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers")) or []
-                    )
-                    if str(item or "").strip()
-                ]
+                path_blockers = _string_items(
+                    raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers"))
+                )
             else:
-                path_blockers = [
-                    str(item)
-                    for item in (
-                        raw.get("formal_behavior_blockers")
-                        or raw.get("money_gate_blockers")
-                        or raw.get("compare_failures")
-                        or []
-                    )
-                    if str(item or "").strip()
-                ]
+                path_blockers = (
+                    _string_items(raw.get("formal_behavior_blockers"))
+                    or _string_items(raw.get("money_gate_blockers"))
+                    or _string_items(raw.get("compare_failures"))
+                )
         apply_path_status = str(raw.get("apply_path_status") or "")
         if not apply_path_status:
             if apply_path == "readonly_or_zero_behavior" and bool(
@@ -139,40 +155,24 @@ def summarize_rl_step_c_system_review(
             "zero_behavior_cleanup_allowed": bool(
                 raw.get("zero_behavior_cleanup_allowed", raw.get("zero_behavior_apply_allowed"))
             ),
-            "zero_behavior_cleanup_blockers": [
-                str(item)
-                for item in (raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers")) or [])
-                if str(item or "").strip()
-            ],
+            "zero_behavior_cleanup_blockers": _string_items(
+                raw.get("zero_behavior_cleanup_blockers", raw.get("zero_behavior_blockers"))
+            ),
             "formal_behavior_apply_allowed": bool(raw.get("formal_behavior_apply_allowed")),
-            "formal_behavior_blockers": [
-                str(item) for item in (raw.get("formal_behavior_blockers") or []) if str(item or "").strip()
-            ],
+            "formal_behavior_blockers": _string_items(raw.get("formal_behavior_blockers")),
             "ready_for_deletion_discussion": bool(raw.get("ready_for_deletion_discussion")),
             "ready_for_formal_deletion": bool(raw.get("ready_for_formal_deletion")),
             "blocking_reason": str(raw.get("blocking_reason") or ""),
             "blocking_scope": str(raw.get("blocking_scope") or ""),
             "headline": str(raw.get("headline") or ""),
-            "hard_blockers": [str(item) for item in (raw.get("hard_blockers") or []) if str(item or "").strip()],
-            "compare_failures": [
-                str(item) for item in (raw.get("compare_failures") or []) if str(item or "").strip()
-            ],
-            "soft_warnings": [str(item) for item in (raw.get("soft_warnings") or []) if str(item or "").strip()],
-            "local_shadow": dict(raw.get("local_shadow") or {})
-            if isinstance(raw.get("local_shadow"), dict)
-            else {},
-            "replacement_source_shadow": dict(raw.get("replacement_source_shadow") or {})
-            if isinstance(raw.get("replacement_source_shadow"), dict)
-            else {},
-            "bounded_transfer_review": dict(raw.get("bounded_transfer_review") or {})
-            if isinstance(raw.get("bounded_transfer_review"), dict)
-            else {},
-            "ranked_symbols_blocking_review": dict(raw.get("ranked_symbols_blocking_review") or {})
-            if isinstance(raw.get("ranked_symbols_blocking_review"), dict)
-            else {},
-            "system_review_gate": dict(raw.get("system_review_gate") or {})
-            if isinstance(raw.get("system_review_gate"), dict)
-            else {},
+            "hard_blockers": _string_items(raw.get("hard_blockers")),
+            "compare_failures": _string_items(raw.get("compare_failures")),
+            "soft_warnings": _string_items(raw.get("soft_warnings")),
+            "local_shadow": _safe_dict(raw.get("local_shadow")),
+            "replacement_source_shadow": _safe_dict(raw.get("replacement_source_shadow")),
+            "bounded_transfer_review": _safe_dict(raw.get("bounded_transfer_review")),
+            "ranked_symbols_blocking_review": _safe_dict(raw.get("ranked_symbols_blocking_review")),
+            "system_review_gate": _safe_dict(raw.get("system_review_gate")),
         }
     return {
         "status": "missing",
@@ -309,7 +309,7 @@ def build_orders_summary(orders: list[JsonDict], trading_plan: JsonDict) -> Json
         "status": str(trading_plan.get("status") or ""),
         "reason": str(trading_plan.get("reason") or ""),
         "order_count": int(len(orders)),
-        "total_value": float(trading_plan.get("total_value") or 0.0),
+        "total_value": _float_or_zero(trading_plan.get("total_value")),
         "symbols_preview": symbols[:5],
     }
 
@@ -328,9 +328,9 @@ def build_team_weights(plan_payload: JsonDict) -> JsonDict:
         seat_dict = _safe_dict(seat)
         sug = _safe_dict(suggestions.get(trader))
         out[str(trader)] = {
-            "nav_target_ratio": float(seat_dict.get("nav_target_ratio") or 0.0),
-            "max_gross_exposure": float(seat_dict.get("max_gross_exposure") or 0.0),
-            "max_new_risk_this_cycle": float(seat_dict.get("max_new_risk_this_cycle") or 0.0),
+            "nav_target_ratio": _float_or_zero(seat_dict.get("nav_target_ratio")),
+            "max_gross_exposure": _float_or_zero(seat_dict.get("max_gross_exposure")),
+            "max_new_risk_this_cycle": _float_or_zero(seat_dict.get("max_new_risk_this_cycle")),
             "market_env_suggestion": sug,
             "weight_source_summary": {
                 "facts_only": bool(team_gate.get("facts_only", True)),
@@ -394,9 +394,9 @@ def build_position_sizing_posterior_brief(posterior: JsonDict | None) -> JsonDic
         "reason": str(diagnostics.get("reason") or ""),
         "window_end_latest": str(governed.get("window_end_latest") or ""),
         "ready_for_governed_enforce": bool(diagnostics.get("ready_for_governed_enforce")),
-        "windows_used": int(diagnostics.get("windows_used") or 0),
-        "traders_ready_count": int(diagnostics.get("traders_ready_count") or 0),
-        "min_windows_per_trader": int(trader_credibility.get("min_windows_per_trader") or 0),
+        "windows_used": _int_or_zero(diagnostics.get("windows_used")),
+        "traders_ready_count": _int_or_zero(diagnostics.get("traders_ready_count")),
+        "min_windows_per_trader": _int_or_zero(trader_credibility.get("min_windows_per_trader")),
         "insufficient_windows_sample": [
             str(item or "")
             for item in insufficient_windows[:8]
@@ -437,8 +437,8 @@ def build_structure_intent_research_summary(report: JsonDict | None) -> JsonDict
     ):
         row = _safe_dict(score_rows.get(score_name))
         summary_rows[score_name] = {
-            "high_bucket_sample_count": int(row.get("high_bucket_sample_count") or 0),
-            "very_low_bucket_sample_count": int(row.get("very_low_bucket_sample_count") or 0),
+            "high_bucket_sample_count": _int_or_zero(row.get("high_bucket_sample_count")),
+            "very_low_bucket_sample_count": _int_or_zero(row.get("very_low_bucket_sample_count")),
             "mean_return_spread_5d_pct": row.get("mean_return_spread_5d_pct"),
             "path_stat_confidence": row.get("path_stat_confidence"),
             "path_stat_confidence_bucket": str(row.get("path_stat_confidence_bucket") or "unknown"),
@@ -450,8 +450,8 @@ def build_structure_intent_research_summary(report: JsonDict | None) -> JsonDict
         "formal_use_allowed": bool(report.get("formal_use_allowed", False)),
         "phase1c_allowed": bool(score_acceptance.get("phase1c_allowed", False)),
         "score_acceptance_status": str(score_acceptance.get("status") or ""),
-        "window_count_ready": int(results.get("window_count_ready") or 0),
-        "window_count_requested": int(results.get("window_count_requested") or 0),
+        "window_count_ready": _int_or_zero(results.get("window_count_ready")),
+        "window_count_requested": _int_or_zero(results.get("window_count_requested")),
         "coverage_ratio": report.get("coverage_ratio"),
         "missing_required_features": _safe_list(report.get("missing_required_features")),
         "quality_status": str(

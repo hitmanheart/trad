@@ -8,16 +8,23 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 import pytest
 
-from zservices.preflight.strategy_quality_service import generate_strategy_quality_report
+from zservices.preflight.strategy_quality_service import (
+    StrategyQualityReport,
+    generate_strategy_quality_report,
+)
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_strategy_quality_public_return_contract_is_typed() -> None:
+    assert get_type_hints(generate_strategy_quality_report)["return"] is StrategyQualityReport
 
 
 def test_strategy_quality_report_summarizes_top_issue_codes(

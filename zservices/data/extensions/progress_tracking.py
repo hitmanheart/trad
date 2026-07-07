@@ -6,9 +6,11 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Callable
+from collections.abc import Callable
 
 from zinfra.logging import get_logger
+
+JsonDict = dict[str, object]
 
 
 @dataclass
@@ -22,9 +24,9 @@ class ProgressInfo:
     progress_percentage: float = 0.0
     estimated_remaining_seconds: float | None = None
     status_message: str = ""
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """计算进度百分比"""
         if self.total_items > 0:
             self.progress_percentage = (self.completed_items / self.total_items) * 100
@@ -43,9 +45,9 @@ class DownloadStatistics:
     success_rate: float = 0.0
     average_time_per_item: float = 0.0
     items_per_second: float = 0.0
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """计算统计指标"""
         if self.end_time is None:
             self.end_time = datetime.now()
@@ -71,7 +73,7 @@ class ProgressTracker:
         task_id: str,
         total_items: int,
         progress_callback: Callable[[ProgressInfo], None] | None = None
-    ):
+    ) -> None:
         self.task_id = task_id
         self.total_items = total_items
         self.progress_callback = progress_callback
@@ -87,7 +89,7 @@ class ProgressTracker:
         self.last_update_time = self.start_time
 
         # 元数据
-        self.metadata: dict[str, Any] = {}
+        self.metadata: JsonDict = {}
 
         self.logger = get_logger(__name__)
 
@@ -97,7 +99,7 @@ class ProgressTracker:
         failed: int | None = None,
         current_item: str | None = None,
         status_message: str | None = None
-    ):
+    ) -> None:
         """更新进度
 
         Args:
@@ -125,7 +127,7 @@ class ProgressTracker:
             progress_info = self.get_progress()
             self.progress_callback(progress_info)
 
-    def set_metadata(self, key: str, value: Any):
+    def set_metadata(self, key: str, value: object) -> None:
         """设置元数据"""
         self.metadata[key] = value
 

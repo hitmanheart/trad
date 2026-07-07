@@ -9,7 +9,6 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from zinfra.logging import get_logger
 
@@ -17,9 +16,40 @@ from share.types.business.data_types import DataType
 
 logger = get_logger(__name__)
 
-MetadataEntry = dict[str, Any]
-MetadataPayload = dict[str, Any]
+JsonDict = dict[str, object]
+MetadataEntry = JsonDict
+MetadataPayload = JsonDict
 MetadataIndex = dict[str, MetadataEntry]
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
 
 
 class MetadataManager:
@@ -111,7 +141,7 @@ class MetadataManager:
 
         return list(self._metadata_index(metadata, storage_mode).keys())
 
-    def get_statistics(self, data_type: DataType) -> dict[str, Any]:
+    def get_statistics(self, data_type: DataType) -> JsonDict:
         """获取某数据类型的统计信息
 
         Args:
@@ -125,7 +155,7 @@ class MetadataManager:
 
         metadata = self._cache.get(data_type.value, {})
         statistics = metadata.get("statistics", {})
-        return statistics if isinstance(statistics, dict) else {}
+        return _json_dict(statistics)
 
     def get_index_mapping(self, data_type: DataType) -> MetadataIndex:
         """返回当前数据类型的主索引映射只读视图。
@@ -149,7 +179,7 @@ class MetadataManager:
 
     # ========== 更新接口 ==========
 
-    def update_metadata(self, data_type: DataType, key: str, **kwargs: Any) -> None:
+    def update_metadata(self, data_type: DataType, key: str, **kwargs: object) -> None:
         """更新元数据（支持增量更新）
 
         Args:
@@ -327,7 +357,7 @@ class MetadataManager:
         """
         storage_mode = self._get_storage_mode(data_type)
 
-        metadata: dict[str, Any] = {
+        metadata: MetadataPayload = {
             "data_type": data_type.value,
             "storage_mode": storage_mode,
             "version": "1.0",
@@ -365,7 +395,7 @@ class MetadataManager:
 
         return str(STORAGE_MODE_CONFIG.get(data_type) or "unknown")
 
-    def _ensure_metadata_index_shape(self, *, data_type: DataType, metadata: dict[str, Any]) -> str:
+    def _ensure_metadata_index_shape(self, *, data_type: DataType, metadata: MetadataPayload) -> str:
         """Keep loaded legacy metadata aligned with the storage-mode SSOT."""
         expected_mode = self._get_storage_mode(data_type)
         storage_mode = str(metadata.get("storage_mode") or expected_mode or "unknown")
@@ -396,7 +426,7 @@ class MetadataManager:
             return {}
         if not isinstance(raw_index, dict):
             return {}
-        return {str(key): value for key, value in raw_index.items() if isinstance(value, dict)}
+        return {str(key): _json_dict(value) for key, value in raw_index.items() if isinstance(value, dict)}
 
     # ========== 向后兼容（读侧）辅助接口 ==========
 
@@ -422,25 +452,22 @@ class MetadataManager:
         stats = self.get_statistics(data_type)
         if isinstance(stats, dict):
             v = stats.get("total_files")
-            try:
-                if v is not None:
-                    return int(v)
-            except (TypeError, ValueError, OverflowError):
-                pass
+            if v is not None:
+                return _int_value(v)
 
         if data_type.value not in self._cache:
             self.load(data_type)
         md = self._cache.get(data_type.value, {})
         storage_mode = md.get("storage_mode")
         if storage_mode in {"symbol_based", "event_based"}:
-            return int(len(md.get("symbol_index", {}) or {}))
+            return len(_json_dict(md.get("symbol_index")))
         if storage_mode in {"date_based", "period_based"}:
-            idx = md.get("date_index", {}) or {}
+            idx = _json_dict(md.get("date_index"))
             return int(
                 len([1 for _, v in idx.items() if isinstance(v, dict) and bool(v.get("downloaded"))])
             )
         if storage_mode == "global_versioned":
-            return int(len(md.get("version_index", {}) or {}))
+            return len(_json_dict(md.get("version_index")))
         return 0
 
     def get_latest_data_date(self, data_type: DataType) -> datetime | None:
@@ -452,7 +479,7 @@ class MetadataManager:
 
         latest: datetime | None = None
         if storage_mode in {"symbol_based", "event_based"}:
-            idx = md.get("symbol_index", {}) or {}
+            idx = _json_dict(md.get("symbol_index"))
             for v in idx.values():
                 if not isinstance(v, dict):
                     continue
@@ -464,7 +491,7 @@ class MetadataManager:
             return latest
 
         if storage_mode in {"date_based", "period_based"}:
-            idx = md.get("date_index", {}) or {}
+            idx = _json_dict(md.get("date_index"))
             keys = [
                 k
                 for k, v in idx.items()
@@ -475,7 +502,7 @@ class MetadataManager:
             return self._parse_date_str(max(keys))
 
         if storage_mode == "global_versioned":
-            idx = md.get("version_index", {}) or {}
+            idx = _json_dict(md.get("version_index"))
             keys = [k for k in idx.keys() if isinstance(k, str)]
             if not keys:
                 return None
@@ -498,10 +525,10 @@ class MetadataManager:
                 "total_symbols": len(index),
                 "total_files": len(index),
                 "total_size_mb": round(
-                    sum(item.get("file_size_kb", 0) for item in index.values()) / 1024,
+                    sum(_float_value(item.get("file_size_kb")) for item in index.values()) / 1024,
                     2,
                 ),
-                "total_records": sum(item.get("record_count", 0) for item in index.values()),
+                "total_records": sum(_int_value(item.get("record_count")) for item in index.values()),
             }
         elif storage_mode in {"date_based", "period_based"}:
             index = self._metadata_index(metadata, storage_mode)
@@ -509,10 +536,10 @@ class MetadataManager:
                 "total_dates": len(index),
                 "total_files": len([k for k, v in index.items() if v.get("downloaded")]),
                 "total_size_mb": round(
-                    sum(item.get("file_size_kb", 0) for item in index.values()) / 1024,
+                    sum(_float_value(item.get("file_size_kb")) for item in index.values()) / 1024,
                     2,
                 ),
-                "total_records": sum(item.get("record_count", 0) for item in index.values()),
+                "total_records": sum(_int_value(item.get("record_count")) for item in index.values()),
             }
         elif storage_mode == "global_versioned":
             index = self._metadata_index(metadata, storage_mode)
@@ -533,5 +560,5 @@ class MetadataManager:
             metadata["statistics"] = {
                 "total_versions": len(active_index),
                 "latest_version_date": latest,
-                "total_records": active_index[latest].get("record_count", 0) if latest else 0,
+                "total_records": _int_value(active_index[latest].get("record_count")) if latest else 0,
             }

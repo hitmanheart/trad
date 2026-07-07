@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import NotRequired, TypedDict
 
 from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
 
@@ -22,16 +23,108 @@ DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 _TRADERS = ("stable", "trend", "opportunistic", "explorer")
 
 
+class SelectionQualitySummary(TypedDict):
+    status: str
+    headline: str
+    selected_horizon: NotRequired[str]
+    ic_ir: NotRequired[object]
+    rank_ic_mean: NotRequired[object]
+    source: NotRequired[str]
+
+
+class ExecutionQualitySummary(TypedDict):
+    status: str
+    headline: str
+    reason: NotRequired[str]
+    rejected_ratio: NotRequired[object]
+
+
+class RiskControlSummary(TypedDict):
+    status: str
+    headline: str
+    cand_minus_eq_ret: object
+    recommendation_decision: str
+
+
+class RegimeSliceSide(TypedDict):
+    slice_kind: str
+    slice_value: str
+    ic_ir: float
+    rank_ic_mean: float | None
+
+
+class RegimeSliceSummary(TypedDict):
+    status: str
+    headline: str
+    best_slice: NotRequired[RegimeSliceSide]
+    worst_slice: NotRequired[RegimeSliceSide]
+
+
+class RlAttributionTraderRow(TypedDict):
+    trader_type: str
+    selection_quality_summary: SelectionQualitySummary
+    execution_quality_summary: ExecutionQualitySummary
+    risk_control_summary: RiskControlSummary
+    regime_slice_summary: RegimeSliceSummary
+    root_cause_code: str
+    current_claim_boundary: str
+    recommended_next_focus: str
+
+
+class RootCausePriorityRow(TypedDict):
+    code: str
+    weight: float
+    summary: str
+    evidence_refs: list[str]
+
+
+class RlAttributionGlobalSummary(TypedDict):
+    headline: str
+    claim_boundary: str
+    next_focus: str
+
+
+class RlAttributionRegimeSliceSummary(TypedDict):
+    status: str
+    summary: str
+
+
+class RlAttributionUpstreamReferences(TypedDict):
+    formal_evaluation: list[str]
+    training_explainer: list[str]
+    cognitive_review: list[str]
+
+
+class RlAttributionPayload(TypedDict):
+    schema_version: str
+    generated_at: str
+    status: str
+    read_only: bool
+    input_root: str
+    output_root: str
+    as_of_date: str
+    window_end: str
+    missing_inputs: list[str]
+    global_summary: RlAttributionGlobalSummary
+    root_cause_priority: list[RootCausePriorityRow]
+    regime_slice_summary: RlAttributionRegimeSliceSummary
+    formal_evidence_summary: Mapping[str, object]
+    by_trader: dict[str, RlAttributionTraderRow]
+    upstream_references: RlAttributionUpstreamReferences
+    evidence_paths: dict[str, str | None]
+    note: str
+
+
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> dict[str, object] | None:
     try:
         if not path.exists():
             return None
@@ -45,11 +138,11 @@ def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> Mapping[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -98,7 +191,10 @@ def _root_cause_code(*, selection_status: str, execution_status: str, risk_statu
     return "evidence_still_incomplete"
 
 
-def _build_selection_quality_summary(stock_selection_quality: dict[str, Any] | None, trader_type: str) -> dict[str, Any]:
+def _build_selection_quality_summary(
+    stock_selection_quality: Mapping[str, object] | None,
+    trader_type: str,
+) -> SelectionQualitySummary:
     by_trader = _as_dict(_as_dict(stock_selection_quality).get("by_trader"))
     payload = by_trader.get(trader_type)
     if not isinstance(payload, dict):
@@ -127,7 +223,10 @@ def _build_selection_quality_summary(stock_selection_quality: dict[str, Any] | N
     }
 
 
-def _build_execution_quality_summary(formal_evidence_summary: dict[str, Any], trader_type: str) -> dict[str, Any]:
+def _build_execution_quality_summary(
+    formal_evidence_summary: Mapping[str, object],
+    trader_type: str,
+) -> ExecutionQualitySummary:
     promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
     execution = _as_dict(promotion.get("execution_sanity"))
     by_trader = _as_dict(execution.get("by_trader"))
@@ -149,7 +248,10 @@ def _build_execution_quality_summary(formal_evidence_summary: dict[str, Any], tr
     }
 
 
-def _build_risk_control_summary(formal_evidence_summary: dict[str, Any], trader_type: str) -> dict[str, Any]:
+def _build_risk_control_summary(
+    formal_evidence_summary: Mapping[str, object],
+    trader_type: str,
+) -> RiskControlSummary:
     promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
     recommendation = _as_dict(promotion.get("recommendation"))
     blockers = [str(item) for item in _as_list(recommendation.get("blockers")) if str(item or "").strip()]
@@ -179,7 +281,10 @@ def _build_risk_control_summary(formal_evidence_summary: dict[str, Any], trader_
     }
 
 
-def _build_regime_slice_summary(regime_slice: dict[str, Any] | None, trader_type: str) -> dict[str, Any]:
+def _build_regime_slice_summary(
+    regime_slice: Mapping[str, object] | None,
+    trader_type: str,
+) -> RegimeSliceSummary:
     rows = [
         row
         for row in _as_list(_as_dict(regime_slice).get("slice_rows"))
@@ -225,7 +330,7 @@ def _build_regime_slice_summary(regime_slice: dict[str, Any] | None, trader_type
     }
 
 
-def _build_claim_boundary(*, root_cause_code: str, formal_evidence_summary: dict[str, Any]) -> str:
+def _build_claim_boundary(*, root_cause_code: str, formal_evidence_summary: Mapping[str, object]) -> str:
     promotion = _as_dict(formal_evidence_summary.get("promotion_evidence"))
     recommendation = _as_dict(promotion.get("recommendation"))
     decision = str(recommendation.get("decision") or "")
@@ -252,7 +357,7 @@ def _build_next_focus(*, root_cause_code: str, trader_type: str) -> str:
     return f"继续补 `{trader_type}` 的真实窗口与正式赚钱证据，再决定是否继续投入训练预算。"
 
 
-def _build_root_cause_priority(by_trader: dict[str, Any]) -> list[dict[str, Any]]:
+def _build_root_cause_priority(by_trader: Mapping[str, RlAttributionTraderRow]) -> list[RootCausePriorityRow]:
     weights = {
         "selection_quality_weak": 0.0,
         "execution_constraint_drag": 0.0,
@@ -278,7 +383,7 @@ def _build_root_cause_priority(by_trader: dict[str, Any]) -> list[dict[str, Any]
         "evidence_still_incomplete": "当前仍有不少关键证据缺口，先补事实再下结论。",
     }
     ordered = sorted(weights.items(), key=lambda item: item[1], reverse=True)
-    out: list[dict[str, Any]] = []
+    out: list[RootCausePriorityRow] = []
     for code, weight in ordered:
         if weight <= 0:
             continue
@@ -310,7 +415,7 @@ def generate_rl_attribution(
     input_root: str | Path = DEFAULT_INPUT_ROOT,
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     write: bool = False,
-) -> dict[str, Any]:
+) -> RlAttributionPayload:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     out_last = output_root_path / "rl_attribution_last.json"
@@ -342,7 +447,7 @@ def generate_rl_attribution(
     )
     window_end = str(offline_eval.get("window_end") or as_of_date or "")
 
-    by_trader: dict[str, Any] = {}
+    by_trader: dict[str, RlAttributionTraderRow] = {}
     for trader_type in _TRADERS:
         selection_quality_summary = _build_selection_quality_summary(stock_selection_quality, trader_type)
         execution_quality_summary = _build_execution_quality_summary(formal_evidence_summary, trader_type)
@@ -373,7 +478,7 @@ def generate_rl_attribution(
 
     root_cause_priority = _build_root_cause_priority(by_trader)
     top_cause = root_cause_priority[0]
-    payload = {
+    payload: RlAttributionPayload = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok" if not missing_inputs else "partial_missing_inputs",

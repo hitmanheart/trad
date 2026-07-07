@@ -13,29 +13,47 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 SCHEMA_VERSION = "cloud_review_v1"
 DEFAULT_PAYLOAD_PATH = Path("runtime_data") / "test" / "review" / "cloud_review_payload_last.json"
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
 _ALLOWED_GUARD_GRADES = {"A", "B", "C"}
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _dict_value(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _list_value(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _float_or_none(value: object) -> float | None:
+    try:
+        if isinstance(value, (str, bytes, int, float)):
+            return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return None
+
+
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return _dict_value(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -47,7 +65,7 @@ def _slugify_code(raw: object, *, fallback: str) -> str:
     return text or fallback
 
 
-def _first_non_empty(raw: dict[str, Any], *keys: str) -> str:
+def _first_non_empty(raw: JsonDict, *keys: str) -> str:
     for key in keys:
         value = raw.get(key)
         text = str(value or "").strip()
@@ -56,16 +74,16 @@ def _first_non_empty(raw: dict[str, Any], *keys: str) -> str:
     return ""
 
 
-def _coerce_breakdown_rows(raw: object) -> list[dict[str, Any]]:
+def _coerce_breakdown_rows(raw: object) -> JsonRows:
     if isinstance(raw, list):
-        list_rows = [item for item in raw if isinstance(item, dict)]
+        list_rows = [_dict_value(item) for item in raw if isinstance(item, dict)]
         if list_rows:
             return list_rows
     if isinstance(raw, dict):
-        dict_rows: list[dict[str, Any]] = []
+        dict_rows: JsonRows = []
         for key, value in raw.items():
             if isinstance(value, dict):
-                row = {"code": str(value.get("code") or key), **value}
+                row = {"code": str(value.get("code") or key), **_dict_value(value)}
             else:
                 row = {"code": str(key), "weight": value}
             dict_rows.append(row)
@@ -73,10 +91,10 @@ def _coerce_breakdown_rows(raw: object) -> list[dict[str, Any]]:
     return []
 
 
-def _normalize_breakdown(raw: object) -> tuple[list[dict[str, Any]], list[str]]:
+def _normalize_breakdown(raw: object) -> tuple[JsonRows, list[str]]:
     issues: list[str] = []
     rows = _coerce_breakdown_rows(raw)
-    normalized: list[dict[str, Any]] = []
+    normalized: JsonRows = []
     total = 0.0
     for idx, item in enumerate(rows, start=1):
         summary = _first_non_empty(item, "summary", "factor", "title", "detail", "point")
@@ -90,9 +108,8 @@ def _normalize_breakdown(raw: object) -> tuple[list[dict[str, Any]], list[str]]:
         if weight_raw is None:
             issues.append(f"attribution_breakdown_invalid_weight:{code}")
             continue
-        try:
-            weight = float(weight_raw)
-        except (TypeError, ValueError, OverflowError):
+        weight = _float_or_none(weight_raw)
+        if weight is None:
             issues.append(f"attribution_breakdown_invalid_weight:{code}")
             continue
         total += weight
@@ -110,22 +127,23 @@ def _normalize_breakdown(raw: object) -> tuple[list[dict[str, Any]], list[str]]:
     return normalized, issues
 
 
-def _validate_primary_cause(raw: object) -> tuple[dict[str, Any], list[str]]:
+def _validate_primary_cause(raw: object) -> tuple[JsonDict, list[str]]:
     issues: list[str] = []
     if not isinstance(raw, dict):
         return {}, ["primary_cause_missing"]
-    summary = _first_non_empty(raw, "summary", "detail", "title")
-    code = _first_non_empty(raw, "code")
+    payload = _dict_value(raw)
+    summary = _first_non_empty(payload, "summary", "detail", "title")
+    code = _first_non_empty(payload, "code")
     if not code and summary:
         code = _slugify_code(summary, fallback="primary_cause")
     if not code:
         issues.append("primary_cause_missing_code")
     if not summary:
         issues.append("primary_cause_missing_summary")
-    normalized = {
+    normalized: JsonDict = {
         "code": code,
         "summary": summary,
-        "evidence_refs": [str(x) for x in (raw.get("evidence_refs") or []) if str(x)],
+        "evidence_refs": [str(x) for x in _list_value(payload.get("evidence_refs")) if str(x)],
     }
     return normalized, issues
 
@@ -135,7 +153,16 @@ def _normalize_string_list(raw: object) -> list[str]:
         list_out: list[str] = []
         for item in raw:
             if isinstance(item, dict):
-                text = _first_non_empty(item, "point", "recommended", "alternative", "lesson", "title", "detail", "summary")
+                text = _first_non_empty(
+                    _dict_value(item),
+                    "point",
+                    "recommended",
+                    "alternative",
+                    "lesson",
+                    "title",
+                    "detail",
+                    "summary",
+                )
                 if text:
                     list_out.append(text)
                 continue
@@ -151,7 +178,16 @@ def _normalize_string_list(raw: object) -> list[str]:
                 dict_out.extend(section_items)
                 continue
             if isinstance(value, dict):
-                text = _first_non_empty(value, "point", "recommended", "alternative", "lesson", "title", "detail", "summary")
+                text = _first_non_empty(
+                    _dict_value(value),
+                    "point",
+                    "recommended",
+                    "alternative",
+                    "lesson",
+                    "title",
+                    "detail",
+                    "summary",
+                )
                 if text:
                     dict_out.append(text)
                 continue
@@ -183,7 +219,7 @@ def materialize_cloud_review_reasoning(
     payload_json_path: str | Path = DEFAULT_PAYLOAD_PATH,
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     write: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     response_path = Path(response_json_path)
     payload_path = Path(payload_json_path)
     output_root_path = Path(output_root)
@@ -213,7 +249,7 @@ def materialize_cloud_review_reasoning(
 
     as_of_date = str(response.get("as_of_date") or payload.get("as_of_date") or "")
     review_scene = str(payload.get("review_scene") or "")
-    out = {
+    out: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok" if not validation_issues else "invalid_cloud_review_response",
@@ -230,8 +266,8 @@ def materialize_cloud_review_reasoning(
             "cloud_review_response_json": response_path.as_posix(),
             "cloud_review_payload_json": payload_path.as_posix(),
         },
-        "scene_context": dict(payload.get("scene_context") or {}) if isinstance(payload.get("scene_context"), dict) else {},
-        "model_context": dict(payload.get("model_context") or {}) if isinstance(payload.get("model_context"), dict) else {},
+        "scene_context": _dict_value(payload.get("scene_context")),
+        "model_context": _dict_value(payload.get("model_context")),
         "primary_cause": primary_cause,
         "attribution_breakdown": attribution_breakdown,
         "guard_grade": guard_grade,

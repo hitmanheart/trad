@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Protocol, cast
 
 from zinfra.base.unified_base_manager import UnifiedManager
 from zinfra.logging import get_logger
 
 if TYPE_CHECKING:
     from config.unified_config_v2 import UnifiedConfigManagerV2
+
+JsonDict = dict[str, object]
 
 
 class ConfigManagerProtocol(Protocol):
@@ -44,7 +47,7 @@ class _VisualizationServiceProtocol(Protocol):
 
     def clear_cache(self, cache_type: str | None = None) -> bool: ...
 
-    def get_service_status(self) -> dict[str, Any]: ...
+    def get_service_status(self) -> JsonDict: ...
 
     def render_chart(self, chart_type: str, data: object, **kwargs: object) -> object | None: ...
 
@@ -64,10 +67,16 @@ class _VisualizationManagerFactoryProtocol(Protocol):
         self,
         key: str = "default",
         create_if_not_exists: bool = True,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: object | None = None,
         **kwargs: object,
     ) -> VisualizationManager: ...
+
+
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 class VisualizationManager(UnifiedManager):
@@ -85,7 +94,7 @@ class VisualizationManager(UnifiedManager):
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: ConfigManagerProtocol | None = None,
         logger: logging.Logger | None = None,
         **kwargs: object,
@@ -141,11 +150,11 @@ class VisualizationManager(UnifiedManager):
         # 关键契约：构造后即处于 initialized 状态（测试/调用方依赖）。
         self.initialize()
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置
 
         Returns:
-            Dict[str, Any]: 默认配置字典
+            JsonDict: 默认配置字典
         """
         return {
             "service_config": {
@@ -176,12 +185,14 @@ class VisualizationManager(UnifiedManager):
     def _resolve_effective_config(
         self,
         *,
-        config: dict[str, Any] | str | None,
+        config: Mapping[str, object] | str | None,
         config_manager: object | None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         if isinstance(config, str):
-            return super()._resolve_effective_config(
-                config=config, config_manager=config_manager
+            return _dict_value(
+                super()._resolve_effective_config(
+                    config=config, config_manager=config_manager
+                )
             )
         if config is not None:
             return self._merge_config_with_default(config)
@@ -204,17 +215,17 @@ class VisualizationManager(UnifiedManager):
 
         return self._get_default_config()
 
-    def _merge_config_with_default(self, custom: dict[str, Any]) -> dict[str, Any]:
+    def _merge_config_with_default(self, custom: Mapping[str, object]) -> JsonDict:
         """将外部/配置中心返回的部分配置与默认配置合并，填充必需字段。"""
         default_cfg = self._get_default_config()
-        merged: dict[str, Any] = dict(default_cfg)
+        merged: JsonDict = dict(default_cfg)
         for key, value in custom.items():
             if isinstance(value, dict) and isinstance(default_cfg.get(key), dict):
-                nested = dict(default_cfg[key])
-                nested.update(value)
-                merged[key] = nested
+                nested = _dict_value(default_cfg[key])
+                nested.update(_dict_value(value))
+                merged[str(key)] = nested
             else:
-                merged[key] = value
+                merged[str(key)] = value
         return merged
 
     def _initialize_impl(self) -> None:
@@ -290,7 +301,7 @@ class VisualizationManager(UnifiedManager):
             from .visualization_service import VisualizationService
 
             self._visualization_service = VisualizationService(
-                config=self._config.get("service_config", {}),
+                config=_dict_value(self._config.get("service_config")),
                 config_manager=cast(
                     "UnifiedConfigManagerV2 | None", self._config_manager
                 ),  # 仅作为依赖显式传递，不塞给 BaseManager
@@ -360,11 +371,11 @@ class VisualizationManager(UnifiedManager):
             return False
         return bool(service.clear_cache())
 
-    def get_service_status(self) -> dict[str, Any]:
+    def get_service_status(self) -> JsonDict:
         """聚合管理器/服务/组件状态（禁止静默降级：服务缺失要显式标记）"""
         service = self.get_visualization_service()
         service_status = "not_available"
-        service_detail: Any = None
+        service_detail: object | None = None
         if service is not None:
             service_status = "available"
             get_status = getattr(service, "get_service_status", None)
@@ -448,11 +459,11 @@ class VisualizationManager(UnifiedManager):
         # 清理缓存逻辑
         self._logger.info("缓存清理完成")
 
-    def get_status(self) -> dict[str, Any]:
+    def get_status(self) -> JsonDict:
         """获取管理器状态
 
         Returns:
-            Dict[str, Any]: 管理器状态信息
+            JsonDict: 管理器状态信息
         """
         try:
             return {
@@ -468,7 +479,7 @@ class VisualizationManager(UnifiedManager):
 
 # 便捷函数
 def get_visualization_manager(
-    config: dict[str, Any] | None = None,
+    config: Mapping[str, object] | None = None,
     config_manager: object | None = None,
     **kwargs: object,
 ) -> VisualizationManager:

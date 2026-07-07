@@ -9,12 +9,16 @@ from __future__ import annotations
 import json
 import math
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+JsonDictBySymbol = dict[str, JsonDict]
 
 SCHEMA_VERSION = "structure_intent_phase1a_probe_v2"
 LABEL_SPEC_VERSION = "structure_intent_rules_phase1a_v0"
@@ -118,16 +122,24 @@ def _safe_optional_float(value: object) -> float | None:
     return out if math.isfinite(out) else None
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return value
-    return {}
+def _safe_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, Mapping) else {}
 
 
 def _safe_list(value: object) -> list[object]:
     if isinstance(value, list):
         return value
     return []
+
+
+def _safe_int(value: object) -> int:
+    if not value:
+        return 0
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float, str, bytes, bytearray)):
+        return int(value)
+    return 0
 
 
 def _mean(values: list[float]) -> float | None:
@@ -203,17 +215,17 @@ def _path_stat_confidence(sample_count: int, stability_ratio: float | None) -> t
     return confidence, _bucket_for_confidence(confidence)
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+def _read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
-        return payload if isinstance(payload, dict) else None
+        return _safe_dict(payload) if isinstance(payload, Mapping) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -382,7 +394,7 @@ def _score_conditions(conditions: list[bool]) -> int:
     return int(sum(1 for x in conditions if bool(x)))
 
 
-def _label_symbol(features: SymbolDayFeatures) -> dict[str, Any]:
+def _label_symbol(features: SymbolDayFeatures) -> JsonDict:
     startup_conditions = [
         features.close > features.ma20 and features.prev_close <= features.prev_ma20,
         features.volume_ratio_20d >= 1.5,
@@ -539,7 +551,7 @@ def _quantile_score_bucket(value: float, *, q25: float, q50: float, q75: float) 
     return "high"
 
 
-def _score_symbol(features: SymbolDayFeatures) -> dict[str, Any]:
+def _score_symbol(features: SymbolDayFeatures) -> JsonDict:
     startup_strength = _clamp01(
         0.18
         * _centered_score(features.close / features.ma20 if features.ma20 > 0 else float("nan"), center=1.03, tolerance=0.08)
@@ -602,31 +614,29 @@ def build_structure_intent_row_from_ohlcv(
     *,
     ohlcv_df: pd.DataFrame,
     as_of_date: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     features = _build_features_for_symbol(ohlcv_df, trade_date=str(as_of_date))
     if features is None:
         return {}
     scored = _score_symbol(features)
-    return dict(scored) if isinstance(scored, dict) else {}
+    return _safe_dict(scored)
 
 
-def _extract_snapshot_symbols(snapshot: dict[str, Any]) -> dict[str, Any]:
-    by_trader = snapshot.get("stock_selection_by_trader")
-    by_trader = by_trader if isinstance(by_trader, dict) else {}
-    candidate_symbols = set(str(x) for x in snapshot.get("candidate_universe_tradable", []) if str(x).strip())
+def _extract_snapshot_symbols(snapshot: Mapping[str, object]) -> JsonDict:
+    by_trader = _safe_dict(snapshot.get("stock_selection_by_trader"))
+    candidate_symbols = {str(x) for x in _safe_list(snapshot.get("candidate_universe_tradable")) if str(x).strip()}
     selected_by_trader: dict[str, list[str]] = {}
     scores_by_trader: dict[str, dict[str, float]] = {}
     for trader in TRADERS:
-        payload = by_trader.get(trader)
-        payload = payload if isinstance(payload, dict) else {}
-        symbols = [str(x) for x in payload.get("selected_symbols", []) if str(x).strip()]
-        scores = payload.get("scores", [])
+        payload = _safe_dict(by_trader.get(trader))
+        symbols = [str(x) for x in _safe_list(payload.get("selected_symbols")) if str(x).strip()]
+        scores = _safe_list(payload.get("scores"))
         selected_by_trader[trader] = symbols
         scores_by_trader[trader] = {
             sym: _safe_float(scores[idx], 0.0) if isinstance(scores, list) and idx < len(scores) else 0.0
             for idx, sym in enumerate(symbols)
         }
-        candidate_symbols.update(str(x) for x in payload.get("candidate_universe_tradable", []) if str(x).strip())
+        candidate_symbols.update(str(x) for x in _safe_list(payload.get("candidate_universe_tradable")) if str(x).strip())
         candidate_symbols.update(symbols)
     selected_all = sorted({sym for values in selected_by_trader.values() for sym in values})
     return {
@@ -649,7 +659,7 @@ def _future_path_for_symbol(
     *,
     trade_date: str,
     horizons: list[int],
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+) -> tuple[JsonDictBySymbol, JsonDict]:
     work = symbol_df.sort_values("trade_date").drop_duplicates("trade_date", keep="last").reset_index(drop=True)
     anchor = work[work["trade_date"].astype(str) == trade_date]
     if anchor.empty:
@@ -659,7 +669,7 @@ def _future_path_for_symbol(
     if anchor_close <= 0:
         return {}, {"status": "invalid_anchor_close"}
     future = work.iloc[anchor_idx + 1 :].copy()
-    out: dict[str, dict[str, Any]] = {}
+    out: JsonDictBySymbol = {}
     for horizon in horizons:
         key = str(int(horizon))
         if len(future) < int(horizon):
@@ -694,14 +704,14 @@ def _load_stock_behavior(stock_behavior_root: Path, trade_date: str) -> pd.DataF
     return out
 
 
-def _summarize_rows(rows: list[dict[str, Any]], *, horizons: list[int]) -> dict[str, Any]:
-    summary: dict[str, Any] = {}
+def _summarize_rows(rows: JsonRows, *, horizons: list[int]) -> JsonDict:
+    summary: JsonDict = {}
     for horizon in horizons:
         hkey = str(int(horizon))
-        ready = [r for r in rows if (r.get("future") or {}).get(hkey, {}).get("status") == "ready"]
-        returns = [_safe_float((r.get("future") or {}).get(hkey, {}).get("future_return")) for r in ready]
-        drawdowns = [_safe_float((r.get("future") or {}).get(hkey, {}).get("future_max_drawdown")) for r in ready]
-        runups = [_safe_float((r.get("future") or {}).get(hkey, {}).get("future_max_runup")) for r in ready]
+        ready = [r for r in rows if _safe_dict(_safe_dict(r.get("future")).get(hkey)).get("status") == "ready"]
+        returns = [_safe_float(_safe_dict(_safe_dict(r.get("future")).get(hkey)).get("future_return")) for r in ready]
+        drawdowns = [_safe_float(_safe_dict(_safe_dict(r.get("future")).get(hkey)).get("future_max_drawdown")) for r in ready]
+        runups = [_safe_float(_safe_dict(_safe_dict(r.get("future")).get(hkey)).get("future_max_runup")) for r in ready]
         summary[hkey] = {
             "sample_count": int(len(ready)),
             "avg_return": _mean(returns),
@@ -712,11 +722,11 @@ def _summarize_rows(rows: list[dict[str, Any]], *, horizons: list[int]) -> dict[
     return summary
 
 
-def _group_stats(rows: list[dict[str, Any]], *, horizons: list[int]) -> dict[str, Any]:
-    by_label: dict[str, list[dict[str, Any]]] = {}
+def _group_stats(rows: JsonRows, *, horizons: list[int]) -> JsonDict:
+    by_label: dict[str, JsonRows] = {}
     for row in rows:
         by_label.setdefault(str(row.get("structure_label") or "unknown_or_mixed"), []).append(row)
-        for risk in row.get("risk_flags") or []:
+        for risk in _safe_list(row.get("risk_flags")):
             by_label.setdefault(str(risk), []).append(row)
     return {
         label: {
@@ -727,19 +737,19 @@ def _group_stats(rows: list[dict[str, Any]], *, horizons: list[int]) -> dict[str
     }
 
 
-def _score_bucket_stats(rows: list[dict[str, Any]], *, horizons: list[int]) -> dict[str, Any]:
+def _score_bucket_stats(rows: JsonRows, *, horizons: list[int]) -> JsonDict:
     score_names = (
         "startup_strength",
         "pullback_quality",
         "distribution_risk_score",
         "breakdown_risk_score",
     )
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for score_name in score_names:
         values = [
-            _safe_float((row.get("structure_scores") or {}).get(score_name))
+            _safe_float(_safe_dict(row.get("structure_scores")).get(score_name))
             for row in rows
-            if math.isfinite(_safe_float((row.get("structure_scores") or {}).get(score_name)))
+            if math.isfinite(_safe_float(_safe_dict(row.get("structure_scores")).get(score_name)))
         ]
         bucket_mode = "fixed_threshold_v1"
         q25 = q50 = q75 = None
@@ -750,14 +760,14 @@ def _score_bucket_stats(rows: list[dict[str, Any]], *, horizons: list[int]) -> d
             q75 = _safe_float(series.quantile(0.75))
             if all(math.isfinite(x) for x in (q25, q50, q75)):
                 bucket_mode = "adaptive_quantile_v1"
-        grouped: dict[str, list[dict[str, Any]]] = {
+        grouped: dict[str, JsonRows] = {
             "high": [],
             "medium": [],
             "low": [],
             "very_low": [],
         }
         for row in rows:
-            scores = row.get("structure_scores") or {}
+            scores = _safe_dict(row.get("structure_scores"))
             value = _safe_float(scores.get(score_name), 0.0)
             if bucket_mode == "adaptive_quantile_v1" and q25 is not None and q50 is not None and q75 is not None:
                 bucket = _quantile_score_bucket(value, q25=q25, q50=q50, q75=q75)
@@ -789,15 +799,15 @@ def _bucket_name(value: float, q1: float, q2: float) -> str:
 
 
 def _baseline_bucket_stats(
-    rows: list[dict[str, Any]],
+    rows: JsonRows,
     *,
     stock_behavior: pd.DataFrame,
     horizons: list[int],
-) -> dict[str, Any]:
+) -> JsonDict:
     if stock_behavior.empty:
         return {"status": "missing_stock_behavior", "features": {}}
     by_symbol = stock_behavior.set_index("symbol", drop=False)
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for feature in BASELINE_FEATURES:
         if feature not in stock_behavior.columns:
             out[feature] = {"status": "missing_feature"}
@@ -808,7 +818,7 @@ def _baseline_bucket_stats(
             continue
         q1 = _safe_float(values.quantile(1 / 3))
         q2 = _safe_float(values.quantile(2 / 3))
-        buckets: dict[str, list[dict[str, Any]]] = {"low": [], "mid": [], "high": [], "missing": []}
+        buckets: dict[str, JsonRows] = {"low": [], "mid": [], "high": [], "missing": []}
         for row in rows:
             sym = str(row.get("symbol") or "")
             value = float("nan")
@@ -832,19 +842,19 @@ def _baseline_bucket_stats(
     return {"status": "ready", "features": out}
 
 
-def _label_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+def _label_counts(rows: JsonRows) -> dict[str, int]:
     counts: dict[str, int] = {}
     for row in rows:
         counts[str(row.get("structure_label") or "unknown_or_mixed")] = (
             counts.get(str(row.get("structure_label") or "unknown_or_mixed"), 0) + 1
         )
-        for risk in row.get("risk_flags") or []:
+        for risk in _safe_list(row.get("risk_flags")):
             counts[str(risk)] = counts.get(str(risk), 0) + 1
     return dict(sorted(counts.items()))
 
 
-def _structure_symbol_readout_map(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+def _structure_symbol_readout_map(rows: JsonRows) -> JsonDictBySymbol:
+    out: JsonDictBySymbol = {}
     for row in rows:
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
@@ -871,9 +881,21 @@ def _structure_symbol_readout_map(rows: list[dict[str, Any]]) -> dict[str, dict[
     return out
 
 
+def _forward_horizon_stats(container: Mapping[str, object], label: str, horizon_key: str) -> JsonDict:
+    label_payload = _safe_dict(container.get(label))
+    forward = _safe_dict(label_payload.get("forward"))
+    return _safe_dict(forward.get(horizon_key))
+
+
+def _score_bucket_horizon_stats(window: Mapping[str, object], score_name: str, bucket: str, horizon_key: str) -> JsonDict:
+    score_payload = _safe_dict(_safe_dict(window.get("score_bucket_stats_core")).get(score_name))
+    bucket_payload = _safe_dict(score_payload.get(bucket))
+    return _safe_dict(_safe_dict(bucket_payload.get("forward")).get(horizon_key))
+
+
 def _build_phase1c_manifest(
     *,
-    report: dict[str, Any],
+    report: Mapping[str, object],
     snapshot_root: Path,
     stock_daily_root: Path,
     stock_behavior_root: Path,
@@ -882,7 +904,7 @@ def _build_phase1c_manifest(
     out_last: Path,
     out_hist_dir: Path,
     out_manifest_last: Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     results = _safe_dict(report.get("results"))
     windows = _safe_list(results.get("windows"))
     ready_windows = [w for w in windows if isinstance(w, dict) and w.get("status") == "ready"]
@@ -896,8 +918,8 @@ def _build_phase1c_manifest(
         missing_required_features.append("stock_daily_root_missing")
     if not stock_behavior_root.exists():
         missing_required_features.append("stock_behavior_root_missing")
-    window_count_requested = int(results.get("window_count_requested") or 0)
-    window_count_ready = int(results.get("window_count_ready") or 0)
+    window_count_requested = _safe_int(results.get("window_count_requested"))
+    window_count_ready = _safe_int(results.get("window_count_ready"))
     return {
         "schema_version": "structure_intent_phase1c_manifest_v1",
         "report_schema_version": report.get("schema_version"),
@@ -933,8 +955,8 @@ def _build_phase1c_manifest(
             "report_history_dir": _path_text(out_hist_dir),
             "manifest_last": _path_text(out_manifest_last),
         },
-        "must_not_read_as": list(report.get("must_not_read_as") or []),
-        "forbidden_uses": list(report.get("forbidden_uses") or []),
+        "must_not_read_as": _safe_list(report.get("must_not_read_as")),
+        "forbidden_uses": _safe_list(report.get("forbidden_uses")),
     }
 
 
@@ -946,7 +968,7 @@ def _build_window_report(
     daily_days: list[str],
     horizons: list[int],
     symbol_scope: str = SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS,
-) -> dict[str, Any]:
+) -> JsonDict:
     snapshot = _read_json(snapshot_path)
     if not isinstance(snapshot, dict):
         return {
@@ -968,7 +990,7 @@ def _build_window_report(
     resolved_symbol_scope = str(symbol_scope or SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS).strip() or SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS
     if resolved_symbol_scope not in SYMBOL_SCOPES:
         resolved_symbol_scope = SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS
-    symbols = set(symbols_payload["candidate_symbols"])
+    symbols = {str(item) for item in _safe_list(symbols_payload.get("candidate_symbols")) if str(item).strip()}
     if resolved_symbol_scope == SYMBOL_SCOPE_STOCK_DAILY_SYMBOLS:
         symbols.update(_anchor_stock_daily_symbols(stock_daily_root, trade_ymd))
     max_horizon = max(horizons) if horizons else 10
@@ -983,9 +1005,9 @@ def _build_window_report(
             "rows": [],
         }
 
-    selected_all = set(symbols_payload["selected_all"])
-    selected_by_trader = symbols_payload["selected_by_trader"]
-    scores_by_trader = symbols_payload["scores_by_trader"]
+    selected_all = {str(item) for item in _safe_list(symbols_payload.get("selected_all")) if str(item).strip()}
+    selected_by_trader = _safe_dict(symbols_payload.get("selected_by_trader"))
+    scores_by_trader = _safe_dict(symbols_payload.get("scores_by_trader"))
     stock_behavior = _load_stock_behavior(stock_behavior_root, trade_date)
     stock_behavior_ready = (
         isinstance(stock_behavior, pd.DataFrame)
@@ -993,7 +1015,7 @@ def _build_window_report(
         and "symbol" in stock_behavior.columns
     )
     expected_feature_sources = 2
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     grouped = {sym: grp.copy() for sym, grp in panel.groupby("symbol", sort=False)}
     for symbol in sorted(symbols):
         grp = grouped.get(symbol)
@@ -1005,7 +1027,11 @@ def _build_window_report(
         label = _label_symbol(features)
         scores = _score_symbol(features)
         future, future_diag = _future_path_for_symbol(grp, trade_date=trade_date, horizons=horizons)
-        trader_hits = [trader for trader in TRADERS if symbol in set(selected_by_trader.get(trader, []))]
+        trader_hits = [
+            trader
+            for trader in TRADERS
+            if symbol in {str(item) for item in _safe_list(selected_by_trader.get(trader))}
+        ]
         missing_required_features: list[str] = []
         available_feature_sources = 1
         if stock_behavior_ready:
@@ -1022,9 +1048,9 @@ def _build_window_report(
                 "sample_scope": "trader_hit" if symbol in selected_all else "candidate_pool_only",
                 "trader_hits": trader_hits,
                 "scores_by_trader": {
-                    trader: scores_by_trader.get(trader, {}).get(symbol)
+                    trader: _safe_dict(scores_by_trader.get(trader)).get(symbol)
                     for trader in trader_hits
-                    if scores_by_trader.get(trader, {}).get(symbol) is not None
+                    if _safe_dict(scores_by_trader.get(trader)).get(symbol) is not None
                 },
                 **label,
                 **scores,
@@ -1075,7 +1101,7 @@ def _build_window_report(
             horizons=horizons,
         ),
         "trader_label_distribution": {
-            trader: _label_counts([r for r in rows if trader in (r.get("trader_hits") or [])])
+            trader: _label_counts([r for r in rows if trader in _safe_list(r.get("trader_hits"))])
             for trader in TRADERS
         },
         "symbol_readout_map": _structure_symbol_readout_map(rows),
@@ -1083,26 +1109,29 @@ def _build_window_report(
     }
 
 
-def _merge_forward_stats(windows: list[dict[str, Any]], *, horizons: list[int], scope_key: str) -> dict[str, Any]:
-    rows: list[dict[str, Any]] = []
+def _merge_forward_stats(windows: JsonRows, *, horizons: list[int], scope_key: str) -> JsonDict:
+    rows: JsonRows = []
     for window in windows:
-        for row in window.get("sample_rows_preview", []):
-            if scope_key == "core" and row.get("sample_scope") != "trader_hit":
+        for row in _safe_list(window.get("sample_rows_preview")):
+            if not isinstance(row, Mapping):
                 continue
-            rows.append(row)
+            row_dict = _safe_dict(row)
+            if scope_key == "core" and row_dict.get("sample_scope") != "trader_hit":
+                continue
+            rows.append(row_dict)
     # The preview is capped, so use only for small examples; full aggregate is built
     # from per-window summaries below to avoid exposing thousands of sample rows.
-    aggregate: dict[str, Any] = {}
+    aggregate: JsonDict = {}
     labels = sorted(
         {
             label
             for window in windows
-            for label in (window.get(f"forward_stats_{'core' if scope_key == 'core' else 'all'}") or {}).keys()
+            for label in _safe_dict(window.get(f"forward_stats_{'core' if scope_key == 'core' else 'all'}")).keys()
         }
     )
     source_key = f"forward_stats_{'core' if scope_key == 'core' else 'all'}"
     for label in labels:
-        per_horizon: dict[str, Any] = {}
+        per_horizon: JsonDict = {}
         for horizon in horizons:
             hkey = str(int(horizon))
             sample_count = 0
@@ -1112,8 +1141,8 @@ def _merge_forward_stats(windows: list[dict[str, Any]], *, horizons: list[int], 
             return_count = 0
             drawdown_count = 0
             for window in windows:
-                stats = (((window.get(source_key) or {}).get(label) or {}).get("forward") or {}).get(hkey) or {}
-                n = int(stats.get("sample_count") or 0)
+                stats = _forward_horizon_stats(_safe_dict(window.get(source_key)), str(label), hkey)
+                n = _safe_int(stats.get("sample_count"))
                 if n <= 0:
                     continue
                 avg_ret = stats.get("avg_return")
@@ -1121,13 +1150,13 @@ def _merge_forward_stats(windows: list[dict[str, Any]], *, horizons: list[int], 
                 win = stats.get("win_rate")
                 sample_count += n
                 if avg_ret is not None:
-                    return_weighted += float(avg_ret) * n
+                    return_weighted += _safe_float(avg_ret, 0.0) * n
                     return_count += n
                 if avg_dd is not None:
-                    drawdown_weighted += float(avg_dd) * n
+                    drawdown_weighted += _safe_float(avg_dd, 0.0) * n
                     drawdown_count += n
                 if win is not None:
-                    win_weighted += float(win) * n
+                    win_weighted += _safe_float(win, 0.0) * n
             per_horizon[hkey] = {
                 "sample_count": int(sample_count),
                 "avg_return": float(return_weighted / return_count) if return_count else None,
@@ -1138,45 +1167,45 @@ def _merge_forward_stats(windows: list[dict[str, Any]], *, horizons: list[int], 
     return aggregate
 
 
-def _main_structure_label_sample_count(aggregate: dict[str, Any], *, horizon_key: str) -> int:
+def _main_structure_label_sample_count(aggregate: Mapping[str, object], *, horizon_key: str) -> int:
     return int(
         sum(
-            int(((payload.get("forward") or {}).get(horizon_key) or {}).get("sample_count") or 0)
+            _safe_int(_safe_dict(_safe_dict(_safe_dict(payload).get("forward")).get(horizon_key)).get("sample_count"))
             for label, payload in aggregate.items()
             if label in {"startup_intent", "pullback_wash_intent", "unknown_or_mixed"}
         )
     )
 
 
-def _acceptance_read(windows: list[dict[str, Any]], *, horizons: list[int]) -> dict[str, Any]:
+def _acceptance_read(windows: JsonRows, *, horizons: list[int]) -> JsonDict:
     aggregate = _merge_forward_stats(windows, horizons=horizons, scope_key="core")
     hkey = "5" if 5 in horizons else str(int(horizons[0]))
     positive_labels = ["startup_intent", "pullback_wash_intent"]
     risk_labels = ["distribution_risk", "breakdown_or_decay_risk"]
     focus_counts = {
-        label: int(((aggregate.get(label) or {}).get("forward") or {}).get(hkey, {}).get("sample_count") or 0)
+        label: _safe_int(_forward_horizon_stats(aggregate, label, hkey).get("sample_count"))
         for label in positive_labels + risk_labels
     }
     labels_with_30 = [label for label, count in focus_counts.items() if count >= 30]
 
-    unknown = int(((aggregate.get("unknown_or_mixed") or {}).get("forward") or {}).get(hkey, {}).get("sample_count") or 0)
+    unknown = _safe_int(_forward_horizon_stats(aggregate, "unknown_or_mixed", hkey).get("sample_count"))
     total = _main_structure_label_sample_count(aggregate, horizon_key=hkey)
     unknown_ratio = _pct(unknown, total)
 
     pos_returns = [
-        ((aggregate.get(label) or {}).get("forward") or {}).get(hkey, {}).get("avg_return")
+        _forward_horizon_stats(aggregate, label, hkey).get("avg_return")
         for label in positive_labels
     ]
     risk_returns = [
-        ((aggregate.get(label) or {}).get("forward") or {}).get(hkey, {}).get("avg_return")
+        _forward_horizon_stats(aggregate, label, hkey).get("avg_return")
         for label in risk_labels
     ]
     pos_dd = [
-        ((aggregate.get(label) or {}).get("forward") or {}).get(hkey, {}).get("avg_max_drawdown")
+        _forward_horizon_stats(aggregate, label, hkey).get("avg_max_drawdown")
         for label in positive_labels
     ]
     risk_dd = [
-        ((aggregate.get(label) or {}).get("forward") or {}).get(hkey, {}).get("avg_max_drawdown")
+        _forward_horizon_stats(aggregate, label, hkey).get("avg_max_drawdown")
         for label in risk_labels
     ]
     pos_return_mean = _mean([_safe_float(x) for x in pos_returns if x is not None])
@@ -1189,19 +1218,19 @@ def _acceptance_read(windows: list[dict[str, Any]], *, horizons: list[int]) -> d
     direction_ok_windows = 0
     direction_total_windows = 0
     for window in windows:
-        stats = window.get("forward_stats_core") or {}
+        stats = _safe_dict(window.get("forward_stats_core"))
         wr_pos = _mean(
             [
-                _safe_float((((stats.get(label) or {}).get("forward") or {}).get(hkey) or {}).get("avg_return"))
+                _safe_float(_forward_horizon_stats(stats, label, hkey).get("avg_return"))
                 for label in positive_labels
-                if (((stats.get(label) or {}).get("forward") or {}).get(hkey) or {}).get("avg_return") is not None
+                if _forward_horizon_stats(stats, label, hkey).get("avg_return") is not None
             ]
         )
         wr_risk = _mean(
             [
-                _safe_float((((stats.get(label) or {}).get("forward") or {}).get(hkey) or {}).get("avg_return"))
+                _safe_float(_forward_horizon_stats(stats, label, hkey).get("avg_return"))
                 for label in risk_labels
-                if (((stats.get(label) or {}).get("forward") or {}).get(hkey) or {}).get("avg_return") is not None
+                if _forward_horizon_stats(stats, label, hkey).get("avg_return") is not None
             ]
         )
         if wr_pos is None or wr_risk is None:
@@ -1244,7 +1273,7 @@ def _acceptance_read(windows: list[dict[str, Any]], *, horizons: list[int]) -> d
     }
 
 
-def _score_acceptance_read(windows: list[dict[str, Any]], *, horizons: list[int]) -> dict[str, Any]:
+def _score_acceptance_read(windows: JsonRows, *, horizons: list[int]) -> JsonDict:
     hkey = "5" if 5 in horizons else str(int(horizons[0]))
     score_names = (
         "startup_strength",
@@ -1252,7 +1281,7 @@ def _score_acceptance_read(windows: list[dict[str, Any]], *, horizons: list[int]
         "distribution_risk_score",
         "breakdown_risk_score",
     )
-    score_rows: dict[str, dict[str, Any]] = {}
+    score_rows: JsonDictBySymbol = {}
     passed_scores = 0
     for score_name in score_names:
         high_returns: list[float] = []
@@ -1263,12 +1292,13 @@ def _score_acceptance_read(windows: list[dict[str, Any]], *, horizons: list[int]
         low_count = 0
         direction_ok_windows = 0
         measured_windows = 0
+        score_core_for_readout: JsonDict = {}
         for window in windows:
-            core = _safe_dict(_safe_dict(window.get("score_bucket_stats_core")).get(score_name))
-            high = _safe_dict(_safe_dict(_safe_dict(core.get("high")).get("forward")).get(hkey))
-            low = _safe_dict(_safe_dict(_safe_dict(core.get("very_low")).get("forward")).get(hkey))
-            hn = int(high.get("sample_count") or 0)
-            ln = int(low.get("sample_count") or 0)
+            score_core_for_readout = _safe_dict(_safe_dict(window.get("score_bucket_stats_core")).get(score_name))
+            high = _score_bucket_horizon_stats(window, score_name, "high", hkey)
+            low = _score_bucket_horizon_stats(window, score_name, "very_low", hkey)
+            hn = _safe_int(high.get("sample_count"))
+            ln = _safe_int(low.get("sample_count"))
             high_return = _safe_optional_float(high.get("avg_return"))
             low_return = _safe_optional_float(low.get("avg_return"))
             high_drawdown = _safe_optional_float(high.get("avg_max_drawdown"))
@@ -1311,8 +1341,8 @@ def _score_acceptance_read(windows: list[dict[str, Any]], *, horizons: list[int]
             forward_path_stability_score,
         )
         score_rows[score_name] = {
-            "bucket_mode": core.get("bucket_mode") or "unknown",
-            "bucket_thresholds": core.get("bucket_thresholds") or {},
+            "bucket_mode": score_core_for_readout.get("bucket_mode") or "unknown",
+            "bucket_thresholds": _safe_dict(score_core_for_readout.get("bucket_thresholds")),
             "high_bucket_sample_count": int(high_count),
             "very_low_bucket_sample_count": int(low_count),
             "high_bucket_avg_return": high_ret_mean,
@@ -1331,7 +1361,7 @@ def _score_acceptance_read(windows: list[dict[str, Any]], *, horizons: list[int]
     checks = {
         "at_least_two_scores_have_high_vs_very_low_separation": passed_scores >= 2,
         "all_scores_have_some_bucket_coverage": all(
-            int(v.get("high_bucket_sample_count") or 0) > 0 and int(v.get("very_low_bucket_sample_count") or 0) > 0
+            _safe_int(v.get("high_bucket_sample_count")) > 0 and _safe_int(v.get("very_low_bucket_sample_count")) > 0
             for v in score_rows.values()
         ),
     }
@@ -1348,11 +1378,11 @@ def _score_acceptance_read(windows: list[dict[str, Any]], *, horizons: list[int]
 
 def _build_report_quality_summary(
     *,
-    windows: list[dict[str, Any]],
-    score_acceptance: dict[str, Any],
+    windows: JsonRows,
+    score_acceptance: Mapping[str, object],
     window_count_requested: int,
     window_count_ready: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     window_missing_features: list[str] = []
     degraded_window_count = 0
     row_total_count = 0
@@ -1397,7 +1427,7 @@ def _build_report_quality_summary(
     }
 
 
-def build_structure_intent_refresh_summary(raw: object) -> dict[str, Any]:
+def build_structure_intent_refresh_summary(raw: object) -> JsonDict:
     if not isinstance(raw, dict):
         return {
             "status": "missing_structure_intent_report",
@@ -1406,6 +1436,8 @@ def build_structure_intent_refresh_summary(raw: object) -> dict[str, Any]:
     results = _safe_dict(raw.get("results"))
     score_acceptance = _safe_dict(results.get("score_acceptance_read"))
     artifacts = _safe_dict(raw.get("artifacts"))
+    window_count_ready = _safe_int(results.get("window_count_ready"))
+    window_count_requested = _safe_int(results.get("window_count_requested"))
     return {
         "status": str(raw.get("status") or ""),
         "mode": str(raw.get("mode") or ""),
@@ -1413,9 +1445,9 @@ def build_structure_intent_refresh_summary(raw: object) -> dict[str, Any]:
         "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
         "phase1c_allowed": bool(score_acceptance.get("phase1c_allowed", False)),
         "score_acceptance_status": str(score_acceptance.get("status") or ""),
-        "window_count_ready": int(results.get("window_count_ready") or 0),
-        "window_count_requested": int(results.get("window_count_requested") or 0),
-        "coverage_ratio": _pct(int(results.get("window_count_ready") or 0), int(results.get("window_count_requested") or 0)),
+        "window_count_ready": window_count_ready,
+        "window_count_requested": window_count_requested,
+        "coverage_ratio": _pct(window_count_ready, window_count_requested),
         "quality_status": "ready" if bool(score_acceptance.get("phase1c_allowed", False)) else "degraded",
         "missing_required_features": [],
         "producer_task_type": str(raw.get("producer_task_type") or ""),
@@ -1439,7 +1471,7 @@ def generate_structure_intent_phase1a_probe_report(
     write: bool = False,
     producer_task_type: str | None = None,
     producer_trace_id: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """
     Build a Phase 1a research-only probe for structure intent labels.
 
@@ -1511,12 +1543,12 @@ def generate_structure_intent_phase1a_probe_report(
         "formal_use_allowed": False,
         "coverage_ratio": report_quality.get("coverage_ratio"),
         "avg_row_coverage_ratio": report_quality.get("avg_row_coverage_ratio"),
-        "missing_required_features": list(report_quality.get("missing_required_features") or []),
+        "missing_required_features": _safe_list(report_quality.get("missing_required_features")),
         "quality_status": str(report_quality.get("quality_status") or "degraded"),
-        "degraded_window_count": int(report_quality.get("degraded_window_count") or 0),
-        "row_total_count_preview": int(report_quality.get("row_total_count_preview") or 0),
-        "row_degraded_count_preview": int(report_quality.get("row_degraded_count_preview") or 0),
-        "row_degraded_ratio_preview": float(report_quality.get("row_degraded_ratio_preview") or 0.0),
+        "degraded_window_count": _safe_int(report_quality.get("degraded_window_count")),
+        "row_total_count_preview": _safe_int(report_quality.get("row_total_count_preview")),
+        "row_degraded_count_preview": _safe_int(report_quality.get("row_degraded_count_preview")),
+        "row_degraded_ratio_preview": _safe_float(report_quality.get("row_degraded_ratio_preview"), 0.0),
         "producer_task_type": str(producer_task_type or DEFAULT_PRODUCER_TASK_TYPE).strip()
         or DEFAULT_PRODUCER_TASK_TYPE,
         "producer_trace_id": str(producer_trace_id or "").strip(),

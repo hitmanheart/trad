@@ -13,11 +13,13 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 SCHEMA_VERSION = "cognitive_asset_manifest_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
+
+JsonObject = dict[str, object]
 
 
 class CognitiveAssetSpec(TypedDict):
@@ -131,12 +133,12 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonObject) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
@@ -160,7 +162,7 @@ def generate_cognitive_asset_manifest(
     input_root: str | Path = DEFAULT_INPUT_ROOT,
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     write: bool = False,
-) -> dict[str, Any]:
+) -> JsonObject:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     out_last = output_root_path / "review" / "cognitive_asset_manifest_last.json"
@@ -174,9 +176,9 @@ def generate_cognitive_asset_manifest(
     for order, spec in enumerate(_ASSET_SPECS, start=1):
         snapshot_path = input_root_path / spec["snapshot_path"]
         history_dir = input_root_path / spec["history_dir"]
-        payload = _try_read_json(snapshot_path)
-        exists = isinstance(payload, dict)
-        as_of_date = _extract_as_of_date(payload)
+        asset_payload = _try_read_json(snapshot_path)
+        exists = isinstance(asset_payload, dict)
+        as_of_date = _extract_as_of_date(asset_payload)
         if not resolved_as_of_date and as_of_date:
             resolved_as_of_date = as_of_date
         descriptor: CognitiveAssetRow = {
@@ -195,7 +197,7 @@ def generate_cognitive_asset_manifest(
         if bool(spec["required"]) and not exists:
             missing_required_assets.append(str(spec["key"]))
 
-    payload = {
+    payload: JsonObject = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok" if not missing_required_assets else "missing_required_assets",

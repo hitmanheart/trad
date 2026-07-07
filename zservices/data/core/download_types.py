@@ -6,7 +6,9 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class DownloadStatus(Enum):
@@ -25,7 +27,7 @@ class GapInfo:
     start_date: datetime | str
     end_date: datetime | str
     gap_days: int = 0
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -37,7 +39,7 @@ class GapAnalysisResult:
     total_gaps: int
     estimated_time_minutes: float
     estimated_volume_mb: int
-    diagnosis: dict[str, Any] = field(default_factory=dict)
+    diagnosis: JsonDict = field(default_factory=dict)
     trace_id: str | None = None
 
 
@@ -51,7 +53,7 @@ class DownloadResult:
     failed_symbols: list[str] = field(default_factory=list)
     duration_seconds: float | None = None
     error_message: str | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -61,8 +63,8 @@ class ValidationReport:
     is_valid: bool
     total_records: int
     invalid_records: int
-    validation_errors: list[dict[str, Any]] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    validation_errors: JsonRows = field(default_factory=list)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 class DownloadError(Exception):

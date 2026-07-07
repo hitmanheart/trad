@@ -8,7 +8,6 @@ import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -20,6 +19,9 @@ from share.contracts.model_version_contracts import (
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.sector.sector_feature_provider import SectorFeatureProvider
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
@@ -30,9 +32,9 @@ def run_scheduled_sector_env_training_job(
     window_days: int = 365,
     as_of_date: str | None = None,
     trigger_source: str = "manual",
-    extra_metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    meta = dict(extra_metadata or {})
+    extra_metadata: JsonDict | None = None,
+) -> JsonDict:
+    meta: JsonDict = dict(extra_metadata or {})
     meta.setdefault("calibration_version", SECTOR_ENV_CALIBRATION_VERSION)
     meta.setdefault("summary_feature_set_version", SECTOR_ENV_SUMMARY_FEATURE_SET_VERSION)
     meta.setdefault("manifest_schema_version", SECTOR_ENV_MANIFEST_SCHEMA_VERSION)
@@ -58,7 +60,7 @@ def run_scheduled_sector_env_training_job(
             return float(default)
         return float(series.quantile(q))
 
-    calibration = {
+    calibration: dict[str, float] = {
         "heat_strength_low": _quantile("sector_heat_strength", 0.3, -0.2),
         "heat_strength_high": _quantile("sector_heat_strength", 0.7, 0.2),
         "breadth_baseline": _quantile("sector_breadth_ratio", 0.5, 0.5),
@@ -70,7 +72,7 @@ def run_scheduled_sector_env_training_job(
     data_start_date = str(frame.index.min().date()) if len(frame.index) else ""
     data_end_date = str(frame.index.max().date()) if len(frame.index) else ""
     summary_rows = int(len(frame))
-    payload = {
+    payload: JsonDict = {
         "job_id": model_version_id,
         "status": "completed",
         "trigger_source": str(trigger_source),
@@ -107,13 +109,18 @@ def run_scheduled_sector_env_training_job(
         encoding="utf-8",
     )
     history_path = Path("runtime_data") / "sector_env_training_history.json"
-    history: list[dict[str, Any]] = []
+    history: JsonRows = []
     if history_path.exists():
         try:
-            history = json.loads(history_path.read_text(encoding="utf-8"))
+            raw_history = json.loads(history_path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
-            history = []
-    history = [x for x in history if isinstance(x, dict)]
+            raw_history = []
+        if isinstance(raw_history, list):
+            history = [
+                {str(key): value for key, value in row.items()}
+                for row in raw_history
+                if isinstance(row, dict)
+            ]
     history.append(
         {
             "model_version_id": model_version_id,

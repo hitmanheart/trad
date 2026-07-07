@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
@@ -24,6 +24,9 @@ from zservices.market_env.validation_report_utils import (
     _summarize_future_by_label,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 class _ValidationConfigLike(Protocol):
     @property
@@ -33,11 +36,11 @@ class _ValidationConfigLike(Protocol):
     def turn_tolerance_days(self) -> int: ...
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -65,7 +68,7 @@ def _evaluate_turn_points(
     predicted_dates: list[pd.Timestamp],
     *,
     tolerance_days: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     actual = [pd.Timestamp(x).normalize() for x in actual_dates]
     predicted = [pd.Timestamp(x).normalize() for x in predicted_dates]
     matched_actual: set[int] = set()
@@ -91,7 +94,7 @@ def _evaluate_turn_points(
     predicted_count = int(len(predicted))
     false_positive_count = int(max(predicted_count - len(matched_predicted), 0))
     missed_count = int(max(actual_count - captured_count, 0))
-    missed_samples: list[dict[str, Any]] = []
+    missed_samples: JsonRows = []
     for actual_idx, actual_date in enumerate(actual):
         if actual_idx in matched_actual:
             continue
@@ -130,7 +133,7 @@ def _evaluate_turn_points(
     }
 
 
-def _build_turning_delta(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+def _build_turning_delta(left: JsonDict, right: JsonDict) -> JsonDict:
     left_turning = _as_dict(left.get("turning_points"))
     right_turning = _as_dict(right.get("turning_points"))
     left_missed_samples = _as_list(left_turning.get("missed_turn_samples"))
@@ -149,6 +152,12 @@ def _build_turning_delta(left: dict[str, Any], right: dict[str, Any]) -> dict[st
     left_capture_rate = _safe_float(left_turning.get("capture_rate"))
     right_false_positive_rate = _safe_float(right_turning.get("false_positive_rate"))
     left_false_positive_rate = _safe_float(left_turning.get("false_positive_rate"))
+    right_captured_count = int(_safe_float(right_turning.get("captured_count")) or 0)
+    left_captured_count = int(_safe_float(left_turning.get("captured_count")) or 0)
+    right_missed_count = int(_safe_float(right_turning.get("missed_count")) or 0)
+    left_missed_count = int(_safe_float(left_turning.get("missed_count")) or 0)
+    right_predicted_count = int(_safe_float(right_turning.get("predicted_count")) or 0)
+    left_predicted_count = int(_safe_float(left_turning.get("predicted_count")) or 0)
     return {
         "apply_path": "readonly_or_zero_behavior",
         "facts_only": True,
@@ -160,15 +169,9 @@ def _build_turning_delta(left: dict[str, Any], right: dict[str, Any]) -> dict[st
             if right_capture_rate is not None and left_capture_rate is not None
             else None
         ),
-        "captured_count_delta": int(
-            (right_turning.get("captured_count") or 0) - (left_turning.get("captured_count") or 0)
-        ),
-        "missed_count_delta": int(
-            (right_turning.get("missed_count") or 0) - (left_turning.get("missed_count") or 0)
-        ),
-        "predicted_count_delta": int(
-            (right_turning.get("predicted_count") or 0) - (left_turning.get("predicted_count") or 0)
-        ),
+        "captured_count_delta": int(right_captured_count - left_captured_count),
+        "missed_count_delta": int(right_missed_count - left_missed_count),
+        "predicted_count_delta": int(right_predicted_count - left_predicted_count),
         "false_positive_rate_delta": (
             float(right_false_positive_rate - left_false_positive_rate)
             if right_false_positive_rate is not None and left_false_positive_rate is not None
@@ -211,7 +214,7 @@ def _compute_run_lengths(values: pd.Series) -> list[int]:
     return runs
 
 
-def _summarize_run_lengths(values: pd.Series) -> dict[str, Any]:
+def _summarize_run_lengths(values: pd.Series) -> JsonDict:
     runs = _compute_run_lengths(values)
     if not runs:
         return {
@@ -288,7 +291,7 @@ def _turn_guard_mask(
     frame: pd.DataFrame,
     labels: pd.Series,
     config: _ValidationConfigLike,
-) -> tuple[pd.Series, dict[str, Any]]:
+) -> tuple[pd.Series, JsonDict]:
     trend_direction_change = _is_trend_turn_risk(labels)
     rsi_shock = _numeric_abs_change_exceeds(frame, "rsi_5d_change", 12.0)
     position_switch = _is_60d_position_switch_risk(frame)
@@ -331,7 +334,7 @@ def _turn_guarded_trailing_majority_smooth(
     config: _ValidationConfigLike,
     window: int = 3,
     base_candidate: str = "low_volatility_boundary_expression_readonly",
-) -> tuple[pd.Series, dict[str, Any]]:
+) -> tuple[pd.Series, JsonDict]:
     smoothed = _trailing_majority_smooth(values, window=window)
     guard_mask, guard_summary = _turn_guard_mask(frame, values, config)
     guarded = smoothed.copy()
@@ -353,7 +356,7 @@ def _summarize_low_confidence(
     *,
     actual_turn_dates: list[pd.Timestamp],
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce")
     mask = conf < float(config.low_confidence_threshold)
     count = int(mask.sum())
@@ -390,7 +393,7 @@ def _summarize_label_candidate(
     horizons: tuple[int, ...],
     actual_turn_dates: list[pd.Timestamp],
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     normalized = labels.map(_normalize_candidate_semantic_label)
     semantic_rate = float((normalized == proxy).mean()) if len(frame) else None
     run_summary = _summarize_run_lengths(normalized)
@@ -434,7 +437,7 @@ def _summarize_label_candidate(
     }
 
 
-def _candidate_metric_delta(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+def _candidate_metric_delta(left: JsonDict, right: JsonDict) -> JsonDict:
     left_runs = _as_dict(left.get("run_lengths"))
     right_runs = _as_dict(right.get("run_lengths"))
     right_semantic_rate = _safe_float(right.get("semantic_agreement_rate"))
@@ -487,11 +490,11 @@ def _build_weak_label_turn_miss_rootcause_review(
     weak_labels: pd.Series,
     actual_turn_dates: list[pd.Timestamp],
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     normalized_labels = weak_labels.map(_normalize_candidate_semantic_label)
     predicted_turn_dates = _detect_candidate_label_turn_dates(frame, normalized_labels)
     tolerance = pd.Timedelta(days=int(config.turn_tolerance_days))
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     reason_counts: dict[str, int] = {}
     trade_dates = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
     for actual_date in actual_turn_dates:
@@ -580,7 +583,7 @@ def _build_market_env_label_candidate_paired_review(
     horizons: tuple[int, ...],
     actual_turn_dates: list[pd.Timestamp],
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     weak_turn_guarded, guard_summary = _turn_guarded_trailing_majority_smooth(
         frame,
         proxy,
@@ -686,7 +689,7 @@ def _build_market_env_label_candidate_paired_review(
     }
 
 
-def _build_market_env_model_label_repair_design_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_market_env_model_label_repair_design_review(report: JsonDict) -> JsonDict:
     flatness = _as_dict(report.get("confidence_probability_flatness_calibration_review"))
     semantic_boundary = _as_dict(report.get("probability_top1_label_semantic_boundary_candidate_review"))
     four_axis = _as_dict(report.get("market_env_four_axis_boundary_candidate_review"))
@@ -716,8 +719,8 @@ def _build_market_env_model_label_repair_design_review(report: dict[str, Any]) -
         low_vol_spec.get("confidence_calibration_version_draft")
         or "market_env_confidence_calibration_candidate_v1_readonly"
     )
-    has_boundary_evidence = int(four_axis_scope.get("sample_count_total") or 0) > 0
-    has_design_evidence = int(medium_scope.get("sample_count") or 0) > 0 or bool(
+    has_boundary_evidence = int(_safe_float(four_axis_scope.get("sample_count_total")) or 0) > 0
+    has_design_evidence = int(_safe_float(medium_scope.get("sample_count")) or 0) > 0 or bool(
         medium_design.get("axis_assignment_rows")
     )
     status = (
@@ -901,7 +904,7 @@ def _build_market_env_model_label_repair_design_review(report: dict[str, Any]) -
     }
 
 
-def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_market_env_shadow_training_spec_review(report: JsonDict) -> JsonDict:
     design = _as_dict(report.get("market_env_model_label_repair_design_review"))
     low_vol_spec = _as_dict(report.get("low_volatility_rebuild_candidate_spec_review"))
     observation_spec = _as_dict(report.get("axis_observation_candidate_spec_review"))
@@ -1003,8 +1006,8 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
             ),
             "candidate_manifest_fields": list(
                 dict.fromkeys(
-                    list(design_artifact.get("future_manifest_fields") or [])
-                    + list(low_vol_artifact.get("future_manifest_fields") or [])
+                    _as_list(design_artifact.get("future_manifest_fields"))
+                    + _as_list(low_vol_artifact.get("future_manifest_fields"))
                     + [
                         "shadow_training_spec_version",
                         "training_run_allowed_now",
@@ -1022,7 +1025,7 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
             "plan_version": "market_env_shadow_training_validation_plan_v1_readonly",
             "primary_metrics": list(
                 dict.fromkeys(
-                    list(low_vol_validation.get("primary_metrics") or [])
+                    _as_list(low_vol_validation.get("primary_metrics"))
                     + [
                         "five_axis_acceptance_not_worse",
                         "probability_flat_distribution_rate_not_worse",
@@ -1032,7 +1035,7 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
             ),
             "safety_metrics": list(
                 dict.fromkeys(
-                    list(low_vol_validation.get("safety_metrics") or [])
+                    _as_list(low_vol_validation.get("safety_metrics"))
                     + [
                         "no_formal_consumer_change",
                         "active_pointer_unchanged",
@@ -1085,9 +1088,9 @@ def _build_market_env_shadow_training_spec_review(report: dict[str, Any]) -> dic
 def _build_market_env_shadow_run_preflight_readiness(
     *,
     design_ready: bool,
-    small_repair: dict[str, Any],
-    boundary_gate: dict[str, Any],
-) -> dict[str, Any]:
+    small_repair: JsonDict,
+    boundary_gate: JsonDict,
+) -> JsonDict:
     acceptance_policy = _as_dict(small_repair.get("acceptance_policy"))
     negative_control = _as_dict(small_repair.get("current_failed_shadow_candidate_read"))
     transition_alignment = _as_dict(small_repair.get("transition_false_positive_target_alignment_read"))
@@ -1117,7 +1120,7 @@ def _build_market_env_shadow_run_preflight_readiness(
         or boundary_gate.get("ready_for_shadow_spec") is True
     )
     boundary_gate_training_blocked = bool(boundary_gate.get("ready_for_training_run") is False)
-    boundary_training_blockers = list(boundary_gate.get("training_blockers") or [])
+    boundary_training_blockers = _as_list(boundary_gate.get("training_blockers"))
     boundary_evidence = _as_dict(boundary_gate.get("candidate_no_write_evidence_read"))
     future_shadow_run_gate = _as_dict(acceptance_policy.get("future_shadow_run_gate"))
     checks = [

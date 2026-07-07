@@ -16,7 +16,7 @@ import json
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import NotRequired, TypedDict
 
 from zservices.trading.trading_plan_generation_shared import (
     resolve_current_formal_team_plan_path,
@@ -26,6 +26,8 @@ RUNTIME_DIR = Path("runtime_data")
 PAPER_LAST_DEFAULT = RUNTIME_DIR / "paper_trading_last.json"
 OUT_LAST_DEFAULT = RUNTIME_DIR / "paper_trading_feedback_last.json"
 CONFIG_PATH_DEFAULT = Path("config/system/paper_feedback_gate_config.json")
+
+JsonObject = dict[str, object]
 
 
 class PaperFeedbackGateConfig(TypedDict):
@@ -122,7 +124,7 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _safe_read_json_dict(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
@@ -166,7 +168,7 @@ def _as_dict(value: object) -> Mapping[str, object]:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 

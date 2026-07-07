@@ -338,6 +338,53 @@ def test_resolve_explicit_compare_baseline_by_trader_reads_manifest_identity(tmp
     assert source_map == {"stable": "explicit_run_id"}
 
 
+def test_resolve_explicit_compare_baseline_by_trader_reads_optuna_trial_manifest(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    run_dir = (
+        repo_root
+        / "runtime_data"
+        / "experiments"
+        / "optuna"
+        / "study_a"
+        / "trial_runtime"
+        / "trial_000"
+        / "training_runs"
+        / "rl_trend_trial"
+    )
+    manifest_path = run_dir / "manifest.json"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_trend_trial",
+                "trader_type": "trend",
+                "as_of_date": "2026-07-03",
+                "stages": {"artifact": {"artifact_id": "artifact_trend_trial"}},
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(repo_root)
+
+    run_map, manifest_map, artifact_map, as_of_date_map, source_map = _resolve_explicit_compare_baseline_by_trader(
+        raw_mapping="trend=rl_trend_trial",
+        traders=["trend"],
+    )
+
+    assert run_map == {"trend": "rl_trend_trial"}
+    assert manifest_map == {
+        "trend": "/app/runtime_data/experiments/optuna/study_a/trial_runtime/trial_000/training_runs/rl_trend_trial/manifest.json"
+    }
+    assert artifact_map == {"trend": "artifact_trend_trial"}
+    assert as_of_date_map == {"trend": "2026-07-03"}
+    assert source_map == {"trend": "explicit_run_id"}
+
+
 def test_resolve_selection_artifact_path_from_run_id_by_trader_reads_selection_file(tmp_path: Path, monkeypatch) -> None:
     repo_root = tmp_path / "repo"
     run_dir = repo_root / "runtime_data" / "training_runs" / "rl_stable_same_day"
@@ -352,6 +399,36 @@ def test_resolve_selection_artifact_path_from_run_id_by_trader_reads_selection_f
     )
 
     assert out == {"stable": "/app/runtime_data/training_runs/rl_stable_same_day/selection_symbols.json"}
+
+
+def test_resolve_selection_artifact_path_from_run_id_by_trader_reads_optuna_trial_selection(
+    tmp_path: Path, monkeypatch
+) -> None:
+    repo_root = tmp_path / "repo"
+    run_dir = (
+        repo_root
+        / "runtime_data"
+        / "experiments"
+        / "optuna"
+        / "study_a"
+        / "trial_runtime"
+        / "trial_000"
+        / "training_runs"
+        / "rl_trend_trial"
+    )
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "manifest.json").write_text("{}\n", encoding="utf-8")
+    (run_dir / "selection_symbols.json").write_text("{\"schema_version\":1}\n", encoding="utf-8")
+    monkeypatch.chdir(repo_root)
+
+    out = _resolve_selection_artifact_path_from_run_id_by_trader(
+        raw_mapping="trend=rl_trend_trial",
+        traders=["trend"],
+    )
+
+    assert out == {
+        "trend": "/app/runtime_data/experiments/optuna/study_a/trial_runtime/trial_000/training_runs/rl_trend_trial/selection_symbols.json"
+    }
 
 
 def test_resolve_continue_overrides_from_run_id_by_trader_reads_manifest_identity(tmp_path: Path, monkeypatch) -> None:

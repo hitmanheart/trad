@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections import defaultdict
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -22,6 +21,9 @@ from share.types import ValidationSeverity
 from share.types.validation_types import ValidationResult
 from share.validation import validate_dataframe_contract
 from zinfra.logging import get_logger
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _optional_bool(value: object) -> bool | None:
@@ -44,7 +46,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
         self._default_level = ValidationLevel.NORMAL
         self._rules: dict[str, list[tuple[int, ValidationRule]]] = defaultdict(list)
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         return {"status": "healthy", "rules": sum(len(v) for v in self._rules.values())}
 
     def validate_dataframe(
@@ -170,18 +172,22 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
         data: object,
         *,
         row_limit: int | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         """把输入收敛成可供规则逐条执行的记录列表。"""
-        records: list[dict[str, Any]]
+        records: JsonRows
         if isinstance(data, pd.DataFrame):
             records = [
                 {str(key): value for key, value in row.items()}
                 for row in data.to_dict(orient="records")
             ]
         elif isinstance(data, dict):
-            records = [dict(data)]
+            records = [{str(key): value for key, value in data.items()}]
         elif isinstance(data, list):
-            records = [dict(item) for item in data if isinstance(item, dict)]
+            records = [
+                {str(key): value for key, value in item.items()}
+                for item in data
+                if isinstance(item, dict)
+            ]
         else:
             return []
 
@@ -215,7 +221,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
 
         errors = list(getattr(result, "errors", []) or [])
         warnings = list(getattr(result, "warnings", []) or [])
-        context = {
+        context: JsonDict = {
             "data_type": data_type,
             "rule_name": rule_name,
             "priority": priority,
@@ -255,8 +261,14 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
             1 for issue in combined_issues if getattr(issue, "severity", None) == ValidationSeverity.WARNING
         )
 
-        summary = dict(getattr(base_report, "summary", {}) or {})
-        sources = list(summary.get("validation_sources", []) or [])
+        raw_summary = getattr(base_report, "summary", {}) or {}
+        summary: JsonDict = (
+            {str(key): value for key, value in raw_summary.items()}
+            if isinstance(raw_summary, dict)
+            else {}
+        )
+        raw_sources = summary.get("validation_sources")
+        sources = [str(item) for item in raw_sources] if isinstance(raw_sources, list) else []
         if "registered_rules" not in sources:
             sources.append("registered_rules")
         summary["validation_sources"] = sources
@@ -397,7 +409,7 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
                 if self._get_rule_name(pair[1]) != rule_name
             ]
 
-    def get_registered_rules(self, data_type: str | None = None) -> dict[str, Any]:
+    def get_registered_rules(self, data_type: str | None = None) -> dict[str, list[str]]:
         if data_type is None:
             return {k: [self._get_rule_name(r) for _, r in v] for k, v in self._rules.items()}
         return {str(data_type): [self._get_rule_name(r) for _, r in self._rules.get(str(data_type), [])]}
@@ -411,8 +423,8 @@ class UnifiedDataValidationService(IUnifiedDataValidationService):
     def clear_cache(self) -> None:
         return
 
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> JsonDict:
         return {"enabled": False, "items": 0}
 
-    def get_performance_metrics(self) -> dict[str, Any]:
+    def get_performance_metrics(self) -> JsonDict:
         return {}

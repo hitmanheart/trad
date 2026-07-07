@@ -30,6 +30,7 @@ from ..interfaces.i_unified_service_registry import (
 )
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
 
 
 class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
@@ -334,7 +335,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 logger.error("事件监听器执行失败: %s", e)
 
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> JsonDict:
         """获取注册表统计信息
 
         Returns:

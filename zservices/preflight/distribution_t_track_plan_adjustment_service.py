@@ -11,9 +11,10 @@
 from __future__ import annotations
 
 import csv
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Literal, TypeGuard
+from typing import Literal, TypeGuard, cast
 
 from share.contracts.distribution_risk_contracts import (
     DistributionAdjustmentStatus,
@@ -57,6 +58,9 @@ _HELD_REDUCTION_BY_LEVEL = {
 _BLOCK_NEW_BUY_LEVELS = {"critical", "high"}
 _ADJUSTMENT_USAGE_BOUNDARIES = {"research_only", "formal_candidate", "formal_active"}
 DistributionAdjustmentUsageBoundary = Literal["research_only", "formal_candidate", "formal_active"]
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+JsonDictBySymbol = dict[str, JsonDict]
 
 
 def _is_adjustment_usage_boundary(value: str) -> TypeGuard[DistributionAdjustmentUsageBoundary]:
@@ -74,8 +78,12 @@ def _coerce_float(value: object, *, default: float = 0.0) -> float:
         return float(default)
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return cast(JsonDict, value) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _dedup_keep_order(values: list[str]) -> list[str]:
@@ -113,13 +121,13 @@ def _resolve_baseline_paths(plan_dir: Path) -> tuple[Path | None, Path | None]:
         return visible_formal, None
     return visible_formal, baseline
 
-def _load_plan(path: Path | None) -> dict[str, Any] | None:
+def _load_plan(path: Path | None) -> JsonDict | None:
     if path is None:
         return None
     return try_read_json(path)
 
 
-def _resolve_dragon_tiger_snapshot_status(*, repo_root: Path, trade_date: str) -> dict[str, Any]:
+def _resolve_dragon_tiger_snapshot_status(*, repo_root: Path, trade_date: str) -> JsonDict:
     trade_compact = iso_to_compact(trade_date)
     snapshot_path = repo_root / "trad_data" / "unified" / "raw" / "dragon_tiger" / f"{trade_compact}_dragon_tiger.csv"
     cache_path = repo_root / "trad_data" / "metadata" / "dragon_tiger_list" / "cache.json"
@@ -127,7 +135,7 @@ def _resolve_dragon_tiger_snapshot_status(*, repo_root: Path, trade_date: str) -
     cache_meta = _as_dict(_as_dict(cache_payload).get("metadata"))
     cache_end = normalize_iso_date(_as_dict(cache_meta.get("date_range")).get("end_date"))
 
-    result: dict[str, Any] = {
+    result: JsonDict = {
         "trade_date": normalize_iso_date(trade_date),
         "snapshot_path": snapshot_path.as_posix(),
         "cache_path": cache_path.as_posix(),
@@ -166,14 +174,14 @@ def _resolve_dragon_tiger_snapshot_status(*, repo_root: Path, trade_date: str) -
             result["row_count"] = int(row_count)
             result["file_max_trade_date"] = max_trade
             result["empty_snapshot_completed"] = bool(row_count == 0 and "trade_date" in headers and "ts_code" in headers)
-        if result["row_count"] > 0 and result["file_max_trade_date"] != normalize_iso_date(trade_date):
+        if row_count > 0 and max_trade != normalize_iso_date(trade_date):
             result["reason"] = "dragon_tiger_snapshot_trade_date_mismatch"
             return result
-        if result["row_count"] == 0 and not bool(result["empty_snapshot_completed"]):
+        if row_count == 0 and not bool(result["empty_snapshot_completed"]):
             result["reason"] = "dragon_tiger_snapshot_empty_without_stable_header"
             return result
         result["ready"] = True
-        result["reason"] = "snapshot_ready" if result["row_count"] > 0 else "empty_snapshot_ready"
+        result["reason"] = "snapshot_ready" if row_count > 0 else "empty_snapshot_ready"
         return result
     except (OSError, csv.Error, TypeError, ValueError):
         result["reason"] = "dragon_tiger_snapshot_read_error"
@@ -182,7 +190,7 @@ def _resolve_dragon_tiger_snapshot_status(*, repo_root: Path, trade_date: str) -
 
 def _resolve_watch_symbols(
     *,
-    baseline_plan: dict[str, Any],
+    baseline_plan: Mapping[str, object],
     watch_list_symbols: list[str] | None,
 ) -> list[str]:
     explicit = _dedup_keep_order([str(item) for item in (watch_list_symbols or []) if str(item or "").strip()])
@@ -200,7 +208,7 @@ def _load_fact_map(
     fact_as_of_date: str | None,
     explicit_fact_path: str | Path | None = None,
     repo_root: Path | None = None,
-) -> tuple[dict[str, dict[str, Any]], str | None, dict[str, Any] | None]:
+) -> tuple[JsonDictBySymbol, str | None, JsonDict | None]:
     explicit_path_str = str(explicit_fact_path or "").strip()
     if explicit_path_str:
         explicit_path = Path(explicit_path_str)
@@ -209,7 +217,9 @@ def _load_fact_map(
         payload = try_read_json(explicit_path)
         payload_dict = _as_dict(payload)
         fact_map = _as_dict(payload_dict.get("fact_map"))
-        return {str(k): dict(v) for k, v in fact_map.items() if isinstance(v, dict)}, explicit_path.as_posix(), payload_dict if payload_dict else None
+        return {
+            str(k): _as_dict(v) for k, v in fact_map.items() if isinstance(v, dict)
+        }, explicit_path.as_posix(), payload_dict if payload_dict else None
     payload, path = resolve_runtime_latest_or_history_payload(
         input_root=runtime_root,
         stem="distribution_risk_fact",
@@ -217,7 +227,7 @@ def _load_fact_map(
     )
     payload_dict = _as_dict(payload)
     fact_map = _as_dict(payload_dict.get("fact_map"))
-    return {str(k): dict(v) for k, v in fact_map.items() if isinstance(v, dict)}, path, payload_dict if payload_dict else None
+    return {str(k): _as_dict(v) for k, v in fact_map.items() if isinstance(v, dict)}, path, payload_dict if payload_dict else None
 
 
 def _freeze_distribution_risk_fact_snapshot(
@@ -225,7 +235,7 @@ def _freeze_distribution_risk_fact_snapshot(
     runtime_root: Path,
     as_of_date: str,
     history_stamp: str,
-    fact_payload: dict[str, Any] | None,
+    fact_payload: Mapping[str, object] | None,
     history_keep: int,
 ) -> str:
     if not isinstance(fact_payload, dict) or not fact_payload:
@@ -237,7 +247,7 @@ def _freeze_distribution_risk_fact_snapshot(
     return snapshot_path.as_posix()
 
 
-def _signal_has_position(row: dict[str, Any]) -> bool:
+def _signal_has_position(row: Mapping[str, object]) -> bool:
     if bool(row.get("has_position")):
         return True
     if _coerce_float(row.get("current_position"), default=0.0) > 0.0:
@@ -260,7 +270,7 @@ def _build_risk_reason(fact: DistributionRiskFact) -> str:
     return f"distribution_risk:{fact.risk_level}:{float(score):.1f}"
 
 
-def _risk_snapshot_entry(fact: DistributionRiskFact) -> dict[str, Any]:
+def _risk_snapshot_entry(fact: DistributionRiskFact) -> JsonDict:
     return {
         "risk_level": fact.risk_level,
         "risk_score": fact.risk_score,
@@ -304,11 +314,11 @@ def _build_no_adjustment_reason_codes(stats: dict[str, int]) -> list[str]:
 
 def _apply_signal_adjustments(
     *,
-    baseline_plan: dict[str, Any],
-    fact_map: dict[str, dict[str, Any]],
+    baseline_plan: JsonDict,
+    fact_map: JsonDictBySymbol,
     watch_symbols: list[str],
     usage_boundary: DistributionAdjustmentUsageBoundary,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[JsonDict, JsonDict]:
     final_plan = deepcopy(baseline_plan)
     raw_signals = final_plan.get("signals")
     signals = raw_signals if isinstance(raw_signals, list) else []
@@ -316,10 +326,10 @@ def _apply_signal_adjustments(
 
     adjusted_symbols: list[str] = []
     blocked_symbols: list[str] = []
-    reduced_rows: list[dict[str, Any]] = []
-    blocked_rows: list[dict[str, Any]] = []
+    reduced_rows: JsonRows = []
+    blocked_rows: JsonRows = []
     affected_order_symbols: set[str] = set()
-    risk_snapshot: dict[str, Any] = {}
+    risk_snapshot: JsonDict = {}
     no_adjustment_stats = _init_no_adjustment_diagnostics()
 
     for row in signals:
@@ -426,17 +436,17 @@ def _apply_signal_adjustments(
     trading_plan = final_plan.get("trading_plan")
     trading_plan_dict = trading_plan if isinstance(trading_plan, dict) else {}
     orders = trading_plan_dict.get("orders")
-    kept_orders: list[dict[str, Any]] = []
-    removed_orders: list[dict[str, Any]] = []
+    kept_orders: JsonRows = []
+    removed_orders: JsonRows = []
     if isinstance(orders, list):
         for order in orders:
             if not isinstance(order, dict):
                 continue
             symbol = str(order.get("symbol") or "").strip()
             if symbol and symbol in blocked_symbols:
-                removed_orders.append(dict(order))
+                removed_orders.append(_as_dict(order))
                 continue
-            kept_orders.append(dict(order))
+            kept_orders.append(_as_dict(order))
     if isinstance(trading_plan_dict, dict):
         trading_plan_dict["orders"] = kept_orders
         trading_plan_dict["total_value"] = float(
@@ -496,8 +506,8 @@ def _build_reason_summary(
     dragon_tiger_ready: bool,
     changed: bool,
     blocked_symbols: list[str],
-    reduced_rows: list[dict[str, Any]],
-    no_adjustment_diagnostics: dict[str, Any] | None,
+    reduced_rows: JsonRows,
+    no_adjustment_diagnostics: Mapping[str, object] | None,
 ) -> list[str]:
     reasons: list[str] = []
     reasons.append("dragon_tiger_data_ready" if dragon_tiger_ready else "dragon_tiger_data_not_ready")
@@ -509,7 +519,7 @@ def _build_reason_summary(
         reasons.append("no_distribution_risk_adjustment_triggered")
         codes = [
             str(item)
-            for item in list((no_adjustment_diagnostics or {}).get("reason_codes") or [])
+            for item in _as_list((no_adjustment_diagnostics or {}).get("reason_codes"))
             if str(item).strip()
         ]
         reasons.extend(codes[:3])
@@ -534,7 +544,7 @@ def _final_plan_type_for_usage_boundary(usage_boundary: DistributionAdjustmentUs
     return "research_final_candidate"
 
 
-def _attach_contract_validation(plan: dict[str, Any]) -> list[str]:
+def _attach_contract_validation(plan: JsonDict) -> list[str]:
     try:
         return TradingPlanArtifact.from_dict(plan).validate_minimal()
     except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
@@ -552,7 +562,7 @@ def generate_distribution_t_track_plan_adjustment(
     usage_boundary: DistributionAdjustmentUsageBoundary = "research_only",
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> JsonDict:
     runtime_root_path = Path(runtime_root)
     plan_root_path = Path(plan_root)
     repo_root_path = Path(repo_root)
@@ -751,10 +761,10 @@ def generate_distribution_t_track_plan_adjustment(
         watch_symbols=watch_symbols,
         usage_boundary=resolved_usage_boundary,
     )
-    blocked_symbols = list(summary.get("blocked_symbols") or [])
-    reduced_rows = list(summary.get("reduced_held_rows") or [])
-    adjusted_symbols = list(summary.get("adjusted_symbols") or [])
-    no_adjustment_diagnostics = dict(summary.get("no_adjustment_diagnostics") or {})
+    blocked_symbols = [str(item) for item in _as_list(summary.get("blocked_symbols"))]
+    reduced_rows = [_as_dict(item) for item in _as_list(summary.get("reduced_held_rows"))]
+    adjusted_symbols = [str(item) for item in _as_list(summary.get("adjusted_symbols"))]
+    no_adjustment_diagnostics = _as_dict(summary.get("no_adjustment_diagnostics"))
     changed = bool(adjusted_symbols)
     contract_issues = _attach_contract_validation(final_plan)
     adjustment_status: DistributionAdjustmentStatus = (
@@ -781,9 +791,9 @@ def generate_distribution_t_track_plan_adjustment(
         adjusted_symbols=adjusted_symbols,
         blocked_symbols=blocked_symbols,
         diff_summary={
-            "blocked_buy_rows": list(summary.get("blocked_buy_rows") or []),
+            "blocked_buy_rows": [_as_dict(item) for item in _as_list(summary.get("blocked_buy_rows"))],
             "reduced_held_rows": reduced_rows,
-            "removed_order_symbols": list(summary.get("removed_order_symbols") or []),
+            "removed_order_symbols": [str(item) for item in _as_list(summary.get("removed_order_symbols"))],
             "contract_validation_issues": contract_issues,
             "no_adjustment_diagnostics": no_adjustment_diagnostics,
         },
@@ -794,7 +804,7 @@ def generate_distribution_t_track_plan_adjustment(
             reduced_rows=reduced_rows,
             no_adjustment_diagnostics=no_adjustment_diagnostics,
         ),
-        risk_snapshot=dict(summary.get("risk_snapshot") or {}),
+        risk_snapshot=_as_dict(summary.get("risk_snapshot")),
         usage_boundary=resolved_usage_boundary,
         metadata={
             "track_id": "t_track",

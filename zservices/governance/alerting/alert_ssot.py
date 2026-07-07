@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from zinfra.logging import get_logger
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
@@ -15,6 +15,7 @@ from zinfra.utils.atomic_file_writer import AtomicFileWriter
 logger = get_logger(__name__)
 
 AlertLevel = Literal["info", "warning", "error"]
+JsonDict = dict[str, object]
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,10 +27,10 @@ class AlertFact:
     title: str
     message: str
     dedupe_key: str | None = None
-    evidence: dict[str, Any] | None = None
+    evidence: JsonDict | None = None
 
-    def to_dict(self) -> dict[str, Any]:
-        d: dict[str, Any] = {
+    def to_dict(self) -> JsonDict:
+        d: JsonDict = {
             "alert_id": self.alert_id,
             "event_time_utc": self.event_time_utc,
             "level": self.level,
@@ -79,7 +80,7 @@ def write_alert_fact(
     title: str,
     message: str,
     dedupe_key: str | None = None,
-    evidence: dict[str, Any] | None = None,
+    evidence: JsonDict | None = None,
     event_time_utc: str | None = None,
     project_root: str | Path | None = None,
 ) -> Path | None:

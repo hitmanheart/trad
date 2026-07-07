@@ -7,10 +7,9 @@
 4. 向后兼容: 与现有架构保持兼容"""
 
 from zinfra.logging import get_logger
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
-from enum import Enum
-from typing import Any
 
 from config.data_validation_config import get_validation_config
 from zservices.data.core.metadata_manager import MetadataManager
@@ -22,6 +21,31 @@ from share.types import DataStatusLevel
 from share.types import DataType
 
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _json_dict(raw: object) -> JsonDict:
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): value for key, value in raw.items()}
+
+
+def _str_value(value: object, default: str = "") -> str:
+    if value is None:
+        return default
+    return str(value)
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    try:
+        if isinstance(value, (str, bytes, bytearray, int, float)):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
+
+
 @dataclass
 class DataGapInfo:
     """数据缺口信息"""
@@ -31,7 +55,7 @@ class DataGapInfo:
     missing_days: int
     priority: str = "medium"
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         return {
             "symbol": self.symbol,
@@ -47,7 +71,7 @@ class DataStatusInfo:
     """数据状态信息"""
     status_level: DataStatusLevel
     message: str
-    gaps: list[DataGapInfo] | None = None
+    gaps: list[DataGapInfo] | JsonRows | None = None
     total_symbols: int = 0
     symbols_with_gaps: int = 0
     total_missing_days: int = 0
@@ -59,12 +83,18 @@ class DataStatusInfo:
         if self.gaps is None:
             self.gaps = []
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
+        gap_rows: JsonRows = []
+        for gap in self.gaps or []:
+            if isinstance(gap, DataGapInfo):
+                gap_rows.append(gap.to_dict())
+            else:
+                gap_rows.append(_json_dict(gap))
         return {
             "status_level": self.status_level.value,
             "message": self.message,
-            "gaps": [gap.to_dict() for gap in self.gaps] if self.gaps else [],
+            "gaps": gap_rows,
             "total_symbols": self.total_symbols,
             "symbols_with_gaps": self.symbols_with_gaps,
             "total_missing_days": self.total_missing_days,
@@ -90,7 +120,7 @@ class GapBucketStats:
             + self.bucket_over_20_days
         )
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         return {
             "1_day": self.bucket_1_day,
@@ -104,15 +134,15 @@ class GapBucketStats:
 @dataclass
 class GapAnalysisResult:
     """缺口分析结果"""
-    gaps: list[dict[str, Any]]  # 缺口列表
+    gaps: JsonRows  # 缺口列表
     status_info: DataStatusInfo  # 状态信息
     analysis_time: datetime
     trace_id: str
     bucket_stats: GapBucketStats | None = None  # 统计信息
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
-        result = {
+        result: JsonDict = {
             "gaps": self.gaps,
             "status_info": self.status_info.to_dict(),
             "analysis_time": self.analysis_time.isoformat(),
@@ -141,7 +171,7 @@ class UnifiedDataStatusService:
     """
 
     @staticmethod
-    def convert_gaps_to_ui_format(gaps):
+    def convert_gaps_to_ui_format(gaps: object) -> JsonRows:
         """
         将GapInfo对象列表转换为UI层可识别的字典列表
         Args:
@@ -151,12 +181,14 @@ class UnifiedDataStatusService:
         """
         if not gaps:
             return []
+        if not isinstance(gaps, Iterable) or isinstance(gaps, (str, bytes)):
+            return []
 
-        converted_gaps = []
+        converted_gaps: JsonRows = []
         for gap in gaps:
             if isinstance(gap, dict):
                 # 已经是字典，需要标准化字段
-                gap_dict = gap.copy()
+                gap_dict = _json_dict(gap)
                 # 将gap_days转换为missing_days以兼容UI
                 if "gap_days" in gap_dict and "missing_days" not in gap_dict:
                     gap_dict["missing_days"] = gap_dict.pop("gap_days")
@@ -168,32 +200,36 @@ class UnifiedDataStatusService:
                 # GapInfo对象，动态转换
                 converted_gaps.append(
                     {
-                        "symbol": getattr(gap, "symbol", "N/A"),
-                        "start_date": str(getattr(gap, "start_date", "N/A")),
-                        "end_date": str(getattr(gap, "end_date", "N/A")),
-                        "missing_days": getattr(gap, "gap_days", getattr(gap, "missing_days", 0)),
-                        "priority": getattr(gap, "priority", "medium"),
-                        "data_type": getattr(gap, "data_type", "unknown"),
+                        "symbol": _str_value(getattr(gap, "symbol", "N/A"), "N/A"),
+                        "start_date": _str_value(getattr(gap, "start_date", "N/A"), "N/A"),
+                        "end_date": _str_value(getattr(gap, "end_date", "N/A"), "N/A"),
+                        "missing_days": _int_value(
+                            getattr(gap, "gap_days", getattr(gap, "missing_days", 0))
+                        ),
+                        "priority": _str_value(getattr(gap, "priority", "medium"), "medium"),
+                        "data_type": _str_value(getattr(gap, "data_type", "unknown"), "unknown"),
                     }
                 )
             else:
                 # 未知类型，尝试基本属性
-                gap_dict = {}
+                fallback_gap_dict: JsonDict = {}
                 for attr in [
                     "symbol", "start_date", "end_date", "missing_days", "priority", "data_type"
                 ]:
                     if hasattr(gap, attr):
                         value = getattr(gap, attr)
                         if attr in ["start_date", "end_date"]:
-                            gap_dict[attr] = str(value)
+                            fallback_gap_dict[attr] = _str_value(value)
+                        elif attr == "missing_days":
+                            fallback_gap_dict[attr] = _int_value(value)
                         else:
-                            gap_dict[attr] = value
+                            fallback_gap_dict[attr] = value
                     else:
-                        gap_dict[attr] = (
+                        fallback_gap_dict[attr] = (
                             "N/A" if attr in ["symbol", "start_date", "end_date", "priority", "data_type"]
                             else 0
                         )
-                converted_gaps.append(gap_dict)
+                converted_gaps.append(fallback_gap_dict)
 
         return converted_gaps
 
@@ -224,7 +260,7 @@ class UnifiedDataStatusService:
         *,
         data_type_str: str,
         trace_id: str,
-    ) -> tuple[int, Any]:
+    ) -> tuple[int, object | None]:
         """SSOT-only：返回 file_count 与 latest_date（用于状态页/诊断，不参与业务语义）。"""
         try:
             dt = DataType.from_string(str(data_type_str))
@@ -238,7 +274,7 @@ class UnifiedDataStatusService:
         return 0, None
 
     @staticmethod
-    def _format_status_datetime(value: Any) -> str | None:
+    def _format_status_datetime(value: object) -> str | None:
         if value is None:
             return None
         if hasattr(value, "strftime"):
@@ -247,7 +283,7 @@ class UnifiedDataStatusService:
         return text or None
 
     @staticmethod
-    def _build_unknown_data_type_status_row(raw_data_type: DataType | str) -> dict[str, Any]:
+    def _build_unknown_data_type_status_row(raw_data_type: DataType | str) -> JsonDict:
         return {
             "data_type": str(raw_data_type),
             "available": False,
@@ -259,7 +295,7 @@ class UnifiedDataStatusService:
         *,
         data_type: DataType,
         storage_mode: str,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         return {
             "data_type": data_type.value,
             "storage_mode": storage_mode,
@@ -275,9 +311,9 @@ class UnifiedDataStatusService:
         data_type: DataType,
         storage_mode: str,
         file_count: int,
-        latest_date: Any,
-    ) -> dict[str, Any]:
-        summary: dict[str, Any] = {
+        latest_date: object,
+    ) -> JsonDict:
+        summary: JsonDict = {
             "data_type": data_type.value,
             "storage_mode": storage_mode,
             "available": file_count > 0,
@@ -294,10 +330,10 @@ class UnifiedDataStatusService:
     def get_metadata_status_summary(
         self,
         data_types: list[DataType | str] | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         """读取 unified metadata 状态摘要；只用于状态页/诊断，不触发下载。"""
         requested = data_types or []
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         trace_id = generate_trace_id()
 
         for raw_data_type in requested:
@@ -337,7 +373,7 @@ class UnifiedDataStatusService:
 
         return rows
 
-    def _summarize_index_minute_30m_metadata(self, data_type: DataType) -> dict[str, Any]:
+    def _summarize_index_minute_30m_metadata(self, data_type: DataType) -> JsonDict:
         """汇总 INDEX_MINUTE_30M 的分钟级 metadata 字段，保持 facts-only。"""
         try:
             index_mapping = self.metadata_manager.get_index_mapping(data_type)
@@ -471,7 +507,7 @@ class UnifiedDataStatusService:
         # 检查StockPoolManager状态(仅限股票数据类型)
         if data_type == "stock":
             stock_pool_status = self._check_stock_pool_status()
-            if stock_pool_status["should_stop"]:
+            if stock_pool_status["should_stop"] is True:
                 error_msg = f"股票池状态异常，停止数据分析: {stock_pool_status['message']}"
                 self.logger.error(error_msg)
                 return GapAnalysisResult(
@@ -502,7 +538,7 @@ class UnifiedDataStatusService:
                 self.logger.debug(f"使用缓存的状态结果: {data_type}")
                 # 返回缓存的状态信息，但更新GapAnalysisResult
                 # 将DataGapInfo对象转换为字典格式
-                gaps_dict = []
+                gaps_dict: JsonRows = []
                 for gap_info in cached_result.gaps:
                     gaps_dict.append(
                         {
@@ -539,15 +575,17 @@ class UnifiedDataStatusService:
             gaps = gap_result.gaps if gap_result else []
 
             # 转换缺口数据为字典列表
-            gaps_dict_list: list[dict[str, Any]] = []
+            gaps_dict_list: JsonRows = []
             for gap in gaps:
                 # 手动转换，因为不确定GapInfo对象是否有to_dict方法
                 gaps_dict_list.append({
-                    "symbol": getattr(gap, "symbol", ""),
-                    "start_date": str(getattr(gap, "start_date", "")),
-                    "end_date": str(getattr(gap, "end_date", "")),
-                    "missing_days": getattr(gap, "gap_days", getattr(gap, "missing_days", 0)),
-                    "priority": getattr(gap, "priority", "medium"),
+                    "symbol": _str_value(getattr(gap, "symbol", "")),
+                    "start_date": _str_value(getattr(gap, "start_date", "")),
+                    "end_date": _str_value(getattr(gap, "end_date", "")),
+                    "missing_days": _int_value(
+                        getattr(gap, "gap_days", getattr(gap, "missing_days", 0))
+                    ),
+                    "priority": _str_value(getattr(gap, "priority", "medium"), "medium"),
                 })
 
             # 2. 生成统计信息
@@ -574,11 +612,11 @@ class UnifiedDataStatusService:
             }
 
             total_missing_days = (
-                sum(int(gap.get("missing_days", 0) or 0) for gap in gaps_dict_list)
+                sum(_int_value(gap.get("missing_days", 0)) for gap in gaps_dict_list)
                 if gaps_dict_list
                 else 0
             )
-            after_summary: dict[str, Any] = {
+            after_summary: JsonDict = {
                 "gaps_found": len(gaps_dict_list),
                 "status_level": status_info.status_level.value,
                 "symbols_with_gaps": len(set(gap.get("symbol", "") for gap in gaps_dict_list)) if gaps_dict_list else 0,
@@ -682,15 +720,17 @@ class UnifiedDataStatusService:
             gaps = gap_result.gaps if gap_result else []
 
             # 转换缺口数据为字典列表
-            gaps_dict_list: list[dict[str, Any]] = []
+            gaps_dict_list: JsonRows = []
             for gap in gaps:
                 # 手动转换，因为不确定GapInfo对象是否有to_dict方法
                 gaps_dict_list.append({
-                    "symbol": getattr(gap, "symbol", ""),
-                    "start_date": str(getattr(gap, "start_date", "")),
-                    "end_date": str(getattr(gap, "end_date", "")),
-                    "missing_days": getattr(gap, "gap_days", getattr(gap, "missing_days", 0)),
-                    "priority": getattr(gap, "priority", "medium"),
+                    "symbol": _str_value(getattr(gap, "symbol", "")),
+                    "start_date": _str_value(getattr(gap, "start_date", "")),
+                    "end_date": _str_value(getattr(gap, "end_date", "")),
+                    "missing_days": _int_value(
+                        getattr(gap, "gap_days", getattr(gap, "missing_days", 0))
+                    ),
+                    "priority": _str_value(getattr(gap, "priority", "medium"), "medium"),
                 })
 
             # 基于缺口生成状态信息
@@ -722,7 +762,7 @@ class UnifiedDataStatusService:
 
     def _generate_status_from_gaps(
         self,
-        gaps: list[dict[str, Any]],
+        gaps: JsonRows,
         symbols: list[str],
         data_type: str,
         analysis_time: datetime,
@@ -758,7 +798,7 @@ class UnifiedDataStatusService:
             # 严格验证模式：即使没缺口也需要检查数据覆盖率
             if enable_strict_validation:
                 coverage_check = self._validate_data_coverage(symbols, data_type)
-                if not coverage_check["is_valid"]:
+                if coverage_check["is_valid"] is not True:
                     level = DataStatusLevel.PARTIAL
                     message = f"数据覆盖率不足: {coverage_check['message']}"
                     recommended_action = "补充数据覆盖率"
@@ -773,7 +813,11 @@ class UnifiedDataStatusService:
                 recommended_action = None
         else:
             # 检查是否有严重缺口（优先级为critical或缺失天数超过20天）
-            has_critical_gaps = any(gap.get("priority", "") == "critical" or gap.get("missing_days", 0) > 20 for gap in gaps)
+            has_critical_gaps = any(
+                gap.get("priority", "") == "critical"
+                or _int_value(gap.get("missing_days", 0)) > 20
+                for gap in gaps
+            )
             if has_critical_gaps or gaps_count > 10:
                 level = DataStatusLevel.ERROR
                 message = f"发现{gaps_count}个数据缺口，涉及{symbols_with_gaps}只股票，存在严重缺口"
@@ -806,11 +850,11 @@ class UnifiedDataStatusService:
         gap_infos: list[DataGapInfo] = []
         for gap in gaps:
             gap_info = DataGapInfo(
-                symbol=gap.get("symbol", ""),
-                start_date=gap.get("start_date", ""),
-                end_date=gap.get("end_date", ""),
-                missing_days=gap.get("missing_days", 0),
-                priority="high" if gap.get("missing_days", 0) > 30 else "medium",
+                symbol=_str_value(gap.get("symbol", "")),
+                start_date=_str_value(gap.get("start_date", "")),
+                end_date=_str_value(gap.get("end_date", "")),
+                missing_days=_int_value(gap.get("missing_days", 0)),
+                priority="high" if _int_value(gap.get("missing_days", 0)) > 30 else "medium",
             )
             gap_infos.append(gap_info)
 
@@ -820,12 +864,12 @@ class UnifiedDataStatusService:
             gaps=gap_infos,
             total_symbols=total_symbols,
             symbols_with_gaps=symbols_with_gaps,
-            total_missing_days=sum(int(gap.get("missing_days", 0) or 0) for gap in gaps),
+            total_missing_days=sum(_int_value(gap.get("missing_days", 0)) for gap in gaps),
             last_check_time=analysis_time,
             recommended_action=recommended_action,
         )
 
-    def _generate_bucket_stats(self, gaps: list[dict[str, Any]]) -> GapBucketStats:
+    def _generate_bucket_stats(self, gaps: JsonRows) -> GapBucketStats:
         """生成缺口的统计信息"""
         """
         Args:
@@ -837,7 +881,7 @@ class UnifiedDataStatusService:
         bucket_stats = GapBucketStats()
         for gap in gaps:
             # 获取缺失天数 - 兼容GapInfo对象和字典两种格式
-            missing_days = gap.get("missing_days", gap.get("gap_days", 0))
+            missing_days = _int_value(gap.get("missing_days", gap.get("gap_days", 0)))
 
             # 按天数分类
             if missing_days == 1:
@@ -851,7 +895,7 @@ class UnifiedDataStatusService:
 
         return bucket_stats
 
-    def _validate_data_coverage(self, symbols: list[str], data_type: str) -> dict[str, Any]:
+    def _validate_data_coverage(self, symbols: list[str], data_type: str) -> JsonDict:
         """验证数据覆盖率和状态有效性"""
         """
         Args:
@@ -1012,7 +1056,7 @@ class UnifiedDataStatusService:
             self.logger.warning(f"获取{data_type}最新日期失败: {e}")
         return None
 
-    def _check_stock_pool_status(self) -> dict[str, Any]:
+    def _check_stock_pool_status(self) -> JsonDict:
         """检查股票池状态"""
         """
         Returns:
@@ -1117,7 +1161,7 @@ class UnifiedDataStatusService:
             self.logger.error(f"清除缓存失败: {e}")
             return False
 
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> JsonDict:
         """获取缓存统计信息"""
         """
         Returns:
@@ -1129,7 +1173,7 @@ class UnifiedDataStatusService:
         try:
             all_keys = self.cache_manager.get_all_keys()
             keys_by_type: dict[str, int] = {}
-            cache_stats: dict[str, Any] = {
+            cache_stats: JsonDict = {
                 "total_keys": len(all_keys),
                 "keys_by_type": keys_by_type,
                 "cache_size_mb": 0,  # 需要根据实际缓存实现获取

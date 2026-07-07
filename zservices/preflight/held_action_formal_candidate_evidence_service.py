@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, SupportsInt
+from typing import SupportsInt
 
 from zservices.preflight.held_action_score_report_service import generate_held_action_score_report
 from zservices.training.held_action_shadow_shared import (
@@ -23,6 +24,7 @@ from zservices.training.held_action_shadow_shared import (
 )
 
 SCHEMA_VERSION = "held_action_formal_candidate_evidence_v0"
+JsonDict = dict[str, object]
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
@@ -43,13 +45,13 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _safe_list(value: object) -> list[object]:
@@ -102,7 +104,7 @@ def _normalize_plan_root(*, repo_root: Path, candidate: str) -> Path | None:
     return root if root.exists() and root.is_dir() else None
 
 
-def _candidate_effective_plan_roots(payload: dict[str, Any]) -> list[str]:
+def _candidate_effective_plan_roots(payload: Mapping[str, object]) -> list[str]:
     candidates: list[str] = []
     artifacts = _safe_dict(payload.get("artifacts"))
     results = _safe_dict(payload.get("results"))
@@ -128,7 +130,7 @@ def _candidate_effective_plan_roots(payload: dict[str, Any]) -> list[str]:
     return candidates
 
 
-def _resolve_effective_plan_root(*, repo_root: Path, payload: dict[str, Any]) -> Path | None:
+def _resolve_effective_plan_root(*, repo_root: Path, payload: Mapping[str, object]) -> Path | None:
     for candidate in _candidate_effective_plan_roots(payload):
         root = _normalize_plan_root(repo_root=repo_root, candidate=candidate)
         if root is not None:
@@ -136,7 +138,7 @@ def _resolve_effective_plan_root(*, repo_root: Path, payload: dict[str, Any]) ->
     return None
 
 
-def _payload_has_replay_account_context(payload: dict[str, Any]) -> bool:
+def _payload_has_replay_account_context(payload: Mapping[str, object]) -> bool:
     request = _safe_dict(payload.get("request"))
     account_snapshot_root = str(request.get("account_snapshot_root") or "").strip()
     if account_snapshot_root:
@@ -260,7 +262,7 @@ def _date_dirs(root: Path, max_dates: int) -> list[Path]:
     return sorted(rows, key=lambda item: item.name, reverse=True)[: int(max(1, max_dates))]
 
 
-def _empty_trader_row() -> dict[str, Any]:
+def _empty_trader_row() -> JsonDict:
     return {
         "held_action_count": 0,
         "supervised_action_count": 0,
@@ -271,27 +273,27 @@ def _empty_trader_row() -> dict[str, Any]:
     }
 
 
-def _inc(row: dict[str, Any], key: str, amount: int = 1) -> None:
-    row[key] = int(row.get(key) or 0) + int(amount)
+def _inc(row: JsonDict, key: str, amount: int = 1) -> None:
+    row[key] = _safe_int(row.get(key)) + int(amount)
 
 
-def _inc_nested_count(row: dict[str, Any], key: str, nested_key: str, amount: int = 1) -> None:
+def _inc_nested_count(row: JsonDict, key: str, nested_key: str, amount: int = 1) -> None:
     bucket = row.get(key)
     if not isinstance(bucket, dict):
         bucket = {}
         row[key] = bucket
     normalized_key = str(nested_key or "").strip() or "unknown"
-    bucket[normalized_key] = int(bucket.get(normalized_key) or 0) + int(amount)
+    bucket[normalized_key] = _safe_int(bucket.get(normalized_key)) + int(amount)
 
 
-def _resolve_model_readiness(model_readiness_counts: dict[str, Any]) -> str:
+def _resolve_model_readiness(model_readiness_counts: Mapping[str, object]) -> str:
     if not isinstance(model_readiness_counts, dict) or not model_readiness_counts:
         return HELD_ACTION_MODEL_READINESS_INSUFFICIENT
     for candidate in _READINESS_PRIORITY:
-        if int(model_readiness_counts.get(candidate) or 0) > 0:
+        if _safe_int(model_readiness_counts.get(candidate)) > 0:
             return candidate
     rows = sorted(
-        ((str(key), int(value or 0)) for key, value in model_readiness_counts.items()),
+        ((str(key), _safe_int(value)) for key, value in model_readiness_counts.items()),
         key=lambda item: (-item[1], item[0]),
     )
     return rows[0][0] if rows else HELD_ACTION_MODEL_READINESS_INSUFFICIENT
@@ -300,13 +302,13 @@ def _resolve_model_readiness(model_readiness_counts: dict[str, Any]) -> str:
 def _build_same_direction_assist_readiness(
     *,
     trader_type: str,
-    row: dict[str, Any],
-) -> dict[str, Any]:
-    held_action_count = int(row.get("held_action_count") or 0)
-    supervised_action_count = int(row.get("supervised_action_count") or 0)
-    same_direction_count = int(row.get("same_direction_count") or 0)
-    formal_candidate_allowed_count = int(row.get("formal_candidate_allowed_count") or 0)
-    rule_fallback_count = int(row.get("rule_fallback_count") or 0)
+    row: Mapping[str, object],
+) -> JsonDict:
+    held_action_count = _safe_int(row.get("held_action_count"))
+    supervised_action_count = _safe_int(row.get("supervised_action_count"))
+    same_direction_count = _safe_int(row.get("same_direction_count"))
+    formal_candidate_allowed_count = _safe_int(row.get("formal_candidate_allowed_count"))
+    rule_fallback_count = _safe_int(row.get("rule_fallback_count"))
     model_readiness_counts = _safe_dict(row.get("model_readiness_counts"))
     model_readiness = _resolve_model_readiness(model_readiness_counts)
     if held_action_count <= 0:
@@ -363,12 +365,12 @@ def _build_same_direction_assist_readiness(
     }
 
 
-def build_same_direction_assist_consumer_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
+def build_same_direction_assist_consumer_summary(raw: Mapping[str, object] | None) -> JsonDict:
     payload = raw if isinstance(raw, dict) else {}
     summary = _safe_dict(payload.get("summary"))
     h2_readiness_summary = _safe_dict(payload.get("h2_readiness_summary"))
     readiness_by_trader = _safe_dict(payload.get("same_direction_assist_readiness_by_trader"))
-    by_trader: dict[str, Any] = {}
+    by_trader: dict[str, JsonDict] = {}
     for trader in _TRADERS:
         item = _safe_dict(readiness_by_trader.get(trader))
         by_trader[str(trader)] = {
@@ -382,7 +384,7 @@ def build_same_direction_assist_consumer_summary(raw: dict[str, Any] | None) -> 
             "same_direction_rate": item.get("same_direction_rate"),
             "formal_candidate_allowed_rate": item.get("formal_candidate_allowed_rate"),
         }
-    examples: list[dict[str, Any]] = []
+    examples: list[JsonDict] = []
     for example_item in _safe_list(payload.get("examples")):
         if not isinstance(example_item, dict):
             continue
@@ -431,18 +433,18 @@ def generate_held_action_formal_candidate_evidence(
     input_root: Path = DEFAULT_INPUT_ROOT,
     output_root: Path = DEFAULT_OUTPUT_ROOT,
     reports_roots: list[Path] | None = None,
-    reports_root_contexts: dict[str, dict[str, Any]] | None = None,
+    reports_root_contexts: Mapping[str, Mapping[str, object]] | None = None,
     max_dates_per_root: int = DEFAULT_MAX_DATES_PER_ROOT,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
     example_limit: int = 20,
-) -> dict[str, Any]:
+) -> JsonDict:
     generated_at = _utc_now_iso()
     resolved_roots = list(reports_roots or [DEFAULT_REPORTS_ROOT])
     by_trader = {trader: _empty_trader_row() for trader in _TRADERS}
-    by_root: list[dict[str, Any]] = []
-    examples: list[dict[str, Any]] = []
-    totals = {
+    by_root: list[JsonDict] = []
+    examples: list[JsonDict] = []
+    totals: JsonDict = {
         "dates_scanned": 0,
         "dates_with_held_actions": 0,
         "held_action_count": 0,
@@ -455,7 +457,7 @@ def generate_held_action_formal_candidate_evidence(
     for root in resolved_roots:
         root_context = _safe_dict(reports_root_contexts.get(root.as_posix()) if isinstance(reports_root_contexts, dict) else {})
         root_dates = _date_dirs(root, int(max_dates_per_root))
-        root_row = {
+        root_row: JsonDict = {
             "reports_root": root.as_posix(),
             "source_kind": _root_kind(root),
             "source_lane": str(root_context.get("source_lane") or _root_kind(root)),
@@ -468,7 +470,7 @@ def generate_held_action_formal_candidate_evidence(
             "status": "ok" if root.exists() else "missing_reports_root",
         }
         for date_dir in root_dates:
-            totals["dates_scanned"] += 1
+            _inc(totals, "dates_scanned")
             root_row["dates_scanned"] = _safe_int(root_row.get("dates_scanned")) + 1
             report = generate_held_action_score_report(
                 input_root=input_root,
@@ -537,26 +539,30 @@ def generate_held_action_formal_candidate_evidence(
                             }
                         )
             if date_held_count > 0:
-                totals["dates_with_held_actions"] += 1
+                _inc(totals, "dates_with_held_actions")
             root_row["dates_with_held_actions"] = _safe_int(root_row.get("dates_with_held_actions")) + 1
         by_root.append(root_row)
 
-    held_total = int(totals.get("held_action_count") or 0)
+    held_total = _safe_int(totals.get("held_action_count"))
+    dates_scanned = _safe_int(totals.get("dates_scanned"))
+    same_direction_count = _safe_int(totals.get("same_direction_count"))
+    formal_candidate_allowed_count = _safe_int(totals.get("formal_candidate_allowed_count"))
+    supervised_action_count = _safe_int(totals.get("supervised_action_count"))
     summary = {
         "headline": (
-            f"扫描 {int(totals['dates_scanned'])} 个交易日，held 动作 {held_total} 条，"
-            f"同向候选 {int(totals['formal_candidate_allowed_count'])} 条"
+            f"扫描 {dates_scanned} 个交易日，held 动作 {held_total} 条，"
+            f"同向候选 {formal_candidate_allowed_count} 条"
             if held_total
-            else f"扫描 {int(totals['dates_scanned'])} 个交易日，暂未发现可汇总 held 动作"
+            else f"扫描 {dates_scanned} 个交易日，暂未发现可汇总 held 动作"
         ),
         "formal_candidate_allowed_rate": (
-            round(float(totals["formal_candidate_allowed_count"]) / float(held_total), 6) if held_total else None
+            round(float(formal_candidate_allowed_count) / float(held_total), 6) if held_total else None
         ),
         "same_direction_rate": (
-            round(float(totals["same_direction_count"]) / float(held_total), 6) if held_total else None
+            round(float(same_direction_count) / float(held_total), 6) if held_total else None
         ),
         "supervised_action_rate": (
-            round(float(totals["supervised_action_count"]) / float(held_total), 6) if held_total else None
+            round(float(supervised_action_count) / float(held_total), 6) if held_total else None
         ),
     }
     same_direction_assist_by_trader = {
@@ -573,7 +579,7 @@ def generate_held_action_formal_candidate_evidence(
     }
     eligible_traders = [trader for trader, ready in h2_candidate_by_trader.items() if ready]
     blocked_traders = [trader for trader in _TRADERS if trader not in eligible_traders]
-    payload = {
+    payload: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": generated_at,
         "status": "ok" if held_total else "no_held_actions_found",

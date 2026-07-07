@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, TypedDict
 
 from zservices.preflight.formal_evidence_summary_core_compacts import (
@@ -34,9 +34,24 @@ from zservices.preflight.formal_evidence_summary_utils import (
     RL_STEP_C_SYSTEM_REVIEW_FIELDS as _RL_STEP_C_SYSTEM_REVIEW_FIELDS,
 )
 
+JsonDict = dict[str, object]
+JsonDictByField = dict[str, JsonDict]
 
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+
+def _as_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _json_dict_copy(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _json_dict_list(value: object) -> list[JsonDict]:
+    if not isinstance(value, list):
+        return []
+    return [_json_dict_copy(item) for item in value if isinstance(item, Mapping)]
 
 
 def _as_int_legacy(value: object) -> int:
@@ -68,9 +83,9 @@ class StepCSystemGateSnapshot(TypedDict, total=False):
     rl_closure_must_hold_before_reward_project: list[str]
 
 
-def _build_rl_step_c_system_reviews_from_raw(raw_by_field: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
-    raw_reviews = raw_by_field if isinstance(raw_by_field, dict) else {}
-    reviews: dict[str, dict[str, Any]] = {}
+def _build_rl_step_c_system_reviews_from_raw(raw_by_field: Mapping[str, object] | None) -> JsonDictByField:
+    raw_reviews = raw_by_field if isinstance(raw_by_field, Mapping) else {}
+    reviews: JsonDictByField = {}
     for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS:
         compact = _build_rl_step_c_system_review_compact(raw_reviews.get(field))
         if isinstance(compact, dict):
@@ -90,14 +105,10 @@ def _selector_pair_delta_materiality(delta: float | None, threshold: float) -> s
 
 def _selector_record_matches_current_production(
     *,
-    record: dict[str, Any],
-    current_production: dict[str, Any],
+    record: Mapping[str, object],
+    current_production: Mapping[str, object],
 ) -> bool:
-    targets = [
-        str(item)
-        for item in (record.get("target_traders") or [])
-        if str(item or "").strip()
-    ]
+    targets = _clean_string_list(record.get("target_traders"))
     if not targets:
         return False
     label_by_trader = _as_dict(current_production.get("label_version_by_trader"))
@@ -115,7 +126,8 @@ def _selector_record_matches_current_production(
     ):
         return True
     scope_ids_by_trader: dict[str, str] = {}
-    for item in list(record.get("change_items") or []):
+    change_items = record.get("change_items")
+    for item in change_items if isinstance(change_items, list) else []:
         if not isinstance(item, dict) or not isinstance(item.get("scope_ids_by_trader"), dict):
             continue
         for trader, scope_id in item["scope_ids_by_trader"].items():
@@ -135,7 +147,7 @@ def _selector_pair_review_materiality_thresholds() -> dict[str, float]:
     }
 
 
-def _build_selector_pair_not_run_review(trader_type: str) -> dict[str, Any]:
+def _build_selector_pair_not_run_review(trader_type: str) -> JsonDict:
     return {
         "trader_type": trader_type,
         "review_status": "not_run",
@@ -153,10 +165,10 @@ def _build_selector_pair_not_run_review(trader_type: str) -> dict[str, Any]:
 def _build_selector_pair_adopted_review(
     *,
     trader_type: str,
-    candidate: dict[str, Any],
+    candidate: Mapping[str, object],
     candidate_score: Mapping[str, object],
     pair_id: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "trader_type": trader_type,
         "review_status": "adopted_in_current_production",
@@ -193,7 +205,7 @@ def _build_selector_pair_adopted_review(
 
 def _selector_pair_review_decision(
     *,
-    candidate: dict[str, Any],
+    candidate: Mapping[str, object],
     baseline_score: Mapping[str, object],
     top10_materiality: str,
     total_materiality: str,
@@ -227,12 +239,12 @@ def _selector_pair_review_decision(
 def _build_selector_pair_review_row(
     *,
     trader_type: str,
-    candidate: dict[str, Any],
-    baseline: dict[str, Any],
+    candidate: Mapping[str, object],
+    baseline: Mapping[str, object],
     candidate_score: Mapping[str, object],
     baseline_score: Mapping[str, object],
     pair_id: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     top10_delta = _score_delta(candidate_score, baseline_score, "weighted_top10_avg_return")
     total_delta = _score_delta(candidate_score, baseline_score, "weighted_total_score")
     top10_materiality = _selector_pair_delta_materiality(
@@ -289,17 +301,18 @@ def _build_selector_pair_review_row(
 
 def _build_selector_repair_pair_reviews(
     *,
-    stock_selector_factor_matrix: dict[str, Any] | None,
+    stock_selector_factor_matrix: Mapping[str, object] | None,
     selected_repair_traders: list[str],
-) -> list[dict[str, Any]]:
-    matrix = stock_selector_factor_matrix if isinstance(stock_selector_factor_matrix, dict) else {}
-    records = matrix.get("experiment_records") if isinstance(matrix.get("experiment_records"), list) else []
+) -> list[JsonDict]:
+    matrix = stock_selector_factor_matrix if isinstance(stock_selector_factor_matrix, Mapping) else {}
+    raw_records = matrix.get("experiment_records")
+    records = raw_records if isinstance(raw_records, list) else []
     current_production = _as_dict(matrix.get("current_production"))
     if not records or not selected_repair_traders:
         return []
 
-    records_by_pair_role: dict[tuple[str, str], dict[str, Any]] = {}
-    candidate_records: list[dict[str, Any]] = []
+    records_by_pair_role: dict[tuple[str, str], Mapping[str, object]] = {}
+    candidate_records: list[Mapping[str, object]] = []
     selected_set = {str(item) for item in selected_repair_traders if str(item or "").strip()}
     for record in records:
         if not isinstance(record, dict):
@@ -308,34 +321,26 @@ def _build_selector_repair_pair_reviews(
         role = str(record.get("paired_control_role") or "")
         if pair_id and role:
             records_by_pair_role[(pair_id, role)] = record
-        targets = [
-            str(item)
-            for item in (record.get("target_traders") or [])
-            if str(item or "").strip()
-        ]
+        targets = _clean_string_list(record.get("target_traders"))
         if not targets or not selected_set.intersection(targets):
             continue
         if role == "baseline_shared":
             continue
         candidate_records.append(record)
 
-    latest_by_trader: dict[str, dict[str, Any]] = {}
+    latest_by_trader: dict[str, Mapping[str, object]] = {}
     for record in sorted(
         candidate_records,
         key=lambda item: str(item.get("generated_at") or ""),
         reverse=True,
     ):
-        targets = [
-            str(item)
-            for item in (record.get("target_traders") or [])
-            if str(item or "").strip()
-        ]
+        targets = _clean_string_list(record.get("target_traders"))
         for trader_type in targets:
             if trader_type not in selected_set or trader_type in latest_by_trader:
                 continue
             latest_by_trader[trader_type] = record
 
-    reviews: list[dict[str, Any]] = []
+    reviews: list[JsonDict] = []
     for trader_type in selected_repair_traders:
         trader_type = str(trader_type or "")
         if not trader_type:
@@ -376,9 +381,9 @@ def _build_selector_repair_pair_reviews(
 
 def _build_selector_repair_production_candidates(
     *,
-    pair_reviews: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+    pair_reviews: Sequence[Mapping[str, object]],
+) -> list[JsonDict]:
+    out: list[JsonDict] = []
     for row in pair_reviews:
         if not isinstance(row, dict):
             continue
@@ -416,14 +421,14 @@ def _build_selector_repair_production_candidates(
 def _build_selector_repair_next_hypotheses(
     *,
     selected_repair_traders: list[str],
-    rejected_pair_reviews: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+    rejected_pair_reviews: Sequence[Mapping[str, object]],
+) -> list[JsonDict]:
     rejected_traders = {
         str(row.get("trader_type") or "")
         for row in rejected_pair_reviews
         if isinstance(row, dict) and str(row.get("trader_type") or "")
     }
-    out: list[dict[str, Any]] = []
+    out: list[JsonDict] = []
     for trader_type in selected_repair_traders:
         trader_type = str(trader_type or "")
         if not trader_type or trader_type not in rejected_traders:
@@ -439,46 +444,14 @@ def _build_selector_repair_next_hypotheses(
                 "intended_behavior": str(template.get("intended_behavior") or ""),
                 "proposed_change_kind": str(template.get("proposed_change_kind") or ""),
                 "business_reason": str(template.get("business_reason") or ""),
-                "proposed_label_contract": (
-                    dict(template.get("proposed_label_contract") or {})
-                    if isinstance(template.get("proposed_label_contract"), dict)
-                    else {}
-                ),
-                "implementation_prerequisites": [
-                    str(item)
-                    for item in (template.get("implementation_prerequisites") or [])
-                    if str(item or "").strip()
-                ],
-                "paired_control_batch_candidates": [
-                    dict(item)
-                    for item in (template.get("paired_control_batch_candidates") or [])
-                    if isinstance(item, dict)
-                ],
-                "research_only_precheck": (
-                    dict(template.get("research_only_precheck") or {})
-                    if isinstance(template.get("research_only_precheck"), dict)
-                    else {}
-                ),
-                "formal_preset_precheck": (
-                    dict(template.get("formal_preset_precheck") or {})
-                    if isinstance(template.get("formal_preset_precheck"), dict)
-                    else {}
-                ),
-                "acceptance_checks": [
-                    str(item)
-                    for item in (template.get("acceptance_checks") or [])
-                    if str(item or "").strip()
-                ],
-                "stop_conditions": [
-                    str(item)
-                    for item in (template.get("stop_conditions") or [])
-                    if str(item or "").strip()
-                ],
-                "forbidden_repeats": [
-                    str(item)
-                    for item in (template.get("forbidden_repeats") or [])
-                    if str(item or "").strip()
-                ],
+                "proposed_label_contract": _json_dict_copy(template.get("proposed_label_contract")),
+                "implementation_prerequisites": _clean_string_list(template.get("implementation_prerequisites")),
+                "paired_control_batch_candidates": _json_dict_list(template.get("paired_control_batch_candidates")),
+                "research_only_precheck": _json_dict_copy(template.get("research_only_precheck")),
+                "formal_preset_precheck": _json_dict_copy(template.get("formal_preset_precheck")),
+                "acceptance_checks": _clean_string_list(template.get("acceptance_checks")),
+                "stop_conditions": _clean_string_list(template.get("stop_conditions")),
+                "forbidden_repeats": _clean_string_list(template.get("forbidden_repeats")),
                 "implementation_status": str(
                     template.get("implementation_status") or "implemented_preset_pending_paired_control"
                 ),
@@ -540,10 +513,10 @@ def _build_step_c_system_gate_snapshot(
 
 
 def _select_rl_step_c_next_apply_candidate(
-    reviews: dict[str, Any],
-) -> tuple[str, dict[str, Any], list[str], list[str], list[str]] | None:
+    reviews: Mapping[str, object],
+) -> tuple[str, JsonDict, list[str], list[str], list[str]] | None:
     selected_field = ""
-    selected_review: dict[str, Any] | None = None
+    selected_review: JsonDict | None = None
     reviewed_fields: list[str] = []
     ready_fields: list[str] = []
     capability_ready_fields: list[str] = []
@@ -574,7 +547,7 @@ def _select_rl_step_c_next_apply_candidate(
 
 
 def _infer_rl_step_c_apply_path(
-    selected_review: dict[str, Any],
+    selected_review: Mapping[str, object],
     *,
     zero_behavior_apply_allowed: bool,
     formal_behavior_apply_allowed: bool,
@@ -596,16 +569,14 @@ def _infer_rl_step_c_apply_path(
 def _build_rl_step_c_path_blockers(
     *,
     apply_path: str,
-    selected_review: dict[str, Any],
+    selected_review: Mapping[str, object],
     hard_blockers: list[str],
     formal_behavior_blockers: list[str],
     money_gate_blockers: list[str],
     zero_behavior_blockers: list[str],
     compare_failures: list[str],
 ) -> list[str]:
-    path_blockers = [
-        str(item or "") for item in (selected_review.get("path_blockers") or []) if str(item or "").strip()
-    ]
+    path_blockers = _clean_string_list(selected_review.get("path_blockers"))
     if str(selected_review.get("apply_path_status") or "") == "ready_for_bounded_transfer_review":
         return path_blockers
     if path_blockers:
@@ -620,7 +591,7 @@ def _build_rl_step_c_path_blockers(
 
 
 def _infer_rl_step_c_apply_path_status(
-    selected_review: dict[str, Any],
+    selected_review: Mapping[str, object],
     *,
     apply_path: str,
     zero_behavior_apply_allowed: bool,
@@ -655,14 +626,14 @@ def _build_rl_step_c_same_window_evidence_preparation(
     zero_behavior_apply_allowed: bool,
     capability_migration_ready: bool,
     apply_path: str,
-    local_shadow: dict[str, Any],
-    system_review_gate: dict[str, Any],
+    local_shadow: Mapping[str, object],
+    system_review_gate: Mapping[str, object],
     formal_behavior_blockers: list[str],
     hard_blockers: list[str],
     money_gate_blockers: list[str],
     capability_blockers: list[str],
     compare_failures: list[str],
-) -> dict[str, Any]:
+) -> JsonDict:
     if ready_for_formal_deletion or apply_path_status == "ready_for_capital_behavior_review":
         return {
             "status": "not_needed",
@@ -704,9 +675,10 @@ def _build_rl_step_c_same_window_evidence_preparation(
             "money_gate_blockers": money_gate_blockers,
             "local_shadow_ready": bool(
                 str(local_shadow.get("status") or "") == "ready"
-                and int(local_shadow.get("traders_total") or 0) > 0
-                and int(local_shadow.get("local_shadow_passed_count") or 0) == int(local_shadow.get("traders_with_summary") or 0)
-                and int(local_shadow.get("unexpected_difference_symbol_count_total") or 0) == 0
+                and _as_int_legacy(local_shadow.get("traders_total")) > 0
+                and _as_int_legacy(local_shadow.get("local_shadow_passed_count"))
+                == _as_int_legacy(local_shadow.get("traders_with_summary"))
+                and _as_int_legacy(local_shadow.get("unexpected_difference_symbol_count_total")) == 0
             ),
             "system_gate_snapshot": _build_step_c_system_gate_snapshot(
                 system_review_gate,
@@ -753,7 +725,7 @@ def _build_rl_step_c_path_read(
     field: str,
     apply_path: str,
     apply_path_status: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     if field == "selection_scores_raw" and apply_path_status == "ready_for_zero_behavior_cleanup":
         return {
             "path_read": "zero_behavior_cleanup_runtime_input_removed_trace_preserved",
@@ -795,9 +767,9 @@ def _build_rl_step_c_path_read(
 
 
 def build_rl_step_c_next_apply_candidate_summary(
-    reviews_by_field: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    reviews = reviews_by_field if isinstance(reviews_by_field, dict) else {}
+    reviews_by_field: Mapping[str, object] | None,
+) -> JsonDict | None:
+    reviews = reviews_by_field if isinstance(reviews_by_field, Mapping) else {}
     selection = _select_rl_step_c_next_apply_candidate(reviews)
     if selection is None:
         return None
@@ -864,22 +836,12 @@ def build_rl_step_c_next_apply_candidate_summary(
     local_shadow = _as_dict(selected_review.get("local_shadow"))
     bounded_transfer_review = _as_dict(selected_review.get("bounded_transfer_review"))
     system_review_gate = _as_dict(selected_review.get("system_review_gate"))
-    hard_blockers = [str(item or "") for item in (selected_review.get("hard_blockers") or []) if str(item or "").strip()]
-    formal_behavior_blockers = [
-        str(item or "")
-        for item in (selected_review.get("formal_behavior_blockers") or hard_blockers)
-        if str(item or "").strip()
-    ]
-    money_gate_blockers = [
-        str(item or "") for item in (selected_review.get("money_gate_blockers") or []) if str(item or "").strip()
-    ]
+    hard_blockers = _clean_string_list(selected_review.get("hard_blockers"))
+    formal_behavior_blockers = _clean_string_list(selected_review.get("formal_behavior_blockers")) or hard_blockers
+    money_gate_blockers = _clean_string_list(selected_review.get("money_gate_blockers"))
     zero_behavior_blockers = _zero_behavior_cleanup_blockers(selected_review)
-    capability_blockers = [
-        str(item or "") for item in (selected_review.get("capability_blockers") or []) if str(item or "").strip()
-    ]
-    compare_failures = [
-        str(item or "") for item in (selected_review.get("compare_failures") or []) if str(item or "").strip()
-    ]
+    capability_blockers = _clean_string_list(selected_review.get("capability_blockers"))
+    compare_failures = _clean_string_list(selected_review.get("compare_failures"))
     path_blockers = _build_rl_step_c_path_blockers(
         apply_path=apply_path,
         selected_review=selected_review,
@@ -960,7 +922,7 @@ def build_rl_step_c_next_apply_candidate_summary(
     }
 
 
-def build_upstream_selection_repair_priority_summary(rootcause: dict[str, Any] | None) -> dict[str, Any]:
+def build_upstream_selection_repair_priority_summary(rootcause: Mapping[str, object] | None) -> JsonDict:
     rootcause_dict = _as_dict(rootcause)
     quality_section = _as_dict(rootcause_dict.get("quality_section"))
     priority = _as_dict(quality_section.get("upstream_selection_repair_priority"))
@@ -1005,9 +967,9 @@ def build_upstream_selection_repair_priority_summary(rootcause: dict[str, Any] |
 def _build_selector_capability_top_weaknesses(
     *,
     priority_rows: list[Any],
-    per_trader: dict[str, Any],
-) -> list[dict[str, Any]]:
-    top_weaknesses: list[dict[str, Any]] = []
+    per_trader: Mapping[str, object],
+) -> list[JsonDict]:
+    top_weaknesses: list[JsonDict] = []
     for row in priority_rows[:2]:
         if not isinstance(row, dict):
             continue
@@ -1016,6 +978,7 @@ def _build_selector_capability_top_weaknesses(
             continue
         weighted_return = row.get("weighted_top10_avg_return")
         money_first_status = str(row.get("money_first_status") or "")
+        trader_style_fit = per_trader.get(trader_type)
         weakness_type = (
             "selector_money_first_negative"
             if money_first_status == "negative"
@@ -1032,8 +995,8 @@ def _build_selector_capability_top_weaknesses(
                 "weighted_rank_ic_mean": row.get("weighted_rank_ic_mean"),
                 "money_first_status": money_first_status,
                 "style_fit_bucket": (
-                    str((per_trader.get(trader_type) or {}).get("style_fit_bucket") or "")
-                    if isinstance(per_trader.get(trader_type), dict)
+                    str(trader_style_fit.get("style_fit_bucket") or "")
+                    if isinstance(trader_style_fit, Mapping)
                     else ""
                 ),
                 "reason": str(row.get("reason") or ""),
@@ -1047,10 +1010,10 @@ def _resolve_selector_pair_review_next_step(
     *,
     ready: bool,
     selected_repair_traders: list[str],
-    pair_reviews: list[dict[str, Any]],
-    production_candidates: list[dict[str, Any]],
-    negative_pair_reviews: list[dict[str, Any]],
-    adopted_pair_reviews: list[dict[str, Any]],
+    pair_reviews: Sequence[Mapping[str, object]],
+    production_candidates: Sequence[Mapping[str, object]],
+    negative_pair_reviews: Sequence[Mapping[str, object]],
+    adopted_pair_reviews: Sequence[Mapping[str, object]],
 ) -> tuple[str, str]:
     has_pair_review = bool(pair_reviews)
     if production_candidates and negative_pair_reviews:
@@ -1076,10 +1039,10 @@ def _resolve_selector_pair_review_next_step(
 
 
 def _build_step_c_field_matrix_for_overview(
-    rl_step_c_system_reviews: dict[str, Any] | None,
-) -> dict[str, Any]:
-    reviews = rl_step_c_system_reviews if isinstance(rl_step_c_system_reviews, dict) else {}
-    by_field: dict[str, dict[str, Any]] = {}
+    rl_step_c_system_reviews: Mapping[str, object] | None,
+) -> JsonDict:
+    reviews = rl_step_c_system_reviews if isinstance(rl_step_c_system_reviews, Mapping) else {}
+    by_field: JsonDictByField = {}
     for field in _RL_STEP_C_SYSTEM_REVIEW_FIELDS:
         row = _as_dict(reviews.get(field))
         responsibility_usage = _RL_STEP_C_FIELD_RESPONSIBILITY_USAGE[field]
@@ -1318,7 +1281,7 @@ def _build_step_c_field_matrix_for_overview(
     }
 
 
-def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
+def _build_rl_step_c_system_review_compact(raw: Any) -> JsonDict | None:
     if not isinstance(raw, dict):
         return None
     local_shadow = _as_dict(raw.get("local_shadow"))
@@ -1401,11 +1364,11 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
             "status": str(local_shadow.get("status") or ""),
             "field_under_test": str(local_shadow.get("field_under_test") or ""),
             "shadow_lane": str(local_shadow.get("shadow_lane") or ""),
-            "traders_total": int(local_shadow.get("traders_total") or 0),
-            "traders_with_summary": int(local_shadow.get("traders_with_summary") or 0),
-            "local_shadow_passed_count": int(local_shadow.get("local_shadow_passed_count") or 0),
-            "unexpected_difference_symbol_count_total": int(
-                local_shadow.get("unexpected_difference_symbol_count_total") or 0
+            "traders_total": _as_int_legacy(local_shadow.get("traders_total")),
+            "traders_with_summary": _as_int_legacy(local_shadow.get("traders_with_summary")),
+            "local_shadow_passed_count": _as_int_legacy(local_shadow.get("local_shadow_passed_count")),
+            "unexpected_difference_symbol_count_total": _as_int_legacy(
+                local_shadow.get("unexpected_difference_symbol_count_total")
             ),
             "summary_line": str(local_shadow.get("summary_line") or ""),
         },
@@ -1417,10 +1380,10 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
                 replacement_source_shadow.get("effective_scores_replacement_policy") or ""
             ),
             "replacement_source_ready": bool(replacement_source_shadow.get("replacement_source_ready")),
-            "traders_with_summary": int(replacement_source_shadow.get("traders_with_summary") or 0),
-            "local_shadow_passed_count": int(replacement_source_shadow.get("local_shadow_passed_count") or 0),
-            "unexpected_difference_symbol_count_total": int(
-                replacement_source_shadow.get("unexpected_difference_symbol_count_total") or 0
+            "traders_with_summary": _as_int_legacy(replacement_source_shadow.get("traders_with_summary")),
+            "local_shadow_passed_count": _as_int_legacy(replacement_source_shadow.get("local_shadow_passed_count")),
+            "unexpected_difference_symbol_count_total": _as_int_legacy(
+                replacement_source_shadow.get("unexpected_difference_symbol_count_total")
             ),
             "summary_line": str(replacement_source_shadow.get("summary_line") or ""),
         },
@@ -1434,15 +1397,17 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
             "profit_path_status": str(system_review_gate.get("profit_path_status") or ""),
             "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
             "dominant_loss_layers": [
-                str(item) for item in (system_review_gate.get("dominant_loss_layers") or []) if str(item or "").strip()
+                str(item) for item in _clean_string_list(system_review_gate.get("dominant_loss_layers"))
             ],
             "profitability_gate_reason": str(system_review_gate.get("profitability_gate_reason") or ""),
             "profitability_gate_core_horizons": [
-                str(item or "") for item in (system_review_gate.get("profitability_gate_core_horizons") or []) if str(item or "")
+                str(item or "")
+                for item in _clean_string_list(system_review_gate.get("profitability_gate_core_horizons"))
+                if str(item or "")
             ],
             "posterior_reason": str(system_review_gate.get("posterior_reason") or ""),
-            "posterior_windows_used": int(system_review_gate.get("posterior_windows_used") or 0),
-            "posterior_traders_ready_count": int(system_review_gate.get("posterior_traders_ready_count") or 0),
+            "posterior_windows_used": _as_int_legacy(system_review_gate.get("posterior_windows_used")),
+            "posterior_traders_ready_count": _as_int_legacy(system_review_gate.get("posterior_traders_ready_count")),
         },
         "evidence_refs": {str(key): str(value or "") for key, value in evidence_refs.items()},
         "artifacts": {
@@ -1453,9 +1418,9 @@ def _build_rl_step_c_system_review_compact(raw: Any) -> dict[str, Any] | None:
 
 
 def _add_rl_step_c_formal_summary_fields(
-    summary: dict[str, Any],
+    summary: JsonDict,
     *,
-    rl_step_c_system_reviews: dict[str, dict[str, Any]],
+    rl_step_c_system_reviews: JsonDictByField,
 ) -> None:
     for field, compact in rl_step_c_system_reviews.items():
         summary[f"rl_step_c_{field}_system_review"] = compact
@@ -1477,7 +1442,10 @@ SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS",
     "_RL_STEP_C_SAME_WINDOW_REQUIRED_SOURCES",
     "_SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES",
+    "Mapping",
     "_as_dict",
+    "_json_dict_copy",
+    "_json_dict_list",
     "_as_int_legacy",
     "_build_rl_step_c_system_reviews_from_raw",
     "_selector_pair_delta_materiality",

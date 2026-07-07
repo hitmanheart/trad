@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 from zservices.preflight.distribution_risk_daily_snapshot_service import (
@@ -23,7 +22,7 @@ from zservices.preflight.distribution_risk_daily_snapshot_service import (
 )
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -36,7 +35,9 @@ def _fullscope_root_under(runtime_root: Path) -> Path:
     return _fullscope_last_under(runtime_root).parent
 
 
-def _report_payload(*, trade_date: str, score: float, symbol: str = "000001.SZ", generated_at: str = "2026-05-30T08:00:00Z") -> dict[str, Any]:
+def _report_payload(
+    *, trade_date: str, score: float, symbol: str = "000001.SZ", generated_at: str = "2026-05-30T08:00:00Z"
+) -> dict[str, object]:
     return {
         "generated_at": generated_at,
         "run_id": f"demo_{trade_date}",

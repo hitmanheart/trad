@@ -20,6 +20,7 @@ from typing import Any, Generic, TypeVar
 
 # Generic type definition
 T = TypeVar("T")
+JsonDict = dict[str, object]
 
 
 class ServiceLifecycleState(Enum):
@@ -76,7 +77,7 @@ class ServiceRegistration(Generic[T]):
     state: ServiceLifecycleState = ServiceLifecycleState.UNKNOWN
     health_check_url: str | None = None
     dependencies: list[str] | None = None
-    properties: dict[str, Any] | None = None
+    properties: JsonDict | None = None
 
 
 class IUnifiedServiceRegistry(ABC, Generic[T]):

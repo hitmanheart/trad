@@ -17,9 +17,9 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zservices.governance.alerting.alert_ssot import write_alert_fact
 from zservices.preflight.stable_env_shadow_summary import build_stable_env_shadow_summary
@@ -43,17 +43,19 @@ WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS = (
     OverflowError,
 )
 
+JsonDict = dict[str, object]
+
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -61,13 +63,13 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         if not raw:
             return None
         obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
+        return {str(k): v for k, v in obj.items()} if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError):
         return None
 
 
-def _safe_dict(raw: object) -> dict[str, Any]:
-    return dict(raw) if isinstance(raw, dict) else {}
+def _safe_dict(raw: object) -> JsonDict:
+    return {str(k): v for k, v in raw.items()} if isinstance(raw, dict) else {}
 
 
 def _safe_list(raw: object) -> list[object]:
@@ -83,7 +85,21 @@ def _safe_float(raw: object) -> float | None:
         return None
 
 
-def _load_market_breadth_daily_snapshot(*, window_end: str) -> tuple[dict[str, Any] | None, str | None]:
+def _json_int_or_raise(raw: object, default: int) -> int:
+    candidate = raw or default
+    if not isinstance(candidate, (str, bytes, bytearray, int, float)):
+        raise TypeError(f"expected JSON scalar for int conversion, got {type(candidate).__name__}")
+    return int(candidate)
+
+
+def _json_float_or_raise(raw: object, default: float) -> float:
+    candidate = raw or default
+    if not isinstance(candidate, (str, bytes, bytearray, int, float)):
+        raise TypeError(f"expected JSON scalar for float conversion, got {type(candidate).__name__}")
+    return float(candidate)
+
+
+def _load_market_breadth_daily_snapshot(*, window_end: str) -> tuple[JsonDict | None, str | None]:
     if str(window_end or "").strip():
         hist_dir = RUNTIME_DIR / "market_breadth_daily_history"
         if hist_dir.exists():
@@ -105,9 +121,9 @@ def _load_market_breadth_daily_snapshot(*, window_end: str) -> tuple[dict[str, A
 
 def _build_market_breadth_crosscheck_summary(
     *,
-    market_breadth: dict[str, Any] | None,
+    market_breadth: Mapping[str, object] | None,
     source_path: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     if not isinstance(market_breadth, dict):
         return {
             "status": "missing",
@@ -174,7 +190,7 @@ def _write_text_lines(path: Path, lines: list[str]) -> None:
     path.write_text("\n".join([str(line).strip() for line in lines if str(line).strip()]) + "\n", encoding="utf-8")
 
 
-def _roll_position_sizing_window_ends_file(*, current_window_end: str, window_ends_file: Path, max_windows: int) -> dict[str, Any]:
+def _roll_position_sizing_window_ends_file(*, current_window_end: str, window_ends_file: Path, max_windows: int) -> JsonDict:
     current = str(current_window_end or "").strip()
     lines = [line for line in _read_text_lines(window_ends_file) if line]
     updated = [line for line in lines if line != current]
@@ -195,14 +211,14 @@ def _roll_position_sizing_window_ends_file(*, current_window_end: str, window_en
     }
 
 
-def _refresh_position_sizing_mode_compare_for_weekly_review(*, current_window_end: str) -> dict[str, Any]:
+def _refresh_position_sizing_mode_compare_for_weekly_review(*, current_window_end: str) -> JsonDict:
     contract = get_position_sizing_mode_governance_contract()
     compare_cfg = _safe_dict(contract.get("compare"))
     window_ends_file = Path(str(compare_cfg.get("window_ends_file") or "runtime_data/window_ends_position_sizing_52.txt"))
     roll = _roll_position_sizing_window_ends_file(
         current_window_end=str(current_window_end or "").strip(),
         window_ends_file=window_ends_file,
-        max_windows=int(compare_cfg.get("max_windows") or 52),
+        max_windows=_json_int_or_raise(compare_cfg.get("max_windows"), 52),
     )
     from zservices.trading.position_sizing_mode_offline_compare_service import (
         OUT_BATCH_LAST,
@@ -211,14 +227,14 @@ def _refresh_position_sizing_mode_compare_for_weekly_review(*, current_window_en
 
     report = generate_position_sizing_mode_offline_compare_report(
         window_ends_file=str(window_ends_file).replace("\\", "/"),
-        eval_horizon_trading_days=int(compare_cfg.get("eval_horizon_trading_days") or 60),
+        eval_horizon_trading_days=_json_int_or_raise(compare_cfg.get("eval_horizon_trading_days"), 60),
         mode_a=str(compare_cfg.get("mode_a") or "kelly_cap_only"),
         mode_b=str(compare_cfg.get("mode_b") or "bayes_kelly"),
         apply_mode=str(compare_cfg.get("apply_mode") or "enforce"),
         overwrite_plans=bool(compare_cfg.get("overwrite_plans", False)),
         resume=bool(compare_cfg.get("resume", True)),
         continue_on_error=bool(compare_cfg.get("continue_on_error", True)),
-        max_trade_fraction_per_day=float(compare_cfg.get("max_trade_fraction_per_day", 0.5) or 0.5),
+        max_trade_fraction_per_day=_json_float_or_raise(compare_cfg.get("max_trade_fraction_per_day"), 0.5),
         require_evidence=bool(compare_cfg.get("require_evidence", True)),
         print_json=False,
     )
@@ -244,10 +260,10 @@ def _refresh_position_sizing_mode_compare_for_weekly_review(*, current_window_en
 
 def _build_position_sizing_auto_review_summary(
     *,
-    refresh_summary: dict[str, Any] | None,
-    policy_summary: dict[str, Any] | None,
-    previous_policy: dict[str, Any] | None,
-) -> dict[str, Any]:
+    refresh_summary: Mapping[str, object] | None,
+    policy_summary: Mapping[str, object] | None,
+    previous_policy: Mapping[str, object] | None,
+) -> JsonDict:
     pol = _safe_dict(policy_summary)
     refresh = _safe_dict(refresh_summary)
     prev = _safe_dict(previous_policy)
@@ -277,7 +293,7 @@ def _build_position_sizing_auto_review_summary(
     }
 
 
-def _emit_position_sizing_auto_review_alert(*, window_end: str, auto_review: dict[str, Any]) -> dict[str, Any]:
+def _emit_position_sizing_auto_review_alert(*, window_end: str, auto_review: Mapping[str, object]) -> JsonDict:
     contract = get_position_sizing_mode_governance_contract()
     ui_cfg = _safe_dict(contract.get("ui_notification"))
     source = str(ui_cfg.get("source") or "weekly_governance_review.position_sizing_auto_review")
@@ -312,7 +328,7 @@ def _emit_position_sizing_auto_review_alert(*, window_end: str, auto_review: dic
     }
 
 
-def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> dict[str, Any]:
+def _summarize_position_sizing_mode_compare_batch(*, batch: Mapping[str, object]) -> JsonDict:
     """
     人话：把仓位模式 A/B 对照的 batch_last.json 做成"周评审可读摘要"。
     只读本地文件，facts-only，不改生产。
@@ -333,7 +349,7 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
     # 典型原因是计划覆盖不足（plan_coverage_ratio 低），导致 offline_eval success=False。
     invalid_items = [it for it in ok if isinstance(it, dict) and _f(it.get("delta_total_return")) is None]
 
-    def _load_hist_metrics_if_needed(it: dict[str, Any]) -> tuple[float | None, float | None, bool | None, bool | None]:
+    def _load_hist_metrics_if_needed(it: Mapping[str, object]) -> tuple[float | None, float | None, bool | None, bool | None]:
         """
         人话：兼容旧 batch（items 里没有 plan_coverage_* 字段）：
         - 若 out_hist_path 存在且文件可读，则从 history JSON 里补齐 plan_coverage_ratio/success；
@@ -362,7 +378,7 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
 
     cov_buckets = {"lt_30pct": 0, "p30_to_p60": 0, "ge_60pct": 0, "unknown": 0}
     invalid_cov_min: list[float] = []
-    invalid_examples: list[dict[str, Any]] = []
+    invalid_examples: list[JsonDict] = []
     for it in invalid_items:
         cov_a, cov_b, suc_a, suc_b = _load_hist_metrics_if_needed(it)
         cov_min = None
@@ -481,7 +497,7 @@ def _summarize_position_sizing_mode_compare_batch(*, batch: dict[str, Any]) -> d
     }
 
 
-def _summarize_exit_policy_offline_compare_batch(*, batch: dict[str, Any]) -> dict[str, Any]:
+def _summarize_exit_policy_offline_compare_batch(*, batch: Mapping[str, object]) -> JsonDict:
     """
     人话：把 ExitPolicy 离线对照 batch_last.json 做成"周评审可读摘要"。
     只读本地文件，facts-only，不改生产。
@@ -528,7 +544,7 @@ def _summarize_exit_policy_offline_compare_batch(*, batch: dict[str, Any]) -> di
     }
 
 
-def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: dict[str, Any]) -> dict[str, Any]:
+def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: Mapping[str, object]) -> JsonDict:
     """
     人话：用 offline_eval_last 的"事实指标"做一个最小风格快照，回答：
     - 谁更稳（回撤小/换手少）
@@ -539,11 +555,11 @@ def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: dict[st
 
     res = _safe_dict(offline_eval_last.get("results"))
 
-    def _get_blk(trader: str, hz: int) -> dict[str, Any] | None:
+    def _get_blk(trader: str, hz: int) -> JsonDict:
         key = f"{trader}__{int(hz)}"
         return _safe_dict(res.get(key))
 
-    def _get_metrics(blk: dict[str, Any] | None) -> dict[str, Any]:
+    def _get_metrics(blk: Mapping[str, object] | None) -> JsonDict:
         if not isinstance(blk, dict):
             return {}
         cand = _safe_dict(blk.get("candidate"))
@@ -572,7 +588,7 @@ def _summarize_trader_style_from_offline_eval_last(*, offline_eval_last: dict[st
 
     traders = ["stable", "trend", "opportunistic", "explorer"]
     horizons = [5, 20, 60]
-    by_trader: dict[str, Any] = {}
+    by_trader: dict[str, dict[str, JsonDict]] = {}
 
     for tr in traders:
         by_trader[tr] = {}
@@ -647,15 +663,18 @@ def generate_weekly_governance_review_report(
     policy_tuning_horizon_trading_days: int = 60,
     walk_forward_max_files: int = 80,
     write: bool = True,
-    context: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    context: Mapping[str, object] | None = None,
+) -> JsonDict:
     """Generate weekly governance review SSOT (facts-only)."""
 
     run_id = uuid.uuid4().hex[:12]
     generated_at = _utc_now_iso()
-    ctx = dict(context or {})
+    ctx = _safe_dict(context)
+    action_items: list[object] = []
+    artifacts: JsonDict = {}
+    results: JsonDict = {"action_items": action_items}
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "run_id": f"weekly_governance_review_{run_id}",
         "generated_at": generated_at,
         "status": "ok",
@@ -664,11 +683,10 @@ def generate_weekly_governance_review_report(
             "walk_forward_max_files": int(walk_forward_max_files),
             "context": ctx,
         },
-        "artifacts": {},
-        "results": {},
+        "artifacts": artifacts,
+        "results": results,
         "facts_only": True,
     }
-    out["results"]["action_items"] = []  # structured facts-only reminders
 
     # 1) MarketEnv->Trader 权重影响校准策略（formal guarded-apply input）
     try:
@@ -678,11 +696,11 @@ def generate_weekly_governance_review_report(
         )
 
         pol = generate_market_env_trader_weight_policy_report(write=True)
-        out["results"]["market_env_trader_weight_policy"] = {
+        results["market_env_trader_weight_policy"] = {
             "status": str(pol.get("status") or ""),
             "window_end_latest": pol.get("window_end_latest"),
         }
-        out["artifacts"]["market_env_trader_weight_policy_last"] = str(POLICY_LAST).replace(
+        artifacts["market_env_trader_weight_policy_last"] = str(POLICY_LAST).replace(
             "\\", "/"
         )
 
@@ -710,11 +728,11 @@ def generate_weekly_governance_review_report(
                     eff = []
                     for tr, m in mult.items():
                         try:
-                            mv = float(m)
+                            mv = _json_float_or_raise(m, 1.0)
                         except (TypeError, ValueError, OverflowError):
                             continue
                         try:
-                            sc = int(_safe_dict(traders.get(tr)).get("sample_count") or 0)
+                            sc = _json_int_or_raise(_safe_dict(traders.get(tr)).get("sample_count"), 0)
                         except (TypeError, ValueError, OverflowError):
                             sc = 0
                         if abs(mv - 1.0) >= 0.05 and sc >= 5:
@@ -733,15 +751,15 @@ def generate_weekly_governance_review_report(
                             "facts_only": True,
                             "note": "Formal production is already guarded apply. This monitor only records material multipliers; per-trader plans remain unchanged.",
                         }
-                        out["results"]["action_items"].append(item)
+                        action_items.append(item)
         except (AttributeError, KeyError, TypeError, ValueError, OverflowError) as exc:
             # Never fail governance report due to reminder logic.
-            out["results"]["action_items"].append(
+            action_items.append(
                 {"id": "market_env_weight_policy_guarded_apply_monitor", "status": "error", "error": str(exc), "facts_only": True}
             )
     except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
-        out["results"]["market_env_trader_weight_policy"] = {"status": "error", "error": str(exc)}
+        results["market_env_trader_weight_policy"] = {"status": "error", "error": str(exc)}
 
     # 2) MarketEnv 验证闭环摘要（facts-only）
     try:
@@ -751,21 +769,21 @@ def generate_weekly_governance_review_report(
         )
 
         market_env_validation = generate_market_env_validation_report(write=True)
-        out["results"]["market_env_validation"] = {
+        results["market_env_validation"] = {
             "status": str(market_env_validation.get("status") or ""),
             "summary": dict(market_env_validation.get("summary") or {}),
             "recommendations": list(market_env_validation.get("recommendations") or [])[:3],
             "facts_only": True,
         }
-        out["artifacts"]["market_env_validation_last"] = str(MARKET_ENV_VALIDATION_LAST_PATH).replace("\\", "/")
+        artifacts["market_env_validation_last"] = str(MARKET_ENV_VALIDATION_LAST_PATH).replace("\\", "/")
         market_env_validation_artifacts = _safe_dict(market_env_validation.get("artifacts"))
         if str(market_env_validation_artifacts.get("history") or "").strip():
-            out["artifacts"]["market_env_validation_history"] = str(
+            artifacts["market_env_validation_history"] = str(
                 market_env_validation_artifacts.get("history")
             ).replace("\\", "/")
     except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
-        out["results"]["market_env_validation"] = {"status": "error", "error": str(exc), "facts_only": True}
+        results["market_env_validation"] = {"status": "error", "error": str(exc), "facts_only": True}
 
     try:
         from zservices.sector.sector_validation_service import (
@@ -774,22 +792,22 @@ def generate_weekly_governance_review_report(
         )
 
         sector_env_validation = generate_sector_env_validation_report(write=True)
-        out["results"]["sector_env_validation"] = {
+        results["sector_env_validation"] = {
             "status": str(sector_env_validation.get("status") or ""),
             "summary": dict(sector_env_validation.get("summary") or {}),
             "resonance_shadow_summary": dict(sector_env_validation.get("resonance_shadow_summary") or {}),
             "recommendations": list(sector_env_validation.get("recommendations") or [])[:3],
             "facts_only": True,
         }
-        out["artifacts"]["sector_env_validation_last"] = str(SECTOR_ENV_VALIDATION_LAST_PATH).replace("\\", "/")
+        artifacts["sector_env_validation_last"] = str(SECTOR_ENV_VALIDATION_LAST_PATH).replace("\\", "/")
         sector_env_validation_artifacts = _safe_dict(sector_env_validation.get("artifacts"))
         if str(sector_env_validation_artifacts.get("history") or "").strip():
-            out["artifacts"]["sector_env_validation_history"] = str(
+            artifacts["sector_env_validation_history"] = str(
                 sector_env_validation_artifacts.get("history")
             ).replace("\\", "/")
     except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
-        out["results"]["sector_env_validation"] = {"status": "error", "error": str(exc), "facts_only": True}
+        results["sector_env_validation"] = {"status": "error", "error": str(exc), "facts_only": True}
 
     # 3) Walk-forward 治理统计（基于 offline_eval_history）
     try:
@@ -803,21 +821,21 @@ def generate_weekly_governance_review_report(
             max_files=int(walk_forward_max_files),
             write=True,
         )
-        out["results"]["walk_forward_governance_report"] = {
+        results["walk_forward_governance_report"] = {
             "status": str(wf.get("status") or ""),
             "windows_used": int(len((wf.get("walk_forward") or {}).get("windows") or []))
             if isinstance(wf, dict)
             else None,
         }
-        out["artifacts"]["walk_forward_governance_report_last_json"] = str(WF_LAST_JSON).replace(
+        artifacts["walk_forward_governance_report_last_json"] = str(WF_LAST_JSON).replace(
             "\\", "/"
         )
-        out["artifacts"]["walk_forward_governance_report_last_md"] = str(WF_LAST_MD).replace(
+        artifacts["walk_forward_governance_report_last_md"] = str(WF_LAST_MD).replace(
             "\\", "/"
         )
     except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
-        out["results"]["walk_forward_governance_report"] = {"status": "error", "error": str(exc)}
+        results["walk_forward_governance_report"] = {"status": "error", "error": str(exc)}
 
     # 4) TradingPolicy tuning（facts-only 网格扫描；不自动落地）
     window_end = ""
@@ -833,46 +851,51 @@ def generate_weekly_governance_review_report(
         )
         window_end = str(tp.get("window_end") or "").strip()
         best = tp.get("best") if isinstance(tp, dict) else None
-        out["results"]["trading_policy_tuning_report"] = {
+        results["trading_policy_tuning_report"] = {
             "status": str(tp.get("status") or ""),
             "window_end": window_end,
             "best_candidate": (best.get("candidate") if isinstance(best, dict) else None),
         }
-        out["artifacts"]["trading_policy_tuning_last"] = str(TP_TUNING_LAST).replace("\\", "/")
+        artifacts["trading_policy_tuning_last"] = str(TP_TUNING_LAST).replace("\\", "/")
     except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
-        out["results"]["trading_policy_tuning_report"] = {"status": "error", "error": str(exc)}
+        results["trading_policy_tuning_report"] = {"status": "error", "error": str(exc)}
 
     # 4.1) 市场广度三源交叉摘要（facts-only；只读展示，不参与门禁/调仓）
     try:
         market_breadth, market_breadth_path = _load_market_breadth_daily_snapshot(window_end=window_end)
-        out["results"]["market_breadth_crosscheck"] = _build_market_breadth_crosscheck_summary(
+        results["market_breadth_crosscheck"] = _build_market_breadth_crosscheck_summary(
             market_breadth=market_breadth,
             source_path=market_breadth_path,
         )
         if market_breadth_path:
-            out["artifacts"]["market_breadth_daily"] = str(market_breadth_path).replace("\\", "/")
-        sector_env = out["results"].get("sector_env_validation")
+            artifacts["market_breadth_daily"] = str(market_breadth_path).replace("\\", "/")
+        sector_env = results.get("sector_env_validation")
         sector_resonance = (
             sector_env.get("resonance_shadow_summary")
             if isinstance(sector_env, dict) and isinstance(sector_env.get("resonance_shadow_summary"), dict)
             else {}
         )
-        out["results"]["stable_env_shadow_summary"] = build_stable_env_shadow_summary(
-            market_breadth_crosscheck=out["results"].get("market_breadth_crosscheck"),
+        sector_resonance_source_path = artifacts.get("sector_env_validation_last")
+        results["stable_env_shadow_summary"] = build_stable_env_shadow_summary(
+            market_breadth_crosscheck=_safe_dict(results.get("market_breadth_crosscheck")),
             sector_resonance_shadow=sector_resonance,
             market_breadth_source_path=market_breadth_path,
-            sector_resonance_source_path=out["artifacts"].get("sector_env_validation_last"),
+            sector_resonance_source_path=(
+                str(sector_resonance_source_path)
+                if isinstance(sector_resonance_source_path, str)
+                else None
+            ),
         )
     except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
-        out["results"]["market_breadth_crosscheck"] = {
+        results["market_breadth_crosscheck"] = {
             "status": "error",
             "error": str(exc),
             "facts_only": True,
             "no_behavior_change": True,
         }
-        out["results"]["stable_env_shadow_summary"] = {
+        results["stable_env_shadow_summary"] = {
             "status": "error",
             "error": str(exc),
             "facts_only": True,
@@ -885,21 +908,21 @@ def generate_weekly_governance_review_report(
     # 目的：让 UI/人无需再造回测工具，就能看到 off vs shadow/apply 的证据与切换指引。
     try:
         off_last = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
-        out["artifacts"]["trading_plan_offline_eval_last"] = str(off_last).replace("\\", "/")
-        snap: dict[str, Any] | None = None
+        artifacts["trading_plan_offline_eval_last"] = str(off_last).replace("\\", "/")
+        snap: JsonDict | None = None
         if off_last.exists():
             obj = json.loads(off_last.read_text(encoding="utf-8"))
             if isinstance(obj, dict):
                 inp = obj.get("inputs") if isinstance(obj.get("inputs"), dict) else {}
-                snap = inp.get("team_arbitration_weight_policy_compare") if isinstance(inp, dict) else None
-        out["results"]["team_arbitration_weight_policy_compare"] = (
+                snap = _safe_dict(inp.get("team_arbitration_weight_policy_compare")) if isinstance(inp, dict) else None
+        results["team_arbitration_weight_policy_compare"] = (
             snap
             if isinstance(snap, dict)
             else {"status": "missing", "reason": "offline_eval_last_missing_or_no_snapshot", "facts_only": True}
         )
     except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as exc:
         out["status"] = "partial_error"
-        out["results"]["team_arbitration_weight_policy_compare"] = {
+        results["team_arbitration_weight_policy_compare"] = {
             "status": "error",
             "error": str(exc),
             "facts_only": True,
@@ -909,25 +932,25 @@ def generate_weekly_governance_review_report(
     #    Source-of-truth: runtime_data/position_sizing_mode_offline_compare_batch_last.json
     try:
         batch_last = RUNTIME_DIR / "position_sizing_mode_offline_compare_batch_last.json"
-        out["artifacts"]["position_sizing_mode_offline_compare_batch_last"] = str(batch_last).replace("\\", "/")
+        artifacts["position_sizing_mode_offline_compare_batch_last"] = str(batch_last).replace("\\", "/")
         refresh_summary = _refresh_position_sizing_mode_compare_for_weekly_review(current_window_end=window_end) if window_end else {
             "status": "skipped",
             "reason": "missing_window_end_for_weekly_compare",
             "facts_only": True,
         }
-        out["results"]["position_sizing_mode_compare_refresh"] = dict(refresh_summary)
+        results["position_sizing_mode_compare_refresh"] = dict(refresh_summary)
         b = _try_read_json(batch_last)
         if isinstance(b, dict):
-            out["results"]["position_sizing_mode_offline_compare_batch"] = _summarize_position_sizing_mode_compare_batch(batch=b)
+            results["position_sizing_mode_offline_compare_batch"] = _summarize_position_sizing_mode_compare_batch(batch=b)
         else:
-            out["results"]["position_sizing_mode_offline_compare_batch"] = {
+            results["position_sizing_mode_offline_compare_batch"] = {
                 "status": "missing",
                 "reason": "batch_last_missing_or_invalid_json",
                 "facts_only": True,
             }
     except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
-        out["results"]["position_sizing_mode_offline_compare_batch"] = {
+        results["position_sizing_mode_offline_compare_batch"] = {
             "status": "error",
             "error": str(exc),
             "facts_only": True,
@@ -963,53 +986,53 @@ def generate_weekly_governance_review_report(
             "usage_contract": usage_contract,
             "facts_only": True,
         }
-        out["results"]["position_sizing_mode_policy"] = policy_summary
-        out["artifacts"]["position_sizing_mode_policy_last"] = str(PS_POLICY_LAST).replace("\\", "/")
+        results["position_sizing_mode_policy"] = policy_summary
+        artifacts["position_sizing_mode_policy_last"] = str(PS_POLICY_LAST).replace("\\", "/")
         auto_review = _build_position_sizing_auto_review_summary(
-            refresh_summary=(out["results"].get("position_sizing_mode_compare_refresh") if isinstance(out.get("results"), dict) else None),
+            refresh_summary=_safe_dict(results.get("position_sizing_mode_compare_refresh")),
             policy_summary=policy_summary,
             previous_policy=previous_policy,
         )
-        out["results"]["position_sizing_auto_review"] = auto_review
+        results["position_sizing_auto_review"] = auto_review
         if window_end:
-            out["results"]["position_sizing_auto_review_alert"] = _emit_position_sizing_auto_review_alert(
+            results["position_sizing_auto_review_alert"] = _emit_position_sizing_auto_review_alert(
                 window_end=window_end,
                 auto_review=auto_review,
             )
     except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
-        out["results"]["position_sizing_mode_policy"] = {"status": "error", "error": str(exc), "facts_only": True}
-        out["results"]["position_sizing_auto_review"] = {"status": "error", "error": str(exc), "facts_only": True}
+        results["position_sizing_mode_policy"] = {"status": "error", "error": str(exc), "facts_only": True}
+        results["position_sizing_auto_review"] = {"status": "error", "error": str(exc), "facts_only": True}
 
     # 6.2) ExitPolicy 离线对照 batch 摘要（fix-RL-1 Phase 1 验收证据；facts-only）
     #      Source-of-truth: runtime_data/exit_policy_offline_compare_batch_last.json
     try:
         ep_batch_last = RUNTIME_DIR / "exit_policy_offline_compare_batch_last.json"
-        out["artifacts"]["exit_policy_offline_compare_batch_last"] = str(ep_batch_last).replace("\\", "/")
+        artifacts["exit_policy_offline_compare_batch_last"] = str(ep_batch_last).replace("\\", "/")
         b = _try_read_json(ep_batch_last)
         if isinstance(b, dict):
-            out["results"]["exit_policy_offline_compare_batch"] = _summarize_exit_policy_offline_compare_batch(batch=b)
+            results["exit_policy_offline_compare_batch"] = _summarize_exit_policy_offline_compare_batch(batch=b)
         else:
-            out["results"]["exit_policy_offline_compare_batch"] = {
+            results["exit_policy_offline_compare_batch"] = {
                 "status": "missing",
                 "reason": "batch_last_missing_or_invalid_json",
                 "facts_only": True,
             }
     except WEEKLY_REVIEW_BEST_EFFORT_EXCEPTIONS as exc:
         out["status"] = "partial_error"
-        out["results"]["exit_policy_offline_compare_batch"] = {"status": "error", "error": str(exc), "facts_only": True}
+        results["exit_policy_offline_compare_batch"] = {"status": "error", "error": str(exc), "facts_only": True}
 
     # 7) Trader 风格快照（fix-RL-1 Phase 2 证据链；facts-only）
     #    Source-of-truth: runtime_data/trading_plan_offline_eval_last.json（由 offline_eval 生成）
     try:
         off_last = RUNTIME_DIR / "trading_plan_offline_eval_last.json"
         obj = _try_read_json(off_last)
-        out["results"]["trader_style_snapshot"] = (
+        results["trader_style_snapshot"] = (
             _summarize_trader_style_from_offline_eval_last(offline_eval_last=obj) if isinstance(obj, dict) else {"status": "missing", "reason": "offline_eval_last_missing", "facts_only": True}
         )
     except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as exc:
         out["status"] = "partial_error"
-        out["results"]["trader_style_snapshot"] = {"status": "error", "error": str(exc), "facts_only": True}
+        results["trader_style_snapshot"] = {"status": "error", "error": str(exc), "facts_only": True}
 
     # Stable top-level window_end for indexing/history file name.
     out["window_end"] = window_end or ""
@@ -1017,8 +1040,8 @@ def generate_weekly_governance_review_report(
     if write:
         OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
         hist_path = OUT_HIST_DIR / f"{(out.get('window_end') or 'unknown')}_{run_id}_weekly_governance_review.json"
-        out["artifacts"]["weekly_governance_review_last"] = str(OUT_LAST).replace("\\", "/")
-        out["artifacts"]["weekly_governance_review_history"] = str(hist_path).replace("\\", "/")
+        artifacts["weekly_governance_review_last"] = str(OUT_LAST).replace("\\", "/")
+        artifacts["weekly_governance_review_history"] = str(hist_path).replace("\\", "/")
         # Ensure the persisted SSOT includes the artifact pointers.
         _safe_write_json(OUT_LAST, out)
         _safe_write_json(hist_path, out)

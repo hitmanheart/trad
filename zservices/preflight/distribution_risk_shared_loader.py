@@ -14,7 +14,6 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -23,7 +22,8 @@ from share.utils.stock_selection_supervised_features import build_open_to_open_r
 _STOCK_DAILY_AVAILABLE_DAYS_CACHE: dict[tuple[str, int, int], list[str]] = {}
 _STOCK_DAILY_DAY_FRAME_CACHE: dict[tuple[str, int, int], pd.DataFrame] = {}
 _STOCK_DAILY_SYMBOL_DAY_FRAME_CACHE: dict[tuple[str, int, int, str], pd.DataFrame] = {}
-_STOCK_DAILY_FUTURE_RETURN_CACHE: dict[tuple[Any, ...], float | None] = {}
+_STOCK_DAILY_FUTURE_RETURN_CACHE: dict[tuple[object, ...], float | None] = {}
+JsonObject = dict[str, object]
 
 
 def utc_now_iso() -> str:
@@ -52,7 +52,7 @@ def compact_to_iso(date_compact: str) -> str:
     return f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}"
 
 
-def try_read_json(path: Path) -> dict[str, Any] | None:
+def try_read_json(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
@@ -89,7 +89,7 @@ def resolve_runtime_latest_or_history_payload(
     input_root: Path,
     stem: str,
     as_of_date: str | None,
-) -> tuple[dict[str, Any] | None, str | None]:
+) -> tuple[JsonObject | None, str | None]:
     last_path = input_root / f"{stem}_last.json"
     hist_dir = input_root / f"{stem}_history"
     target_date = normalize_iso_date(as_of_date)

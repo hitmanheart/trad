@@ -37,6 +37,7 @@ from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
 from zinfra.logging import get_logger
 from zservices.market_env.market_env_judge_service_heavy_mixin import (
     MarketEnvJudgeServiceHeavyMixin,
+    _MarketEnvDefaultOutput,
     _MarketEnvPredictionResult,
 )
 from zservices.market_env.model_feature_contract import (
@@ -343,9 +344,9 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             logger.error("模型加载失败: %s", e)
             return False
 
-    def get_model_info(self) -> dict[str, Any]:
+    def get_model_info(self) -> dict[str, object]:
         """获取模型信息"""
-        info = {
+        info: dict[str, object] = {
             "service_version": self.config.model_version,
             "is_model_loaded": self._is_model_loaded,
             "last_training_time": (
@@ -696,7 +697,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
 
         return model_features
 
-    def _get_default_output(self, timestamp: datetime) -> dict[str, Any]:
+    def _get_default_output(self, timestamp: datetime) -> _MarketEnvDefaultOutput:
         """获取默认输出"""
         neutral_env = ShareMarketEnvironment.NEUTRAL
         probability_distribution = self._normalize_probability_distribution(
@@ -778,7 +779,7 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
                 return VolatilityState.LOW
         return VolatilityState.MEDIUM
 
-    def _fallback_prediction(self, features: MarketStateFeatures) -> dict[str, Any]:
+    def _fallback_prediction(self, features: MarketStateFeatures) -> dict[str, object]:
         """兼容旧内部测试/调用面的规则回退预测。"""
         trend_direction, trend_strength = self._analyze_trend(features)
         volatility_state = self._analyze_volatility_state(features)
@@ -831,9 +832,9 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
             return TrendDirection.DOWNWARD, trend_strength
         return TrendDirection.SIDEWAYS, trend_strength * 0.5
 
-    def _features_to_dict(self, features: MarketStateFeatures) -> dict[str, Any]:
+    def _features_to_dict(self, features: MarketStateFeatures) -> dict[str, object]:
         """将特征转换为字典"""
-        result = {}
+        result: dict[str, object] = {}
         for attr in dir(features):
             if not attr.startswith("_"):
                 value = getattr(features, attr)

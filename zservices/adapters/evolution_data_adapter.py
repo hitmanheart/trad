@@ -8,7 +8,7 @@ performance data retrieval, fitness trend analysis, and data refresh management.
 
 from dataclasses import asdict
 from datetime import datetime, timedelta
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import pandas as pd
 
@@ -31,6 +31,41 @@ EVOLUTION_DATA_ADAPTER_RECOVERABLE_EXCEPTIONS = (
     KeyError,
 )
 
+JsonDict = dict[str, object]
+GenerationData = dict[str, JsonDict]
+
+
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _str_list_value(value: object) -> list[str]:
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _datetime_value(value: object) -> datetime:
+    return value if isinstance(value, datetime) else datetime.now()
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    if not isinstance(value, (str, int, float)):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, (str, int, float)):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
 
 class _EvolutionMonitorServiceLike(Protocol):
     current_generation: int
@@ -38,7 +73,7 @@ class _EvolutionMonitorServiceLike(Protocol):
 
     def get_kpi_report(self) -> pd.DataFrame: ...
 
-    def get_evolution_summary(self, time_range: EvolutionTimeRange | None = None) -> dict[str, Any]: ...
+    def get_evolution_summary(self, time_range: EvolutionTimeRange | None = None) -> JsonDict: ...
 
     def get_fitness_trend(
         self,
@@ -75,7 +110,7 @@ class EvolutionDataAdapter:
         self.evolution_monitor = evolution_monitor
         self.refresh_manager = refresh_manager or cast(_RefreshManager, get_unified_refresh_manager())
         self._cache_ttl = timedelta(seconds=cache_ttl_seconds)
-        self._cache: dict[str, Any] = {}
+        self._cache: dict[str, object] = {}
         self._cache_timestamps: dict[str, datetime] = {}
         self.logger = get_logger(__name__)
 
@@ -97,7 +132,12 @@ class EvolutionDataAdapter:
 
             cache_key = f"generation_records_{start_gen}_{end_gen}_{trader_types}"
             if self._is_cache_valid(cache_key):
-                return self._cache[cache_key]
+                cached_records = self._cache[cache_key]
+                return (
+                    cast(list[EvolutionGenerationRecord], cached_records)
+                    if isinstance(cached_records, list)
+                    else []
+                )
 
             records: list[EvolutionGenerationRecord] = []
             allowed_types: set[str] | None = None
@@ -151,16 +191,17 @@ class EvolutionDataAdapter:
                 summary = self.evolution_monitor.get_evolution_summary()
             except TypeError:
                 summary = self.evolution_monitor.get_evolution_summary(time_range=time_range)
+            summary_data = _dict_value(summary)
 
             return EvolutionSummaryStats(
-                total_generations=int(summary.get("total_generations", 0)),
-                active_tribes=list(summary.get("active_tribes", [])),
-                best_overall_fitness=float(summary.get("best_overall_fitness", 0.0)),
-                best_tribe=str(summary.get("best_tribe", "")),
-                convergence_status=str(summary.get("convergence_status", "")),
-                diversity_index=float(summary.get("diversity_index", 0.0)),
-                last_update=summary.get("last_update", datetime.now()),
-                metadata=dict(summary.get("metadata") or {}) if isinstance(summary.get("metadata"), dict) else {},
+                total_generations=_int_value(summary_data.get("total_generations")),
+                active_tribes=_str_list_value(summary_data.get("active_tribes")),
+                best_overall_fitness=_float_value(summary_data.get("best_overall_fitness")),
+                best_tribe=str(summary_data.get("best_tribe", "")),
+                convergence_status=str(summary_data.get("convergence_status", "")),
+                diversity_index=_float_value(summary_data.get("diversity_index")),
+                last_update=_datetime_value(summary_data.get("last_update")),
+                metadata=_dict_value(summary_data.get("metadata")),
             )
         except EVOLUTION_DATA_ADAPTER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.error("Failed to get summary stats: %s", e)
@@ -201,7 +242,8 @@ class EvolutionDataAdapter:
 
         # Check cache
         if self._is_cache_valid(cache_key):
-            return self._cache[cache_key]
+            cached_df = self._cache[cache_key]
+            return cached_df if isinstance(cached_df, pd.DataFrame) else pd.DataFrame()
 
         try:
             records = []
@@ -255,7 +297,8 @@ class EvolutionDataAdapter:
 
         # Check cache
         if self._is_cache_valid(cache_key):
-            return self._cache[cache_key]
+            cached_df = self._cache[cache_key]
+            return cached_df if isinstance(cached_df, pd.DataFrame) else pd.DataFrame()
 
         try:
             trend_data = self.evolution_monitor.get_fitness_trend(
@@ -338,7 +381,7 @@ class EvolutionDataAdapter:
         )
 
     def _convert_to_generation_record(
-        self, generation: int, generation_data: dict[str, Any]
+        self, generation: int, generation_data: GenerationData
     ) -> list[EvolutionGenerationRecord]:
         """Convert generation data to generation records.
 
@@ -362,25 +405,25 @@ class EvolutionDataAdapter:
 
             record = EvolutionGenerationRecord(
                 generation=generation,
-                strategy_name=trader_data.get("strategy_name", ""),
-                trader_type=trader_type,
-                fitness=trader_data.get("fitness", 0.0),
-                total_return=trader_data.get("total_return", 0.0),
-                sharpe_ratio=trader_data.get("sharpe_ratio", 0.0),
-                win_rate=trader_data.get("win_rate", 0.0),
-                max_drawdown=trader_data.get("max_drawdown", 0.0),
-                profit_factor=trader_data.get("profit_factor", 0.0),
-                alpha=trader_data.get("alpha", 0.0),
-                beta=trader_data.get("beta", 0.0),
-                volatility=trader_data.get("volatility", 0.0),
-                novelty_score=trader_data.get("novelty_score", 0.0),
+                strategy_name=str(trader_data.get("strategy_name", "")),
+                trader_type=str(trader_type),
+                fitness=_float_value(trader_data.get("fitness")),
+                total_return=_float_value(trader_data.get("total_return")),
+                sharpe_ratio=_float_value(trader_data.get("sharpe_ratio")),
+                win_rate=_float_value(trader_data.get("win_rate")),
+                max_drawdown=_float_value(trader_data.get("max_drawdown")),
+                profit_factor=_float_value(trader_data.get("profit_factor")),
+                alpha=_float_value(trader_data.get("alpha")),
+                beta=_float_value(trader_data.get("beta")),
+                volatility=_float_value(trader_data.get("volatility")),
+                novelty_score=_float_value(trader_data.get("novelty_score")),
                 timestamp=datetime.now(),  # Should get actual timestamp from data
             )
             records.append(record)
 
         return records
 
-    def _calculate_diversity(self, generation_data: dict[str, Any]) -> float:
+    def _calculate_diversity(self, generation_data: GenerationData) -> float:
         """Calculate diversity score for generation data.
 
         Args:
@@ -417,10 +460,10 @@ class EvolutionDataAdapter:
                 return 0.0
 
             # Calculate average fitness improvement
-            prev_avg = sum(data.get("fitness", 0) for data in prev_gen_data.values()) / len(
+            prev_avg = sum(_float_value(data.get("fitness")) for data in prev_gen_data.values()) / len(
                 prev_gen_data
             )
-            curr_avg = sum(data.get("fitness", 0) for data in curr_gen_data.values()) / len(
+            curr_avg = sum(_float_value(data.get("fitness")) for data in curr_gen_data.values()) / len(
                 curr_gen_data
             )
 
@@ -430,7 +473,7 @@ class EvolutionDataAdapter:
             self.logger.warning("Failed to calculate improvement rate: %s", e)
             return 0.0
 
-    def _get_generation_data(self, generation: int) -> dict[str, Any]:
+    def _get_generation_data(self, generation: int) -> GenerationData:
         """兼容读取单代数据的辅助方法。
 
         历史原因：策略监控数据在迁移期出现过两种 archive 形态：
@@ -448,10 +491,16 @@ class EvolutionDataAdapter:
             # vA: generation keys
             if any(isinstance(k, int) for k in archive.keys()):
                 raw = archive.get(int(generation), {})
-                return raw if isinstance(raw, dict) else {}
+                if not isinstance(raw, dict):
+                    return {}
+                return {
+                    str(trader_id): _dict_value(trader_data)
+                    for trader_id, trader_data in raw.items()
+                    if isinstance(trader_data, dict)
+                }
 
             # vB: trader_type keys
-            out: dict[str, Any] = {}
+            out: GenerationData = {}
             gen = int(generation)
             for trader_type, gen_map in archive.items():
                 if not isinstance(gen_map, dict):

@@ -13,7 +13,7 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import Any, Callable, NotRequired, SupportsFloat, SupportsIndex, TypedDict
 
 import pandas as pd
 
@@ -29,6 +29,8 @@ from zservices.data.core.download_types import (
     GapAnalysisError,
     GapAnalysisResult,
     GapInfo,
+    JsonDict,
+    JsonRows,
     ValidationReport,
 )
 from zservices.data.gap_analysis_service import GapAnalysisService
@@ -57,6 +59,17 @@ DOWNLOAD_SINGLE_SYMBOL_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS
 INDEX_MINUTE_30M_TIME_GRID_VERSION = "cn_a_share_index_30m_v1"
 
 
+class _DualStorageSpec(TypedDict):
+    snapshot_rel_path: Callable[[str], str]
+    symbol_rel_path: Callable[[str], str]
+    symbol_col: str
+    date_col: str
+    date_value: Callable[[str], str]
+    snapshot_date_col: NotRequired[str]
+    prepare_symbol_rows: NotRequired[Callable[[pd.DataFrame, str], pd.DataFrame]]
+    symbol_store_date_format: NotRequired[str]
+
+
 def _float_or_zero(value: object) -> float:
     if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
         return 0.0
@@ -64,6 +77,17 @@ def _float_or_zero(value: object) -> float:
         return float(value)
     except (TypeError, ValueError):
         return 0.0
+
+
+def _int_or_zero(value: object) -> int:
+    try:
+        if isinstance(value, (str, bytes, bytearray, SupportsIndex)):
+            return int(value)
+        if isinstance(value, SupportsFloat):
+            return int(float(value))
+    except (TypeError, ValueError):
+        return 0
+    return 0
 
 
 def _dict_or_empty(value: object) -> dict[str, object]:
@@ -488,7 +512,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
                     "storage_layout": "macro_yearly",
                     "refresh_mode": refresh_mode,
                     "written_files": written,
-                    "record_count": int(sum(int(item.get("record_count") or 0) for item in written)),
+                    "record_count": sum(_int_or_zero(item.get("record_count", 0)) for item in written),
                 },
             )
         except DOWNLOAD_RESULT_REPORT_EXCEPTIONS as e:
@@ -1100,7 +1124,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         data_type: DataType,
         *,
         trade_date: str,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """将单日 date snapshot 派生/增量更新 symbol 文件（同日期覆盖，不丢历史）。"""
         import pandas as pd
 
@@ -1279,7 +1303,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         *,
         start_date: str,
         end_date: str,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """将一段日期范围内的 date snapshot 回放为 symbol 文件（用于初始下载后处理）。
 
         设计目标：
@@ -1830,7 +1854,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
 
         raise ValueError(f"unsupported period snapshot normalize: {data_type} period={period_yyyymmdd}")
 
-    def _get_dual_storage_spec(self, data_type: DataType) -> dict[str, Any] | None:
+    def _get_dual_storage_spec(self, data_type: DataType) -> _DualStorageSpec | None:
         """双存储（date snapshot -> symbol 派生）规格定义。"""
         if data_type == DataType.STOCK:
             return {
@@ -2695,7 +2719,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
             data_dir = self.data_root / self._get_subdir(data_type)
             framework_report = self.validation_framework.validate_stock_data_directory(data_dir)
 
-            validation_errors: list[dict[str, Any]] = []
+            validation_errors: JsonRows = []
             for issue in framework_report.issues:
                 validation_errors.append(
                     {

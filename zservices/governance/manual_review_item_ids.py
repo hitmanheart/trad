@@ -11,10 +11,16 @@
 
 from __future__ import annotations
 
-from typing import Any
+JsonDict = dict[str, object]
 
 
-def _report_id_from_payload(payload: dict[str, Any]) -> str:
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _report_id_from_payload(payload: JsonDict) -> str:
     """Stable report_id rule used across UI + services."""
     return (
         str(payload.get("run_id") or "").strip()
@@ -23,17 +29,15 @@ def _report_id_from_payload(payload: dict[str, Any]) -> str:
     )
 
 
-def promotion_evidence_item_id(payload: dict[str, Any]) -> str:
+def promotion_evidence_item_id(payload: JsonDict) -> str:
     """Main promotion evidence manual review item."""
     return f"promotion_evidence:{_report_id_from_payload(payload)}"
 
 
-def stock_selector_auto_promotion_item_id(payload: dict[str, Any]) -> str:
+def stock_selector_auto_promotion_item_id(payload: JsonDict) -> str:
     """LGBM stock selector auto-promotion notice item."""
-    decision_raw = payload.get("decision")
-    decision = decision_raw if isinstance(decision_raw, dict) else {}
-    current_after_raw = payload.get("current_after")
-    current_after = current_after_raw if isinstance(current_after_raw, dict) else {}
+    decision = _dict_value(payload.get("decision"))
+    current_after = _dict_value(payload.get("current_after"))
     version_id = (
         str(decision.get("version_id_after") or "").strip()
         or str(current_after.get("version_id") or "").strip()
@@ -42,7 +46,7 @@ def stock_selector_auto_promotion_item_id(payload: dict[str, Any]) -> str:
     return f"stock_selector_auto_promotion:{version_id}"
 
 
-def stock_selector_quality_repair_item_id(payload: dict[str, Any]) -> str:
+def stock_selector_quality_repair_item_id(payload: JsonDict) -> str:
     """Selector quality repair recommendation item."""
     return f"stock_selector_quality_repair:{_report_id_from_payload(payload)}"
 
@@ -59,18 +63,18 @@ def paper_risk_management_promotion_item_id(*, window_end: str) -> str:
     return f"paper_risk_management_promotion:{we}"
 
 
-def rl_step_c_bounded_transfer_item_id(payload: dict[str, Any]) -> str:
+def rl_step_c_bounded_transfer_item_id(payload: JsonDict) -> str:
     """Step C bounded responsibility transfer manual review item."""
     field = str(payload.get("field") or "").strip() or "unknown"
     return f"rl_step_c_bounded_transfer:{field}:{_report_id_from_payload(payload)}"
 
 
-def distribution_t_track_formal_pre_review_item_id(payload: dict[str, Any]) -> str:
+def distribution_t_track_formal_pre_review_item_id(payload: JsonDict) -> str:
     """T-track formal pre-review manual signoff item."""
     return f"distribution_t_track_formal_pre_review:{_report_id_from_payload(payload)}"
 
 
-def distribution_phase5_track_manual_review_item_id(*, payload: dict[str, Any], track_id: str) -> str:
+def distribution_phase5_track_manual_review_item_id(*, payload: JsonDict, track_id: str) -> str:
     """Phase 5 track-level manual review item."""
     normalized_track = str(track_id or "").strip() or "unknown"
     return f"distribution_phase5_track_manual_review:{normalized_track}:{_report_id_from_payload(payload)}"

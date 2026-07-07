@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, cast
 
 from zservices.preflight.stable_env_shadow_summary import build_stable_env_shadow_summary
 
@@ -29,22 +30,42 @@ FORBIDDEN_USES = [
     "rl_reward_observation_action_label_serving",
 ]
 
+JsonObject = dict[str, object]
+
+
+class WeeklyS1S3ReadonlyProbeReport(TypedDict):
+    schema_version: str
+    run_id: str
+    generated_at: str
+    status: str
+    source: str
+    purpose: str
+    inputs: JsonObject
+    results: JsonObject
+    write_scope: JsonObject
+    facts_only: bool
+    no_behavior_change: bool
+    formal_consumers_changed: bool
+    forbidden_uses: list[str]
+    next_step_hint: JsonObject
+    artifacts: JsonObject
+
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
-        return payload if isinstance(payload, dict) else None
+        return cast(JsonObject, payload) if isinstance(payload, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -53,15 +74,15 @@ def _path_text(path: Path) -> str:
     return str(path).replace("\\", "/")
 
 
-def _json_object(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _json_object(value: object) -> JsonObject:
+    return cast(JsonObject, value) if isinstance(value, dict) else {}
 
 
 def _build_market_breadth_crosscheck(
-    market_breadth: dict[str, Any] | None,
+    market_breadth: Mapping[str, object] | None,
     *,
     source_path: Path,
-) -> dict[str, Any]:
+) -> JsonObject:
     if not isinstance(market_breadth, dict):
         return {
             "status": "missing",
@@ -99,7 +120,7 @@ def _build_market_breadth_crosscheck(
     }
 
 
-def _build_weekly_current_status(weekly: dict[str, Any] | None, *, source_path: Path) -> dict[str, Any]:
+def _build_weekly_current_status(weekly: Mapping[str, object] | None, *, source_path: Path) -> JsonObject:
     if not isinstance(weekly, dict):
         return {
             "status": "missing",
@@ -124,7 +145,7 @@ def _build_weekly_current_status(weekly: dict[str, Any] | None, *, source_path: 
     }
 
 
-def _build_brief_status(brief: dict[str, Any] | None, *, source_path: Path) -> dict[str, Any]:
+def _build_brief_status(brief: Mapping[str, object] | None, *, source_path: Path) -> JsonObject:
     if not isinstance(brief, dict):
         return {
             "status": "missing",
@@ -152,7 +173,7 @@ def generate_weekly_s1_s3_readonly_probe_report(
     runtime_root: str | Path = "runtime_data",
     output_root: str | Path | None = None,
     write: bool = True,
-) -> dict[str, Any]:
+) -> WeeklyS1S3ReadonlyProbeReport:
     """
     Generate a read-only S1/S3 weekly display probe.
 
@@ -178,7 +199,7 @@ def generate_weekly_s1_s3_readonly_probe_report(
 
     brief_market = brief.get("market_breadth_crosscheck") if isinstance(brief, dict) else None
     market_crosscheck = (
-        dict(brief_market)
+        dict(_json_object(brief_market))
         if isinstance(brief_market, dict)
         else _build_market_breadth_crosscheck(market_breadth, source_path=market_breadth_path)
     )
@@ -190,18 +211,22 @@ def generate_weekly_s1_s3_readonly_probe_report(
 
     brief_stable = brief.get("stable_env_shadow_summary") if isinstance(brief, dict) else None
     if isinstance(brief_stable, dict):
-        stable_summary = dict(brief_stable)
+        stable_summary = dict(_json_object(brief_stable))
     else:
         resonance = (
-            sector_env.get("resonance_shadow_summary")
+            _json_object(sector_env.get("resonance_shadow_summary"))
             if isinstance(sector_env, dict) and isinstance(sector_env.get("resonance_shadow_summary"), dict)
             else {}
         )
-        stable_summary = build_stable_env_shadow_summary(
-            market_breadth_crosscheck=market_crosscheck,
-            sector_resonance_shadow=resonance,
-            market_breadth_source_path=_path_text(market_breadth_path),
-            sector_resonance_source_path=_path_text(sector_env_path),
+        stable_summary = dict(
+            _json_object(
+                build_stable_env_shadow_summary(
+                    market_breadth_crosscheck=market_crosscheck,
+                    sector_resonance_shadow=resonance,
+                    market_breadth_source_path=_path_text(market_breadth_path),
+                    sector_resonance_source_path=_path_text(sector_env_path),
+                )
+            )
         )
     stable_summary["usage_boundary"] = "weekly_s1_s3_readonly_probe_only"
     stable_summary["facts_only"] = True
@@ -210,7 +235,8 @@ def generate_weekly_s1_s3_readonly_probe_report(
 
     run_id = uuid.uuid4().hex[:12]
     generated_at = _utc_now_iso()
-    out: dict[str, Any] = {
+    out_weekly_status = _build_weekly_current_status(weekly, source_path=weekly_path)
+    out: WeeklyS1S3ReadonlyProbeReport = {
         "schema_version": SCHEMA_VERSION,
         "run_id": f"weekly_s1_s3_readonly_probe_{run_id}",
         "generated_at": generated_at,
@@ -226,7 +252,7 @@ def generate_weekly_s1_s3_readonly_probe_report(
         },
         "results": {
             "brief_latest_status": _build_brief_status(brief, source_path=brief_path),
-            "weekly_latest_status": _build_weekly_current_status(weekly, source_path=weekly_path),
+            "weekly_latest_status": out_weekly_status,
             "market_breadth_crosscheck": market_crosscheck,
             "stable_env_shadow_summary": stable_summary,
         },
@@ -253,19 +279,18 @@ def generate_weekly_s1_s3_readonly_probe_report(
         "forbidden_uses": list(FORBIDDEN_USES),
         "next_step_hint": {
             "recommended": "use_probe_for_readonly_weekly_s1_s3_display",
-            "full_weekly_refresh_required": bool(
-                out_weekly_status := _build_weekly_current_status(weekly, source_path=weekly_path)
-            )
-            and bool(out_weekly_status.get("needs_full_weekly_refresh_for_formal_latest")),
+            "full_weekly_refresh_required": bool(out_weekly_status.get("needs_full_weekly_refresh_for_formal_latest")),
             "full_weekly_refresh_requires_user_ack": True,
         },
+        "artifacts": {},
     }
 
     if write:
         out_hist_dir.mkdir(parents=True, exist_ok=True)
+        stable_market_breadth = _json_object(stable_summary.get("market_breadth"))
         hist_key = (
-            str((stable_summary.get("market_breadth") or {}).get("source_trade_date") or "")
-            if isinstance(stable_summary.get("market_breadth"), dict)
+            str(stable_market_breadth.get("source_trade_date") or "")
+            if stable_market_breadth
             else ""
         )
         if not hist_key:
@@ -277,9 +302,6 @@ def generate_weekly_s1_s3_readonly_probe_report(
         }
         _safe_write_json(out_last, out)
         _safe_write_json(hist_path, out)
-    else:
-        out["artifacts"] = {}
-
     return out
 
 

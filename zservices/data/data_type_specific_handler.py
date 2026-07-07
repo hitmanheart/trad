@@ -17,11 +17,11 @@ Includes enhanced gap analysis related data structures:
 
 from zinfra.logging import get_logger
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
 from functools import cache
-from typing import Any
 
 from share.types import DataType
 from zinfra.base.audit import audit_logger
@@ -29,6 +29,10 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 from zservices.data.gap_analysis_service import GateDecision
 
 # ===== Enhanced gap analysis related data structures =====
+
+JsonDict = dict[str, object]
+PriorityRules = dict[str, dict[str, float]]
+
 
 class EnhancedDataStatus(Enum):
     """Enhanced data status enumeration"""
@@ -60,7 +64,7 @@ class EnhancedGapInfo:
     # Other
     retry_count: int = 0  # Retry count
     last_error: str | None = None  # Last error info
-    metadata: dict[str, Any] = field(default_factory=dict)  # Metadata
+    metadata: JsonDict = field(default_factory=dict)  # Metadata
     @property
     def duration_seconds(self) -> float:
         """Get time span in seconds"""
@@ -93,11 +97,11 @@ class EnhancedGapInfo:
         """Update priority score"""
         self.priority_score = max(0.0, min(1.0, score))
 
-    def add_metadata(self, key: str, value: Any) -> None:
+    def add_metadata(self, key: str, value: object) -> None:
         """Add metadata"""
         self.metadata[key] = value
 
-    def get_metadata(self, key: str, default: Any = None) -> Any:
+    def get_metadata(self, key: str, default: object = None) -> object:
         """Get metadata"""
         return self.metadata.get(key, default)
 
@@ -134,7 +138,7 @@ class DataTypeConfig:
 
     # Special business rules
     special_validation_rules: list[str] = field(default_factory=list)  # Special validation rules
-    priority_adjustment_rules: dict[str, Any] = field(default_factory=dict)  # Priority adjustment rules
+    priority_adjustment_rules: PriorityRules = field(default_factory=dict)  # Priority adjustment rules
 @dataclass
 class LifecycleInfo:
     """Lifecycle information"""
@@ -178,7 +182,7 @@ class BaseDataTypeHandler(ABC):
         self.logger = get_logger(f"{__name__}.{self.__class__.__name__}")
 
     @abstractmethod
-    def validate_data_specific(self, data: dict[str, Any], symbol: str) -> list[str]:
+    def validate_data_specific(self, data: Mapping[str, object], symbol: str) -> list[str]:
         """Data type specific validation"""
         pass
 
@@ -270,7 +274,7 @@ class StockDataTypeHandler(BaseDataTypeHandler):
         )
         super().__init__(config)
 
-    def validate_data_specific(self, data: dict[str, Any], symbol: str) -> list[str]:
+    def validate_data_specific(self, data: Mapping[str, object], symbol: str) -> list[str]:
         """Stock data specific validation"""
         errors = []
         # Price continuity check
@@ -361,22 +365,22 @@ class StockDataTypeHandler(BaseDataTypeHandler):
                 "st_stocks", {}).get("multiplier", 1.0)
             base_score *= multiplier
         return min(base_score, 3.0)  # Maximum score
-    def _check_price_continuity(self, data: dict[str, Any]) -> bool:
+    def _check_price_continuity(self, data: Mapping[str, object]) -> bool:
         """Check price continuity"""
         # Actual implementation requires more complex logic
         return True
 
-    def _validate_volume_consistency(self, data: dict[str, Any]) -> bool:
+    def _validate_volume_consistency(self, data: Mapping[str, object]) -> bool:
         """Validate volume consistency"""
         # Actual implementation requires more complex logic
         return True
 
-    def _check_split_adjustment(self, data: dict[str, Any]) -> bool:
+    def _check_split_adjustment(self, data: Mapping[str, object]) -> bool:
         """Check split adjustment"""
         # Actual implementation requires more complex logic
         return True
 
-    def _validate_trading_status(self, data: dict[str, Any], symbol: str) -> bool:
+    def _validate_trading_status(self, data: Mapping[str, object], symbol: str) -> bool:
         """Validate trading status"""
         # Actual implementation requires more complex logic
         return True
@@ -430,7 +434,7 @@ class FundDataTypeHandler(BaseDataTypeHandler):
         )
         super().__init__(config)
 
-    def validate_data_specific(self, data: dict[str, Any], symbol: str) -> list[str]:
+    def validate_data_specific(self, data: Mapping[str, object], symbol: str) -> list[str]:
         """Fund data specific validation"""
         errors = []
         # Fund flow consistency validation
@@ -503,17 +507,17 @@ class FundDataTypeHandler(BaseDataTypeHandler):
                 "institutional_favorites", {}).get("multiplier", 1.0)
             base_score *= multiplier
         return min(base_score, 2.5)  # Maximum score
-    def _validate_fund_flow_consistency(self, data: dict[str, Any]) -> bool:
+    def _validate_fund_flow_consistency(self, data: Mapping[str, object]) -> bool:
         """Validate fund flow consistency"""
         # Actual implementation requires more complex logic
         return True
 
-    def _check_margin_data_integrity(self, data: dict[str, Any]) -> bool:
+    def _check_margin_data_integrity(self, data: Mapping[str, object]) -> bool:
         """Check margin data integrity"""
         # Actual implementation requires more complex logic
         return True
 
-    def _validate_block_trade_logic(self, data: dict[str, Any]) -> bool:
+    def _validate_block_trade_logic(self, data: Mapping[str, object]) -> bool:
         """Validate block trade logic"""
         # Actual implementation requires more complex logic
         return True
@@ -563,7 +567,7 @@ class IndexDataTypeHandler(BaseDataTypeHandler):
         )
         super().__init__(config)
 
-    def validate_data_specific(self, data: dict[str, Any], symbol: str) -> list[str]:
+    def validate_data_specific(self, data: Mapping[str, object], symbol: str) -> list[str]:
         """Index data specific validation"""
         errors = []
         # Index calculation validation
@@ -624,17 +628,17 @@ class IndexDataTypeHandler(BaseDataTypeHandler):
                 "custom_indices", {}).get("multiplier", 1.0)
             base_score *= multiplier
         return min(base_score, 1.0)  # Index优先级不应超过1.0
-    def _validate_index_calculation(self, data: dict[str, Any]) -> bool:
+    def _validate_index_calculation(self, data: Mapping[str, object]) -> bool:
         """Validate index calculation"""
         # Actual implementation requires more complex logic
         return True
 
-    def _check_component_consistency(self, data: dict[str, Any]) -> bool:
+    def _check_component_consistency(self, data: Mapping[str, object]) -> bool:
         """Check component consistency"""
         # Actual implementation requires more complex logic
         return True
 
-    def _validate_index_continuity(self, data: dict[str, Any]) -> bool:
+    def _validate_index_continuity(self, data: Mapping[str, object]) -> bool:
         """Validate index continuity"""
         # Actual implementation requires more complex logic
         return True
@@ -700,7 +704,7 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
     def validate_data_with_specific_rules(
         self,
         data_type: DataType,
-        data: dict[str, Any],
+        data: Mapping[str, object],
         symbol: str
     ) -> list[str]:
         """Validate data with specific rules"""
@@ -781,7 +785,7 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
 
     def generate_processing_report(
         self, data_type: DataType, gaps: list[EnhancedGapInfo], trace_id: str
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """Generate processing report"""
         handler = self.get_handler(data_type)
         if not handler:
@@ -792,7 +796,7 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
         estimated_time = handler.estimate_processing_time(gaps)
         estimated_volume = handler.estimate_data_volume(gaps)
         # Status statistics
-        status_stats = {}
+        status_stats: dict[str, dict[str, int]] = {}
         for gap in gaps:
             status = gap.data_status.value
             if status not in status_stats:
@@ -803,7 +807,7 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
         gate_decision, gate_reason = handler.apply_gate_strategy(
             gaps, estimated_time, estimated_volume
         )
-        report = {
+        report: JsonDict = {
             "trace_id": trace_id,
             "data_type": data_type.value,
             "handler_category": handler.config.category.value,

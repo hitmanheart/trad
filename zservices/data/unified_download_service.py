@@ -3,17 +3,48 @@
 组合 Core + Extensions,提供灵活的功能组合.
 """
 
-from zinfra.logging import get_logger
-from typing import Any
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import datetime
+from typing import TYPE_CHECKING, TypeAlias, cast
 
 from share.types import DataType
+from zinfra.logging import get_logger
 from zinfra.persistence.data_validation_framework import ValidationLevel
 from zservices.data.core import (
     DownloadResult,
+    DownloadStatus,
     GapAnalysisResult,
     UnifiedDataDownloadCore,
     ValidationReport,
 )
+
+if TYPE_CHECKING:
+    from zservices.data.extensions import (
+        AsyncDownloadExtension,
+        AsyncDownloadResult,
+        BreakpointResumeExtension,
+        Checkpoint,
+        DownloadRequest,
+        DownloadStatistics,
+        ProgressInfo,
+        ProgressTracker,
+        ProgressTrackingExtension,
+        TaskInfo,
+        TaskManagementExtension,
+    )
+
+    _DataDownloadExtension: TypeAlias = (
+        TaskManagementExtension
+        | BreakpointResumeExtension
+        | AsyncDownloadExtension
+        | ProgressTrackingExtension
+    )
+else:
+    _DataDownloadExtension: TypeAlias = object
+
+JsonDict = dict[str, object]
 
 
 class UnifiedDataDownloadService:
@@ -47,13 +78,13 @@ class UnifiedDataDownloadService:
 
     def __init__(
         self,
-        config_manager=None,
+        config_manager: object | None = None,
         enable_task_management: bool = False,
         enable_breakpoint_resume: bool = False,
         enable_async: bool = False,
         enable_progress_tracking: bool = False,
         breakpoint_backend: str = "file",  # "file" | "mongodb"
-    ):
+    ) -> None:
         """初始化服务
 
         Args:
@@ -71,7 +102,7 @@ class UnifiedDataDownloadService:
         self.core.initialize()  # ⚠️ 关键修复：必须显式调用initialize()才能初始化核心组件
 
         # 2. 初始化扩展 (可选)
-        self.extensions: dict[str, Any] = {}
+        self.extensions: dict[str, _DataDownloadExtension] = {}
 
         if enable_task_management:
             self._enable_task_management()
@@ -86,13 +117,13 @@ class UnifiedDataDownloadService:
             self._enable_progress_tracking()
 
         self.logger.info(
-            f"UnifiedDataDownloadService initialized with extensions: "
-            f"{list(self.extensions.keys())}"
+            "UnifiedDataDownloadService initialized with extensions: %s",
+            list(self.extensions.keys()),
         )
 
     # ==================== Extension Initialization ====================
 
-    def _enable_task_management(self):
+    def _enable_task_management(self) -> None:
         """启用任务管理扩展"""
         try:
             from zservices.data.extensions import TaskManagementExtension
@@ -102,7 +133,7 @@ class UnifiedDataDownloadService:
         except ImportError as e:
             self.logger.error(f"Failed to enable TaskManagementExtension: {e}")
 
-    def _enable_breakpoint_resume(self, backend: str):
+    def _enable_breakpoint_resume(self, backend: str) -> None:
         """启用断点续传扩展"""
         try:
             from zservices.data.extensions import BreakpointResumeExtension
@@ -114,7 +145,7 @@ class UnifiedDataDownloadService:
         except ImportError as e:
             self.logger.error(f"Failed to enable BreakpointResumeExtension: {e}")
 
-    def _enable_async(self):
+    def _enable_async(self) -> None:
         """启用异步下载扩展"""
         try:
             from zservices.data.extensions import AsyncDownloadExtension
@@ -127,7 +158,7 @@ class UnifiedDataDownloadService:
         except ImportError as e:
             self.logger.error(f"Failed to enable AsyncDownloadExtension: {e}")
 
-    def _enable_progress_tracking(self):
+    def _enable_progress_tracking(self) -> None:
         """启用进度跟踪扩展"""
         try:
             from zservices.data.extensions import ProgressTrackingExtension
@@ -168,8 +199,8 @@ class UnifiedDataDownloadService:
         self,
         data_type: DataType,
         symbols: list[str],
-        date_range=None,
-        **kwargs
+        date_range: tuple[datetime, datetime] | None = None,
+        **kwargs: object,
     ) -> DownloadResult:
         """下载数据 (Core功能)
 
@@ -208,7 +239,7 @@ class UnifiedDataDownloadService:
             validation_level=validation_level
         )
 
-    def set_error_handling_mode(self, fail_fast: bool = True):
+    def set_error_handling_mode(self, fail_fast: bool = True) -> None:
         """设置错误处理模式 (Core功能)
 
         Args:
@@ -220,7 +251,7 @@ class UnifiedDataDownloadService:
 
     # --- Task Management ---
 
-    def create_task(self, task_type: str, data_type: str, symbols: list[str], **params) -> str:
+    def create_task(self, task_type: str, data_type: str, symbols: list[str], **params: object) -> str:
         """创建任务 (需要 TaskManagementExtension)
 
         Args:
@@ -235,63 +266,70 @@ class UnifiedDataDownloadService:
         Raises:
             RuntimeError: 如果扩展未启用
         """
-        self._require_extension("task_management")
-        return self.extensions["task_management"].create_task(
+        return self._task_management_extension().create_task(
             task_type=task_type,
             data_type=data_type,
             symbols=symbols,
             **params
         )
 
-    def start_task(self, task_id: str):
+    def start_task(self, task_id: str) -> DownloadStatus:
         """启动任务 (需要 TaskManagementExtension)"""
-        self._require_extension("task_management")
-        return self.extensions["task_management"].start_task(task_id)
+        return self._task_management_extension().start_task(task_id)
 
     def pause_task(self, task_id: str) -> bool:
         """暂停任务 (需要 TaskManagementExtension)"""
-        self._require_extension("task_management")
-        return self.extensions["task_management"].pause_task(task_id)
+        return self._task_management_extension().pause_task(task_id)
 
     def cancel_task(self, task_id: str) -> bool:
         """取消任务 (需要 TaskManagementExtension)"""
-        self._require_extension("task_management")
-        return self.extensions["task_management"].cancel_task(task_id)
+        return self._task_management_extension().cancel_task(task_id)
 
-    def get_task_status(self, task_id: str):
+    def get_task_status(self, task_id: str) -> TaskInfo | None:
         """获取任务状态 (需要 TaskManagementExtension)"""
-        self._require_extension("task_management")
-        return self.extensions["task_management"].get_task_status(task_id)
+        return self._task_management_extension().get_task_status(task_id)
 
-    def list_tasks(self):
+    def list_tasks(self) -> list[TaskInfo]:
         """列出所有任务 (需要 TaskManagementExtension)"""
-        self._require_extension("task_management")
-        return self.extensions["task_management"].list_tasks()
+        return self._task_management_extension().list_tasks()
 
     # --- Breakpoint Resume ---
 
-    def save_checkpoint(self, task_id: str, **kwargs) -> bool:
+    def save_checkpoint(
+        self,
+        task_id: str,
+        *,
+        data_type: str,
+        symbols: list[str],
+        completed_symbols: list[str],
+        failed_symbols: list[str],
+        current_index: int,
+        status: DownloadStatus,
+        metadata: JsonDict | None = None,
+    ) -> bool:
         """保存检查点 (需要 BreakpointResumeExtension)"""
-        self._require_extension("breakpoint_resume")
-        return self.extensions["breakpoint_resume"].save_checkpoint(
+        return self._breakpoint_resume_extension().save_checkpoint(
             task_id=task_id,
-            **kwargs
+            data_type=data_type,
+            symbols=symbols,
+            completed_symbols=completed_symbols,
+            failed_symbols=failed_symbols,
+            current_index=current_index,
+            status=status,
+            metadata=metadata,
         )
 
-    def load_checkpoint(self, task_id: str):
+    def load_checkpoint(self, task_id: str) -> Checkpoint | None:
         """加载检查点 (需要 BreakpointResumeExtension)"""
-        self._require_extension("breakpoint_resume")
-        return self.extensions["breakpoint_resume"].load_checkpoint(task_id)
+        return self._breakpoint_resume_extension().load_checkpoint(task_id)
 
     def can_resume(self, task_id: str) -> bool:
         """检查是否可以恢复 (需要 BreakpointResumeExtension)"""
-        self._require_extension("breakpoint_resume")
-        return self.extensions["breakpoint_resume"].can_resume(task_id)
+        return self._breakpoint_resume_extension().can_resume(task_id)
 
-    def get_resume_info(self, task_id: str):
+    def get_resume_info(self, task_id: str) -> JsonDict | None:
         """获取恢复信息 (需要 BreakpointResumeExtension)"""
-        self._require_extension("breakpoint_resume")
-        return self.extensions["breakpoint_resume"].get_resume_info(task_id)
+        return self._breakpoint_resume_extension().get_resume_info(task_id)
 
     # --- Async Download ---
 
@@ -300,48 +338,50 @@ class UnifiedDataDownloadService:
         data_type: DataType,
         symbols: list[str],
         max_concurrent: int = 10,
-        **kwargs
-    ):
+        batch_size: int = 100,
+        **kwargs: object,
+    ) -> AsyncDownloadResult:
         """异步下载 (需要 AsyncDownloadExtension)"""
-        self._require_extension("async_download")
-        return await self.extensions["async_download"].async_download(
+        return await self._async_download_extension().async_download(
             data_type=data_type,
             symbols=symbols,
             max_concurrent=max_concurrent,
+            batch_size=batch_size,
             **kwargs
         )
 
-    async def batch_download(self, download_requests: list):
+    async def batch_download(self, download_requests: list[DownloadRequest]) -> list[DownloadResult]:
         """批量下载 (需要 AsyncDownloadExtension)"""
-        self._require_extension("async_download")
-        return await self.extensions["async_download"].batch_download(
+        return await self._async_download_extension().batch_download(
             download_requests
         )
 
     # --- Progress Tracking ---
 
-    def track_progress(self, task_id: str, total_items: int, progress_callback=None):
+    def track_progress(
+        self,
+        task_id: str,
+        total_items: int,
+        progress_callback: Callable[[ProgressInfo], None] | None = None,
+    ) -> ProgressTracker:
         """跟踪进度 (需要 ProgressTrackingExtension)"""
-        self._require_extension("progress_tracking")
-        return self.extensions["progress_tracking"].track_progress(
+        return self._progress_tracking_extension().track_progress(
             task_id=task_id,
             total_items=total_items,
             progress_callback=progress_callback
         )
 
-    def get_progress(self, task_id: str):
+    def get_progress(self, task_id: str) -> ProgressInfo | None:
         """获取进度 (需要 ProgressTrackingExtension)"""
-        self._require_extension("progress_tracking")
-        return self.extensions["progress_tracking"].get_progress(task_id)
+        return self._progress_tracking_extension().get_progress(task_id)
 
-    def get_statistics(self, task_id: str):
+    def get_statistics(self, task_id: str) -> DownloadStatistics | None:
         """获取统计 (需要 ProgressTrackingExtension)"""
-        self._require_extension("progress_tracking")
-        return self.extensions["progress_tracking"].get_statistics(task_id)
+        return self._progress_tracking_extension().get_statistics(task_id)
 
     # ==================== Helper Methods ====================
 
-    def _require_extension(self, extension_name: str):
+    def _require_extension(self, extension_name: str) -> None:
         """检查扩展是否已启用
 
         Args:
@@ -355,6 +395,22 @@ class UnifiedDataDownloadService:
                 f"Extension '{extension_name}' not enabled. "
                 f"Initialize with enable_{extension_name}=True"
             )
+
+    def _task_management_extension(self) -> TaskManagementExtension:
+        self._require_extension("task_management")
+        return cast("TaskManagementExtension", self.extensions["task_management"])
+
+    def _breakpoint_resume_extension(self) -> BreakpointResumeExtension:
+        self._require_extension("breakpoint_resume")
+        return cast("BreakpointResumeExtension", self.extensions["breakpoint_resume"])
+
+    def _async_download_extension(self) -> AsyncDownloadExtension:
+        self._require_extension("async_download")
+        return cast("AsyncDownloadExtension", self.extensions["async_download"])
+
+    def _progress_tracking_extension(self) -> ProgressTrackingExtension:
+        self._require_extension("progress_tracking")
+        return cast("ProgressTrackingExtension", self.extensions["progress_tracking"])
 
     def has_extension(self, extension_name: str) -> bool:
         """检查是否有某扩展

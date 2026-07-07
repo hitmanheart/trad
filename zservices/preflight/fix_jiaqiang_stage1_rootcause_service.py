@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping, cast
 
 from zservices.trading.trading_plan_generation_service import (
     compute_team_signal_homogeneity,
@@ -45,26 +45,31 @@ _TRADER_CORE_HORIZONS: dict[str, list[str]] = {
     "explorer": ["10d", "20d"],
 }
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+JsonDictBySymbol = dict[str, JsonDict]
+JsonDictByTrader = dict[str, JsonDict]
+
 
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
-    return payload if isinstance(payload, dict) else None
+    return _safe_dict(payload) if isinstance(payload, dict) else None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def _safe_dict(raw: object) -> dict[str, Any]:
-    return dict(raw) if isinstance(raw, dict) else {}
+def _safe_dict(raw: object) -> JsonDict:
+    return {str(key): value for key, value in raw.items()} if isinstance(raw, dict) else {}
 
 
 def _safe_list(raw: object) -> list[object]:
@@ -114,9 +119,9 @@ def _iter_workflow_visible_formal_plan_paths(
     return out
 
 
-def _signal_map_from_plan_payload(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _signal_map_from_plan_payload(payload: Mapping[str, object]) -> JsonDictBySymbol:
     signals = payload.get("signals")
-    out: dict[str, dict[str, Any]] = {}
+    out: JsonDictBySymbol = {}
     if isinstance(signals, list):
         for row in signals:
             if isinstance(row, dict):
@@ -133,8 +138,8 @@ def _signal_map_from_plan_payload(payload: dict[str, Any]) -> dict[str, dict[str
     return out
 
 
-def _reconstruct_signal_homogeneity_from_per_trader_plans(day_dir: Path) -> dict[str, Any] | None:
-    per_trader_signals: dict[str, dict[str, dict[str, Any]]] = {}
+def _reconstruct_signal_homogeneity_from_per_trader_plans(day_dir: Path) -> JsonDict | None:
+    per_trader_signals: dict[str, JsonDictBySymbol] = {}
     source_paths: dict[str, str] = {}
     for trader_type in _FORMAL_TRADER_TYPES:
         path = day_dir / f"trading_plan_{trader_type}.json"
@@ -155,7 +160,7 @@ def _reconstruct_signal_homogeneity_from_per_trader_plans(day_dir: Path) -> dict
     ]
     chosen = sorted(consensus_count_by_symbol.keys())
     reconstructed = compute_team_signal_homogeneity(
-        per_trader_signals=per_trader_signals,
+        per_trader_signals=cast(Any, per_trader_signals),
         ranked=ranked,
         chosen=chosen,
     )
@@ -168,15 +173,15 @@ def _reconstruct_signal_homogeneity_from_per_trader_plans(day_dir: Path) -> dict
 def _with_reconstructed_signal_homogeneity_if_needed(
     *,
     readonly_plan_path: Path,
-    payload: dict[str, Any],
-) -> dict[str, Any]:
+    payload: Mapping[str, object],
+) -> JsonDict:
     diag = _safe_dict(payload.get("diagnostics"))
     signal_h = _safe_dict(diag.get("signal_homogeneity"))
     if _safe_int(signal_h.get("trader_count")) >= int(len(_FORMAL_TRADER_TYPES)):
-        return payload
+        return dict(payload)
     reconstructed = _reconstruct_signal_homogeneity_from_per_trader_plans(readonly_plan_path.parent)
     if not isinstance(reconstructed, dict):
-        return payload
+        return dict(payload)
     copied = dict(payload)
     copied_diag = dict(diag)
     copied_diag["signal_homogeneity"] = reconstructed
@@ -200,7 +205,7 @@ def _latest_plan_with_signal_homogeneity(
     reports_root: Path,
     *,
     runtime_root: Path | None = None,
-) -> tuple[dict[str, Any] | None, str]:
+) -> tuple[JsonDict | None, str]:
     candidates = sorted(
         _iter_workflow_visible_formal_plan_paths(
             reports_root,
@@ -225,8 +230,8 @@ def _collect_signal_homogeneity_history(
     *,
     runtime_root: Path | None = None,
     keep: int = 24,
-) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+) -> JsonRows:
+    rows: JsonRows = []
     candidates = sorted(
         _iter_workflow_visible_formal_plan_paths(
             reports_root,
@@ -282,7 +287,12 @@ def _safe_float_or_none(value: Any) -> float | None:
     return out if out == out else None
 
 
-def _weighted_metric_from_map(metric_map: dict[str, Any], weights: dict[str, float]) -> float | None:
+def _safe_float(value: object, default: float = 0.0) -> float:
+    out = _safe_float_or_none(value)
+    return float(default) if out is None else float(out)
+
+
+def _weighted_metric_from_map(metric_map: Mapping[str, object], weights: dict[str, float]) -> float | None:
     weighted_sum = 0.0
     weight_sum = 0.0
     for horizon, weight in dict(weights or {}).items():
@@ -296,7 +306,7 @@ def _weighted_metric_from_map(metric_map: dict[str, Any], weights: dict[str, flo
     return float(weighted_sum / weight_sum)
 
 
-def _signal_symbol_count_total(signal_h: dict[str, Any]) -> int:
+def _signal_symbol_count_total(signal_h: Mapping[str, object]) -> int:
     counts = _safe_dict(signal_h.get("symbol_count_by_trader"))
     total = 0
     for value in counts.values():
@@ -345,27 +355,27 @@ def _search_text_refs(repo_root: Path, pattern: str, *, limit: int = 8) -> list[
 
 def _build_selector_money_first_summary(
     *,
-    by_trader: dict[str, Any],
-    selector_repair: dict[str, Any] | None,
-) -> dict[str, Any]:
+    by_trader: Mapping[str, object],
+    selector_repair: Mapping[str, object] | None,
+) -> JsonDict:
     selector_repair_payload = _safe_dict(selector_repair)
     protocol = _safe_dict(selector_repair_payload.get("acceptance_protocol"))
     repair_summary = _safe_dict(selector_repair_payload.get("acceptance_summary"))
     window_weights_by_trader = _safe_dict(protocol.get("window_weights_by_trader")) or _TRADER_WINDOW_WEIGHTS
     core_horizons_by_trader = _safe_dict(protocol.get("core_horizons_by_trader")) or _TRADER_CORE_HORIZONS
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for trader_type in _FORMAL_TRADER_TYPES:
         payload = _safe_dict(by_trader.get(trader_type))
         topk_map = _safe_dict(payload.get("topk_quality_by_horizon"))
         rank_map = _safe_dict(payload.get("rank_ic_by_horizon"))
         decile_map = _safe_dict(payload.get("decile_spread_by_horizon"))
         weights_raw = _safe_dict(window_weights_by_trader.get(trader_type))
-        weights = {
-            str(k): float(v)
-            for k, v in (weights_raw or _TRADER_WINDOW_WEIGHTS.get(trader_type, {})).items()
-            if _safe_float_or_none(v) is not None
-        }
+        weights: dict[str, float] = {}
+        for key, value in (weights_raw or _TRADER_WINDOW_WEIGHTS.get(trader_type, {})).items():
+            weight = _safe_float_or_none(value)
+            if weight is not None:
+                weights[str(key)] = float(weight)
         top10_by_horizon: dict[str, float] = {}
         rank_ic_by_horizon: dict[str, float] = {}
         decile_spread_by_horizon: dict[str, float] = {}
@@ -391,7 +401,14 @@ def _build_selector_money_first_summary(
             {
                 "trader_type": trader_type,
                 "window_weights": dict(weights),
-                "core_horizons": list((core_horizons_by_trader or {}).get(trader_type) or _TRADER_CORE_HORIZONS.get(trader_type, [])),
+                "core_horizons": [
+                    str(item or "")
+                    for item in (
+                        _safe_list(core_horizons_by_trader.get(trader_type))
+                        or list(_TRADER_CORE_HORIZONS.get(trader_type, []))
+                    )
+                    if str(item or "").strip()
+                ],
                 "weighted_top10_avg_return": weighted_top10,
                 "weighted_rank_ic_mean": weighted_rank_ic,
                 "top10_avg_return_by_horizon": dict(top10_by_horizon),
@@ -407,10 +424,16 @@ def _build_selector_money_first_summary(
         )
 
     scored_rows = [row for row in rows if row.get("weighted_top10_avg_return") is not None]
-    scored_rows.sort(key=lambda row: float(row.get("weighted_top10_avg_return") or 0.0), reverse=True)
+    scored_rows.sort(key=lambda row: _safe_float(row.get("weighted_top10_avg_return")), reverse=True)
     best = dict(scored_rows[0]) if scored_rows else {}
     worst = dict(scored_rows[-1]) if scored_rows else {}
-    negative_count = sum(1 for row in scored_rows if float(row.get("weighted_top10_avg_return") or 0.0) < 0.0)
+    negative_count = len(
+        [
+            row
+            for row in scored_rows
+            if _safe_float(row.get("weighted_top10_avg_return")) < 0.0
+        ]
+    )
     status = (
         "missing"
         if not scored_rows
@@ -421,8 +444,8 @@ def _build_selector_money_first_summary(
         else "positive_or_flat"
     )
     summary_line = (
-        f"selector_money_first_v2: best={best.get('trader_type')}({float(best.get('weighted_top10_avg_return') or 0.0):+.4f})；"
-        f"worst={worst.get('trader_type')}({float(worst.get('weighted_top10_avg_return') or 0.0):+.4f})；"
+        f"selector_money_first_v2: best={best.get('trader_type')}({_safe_float(best.get('weighted_top10_avg_return')):+.4f})；"
+        f"worst={worst.get('trader_type')}({_safe_float(worst.get('weighted_top10_avg_return')):+.4f})；"
         "按 trader 风格权重先看 5d/10d/20d/60d 真钱层，再看整体 profitability_gate。"
         if scored_rows
         else "selector_money_first_v2: 缺少可计算的 per-trader 多周期真钱层。"
@@ -445,20 +468,20 @@ def _build_selector_money_first_summary(
 
 def _build_quality_section(
     *,
-    quality: dict[str, Any] | None,
-    promotion: dict[str, Any] | None,
-    factor_matrix: dict[str, Any] | None,
-    weekly_rollup: dict[str, Any] | None = None,
-    regime_slice: dict[str, Any] | None = None,
-    selector_repair: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    quality: Mapping[str, object] | None,
+    promotion: Mapping[str, object] | None,
+    factor_matrix: Mapping[str, object] | None,
+    weekly_rollup: Mapping[str, object] | None = None,
+    regime_slice: Mapping[str, object] | None = None,
+    selector_repair: Mapping[str, object] | None = None,
+) -> JsonDict:
     quality_payload = _safe_dict(quality)
     promotion_payload = _safe_dict(promotion)
     factor_matrix_payload = _safe_dict(factor_matrix)
     weekly_rollup_payload = _safe_dict(weekly_rollup)
     regime_slice_payload = _safe_dict(regime_slice)
     by_trader = _safe_dict(quality_payload.get("by_trader"))
-    rank_ic_by_trader: dict[str, dict[str, float | None]] = {}
+    rank_ic_by_trader: dict[str, JsonDict] = {}
     for trader_type, payload in by_trader.items():
         rank_map = _safe_dict(_safe_dict(payload).get("rank_ic_by_horizon"))
         rank_ic_by_trader[str(trader_type)] = {
@@ -476,7 +499,7 @@ def _build_quality_section(
     regime_summary = _safe_dict(regime_slice_payload.get("summary"))
     regime_rows = _safe_list(regime_slice_payload.get("slice_rows"))
 
-    regime_best_by_trader: dict[str, Any] = {}
+    regime_best_by_trader: dict[str, JsonDict] = {}
     for trader_type in sorted(by_trader.keys()):
         rows = [
             row for row in regime_rows
@@ -502,7 +525,7 @@ def _build_quality_section(
         for row in money_first_rows
         if isinstance(row, dict) and str(row.get("trader_type") or "").strip()
     }
-    profitability_tail_summary_by_horizon: dict[str, Any] = {}
+    profitability_tail_summary_by_horizon: dict[str, JsonDict] = {}
     gate_by_horizon = _safe_dict(gate.get("by_horizon"))
     for horizon, horizon_payload in gate_by_horizon.items():
         payload = _safe_dict(horizon_payload)
@@ -532,7 +555,7 @@ def _build_quality_section(
             "已上浮 promotion tail 拖后腿 trader："
             + "；".join(
                 [
-                    f"{horizon}d={','.join([str(row.get('trader_type') or '') for row in payload.get('weakest_traders', []) if str(row.get('trader_type') or '')]) or '-'}"
+                    f"{horizon}d={','.join([str(_safe_dict(row).get('trader_type') or '') for row in _safe_list(payload.get('weakest_traders')) if str(_safe_dict(row).get('trader_type') or '')]) or '-'}"
                     for horizon, payload in profitability_tail_summary_by_horizon.items()
                 ]
             )
@@ -541,9 +564,9 @@ def _build_quality_section(
         ),
         "by_horizon": dict(profitability_tail_summary_by_horizon),
     }
-    tail_rows_by_trader: dict[str, list[dict[str, Any]]] = {}
+    tail_rows_by_trader: dict[str, JsonRows] = {}
     for horizon, payload in profitability_tail_summary_by_horizon.items():
-        weakest_rows = payload.get("weakest_traders") if isinstance(payload.get("weakest_traders"), list) else []
+        weakest_rows = _safe_list(payload.get("weakest_traders"))
         for row in weakest_rows:
             if not isinstance(row, dict):
                 continue
@@ -554,7 +577,7 @@ def _build_quality_section(
             copied["horizon"] = str(horizon)
             tail_rows_by_trader.setdefault(trader_type, []).append(copied)
 
-    priority_rows: list[dict[str, Any]] = []
+    priority_rows: JsonRows = []
     tier_rank = {"high": 0, "medium": 1, "observe": 2}
     all_traders = sorted(
         {
@@ -564,23 +587,25 @@ def _build_quality_section(
         }
     )
     for trader_type in all_traders:
-        weakest_rows = list(tail_rows_by_trader.get(trader_type) or [])
+        tail_weakest_rows: JsonRows = list(tail_rows_by_trader.get(trader_type, []))
         blocking_horizons = sorted(
             {
                 str(row.get("horizon") or "")
-                for row in weakest_rows
+                for row in tail_weakest_rows
                 if str(row.get("horizon") or "").strip()
             },
             key=lambda item: (int(item) if str(item).isdigit() else 9999, str(item)),
         )
         blocking_horizon_labels = [f"{h}d" if str(h).isdigit() else str(h) for h in blocking_horizons]
         tail_negative_signal_count = int(len(blocking_horizons))
-        tail_negative_weeks = int(sum(int(row.get("negative_weeks") or 0) for row in weakest_rows))
+        tail_negative_weeks = 0
+        for row in tail_weakest_rows:
+            tail_negative_weeks += _safe_int(row.get("negative_weeks"))
         avg_tail_cand_minus_eq = _mean(
             [
-                float(row.get("mean_cand_minus_eq_ret"))
-                for row in weakest_rows
-                if isinstance(row.get("mean_cand_minus_eq_ret"), (int, float))
+                _safe_float(row.get("mean_cand_minus_eq_ret"))
+                for row in tail_weakest_rows
+                if _safe_float_or_none(row.get("mean_cand_minus_eq_ret")) is not None
             ]
         )
         money_row = money_first_by_trader.get(trader_type) if isinstance(money_first_by_trader.get(trader_type), dict) else {}
@@ -639,8 +664,8 @@ def _build_quality_section(
     priority_rows.sort(
         key=lambda row: (
             tier_rank.get(str(row.get("priority_tier") or "observe"), 9),
-            -int(row.get("tail_negative_signal_count") or 0),
-            float(row.get("weighted_top10_avg_return") or 999.0),
+            -_safe_int(row.get("tail_negative_signal_count")),
+            _safe_float(row.get("weighted_top10_avg_return"), 999.0),
             str(row.get("trader_type") or ""),
         )
     )
@@ -685,9 +710,9 @@ def _build_quality_section(
     }
 
 
-def _build_posterior_step_c_review(posterior_diag: dict[str, Any]) -> dict[str, Any]:
-    windows_used = int(posterior_diag.get("windows_used") or 0)
-    traders_ready_count = int(posterior_diag.get("traders_ready_count") or 0)
+def _build_posterior_step_c_review(posterior_diag: Mapping[str, object]) -> JsonDict:
+    windows_used = _safe_int(posterior_diag.get("windows_used"))
+    traders_ready_count = _safe_int(posterior_diag.get("traders_ready_count"))
     min_windows_required = 12
     min_traders_required = 4
     blocking_reasons: list[str] = []
@@ -714,16 +739,16 @@ def _build_posterior_step_c_review(posterior_diag: dict[str, Any]) -> dict[str, 
 
 def _build_homogeneity_section(
     *,
-    homogeneity: dict[str, Any] | None,
-    latest_plan: dict[str, Any] | None,
+    homogeneity: Mapping[str, object] | None,
+    latest_plan: Mapping[str, object] | None,
     latest_plan_path: str,
-    signal_homogeneity_history: list[dict[str, Any]] | None = None,
-) -> dict[str, Any]:
+    signal_homogeneity_history: JsonRows | None = None,
+) -> JsonDict:
     homogeneity_payload = _safe_dict(homogeneity)
     summary = _safe_dict(homogeneity_payload.get("summary"))
     training_audit = _safe_dict(summary.get("training_schedule_profile_audit"))
     compare_audit = _safe_dict(summary.get("compare_score_weight_audit"))
-    signal_h: dict[str, Any] = {}
+    signal_h: JsonDict = {}
     if isinstance(latest_plan, dict):
         diag = _safe_dict(latest_plan.get("diagnostics"))
         signal_h = _safe_dict(diag.get("signal_homogeneity"))
@@ -735,10 +760,10 @@ def _build_homogeneity_section(
         for value in [_safe_float_or_none(row.get("avg_pairwise_jaccard"))]
         if value is not None
     ]
-    full_trader_rows = [row for row in history if int(row.get("trader_count") or 0) >= 4]
+    full_trader_rows = [row for row in history if _safe_int(row.get("trader_count")) >= 4]
     informative_full_trader_rows = [
         row for row in full_trader_rows
-        if int(row.get("total_symbol_count") or 0) > 0
+        if _safe_int(row.get("total_symbol_count")) > 0
     ]
     latest_full_trader = None
     if full_trader_rows:
@@ -905,14 +930,14 @@ def _build_homogeneity_section(
 
 def _build_downstream_section(
     *,
-    offline_eval: dict[str, Any] | None,
-    promotion: dict[str, Any] | None,
-    profit_path: dict[str, Any] | None,
-    seat_budget: dict[str, Any] | None,
-    posterior: dict[str, Any] | None,
-    mode_policy: dict[str, Any] | None,
-    team_policy: dict[str, Any] | None,
-) -> dict[str, Any]:
+    offline_eval: Mapping[str, object] | None,
+    promotion: Mapping[str, object] | None,
+    profit_path: Mapping[str, object] | None,
+    seat_budget: Mapping[str, object] | None,
+    posterior: Mapping[str, object] | None,
+    mode_policy: Mapping[str, object] | None,
+    team_policy: Mapping[str, object] | None,
+) -> JsonDict:
     offline_eval_payload = _safe_dict(offline_eval)
     promotion_payload = _safe_dict(promotion)
     profit_path_payload = _safe_dict(profit_path)
@@ -946,7 +971,7 @@ def _build_downstream_section(
     }
 
 
-def _build_boundary_section(repo_root: Path) -> dict[str, Any]:
+def _build_boundary_section(repo_root: Path) -> JsonDict:
     return {
         "unified_evaluation_center_boundary": {
             "status": "entry_contract_backtest_facts_only",
@@ -999,10 +1024,10 @@ def _build_boundary_section(repo_root: Path) -> dict[str, Any]:
 
 def _build_stage2_split(
     *,
-    quality_section: dict[str, Any],
-    homogeneity_section: dict[str, Any],
-    downstream_section: dict[str, Any],
-) -> dict[str, Any]:
+    quality_section: Mapping[str, object],
+    homogeneity_section: Mapping[str, object],
+    downstream_section: Mapping[str, object],
+) -> JsonDict:
     gate_fail = str(quality_section.get("profitability_gate_status") or "") == "fail"
     posterior_diag = _safe_dict(downstream_section.get("posterior_diagnostics"))
     posterior_ready = bool(posterior_diag.get("ready_for_governed_enforce"))
@@ -1055,10 +1080,10 @@ def _build_stage2_split(
 
 def _build_rl_closure_readiness(
     *,
-    quality_section: dict[str, Any],
-    homogeneity_section: dict[str, Any],
-    downstream_section: dict[str, Any],
-) -> dict[str, Any]:
+    quality_section: Mapping[str, object],
+    homogeneity_section: Mapping[str, object],
+    downstream_section: Mapping[str, object],
+) -> JsonDict:
     posterior_diag = _safe_dict(downstream_section.get("posterior_diagnostics"))
     behavior_watch = _safe_dict(downstream_section.get("behavior_quality_watch"))
     blockers = _safe_list(behavior_watch.get("blockers"))
@@ -1109,7 +1134,7 @@ def _build_rl_closure_readiness(
     }
 
 
-def _build_deferred_candidate_review() -> dict[str, Any]:
+def _build_deferred_candidate_review() -> JsonDict:
     rows = [
         {
             "key": "scarcity_value_score",
@@ -1157,7 +1182,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
     reports_root: Path = DEFAULT_REPORTS_ROOT,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> JsonDict:
     repo_root = input_root.parent
     review_root = output_root / _RUNTIME_REVIEW_DIR
     out_last = review_root / "fix_jiaqiang_stage1_rootcause_last.json"
@@ -1220,12 +1245,17 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
         downstream_section=downstream_section,
     )
     deferred_candidate_review = _build_deferred_candidate_review()
+    selector_money_first_summary = _safe_dict(quality_section.get("selector_money_first_v2"))
+    posterior_diagnostics_summary = _safe_dict(_safe_dict(posterior).get("diagnostics"))
+    homogeneity_history_summary = _safe_dict(
+        homogeneity_section.get("signal_homogeneity_history_summary")
+    )
 
     confirmed_facts = [
         {
             "id": "upstream_candidate_pool_still_weak",
             "status": "confirmed",
-            "summary": f"selector_money_first_v2 当前为 `{((quality_section.get('selector_money_first_v2') or {}).get('status') if isinstance(quality_section.get('selector_money_first_v2'), dict) else '')}`；promotion_evidence 的 profitability_gate 当前为 `{quality_section.get('profitability_gate_status')}`，原因 `{quality_section.get('profitability_gate_reason')}`。阶段 3B 必须先按 trader 风格权重看 5d/10d/20d/60d 真钱层，再判断整体股票池健康。",
+            "summary": f"selector_money_first_v2 当前为 `{selector_money_first_summary.get('status') or ''}`；promotion_evidence 的 profitability_gate 当前为 `{quality_section.get('profitability_gate_status')}`，原因 `{quality_section.get('profitability_gate_reason')}`。阶段 3B 必须先按 trader 风格权重看 5d/10d/20d/60d 真钱层，再判断整体股票池健康。",
             "sources": [
                 "runtime_data/promotion_evidence_last.json",
                 "runtime_data/stock_selection_quality_last.json",
@@ -1245,7 +1275,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
         {
             "id": "posterior_chain_not_ready_to_be_primary_fix",
             "status": "confirmed",
-            "summary": f"position_sizing_posterior 当前 diagnostics=`{(posterior or {}).get('diagnostics', {}).get('reason', '')}`，还没 ready_for_governed_enforce；现在先做 3A 风险较高。",
+            "summary": f"position_sizing_posterior 当前 diagnostics=`{posterior_diagnostics_summary.get('reason') or ''}`，还没 ready_for_governed_enforce；现在先做 3A 风险较高。",
             "sources": [
                 "runtime_data/position_sizing_posterior_last.json",
                 "runtime_data/position_sizing_mode_policy_last.json",
@@ -1333,7 +1363,7 @@ def generate_fix_jiaqiang_stage1_rootcause_report(
                             path
                             for path in [
                                 latest_plan_path,
-                                str((homogeneity_section.get("signal_homogeneity_history_summary") or {}).get("latest_full_trader_sample_path") or ""),
+                                str(homogeneity_history_summary.get("latest_full_trader_sample_path") or ""),
                             ]
                             if path
                         ]

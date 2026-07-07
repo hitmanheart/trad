@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from zservices.preflight.structure_intent_phase1a_probe_service import (
@@ -46,8 +47,10 @@ from zservices.preflight.theme_structure_research_readout_service import (
     generate_theme_structure_research_readout,
 )
 
+JsonObject = Mapping[str, object]
 
-def generate_research_replay_readout_artifact(*, artifact_kind: str, **kwargs: Any) -> dict[str, Any]:
+
+def generate_research_replay_readout_artifact(*, artifact_kind: str, **kwargs: Any) -> JsonObject:
     kind = str(artifact_kind or "").strip().lower()
     if kind == "structure_intent_phase1a_probe":
         return generate_structure_intent_phase1a_probe_report(**kwargs)

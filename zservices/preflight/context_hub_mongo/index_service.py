@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, TypedDict, cast
 
 DEFAULT_CONTEXT_HUB_MONGO_COLLECTION = "context_hub_asset_index"
 SCHEMA_VERSION = "context_hub_mongo_asset_index_v1"
@@ -19,16 +19,104 @@ IndexKeys = str | list[tuple[str, int]]
 MongoResult = object
 
 
+class ContextHubMongoAssetDocument(TypedDict):
+    _id: str
+    schema_version: str
+    kind: Literal["asset"]
+    key: str
+    topic: str
+    priority: int
+    required: bool
+    exists: bool
+    snapshot_path: str
+    history_dir: str
+    summary: str
+    as_of_date: str
+    window_end: str
+    updated_at: str
+    payload_kind: str
+    file_size_bytes: int
+    tags: list[str]
+    upstream_ssot: list[str]
+    rootcause_layers: list[str]
+    input_root: str
+    manifest_as_of_date: str
+    manifest_generated_at: str
+    manifest_status: str
+    source_of_truth: str
+    mongo_role: str
+    behavior_changed: bool
+    formal_consumer_changed: bool
+
+
+class ContextHubMongoTopicDocument(TypedDict):
+    _id: str
+    schema_version: str
+    kind: Literal["topic"]
+    topic: str
+    summary: str
+    index_path: str
+    asset_count: int
+    available_asset_count: int
+    latest_asset_updated_at: str
+    input_root: str
+    manifest_as_of_date: str
+    manifest_generated_at: str
+    manifest_status: str
+    source_of_truth: str
+    mongo_role: str
+    behavior_changed: bool
+    formal_consumer_changed: bool
+
+
+ContextHubMongoDocument = ContextHubMongoAssetDocument | ContextHubMongoTopicDocument
+
+
+class ContextHubMongoQueryRow(TypedDict, total=False):
+    kind: str
+    key: str
+    topic: str
+    exists: bool
+    required: bool
+    as_of_date: str
+    window_end: str
+    updated_at: str
+    snapshot_path: str
+    history_dir: str
+    summary: str
+    tags: list[str]
+    upstream_ssot: list[str]
+    rootcause_layers: list[str]
+    manifest_as_of_date: str
+    manifest_status: str
+    source_of_truth: str
+    mongo_role: str
+    formal_consumer_changed: bool
+
+
+class ContextHubMongoMirrorPayload(TypedDict):
+    schema_version: str
+    collection: str
+    dry_run: bool
+    asset_count: int
+    topic_count: int
+    upserted_count: int
+    mongo_role: str
+    source_of_truth: str
+    behavior_changed: bool
+    formal_consumer_changed: bool
+
+
 class _MongoCollection(Protocol):
     def create_index(self, keys: IndexKeys, **kwargs: object) -> MongoResult: ...
 
     def replace_one(
-        self, filter: dict[str, Any], replacement: dict[str, Any], *, upsert: bool = False
+        self, filter: Mapping[str, object], replacement: Mapping[str, object], *, upsert: bool = False
     ) -> MongoResult: ...
 
     def find(
-        self, filter: dict[str, Any], projection: dict[str, Any] | None = None
-    ) -> Iterable[Mapping[str, Any]]: ...
+        self, filter: Mapping[str, object], projection: Mapping[str, object] | None = None
+    ) -> Iterable[Mapping[str, object]]: ...
 
 
 @dataclass(frozen=True)
@@ -42,7 +130,7 @@ class ContextHubMongoMirrorResult:
     mongo_role: str = "rebuildable_query_index"
     source_of_truth: str = "runtime_data_context_hub_files"
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> ContextHubMongoMirrorPayload:
         return {
             "schema_version": self.schema_version,
             "collection": self.collection,
@@ -57,7 +145,11 @@ class ContextHubMongoMirrorResult:
         }
 
 
-def _asset_document(*, manifest: dict[str, Any], asset: dict[str, Any]) -> dict[str, Any]:
+def _str_list(value: object) -> list[str]:
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _asset_document(*, manifest: Mapping[str, object], asset: Mapping[str, object]) -> ContextHubMongoAssetDocument:
     key = str(asset.get("key") or "")
     input_root = str(manifest.get("input_root") or "")
     snapshot_path = str(asset.get("snapshot_path") or "")
@@ -69,7 +161,7 @@ def _asset_document(*, manifest: dict[str, Any], asset: dict[str, Any]) -> dict[
         "kind": "asset",
         "key": key,
         "topic": topic,
-        "priority": int(asset.get("priority") or 0),
+        "priority": _int_or_zero(asset.get("priority")),
         "required": bool(asset.get("required")),
         "exists": bool(asset.get("exists")),
         "snapshot_path": snapshot_path,
@@ -79,10 +171,10 @@ def _asset_document(*, manifest: dict[str, Any], asset: dict[str, Any]) -> dict[
         "window_end": str(asset.get("window_end") or ""),
         "updated_at": str(asset.get("updated_at") or ""),
         "payload_kind": str(asset.get("payload_kind") or ""),
-        "file_size_bytes": int(asset.get("file_size_bytes") or 0),
-        "tags": [str(item) for item in (asset.get("tags") or [])],
-        "upstream_ssot": [str(item) for item in (asset.get("upstream_ssot") or [])],
-        "rootcause_layers": [str(item) for item in (asset.get("rootcause_layers") or [])],
+        "file_size_bytes": _int_or_zero(asset.get("file_size_bytes")),
+        "tags": _str_list(asset.get("tags")),
+        "upstream_ssot": _str_list(asset.get("upstream_ssot")),
+        "rootcause_layers": _str_list(asset.get("rootcause_layers")),
         "input_root": input_root,
         "manifest_as_of_date": str(manifest.get("as_of_date") or ""),
         "manifest_generated_at": str(manifest.get("generated_at") or ""),
@@ -94,13 +186,27 @@ def _asset_document(*, manifest: dict[str, Any], asset: dict[str, Any]) -> dict[
     }
 
 
-def _dict_items(value: object) -> list[dict[str, Any]]:
+def _dict_items(value: object) -> list[Mapping[str, object]]:
     if not isinstance(value, list):
         return []
     return [item for item in value if isinstance(item, dict)]
 
 
-def _topic_document(*, manifest: dict[str, Any], topic_index: dict[str, Any]) -> dict[str, Any]:
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        return int(value or "0")
+    return 0
+
+
+def _topic_document(
+    *, manifest: Mapping[str, object], topic_index: Mapping[str, object]
+) -> ContextHubMongoTopicDocument:
     topic = str(topic_index.get("topic") or "")
     input_root = str(manifest.get("input_root") or "")
     document_id = f"{input_root}:topic:{topic}"
@@ -111,8 +217,8 @@ def _topic_document(*, manifest: dict[str, Any], topic_index: dict[str, Any]) ->
         "topic": topic,
         "summary": str(topic_index.get("summary") or ""),
         "index_path": str(topic_index.get("index_path") or ""),
-        "asset_count": int(topic_index.get("asset_count") or 0),
-        "available_asset_count": int(topic_index.get("available_asset_count") or 0),
+        "asset_count": _int_or_zero(topic_index.get("asset_count")),
+        "available_asset_count": _int_or_zero(topic_index.get("available_asset_count")),
         "latest_asset_updated_at": str(topic_index.get("latest_asset_updated_at") or ""),
         "input_root": input_root,
         "manifest_as_of_date": str(manifest.get("as_of_date") or ""),
@@ -125,12 +231,12 @@ def _topic_document(*, manifest: dict[str, Any], topic_index: dict[str, Any]) ->
     }
 
 
-def build_context_hub_mongo_documents(manifest: dict[str, Any]) -> list[dict[str, Any]]:
+def build_context_hub_mongo_documents(manifest: Mapping[str, object]) -> list[ContextHubMongoDocument]:
     """Build Mongo index documents from an existing context_hub manifest."""
     assets = _dict_items(manifest.get("assets"))
     topic_indexes = _dict_items(manifest.get("topic_indexes"))
 
-    documents: list[dict[str, Any]] = []
+    documents: list[ContextHubMongoDocument] = []
     for asset in assets:
         documents.append(_asset_document(manifest=manifest, asset=asset))
     for topic_index in topic_indexes:
@@ -146,9 +252,9 @@ def query_context_hub_mongo_index(
     exists: bool | None = None,
     kind: str = "asset",
     limit: int = 50,
-) -> list[dict[str, Any]]:
+) -> list[ContextHubMongoQueryRow]:
     """Query context_hub Mongo index documents without reading source JSON payloads."""
-    query: dict[str, Any] = {"kind": str(kind or "asset")}
+    query: dict[str, object] = {"kind": str(kind or "asset")}
     if topic:
         query["topic"] = str(topic)
     if key:
@@ -179,11 +285,11 @@ def query_context_hub_mongo_index(
         "formal_consumer_changed": 1,
     }
     cursor = collection.find(query, projection)
-    rows = [dict(item) for item in cursor]
+    rows = [cast(ContextHubMongoQueryRow, dict(item)) for item in cursor]
     rows.sort(
         key=lambda item: (
             str(item.get("topic") or ""),
-            int(item.get("priority") or 0),
+            _int_or_zero(item.get("priority")),
             str(item.get("key") or ""),
         )
     )
@@ -192,11 +298,11 @@ def query_context_hub_mongo_index(
 
 def mirror_context_hub_manifest_to_mongo(
     *,
-    manifest: dict[str, Any],
+    manifest: Mapping[str, object],
     collection: _MongoCollection,
     collection_name: str = DEFAULT_CONTEXT_HUB_MONGO_COLLECTION,
     dry_run: bool = False,
-) -> dict[str, Any]:
+) -> ContextHubMongoMirrorPayload:
     """Mirror context_hub metadata into Mongo as a rebuildable query index."""
     documents = build_context_hub_mongo_documents(manifest)
     asset_count = sum(1 for item in documents if item.get("kind") == "asset")
@@ -242,6 +348,11 @@ def get_context_hub_mongo_collection(
 __all__ = [
     "DEFAULT_CONTEXT_HUB_MONGO_COLLECTION",
     "SCHEMA_VERSION",
+    "ContextHubMongoAssetDocument",
+    "ContextHubMongoDocument",
+    "ContextHubMongoMirrorPayload",
+    "ContextHubMongoQueryRow",
+    "ContextHubMongoTopicDocument",
     "build_context_hub_mongo_documents",
     "get_context_hub_mongo_collection",
     "mirror_context_hub_manifest_to_mongo",

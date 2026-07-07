@@ -27,6 +27,8 @@ from zservices.preflight.formal_evidence_summary_service import (
 
 
 def test_priority_1_to_3_closure_summary_keeps_training_contract_frozen() -> None:
+    hints = get_type_hints(_build_priority_1_to_3_closure_summary)
+
     out = _build_priority_1_to_3_closure_summary(
         legacy_learning_intent_unsupported_fields=[
             "trader_intended_target_position",
@@ -35,6 +37,7 @@ def test_priority_1_to_3_closure_summary_keeps_training_contract_frozen() -> Non
         ],
     )
 
+    assert hints["return"].__name__ == "PriorityClosureSummary"
     assert out["status"] == "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen"
     assert out["priority_1_money_behavior"]["consumers"] == [
         "position_sizing",

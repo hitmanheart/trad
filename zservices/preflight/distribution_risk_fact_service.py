@@ -11,9 +11,15 @@ from __future__ import annotations
 
 import csv
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
+from share.contracts.distribution_risk_contracts import (
+    DistributionConfidenceLevel,
+    DistributionRiskFactDict,
+    DistributionRiskLevel,
+)
 from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 from zservices.preflight.distribution_risk_shared_loader import (
     normalize_iso_date,
@@ -36,6 +42,53 @@ DEFAULT_INCLUDE_L2_SECOND_STAGE_CANDIDATE_EVIDENCE = True
 _DRAGON_TIGER_RELATIVE_DIR = Path("trad_data") / "unified" / "raw" / "dragon_tiger"
 _L2_SECOND_STAGE_INDEX_SYMBOLS = ("000300.SH", "000905.SH", "000852.SH", "399006.SZ")
 
+JsonDict = dict[str, object]
+
+
+class DistributionRiskFactInputSources(TypedDict):
+    distribution_risk_daily_snapshot: str | None
+    dragon_tiger_daily: str | None
+    market_breadth_daily: str | None
+    sector_resonance_daily: str | None
+
+
+class DistributionRiskFactWatchList(TypedDict):
+    mode: str
+    resolved_count: int
+    symbols: list[str]
+
+
+class DistributionRiskFactSummary(TypedDict):
+    fact_count: int
+    missing_from_snapshot_count: int
+    snapshot_symbol_count: int
+    dragon_tiger_score_ready_count: int
+    market_confirmation_ready_count: int
+    market_intraday_confirmation_ready_count: int
+
+
+class DistributionRiskFactArtifacts(TypedDict, total=False):
+    last_path: str
+    history_dir: str
+
+
+class DistributionRiskFactReport(TypedDict):
+    schema_version: str
+    producer_version: str
+    generated_at: str
+    status: str
+    as_of_date: str
+    research_only: bool
+    formal_use_allowed: bool
+    usage_boundary: str
+    input_sources: DistributionRiskFactInputSources
+    watch_list: DistributionRiskFactWatchList
+    summary: DistributionRiskFactSummary
+    l2_second_stage_candidate_evidence: JsonDict
+    missing_symbols: list[str]
+    fact_map: dict[str, DistributionRiskFactDict]
+    artifacts: DistributionRiskFactArtifacts
+
 
 def _coerce_float(value: object) -> float | None:
     try:
@@ -53,7 +106,7 @@ def _coerce_float(value: object) -> float | None:
     return float(parsed)
 
 
-def _risk_level_from_score(score: float | None) -> str:
+def _risk_level_from_score(score: float | None) -> DistributionRiskLevel:
     if score is None:
         return "low"
     if score < 30.0:
@@ -65,7 +118,7 @@ def _risk_level_from_score(score: float | None) -> str:
     return "critical"
 
 
-def _confidence_level_from_score(score: float | None) -> str:
+def _confidence_level_from_score(score: float | None) -> DistributionConfidenceLevel:
     if score is None:
         return "low"
     if score >= 0.70:
@@ -75,7 +128,7 @@ def _confidence_level_from_score(score: float | None) -> str:
     return "low"
 
 
-def _confidence_score_from_snapshot(row: dict[str, Any]) -> float:
+def _confidence_score_from_snapshot(row: Mapping[str, object]) -> float:
     diagnostics = _safe_dict(row.get("diagnostics"))
     base_score = _coerce_float(diagnostics.get("score_confidence"))
     if base_score is None:
@@ -98,11 +151,11 @@ def _dedup_keep_order(values: list[str]) -> list[str]:
     return out
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _extract_history_relative_isolation_state(payload: dict[str, Any]) -> str:
+def _extract_history_relative_isolation_state(payload: Mapping[str, object]) -> str:
     fact_map = _safe_dict(payload.get("fact_map"))
     counts: Counter[str] = Counter()
     for fact in fact_map.values():
@@ -123,7 +176,7 @@ def _build_l2_second_stage_candidate_evidence(
     *,
     output_root: Path,
     repo_root: Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     _ = (output_root, repo_root)
     return {
         "status": "retired",
@@ -207,7 +260,7 @@ def _build_l2_second_stage_candidate_evidence(
             ],
         }
 
-    history_entries: list[tuple[str, dict[str, Any]]] = []
+    history_entries: list[tuple[str, JsonDict]] = []
     for path in sorted(hist_dir.glob("*.json")):
         payload = try_read_json(path)
         if not isinstance(payload, dict):
@@ -415,7 +468,7 @@ def _build_l2_second_stage_candidate_evidence(
     }
 
 
-def _build_skipped_l2_second_stage_candidate_evidence() -> dict[str, Any]:
+def _build_skipped_l2_second_stage_candidate_evidence() -> JsonDict:
     return {
         "status": "skipped_in_backfill_light_mode",
         "review_status": "skipped_in_backfill_light_mode",
@@ -458,7 +511,7 @@ def _resolve_runtime_payload_allow_single_underscore(
     input_root: Path,
     stem: str,
     as_of_date: str | None,
-) -> tuple[dict[str, Any] | None, str | None]:
+) -> tuple[JsonDict | None, str | None]:
     target_date = normalize_iso_date(as_of_date)
     hist_dir = input_root / f"{stem}_history"
     last_path = input_root / f"{stem}_last.json"
@@ -476,7 +529,7 @@ def _resolve_runtime_payload_allow_single_underscore(
     return None, None
 
 
-def _resolve_selection_snapshot(input_root: Path, as_of_date: str | None) -> dict[str, Any] | None:
+def _resolve_selection_snapshot(input_root: Path, as_of_date: str | None) -> JsonDict | None:
     target_date = normalize_iso_date(as_of_date)
     if target_date:
         hist_path = input_root / "stock_selection_history" / f"{target_date}_stock_selection_by_trader.json"
@@ -496,7 +549,7 @@ def _resolve_selection_snapshot(input_root: Path, as_of_date: str | None) -> dic
     return None
 
 
-def _symbols_from_selection_snapshot(selection_snapshot: dict[str, Any] | None) -> list[str]:
+def _symbols_from_selection_snapshot(selection_snapshot: Mapping[str, object] | None) -> list[str]:
     if not isinstance(selection_snapshot, dict):
         return []
     root = _safe_dict(selection_snapshot.get("stock_selection_by_trader"))
@@ -574,7 +627,7 @@ def _resolve_dragon_tiger_rows(
     return rows_by_symbol, path.as_posix()
 
 
-def _build_dragon_tiger_component(*, row: dict[str, str] | None, structure_score: float | None) -> dict[str, Any]:
+def _build_dragon_tiger_component(*, row: Mapping[str, str] | None, structure_score: float | None) -> JsonDict:
     if not isinstance(row, dict):
         return {
             "score": None,
@@ -635,11 +688,11 @@ def _build_dragon_tiger_component(*, row: dict[str, str] | None, structure_score
 
 def _build_market_component(
     *,
-    market_breadth_payload: dict[str, Any] | None,
+    market_breadth_payload: Mapping[str, object] | None,
     market_breadth_path: str | None,
-    sector_payload: dict[str, Any] | None,
+    sector_payload: Mapping[str, object] | None,
     sector_path: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     shadow = build_stable_env_shadow_summary(
         market_breadth_crosscheck=market_breadth_payload,
         sector_resonance_shadow=sector_payload,
@@ -710,7 +763,7 @@ def _build_market_component(
     }
 
 
-def _build_intraday_confirmation_component(*, as_of_date: str, repo_root: Path) -> dict[str, Any]:
+def _build_intraday_confirmation_component(*, as_of_date: str, repo_root: Path) -> JsonDict:
     required_symbols = ("000300.SH", "000905.SH", "000852.SH", "399006.SZ")
     _ = repo_root
 
@@ -735,8 +788,8 @@ def _merge_fact_scores(
     *,
     structure_score: float | None,
     structure_confidence: float,
-    dragon_tiger_component: dict[str, Any],
-    market_component: dict[str, Any],
+    dragon_tiger_component: Mapping[str, object],
+    market_component: Mapping[str, object],
 ) -> tuple[float | None, float]:
     if structure_score is None:
         return None, 0.0
@@ -747,7 +800,7 @@ def _merge_fact_scores(
     confidence_score = float(structure_confidence)
 
     if dragon_score is not None:
-        confidence_score += float(dragon_tiger_component.get("confidence") or 0.0) * 0.12
+        confidence_score += (_coerce_float(dragon_tiger_component.get("confidence")) or 0.0) * 0.12
         if dragon_score >= 75.0 and structure_score >= 60.0:
             risk_score = max(risk_score, 76.0)
             if market_score is not None and market_score >= 50.0 and str(market_component.get("relative_isolation_check") or "") == "confirmed":
@@ -757,7 +810,7 @@ def _merge_fact_scores(
         elif dragon_score >= 50.0:
             risk_score = max(risk_score, 52.0)
     if market_score is not None:
-        confidence_score += float(market_component.get("confidence") or 0.0) * 0.08
+        confidence_score += (_coerce_float(market_component.get("confidence")) or 0.0) * 0.08
         if market_score >= 35.0 and dragon_score is not None and dragon_score >= 50.0 and structure_score >= 60.0:
             risk_score = max(risk_score, 74.0)
 
@@ -769,14 +822,14 @@ def _merge_fact_scores(
 def _build_fact_row(
     *,
     symbol: str,
-    row: dict[str, Any],
+    row: Mapping[str, object],
     dragon_tiger_row: dict[str, str] | None,
-    market_breadth_payload: dict[str, Any] | None,
+    market_breadth_payload: Mapping[str, object] | None,
     market_breadth_path: str | None,
-    sector_payload: dict[str, Any] | None,
+    sector_payload: Mapping[str, object] | None,
     sector_path: str | None,
-    intraday_confirmation_component: dict[str, Any] | None,
-) -> dict[str, Any]:
+    intraday_confirmation_component: Mapping[str, object] | None,
+) -> DistributionRiskFactDict:
     diagnostics = _safe_dict(row.get("diagnostics"))
     risk_flags_raw = diagnostics.get("risk_flags")
     risk_flags = list(risk_flags_raw) if isinstance(risk_flags_raw, list) else []
@@ -800,11 +853,15 @@ def _build_fact_row(
         dragon_tiger_component=dragon_tiger_component,
         market_component=market_component,
     )
+    dragon_hit_reasons_raw = dragon_tiger_component.get("hit_reasons")
+    market_hit_reasons_raw = market_component.get("hit_reasons")
+    dragon_hit_reasons = dragon_hit_reasons_raw if isinstance(dragon_hit_reasons_raw, list) else []
+    market_hit_reasons = market_hit_reasons_raw if isinstance(market_hit_reasons_raw, list) else []
     hit_reasons = _dedup_keep_order(
         [
             *[str(item) for item in risk_flags if str(item).strip()],
-            *list(dragon_tiger_component.get("hit_reasons") or []),
-            *list(market_component.get("hit_reasons") or []),
+            *dragon_hit_reasons,
+            *market_hit_reasons,
         ]
     )
     intraday_state = (
@@ -886,7 +943,7 @@ def generate_distribution_risk_fact_report(
     include_l2_second_stage_candidate_evidence: bool = DEFAULT_INCLUDE_L2_SECOND_STAGE_CANDIDATE_EVIDENCE,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> DistributionRiskFactReport:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     repo_root_path = input_root_path.parent
@@ -924,7 +981,7 @@ def generate_distribution_risk_fact_report(
         snapshot_symbols=snapshot_symbols,
     )
 
-    fact_map: dict[str, dict[str, Any]] = {}
+    fact_map: dict[str, DistributionRiskFactDict] = {}
     missing_symbols: list[str] = []
     for symbol in resolved_symbols:
         row = snapshot_map.get(symbol)
@@ -947,7 +1004,7 @@ def generate_distribution_risk_fact_report(
         or snapshot_payload_dict.get("as_of_date")
     )
     status = "ready" if fact_map else "missing_distribution_risk_daily_snapshot"
-    payload: dict[str, Any] = {
+    payload: DistributionRiskFactReport = {
         "schema_version": SCHEMA_VERSION,
         "producer_version": PRODUCER_VERSION,
         "generated_at": utc_now_iso(),
@@ -1014,5 +1071,6 @@ __all__ = [
     "FACT_SCHEMA_VERSION",
     "PRODUCER_VERSION",
     "SCHEMA_VERSION",
+    "DistributionRiskFactReport",
     "generate_distribution_risk_fact_report",
 ]

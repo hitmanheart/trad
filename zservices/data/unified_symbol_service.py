@@ -7,7 +7,8 @@ from zinfra.logging import get_logger
 import os
 import re
 from functools import cache
-from typing import Any
+
+import pandas as pd
 
 from zservices.trading.universe_resolver import UniverseResolver
 
@@ -22,6 +23,7 @@ from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
 
 
 class SymbolServiceError(Exception):
@@ -34,23 +36,23 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
 
     def __init__(
         self,
+        name: str | None = None,
         manager_name: str = "unified_symbol_service",
-        config: dict[str, Any] | None = None,
-        config_manager: Any | None = None,
+        config: JsonDict | None = None,
+        config_manager: object | None = None,
         auto_initialize: bool = True,
-        **kwargs: Any,
     ) -> None:
         # UnifiedManager requires `name`; keep this service instantiable in tests/E2E.
         super().__init__(
-            manager_name,
+            name or manager_name,
             config=config or {},
+            config_manager=config_manager,
             auto_initialize=auto_initialize,
-            **kwargs,
         )
         # Optional config manager used by StockPoolManagerFactory.
         self.config_manager = config_manager
 
-    def _initialize(self, **kwargs: Any) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """初始化服务"""
         self._stock_pool_manager: StockPoolManager | None = None
         self._universe_resolver: UniverseResolver | None = None
@@ -289,7 +291,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         """兼容旧私有接口，转发到公开验证方法。"""
         return self.validate_symbol_format(symbol)
 
-    def get_service_status(self) -> dict[str, Any]:
+    def get_service_status(self) -> JsonDict:
         """获取服务状态信息"""
         try:
             status = {
@@ -326,7 +328,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
                 "error": str(e)
             }
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         """健康检查，兼容旧接口，返回服务状态摘要。"""
         try:
             factory = StockPoolManagerFactory.get_instance()
@@ -337,7 +339,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
             logger.error(f"健康检查失败: {exc}")
             return {"status": "unhealthy", "service_name": "UnifiedSymbolService", "error": str(exc)}
 
-    def _is_st_stock(self, symbol: str, stock_pool: Any) -> bool:
+    def _is_st_stock(self, symbol: str, stock_pool: pd.DataFrame) -> bool:
         """判断是否为ST股票"""
         try:
             # 优先按 ts_code 匹配；若无则按原始 symbol 匹配（补齐代码位数）
@@ -357,7 +359,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         except (AttributeError, TypeError, ValueError):
             return False
 
-    def _filter_st_stocks(self, symbols: list[str], stock_pool: Any) -> list[str]:
+    def _filter_st_stocks(self, symbols: list[str], stock_pool: pd.DataFrame) -> list[str]:
         """过滤 ST 股票列表，便于测试 patch 与重用。"""
         return [s for s in symbols if not self._is_st_stock(s, stock_pool)]
 

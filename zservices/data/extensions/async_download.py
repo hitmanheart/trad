@@ -7,10 +7,39 @@ from zinfra.logging import get_logger
 import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Protocol, TypedDict
 
 from share.types import DataType
 from zservices.data.core.download_types import DownloadResult, DownloadStatus
+
+JsonDict = dict[str, object]
+
+
+class _CoreDownloader(Protocol):
+    def download_data(
+        self,
+        data_type: DataType,
+        symbols: list[str],
+        date_range: tuple[datetime, datetime] | None,
+        params: JsonDict,
+    ) -> DownloadResult: ...
+
+
+class _BatchDownloadResult(TypedDict):
+    completed: list[str]
+    failed: list[str]
+
+
+def _int_param(params: JsonDict, key: str, default: int) -> int:
+    value = params.get(key)
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
 
 
 @dataclass
@@ -19,7 +48,7 @@ class DownloadRequest:
     data_type: DataType
     symbols: list[str]
     date_range: tuple[datetime, datetime] | None = None
-    params: dict[str, Any] = field(default_factory=dict)
+    params: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -55,7 +84,7 @@ class AsyncDownloadExtension:
         results = await extension.batch_download(requests)
     """
 
-    def __init__(self, core_downloader=None):
+    def __init__(self, core_downloader: _CoreDownloader | None = None) -> None:
         """
         Args:
             core_downloader: 核心下载器实例 (UnifiedDataDownloadCore)
@@ -63,7 +92,7 @@ class AsyncDownloadExtension:
         self.logger = get_logger(__name__)
         self.core_downloader = core_downloader
 
-    def set_core_downloader(self, core_downloader):
+    def set_core_downloader(self, core_downloader: _CoreDownloader) -> None:
         """设置核心下载器
 
         Args:
@@ -77,7 +106,7 @@ class AsyncDownloadExtension:
         symbols: list[str],
         max_concurrent: int = 10,
         batch_size: int = 100,
-        **kwargs
+        **kwargs: object,
     ) -> AsyncDownloadResult:
         """异步下载数据
 
@@ -95,8 +124,8 @@ class AsyncDownloadExtension:
             raise RuntimeError("Core downloader not set. Call set_core_downloader() first.")
 
         start_time = datetime.now()
-        completed = []
-        failed = []
+        completed: list[str] = []
+        failed: list[str] = []
 
         self.logger.info(
             f"Starting async download: {data_type.value}, "
@@ -170,8 +199,8 @@ class AsyncDownloadExtension:
         batch: list[str],
         data_type: DataType,
         semaphore: asyncio.Semaphore,
-        **kwargs
-    ) -> dict[str, Any]:
+        **kwargs: object,
+    ) -> _BatchDownloadResult:
         """下载单个批次
 
         Args:
@@ -184,6 +213,9 @@ class AsyncDownloadExtension:
             dict: 批次结果 {"completed": [...], "failed": [...]}
         """
         async with semaphore:
+            if self.core_downloader is None:
+                raise RuntimeError("Core downloader not set. Call set_core_downloader() first.")
+
             # 在线程池中运行同步下载
             loop = asyncio.get_event_loop()
 
@@ -194,18 +226,19 @@ class AsyncDownloadExtension:
                     data_type,
                     batch,
                     None,  # date_range
-                    kwargs
+                    {str(key): value for key, value in kwargs.items()}
                 )
 
                 failed_symbols = getattr(result, "failed_symbols", [])
                 if not isinstance(failed_symbols, list):
                     failed_symbols = []
+                failed_symbol_list = [str(symbol) for symbol in failed_symbols]
                 return {
                     "completed": [
                         symbol for symbol in batch
-                        if symbol not in failed_symbols
+                        if symbol not in failed_symbol_list
                     ],
-                    "failed": failed_symbols,
+                    "failed": failed_symbol_list,
                 }
 
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
@@ -218,7 +251,7 @@ class AsyncDownloadExtension:
     async def batch_download(
         self,
         download_requests: list[DownloadRequest],
-        max_concurrent: int = 5
+        max_concurrent: int = 5,
     ) -> list[DownloadResult]:
         """批量下载多个数据类型
 
@@ -269,7 +302,7 @@ class AsyncDownloadExtension:
     async def _download_request(
         self,
         request: DownloadRequest,
-        semaphore: asyncio.Semaphore
+        semaphore: asyncio.Semaphore,
     ) -> DownloadResult:
         """下载单个请求
 
@@ -281,6 +314,9 @@ class AsyncDownloadExtension:
             DownloadResult: 下载结果
         """
         async with semaphore:
+            if self.core_downloader is None:
+                raise RuntimeError("Core downloader not set. Call set_core_downloader() first.")
+
             # 在线程池中运行同步下载
             loop = asyncio.get_event_loop()
 
@@ -313,7 +349,7 @@ class AsyncDownloadExtension:
         symbols: list[str],
         max_retries: int = 3,
         retry_delay: float = 1.0,
-        **kwargs
+        **kwargs: object,
     ) -> AsyncDownloadResult:
         """带重试的异步下载
 
@@ -328,13 +364,23 @@ class AsyncDownloadExtension:
             AsyncDownloadResult: 下载结果
         """
         last_error = None
+        retry_params: JsonDict = {str(key): value for key, value in kwargs.items()}
+        max_concurrent = _int_param(retry_params, "max_concurrent", 10)
+        batch_size = _int_param(retry_params, "batch_size", 100)
+        passthrough_params = {
+            key: value
+            for key, value in retry_params.items()
+            if key not in {"max_concurrent", "batch_size"}
+        }
 
         for attempt in range(max_retries):
             try:
                 result = await self.async_download(
                     data_type=data_type,
                     symbols=symbols,
-                    **kwargs
+                    max_concurrent=max_concurrent,
+                    batch_size=batch_size,
+                    **passthrough_params,
                 )
 
                 # 如果成功或部分成功,返回结果
@@ -363,6 +409,6 @@ class AsyncDownloadExtension:
             completed_symbols=0,
             failed_symbols=symbols,
             error_message=f"Failed after {max_retries} retries: {last_error}",
-            concurrency_level=kwargs.get("max_concurrent", 1),
-            batch_size=kwargs.get("batch_size", 1)
+            concurrency_level=max_concurrent,
+            batch_size=batch_size,
         )

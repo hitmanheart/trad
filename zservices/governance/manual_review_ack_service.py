@@ -16,7 +16,6 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 RUNTIME_DIR = Path("runtime_data")
 ACK_PATH = RUNTIME_DIR / "manual_review_ack.json"
@@ -27,23 +26,31 @@ ACK_HISTORY_JSONL = RUNTIME_DIR / "manual_review_ack_history.jsonl"
 # Backward-compatible: keep promotion-specific history file (existing UI/tests may rely on it).
 PROMOTION_ACK_HISTORY_JSONL = RUNTIME_DIR / "promotion_ack_history.jsonl"
 
+JsonDict = dict[str, object]
+
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _dict_value(value: object) -> JsonDict | None:
+    if not isinstance(value, dict):
+        return None
+    return {str(key): item for key, item in value.items()}
+
+
+def _safe_read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
-        return obj if isinstance(obj, dict) else None
+        return _dict_value(obj)
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _atomic_write_json(path: Path, payload: JsonDict) -> None:
     """Best-effort atomic write; fallback to normal write."""
     try:
         from zinfra.utils.atomic_file_writer import AtomicFileWriter
@@ -60,27 +67,24 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _append_jsonl(path: Path, payload: dict[str, Any]) -> None:
+def _append_jsonl(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(payload, ensure_ascii=False) + "\n")
 
 
-def _load_ack_payload() -> dict[str, Any]:
+def _load_ack_payload() -> JsonDict:
     payload = _safe_read_json_dict(ACK_PATH) or {}
-    if not isinstance(payload, dict):
-        payload = {}
     payload.setdefault("version", 1)
-    ack = payload.get("ack")
-    if not isinstance(ack, dict):
-        payload["ack"] = {}
+    ack = _dict_value(payload.get("ack"))
+    payload["ack"] = ack or {}
     return payload
 
 
 def is_acknowledged(*, item_id: str) -> bool:
     payload = _load_ack_payload()
-    ack = payload.get("ack")
-    return isinstance(ack, dict) and str(item_id) in ack
+    ack = _dict_value(payload.get("ack")) or {}
+    return str(item_id) in ack
 
 
 def acknowledge(*, item_id: str, note: str | None = None, source: str | None = None) -> bool:
@@ -88,17 +92,15 @@ def acknowledge(*, item_id: str, note: str | None = None, source: str | None = N
     try:
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
         payload = _load_ack_payload()
-        ack = payload.setdefault("ack", {})
-        if not isinstance(ack, dict):
-            payload["ack"] = {}
-            ack = payload["ack"]
+        ack = _dict_value(payload.get("ack")) or {}
+        payload["ack"] = ack
 
         ack_at = _utc_now_iso()
         ack[str(item_id)] = {"ack_at": ack_at, "note": str(note or "")}
         _atomic_write_json(ACK_PATH, payload)
 
         # Append-only audit trail
-        evt = {
+        evt: JsonDict = {
             "item_id": str(item_id),
             "acked_at": ack_at,
             "note": str(note or ""),

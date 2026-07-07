@@ -6,20 +6,23 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
 
 from zservices.market_env.validation_report_utils import _safe_float
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _as_dict(value: object) -> dict[str, Any]:
+
+def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _build_axis_observation_candidate_spec_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_axis_observation_candidate_spec_review(report: Mapping[str, object]) -> JsonDict:
     semantic_boundary = _as_dict(report.get("probability_top1_label_semantic_boundary_candidate_review"))
     axis_priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
     mainline = _as_dict(report.get("market_env_trend_transition_mainline_review"))
@@ -81,7 +84,7 @@ def _build_axis_observation_candidate_spec_review(report: dict[str, Any]) -> dic
             "business_use_if_promoted": "帮助 RL 识别不确定状态，避免低置信样本冒充确定环境。",
         },
     ]
-    candidate_axis_rows: list[dict[str, Any]] = []
+    candidate_axis_rows: JsonRows = []
     blockers: list[str] = []
     for spec in candidate_specs:
         axis_id = str(spec["axis_id"])
@@ -172,8 +175,8 @@ def _build_axis_observation_candidate_spec_review(report: dict[str, Any]) -> dic
 
 
 def _build_location_axis_rl_observation_contract_precheck_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: Mapping[str, object],
+) -> JsonDict:
     location_review = _as_dict(report.get("location_axis_standalone_validation_review"))
     axis_priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
     observation_spec = _as_dict(report.get("axis_observation_candidate_spec_review"))
@@ -338,7 +341,7 @@ def _build_location_axis_rl_observation_contract_precheck_review(
     }
 
 
-def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_transition_axis_miss_false_positive_profile_review(report: Mapping[str, object]) -> JsonDict:
     summary = _as_dict(report.get("summary"))
     transition = _as_dict(report.get("transition_axis_weak_label_review"))
     mainline = _as_dict(report.get("market_env_trend_transition_mainline_review"))
@@ -367,7 +370,7 @@ def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, 
         for row in _as_list(false_positive_profile.get("by_index"))
         if isinstance(row, dict)
     }
-    by_index_rows: list[dict[str, Any]] = []
+    by_index_rows: JsonRows = []
     for row in _as_list(transition.get("by_index")):
         if not isinstance(row, dict):
             continue
@@ -411,8 +414,8 @@ def _build_transition_axis_miss_false_positive_profile_review(report: dict[str, 
         status = "missed_turn_need_repair"
     elif turn_false_positive is not None and turn_false_positive > 0.60:
         status = "false_positive_need_repair"
-    raw_missed_count = int(raw_policy.get("missed_count_total") or 0)
-    recommended_missed_count = int(recommended_policy.get("missed_count_total") or 0)
+    raw_missed_count = int(_safe_float(raw_policy.get("missed_count_total")) or 0)
+    recommended_missed_count = int(_safe_float(recommended_policy.get("missed_count_total")) or 0)
     recommended_capture = _safe_float(recommended_policy.get("turn_capture_rate_mean"))
     capture_gap_active = bool(formal_turn_capture is not None and formal_turn_capture < 0.30)
     radar_still_misses = bool(

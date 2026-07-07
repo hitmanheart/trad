@@ -9,10 +9,37 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+JsonDict = dict[str, object]
 
 
-def load_equity_market_snapshot(*, as_of_date: str, universe: list[str], data_manager: Any) -> Any:
+class _MarketDataManager(Protocol):
+    def get_stock_data(
+        self,
+        symbol: str,
+        *,
+        start_date: str,
+        end_date: str,
+        with_indicators: bool,
+    ) -> "pd.DataFrame": ...
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def load_equity_market_snapshot(
+    *,
+    as_of_date: str,
+    universe: list[str],
+    data_manager: _MarketDataManager,
+) -> "pd.DataFrame":
     """加载指定 universe 在 as_of_date 的一行行情快照（按 symbol 聚合）。
 
     Returns:
@@ -30,7 +57,7 @@ def load_equity_market_snapshot(*, as_of_date: str, universe: list[str], data_ma
     except ImportError as exc:  # pragma: no cover
         raise RuntimeError("pandas is required for market snapshot loading") from exc
 
-    rows: list[dict[str, Any]] = []
+    rows: list[JsonDict] = []
     errors: list[str] = []
 
     for symbol in universe:
@@ -49,7 +76,7 @@ def load_equity_market_snapshot(*, as_of_date: str, universe: list[str], data_ma
             continue
 
         try:
-            last_row = df.iloc[-1].to_dict()
+            last_row = _json_dict(df.iloc[-1].to_dict())
         except (IndexError, TypeError, ValueError, AttributeError) as exc:
             errors.append(f"{symbol}: {exc}")
             continue

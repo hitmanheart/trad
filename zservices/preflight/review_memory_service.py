@@ -12,10 +12,10 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, cast
 
 from zservices.preflight.review_case_pack_service import (
     resolve_cognitive_evidence_mode,
@@ -35,7 +35,35 @@ _CODE_SUMMARY = {
     "paper_execution_gap": "纸面执行与预期存在落差，说明想法到执行之间仍有断层。",
     "similar_history_probability_market_high_confidence": "历史相似概率市场较明确，说明这类盘面需要优先看历史表现和风控边界。",
 }
-JsonReader = Callable[[Path], dict[str, Any] | None]
+JsonDict = dict[str, object]
+JsonReader = Callable[[Path], JsonDict | None]
+
+
+class _LessonRow(TypedDict):
+    code: str
+    summary: str
+    confidence: str
+    evidence: list[str]
+    scope: str
+    source_lane: str
+    case_id: str
+    as_of_date: str
+
+
+class _PatternAccumulator(TypedDict):
+    code: str
+    summary: str
+    hit_count: int
+    weighted_hit_score: int
+    source_lanes: set[str]
+    real_hit_count: int
+    paper_hit_count: int
+    research_hit_count: int
+    scopes: set[str]
+    first_hit_date: str
+    last_hit_date: str
+    recent_case_ids: list[str]
+    recent_evidence: list[str]
 
 
 def _utc_now_iso() -> str:
@@ -48,33 +76,48 @@ def _default_output_root() -> Path:
     return _RUNTIME_ROOT
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _write_last_and_history(*, out_last: Path, out_hist_dir: Path, payload: dict[str, Any], as_of_date: str) -> None:
+def _write_last_and_history(*, out_last: Path, out_hist_dir: Path, payload: Mapping[str, object], as_of_date: str) -> None:
     _safe_write_json(out_last, payload)
     stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     _safe_write_json(out_hist_dir / f"{as_of_date or 'unknown'}__{stamp}.json", payload)
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
-        obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        obj: object = json.loads(path.read_text(encoding="utf-8"))
+        return cast(JsonDict, obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return cast(JsonDict, value) if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
-    return value if isinstance(value, list) else []
+def _as_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _string_list(value: object) -> list[str]:
+    return [str(item) for item in _as_list(value) if str(item)]
+
+
+def _int_or_zero(value: object) -> int:
+    try:
+        if value is None or (isinstance(value, str) and value == ""):
+            return 0
+        if not isinstance(value, (str, bytes, int, float)):
+            return 0
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _summary_for_code(code: str) -> str:
@@ -123,8 +166,8 @@ def _load_case_packs(
     review_root: Path,
     as_of_date: str | None,
     read_json: JsonReader = _try_read_json,
-) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+) -> list[JsonDict]:
+    out: list[JsonDict] = []
     last_path, hist_dir = _resolve_review_inputs(review_root)
     seen_case_ids: set[str] = set()
     hist_files = sorted(hist_dir.glob("*.json")) if hist_dir.exists() else []
@@ -158,7 +201,7 @@ def _load_case_packs(
     return out
 
 
-def _extract_case_lessons(case_pack: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+def _extract_case_lessons(case_pack: Mapping[str, object]) -> tuple[JsonDict, list[_LessonRow]]:
     meta = _as_dict(case_pack.get("case_meta"))
     market_plan_summary = _as_dict(case_pack.get("market_plan_summary"))
     market_env = _as_dict(market_plan_summary.get("market_env"))
@@ -170,7 +213,7 @@ def _extract_case_lessons(case_pack: dict[str, Any]) -> tuple[dict[str, Any], li
     probability_market_top1_probability = market_env.get("probability_market_top1_probability")
     source_lane = str(meta.get("source_lane") or "real")
     hypotheses = _as_list(case_pack.get("local_hypothesis_candidates"))
-    lessons: list[dict[str, Any]] = []
+    lessons: list[_LessonRow] = []
     for item in hypotheses:
         if not isinstance(item, dict):
             continue
@@ -202,8 +245,8 @@ def _extract_case_lessons(case_pack: dict[str, Any]) -> tuple[dict[str, Any], li
     return case_digest, lessons
 
 
-def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    grouped: dict[str, dict[str, Any]] = {}
+def _build_pattern_memory(lessons: list[_LessonRow]) -> list[JsonDict]:
+    grouped: dict[str, _PatternAccumulator] = {}
     for lesson in lessons:
         code = str(lesson.get("code") or "")
         if not code:
@@ -227,50 +270,50 @@ def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]
             },
         )
         lane = str(lesson.get("source_lane") or "real")
-        current["hit_count"] = int(current["hit_count"]) + 1
-        current["weighted_hit_score"] = int(current["weighted_hit_score"]) + int(_LANE_PRIORITY.get(lane, 1))
+        current["hit_count"] = current["hit_count"] + 1
+        current["weighted_hit_score"] = current["weighted_hit_score"] + int(_LANE_PRIORITY.get(lane, 1))
         current["source_lanes"].add(lane)
         if lane == "real":
-            current["real_hit_count"] = int(current.get("real_hit_count") or 0) + 1
+            current["real_hit_count"] = current["real_hit_count"] + 1
         elif lane == "paper":
-            current["paper_hit_count"] = int(current.get("paper_hit_count") or 0) + 1
+            current["paper_hit_count"] = current["paper_hit_count"] + 1
         else:
-            current["research_hit_count"] = int(current.get("research_hit_count") or 0) + 1
+            current["research_hit_count"] = current["research_hit_count"] + 1
         current["scopes"].add(str(lesson.get("scope") or ""))
-        current["recent_case_ids"] = list((current.get("recent_case_ids") or [])[:2]) + [str(lesson.get("case_id") or "")]
+        current["recent_case_ids"] = current["recent_case_ids"][:2] + [str(lesson.get("case_id") or "")]
         if lesson.get("evidence"):
-            evidence_items = [str(x) for x in _as_list(lesson.get("evidence"))[:2] if str(x)]
-            current["recent_evidence"] = _as_list(current.get("recent_evidence"))[:2] + evidence_items
+            evidence_items = [str(x) for x in lesson.get("evidence")[:2] if str(x)]
+            current["recent_evidence"] = current["recent_evidence"][:2] + evidence_items
         first_hit_date = str(lesson.get("as_of_date") or "")
-        if first_hit_date and (not str(current.get("first_hit_date") or "") or first_hit_date <= str(current.get("first_hit_date") or "")):
+        if first_hit_date and (not current["first_hit_date"] or first_hit_date <= current["first_hit_date"]):
             current["first_hit_date"] = first_hit_date
         last_hit_date = str(lesson.get("as_of_date") or "")
-        if last_hit_date and last_hit_date >= str(current.get("last_hit_date") or ""):
+        if last_hit_date and last_hit_date >= current["last_hit_date"]:
             current["last_hit_date"] = last_hit_date
-    rows: list[dict[str, Any]] = []
+    rows: list[JsonDict] = []
     for item in grouped.values():
         source_lanes = sorted(
-            [str(x) for x in item.get("source_lanes") or [] if str(x)],
+            [str(x) for x in item["source_lanes"] if str(x)],
             key=lambda x: (-int(_LANE_PRIORITY.get(x, 0)), x),
         )
-        scopes = sorted([str(x) for x in item.get("scopes") or [] if str(x)])
-        real_hit_count = int(item.get("real_hit_count") or 0)
-        paper_hit_count = int(item.get("paper_hit_count") or 0)
-        research_hit_count = int(item.get("research_hit_count") or 0)
-        hit_count = int(item.get("hit_count") or 0)
-        issue_contract = resolve_cognitive_issue_contract(str(item.get("code") or ""))
+        scopes = sorted([str(x) for x in item["scopes"] if str(x)])
+        real_hit_count = item["real_hit_count"]
+        paper_hit_count = item["paper_hit_count"]
+        research_hit_count = item["research_hit_count"]
+        hit_count = item["hit_count"]
+        issue_contract = resolve_cognitive_issue_contract(str(item["code"] or ""))
         evidence_mode = resolve_cognitive_evidence_mode(source_lanes=source_lanes)
         rows.append(
             {
-                "code": str(item.get("code") or ""),
-                "summary": str(item.get("summary") or ""),
+                "code": str(item["code"] or ""),
+                "summary": str(item["summary"] or ""),
                 "hit_count": hit_count,
-                "weighted_hit_score": int(item.get("weighted_hit_score") or 0),
+                "weighted_hit_score": int(item["weighted_hit_score"]),
                 "source_lanes": source_lanes,
                 "dominant_source_lane": str(source_lanes[0] or "real") if source_lanes else "real",
                 "research_candidate": bool(_is_research_candidate_lanes(source_lanes)),
-                "first_hit_date": str(item.get("first_hit_date") or ""),
-                "last_hit_date": str(item.get("last_hit_date") or ""),
+                "first_hit_date": str(item["first_hit_date"] or ""),
+                "last_hit_date": str(item["last_hit_date"] or ""),
                 "real_hit_count": real_hit_count,
                 "paper_hit_count": paper_hit_count,
                 "research_hit_count": research_hit_count,
@@ -287,14 +330,14 @@ def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]
                 "responsibility_layer": str(issue_contract.get("responsibility_layer") or "cognitive_review"),
                 "owner_module": str(issue_contract.get("owner_module") or "zservices/preflight/review_case_pack_service.py"),
                 "scope_preview": scopes[:3],
-            "recent_case_ids": [str(x) for x in _as_list(item.get("recent_case_ids"))[-3:] if str(x)],
-            "recent_evidence_preview": [str(x) for x in _as_list(item.get("recent_evidence"))[-3:] if str(x)],
+                "recent_case_ids": [str(x) for x in item["recent_case_ids"][-3:] if str(x)],
+                "recent_evidence_preview": [str(x) for x in item["recent_evidence"][-3:] if str(x)],
             }
         )
     rows.sort(
         key=lambda item: (
-            -int(item.get("weighted_hit_score") or 0),
-            -int(item.get("hit_count") or 0),
+            -_int_or_zero(item.get("weighted_hit_score")),
+            -_int_or_zero(item.get("hit_count")),
             str(item.get("last_hit_date") or ""),
             str(item.get("code") or ""),
         ),
@@ -303,8 +346,8 @@ def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]
     rows = sorted(
         rows,
         key=lambda item: (
-            -int(item.get("weighted_hit_score") or 0),
-            -int(item.get("hit_count") or 0),
+            -_int_or_zero(item.get("weighted_hit_score")),
+            -_int_or_zero(item.get("hit_count")),
             str(item.get("last_hit_date") or ""),
             str(item.get("code") or ""),
         ),
@@ -312,10 +355,10 @@ def _build_pattern_memory(lessons: list[dict[str, Any]]) -> list[dict[str, Any]]
     return rows
 
 
-def _build_active_warnings(pattern_memory: list[dict[str, Any]], *, top_n: int) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+def _build_active_warnings(pattern_memory: Sequence[Mapping[str, object]], *, top_n: int) -> list[JsonDict]:
+    rows: list[JsonDict] = []
     for item in pattern_memory[: max(1, int(top_n))]:
-        source_lanes = _as_list(item.get("source_lanes"))
+        source_lanes = _string_list(item.get("source_lanes"))
         source_lane = str(source_lanes[0] or "real") if source_lanes else "real"
         scope_preview = _as_list(item.get("scope_preview"))
         rows.append(
@@ -324,9 +367,9 @@ def _build_active_warnings(pattern_memory: list[dict[str, Any]], *, top_n: int) 
                 "summary": str(item.get("summary") or ""),
                 "scope": str(scope_preview[0] if scope_preview else "probability_market_top1=probability_distribution_missing"),
                 "source_lane": source_lane,
-                "source_lanes": [str(x) for x in source_lanes if str(x)],
+                "source_lanes": source_lanes,
                 "research_candidate": bool(item.get("research_candidate")),
-                "hit_count": int(item.get("hit_count") or 0),
+                "hit_count": _int_or_zero(item.get("hit_count")),
                 "last_hit_date": str(item.get("last_hit_date") or ""),
                 "responsibility_layer": str(item.get("responsibility_layer") or "cognitive_review"),
                 "owner_module": str(item.get("owner_module") or "zservices/preflight/review_case_pack_service.py"),
@@ -343,7 +386,7 @@ def generate_review_memory_report(
     top_n: int = 3,
     output_root: str | Path | None = None,
     read_json: JsonReader = _try_read_json,
-) -> dict[str, Any]:
+) -> JsonDict:
     out_root = Path(output_root) if output_root is not None else _default_output_root()
     review_root = out_root / "review"
     out_last = review_root / "review_memory_last.json"
@@ -351,7 +394,7 @@ def generate_review_memory_report(
 
     case_packs = _load_case_packs(review_root=review_root, as_of_date=as_of_date, read_json=read_json)
     if not case_packs:
-        out: dict[str, Any] = {
+        out: JsonDict = {
             "schema_version": SCHEMA_VERSION,
             "generated_at": _utc_now_iso(),
             "status": "missing_review_case_pack",
@@ -369,8 +412,8 @@ def generate_review_memory_report(
             _write_last_and_history(out_last=out_last, out_hist_dir=out_hist_dir, payload=out, as_of_date=str(as_of_date or ""))
         return out
 
-    case_digests: list[dict[str, Any]] = []
-    lessons: list[dict[str, Any]] = []
+    case_digests: list[JsonDict] = []
+    lessons: list[_LessonRow] = []
     for item in case_packs:
         digest, extracted_lessons = _extract_case_lessons(item)
         case_digests.append(digest)
@@ -380,7 +423,7 @@ def generate_review_memory_report(
     pattern_memory = _build_pattern_memory(lessons)
     research_candidate_pattern_count = sum(1 for item in pattern_memory if bool(item.get("research_candidate")))
     resolved_as_of = str(as_of_date or case_digests[-1].get("as_of_date") or "")
-    payload: dict[str, Any] = {
+    payload: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok",

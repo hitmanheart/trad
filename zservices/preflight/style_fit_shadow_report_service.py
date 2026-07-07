@@ -12,9 +12,10 @@ from __future__ import annotations
 import json
 import math
 import pickle
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Protocol, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -40,11 +41,116 @@ OUT_LAST_RELATIVE_PATH = Path("tmp") / "style_fit_shadow_report_last.json"
 OUT_HISTORY_DIR_RELATIVE_PATH = Path("tmp") / "style_fit_shadow_report_history"
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+class StructureIntentCandidateRow(TypedDict, total=False):
+    structure_intent_label: str
+    structure_intent_risk_flags: list[object]
+    structure_intent_context_tags: list[object]
+    structure_intent_label_confidence: object
+    structure_intent_score_confidence: object
+    structure_intent_pullback_quality: object
+    structure_intent_startup_strength: object
+    structure_intent_distribution_risk_score: object
+    structure_intent_breakdown_risk_score: object
+    structure_intent_rule_support_count: object
+    structure_intent_rule_conflict_count: object
+    structure_intent_source_trade_date: str
+    structure_intent_research_only: bool
+    structure_intent_formal_use_allowed: bool
 
 
-def _as_list(value: object) -> list[Any]:
+class PredictPipeline(Protocol):
+    def predict(self, values: object) -> Sequence[object]: ...
+
+
+class RegistryMetadata(TypedDict, total=False):
+    version_id: str
+    updated_at: str
+    style_fit_source_mode: str
+    style_fit_shadow_version_id: str
+    style_fit_shadow_label_version: str
+    style_fit_shadow_artifact_path: str
+    style_fit_shadow_status: str
+    style_fit_shadow_trained_at: str
+    style_fit_shadow_refreshed_at: str
+    source_manifest_path: str
+    feature_scope_by_trader: dict[str, object]
+    feature_scope_signature_by_trader: dict[str, object]
+    effective_feature_cols_by_trader: dict[str, object]
+
+
+class QualityMetadata(TypedDict):
+    as_of_date: str
+    generated_at: str
+    status: str
+
+
+class StyleFitScoreCalibration(TypedDict, total=False):
+    score: float
+    raw_percentile: float
+    calibration_mode: str
+
+
+class SupervisedShadowModelPayload(TypedDict):
+    pipeline: object
+    feature_cols: list[str]
+    model_path: str
+    label_version: str
+    score_calibration: dict[str, object]
+
+
+class SupervisedShadowModels(TypedDict, total=False):
+    status: str
+    manifest_path: str
+    models: dict[str, SupervisedShadowModelPayload]
+    errors: dict[str, str]
+
+
+class StyleFitPrediction(TypedDict, total=False):
+    score: float
+    raw_score: float
+    raw_percentile: object
+    score_calibration_mode: str
+    score_source: str
+    model_path: str
+    label_version: str
+    symbol: str
+
+
+class StyleFitShadowRefreshSummary(TypedDict, total=False):
+    status: str
+    formal_use_allowed: bool
+    as_of_date: str
+    generated_at: str
+    style_fit_source_mode: str
+    style_fit_shadow_version_id: str
+    style_fit_shadow_status: str
+    style_fit_shadow_refreshed_at: str
+    stock_selector_version_id: str
+    source_manifest_path: str
+    producer_task_type: str
+    producer_trace_id: str
+    headline: str
+    available_trader_count: int
+    fit_trader_count: int
+    mismatch_trader_count: int
+    latest_snapshot_path: str
+
+
+class CandidateSourceRefs(TypedDict):
+    stock_selection_snapshot: str
+    stock_selection_snapshot_pointer: str
+    feature_scope_by_trader_ref: str
+    feature_scope_signature_by_trader_ref: str
+    stock_selector_registry: str
+    stock_selection_quality_ref: str
+    role_contract_helper: str
+
+
+def _as_dict(value: object) -> dict[str, object]:
+    return dict(cast(dict[str, object], value)) if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
@@ -79,28 +185,28 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> dict[str, object] | None:
     try:
         if not path.exists():
             return None
-        obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        obj: object = json.loads(path.read_text(encoding="utf-8"))
+        return _as_dict(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _load_structure_intent_candidate_map(input_root: Path) -> dict[str, dict[str, Any]]:
+def _load_structure_intent_candidate_map(input_root: Path) -> dict[str, StructureIntentCandidateRow]:
     live_latest = load_structure_intent_live_latest(input_root=input_root)
     live_latest_payload = _as_dict(live_latest)
     symbol_readout_map = _as_dict(live_latest_payload.get("symbol_readout_map"))
     latest_trade_date = str(live_latest_payload.get("trade_date") or "")
     rows = [dict(row, symbol=symbol) for symbol, row in symbol_readout_map.items() if isinstance(row, dict)]
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, StructureIntentCandidateRow] = {}
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -149,7 +255,7 @@ def _bucket_from_score(score: float | None) -> str:
 def _structure_candidate_readout(
     *,
     style_fit_bucket: str,
-    structure_intent_row: dict[str, Any],
+    structure_intent_row: Mapping[str, object],
 ) -> tuple[str, list[str]]:
     if not structure_intent_row:
         return "insufficient_structure_evidence", ["structure_candidate_readout_insufficient_structure_evidence"]
@@ -184,7 +290,7 @@ def _collect_snapshot_paths(snapshot_root: Path, *, limit: int) -> list[Path]:
     return paths[: int(max(1, limit))]
 
 
-def _load_registry_metadata(input_root: Path) -> dict[str, Any]:
+def _load_registry_metadata(input_root: Path) -> RegistryMetadata:
     registry = StockSelectorConfigRegistry(base_dir=str(input_root))
     registry.ensure_bootstrap_defaults(env_tag="global")
     current = registry.get_current("global") or {}
@@ -228,10 +334,10 @@ def _load_registry_metadata(input_root: Path) -> dict[str, Any]:
         or ""
     )
     out["source_manifest_path"] = str(out.get("manifest_path") or "")
-    return out
+    return cast(RegistryMetadata, out)
 
 
-def _load_quality_metadata(input_root: Path) -> dict[str, Any]:
+def _load_quality_metadata(input_root: Path) -> QualityMetadata:
     payload = _try_read_json(input_root / "stock_selection_quality_last.json") or {}
     return {
         "as_of_date": str(payload.get("as_of_date") or payload.get("window_end") or ""),
@@ -263,8 +369,8 @@ def _resolve_repo_path(*, input_root: Path, raw_path: str | Path | None) -> Path
 def _normalise_supervised_prediction_with_calibration(
     raw_score: float | None,
     *,
-    score_calibration: dict[str, Any] | None = None,
-) -> dict[str, Any] | None:
+    score_calibration: Mapping[str, object] | None = None,
+) -> StyleFitScoreCalibration | None:
     if raw_score is None or not np.isfinite(float(raw_score)):
         return None
     raw_value = float(raw_score)
@@ -272,8 +378,16 @@ def _normalise_supervised_prediction_with_calibration(
     quantiles = []
     raw_scores = []
     try:
-        quantiles = [float(item) for item in list(calibration.get("quantiles") or [])]
-        raw_scores = [float(item) for item in list(calibration.get("raw_scores") or [])]
+        quantiles = [
+            value
+            for item in _as_list(calibration.get("quantiles"))
+            if (value := _as_optional_float(item)) is not None
+        ]
+        raw_scores = [
+            value
+            for item in _as_list(calibration.get("raw_scores"))
+            if (value := _as_optional_float(item)) is not None
+        ]
     except (TypeError, ValueError, OverflowError):
         quantiles = []
         raw_scores = []
@@ -303,7 +417,7 @@ def _normalise_supervised_prediction_with_calibration(
     return None
 
 
-def _load_supervised_shadow_models(*, input_root: Path, registry_meta: dict[str, Any]) -> dict[str, Any]:
+def _load_supervised_shadow_models(*, input_root: Path, registry_meta: Mapping[str, object]) -> SupervisedShadowModels:
     if str(registry_meta.get("style_fit_source_mode") or "").strip() != "supervised":
         return {
             "status": "not_supervised_source",
@@ -320,9 +434,9 @@ def _load_supervised_shadow_models(*, input_root: Path, registry_meta: dict[str,
             "manifest_path": str(manifest_path.as_posix()) if manifest_path is not None else "",
             "models": {},
         }
-    models: dict[str, Any] = {}
+    models: dict[str, SupervisedShadowModelPayload] = {}
     errors: dict[str, str] = {}
-    for item in list(manifest.get("models") or []):
+    for item in _as_list(manifest.get("models")):
         if not isinstance(item, dict) or not bool(item.get("success")):
             continue
         trader_type = str(item.get("trader_type") or "").strip().lower()
@@ -360,16 +474,18 @@ def _load_supervised_shadow_models(*, input_root: Path, registry_meta: dict[str,
 
 def _predict_supervised_style_fit_score(
     *,
-    shadow_models: dict[str, Any],
+    shadow_models: Mapping[str, object],
     trader_type: str,
     symbol: str,
     as_of_date: str,
-) -> dict[str, Any] | None:
-    model_payload = dict((shadow_models.get("models") or {}).get(str(trader_type).strip().lower()) or {})
-    pipeline = model_payload.get("pipeline")
-    feature_cols = [str(col) for col in list(model_payload.get("feature_cols") or []) if str(col)]
-    if pipeline is None or not feature_cols:
+) -> StyleFitPrediction | None:
+    models = _as_dict(shadow_models.get("models"))
+    model_payload = _as_dict(models.get(str(trader_type).strip().lower()))
+    pipeline_obj = model_payload.get("pipeline")
+    feature_cols = [str(col) for col in _as_list(model_payload.get("feature_cols")) if str(col)]
+    if pipeline_obj is None or not feature_cols:
         return None
+    pipeline = cast(PredictPipeline, pipeline_obj)
     try:
         mgr = get_local_unified_data_manager()
         base_ts = datetime.strptime(str(as_of_date), "%Y-%m-%d").date()
@@ -390,8 +506,10 @@ def _predict_supervised_style_fit_score(
     for col in feature_cols:
         values.append(_as_float(features.get(col), float("nan")))
     try:
-        raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
+        raw_score = _as_optional_float(pipeline.predict(np.asarray([values], dtype=float))[0])
     except (AttributeError, TypeError, ValueError, OverflowError):
+        return None
+    if raw_score is None:
         return None
     score_payload = _normalise_supervised_prediction_with_calibration(
         raw_score,
@@ -416,18 +534,18 @@ def _predict_supervised_style_fit_score(
 def load_current_supervised_style_fit_shadow_models(
     *,
     input_root: Path,
-    registry_meta: dict[str, Any],
-) -> dict[str, Any]:
+    registry_meta: Mapping[str, object],
+) -> SupervisedShadowModels:
     return _load_supervised_shadow_models(input_root=input_root, registry_meta=dict(registry_meta or {}))
 
 
 def predict_supervised_style_fit_score(
     *,
-    shadow_models: dict[str, Any],
+    shadow_models: Mapping[str, object],
     trader_type: str,
     symbol: str,
     as_of_date: str,
-) -> dict[str, Any] | None:
+) -> StyleFitPrediction | None:
     return _predict_supervised_style_fit_score(
         shadow_models=shadow_models,
         trader_type=str(trader_type),
@@ -438,17 +556,19 @@ def predict_supervised_style_fit_score(
 
 def predict_supervised_style_fit_score_from_ohlcv(
     *,
-    shadow_models: dict[str, Any],
+    shadow_models: Mapping[str, object],
     trader_type: str,
     symbol: str,
     as_of_date: str,
     ohlcv_df: pd.DataFrame,
-) -> dict[str, Any] | None:
-    model_payload = dict((shadow_models.get("models") or {}).get(str(trader_type).strip().lower()) or {})
-    pipeline = model_payload.get("pipeline")
-    feature_cols = [str(col) for col in list(model_payload.get("feature_cols") or []) if str(col)]
-    if pipeline is None or not feature_cols:
+) -> StyleFitPrediction | None:
+    models = _as_dict(shadow_models.get("models"))
+    model_payload = _as_dict(models.get(str(trader_type).strip().lower()))
+    pipeline_obj = model_payload.get("pipeline")
+    feature_cols = [str(col) for col in _as_list(model_payload.get("feature_cols")) if str(col)]
+    if pipeline_obj is None or not feature_cols:
         return None
+    pipeline = cast(PredictPipeline, pipeline_obj)
     features = _build_style_fit_feature_row(ohlcv_df=ohlcv_df, as_of_date=str(as_of_date))
     if not isinstance(features, dict):
         return None
@@ -456,8 +576,10 @@ def predict_supervised_style_fit_score_from_ohlcv(
     for col in feature_cols:
         values.append(_as_float(features.get(col), float("nan")))
     try:
-        raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
+        raw_score = _as_optional_float(pipeline.predict(np.asarray([values], dtype=float))[0])
     except (AttributeError, IndexError, TypeError, ValueError, OverflowError):
+        return None
+    if raw_score is None:
         return None
     score_payload = _normalise_supervised_prediction_with_calibration(
         raw_score,
@@ -480,7 +602,7 @@ def predict_supervised_style_fit_score_from_ohlcv(
     }
 
 
-def build_style_fit_shadow_refresh_summary(raw: object) -> dict[str, Any]:
+def build_style_fit_shadow_refresh_summary(raw: object) -> StyleFitShadowRefreshSummary:
     if not isinstance(raw, dict):
         return {
             "status": "missing_style_fit_shadow_report",
@@ -501,9 +623,9 @@ def build_style_fit_shadow_refresh_summary(raw: object) -> dict[str, Any]:
         "producer_task_type": str(raw.get("producer_task_type") or ""),
         "producer_trace_id": str(raw.get("producer_trace_id") or ""),
         "headline": str(summary.get("headline") or ""),
-        "available_trader_count": int(summary.get("available_trader_count") or 0),
-        "fit_trader_count": int(summary.get("fit_trader_count") or 0),
-        "mismatch_trader_count": int(summary.get("mismatch_trader_count") or 0),
+        "available_trader_count": int(_as_float(summary.get("available_trader_count"), 0.0)),
+        "fit_trader_count": int(_as_float(summary.get("fit_trader_count"), 0.0)),
+        "mismatch_trader_count": int(_as_float(summary.get("mismatch_trader_count"), 0.0)),
         "latest_snapshot_path": str(summary.get("latest_snapshot_path") or ""),
     }
 
@@ -516,7 +638,7 @@ def _candidate_source_refs(
     quality_path: str,
     feature_scope_ref: str,
     feature_scope_signature: str,
-) -> dict[str, str]:
+) -> CandidateSourceRefs:
     return {
         "stock_selection_snapshot": snapshot_display_path,
         "stock_selection_snapshot_pointer": f"{snapshot_display_path}::stock_selection_by_trader.{trader_type}.diagnostics.top_candidate_diagnostics",
@@ -531,7 +653,7 @@ def _candidate_source_refs(
 def _extract_trader_row(
     *,
     trader_type: str,
-    trader_payload: dict[str, Any],
+    trader_payload: Mapping[str, object],
     snapshot_display_path: str,
     registry_path: str,
     quality_path: str,
@@ -539,14 +661,14 @@ def _extract_trader_row(
     feature_scope_signature: str,
     effective_feature_cols: list[str],
     as_of_date: str,
-    shadow_models: dict[str, Any],
-    structure_intent_by_symbol: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
+    shadow_models: Mapping[str, object],
+    structure_intent_by_symbol: Mapping[str, StructureIntentCandidateRow],
+) -> dict[str, object]:
     role_contract_version, role_identity, _divergence_seed_fields = _role_contract_fields_for_trader(trader_type)
     diagnostics = _as_dict(trader_payload.get("diagnostics"))
     top_rows = _as_list(diagnostics.get("top_candidate_diagnostics"))
     selected_symbols = _as_list(trader_payload.get("selected_symbols"))
-    candidate_rows: list[dict[str, Any]] = []
+    candidate_rows: list[dict[str, object]] = []
     candidate_scores: list[float] = []
     calibration_mode_counts: dict[str, int] = {}
     bucket_counts = {"fit": 0, "neutral": 0, "mismatch": 0, "unknown": 0}
@@ -684,7 +806,7 @@ def generate_style_fit_shadow_report(
     scan_limit: int = DEFAULT_SCAN_LIMIT,
     producer_task_type: str | None = None,
     producer_trace_id: str | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     snapshot_root = input_root / "stock_selection_history"
     snapshot_paths = _collect_snapshot_paths(snapshot_root, limit=scan_limit)
     registry_meta = _load_registry_metadata(input_root)
@@ -701,8 +823,8 @@ def generate_style_fit_shadow_report(
     feature_scope_signature_by_trader = _as_dict(registry_meta.get("feature_scope_signature_by_trader"))
     effective_feature_cols_by_trader = _as_dict(registry_meta.get("effective_feature_cols_by_trader"))
 
-    per_trader: dict[str, Any] = {}
-    history_by_trader: dict[str, dict[str, Any]] = {}
+    per_trader: dict[str, dict[str, object]] = {}
+    history_by_trader: dict[str, dict[str, object]] = {}
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         trader_payload = _as_dict(by_trader.get(trader_type))
         feature_scope_ref = str(feature_scope_by_trader.get(trader_type) or "shared_scope_all_traders")
@@ -754,10 +876,10 @@ def generate_style_fit_shadow_report(
             score_rows = _as_list(hist.get("_score_rows"))
             score_rows.append(row_mean)
             hist["_score_rows"] = score_rows
-            hist["sample_count"] = int(hist.get("sample_count") or 0) + 1
+            hist["sample_count"] = int(_as_float(hist.get("sample_count"), 0.0)) + 1
             bucket = _bucket_from_score(row_mean)
             bucket_counts = _as_dict(hist.get("bucket_counts"))
-            bucket_counts[bucket] = int(bucket_counts.get(bucket) or 0) + 1
+            bucket_counts[bucket] = int(_as_float(bucket_counts.get(bucket), 0.0)) + 1
             hist["bucket_counts"] = bucket_counts
             if not hist.get("latest_snapshot_path"):
                 hist["latest_snapshot_path"] = snapshot_display
@@ -784,7 +906,7 @@ def generate_style_fit_shadow_report(
     resolved_producer_trace_id = str(producer_trace_id or "").strip() or (
         f"{resolved_producer_task_type}::{as_of_date or 'unknown'}::{selector_version_id or 'unknown_selector'}"
     )
-    report = {
+    report: dict[str, object] = {
         "schema_version": SCHEMA_VERSION,
         "status": status,
         "generated_at": _utc_now_iso(),

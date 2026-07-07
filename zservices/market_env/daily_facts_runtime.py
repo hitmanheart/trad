@@ -579,7 +579,7 @@ def refresh_market_env_daily_facts_for_model(
     model_feature_count: int,
     pointer_path: str | Path | None = None,
     pandera_enabled: bool | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
 
     _ensure_dir(MARKET_ENV_DAILY_FACTS_DIR)
@@ -795,7 +795,7 @@ def ensure_active_market_env_daily_facts_ready(
     as_of_date: str | None,
     lookback_days: int,
     allow_refresh: bool = True,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     ctx = resolve_active_market_env_model_context()
     if str(ctx.get("status") or "") != "ready":
         return {
@@ -864,7 +864,7 @@ def load_active_market_env_daily_fact(
     as_of_date: str,
     index_symbol: str,
     lookback_days: int,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, object], dict[str, object]]:
     ctx = resolve_active_market_env_model_context()
     if str(ctx.get("status") or "") != "ready":
         return {}, {"status": str(ctx.get("status") or "missing_active_model"), **dict(ctx)}
@@ -885,7 +885,7 @@ def load_active_market_env_daily_fact(
             **dict(diag),
         }
     raw_row = subset.iloc[-1].to_dict()
-    row: dict[str, Any] = {str(key): value for key, value in raw_row.items()}
+    row: dict[str, object] = {str(key): value for key, value in raw_row.items()}
     row["trade_date"] = str(pd.Timestamp(subset.index[-1]).date())
     return row, {
         "status": "ready",
@@ -908,7 +908,7 @@ def write_market_env_daily_facts_artifacts(
     model_feature_count: int,
     pointer_path: str | Path | None = None,
     pandera_enabled: bool | None = None,
-) -> dict[str, Any]:
+) -> dict[str, object]:
     return refresh_market_env_daily_facts_for_model(
         model_version_id=str(model_version_id),
         model_path=str(model_path),
@@ -929,7 +929,7 @@ def load_market_env_daily_facts_frame(
     lookback_days: int,
     required_start_date: str | None = None,
     required_end_date: str | None = None,
-) -> tuple[pd.DataFrame, dict[str, Any]]:
+) -> tuple[pd.DataFrame, dict[str, object]]:
     if not MARKET_ENV_DAILY_FACTS_LAST_PATH.exists():
         return pd.DataFrame(), {"status": "missing_pointer"}
     try:

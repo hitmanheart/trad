@@ -1,11 +1,15 @@
 import unittest
+from datetime import datetime
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import pandas as pd
 
+from share.types import DataType
 from zservices.data.data_baseline_service import (
+    DataBaseline,
     DataBaselineService,
+    StockStatus,
     get_data_baseline_service,
     set_data_baseline_service,
 )
@@ -29,6 +33,47 @@ class TestDataBaselineService(unittest.TestCase):
         set_data_baseline_service(custom_service)
         service3 = get_data_baseline_service()
         assert service3 is custom_service
+
+    def test_baseline_payload_and_summary_are_json_like(self) -> None:
+        """Baseline to_dict and summary keep stable JSON-like payload."""
+        baseline = DataBaseline(
+            data_type=DataType.STOCK,
+            total_stocks=2,
+            active_stocks=1,
+            total_trading_days=2,
+            expected_records=2,
+            start_date="2026-07-06",
+            end_date="2026-07-07",
+            calculation_time=datetime(2026, 7, 7, 6, 0, 0),
+            stock_details={
+                "000001.SZ": {
+                    "status": StockStatus.LISTED.value,
+                    "active_trading_days": 2,
+                    "expected_records": 2,
+                }
+            },
+            trading_days=["2026-07-06", "2026-07-07"],
+        )
+        service = DataBaselineService.__new__(DataBaselineService)
+
+        payload = baseline.to_dict()
+        summary = service.get_baseline_summary(baseline)
+
+        assert payload["data_type"] == DataType.STOCK.value
+        assert payload["symbols"] == ["000001.SZ"]
+        assert summary["expected_records"] == 2
+        assert summary["coverage_rate"] == 0.5
+
+    def test_cache_stats_are_normalized_to_string_keys(self) -> None:
+        """Cache stat payloads should be returned as JSON-like dictionaries."""
+        service = DataBaselineService.__new__(DataBaselineService)
+        service._stock_pool_file_cache = Mock()
+        service._baseline_cache = Mock()
+        service._stock_pool_file_cache.get_cache_stats.return_value = {"record_count": 3}
+        service._baseline_cache.get_cache_stats.return_value = {"cache_count": 2}
+
+        assert service.get_stock_pool_cache_stats() == {"record_count": 3}
+        assert service.get_baseline_cache_stats() == {"cache_count": 2}
 
     @patch("zservices.data.data_baseline_service.StockPoolManager")
     @patch("zservices.data.data_baseline_service.DataLoader")

@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_shared import (
@@ -43,11 +44,32 @@ HARD_REQUIRED_CHECKS: tuple[str, ...] = (
 SOFT_OPTIONAL_CHECKS: tuple[str, ...] = ("offline_eval_exists",)
 
 
+JsonObject = dict[str, object]
+
+
+class D1D2EvidenceChainReport(TypedDict):
+    run_id: str
+    generated_at: str
+    facts_only: bool
+    resolution: JsonObject
+    as_of_date: str | None
+    evidence: dict[str, JsonObject]
+    checks: JsonObject
+
+
+class D1D2EvidenceChainIssueSummary(TypedDict):
+    hard_failed: bool
+    hard_missing: list[str]
+    warnings: list[str]
+    as_of_date: object
+    output_path: str
+
+
 def _utc_now_iso() -> str:
     return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
 
 
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _try_read_json_dict(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
@@ -57,20 +79,20 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonObject:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _shrink_dict(d: dict[str, Any], *, keys: tuple[str, ...]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
+def _shrink_dict(d: Mapping[str, object], *, keys: tuple[str, ...]) -> JsonObject:
+    out: JsonObject = {}
     for k in keys:
         if k in d:
             out[k] = d.get(k)
     return out
 
 
-def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, dict[str, Any]]:
-    diag: dict[str, Any] = {"facts_only": True, "plan_root": str(plan_root.as_posix())}
+def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, JsonObject]:
+    diag: JsonObject = {"facts_only": True, "plan_root": str(plan_root.as_posix())}
     if not plan_root.exists():
         diag["status"] = "error"
         diag["reason"] = "plan_root_missing"
@@ -124,7 +146,7 @@ def _pick_latest_trading_day_dir(plan_root: Path) -> tuple[str | None, dict[str,
     return requested, diag
 
 
-def _resolve_as_of_date(*, plan_root: Path, as_of_date: str | None) -> tuple[str | None, dict[str, Any]]:
+def _resolve_as_of_date(*, plan_root: Path, as_of_date: str | None) -> tuple[str | None, JsonObject]:
     """解析有效 as_of_date。
 
     规则（保守，避免周末/节假日 UI 触发导致误报）：
@@ -140,8 +162,8 @@ def _resolve_as_of_date(*, plan_root: Path, as_of_date: str | None) -> tuple[str
     try:
         cal = get_calendar_service()
         if not cal.is_trading_day(as_of_arg):
-            resolved, diag = _pick_latest_trading_day_dir(plan_root)
-            diag2 = {
+            resolved, inner_diag = _pick_latest_trading_day_dir(plan_root)
+            diag2: JsonObject = {
                 "facts_only": True,
                 "plan_root": str(plan_root.as_posix()),
                 "status": "degraded_read_from_explicit_non_trading_day",
@@ -149,13 +171,13 @@ def _resolve_as_of_date(*, plan_root: Path, as_of_date: str | None) -> tuple[str
                 "requested_as_of_date": as_of_arg,
                 "resolved_window_end_day": resolved,
                 "business_read": "显式 as_of_date 不是交易日；当前只回退到目录最新交易日做只读检查，不代表正式窗口已自动纠正。",
-                "inner": diag,
+                "inner": inner_diag,
             }
             return resolved, diag2
     except (ImportError, AttributeError, RuntimeError):
         pass
 
-    diag = {
+    diag: JsonObject = {
         "facts_only": True,
         "plan_root": str(plan_root.as_posix()),
         "status": "explicit",
@@ -165,7 +187,7 @@ def _resolve_as_of_date(*, plan_root: Path, as_of_date: str | None) -> tuple[str
     return as_of_arg, diag
 
 
-def _write_report(payload: dict[str, Any]) -> None:
+def _write_report(payload: D1D2EvidenceChainReport) -> None:
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
     OUT_LAST.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -183,7 +205,7 @@ def generate_d1d2_evidence_chain_report(
     offline_eval_last: str = "runtime_data/trading_plan_offline_eval_last.json",
     as_of_date: str | None = None,
     write: bool = True,
-) -> dict[str, Any]:
+) -> D1D2EvidenceChainReport:
     """生成 D1/D2 facts-only 证据链报告。
 
     注意：
@@ -195,7 +217,7 @@ def generate_d1d2_evidence_chain_report(
 
     as_of, res_diag = _resolve_as_of_date(plan_root=plan_root_p, as_of_date=as_of_date)
     run_id = uuid.uuid4().hex[:12]
-    payload: dict[str, Any] = {
+    payload: D1D2EvidenceChainReport = {
         "run_id": run_id,
         "generated_at": _utc_now_iso(),
         "facts_only": True,
@@ -215,12 +237,12 @@ def generate_d1d2_evidence_chain_report(
     snap_path = RUNTIME_DIR / _STOCK_SELECTION_HISTORY_DIR / f"{as_of}_stock_selection_by_trader.json"
     snap = _try_read_json_dict(snap_path)
     if isinstance(snap, dict):
-        ue = snap.get("universe_exclusions") if isinstance(snap.get("universe_exclusions"), dict) else None
+        ue = _dict_or_empty(snap.get("universe_exclusions"))
         payload["evidence"]["stock_selection_snapshot"] = {
             "path": str(snap_path.as_posix()),
-            "has_universe_exclusions": bool(isinstance(ue, dict)),
+            "has_universe_exclusions": bool(ue),
             "universe_exclusions": _shrink_dict(
-                ue or {},
+                ue,
                 keys=("status", "excluded_total", "kept", "universe_size", "excluded_by_reason"),
             ),
         }
@@ -307,7 +329,7 @@ def generate_d1d2_evidence_chain_report(
         payload["evidence"]["offline_eval_last"] = {"path": str(offline_path.as_posix()), "missing": True}
 
     # --- checks ---
-    checks: dict[str, Any] = {"status": "success"}
+    checks: JsonObject = {"status": "success"}
     checks["plan_exists"] = bool(isinstance(plan, dict))
     checks["snapshot_exists"] = bool(isinstance(snap, dict))
     checks["offline_eval_exists"] = bool(isinstance(off, dict))
@@ -331,7 +353,7 @@ def generate_d1d2_evidence_chain_report(
     return payload
 
 
-def summarize_d1d2_evidence_chain_issues(report: dict[str, Any]) -> dict[str, Any]:
+def summarize_d1d2_evidence_chain_issues(report: Mapping[str, object]) -> D1D2EvidenceChainIssueSummary:
     """把 report['checks'] 转为"硬失败/软失败"的可执行结论（给调度器/UI 消费）。"""
     checks = _dict_or_empty(report.get("checks"))
     hard_missing: list[str] = []

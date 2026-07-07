@@ -10,8 +10,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from zservices.preflight.distribution_risk_shared_loader import (
     normalize_iso_date,
@@ -25,6 +25,7 @@ from zservices.preflight.distribution_risk_shared_loader import (
 
 SCHEMA_VERSION = "distribution_phase5_gate_review_v1"
 PRODUCER_VERSION = "distribution_phase5_gate_review_service_v1"
+JsonDict = dict[str, object]
 DEFAULT_RUNTIME_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "research" / "distribution_phase5"
 DEFAULT_HISTORY_KEEP = 30
@@ -68,9 +69,20 @@ def _coerce_float(value: object) -> float | None:
     return float(parsed)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _coerce_int(value: object) -> int:
+    try:
+        if value is None or (isinstance(value, str) and value == ""):
+            return 0
+        if not isinstance(value, (str, bytes, int, float)):
+            return 0
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _dict_or_empty(value: object) -> JsonDict:
     if isinstance(value, dict):
-        return value
+        return dict(value)
     return {}
 
 
@@ -86,7 +98,7 @@ def _resolve_track_latest_or_history_payload(
     last_name: str,
     history_dir_name: str,
     as_of_date: str | None,
-) -> tuple[dict[str, Any] | None, str | None]:
+) -> tuple[JsonDict | None, str | None]:
     target_date = normalize_iso_date(as_of_date)
     hist_dir = input_root / history_dir_name
     if target_date and hist_dir.exists():
@@ -103,8 +115,8 @@ def _resolve_track_latest_or_history_payload(
 
 
 def build_distribution_phase5_gate_review_summary(
-    payload: dict[str, Any] | None,
-) -> dict[str, Any]:
+    payload: Mapping[str, object] | None,
+) -> JsonDict:
     if not isinstance(payload, dict):
         return {
             "status": "missing",
@@ -179,7 +191,7 @@ def build_distribution_phase5_gate_review_summary(
     }
 
 
-def _build_t_track_review(payload: dict[str, Any] | None, path: str | None) -> dict[str, Any]:
+def _build_t_track_review(payload: Mapping[str, object] | None, path: str | None) -> JsonDict:
     if not isinstance(payload, dict):
         return {
             "track_id": "t_track",
@@ -191,8 +203,8 @@ def _build_t_track_review(payload: dict[str, Any] | None, path: str | None) -> d
         }
     status = str(payload.get("status") or "")
     summary = _dict_or_empty(payload.get("summary"))
-    adjusted_count = int(summary.get("adjusted_count") or 0)
-    blocked_count = int(summary.get("blocked_count") or 0)
+    adjusted_count = _coerce_int(summary.get("adjusted_count"))
+    blocked_count = _coerce_int(summary.get("blocked_count"))
     if status == "ready" and adjusted_count > 0:
         promotion_view = "needs_long_window_replay"
         summary_line = "T轨已能产出 research-only 修订结果，但还缺 120 交易日级别的长窗回放证据。"
@@ -216,13 +228,13 @@ def _build_t_track_review(payload: dict[str, Any] | None, path: str | None) -> d
     }
 
 
-def _build_t_track_long_window_review(payload: dict[str, Any] | None, path: str | None) -> dict[str, Any] | None:
+def _build_t_track_long_window_review(payload: Mapping[str, object] | None, path: str | None) -> JsonDict | None:
     if not isinstance(payload, dict):
         return None
     summary = _dict_or_empty(payload.get("summary"))
-    replayed_window_count = int(summary.get("replayed_window_count") or 0)
-    evaluated_window_count = int(summary.get("evaluated_window_count") or 0)
-    actionable_window_count = int(summary.get("actionable_window_count") or evaluated_window_count)
+    replayed_window_count = _coerce_int(summary.get("replayed_window_count"))
+    evaluated_window_count = _coerce_int(summary.get("evaluated_window_count"))
+    actionable_window_count = _coerce_int(summary.get("actionable_window_count")) or evaluated_window_count
     delta_mean = _coerce_float(summary.get("delta_plan_return_5d_proxy_mean"))
     negative_improved_rate = _coerce_float(summary.get("negative_return_improved_rate"))
     if (
@@ -268,7 +280,7 @@ def generate_distribution_phase5_gate_review(
     as_of_date: str | None = None,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> JsonDict:
     runtime_root_path = Path(runtime_root)
     output_root_path = Path(output_root)
     out_last = output_root_path / "distribution_phase5_gate_review_last.json"
@@ -337,7 +349,7 @@ def generate_distribution_phase5_gate_review(
         decision_hint = "ready_for_track_specific_manual_review_only"
     else:
         decision_hint = "still_research_only"
-    payload = {
+    payload: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "producer_version": PRODUCER_VERSION,
         "generated_at": utc_now_iso(),

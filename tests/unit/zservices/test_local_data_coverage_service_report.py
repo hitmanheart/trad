@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_type_hints
 
 import pandas as pd
 import pytest
@@ -15,6 +16,27 @@ import pytest
 def _write_csv(path: Path, df: pd.DataFrame) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False, encoding="utf-8")
+
+
+def test_local_data_coverage_public_return_contracts_are_typed() -> None:
+    from zservices.preflight.local_data_coverage_service import (
+        LocalAsOfCoverageDiag,
+        LocalHistoryClassifierDiag,
+        LocalMarketDataWindowDiag,
+        LocalStockDailyCoverageReport,
+        SnapshotAsOfDateDiag,
+        classify_symbols_by_local_stock_daily_history_window,
+        ensure_local_stock_daily_covers_as_of_date,
+        ensure_local_stock_daily_covers_trading_day_window,
+        generate_local_stock_daily_coverage_report,
+        resolve_effective_as_of_date_from_snapshot_paths,
+    )
+
+    assert get_type_hints(generate_local_stock_daily_coverage_report)["return"] is LocalStockDailyCoverageReport
+    assert get_type_hints(classify_symbols_by_local_stock_daily_history_window)["return"] is LocalHistoryClassifierDiag
+    assert get_type_hints(resolve_effective_as_of_date_from_snapshot_paths)["return"] == tuple[str | None, SnapshotAsOfDateDiag]
+    assert get_type_hints(ensure_local_stock_daily_covers_as_of_date)["return"] is LocalAsOfCoverageDiag
+    assert get_type_hints(ensure_local_stock_daily_covers_trading_day_window)["return"] is LocalMarketDataWindowDiag
 
 
 def test_generate_local_stock_daily_coverage_report_smoke(

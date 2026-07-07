@@ -14,7 +14,6 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zinfra.config.secret_provider import get_secret_provider
 
@@ -22,7 +21,7 @@ SCHEMA_VERSION = "cloud_review_provider_config_v1"
 CONFIG_PATH = Path("runtime_data") / "system" / "cloud_review_provider_config.json"
 _DEFAULT_ACTIVE_PROFILE = "pengui_openai_response"
 _SUPPORTED_PROVIDER_KINDS = {"openai_responses", "anthropic_messages"}
-JsonObject = dict[str, Any]
+JsonObject = dict[str, object]
 ProfileMap = dict[str, JsonObject]
 
 
@@ -35,12 +34,16 @@ def _safe_write_json(path: Path, payload: JsonObject) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _dict_value(value: object) -> JsonObject:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
 def _try_read_json(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
-        return payload if isinstance(payload, dict) else None
+        return _dict_value(payload) if isinstance(payload, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -49,7 +52,7 @@ def _profile_map_value(payload: JsonObject, key: str) -> ProfileMap:
     value = payload.get(key)
     if not isinstance(value, dict):
         return {}
-    return {str(profile_id): dict(profile) for profile_id, profile in value.items() if isinstance(profile, dict)}
+    return {str(profile_id): _dict_value(profile) for profile_id, profile in value.items() if isinstance(profile, dict)}
 
 
 def _string_set_value(payload: JsonObject, key: str) -> set[str]:
@@ -246,7 +249,7 @@ def save_cloud_review_provider_config(
     active_profile: str,
     auto_send_enabled: bool,
     history_keep_limit: int,
-    profiles: dict[str, dict[str, Any]],
+    profiles: ProfileMap,
     path: str | Path = CONFIG_PATH,
 ) -> JsonObject:
     config_path = Path(path)
@@ -298,7 +301,7 @@ def save_cloud_review_provider_config(
 
 def resolve_active_cloud_review_profile(
     *,
-    config: dict[str, Any] | None = None,
+    config: JsonObject | None = None,
     path: str | Path = CONFIG_PATH,
 ) -> JsonObject:
     loaded = config if isinstance(config, dict) else load_cloud_review_provider_config(path=path)
@@ -315,7 +318,7 @@ def resolve_active_cloud_review_profile(
 
 def build_cloud_review_provider_config_summary(
     *,
-    config: dict[str, Any] | None = None,
+    config: JsonObject | None = None,
     path: str | Path = CONFIG_PATH,
 ) -> JsonObject:
     loaded = config if isinstance(config, dict) else load_cloud_review_provider_config(path=path)

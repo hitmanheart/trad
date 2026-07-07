@@ -14,7 +14,7 @@ import logging
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
 from threading import Lock
-from typing import TYPE_CHECKING, Any, TypeAlias
+from typing import TYPE_CHECKING, TypeAlias
 
 from zinfra.base.audit import audit_logger
 from zservices.governance.interfaces import ServiceState as IServiceState
@@ -24,6 +24,7 @@ ServiceState: TypeAlias = IServiceState
 
 
 from zservices.governance.service_orchestrator_types import (
+    JsonDict,
     OrchestrationAction,
     OrchestrationConfig,
     OrchestrationMetrics,
@@ -178,9 +179,10 @@ class ServiceOrchestratorHeavyMixin:
             if task.action == OrchestrationAction.START:
                 success = self._start_service_impl(task.service_name)
             elif task.action == OrchestrationAction.STOP:
+                force_raw = task.metadata.get("force", False)
                 success = self._stop_service_impl(
                     task.service_name,
-                    task.metadata.get("force", False),
+                    force_raw if isinstance(force_raw, bool) else False,
                 )
             elif task.action == OrchestrationAction.RESTART:
                 success = self._restart_service_impl(task.service_name)
@@ -307,7 +309,7 @@ class ServiceOrchestratorHeavyMixin:
         force: bool = False,
         wait_for_dependencies: bool = False,
         audit_event: str,
-        extra_metadata: dict[str, Any] | None = None,
+        extra_metadata: JsonDict | None = None,
     ) -> OrchestrationTask:
         """创建任务并加入队列的辅助函数
 
@@ -326,7 +328,7 @@ class ServiceOrchestratorHeavyMixin:
         task_id = self._generate_task_id()
 
         # 构建基础元数据
-        metadata: dict[str, Any] = {}
+        metadata: JsonDict = {}
         if force:
             metadata["force"] = force
         if wait_for_dependencies is not None:
@@ -362,7 +364,7 @@ class ServiceOrchestratorHeavyMixin:
             self._task_queue.append(task)
 
         # 记录审计日志
-        audit_data: dict[str, Any] = {
+        audit_data: JsonDict = {
             "service_name": service_name,
             "task_id": task_id,
         }

@@ -6,8 +6,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -18,6 +18,9 @@ from zservices.market_env.validation_report_utils import (
     _safe_float,
     _short_run_context_mask,
 )
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _series_value(series: pd.Series, index: object) -> object:
@@ -69,13 +72,13 @@ def _probability_boundary_rows_for_frame(
     index_symbol: str,
     low_confidence_threshold: float,
     turn_overlap_mask: pd.Series | None = None,
-) -> list[dict[str, Any]]:
+  ) -> JsonRows:
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         return []
     source_column, probability_column = _first_probability_columns(frame)
     if probability_column is None:
         return []
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     confidence = (
         pd.to_numeric(frame["market_env_confidence"], errors="coerce").clip(lower=0.0, upper=1.0)
         if "market_env_confidence" in frame.columns
@@ -127,7 +130,7 @@ def _probability_boundary_rows_for_frame(
         )
         confidence_value = _safe_float(_series_value(confidence, idx))
         raw_trade_date = frame.at[idx, "trade_date"] if "trade_date" in frame.columns and idx in frame.index else None
-        row: dict[str, Any] = {
+        row: JsonDict = {
             "index_symbol": str(index_symbol),
             "trade_date": _date_text(raw_trade_date),
             "top_label": top_label,
@@ -182,17 +185,17 @@ def _probability_boundary_rows_for_frame(
 
 def _build_probability_flatness_confidence_small_repair_candidate(
     *,
-    flatness: dict[str, Any],
-    flatness_read: dict[str, Any],
-    transition_probability_boundary: dict[str, Any],
-    four_axis_scope: dict[str, Any],
-    shadow_read: dict[str, Any],
-) -> dict[str, Any]:
+    flatness: Mapping[str, object],
+    flatness_read: Mapping[str, object],
+    transition_probability_boundary: Mapping[str, object],
+    four_axis_scope: Mapping[str, object],
+    shadow_read: Mapping[str, object],
+) -> JsonDict:
     flat_rate = _safe_float(flatness_read.get("probability_flat_distribution_rate_mean"))
     top2_margin = _safe_float(flatness_read.get("probability_top2_margin_mean"))
     ece_proxy = _safe_float(flatness_read.get("confidence_ece_proxy_mean"))
     calibrated_low = _safe_float(flatness_read.get("calibrated_low_confidence_rate_mean"))
-    boundary_count = int(four_axis_scope.get("sample_count_total") or 0)
+    boundary_count = int(_safe_float(four_axis_scope.get("sample_count_total")) or 0)
     transition_boundary_status = str(transition_probability_boundary.get("status") or "")
     transition_rootcause_supported = transition_boundary_status == "probability_boundary_likely_rootcause"
     transition_shape = (

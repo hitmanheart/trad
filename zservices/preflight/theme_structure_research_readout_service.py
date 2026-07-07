@@ -10,7 +10,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import pandas as pd
 
@@ -62,6 +62,8 @@ STATUS_RULES = {
     },
 }
 
+JsonObject = dict[str, object]
+
 
 class ThemeStructureThemeRow(TypedDict):
     theme_type: str
@@ -82,12 +84,12 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonObject) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
@@ -135,7 +137,7 @@ def _safe_float(value: object) -> float | None:
         return None
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
+def _safe_dict(value: object) -> JsonObject:
     if isinstance(value, dict):
         return value
     return {}
@@ -153,7 +155,7 @@ def _load_json_for_as_of(
     last_relative_path: Path,
     history_dir_name: str,
     as_of_date: str | None,
-) -> tuple[dict[str, Any] | None, str | None]:
+) -> tuple[JsonObject | None, str | None]:
     if as_of_date:
         history_dir = input_root / history_dir_name
         history_rows: list[Path] = []
@@ -370,7 +372,7 @@ def generate_theme_structure_research_readout(
     output_root: Path = DEFAULT_OUTPUT_ROOT,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> JsonObject:
     resolved_as_of = _normalize_iso(as_of_date)
     market_breadth, market_breadth_path = _load_json_for_as_of(
         input_root=input_root,
@@ -416,26 +418,26 @@ def generate_theme_structure_research_readout(
         selected_themes=selected_themes,
     )
     status_meta = STATUS_RULES.get(theme_status, STATUS_RULES["mixed_rotation"])
+    market_breadth_dict = _safe_dict(market_breadth)
+    sector_resonance_dict = _safe_dict(sector_resonance)
+    sector_latest = _safe_dict(sector_resonance_dict.get("latest"))
+    market_state_crosscheck = _safe_dict(market_breadth_dict.get("market_state_crosscheck"))
     freshness = {
-        "market_breadth_as_of_date": str((market_breadth or {}).get("as_of_date") or ""),
-        "sector_resonance_as_of_date": str((sector_resonance or {}).get("as_of_date") or ""),
+        "market_breadth_as_of_date": str(market_breadth_dict.get("as_of_date") or ""),
+        "sector_resonance_as_of_date": str(sector_resonance_dict.get("as_of_date") or ""),
         "ths_daily_trade_date": _normalize_iso(ths_daily_path.name[:8]) if ths_daily_path else None,
         "industry_moneyflow_trade_date": _normalize_iso(industry_path.name[:8]) if industry_path else None,
         "concept_moneyflow_trade_date": _normalize_iso(concept_path.name[:8]) if concept_path else None,
         "member_snapshot_anchor_date": member_snapshot_anchor_date,
     }
     evidence = {
-        "market_breadth_crosscheck_signal": (
-            ((market_breadth or {}).get("market_state_crosscheck") or {}).get("signal")
-            if isinstance((market_breadth or {}).get("market_state_crosscheck"), dict)
-            else ""
-        ),
-        "market_breadth": _safe_float((market_breadth or {}).get("breadth")),
-        "market_breadth_3d_trend": _safe_float((market_breadth or {}).get("breadth_3d_trend")),
-        "market_health_state": str((market_breadth or {}).get("health_state") or ""),
-        "sector_heat_resonance_score": _safe_float(((sector_resonance or {}).get("latest") or {}).get("sector_heat_resonance_score")),
-        "sector_breadth_ratio": _safe_float(((sector_resonance or {}).get("latest") or {}).get("sector_breadth_ratio")),
-        "sector_concentration_hhi": _safe_float(((sector_resonance or {}).get("latest") or {}).get("sector_concentration_hhi")),
+        "market_breadth_crosscheck_signal": str(market_state_crosscheck.get("signal") or ""),
+        "market_breadth": _safe_float(market_breadth_dict.get("breadth")),
+        "market_breadth_3d_trend": _safe_float(market_breadth_dict.get("breadth_3d_trend")),
+        "market_health_state": str(market_breadth_dict.get("health_state") or ""),
+        "sector_heat_resonance_score": _safe_float(sector_latest.get("sector_heat_resonance_score")),
+        "sector_breadth_ratio": _safe_float(sector_latest.get("sector_breadth_ratio")),
+        "sector_concentration_hhi": _safe_float(sector_latest.get("sector_concentration_hhi")),
     }
     input_sources = {
         "market_breadth": market_breadth_path,
@@ -469,7 +471,7 @@ def generate_theme_structure_research_readout(
             "input_sources": input_sources,
         }
 
-    payload: dict[str, Any] = {
+    payload: JsonObject = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ready" if selected_themes else "degraded",
@@ -478,7 +480,7 @@ def generate_theme_structure_research_readout(
         "formal_use_allowed": False,
         "usage_boundary": USAGE_BOUNDARY,
         "must_not_read_as": list(MUST_NOT_READ_AS),
-        "as_of_date": resolved_as_of or str((market_breadth or {}).get("as_of_date") or ""),
+        "as_of_date": resolved_as_of or str(market_breadth_dict.get("as_of_date") or ""),
         "member_window_segment": member_window_segment,
         "member_lookahead_risk": "low" if member_window_segment == "safe" else "acknowledged",
         "member_snapshot_anchor_date": member_snapshot_anchor_date,
@@ -494,7 +496,7 @@ def generate_theme_structure_research_readout(
         "theme_structure_brief_preview": {
             "schema_version": BRIEF_PREVIEW_SCHEMA_VERSION,
             "status": "ready" if selected_themes else "degraded",
-            "as_of_date": resolved_as_of or str((market_breadth or {}).get("as_of_date") or ""),
+            "as_of_date": resolved_as_of or str(market_breadth_dict.get("as_of_date") or ""),
             "theme_structure_status": theme_status,
             "theme_structure_reason": str(status_meta.get("reason") or ""),
             "theme_structure_confidence": str(status_meta.get("confidence") or "low"),

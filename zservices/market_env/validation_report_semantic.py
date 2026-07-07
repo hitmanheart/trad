@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -44,27 +44,30 @@ from zservices.market_env.validation_report_utils import (
 if TYPE_CHECKING:
     from zservices.market_env.validation_report_service import ValidationConfig
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+
+def _dict_or_empty(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
 def _profile_distribution_share(
-    profile: dict[str, Any],
+    profile: JsonDict,
     distribution_key: str,
     value: str,
 ) -> float | None:
     distribution = profile.get(distribution_key)
     if not isinstance(distribution, dict):
         return None
-    sample_count = int(profile.get("sample_count") or 0)
+    sample_count = int(_safe_float(profile.get("sample_count")) or 0)
     if sample_count <= 0:
         return None
-    return float(int(distribution.get(value) or 0) / sample_count)
+    return float(int(_safe_float(distribution.get(value)) or 0) / sample_count)
 
 
 def _float_delta(left: object, right: object) -> float | None:
@@ -75,7 +78,7 @@ def _float_delta(left: object, right: object) -> float | None:
     return float(right_value - left_value)
 
 
-def _candidate_metric_delta(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+def _candidate_metric_delta(left: JsonDict, right: JsonDict) -> JsonDict:
     left_runs = _dict_or_empty(left.get("run_lengths"))
     right_runs = _dict_or_empty(right.get("run_lengths"))
     return {
@@ -120,7 +123,7 @@ def _build_candidate_comparison_rows(
     horizons: tuple[int, ...],
     actual_turn_dates: list[pd.Timestamp],
     config: ValidationConfig,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     current_summary = _summarize_label_candidate(
         candidate_id="current_market_env_label",
         label_source="probability_top1_label",
@@ -204,8 +207,8 @@ def _build_candidate_window_comparison(
     low_vol_boundary_expression_smoothed: pd.Series,
     low_vol_boundary_expression_turn_guarded: pd.Series,
     config: ValidationConfig,
-) -> list[dict[str, Any]]:
-    windows: list[dict[str, Any]] = []
+) -> JsonRows:
+    windows: JsonRows = []
     total = int(len(merged))
     for lookback in config.candidate_lookback_trade_days:
         window_size = int(lookback)
@@ -368,7 +371,7 @@ def _build_semantic_mismatch_fact_profile(
     low_confidence: pd.Series,
     guard_mask: pd.Series,
     limit: int = 8,
-) -> dict[str, Any]:
+) -> JsonDict:
     aligned = pd.DataFrame(
         {
             "predicted": labels.map(_normalize_env_label),
@@ -381,7 +384,7 @@ def _build_semantic_mismatch_fact_profile(
     )
     aligned = aligned[aligned["predicted"] != aligned["proxy"]]
     if aligned.empty:
-        pairs: list[dict[str, Any]] = []
+        pairs: JsonRows = []
     else:
         profile_frame = frame.join(aligned, how="inner")
         pairs = []
@@ -462,11 +465,11 @@ def _build_weak_label_turn_miss_rootcause_review(
     weak_labels: pd.Series,
     actual_turn_dates: list[pd.Timestamp],
     config: ValidationConfig,
-) -> dict[str, Any]:
+) -> JsonDict:
     normalized_labels = weak_labels.map(_normalize_candidate_semantic_label)
     predicted_turn_dates = _detect_candidate_label_turn_dates(frame, normalized_labels)
     tolerance = pd.Timedelta(days=int(config.turn_tolerance_days))
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     reason_counts: dict[str, int] = {}
     trade_dates = pd.to_datetime(frame["trade_date"], errors="coerce").dt.normalize()
     for actual_date in actual_turn_dates:
@@ -547,7 +550,7 @@ def _build_weak_label_turn_miss_rootcause_review(
     }
 
 
-def _build_label_quality_candidate_review(merged: pd.DataFrame, config: ValidationConfig) -> dict[str, Any]:
+def _build_label_quality_candidate_review(merged: pd.DataFrame, config: ValidationConfig) -> JsonDict:
     from zservices.market_env.validation_report_low_volatility import (
         _build_low_volatility_mapping_review,
         _low_volatility_boundary_expression_candidate,
@@ -714,7 +717,7 @@ def _build_transition_axis_weak_label_review(
     weak_labels: pd.Series,
     actual_turn_dates: list[pd.Timestamp],
     config: ValidationConfig,
-) -> dict[str, Any]:
+) -> JsonDict:
     frame = merged.copy()
     close = pd.to_numeric(frame["close"], errors="coerce")
     ma_short = close.rolling(config.trend_short_ma, min_periods=config.trend_short_ma).mean()
@@ -787,7 +790,7 @@ def _build_transition_axis_weak_label_review(
             if bool(active) and not pd.isna(date_value)
         ]
 
-    def _summarize_policy(policy_id: str, mask: pd.Series) -> dict[str, Any]:
+    def _summarize_policy(policy_id: str, mask: pd.Series) -> JsonDict:
         policy_turning = _evaluate_turn_points(
             actual_turn_dates,
             _dates_from_mask(mask),
@@ -823,12 +826,12 @@ def _build_transition_axis_weak_label_review(
 
     def _build_confirmation_condition_read(
         *,
-        rows: list[dict[str, Any]],
-        raw_row: dict[str, Any],
-        recommended_row: dict[str, Any],
-        false_positive_profile: dict[str, Any],
-        low_vol_boundary_review: dict[str, Any],
-    ) -> dict[str, Any]:
+        rows: JsonRows,
+        raw_row: JsonDict,
+        recommended_row: JsonDict,
+        false_positive_profile: JsonDict,
+        low_vol_boundary_review: JsonDict,
+    ) -> JsonDict:
         if not rows:
             return {
                 "status": "no_policy_data",
@@ -992,7 +995,7 @@ def _build_transition_axis_weak_label_review(
 
     near_actual_turn = _near_actual_turn_mask()
 
-    def _build_false_positive_profile(policy_id: str, mask: pd.Series) -> dict[str, Any]:
+    def _build_false_positive_profile(policy_id: str, mask: pd.Series) -> JsonDict:
         policy_summary = next((row for row in policy_rows if row.get("policy_id") == policy_id), {})
         false_positive_mask = mask & ~near_actual_turn
         false_positive_count = int(false_positive_mask.sum())
@@ -1094,7 +1097,7 @@ def _build_transition_axis_weak_label_review(
             ],
         }
 
-    def _build_low_volatility_low_confidence_boundary_review(policy_id: str, mask: pd.Series) -> dict[str, Any]:
+    def _build_low_volatility_low_confidence_boundary_review(policy_id: str, mask: pd.Series) -> JsonDict:
         false_positive_mask = mask & ~near_actual_turn
         fp_count = int(false_positive_mask.sum())
         def _axis_routing_read(
@@ -1104,7 +1107,7 @@ def _build_transition_axis_weak_label_review(
             low_confidence_share_value: float | None,
             medium_volatility_share_value: float | None,
             semantic_mismatch_share_value: float | None,
-        ) -> dict[str, Any]:
+        ) -> JsonDict:
             route_scores = {
                 "confidence_stability_axis": float(low_confidence_share_value or 0.0),
                 "volatility_axis": float(medium_volatility_share_value or 0.0),
@@ -1435,19 +1438,19 @@ def _build_transition_axis_weak_label_review(
     }
 
 
-def _build_trend_axis_semantic_mismatch_window_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_trend_axis_semantic_mismatch_window_review(report: JsonDict) -> JsonDict:
     by_index_symbol = _dict_or_empty(report.get("by_index_symbol"))
     consensus = _dict_or_empty(report.get("multi_index_axis_consensus_review"))
     mainline = _dict_or_empty(report.get("market_env_trend_transition_mainline_review"))
-    window_focus_rows: list[dict[str, Any]] = []
-    by_index_rows: list[dict[str, Any]] = []
+    window_focus_rows: JsonRows = []
+    by_index_rows: JsonRows = []
     for symbol, payload in by_index_symbol.items():
         if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
             continue
         state_axis = _dict_or_empty(payload.get("market_state_axis_review"))
         historical = _dict_or_empty(state_axis.get("historical_window_stability"))
         windows = _list_or_empty(historical.get("windows"))
-        index_window_rows: list[dict[str, Any]] = []
+        index_window_rows: JsonRows = []
         for window in windows:
             if not isinstance(window, dict):
                 continue
@@ -1472,7 +1475,7 @@ def _build_trend_axis_semantic_mismatch_window_review(report: dict[str, Any]) ->
             index_window_rows,
             key=lambda row: (
                 _safe_float(row.get("semantic_proxy_mismatch_rate")) or -1.0,
-                int(row.get("lookback_trade_days") or 0),
+                int(_safe_float(row.get("lookback_trade_days")) or 0),
             ),
             default={},
         )
@@ -1492,7 +1495,7 @@ def _build_trend_axis_semantic_mismatch_window_review(report: dict[str, Any]) ->
         key=lambda row: (
             -(_safe_float(row.get("semantic_proxy_mismatch_rate")) or -1.0),
             str(row.get("index_symbol") or ""),
-            int(row.get("lookback_trade_days") or 0),
+            int(_safe_float(row.get("lookback_trade_days")) or 0),
         ),
     )[:12]
     pair_consensus = _list_or_empty(consensus.get("semantic_mismatch_pair_consensus"))
@@ -1537,24 +1540,24 @@ def _build_trend_axis_semantic_mismatch_window_review(report: dict[str, Any]) ->
 
 
 def _build_probability_top1_label_semantic_boundary_candidate_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     trend_sample = _dict_or_empty(report.get("trend_axis_top_mismatch_window_sample_review"))
     trend_window = _dict_or_empty(report.get("trend_axis_semantic_mismatch_window_review"))
     axis_priority = _dict_or_empty(report.get("market_env_axis_accuracy_priority_review"))
     focus_rows = _list_or_empty(trend_sample.get("focus_pair_rows"))
-    rows_by_pair: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    rows_by_pair: dict[tuple[str, str], JsonRows] = {}
     for row in focus_rows:
         if not isinstance(row, dict):
             continue
         key = (str(row.get("predicted") or ""), str(row.get("proxy") or ""))
         rows_by_pair.setdefault(key, []).append(row)
 
-    def _weighted_mean(rows: list[dict[str, Any]], key: str) -> float | None:
+    def _weighted_mean(rows: JsonRows, key: str) -> float | None:
         total_weight = 0
         weighted_sum = 0.0
         for row in rows:
-            weight = int(row.get("sample_count") or 0)
+            weight = int(_safe_float(row.get("sample_count")) or 0)
             value = _safe_float(row.get(key))
             if weight <= 0 or value is None:
                 continue
@@ -1562,21 +1565,23 @@ def _build_probability_top1_label_semantic_boundary_candidate_review(
             weighted_sum += float(value) * weight
         return float(weighted_sum / total_weight) if total_weight > 0 else None
 
-    def _merge_distribution(rows: list[dict[str, Any]], key: str) -> dict[str, int]:
+    def _merge_distribution(rows: JsonRows, key: str) -> dict[str, int]:
         totals: dict[str, int] = {}
         for row in rows:
             values = _dict_or_empty(row.get(key))
             for item_key, item_value in values.items():
-                totals[str(item_key)] = int(totals.get(str(item_key), 0) + int(item_value or 0))
+                totals[str(item_key)] = int(
+                    totals.get(str(item_key), 0) + int(_safe_float(item_value) or 0)
+                )
         return dict(sorted(totals.items(), key=lambda item: (-int(item[1]), item[0])))
 
-    boundary_candidate_rows: list[dict[str, Any]] = []
+    boundary_candidate_rows: JsonRows = []
     for predicted, proxy in [
         ("low_volatility", "neutral"),
         ("trend_down", "high_volatility"),
     ]:
         pair_rows = rows_by_pair.get((predicted, proxy), [])
-        sample_count = int(sum(int(row.get("sample_count") or 0) for row in pair_rows))
+        sample_count = int(sum(int(_safe_float(row.get("sample_count")) or 0) for row in pair_rows))
         volatility_distribution = _merge_distribution(pair_rows, "market_volatility_state_distribution")
         trend_distribution = _merge_distribution(pair_rows, "market_trend_direction_distribution")
         confidence_mean = _weighted_mean(pair_rows, "market_env_confidence_mean")
@@ -1618,7 +1623,7 @@ def _build_probability_top1_label_semantic_boundary_candidate_review(
         if isinstance(row, dict)
     }
     status = "semantic_boundary_candidate_observing" if any(
-        int(row.get("sample_count") or 0) > 0 for row in boundary_candidate_rows
+        int(_safe_float(row.get("sample_count")) or 0) > 0 for row in boundary_candidate_rows
     ) else "no_boundary_candidate_samples"
     return {
         "review_version": "probability_top1_label_semantic_boundary_candidate_review_v1",
@@ -1672,12 +1677,12 @@ def _build_probability_top1_label_semantic_boundary_candidate_review(
 
 def _build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_review(
     *,
-    rows: list[dict[str, Any]],
-    market_breadth_confirmation: dict[str, Any] | None = None,
-    market_sector_state_framework_review: dict[str, Any] | None = None,
-    sector_env_validation: dict[str, Any] | None = None,
+    rows: JsonRows,
+    market_breadth_confirmation: JsonDict | None = None,
+    market_sector_state_framework_review: JsonDict | None = None,
+    sector_env_validation: JsonDict | None = None,
     sector_env_validation_source_path: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
         _four_axis_boundary_candidate_profile,
         _four_axis_minimal_rule_matches,
@@ -1690,7 +1695,7 @@ def _build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_re
     sample_count_total = int(len(rows))
     matched_count = int(len(matched_rows))
     profile = _four_axis_boundary_candidate_profile(matched_rows)
-    by_index: list[dict[str, Any]] = []
+    by_index: JsonRows = []
     for index_symbol in sorted({str(row.get("index_symbol") or "") for row in matched_rows if str(row.get("index_symbol") or "")}):
         index_rows = [
             row for row in matched_rows if str(row.get("index_symbol") or "") == index_symbol

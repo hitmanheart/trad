@@ -15,8 +15,8 @@ CN Header:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any
 
 import pandas as pd
 
@@ -28,7 +28,7 @@ from zservices.trading.calendar_service import get_calendar_service
 class DataReadinessIssue:
     code: str
     message: str
-    details: dict[str, Any]
+    details: dict[str, object]
 
 
 class DataReadinessError(RuntimeError):
@@ -65,7 +65,7 @@ def ensure_universe_ready(universe: list[str] | tuple[str, ...]) -> list[str]:
     return out
 
 
-def ensure_trading_calendar_ready(*, start_date: str, end_date: str, context: dict[str, Any]) -> list[str]:
+def ensure_trading_calendar_ready(*, start_date: str, end_date: str, context: Mapping[str, object]) -> list[str]:
     cal = get_calendar_service()
     days = cal.get_trading_dates(start_date=start_date, end_date=end_date)
     if not days:
@@ -86,7 +86,7 @@ def ensure_market_data_ready_for_range(
     end_date: str,
     require_calendar_alignment: bool,
     min_bars: int,
-    context: dict[str, Any],
+    context: Mapping[str, object],
 ) -> dict[str, pd.DataFrame]:
     syms = ensure_universe_ready(universe)
     mgr = get_local_unified_data_manager()

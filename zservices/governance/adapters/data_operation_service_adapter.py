@@ -10,12 +10,13 @@
 4. 性能优化: 避免重复初始化和资源浪费
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any, Protocol, TypedDict, TypeVar, cast, overload
+from typing import Protocol, TypedDict, TypeVar, cast, overload
 
 from zinfra.base.audit import generate_trace_id
 from zservices.governance.service_base import (
+    JsonDict,
     ServiceGovernanceBase,
     ServiceHealthStatus,
     _ConfigManagerLike,
@@ -30,7 +31,7 @@ DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS = (
     AttributeError,
 )
 _T = TypeVar("_T")
-_GovernedResult = TypeVar("_GovernedResult", bool, dict[str, Any])
+_GovernedResult = TypeVar("_GovernedResult", bool, JsonDict)
 
 
 class _OperationMetrics(TypedDict):
@@ -48,9 +49,9 @@ class _DataOperationServiceLike(Protocol):
 
     is_initialized: bool
 
-    def check_data_status(self) -> dict[str, Any]: ...
+    def check_data_status(self) -> JsonDict: ...
 
-    def check_task_status(self) -> dict[str, Any]: ...
+    def check_task_status(self) -> JsonDict: ...
 
     def stop_task_manager(self) -> None: ...
 
@@ -58,14 +59,18 @@ class _DataOperationServiceLike(Protocol):
 
     def trigger_incremental_update_async(
         self,
-        data_status: dict[str, Any] | None = None,
+        data_status: JsonDict | None = None,
     ) -> bool: ...
 
     def trigger_unified_download(
         self,
         dry_run: bool,
         trace_id: str | None = None,
-    ) -> dict[str, Any]: ...
+    ) -> JsonDict: ...
+
+
+def _json_dict(payload: Mapping[str, object]) -> JsonDict:
+    return {str(key): value for key, value in payload.items()}
 
 
 def _load_data_operation_service_class() -> type[_DataOperationServiceLike]:
@@ -152,11 +157,11 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         start_time: datetime,
         exception: Exception,
         trace_id: str | None = None,
-        additional_data: dict[str, Any] | None = None,
+        additional_data: Mapping[str, object] | None = None,
     ) -> None:
         operation_time = (datetime.now() - start_time).total_seconds()
         self._update_metrics(operation_type, success=False, operation_time=operation_time)
-        payload = {"operation_time_seconds": operation_time}
+        payload: JsonDict = {"operation_time_seconds": operation_time}
         if additional_data:
             payload.update(additional_data)
         self.audit_exception(
@@ -217,12 +222,12 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         operation_name: str,
         operation_type: str,
         start_audit_operation: str,
-        start_audit_data: dict[str, Any],
+        start_audit_data: Mapping[str, object],
         success_audit_operation: str,
-        success_audit_data_builder: Callable[[bool, float], dict[str, Any]],
+        success_audit_data_builder: Callable[[bool, float], JsonDict],
         action: Callable[[_DataOperationServiceLike, str], bool],
         trace_id: str | None = None,
-        exception_data: dict[str, Any] | None = None,
+        exception_data: Mapping[str, object] | None = None,
     ) -> bool: ...
 
     @overload
@@ -232,13 +237,13 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         operation_name: str,
         operation_type: str,
         start_audit_operation: str,
-        start_audit_data: dict[str, Any],
+        start_audit_data: Mapping[str, object],
         success_audit_operation: str,
-        success_audit_data_builder: Callable[[dict[str, Any], float], dict[str, Any]],
-        action: Callable[[_DataOperationServiceLike, str], dict[str, Any]],
+        success_audit_data_builder: Callable[[JsonDict, float], JsonDict],
+        action: Callable[[_DataOperationServiceLike, str], JsonDict],
         trace_id: str | None = None,
-        exception_data: dict[str, Any] | None = None,
-    ) -> dict[str, Any]: ...
+        exception_data: Mapping[str, object] | None = None,
+    ) -> JsonDict: ...
 
     def _execute_governed_operation(
         self,
@@ -246,12 +251,12 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         operation_name: str,
         operation_type: str,
         start_audit_operation: str,
-        start_audit_data: dict[str, Any],
+        start_audit_data: Mapping[str, object],
         success_audit_operation: str,
-        success_audit_data_builder: Callable[[_GovernedResult, float], dict[str, Any]],
+        success_audit_data_builder: Callable[[_GovernedResult, float], JsonDict],
         action: Callable[[_DataOperationServiceLike, str], _GovernedResult],
         trace_id: str | None = None,
-        exception_data: dict[str, Any] | None = None,
+        exception_data: Mapping[str, object] | None = None,
     ) -> _GovernedResult:
         trace_id, start_time = self._start_governed_operation(trace_id)
 
@@ -289,9 +294,9 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
     @staticmethod
     def _build_health_check_status_details(
-        data_status: dict[str, Any],
-        task_status: dict[str, Any],
-    ) -> tuple[ServiceHealthStatus, dict[str, Any]]:
+        data_status: JsonDict,
+        task_status: JsonDict,
+    ) -> tuple[ServiceHealthStatus, JsonDict]:
         if "error" in data_status or task_status.get("status") == "error":
             return (
                 ServiceHealthStatus.DEGRADED,
@@ -393,18 +398,18 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
 
         return self._service
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         """执行具体的健康检查逻辑
 
         Returns:
             健康状态信息
 
         """
-        health_info = {
+        health_info: JsonDict = {
             "status": ServiceHealthStatus.UNKNOWN,
             "check_time": datetime.now().isoformat(),
             "details": {},
-            "metrics": self._metrics.copy(),
+            "metrics": dict(self._metrics.copy()),
         }
 
         try:
@@ -425,10 +430,10 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             service = self._get_service()
 
             # 检查数据状态
-            data_status = service.check_data_status()
+            data_status = _json_dict(service.check_data_status())
 
             # 检查任务状态
-            task_status = service.check_task_status()
+            task_status = _json_dict(service.check_task_status())
 
             # 评估健康状态
             status, details = self._build_health_check_status_details(data_status, task_status)
@@ -471,7 +476,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             exception_data={"years": years},
         )
 
-    def trigger_incremental_update_async(self, data_status: dict[str, Any] | None = None) -> bool:
+    def trigger_incremental_update_async(self, data_status: JsonDict | None = None) -> bool:
         """触发增量数据更新（带治理增强）
         Args:
             data_status: 数据状态信息
@@ -498,7 +503,7 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         self,
         dry_run: bool = False,
         trace_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """触发统一下载（带治理增强）
         Args:
             dry_run: 是否为试运行模式
@@ -528,17 +533,17 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             exception_data={"dry_run": dry_run},
         )
 
-    def check_data_status(self) -> dict[str, Any]:
+    def check_data_status(self) -> JsonDict:
         """检查数据状态（带治理增强）
 
         Returns:
             数据状态信息
 
         """
-        def _action(service: _DataOperationServiceLike) -> dict[str, Any]:
-            return service.check_data_status()
+        def _action(service: _DataOperationServiceLike) -> JsonDict:
+            return _json_dict(service.check_data_status())
 
-        def _audit_success(status: dict[str, Any], operation_time: float) -> None:
+        def _audit_success(status: JsonDict, operation_time: float) -> None:
             self.audit_operation(
                 operation="check_data_status",
                 data={
@@ -556,15 +561,15 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
             audit_success=_audit_success,
         )
 
-    def check_task_status(self) -> dict[str, Any]:
+    def check_task_status(self) -> JsonDict:
         """检查任务状态（带治理增强）
 
         Returns:
             任务状态信息
 
         """
-        def _action(service: _DataOperationServiceLike) -> dict[str, Any]:
-            status = service.check_task_status()
+        def _action(service: _DataOperationServiceLike) -> JsonDict:
+            status = _json_dict(service.check_task_status())
 
             # 审计任务状态检查
             self.audit_operation(
@@ -619,14 +624,14 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         if total_ops > 0:
             self._metrics["average_operation_time"] = self._metrics["total_operation_time"] / total_ops
 
-    def get_metrics(self) -> dict[str, Any]:
+    def get_metrics(self) -> JsonDict:
         """获取服务性能指标
 
         Returns:
             性能指标字典
 
         """
-        return cast(dict[str, Any], self._metrics.copy())
+        return dict(self._metrics.copy())
 
     def shutdown(self) -> None:
         """关闭服务"""

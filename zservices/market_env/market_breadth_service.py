@@ -11,12 +11,16 @@ from __future__ import annotations
 import json
 import math
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 MARKET_BREADTH_DAILY_SCHEMA_VERSION = "market_breadth_daily_v1"
 DEFAULT_STOCK_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "stock" / "stock_daily" / "daily"
@@ -60,7 +64,7 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -135,7 +139,7 @@ def _health_state(*, breadth: float | None, breadth_3d_trend: float | None) -> s
     return "weak"
 
 
-def _daily_counts(path: Path) -> dict[str, Any]:
+def _daily_counts(path: Path) -> JsonDict:
     frame = pd.read_csv(path)
     if "pct_chg" not in frame.columns:
         raise ValueError("pct_chg_column_missing")
@@ -185,7 +189,7 @@ def _load_market_env_direction(
     pointer_path: Path,
     index_symbol: str,
     as_of_date: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     if not pointer_path.exists():
         return {"status": "missing_pointer", "direction": "unknown", "pointer_path": str(pointer_path).replace("\\", "/")}
     try:
@@ -233,7 +237,7 @@ def _load_sector_breadth(
     *,
     sector_daily_dir: Path,
     as_of_date: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     ymd = pd.Timestamp(str(as_of_date)).strftime("%Y%m%d")
     path = sector_daily_dir / f"{ymd}_ths_daily.csv"
     if not path.exists():
@@ -263,11 +267,11 @@ def _load_sector_breadth(
 
 def _build_market_state_crosscheck(
     *,
-    market_env_direction: dict[str, Any],
-    sector_breadth: dict[str, Any],
+    market_env_direction: Mapping[str, object],
+    sector_breadth: Mapping[str, object],
     stock_direction: str,
     stock_breadth: float | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     index_dir = str(market_env_direction.get("direction") or "unknown")
     sector_dir = str(sector_breadth.get("direction") or "unknown")
     stock_dir = str(stock_direction or "unknown")
@@ -310,7 +314,7 @@ def _build_market_state_crosscheck(
     }
 
 
-def _error_payload(*, reason: str, as_of_date: str | None, source_snapshot_path: str = "") -> dict[str, Any]:
+def _error_payload(*, reason: str, as_of_date: str | None, source_snapshot_path: str = "") -> JsonDict:
     return {
         "schema_version": MARKET_BREADTH_DAILY_SCHEMA_VERSION,
         "status": "error",
@@ -336,14 +340,14 @@ def generate_market_breadth_daily_report(
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     write: bool = True,
     config: MarketBreadthConfig | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     cfg = config or MarketBreadthConfig()
     stock_dir = Path(stock_daily_dir)
     snapshots = _discover_snapshot_paths(stock_dir, as_of_date=as_of_date)
     if not snapshots:
         return _error_payload(reason="stock_daily_snapshot_missing", as_of_date=as_of_date)
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for date_str, path in snapshots:
         try:
             counts = _daily_counts(path)
@@ -369,7 +373,7 @@ def generate_market_breadth_daily_report(
     latest = frame.iloc[-1].to_dict()
     source_path = Path(str(latest.get("source_snapshot_path")))
     source_trade_date = str(latest.get("source_trade_date") or "")
-    valid_count = int(latest.get("symbol_count") or 0)
+    valid_count = int(_safe_float(latest.get("symbol_count")) or 0)
     status = "ready" if valid_count >= int(cfg.min_valid_symbols) else "partial"
     reason = "" if status == "ready" else "valid_symbol_count_below_minimum"
 
@@ -397,7 +401,7 @@ def generate_market_breadth_daily_report(
         stock_direction=stock_direction,
         stock_breadth=breadth_value,
     )
-    payload: dict[str, Any] = {
+    payload: JsonDict = {
         "schema_version": MARKET_BREADTH_DAILY_SCHEMA_VERSION,
         "status": status,
         "reason": reason,
@@ -406,12 +410,12 @@ def generate_market_breadth_daily_report(
         "as_of_date": str(as_of_date or source_trade_date),
         "source_snapshot_path": str(source_path).replace("\\", "/"),
         "source_trade_date": source_trade_date,
-        "source_row_count": int(latest.get("source_row_count") or 0),
+        "source_row_count": int(_safe_float(latest.get("source_row_count")) or 0),
         "symbol_count": valid_count,
-        "up_count": int(latest.get("up_count") or 0),
-        "down_count": int(latest.get("down_count") or 0),
-        "flat_count": int(latest.get("flat_count") or 0),
-        "invalid_pct_chg_count": int(latest.get("invalid_pct_chg_count") or 0),
+        "up_count": int(_safe_float(latest.get("up_count")) or 0),
+        "down_count": int(_safe_float(latest.get("down_count")) or 0),
+        "flat_count": int(_safe_float(latest.get("flat_count")) or 0),
+        "invalid_pct_chg_count": int(_safe_float(latest.get("invalid_pct_chg_count")) or 0),
         "breadth": breadth_value,
         "down_breadth": down_breadth_value,
         "net_breadth": net_breadth_value,

@@ -5,7 +5,6 @@
 """
 
 from datetime import datetime
-from typing import Any
 
 import pandas as pd
 
@@ -18,6 +17,8 @@ from share.interfaces import (
 )
 from zinfra.logging import get_logger
 from zinfra.persistence.market_data_provider import MarketDataProvider
+
+JsonNestedDict = dict[str, dict[str, object]]
 
 
 class MarketDataProviderImpl(IMarketDataProvider):
@@ -165,7 +166,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
             self.logger.error("获取交易日历失败: %s", e)
             return []
 
-    def get_symbol_info(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
+    def get_symbol_info(self, symbols: list[str]) -> JsonNestedDict:
         """获取标的信息
 
         Args:
@@ -226,7 +227,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
         start_date: str,
         end_date: str,
         market_type: MarketType = MarketType.STOCK,
-    ) -> dict[str, dict[str, Any]]:
+    ) -> JsonNestedDict:
         """检查数据可用性
 
         Args:

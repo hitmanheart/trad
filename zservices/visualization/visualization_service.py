@@ -12,7 +12,8 @@
 
 import time
 import uuid
-from typing import TYPE_CHECKING, Any, Optional, cast
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, cast
 
 from zcore.rules.governance.service_base import ServiceGovernanceBase
 from zinfra.logging import get_logger
@@ -21,6 +22,22 @@ if TYPE_CHECKING:
     from config.unified_config_v2 import UnifiedConfigManagerV2
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+
+
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _float_value(value: object, default: float) -> float:
+    if not isinstance(value, (str, int, float)):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class VisualizationService(ServiceGovernanceBase):
@@ -35,8 +52,8 @@ class VisualizationService(ServiceGovernanceBase):
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
-        config_manager: Optional["UnifiedConfigManagerV2"] = None,
+        config: Mapping[str, object] | None = None,
+        config_manager: "UnifiedConfigManagerV2 | None" = None,
         **kwargs: object,
     ) -> None:
         """初始化可视化服务
@@ -52,14 +69,14 @@ class VisualizationService(ServiceGovernanceBase):
         # 加载/合并配置：
         # - 若显式传入 config，则不再二次从 config_manager 拉取（避免重复 IO/便于测试断言）
         # - 否则从 config_manager 获取；失败时回退默认配置
-        loaded: dict[str, Any]
+        loaded: JsonDict
         if isinstance(config, dict) and config:
             loaded = {}
         else:
             loaded = self._load_config()
 
         merged = dict(loaded)
-        if isinstance(config, dict):
+        if config is not None:
             merged.update(config)
         self._config = merged or self._get_default_config()
 
@@ -74,19 +91,19 @@ class VisualizationService(ServiceGovernanceBase):
         self._cache_misses = 0
         self._render_count = 0
         self._export_count = 0
-        self._current_theme: dict[str, Any] = {}
+        self._current_theme: JsonDict = {}
 
         # 初始化配置
         self._initialize_config()
-        self._apply_theme(self._config.get("theme", {}))
+        self._apply_theme(_dict_value(self._config.get("theme")))
         # 单测/契约口径：构造完成视为已初始化（避免依赖外部 initialize() 调用）
         self._initialized = True
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置
 
         Returns:
-            Dict[str, Any]: 默认配置字典
+            JsonDict: 默认配置字典
         """
         return {
             "theme": {
@@ -132,14 +149,17 @@ class VisualizationService(ServiceGovernanceBase):
         if not hasattr(self, "_config") or not self._config:
             self._config = self._get_default_config()
 
-    def _load_config(self) -> dict[str, Any]:
+    def _config_section(self, section: str) -> JsonDict:
+        return _dict_value(self._config.get(section))
+
+    def _load_config(self) -> JsonDict:
         """从 config_manager 加载配置（单测/契约要求该方法存在）。"""
         try:
             if getattr(self, "config_manager", None) is None:
                 return self._get_default_config()
             cfg = self.config_manager.get_config("visualization_service")
             if isinstance(cfg, dict) and cfg:
-                return cfg
+                return _dict_value(cfg)
             return self._get_default_config()
         except (RuntimeError, TypeError, ValueError, AttributeError):
             return self._get_default_config()
@@ -157,15 +177,15 @@ class VisualizationService(ServiceGovernanceBase):
             return
         self._evolution_visualization = None
 
-    def _apply_theme(self, theme_config: dict[str, Any]) -> None:
+    def _apply_theme(self, theme_config: Mapping[str, object]) -> None:
         is_valid, _errors = self._validate_theme(theme_config)
         if is_valid:
             self._current_theme = dict(theme_config)
         else:
             # 退回默认主题（保持稳定，不抛异常）
-            self._current_theme = dict(self._get_default_config().get("theme", {}))
+            self._current_theme = _dict_value(self._get_default_config().get("theme"))
 
-    def _validate_theme(self, theme: dict[str, Any]) -> tuple[bool, list[str]]:
+    def _validate_theme(self, theme: Mapping[str, object]) -> tuple[bool, list[str]]:
         errors: list[str] = []
         if not isinstance(theme, dict):
             return False, ["theme must be a dict"]
@@ -190,7 +210,7 @@ class VisualizationService(ServiceGovernanceBase):
 
         return (len(errors) == 0), errors
 
-    def _validate_chart_data(self, data: dict[str, Any]) -> tuple[bool, list[str]]:
+    def _validate_chart_data(self, data: Mapping[str, object]) -> tuple[bool, list[str]]:
         errors: list[str] = []
         if not isinstance(data, dict):
             return False, ["data must be a dict"]
@@ -220,10 +240,10 @@ class VisualizationService(ServiceGovernanceBase):
 
         return (len(errors) == 0), errors
 
-    def _configure_chart(self, chart_config: dict[str, Any]) -> dict[str, Any]:
+    def _configure_chart(self, chart_config: Mapping[str, object]) -> JsonDict:
         """合并并返回图表配置（单测要求存在该方法）。"""
         cfg = dict(chart_config or {})
-        charts_cfg = self._config.get("charts", {})
+        charts_cfg = _dict_value(self._config.get("charts"))
         cfg.setdefault("width", charts_cfg.get("default_width", 800))
         cfg.setdefault("height", charts_cfg.get("default_height", 600))
         cfg.setdefault("interactive", charts_cfg.get("enable_interactivity", True))
@@ -233,7 +253,8 @@ class VisualizationService(ServiceGovernanceBase):
         return f"{prefix}_{uuid.uuid4().hex}"
 
     def _cache_get(self, key: str) -> object | None:
-        if not self._config.get("cache", {}).get("enabled", True):
+        cache_config = self._config_section("cache")
+        if not cache_config.get("enabled", True):
             self._cache_misses += 1
             return None
         item = self._cache.get(key)
@@ -241,7 +262,7 @@ class VisualizationService(ServiceGovernanceBase):
             self._cache_misses += 1
             return None
         value, ts = item
-        ttl = float(self._config.get("cache", {}).get("ttl", 300))
+        ttl = _float_value(cache_config.get("ttl"), 300.0)
         if ttl > 0 and (time.time() - ts) > ttl:
             self._cache.pop(key, None)
             self._cache_misses += 1
@@ -250,7 +271,7 @@ class VisualizationService(ServiceGovernanceBase):
         return value
 
     def _cache_set(self, key: str, value: object) -> bool:
-        if not self._config.get("cache", {}).get("enabled", True):
+        if not self._config_section("cache").get("enabled", True):
             return False
         self._cache[key] = (value, time.time())
         return True
@@ -296,13 +317,13 @@ class VisualizationService(ServiceGovernanceBase):
         _ = metrics
         return None
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         """健康检查（契约方法）。"""
         try:
             info = self.check_health()
             # 兼容 contract：提供 healthy 字段
             healthy = info.get("status") == "healthy" if isinstance(info, dict) else True
-            return {"healthy": bool(healthy), **(info if isinstance(info, dict) else {})}
+            return {"healthy": bool(healthy), **_dict_value(info)}
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             return {"healthy": False, "error": str(e)}
 
@@ -413,7 +434,7 @@ class VisualizationService(ServiceGovernanceBase):
 
         设置可视化服务的性能优化功能
         """
-        if self._config.get("performance", {}).get("enable_caching", True):
+        if self._config_section("performance").get("enable_caching", True):
             # 设置缓存
             logger.info("性能缓存已启用")
         else:
@@ -434,7 +455,10 @@ class VisualizationService(ServiceGovernanceBase):
         """
         try:
             # 检查图表类型是否启用
-            if not self._config.get("chart_types", {}).get(chart_type, {}).get("enabled", True):
+            chart_type_config = _dict_value(
+                self._config_section("chart_types").get(chart_type)
+            )
+            if not chart_type_config.get("enabled", True):
                 logger.warning("图表类型 %s 未启用", chart_type)
                 return None
 
@@ -462,21 +486,15 @@ class VisualizationService(ServiceGovernanceBase):
             样式配置字典
         """
         # 默认样式
-        default_style = (
-            self._config.get("chart_types", {}).get(chart_type, {}).get("default_style", "modern")
-        )
+        chart_type_config = _dict_value(self._config_section("chart_types").get(chart_type))
+        rendering_config = self._config_section("rendering")
+        default_style = chart_type_config.get("default_style", "modern")
 
         style_config = {
             "style": kwargs.get("style", default_style),
-            "width": kwargs.get(
-                "width", self._config.get("rendering", {}).get("default_width", 800)
-            ),
-            "height": kwargs.get(
-                "height", self._config.get("rendering", {}).get("default_height", 600)
-            ),
-            "quality": kwargs.get(
-                "quality", self._config.get("rendering", {}).get("quality", "high")
-            ),
+            "width": kwargs.get("width", rendering_config.get("default_width", 800)),
+            "height": kwargs.get("height", rendering_config.get("default_height", 600)),
+            "quality": kwargs.get("quality", rendering_config.get("quality", "high")),
         }
 
         return style_config
@@ -509,7 +527,7 @@ class VisualizationService(ServiceGovernanceBase):
         }
 
     def generate_dashboard(
-        self, dashboard_config: dict[str, Any], data: object
+        self, dashboard_config: Mapping[str, object], data: object
     ) -> dict[str, object]:
         """生成仪表板
 
@@ -536,7 +554,7 @@ class VisualizationService(ServiceGovernanceBase):
             raise
 
     def _generate_dashboard_impl(
-        self, dashboard_config: dict[str, Any], data: object
+        self, dashboard_config: Mapping[str, object], data: object
     ) -> dict[str, object]:
         """仪表板生成实现
 
@@ -550,7 +568,7 @@ class VisualizationService(ServiceGovernanceBase):
         # 这里可以实现具体的仪表板生成逻辑
         # 暂时返回一个简单的字典作为占位符
         return {
-            "config": dashboard_config,
+            "config": dict(dashboard_config),
             "data": data,
             "generated_at": "2024-01-01T00:00:00Z",  # 占位符时间
         }
@@ -605,7 +623,7 @@ class VisualizationService(ServiceGovernanceBase):
         logger.info("缓存清理成功")
         return True
 
-    def get_service_status(self) -> dict[str, Any]:
+    def get_service_status(self) -> JsonDict:
         """获取服务状态
 
         Returns:
@@ -617,7 +635,7 @@ class VisualizationService(ServiceGovernanceBase):
                 "service_name": self.service_name,
                 "is_initialized": initialized,
                 "component_count": 1 if self._evolution_visualization is not None else 0,
-                "cache_enabled": bool(self._config.get("cache", {}).get("enabled", True)),
+                "cache_enabled": bool(self._config_section("cache").get("enabled", True)),
                 "status": "active" if initialized else "inactive",
             }
         except (AttributeError, TypeError) as e:
@@ -639,7 +657,7 @@ class VisualizationService(ServiceGovernanceBase):
             "cache_misses": int(self._cache_misses),
         }
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         """执行健康检查
 
         Returns:
@@ -661,8 +679,8 @@ class VisualizationService(ServiceGovernanceBase):
 
 # 便捷函数
 def get_visualization_service(
-    config: dict[str, Any] | None = None,
-    config_manager: Optional["UnifiedConfigManagerV2"] = None,
+    config: Mapping[str, object] | None = None,
+    config_manager: "UnifiedConfigManagerV2 | None" = None,
     **kwargs: object,
 ) -> "VisualizationService":
     """获取可视化服务实例

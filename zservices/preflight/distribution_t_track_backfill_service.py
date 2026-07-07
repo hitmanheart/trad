@@ -9,8 +9,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, cast
 
 from zservices.preflight.distribution_phase5_gate_review_service import generate_distribution_phase5_gate_review
 from zservices.preflight.distribution_risk_daily_snapshot_service import generate_distribution_risk_daily_snapshot_batch
@@ -43,6 +44,67 @@ DEFAULT_HISTORY_KEEP = 30
 DEFAULT_MAX_PLAN_WINDOWS = 120
 DEFAULT_CALENDAR_PATH = Path("trad_data/unified/trading_calendar.csv")
 
+JsonObject = dict[str, object]
+
+
+class DistributionTTrackPlanContextRow(TypedDict):
+    plan_date: str
+    previous_open_day: str
+    watch_symbols: list[str]
+
+
+class DistributionTTrackBackfillRunRow(TypedDict, total=False):
+    plan_date: str
+    status: str
+    previous_open_day: str
+    watch_symbol_count: int
+    snapshot_status: str
+    fact_status: str
+    adjustment_status: str
+    adjusted_count: int
+    blocked_count: int
+    no_adjustment_reason_codes: list[object]
+
+
+class DistributionTTrackBackfillSummary(TypedDict):
+    candidate_plan_date_count: int
+    processed_plan_date_count: int
+    skipped_missing_previous_open_day_count: int
+    snapshot_ready_count: int
+    fact_ready_count: int
+    adjustment_ready_count: int
+    baseline_only_count: int
+    failed_closed_count: int
+    final_fact_refresh_status: str
+    final_fact_refresh_as_of_date: str
+    long_window_replayed_window_count: int
+    long_window_actionable_window_count: int
+    long_window_evaluated_window_count: int
+    phase5_t_track_promotion_view: str
+    formal_pre_review_status: str
+
+
+class DistributionTTrackBackfillArtifacts(TypedDict, total=False):
+    last_path: str
+    history_dir: str
+
+
+class DistributionTTrackBackfillReport(TypedDict, total=False):
+    schema_version: str
+    producer_version: str
+    generated_at: str
+    status: str
+    as_of_date: str
+    research_only: bool
+    formal_use_allowed: bool
+    usage_boundary: str
+    summary: DistributionTTrackBackfillSummary
+    run_rows: list[DistributionTTrackBackfillRunRow]
+    artifacts: DistributionTTrackBackfillArtifacts
+    long_window_eval: JsonObject
+    phase5_review: JsonObject
+    formal_pre_review: JsonObject
+
 
 def _resolve_candidate_plan_dates(*, plan_root: Path, as_of_date: str | None, max_plan_windows: int) -> list[str]:
     target_date = normalize_iso_date(as_of_date)
@@ -63,16 +125,16 @@ def _resolve_candidate_plan_dates(*, plan_root: Path, as_of_date: str | None, ma
     return dates
 
 
-def _load_baseline_or_default_plan(plan_dir: Path) -> dict[str, Any] | None:
+def _load_baseline_or_default_plan(plan_dir: Path) -> JsonObject | None:
     resolved = resolve_workflow_visible_formal_team_plan_path(plan_dir)
     if resolved is not None:
         payload = try_read_json(resolved)
         if isinstance(payload, dict):
-            return payload
+            return cast(JsonObject, payload)
     return None
 
 
-def _extract_watch_symbols(plan_payload: dict[str, Any] | None) -> list[str]:
+def _extract_watch_symbols(plan_payload: Mapping[str, object] | None) -> list[str]:
     if not isinstance(plan_payload, dict):
         return []
     signals = plan_payload.get("signals")
@@ -91,8 +153,17 @@ def _extract_watch_symbols(plan_payload: dict[str, Any] | None) -> list[str]:
     return out
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonObject:
+    return cast(JsonObject, value) if isinstance(value, dict) else {}
+
+
+def _int_value(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def generate_distribution_t_track_backfill(
@@ -105,7 +176,7 @@ def generate_distribution_t_track_backfill(
     max_plan_windows: int = DEFAULT_MAX_PLAN_WINDOWS,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> DistributionTTrackBackfillReport:
     runtime_root_path = Path(runtime_root)
     plan_root_path = Path(plan_root)
     repo_root_path = Path(repo_root)
@@ -119,7 +190,7 @@ def generate_distribution_t_track_backfill(
         as_of_date=as_of_date,
         max_plan_windows=int(max_plan_windows),
     )
-    plan_context_rows: list[dict[str, Any]] = []
+    plan_context_rows: list[DistributionTTrackPlanContextRow] = []
     previous_open_days: list[str] = []
     seen_previous_open_days: set[str] = set()
     for plan_date in plan_dates:
@@ -149,7 +220,7 @@ def generate_distribution_t_track_backfill(
         )
     )
     snapshot_payloads_by_date = _dict_or_empty(snapshot_batch.get("payloads_by_date"))
-    run_rows: list[dict[str, Any]] = []
+    run_rows: list[DistributionTTrackBackfillRunRow] = []
     processed_plan_date_count = 0
     snapshot_ready_count = 0
     fact_ready_count = 0
@@ -225,15 +296,15 @@ def generate_distribution_t_track_backfill(
                 "snapshot_status": str(snapshot_payload.get("status") or ""),
                 "fact_status": str(fact_payload.get("status") or ""),
                 "adjustment_status": adjustment_status,
-                "adjusted_count": int(adjustment_summary.get("adjusted_count") or 0),
-                "blocked_count": int(adjustment_summary.get("blocked_count") or 0),
+                "adjusted_count": _int_value(adjustment_summary.get("adjusted_count")),
+                "blocked_count": _int_value(adjustment_summary.get("blocked_count")),
                 "no_adjustment_reason_codes": no_adjustment_reason_codes,
             }
         )
 
-    long_window_payload: dict[str, Any] | None = None
-    phase5_payload: dict[str, Any] | None = None
-    formal_pre_review_payload: dict[str, Any] | None = None
+    long_window_payload: JsonObject | None = None
+    phase5_payload: JsonObject | None = None
+    formal_pre_review_payload: JsonObject | None = None
     if write and processed_plan_date_count > 0 and previous_open_days:
         final_fact_refresh_as_of_date = str(previous_open_days[-1] or "")
         final_fact_refresh = generate_distribution_risk_fact_report(
@@ -246,41 +317,43 @@ def generate_distribution_t_track_backfill(
         )
         final_fact_refresh_status = str(final_fact_refresh.get("status") or "")
     if write and processed_plan_date_count > 0:
-        long_window_payload = generate_distribution_t_track_long_window_eval(
-            runtime_root=runtime_root_path,
-            output_root=runtime_root_path / "research" / "distribution_t_track",
-            repo_root=repo_root_path,
-            as_of_date=effective_date,
-            max_windows=int(max_plan_windows),
-            write=True,
+        long_window_payload = _dict_or_empty(
+            generate_distribution_t_track_long_window_eval(
+                runtime_root=runtime_root_path,
+                output_root=runtime_root_path / "research" / "distribution_t_track",
+                repo_root=repo_root_path,
+                as_of_date=effective_date,
+                max_windows=int(max_plan_windows),
+                write=True,
+            )
         )
-        phase5_payload = generate_distribution_phase5_gate_review(
-            runtime_root=runtime_root_path,
-            output_root=runtime_root_path / "research" / "distribution_phase5",
-            as_of_date=effective_date,
-            write=True,
+        phase5_payload = _dict_or_empty(
+            generate_distribution_phase5_gate_review(
+                runtime_root=runtime_root_path,
+                output_root=runtime_root_path / "research" / "distribution_phase5",
+                as_of_date=effective_date,
+                write=True,
+            )
         )
-        formal_pre_review_payload = generate_distribution_t_track_formal_pre_review(
-            as_of_date=effective_date,
-            runtime_root=runtime_root_path,
-            plan_root=plan_root_path,
-            repo_root=repo_root_path,
-            output_root=runtime_root_path / "research" / "distribution_t_track",
-            write=True,
+        formal_pre_review_payload = _dict_or_empty(
+            generate_distribution_t_track_formal_pre_review(
+                as_of_date=effective_date,
+                runtime_root=runtime_root_path,
+                plan_root=plan_root_path,
+                repo_root=repo_root_path,
+                output_root=runtime_root_path / "research" / "distribution_t_track",
+                write=True,
+            )
         )
 
-    long_summary = (
-        (long_window_payload.get("summary") or {})
-        if isinstance(long_window_payload, dict) and isinstance(long_window_payload.get("summary"), dict)
-        else {}
-    )
-    phase5_t_review = (
-        ((((phase5_payload.get("track_reviews") or {}) if isinstance(phase5_payload, dict) else {}).get("t_track") or {}))
-        if isinstance((((phase5_payload.get("track_reviews") or {}) if isinstance(phase5_payload, dict) else {}).get("t_track") or {}), dict)
-        else {}
+    long_summary = _dict_or_empty(long_window_payload.get("summary") if long_window_payload is not None else None)
+    phase5_track_reviews = _dict_or_empty(phase5_payload.get("track_reviews") if phase5_payload is not None else None)
+    phase5_t_review = _dict_or_empty(phase5_track_reviews.get("t_track"))
+    formal_review_summary = _dict_or_empty(
+        formal_pre_review_payload.get("review_summary") if formal_pre_review_payload is not None else None
     )
 
-    payload = {
+    payload: DistributionTTrackBackfillReport = {
         "schema_version": SCHEMA_VERSION,
         "producer_version": PRODUCER_VERSION,
         "generated_at": utc_now_iso(),
@@ -300,48 +373,35 @@ def generate_distribution_t_track_backfill(
             "failed_closed_count": int(failed_closed_count),
             "final_fact_refresh_status": final_fact_refresh_status,
             "final_fact_refresh_as_of_date": final_fact_refresh_as_of_date,
-            "long_window_replayed_window_count": int(long_summary.get("replayed_window_count") or 0),
-            "long_window_actionable_window_count": int(long_summary.get("actionable_window_count") or 0),
-            "long_window_evaluated_window_count": int(long_summary.get("evaluated_window_count") or 0),
+            "long_window_replayed_window_count": _int_value(long_summary.get("replayed_window_count")),
+            "long_window_actionable_window_count": _int_value(long_summary.get("actionable_window_count")),
+            "long_window_evaluated_window_count": _int_value(long_summary.get("evaluated_window_count")),
             "phase5_t_track_promotion_view": str(phase5_t_review.get("promotion_view") or ""),
-            "formal_pre_review_status": str(
-                ((formal_pre_review_payload.get("review_summary") or {}) if isinstance(formal_pre_review_payload, dict) else {}).get(
-                    "review_status"
-                )
-                or ""
-            ),
+            "formal_pre_review_status": str(formal_review_summary.get("review_status") or ""),
         },
         "run_rows": run_rows,
         "artifacts": {},
     }
     if isinstance(long_window_payload, dict):
+        long_artifacts = _dict_or_empty(long_window_payload.get("artifacts"))
         payload["long_window_eval"] = {
             "status": str(long_window_payload.get("status") or ""),
             "summary": dict(long_summary),
-            "artifact_path": str(((long_window_payload.get("artifacts") or {}) if isinstance(long_window_payload.get("artifacts"), dict) else {}).get("last_path") or ""),
+            "artifact_path": str(long_artifacts.get("last_path") or ""),
         }
     if isinstance(phase5_payload, dict):
+        phase5_artifacts = _dict_or_empty(phase5_payload.get("artifacts"))
         payload["phase5_review"] = {
             "status": str(phase5_payload.get("status") or ""),
             "t_track_review": dict(phase5_t_review),
-            "artifact_path": str(((phase5_payload.get("artifacts") or {}) if isinstance(phase5_payload.get("artifacts"), dict) else {}).get("last_path") or ""),
+            "artifact_path": str(phase5_artifacts.get("last_path") or ""),
         }
     if isinstance(formal_pre_review_payload, dict):
+        formal_artifacts = _dict_or_empty(formal_pre_review_payload.get("artifacts"))
         payload["formal_pre_review"] = {
             "status": str(formal_pre_review_payload.get("status") or ""),
-            "review_summary": dict(
-                (formal_pre_review_payload.get("review_summary") or {})
-                if isinstance(formal_pre_review_payload.get("review_summary"), dict)
-                else {}
-            ),
-            "artifact_path": str(
-                (
-                    (formal_pre_review_payload.get("artifacts") or {})
-                    if isinstance(formal_pre_review_payload.get("artifacts"), dict)
-                    else {}
-                ).get("last_path")
-                or ""
-            ),
+            "review_summary": dict(formal_review_summary),
+            "artifact_path": str(formal_artifacts.get("last_path") or ""),
         }
     if write:
         payload["artifacts"] = {

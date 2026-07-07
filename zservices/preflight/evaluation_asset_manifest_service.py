@@ -13,7 +13,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
@@ -23,6 +23,8 @@ from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIV
 SCHEMA_VERSION = "evaluation_asset_manifest_v1"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
+
+JsonObject = dict[str, object]
 
 
 class EvaluationAssetSpec(TypedDict):
@@ -226,7 +228,7 @@ _READ_ORDER = (
     "cloud_review",
 )
 
-_QUESTION_GUIDES: tuple[dict[str, Any], ...] = (
+_QUESTION_GUIDES: tuple[JsonObject, ...] = (
     {
         "question": "当前计划相对基线是否更赚钱？",
         "rootcause_layers": ["formal_evaluation", "cognitive_review"],
@@ -405,12 +407,12 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonObject) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
@@ -464,6 +466,20 @@ def _extract_case_pack_appendix_refs(review_case_pack: Mapping[str, object] | No
     return [item for item in out if item["key"]]
 
 
+def _as_dict(value: object) -> JsonObject:
+    return value if isinstance(value, dict) else {}
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if str(item).strip()]
+
+
+def _object_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
 def _resolved_asset_entry(key: str, assets_by_key: Mapping[str, EvaluationAssetRow]) -> dict[str, str]:
     item = assets_by_key.get(key)
     if item is None:
@@ -480,7 +496,7 @@ def _build_question_guides(
     *,
     assets: list[EvaluationAssetRow],
     review_case_pack_payload: Mapping[str, object] | None,
-) -> list[dict[str, Any]]:
+) -> list[JsonObject]:
     assets_by_key = {
         str(item.get("key") or ""): item
         for item in assets
@@ -494,19 +510,19 @@ def _build_question_guides(
     appendix_refs = _extract_case_pack_appendix_refs(review_case_pack_payload)
     appendix_by_key = {str(item["key"]): item for item in appendix_refs}
 
-    guides: list[dict[str, Any]] = []
+    guides: list[JsonObject] = []
     for spec in _QUESTION_GUIDES:
-        read_first = [key for key in spec.get("read_first") or [] if key in assets_by_key]
-        then_read = [key for key in spec.get("then_read") or [] if key in assets_by_key]
-        appendix_keys = [key for key in spec.get("appendix_keys") or [] if key in appendix_by_key]
-        explain_order_specs = spec.get("explain_order") or []
-        explain_order: list[dict[str, Any]] = []
-        for order_index, order_spec in enumerate(explain_order_specs, start=1):
-            if not isinstance(order_spec, dict):
+        read_first = [key for key in _string_list(spec.get("read_first")) if key in assets_by_key]
+        then_read = [key for key in _string_list(spec.get("then_read")) if key in assets_by_key]
+        appendix_keys = [key for key in _string_list(spec.get("appendix_keys")) if key in appendix_by_key]
+        explain_order: list[JsonObject] = []
+        for order_index, order_spec_raw in enumerate(_object_list(spec.get("explain_order")), start=1):
+            order_spec = _as_dict(order_spec_raw)
+            if not order_spec:
                 continue
             asset_keys = [
                 key
-                for key in order_spec.get("asset_keys") or []
+                for key in _string_list(order_spec.get("asset_keys"))
                 if key in existing_assets_by_key or key in appendix_by_key
             ]
             if not asset_keys:
@@ -526,7 +542,7 @@ def _build_question_guides(
                 "read_first": read_first,
                 "then_read": then_read,
                 "why_this_order": str(spec.get("why_this_order") or ""),
-                "rootcause_layers": [str(item) for item in (spec.get("rootcause_layers") or []) if str(item).strip()],
+                "rootcause_layers": _string_list(spec.get("rootcause_layers")),
                 "explain_order": explain_order,
                 "resolved_assets": [
                     _resolved_asset_entry(key, assets_by_key)
@@ -543,7 +559,7 @@ def generate_evaluation_asset_manifest(
     input_root: str | Path = DEFAULT_INPUT_ROOT,
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     write: bool = False,
-) -> dict[str, Any]:
+) -> JsonObject:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     out_last = output_root_path / "evaluation" / "evaluation_asset_manifest_last.json"
@@ -553,15 +569,15 @@ def generate_evaluation_asset_manifest(
     input_sources: dict[str, str | None] = {}
     missing_required_assets: list[str] = []
     resolved_as_of_date = ""
-    review_case_pack_payload: dict[str, Any] | None = None
+    review_case_pack_payload: JsonObject | None = None
 
     for order, spec in enumerate(_ASSET_SPECS, start=1):
         snapshot_path = input_root_path / spec["snapshot_path"]
-        payload = _try_read_json(snapshot_path)
-        exists = isinstance(payload, dict)
-        if str(spec["key"]) == "review_case_pack" and isinstance(payload, dict):
-            review_case_pack_payload = payload
-        as_of_date = _extract_as_of_date(payload)
+        asset_payload = _try_read_json(snapshot_path)
+        exists = isinstance(asset_payload, dict)
+        if str(spec["key"]) == "review_case_pack" and isinstance(asset_payload, dict):
+            review_case_pack_payload = asset_payload
+        as_of_date = _extract_as_of_date(asset_payload)
         if not resolved_as_of_date and as_of_date:
             resolved_as_of_date = as_of_date
         assets.append(
@@ -580,7 +596,7 @@ def generate_evaluation_asset_manifest(
         if bool(spec["required"]) and not exists:
             missing_required_assets.append(str(spec["key"]))
 
-    payload = {
+    payload: JsonObject = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok" if not missing_required_assets else "missing_required_assets",

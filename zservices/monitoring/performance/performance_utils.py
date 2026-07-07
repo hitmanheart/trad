@@ -7,7 +7,7 @@
 - 回测结果分析
 """
 
-from typing import Any, SupportsFloat, cast
+from typing import SupportsFloat, cast
 
 import matplotlib.dates as mdates
 import matplotlib.pyplot as plt
@@ -178,7 +178,7 @@ def plot_drawdown(
 
 def create_performance_report(
     returns: pd.Series, benchmark_returns: pd.Series | None = None
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """创建性能报告
 
     Args:
@@ -187,7 +187,7 @@ def create_performance_report(
     Returns:
         性能报告字典
     """
-    report: dict[str, Any] = {}
+    report: dict[str, object] = {}
     try:
         # 策略性能指标
         strategy_metrics = calculate_performance_metrics(returns)

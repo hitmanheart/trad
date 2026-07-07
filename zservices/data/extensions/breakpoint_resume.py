@@ -6,10 +6,9 @@
 from zinfra.logging import get_logger
 import json
 from abc import ABC, abstractmethod
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from zservices.data.core.download_types import DownloadStatus
 
@@ -19,6 +18,31 @@ except ImportError:  # pragma: no cover - pymongo is optional for file-backed ch
     _MongoStorageError: type[BaseException] = RuntimeError
 else:
     _MongoStorageError = PyMongoError
+
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _str_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value]
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
 
 
 @dataclass
@@ -33,25 +57,38 @@ class Checkpoint:
     status: DownloadStatus
     created_at: datetime
     updated_at: datetime
-    metadata: dict[str, Any]
+    metadata: JsonDict
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典"""
-        data = asdict(self)
-        # 转换枚举和datetime
-        data["status"] = self.status.value
-        data["created_at"] = self.created_at.isoformat()
-        data["updated_at"] = self.updated_at.isoformat()
-        return data
+        return {
+            "task_id": self.task_id,
+            "data_type": self.data_type,
+            "symbols": self.symbols,
+            "completed_symbols": self.completed_symbols,
+            "failed_symbols": self.failed_symbols,
+            "current_index": self.current_index,
+            "status": self.status.value,
+            "created_at": self.created_at.isoformat(),
+            "updated_at": self.updated_at.isoformat(),
+            "metadata": self.metadata,
+        }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "Checkpoint":
+    def from_dict(cls, data: JsonDict) -> "Checkpoint":
         """从字典创建"""
-        # 转换枚举和datetime
-        data["status"] = DownloadStatus(data["status"])
-        data["created_at"] = datetime.fromisoformat(data["created_at"])
-        data["updated_at"] = datetime.fromisoformat(data["updated_at"])
-        return cls(**data)
+        return cls(
+            task_id=str(data["task_id"]),
+            data_type=str(data["data_type"]),
+            symbols=_str_list(data.get("symbols")),
+            completed_symbols=_str_list(data.get("completed_symbols")),
+            failed_symbols=_str_list(data.get("failed_symbols")),
+            current_index=_int_value(data.get("current_index")),
+            status=DownloadStatus(str(data["status"])),
+            created_at=datetime.fromisoformat(str(data["created_at"])),
+            updated_at=datetime.fromisoformat(str(data["updated_at"])),
+            metadata=_json_dict(data.get("metadata")),
+        )
 
 
 class CheckpointStorage(ABC):
@@ -118,7 +155,7 @@ class FileCheckpointStorage(CheckpointStorage):
             with open(checkpoint_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
 
-            checkpoint = Checkpoint.from_dict(data)
+            checkpoint = Checkpoint.from_dict(_json_dict(data))
             self.logger.info(f"Checkpoint loaded: {task_id}")
             return checkpoint
 
@@ -211,7 +248,7 @@ class MongoCheckpointStorage(CheckpointStorage):
             # 移除_id字段
             data.pop("_id", None)
 
-            checkpoint = Checkpoint.from_dict(data)
+            checkpoint = Checkpoint.from_dict(_json_dict(data))
             self.logger.info(f"Checkpoint loaded from MongoDB: {task_id}")
             return checkpoint
 
@@ -305,7 +342,7 @@ class BreakpointResumeExtension:
         failed_symbols: list[str],
         current_index: int,
         status: DownloadStatus,
-        metadata: dict[str, Any] | None = None
+        metadata: JsonDict | None = None,
     ) -> bool:
         """保存检查点
 
@@ -332,7 +369,7 @@ class BreakpointResumeExtension:
             status=status,
             created_at=datetime.now(),
             updated_at=datetime.now(),
-            metadata=metadata or {}
+            metadata=metadata or {},
         )
 
         return self.storage.save(checkpoint)
@@ -382,7 +419,7 @@ class BreakpointResumeExtension:
             DownloadStatus.RUNNING,
         ]
 
-    def get_resume_info(self, task_id: str) -> dict[str, Any] | None:
+    def get_resume_info(self, task_id: str) -> JsonDict | None:
         """获取恢复信息
 
         Args:

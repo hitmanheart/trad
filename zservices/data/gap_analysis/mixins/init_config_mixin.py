@@ -5,35 +5,21 @@
 """
 
 from __future__ import annotations
-from zinfra.logging import get_logger
 
-# 为保持迁移最小风险，这里复用与原文件一致的导入集合（后续可再收敛）。
-import functools
-import hashlib
-from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
-from enum import Enum
 from pathlib import Path
-from typing import Any, TYPE_CHECKING, TypedDict, cast
+from typing import Any, TYPE_CHECKING, cast
 
-from zservices.trading.universe_resolver import AssetType, UniverseResolver
+from zservices.trading.universe_resolver import UniverseResolver
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
 
 from share.types import DataType as GapDataType
-from share.exceptions import (
-    GapAnalysisException,
-    ValidationError as KernelValidationError,  # noqa: F401
-)
 from zinfra.exceptions import BusinessLogicError
-from zinfra.base.audit import generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
 from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
 
 from zservices.data.data_baseline_service import (
-    DataBaseline,
     DataBaselineService,
-    DataType as BaselineDataType,
     get_data_baseline_service,
 )
 from zservices.data.gap_analysis.audit import audit_logger
@@ -42,9 +28,7 @@ from zservices.data.gap_analysis.defaults import (
     _clone_default_estimation_params,
     _clone_default_gate_thresholds,
 )
-from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
-
-_module_logger = get_logger(__name__)
+from zservices.data.gap_analysis.types import JsonDict
 
 
 class GapAnalysisInitConfigMixin:
@@ -57,7 +41,7 @@ class GapAnalysisInitConfigMixin:
     # 为避免脑裂，保留该字段名但固定为 None，方便旧调用点快速暴露问题（fail-fast）。
     meta_factory: Any | None
 
-    def __init__(self, name: str = "GapAnalysisService", config: dict[str, Any] | None = None, **kwargs):
+    def __init__(self, name: str = "GapAnalysisService", config: JsonDict | None = None, **kwargs):
         """初始化缺口分析服务"""
         cast(Any, super()).__init__(name=name, config=config)
 
@@ -326,7 +310,7 @@ class GapAnalysisInitConfigMixin:
                 f"以下数据类型的元数据预加载失败: {', '.join(failed_types)}"
             )
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置"""
         return {
             "cache_ttl_seconds": 3600,  # 缓存1小时

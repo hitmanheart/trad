@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import os
 from datetime import datetime
-from typing import Any
 
 # 修复导入路径
 from zinfra.base.audit import AuditAction, AuditLevel, get_audit_logger
@@ -21,6 +20,11 @@ from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 
 # 获取审计日志记录器
 audit_logger = get_audit_logger()
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
 class DataStatusChecker:
@@ -39,9 +43,9 @@ class DataStatusChecker:
         )
         self.config_manager = config_manager
 
-    def check_data_status(self, symbol: str) -> dict[str, Any]:
+    def check_data_status(self, symbol: str) -> JsonDict:
         """检查股票数据状态"""
-        status = {
+        status: JsonDict = {
             "symbol": symbol,
             "exists": False,
             "last_update": None,
@@ -89,10 +93,9 @@ class DataStatusChecker:
                 with open(self.metadata_path, encoding="utf-8") as f:
                     metadata = json.load(f)
                 if isinstance(metadata, dict) and symbol in metadata:
-                    info = metadata.get(symbol) or {}
-                    if isinstance(info, dict):
-                        status["last_update"] = info.get("last_update", status["last_update"])
-                        status["data_range"] = info.get("date_range")
+                    info = _dict_or_empty(metadata.get(symbol))
+                    status["last_update"] = info.get("last_update", status["last_update"])
+                    status["data_range"] = info.get("date_range")
             return status
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             audit_logger.log(
@@ -103,7 +106,7 @@ class DataStatusChecker:
             )
             return status
 
-    def get_recommended_action_text(self, status: dict[str, Any]) -> str:
+    def get_recommended_action_text(self, status: JsonDict) -> str:
         """
         获取推荐操作文本
 
@@ -117,7 +120,7 @@ class DataStatusChecker:
             return f" 警告:{symbol} 数据不存在，需要下载"
 
         last_update = status["last_update"]
-        if not last_update:
+        if not isinstance(last_update, str) or not last_update:
             return f" 错误:{symbol} 数据需要更新"
 
         # 检查数据是否过期超过1天
@@ -131,15 +134,15 @@ class DataStatusChecker:
         except (TypeError, ValueError):
             return f" 错误:{symbol} 数据未知"
 
-    def check(self) -> dict[str, Any]:
+    def check(self) -> JsonDict:
         """检查整体数据状态
         Returns:
-            Dict[str, Any]: 包含数据状态信息的字典
+            JsonDict: 包含数据状态信息的字典
                 - has_data: 是否有数据
                 - latest_date: 数据日期
                 - message: 状态消息
         """
-        status = {"has_data": False, "latest_date": None, "message": "寻找数据"}
+        status: JsonDict = {"has_data": False, "latest_date": None, "message": "寻找数据"}
         try:
             # 检查数据目录，支持统一数据目录结构
             stocks_dirs = [
@@ -173,11 +176,14 @@ class DataStatusChecker:
                     metadata = json.load(f)
                 # 提取日期
                 latest_date = None
-                for _symbol, info in metadata.items():
-                    if "date_range" in info and "end" in info["date_range"]:
-                        end_date = info["date_range"]["end"]
-                        if latest_date is None or end_date > latest_date:
-                            latest_date = end_date
+                metadata_dict = _dict_or_empty(metadata)
+                for info_raw in metadata_dict.values():
+                    info = _dict_or_empty(info_raw)
+                    date_range = _dict_or_empty(info.get("date_range"))
+                    end_date_raw = date_range.get("end")
+                    if isinstance(end_date_raw, str):
+                        if latest_date is None or end_date_raw > latest_date:
+                            latest_date = end_date_raw
                 if latest_date:
                     status["latest_date"] = latest_date
                     # 检查数据是否过期

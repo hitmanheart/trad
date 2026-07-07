@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 from zservices.preflight.formal_evidence_summary_core_compacts import (
     _build_offline_eval_compact,
@@ -47,32 +48,72 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
 
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 
+JsonObject = dict[str, object]
 
-def _as_dict(value: object) -> dict[str, Any]:
+
+class RlClosureCurrentEvidenceCompact(TypedDict):
+    profitability_gate_status: str
+    profitability_gate_reason: str
+    profitability_gate_core_horizons: list[str]
+    homogeneity_research_gate_status: str
+    posterior_ready_for_governed_enforce: bool
+    posterior_step_c_review_ready: bool
+    posterior_step_c_review_reason: str
+    posterior_step_c_review_summary_line: str
+    posterior_reason: str
+    posterior_windows_used: int
+    posterior_traders_ready_count: int
+    behavior_blockers: list[str]
+
+
+class RlClosureReadinessCompact(TypedDict):
+    status: str
+    reason: str
+    formal_mainline_change_allowed: bool
+    step_c_review_ready: bool
+    rl_feedback_policy: str
+    must_hold_before_reward_project: list[str]
+    current_evidence: RlClosureCurrentEvidenceCompact
+
+
+def _as_dict(value: object) -> JsonObject:
     return value if isinstance(value, dict) else {}
 
 
-def _build_rl_closure_readiness_compact(raw: Any) -> dict[str, Any] | None:
+def _as_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _int_value(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _build_rl_closure_readiness_compact(raw: object) -> RlClosureReadinessCompact | None:
     if not isinstance(raw, dict):
         return None
     readiness = _as_dict(raw.get("rl_closure_readiness"))
     if not readiness:
         return None
     current_evidence = _as_dict(readiness.get("current_evidence"))
-    return {
+    out: RlClosureReadinessCompact = {
         "status": str(readiness.get("status") or ""),
         "reason": str(readiness.get("reason") or ""),
         "formal_mainline_change_allowed": bool(readiness.get("formal_mainline_change_allowed", False)),
         "step_c_review_ready": bool(readiness.get("step_c_review_ready", False)),
         "rl_feedback_policy": str(readiness.get("rl_feedback_policy") or ""),
         "must_hold_before_reward_project": [
-            str(item) for item in (readiness.get("must_hold_before_reward_project") or []) if str(item).strip()
+            str(item) for item in _as_list(readiness.get("must_hold_before_reward_project")) if str(item).strip()
         ],
         "current_evidence": {
             "profitability_gate_status": str(current_evidence.get("profitability_gate_status") or ""),
             "profitability_gate_reason": str(current_evidence.get("profitability_gate_reason") or ""),
             "profitability_gate_core_horizons": [
-                str(item) for item in (current_evidence.get("profitability_gate_core_horizons") or []) if str(item).strip()
+                str(item) for item in _as_list(current_evidence.get("profitability_gate_core_horizons")) if str(item).strip()
             ],
             "homogeneity_research_gate_status": str(current_evidence.get("homogeneity_research_gate_status") or ""),
             "posterior_ready_for_governed_enforce": bool(current_evidence.get("posterior_ready_for_governed_enforce")),
@@ -80,20 +121,21 @@ def _build_rl_closure_readiness_compact(raw: Any) -> dict[str, Any] | None:
             "posterior_step_c_review_reason": str(current_evidence.get("posterior_step_c_review_reason") or ""),
             "posterior_step_c_review_summary_line": str(current_evidence.get("posterior_step_c_review_summary_line") or ""),
             "posterior_reason": str(current_evidence.get("posterior_reason") or ""),
-            "posterior_windows_used": int(current_evidence.get("posterior_windows_used") or 0),
-            "posterior_traders_ready_count": int(current_evidence.get("posterior_traders_ready_count") or 0),
+            "posterior_windows_used": _int_value(current_evidence.get("posterior_windows_used")),
+            "posterior_traders_ready_count": _int_value(current_evidence.get("posterior_traders_ready_count")),
             "behavior_blockers": [
-                str(item) for item in (current_evidence.get("behavior_blockers") or []) if str(item).strip()
+                str(item) for item in _as_list(current_evidence.get("behavior_blockers")) if str(item).strip()
             ],
         },
     }
+    return out
 
 
 def _build_formal_evidence_base_summary(
     *,
-    raw_inputs: dict[str, Any],
-    rl_step_c_system_reviews: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
+    raw_inputs: Mapping[str, object],
+    rl_step_c_system_reviews: Mapping[str, JsonObject],
+) -> JsonObject:
     return {
         "offline_eval": _build_offline_eval_compact(raw_inputs.get("offline_eval")),
         "promotion_evidence": _build_promotion_evidence_compact(raw_inputs.get("promotion")),
@@ -107,10 +149,10 @@ def _build_formal_evidence_base_summary(
             raw_inputs.get("held_action_same_direction_assist_apply_candidate_compare")
         ),
         "held_action_h3_independent_override_readiness": build_h3_independent_override_readiness_summary(
-            raw_inputs.get("held_action_h3_independent_override_readiness")
+            _as_dict(raw_inputs.get("held_action_h3_independent_override_readiness"))
         ),
         "held_quality_for_team_gate_shadow": build_held_quality_for_team_gate_shadow_summary(
-            raw_inputs.get("held_quality_for_team_gate_shadow")
+            _as_dict(raw_inputs.get("held_quality_for_team_gate_shadow"))
         ),
         "position_sizing_posterior": _build_position_sizing_posterior_compact(raw_inputs.get("position_sizing_posterior")),
         "profit_path": _build_profit_path_compact(raw_inputs.get("profit_path")),
@@ -120,7 +162,7 @@ def _build_formal_evidence_base_summary(
             raw_inputs.get("team_seat_budget"),
         ),
         "upstream_selection_repair_priority_summary": build_upstream_selection_repair_priority_summary(
-            raw_inputs.get("rootcause")
+            _as_dict(raw_inputs.get("rootcause"))
         ),
         "rl_step_c_system_reviews": rl_step_c_system_reviews,
     }
@@ -128,24 +170,24 @@ def _build_formal_evidence_base_summary(
 
 def _build_formal_evidence_summary_payload(
     *,
-    raw_inputs: dict[str, Any],
-) -> dict[str, Any]:
+    raw_inputs: Mapping[str, object],
+) -> JsonObject:
     rl_step_c_system_reviews = _build_rl_step_c_system_reviews_from_raw(
-        raw_inputs.get("rl_step_c_system_reviews_by_field")
+        _as_dict(raw_inputs.get("rl_step_c_system_reviews_by_field"))
     )
     summary = _build_formal_evidence_base_summary(
         raw_inputs=raw_inputs,
         rl_step_c_system_reviews=rl_step_c_system_reviews,
     )
     _add_rl_step_c_formal_summary_fields(summary, rl_step_c_system_reviews=rl_step_c_system_reviews)
-    _add_responsibility_layer_formal_summary_fields(summary, raw_inputs=raw_inputs)
+    _add_responsibility_layer_formal_summary_fields(summary, raw_inputs=dict(raw_inputs))
     return summary
 
 
 def build_formal_evidence_summary(
     *,
     input_root: str | Path = DEFAULT_INPUT_ROOT,
-) -> tuple[dict[str, Any], dict[str, str | None]]:
+) -> tuple[JsonObject, dict[str, str | None]]:
     paths, raw_inputs = _load_formal_evidence_summary_inputs(input_root)
     summary = _build_formal_evidence_summary_payload(raw_inputs=raw_inputs)
     return (
@@ -156,6 +198,8 @@ def build_formal_evidence_summary(
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_as_dict",
+    "_as_list",
+    "_int_value",
     "_build_rl_closure_readiness_compact",
     "_build_formal_evidence_base_summary",
     "_build_formal_evidence_summary_payload",

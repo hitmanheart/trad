@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
 from zservices.preflight.distribution_t_track_formal_pre_review_service import (
@@ -64,6 +64,7 @@ from zservices.trading.trading_plan_generation_shared import (
 )
 
 SCHEMA_VERSION = "trading_plan_brief_v1"
+JsonDict = dict[str, object]
 _RUNTIME_ROOT = Path("runtime_data")
 _RUNTIME_TEST_DIR = "test"
 _RUNTIME_TMP_DIR = "tmp"
@@ -80,12 +81,12 @@ def _default_output_root() -> Path:
     return _RUNTIME_ROOT
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -95,14 +96,18 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
 
 
-def _as_dict_list(value: object) -> list[dict[str, Any]]:
+def _as_dict_list(value: object) -> list[JsonDict]:
     if not isinstance(value, list):
         return []
-    return [item for item in value if isinstance(item, dict)]
+    return [dict(item) for item in value if isinstance(item, dict)]
+
+
+def _as_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _resolve_as_of_date(plan_root: Path, as_of_date: str | None) -> str:
@@ -133,7 +138,7 @@ def _plan_path(plan_root: Path, as_of_date: str, *, governed: bool = False) -> P
     return resolved if resolved is not None else plan_dir / "trading_plan_final.json"
 
 
-def _load_selection_snapshot(as_of_date: str) -> dict[str, Any] | None:
+def _load_selection_snapshot(as_of_date: str) -> JsonDict | None:
     return _try_read_json(_RUNTIME_ROOT / _STOCK_SELECTION_HISTORY_DIR / f"{as_of_date}_stock_selection_by_trader.json")
 
 
@@ -143,7 +148,7 @@ def generate_trading_plan_briefing_report(
     write: bool = False,
     plan_root: str | Path = Path("reports") / "trader_plans",
     output_root: str | Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     plan_root = Path(plan_root)
     out_root = Path(output_root) if output_root is not None else _default_output_root()
     out_last = out_root / "trading_plan_brief_last.json"
@@ -421,7 +426,7 @@ def generate_trading_plan_briefing_report(
     stable_env_shadow_summary = build_stable_env_shadow_summary(
         market_breadth_crosscheck=market_breadth_crosscheck,
         sector_resonance_shadow=(
-            sector_env_validation.get("resonance_shadow_summary")
+            _as_dict(sector_env_validation.get("resonance_shadow_summary"))
             if isinstance(sector_env_validation, dict)
             and isinstance(sector_env_validation.get("resonance_shadow_summary"), dict)
             else {}
@@ -430,7 +435,7 @@ def generate_trading_plan_briefing_report(
         sector_resonance_source_path=sector_env_validation_path,
     )
 
-    out = {
+    out: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok",
@@ -589,7 +594,7 @@ def generate_trading_plan_briefing_report(
             {
                 "status": str(regime_hint.get("status") or ""),
                 "as_of_date": str(regime_hint.get("as_of_date") or ""),
-                "top_similar_days": list(regime_hint.get("similar_days") or [])[:3],
+                "top_similar_days": _as_list(regime_hint.get("similar_days"))[:3],
             }
             if isinstance(regime_hint, dict)
             else {"status": "missing"}

@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -19,8 +18,8 @@ from zservices.preflight.held_action_formal_candidate_evidence_service import (
 )
 
 
-def _score_report_loader(payload: dict[str, Any]) -> Callable[..., dict[str, Any]]:
-    def _loader(**_kwargs: object) -> dict[str, Any]:
+def _score_report_loader(payload: dict[str, object]) -> Callable[..., dict[str, object]]:
+    def _loader(**_kwargs: object) -> dict[str, object]:
         return payload
 
     return _loader
@@ -36,7 +35,7 @@ def test_generate_held_action_formal_candidate_evidence_summarises_existing_repo
     (reports_root / "2026-03-16").mkdir(parents=True)
     calls: list[dict[str, object]] = []
 
-    def _fake_report(**kwargs: object) -> dict[str, Any]:
+    def _fake_report(**kwargs: object) -> dict[str, object]:
         calls.append(kwargs)
         if str(kwargs["as_of_date"]) == "2026-03-06":
             return {

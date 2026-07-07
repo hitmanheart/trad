@@ -15,7 +15,6 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zservices.preflight.cloud_review_payload_service import generate_cloud_review_payload
 from zservices.review.cloud_review_provider_config_service import (
@@ -30,13 +29,38 @@ SCHEMA_VERSION = "cloud_review_delivery_v1"
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 _TMP_RESPONSE_FILE_NAME = "cloud_review_response_auto_last.json"
 _SCENE_AUTO_TRIGGER_RECEIPTS_DIR = Path("review") / "cloud_review_auto_scene_receipts"
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _dict_value(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _list_value(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _int_or_default(value: object, *, default: int) -> int:
+    try:
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float):
+            return int(value)
+        if isinstance(value, (str, bytes, bytearray)):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
+
+
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -54,15 +78,13 @@ def _trim_history_dir(history_dir: Path, max_keep: int) -> int:
     return removed
 
 
-def _extract_response_text(payload: dict[str, Any]) -> str:
-    output_raw = payload.get("output")
-    output: list[Any] = output_raw if isinstance(output_raw, list) else []
+def _extract_response_text(payload: JsonDict) -> str:
+    output = _list_value(payload.get("output"))
     parts: list[str] = []
     for item in output:
         if not isinstance(item, dict):
             continue
-        content_raw = item.get("content")
-        content: list[Any] = content_raw if isinstance(content_raw, list) else []
+        content = _list_value(item.get("content"))
         for row in content:
             if not isinstance(row, dict):
                 continue
@@ -83,13 +105,15 @@ def _strip_json_fence(text: str) -> str:
     return raw
 
 
-def _parse_json_output(text: str) -> tuple[dict[str, Any] | None, str | None]:
+def _parse_json_output(text: str) -> tuple[JsonDict | None, str | None]:
     cleaned = _strip_json_fence(text)
     if not cleaned:
         return None, "empty_response_text"
     try:
         payload = json.loads(cleaned)
-        return (payload if isinstance(payload, dict) else None), (None if isinstance(payload, dict) else "response_not_json_object")
+        return (_dict_value(payload) if isinstance(payload, dict) else None), (
+            None if isinstance(payload, dict) else "response_not_json_object"
+        )
     except (json.JSONDecodeError, TypeError, ValueError):
         pass
     start = cleaned.find("{")
@@ -97,7 +121,9 @@ def _parse_json_output(text: str) -> tuple[dict[str, Any] | None, str | None]:
     if start >= 0 and end > start:
         try:
             payload = json.loads(cleaned[start : end + 1])
-            return (payload if isinstance(payload, dict) else None), (None if isinstance(payload, dict) else "response_not_json_object")
+            return (_dict_value(payload) if isinstance(payload, dict) else None), (
+                None if isinstance(payload, dict) else "response_not_json_object"
+            )
         except (json.JSONDecodeError, TypeError, ValueError) as exc:
             return None, f"response_json_parse_failed:{exc}"
     return None, "response_json_parse_failed:no_object_found"
@@ -118,7 +144,9 @@ def _build_openai_responses_url(base_url: str) -> str:
     return root + "/v1/responses"
 
 
-def _post_openai_responses(*, base_url: str, api_key: str, body: dict[str, Any], timeout_seconds: int) -> tuple[int | str, dict[str, Any] | None, str]:
+def _post_openai_responses(
+    *, base_url: str, api_key: str, body: JsonDict, timeout_seconds: int
+) -> tuple[int | str, JsonDict | None, str]:
     req = urllib.request.Request(
         _build_openai_responses_url(base_url),
         data=json.dumps(body).encode("utf-8"),
@@ -136,14 +164,14 @@ def _post_openai_responses(*, base_url: str, api_key: str, body: dict[str, Any],
         with opener.open(req, timeout=int(timeout_seconds)) as resp:
             body_text = resp.read().decode("utf-8", errors="replace")
             payload = json.loads(body_text)
-            return int(resp.status), (payload if isinstance(payload, dict) else None), body_text
+            return int(resp.status), (_dict_value(payload) if isinstance(payload, dict) else None), body_text
     except urllib.error.HTTPError as exc:
         body_text = exc.read().decode("utf-8", errors="replace")
         try:
             payload = json.loads(body_text)
         except (json.JSONDecodeError, TypeError, ValueError):
             payload = None
-        return int(exc.code), (payload if isinstance(payload, dict) else None), body_text
+        return int(exc.code), (_dict_value(payload) if isinstance(payload, dict) else None), body_text
     except (urllib.error.URLError, TimeoutError, OSError, ssl.SSLError, ValueError) as exc:
         return "ERR", None, repr(exc)
 
@@ -152,7 +180,7 @@ def test_cloud_review_provider_connection(
     *,
     force_profile_id: str | None = None,
     config_path: str | Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     config = load_cloud_review_provider_config(path=config_path) if config_path is not None else load_cloud_review_provider_config()
     if force_profile_id:
         config["active_profile"] = str(force_profile_id)
@@ -161,8 +189,8 @@ def test_cloud_review_provider_connection(
     base_url = str(profile.get("base_url") or "").strip()
     api_key = resolve_cloud_review_api_key(profile=profile)
     model = str(profile.get("model") or "").strip()
-    timeout_seconds = int(profile.get("timeout_seconds") or 45)
-    out: dict[str, Any] = {
+    timeout_seconds = _int_or_default(profile.get("timeout_seconds"), default=45)
+    out: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "unsupported_provider_kind",
@@ -208,14 +236,14 @@ def _build_delivery_payload(
     output_root: Path,
     payload_path: Path | None,
     cloud_review_path: Path | None,
-    config_summary: dict[str, Any],
-    profile: dict[str, Any],
+    config_summary: JsonDict,
+    profile: JsonDict,
     as_of_date: str,
     message: str = "",
     provider_status_code: int | str | None = None,
     validation_issues: list[str] | None = None,
-    payload: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    payload: JsonDict | None = None,
+) -> JsonDict:
     payload_obj = payload if isinstance(payload, dict) else {}
     return {
         "schema_version": SCHEMA_VERSION,
@@ -235,7 +263,7 @@ def _build_delivery_payload(
         "model": str(profile.get("model") or ""),
         "base_url": str(profile.get("base_url") or ""),
         "auto_send_enabled": bool(config_summary.get("auto_send_enabled", False)),
-        "history_keep_limit": int(config_summary.get("history_keep_limit") or 100),
+        "history_keep_limit": _int_or_default(config_summary.get("history_keep_limit"), default=100),
         "input_sources": {
             "provider_config": str(config_summary.get("config_path") or ""),
             "cloud_review_payload_json": payload_path.as_posix() if isinstance(payload_path, Path) else "",
@@ -248,7 +276,7 @@ def _build_delivery_payload(
     }
 
 
-def _write_delivery_status(*, output_root: Path, payload: dict[str, Any], max_keep: int) -> None:
+def _write_delivery_status(*, output_root: Path, payload: JsonDict, max_keep: int) -> None:
     review_root = output_root / "review"
     out_last = review_root / "cloud_review_delivery_last.json"
     out_hist = review_root / "cloud_review_delivery_history"
@@ -258,7 +286,7 @@ def _write_delivery_status(*, output_root: Path, payload: dict[str, Any], max_ke
     _trim_history_dir(out_hist, max_keep)
 
 
-def _ensure_payload_materialized(*, output_root: Path, payload: dict[str, Any]) -> Path:
+def _ensure_payload_materialized(*, output_root: Path, payload: JsonDict) -> Path:
     payload_last = output_root / "review" / "cloud_review_payload_last.json"
     payload_hist = output_root / "review" / "cloud_review_payload_history"
     if payload_last.exists():
@@ -280,13 +308,13 @@ def _scene_history_dir_path(*, output_root: Path, review_scene: str) -> Path | N
     return output_root / "review" / "cloud_review_scene_history" / scene
 
 
-def _load_scene_auto_trigger_receipt(*, output_root: Path, review_scene: str) -> dict[str, Any] | None:
+def _load_scene_auto_trigger_receipt(*, output_root: Path, review_scene: str) -> JsonDict | None:
     path = _scene_auto_trigger_receipt_path(output_root=output_root, review_scene=review_scene)
     if not path.exists():
         return None
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
-        return payload if isinstance(payload, dict) else None
+        return _dict_value(payload) if isinstance(payload, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -297,19 +325,19 @@ def _write_scene_auto_trigger_receipt(
     review_scene: str,
     producer_task_type: str,
     source_signature: str,
-    source_meta: dict[str, Any] | None,
-    result: dict[str, Any],
+    source_meta: JsonDict | None,
+    result: JsonDict,
 ) -> None:
     path = _scene_auto_trigger_receipt_path(output_root=output_root, review_scene=review_scene)
     nested_result_raw = result.get("result")
-    nested_result: dict[str, Any] = nested_result_raw if isinstance(nested_result_raw, dict) else {}
-    payload = {
+    nested_result = _dict_value(nested_result_raw)
+    payload: JsonDict = {
         "schema_version": "cloud_review_scene_auto_trigger_receipt_v1",
         "generated_at": _utc_now_iso(),
         "review_scene": str(review_scene or ""),
         "producer_task_type": str(producer_task_type or ""),
         "source_signature": str(source_signature or ""),
-        "source_meta": dict(source_meta or {}),
+        "source_meta": _dict_value(source_meta),
         "result_status": str(result.get("status") or ""),
         "result_as_of_date": str(result.get("as_of_date") or ""),
         "result_window_end": str(result.get("window_end") or nested_result.get("window_end") or ""),
@@ -322,13 +350,13 @@ def run_cloud_review_auto_if_source_fresh(
     review_scene: str,
     producer_task_type: str,
     source_signature: str,
-    source_meta: dict[str, Any] | None = None,
+    source_meta: JsonDict | None = None,
     as_of_date: str | None = None,
     input_root: str | Path = Path("runtime_data"),
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     force: bool = False,
     config_path: str | Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     output_root_path = Path(output_root)
     normalized_scene = str(review_scene or "").strip()
     normalized_task_type = str(producer_task_type or "").strip()
@@ -347,7 +375,7 @@ def run_cloud_review_auto_if_source_fresh(
             "review_scene": normalized_scene,
             "producer_task_type": normalized_task_type,
             "source_signature": normalized_signature,
-            "source_meta": dict(source_meta or {}),
+            "source_meta": _dict_value(source_meta),
             "message": "same_source_signature_already_processed",
             "output_root": output_root_path.as_posix(),
         }
@@ -366,7 +394,7 @@ def run_cloud_review_auto_if_source_fresh(
             review_scene=normalized_scene,
             producer_task_type=normalized_task_type,
             source_signature=normalized_signature,
-            source_meta=dict(source_meta or {}),
+            source_meta=_dict_value(source_meta),
             result=result,
         )
     return result
@@ -381,13 +409,15 @@ def run_cloud_review_auto(
     config_path: str | Path | None = None,
     review_scene: str | None = None,
     producer_task_type: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     output_root_path = Path(output_root)
     input_root_path = Path(input_root)
     config = load_cloud_review_provider_config(path=config_path) if config_path is not None else load_cloud_review_provider_config()
     config_summary = build_cloud_review_provider_config_summary(config=config)
     profile = resolve_active_cloud_review_profile(config=config)
-    history_keep_limit = int(profile.get("history_keep_limit") or config.get("history_keep_limit") or 100)
+    history_keep_limit = _int_or_default(
+        profile.get("history_keep_limit") or config.get("history_keep_limit"), default=100
+    )
     if not bool(profile.get("enabled", False)):
         out = _build_delivery_payload(
             status="profile_disabled",
@@ -449,7 +479,7 @@ def run_cloud_review_auto(
     base_url = str(profile.get("base_url") or "").strip()
     api_key = resolve_cloud_review_api_key(profile=profile)
     model = str(profile.get("model") or "").strip()
-    timeout_seconds = int(profile.get("timeout_seconds") or 45)
+    timeout_seconds = _int_or_default(profile.get("timeout_seconds"), default=45)
     if not base_url or not api_key or not model:
         out = _build_delivery_payload(
             status="missing_provider_config",
@@ -478,11 +508,10 @@ def run_cloud_review_auto(
         )
         _write_delivery_status(output_root=output_root_path, payload=out, max_keep=history_keep_limit)
         return out
-    prompt_bundle_raw = payload.get("prompt_bundle")
-    prompt_bundle: dict[str, Any] = prompt_bundle_raw if isinstance(prompt_bundle_raw, dict) else {}
+    prompt_bundle = _dict_value(payload.get("prompt_bundle"))
     system_prompt = str(prompt_bundle.get("system_prompt") or "").strip()
     user_prompt = str(prompt_bundle.get("user_prompt") or "").strip()
-    request_body = {
+    request_body: JsonDict = {
         "model": model,
         "instructions": (system_prompt + "\n\n" + _build_json_only_instruction()).strip(),
         "input": user_prompt,

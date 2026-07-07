@@ -15,7 +15,7 @@
 from collections import defaultdict, deque
 from datetime import datetime
 from threading import Event, Lock, Thread
-from typing import Any, TypeAlias
+from typing import TypeAlias
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 from zinfra.base.audit import audit_logger, generate_trace_id
@@ -26,6 +26,8 @@ from zservices.governance.service_base import ServiceHealthStatus
 from zservices.governance.service_factory import ServiceGovernanceFactory
 from zservices.governance.service_orchestrator_heavy_mixin import ServiceOrchestratorHeavyMixin
 from zservices.governance.service_orchestrator_types import (
+    JsonDict,
+    JsonRows,
     OrchestrationAction,
     OrchestrationConfig,
     OrchestrationMetrics,
@@ -625,7 +627,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
         dependency = self._service_dependencies.get(service_name)
         return dependency.depends_on if dependency else []
 
-    def get_task_status(self, task_id: str) -> dict[str, Any] | None:
+    def get_task_status(self, task_id: str) -> JsonDict | None:
         """获取任务状态
         Args:
             task_id: 任务ID
@@ -652,7 +654,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
 
         return None
 
-    def _task_to_dict(self, task: OrchestrationTask) -> dict[str, Any]:
+    def _task_to_dict(self, task: OrchestrationTask) -> JsonDict:
         """将任务转换为字典
 
         Args:
@@ -676,7 +678,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
             "metadata": task.metadata,
         }
 
-    def get_orchestration_status(self) -> dict[str, Any]:
+    def get_orchestration_status(self) -> JsonDict:
         """获取编排状态
         Returns:
             编排状态信息
@@ -705,7 +707,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
         """
         return self._service_states.get(service_name, ServiceState.UNKNOWN)
 
-    def list_pending_tasks(self) -> list[dict[str, Any]]:
+    def list_pending_tasks(self) -> JsonRows:
         """列出待处理任务
         Returns:
             待处理任务列表
@@ -713,7 +715,7 @@ class ServiceOrchestrator(ServiceOrchestratorHeavyMixin, IServiceOrchestrator):
         with self._lock:
             return [self._task_to_dict(task) for task in self._task_queue]
 
-    def list_running_tasks(self) -> list[dict[str, Any]]:
+    def list_running_tasks(self) -> JsonRows:
         """列出运行中任务
         Returns:
             运行中任务列表

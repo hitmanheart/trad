@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import json
 import pickle
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, SupportsInt, TypedDict
+from typing import Protocol, SupportsInt, TypedDict, cast
 
 import numpy as np
 
@@ -62,6 +62,12 @@ _SCORE_BY_ACTION_HINT = {
 _FORMAL_EXIT_SEMANTICS_BRIDGE_VERSION = "formal_exit_semantics_bridge_v1"
 _FORMAL_EXIT_SEMANTICS_BRIDGE_ENABLED_TRADERS = {"trend", "explorer"}
 
+JsonObject = dict[str, object]
+
+
+class HeldActionPredictPipeline(Protocol):
+    def predict(self, rows: object) -> object: ...
+
 
 class FormalActionSemantics(TypedDict):
     direction: str
@@ -93,12 +99,12 @@ class HeldActionShadowTrainingMetadata(TypedDict, total=False):
 
 
 class SupervisedShadowModelPayload(TypedDict):
-    pipeline: object
+    pipeline: HeldActionPredictPipeline
     feature_cols: list[str]
     model_path: str
     label_version: str
-    label_spec: dict[str, Any]
-    score_calibration: dict[str, Any]
+    label_spec: JsonObject
+    score_calibration: JsonObject
 
 
 class SupervisedShadowModelsLoadResult(TypedDict, total=False):
@@ -119,7 +125,7 @@ class SupervisedHeldActionScorePrediction(TypedDict):
     predicted_action_hint: str
     model_path: str
     label_version: str
-    label_spec: dict[str, Any]
+    label_spec: JsonObject
 
 
 class SnapshotMetrics(TypedDict, total=False):
@@ -211,7 +217,7 @@ class HeldActionScoreActionRow(TypedDict, total=False):
     score_raw_percentile: object
     score_calibration_mode: str
     label_version: str
-    label_horizons: dict[str, Any]
+    label_horizons: JsonObject
     raw_model_action_hint: str
     raw_model_score_0_1: float | None
     raw_model_same_sell_family_with_formal_plan: bool | None
@@ -253,27 +259,102 @@ class HeldActionScoreRefreshSummary(TypedDict, total=False):
     latest_plan_dir: str
 
 
+class FormalActionSemanticsSummary(TypedDict):
+    strong_semantics_count: int
+    strong_conflict_count: int
+    bridge_applied_count: int
+    sell_family_mismatch_count: int
+
+
+class HeldActionScoreTraderReport(TypedDict, total=False):
+    status: str
+    trader_type: str
+    model_readiness: str
+    fallback_reason: str
+    plan_path: str
+    held_action_count: int
+    score_0_1_mean: float | None
+    action_hint_counts: dict[str, int]
+    seat_state_action_summary: SeatStateActionSummary
+    formal_action_semantics_summary: FormalActionSemanticsSummary
+    actions: list[HeldActionScoreActionRow]
+    formal_use_allowed: bool
+    formal_candidate_allowed: bool
+
+
+class HeldActionScoreReportSummary(TypedDict):
+    headline: str
+    available_trader_count: int
+    held_action_count: int
+    latest_plan_dir: str
+    held_action_source_mode: str
+    held_action_shadow_model_load_status: str
+    held_action_shadow_loaded_trader_count: int
+    held_action_model_readiness_by_trader: JsonObject
+    formal_action_semantics_summary: FormalActionSemanticsSummary
+
+
+class HeldActionScoreSourceRefsReport(TypedDict):
+    reports_root: str
+    latest_plan_dir: str
+    held_contract: str
+    held_action_shadow_manifest: str
+    held_action_shadow_training_last: str
+
+
+class HeldActionScoreArtifacts(TypedDict, total=False):
+    last_path: str
+    history_dir: str
+
+
+class HeldActionScoreReport(TypedDict):
+    schema_version: str
+    status: str
+    generated_at: str
+    as_of_date: str
+    evidence_mode: str
+    formal_use_allowed: bool
+    rl_visibility: str
+    held_action_source_mode: str
+    held_action_shadow_version_id: str
+    held_action_shadow_label_version: str
+    held_action_shadow_artifact_path: str
+    held_action_shadow_trained_at: str
+    held_action_shadow_status: str
+    held_action_shadow_model_load_status: str
+    held_action_shadow_loaded_trader_count: int
+    held_action_shadow_model_load_errors: JsonObject
+    held_action_model_readiness_by_trader: JsonObject
+    held_action_fallback_reason_by_trader: JsonObject
+    producer_task_type: str
+    producer_trace_id: str
+    summary: HeldActionScoreReportSummary
+    per_trader: dict[str, HeldActionScoreTraderReport]
+    source_refs: HeldActionScoreSourceRefsReport
+    artifacts: HeldActionScoreArtifacts
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return cast(JsonObject, obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> JsonObject:
+    return cast(JsonObject, value) if isinstance(value, dict) else {}
 
 
 def _safe_list(value: object) -> list[object]:
@@ -619,10 +700,11 @@ def _predict_supervised_held_action_score(
     as_of_date: str,
 ) -> SupervisedHeldActionScorePrediction | None:
     model_payload = _safe_dict(_safe_dict(shadow_models.get("models")).get(str(trader_type).strip().lower()))
-    pipeline = model_payload.get("pipeline")
+    raw_pipeline = model_payload.get("pipeline")
     feature_cols = [str(col) for col in _safe_list(model_payload.get("feature_cols")) if str(col)]
-    if pipeline is None or not feature_cols:
+    if raw_pipeline is None or not feature_cols:
         return None
+    pipeline = cast(HeldActionPredictPipeline, raw_pipeline)
     symbol = str(action_row.get("symbol") or "").strip()
     if not symbol:
         return None
@@ -639,7 +721,10 @@ def _predict_supervised_held_action_score(
         return None
     values = [_safe_feature_value(features.get(col)) for col in feature_cols]
     try:
-        raw_score = float(pipeline.predict(np.asarray([values], dtype=float))[0])
+        raw_predictions = cast(Sequence[object], pipeline.predict(np.asarray([values], dtype=float)))
+        raw_score = _safe_float(raw_predictions[0])
+        if raw_score is None:
+            return None
     except (AttributeError, TypeError, ValueError, OverflowError):
         return None
     score_payload = normalise_shadow_score_with_calibration(
@@ -919,7 +1004,7 @@ def _build_trader_report(
     shadow_models: Mapping[str, object],
     action_preview_limit: int | None,
     evidence_mode: str,
-) -> dict[str, Any]:
+) -> HeldActionScoreTraderReport:
     payload = plan_payload if isinstance(plan_payload, dict) else {}
     plan_display_path = _display_report_path(plan_path, reports_root=reports_root) if plan_path is not None else ""
     signals = _safe_list(payload.get("signals"))
@@ -1095,12 +1180,10 @@ def _build_trader_report(
         "score_0_1_mean": _mean(scores),
         "action_hint_counts": action_counts,
         "seat_state_action_summary": {
-            "seat_action_mode_counts": seat_summary.get("seat_action_mode_counts")
-            if isinstance(seat_summary.get("seat_action_mode_counts"), dict)
-            else {},
-            "held_reasoning_snapshot_reason_counts": seat_summary.get("held_reasoning_snapshot_reason_counts")
-            if isinstance(seat_summary.get("held_reasoning_snapshot_reason_counts"), dict)
-            else {},
+            "seat_action_mode_counts": _safe_dict(seat_summary.get("seat_action_mode_counts")),
+            "held_reasoning_snapshot_reason_counts": _safe_dict(
+                seat_summary.get("held_reasoning_snapshot_reason_counts")
+            ),
             "held_add_count": _safe_int(seat_summary.get("held_add_count")) if seat_summary else 0,
         },
         "formal_action_semantics_summary": {
@@ -1155,7 +1238,7 @@ def generate_held_action_score_report(
     producer_task_type: str | None = None,
     producer_trace_id: str | None = None,
     evidence_mode: str = "shadow",
-) -> dict[str, Any]:
+) -> HeldActionScoreReport:
     resolved_evidence_mode = str(evidence_mode or "shadow").strip().lower() or "shadow"
     if resolved_evidence_mode not in {"diagnostic", "shadow", "formal_candidate"}:
         resolved_evidence_mode = "shadow"
@@ -1163,7 +1246,7 @@ def generate_held_action_score_report(
     resolved_as_of_date = str(as_of_date or (date_dir.name if date_dir is not None else ""))
     training_meta = _load_held_action_shadow_training_metadata(input_root)
     shadow_models = _load_supervised_shadow_models(input_root=input_root, training_meta=training_meta)
-    per_trader: dict[str, Any] = {}
+    per_trader: dict[str, HeldActionScoreTraderReport] = {}
     for trader_type in _TRADERS:
         plan_path = date_dir / f"trading_plan_{trader_type}.json" if date_dir is not None else None
         plan_payload = _try_read_json(plan_path) if plan_path is not None else None
@@ -1214,7 +1297,7 @@ def generate_held_action_score_report(
     shadow_model_payloads = _safe_dict(shadow_models.get("models"))
     model_readiness_by_trader = _safe_dict(shadow_models.get("model_readiness_by_trader"))
     fallback_reason_by_trader = _safe_dict(shadow_models.get("fallback_reason_by_trader"))
-    report = {
+    report: HeldActionScoreReport = {
         "schema_version": SCHEMA_VERSION,
         "status": status,
         "generated_at": _utc_now_iso(),

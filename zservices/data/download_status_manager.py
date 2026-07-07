@@ -10,15 +10,18 @@ import sqlite3
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Any
 
 from share.types import DataType
 from config.path_manager import PathManager
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
-def _json_list(raw: object) -> list[Any]:
+def _json_list(raw: object) -> list[object]:
+    if isinstance(raw, list):
+        return list(raw)
     try:
         payload = json.loads(str(raw or "[]"))
     except (TypeError, ValueError):
@@ -26,11 +29,32 @@ def _json_list(raw: object) -> list[Any]:
     return payload if isinstance(payload, list) else []
 
 
-def _as_dict(raw: object) -> dict[str, Any]:
-    return raw if isinstance(raw, dict) else {}
+def _as_dict(raw: object) -> JsonDict:
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): item for key, item in raw.items()}
 
 
-def _string_values(rows: list[dict[str, Any]], key: str) -> list[str]:
+def _json_rows(raw: object) -> JsonRows:
+    return [_as_dict(row) for row in _json_list(raw) if isinstance(row, dict)]
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return int(default)
+    return int(default)
+
+
+def _string_values(rows: JsonRows, key: str) -> list[str]:
     return sorted({value for row in rows if isinstance((value := row.get(key)), str) and value})
 
 
@@ -278,7 +302,7 @@ class DownloadStatusManager:
         try:
             if data_types:
                 placeholders = ",".join(["?"] * len(data_types))
-                params: list[Any] = [start_date, end_date] + [dt.value for dt in data_types] + [len(data_types)]
+                params: list[object] = [start_date, end_date] + [dt.value for dt in data_types] + [len(data_types)]
                 cursor.execute(
                     f"""
                     SELECT date
@@ -319,7 +343,7 @@ class DownloadStatusManager:
             return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
         return None
 
-    def _build_raw_snapshot_coverage_status(self, date: str) -> dict[str, Any]:
+    def _build_raw_snapshot_coverage_status(self, date: str) -> JsonDict:
         ymd = self._to_yyyymmdd(date)
         if len(ymd) != 8 or not ymd.isdigit():
             return {"checked": False, "error": f"invalid_date:{date}"}
@@ -335,7 +359,7 @@ class DownloadStatusManager:
             )
             summary = _as_dict(rep.get("summary"))
             latest_expected = str(summary.get("latest_expected_open_day") or "")
-            missing_latest = int(summary.get("missing_required_latest_expected_total", 0) or 0)
+            missing_latest = _int_value(summary.get("missing_required_latest_expected_total"))
             complete = (
                 str(rep.get("status") or "") == "success"
                 and latest_expected == ymd
@@ -347,8 +371,8 @@ class DownloadStatusManager:
                 "latest_expected_open_day": latest_expected or None,
                 "latest_expected_open_date": self._to_yyyy_mm_dd(latest_expected),
                 "missing_required_latest_expected_total": missing_latest,
-                "datasets_missing_latest_expected": list(
-                    summary.get("datasets_missing_latest_expected") or []
+                "datasets_missing_latest_expected": _json_list(
+                    summary.get("datasets_missing_latest_expected")
                 ),
                 "complete": bool(complete),
                 "complete_day": self._to_yyyy_mm_dd(ymd) if complete else None,
@@ -366,10 +390,10 @@ class DownloadStatusManager:
 
     def _attach_effective_status(
         self,
-        row: dict[str, Any],
+        row: JsonDict,
         *,
         include_raw_audit: bool,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         row["db_status"] = row.get("status") or "unknown"
         row["db_updated"] = bool(row.get("updated"))
         row["effective_data_status"] = (
@@ -384,7 +408,7 @@ class DownloadStatusManager:
         row["raw_snapshot_coverage"] = raw_status
         if bool(raw_status.get("complete")):
             if (
-                int(row.get("failed_types") or 0) > 0
+                _int_value(row.get("failed_types")) > 0
                 or str(row.get("status") or "") == UpdateStatus.FAILED.value
             ):
                 row["effective_data_status"] = "db_failed_raw_complete"
@@ -402,7 +426,7 @@ class DownloadStatusManager:
         days: int = 7,
         *,
         include_raw_audit: bool = False,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         """获取最近 N 天的下载历史（用于 UI 展示）。"""
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
@@ -418,10 +442,10 @@ class DownloadStatusManager:
                 (days,),
             )
             rows = cursor.fetchall()
-            out: list[dict[str, Any]] = []
+            out: JsonRows = []
             for r in rows:
                 details = _json_list(r["data_types_json"])
-                row = {
+                row: JsonDict = {
                     "date": r["update_date"],
                     "status": r["status"] or "unknown",
                     "updated": (r["status"] or "") == UpdateStatus.COMPLETED.value,
@@ -442,7 +466,7 @@ class DownloadStatusManager:
         start_date: str,
         end_date: str,
         data_types: list[DataType]
-    ) -> dict[str, dict[str, Any]]:
+    ) -> dict[str, JsonDict]:
         """获取下载摘要
 
         Args:
@@ -456,7 +480,7 @@ class DownloadStatusManager:
         conn = sqlite3.connect(self.db_path)
         cursor = conn.cursor()
 
-        summary: dict[str, dict[str, Any]] = {}
+        summary: dict[str, JsonDict] = {}
 
         for data_type in data_types:
             cursor.execute("""
@@ -483,7 +507,7 @@ class DownloadStatusManager:
         *,
         start_timestamp: str,
         end_timestamp: str,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         """按时间窗口获取 download_history 记录（用于 UI 展示某次批量下载的完成态）。
 
         说明：
@@ -505,7 +529,7 @@ class DownloadStatusManager:
                 (start_timestamp, end_timestamp),
             )
             rows = cursor.fetchall()
-            return [dict(r) for r in rows]
+            return [_as_dict(dict(r)) for r in rows]
         finally:
             conn.close()
 
@@ -514,7 +538,7 @@ class DownloadStatusManager:
         *,
         start_timestamp: str,
         end_timestamp: str,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """给定时间窗口，汇总批量下载的完成情况（日期范围/类型覆盖/失败数）。"""
         rows = self.get_download_history_window(
             start_timestamp=start_timestamp,
@@ -532,12 +556,12 @@ class DownloadStatusManager:
 
         dates = _string_values(rows, "date")
         data_types = _string_values(rows, "data_type")
-        by_type: dict[str, dict[str, Any]] = {}
+        by_type: dict[str, dict[str, int]] = {}
         failed_rows = 0
 
         for r in rows:
-            dt = r.get("data_type") or "unknown"
-            st = r.get("status") or "unknown"
+            dt = str(r.get("data_type") or "unknown")
+            st = str(r.get("status") or "unknown")
             by_type.setdefault(dt, {"total": 0, "success": 0, "failed": 0, "partial": 0})
             by_type[dt]["total"] += 1
             if st == "success":
@@ -574,7 +598,7 @@ class DownloadStatusManager:
         finally:
             conn.close()
 
-    def get_recent_batch_summary(self, *, window_minutes: int = 30) -> dict[str, Any]:
+    def get_recent_batch_summary(self, *, window_minutes: int = 30) -> JsonDict:
         """以最新 timestamp 为锚点，回溯一个时间窗口的批量下载摘要（弱保证）。"""
         latest = self.get_latest_download_timestamp()
         if not latest:
@@ -728,7 +752,7 @@ class DownloadStatusManager:
 
         logger.info(f"完成当日更新: ID {update_id}, 状态: {status}")
 
-    def get_today_status(self, date: str, *, include_raw_audit: bool = False) -> dict[str, Any]:
+    def get_today_status(self, date: str, *, include_raw_audit: bool = False) -> JsonDict:
         """获取今日更新状态
 
         Args:
@@ -750,16 +774,16 @@ class DownloadStatusManager:
         conn.close()
 
         if not result:
-            row = {
+            pending_row: JsonDict = {
                 "date": date,
                 "status": "pending",
                 "updated": False,
                 "update_time": None,
                 "details": []
             }
-            return self._attach_effective_status(row, include_raw_audit=include_raw_audit)
+            return self._attach_effective_status(pending_row, include_raw_audit=include_raw_audit)
 
-        row = {
+        status_row: JsonDict = {
             "date": date,
             "status": result['status'],
             "updated": result['status'] == 'completed',
@@ -770,4 +794,4 @@ class DownloadStatusManager:
             "total_types": result['total_types'],
             "details": _json_list(result["data_types_json"])
         }
-        return self._attach_effective_status(row, include_raw_audit=include_raw_audit)
+        return self._attach_effective_status(status_row, include_raw_audit=include_raw_audit)

@@ -7,7 +7,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, TypedDict
+from typing import TypedDict
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class OrchestrationMetrics(TypedDict):
@@ -51,7 +54,7 @@ class OrchestrationTask:
     timeout: int = 300
     retry_count: int = 3
     dependencies: list[str] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
     # 执行状态
     status: str = "pending"  # pending, running, completed, failed

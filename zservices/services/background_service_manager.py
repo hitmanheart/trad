@@ -9,34 +9,65 @@ Provides centralized management for background services including:
 - Service dependency management
 """
 
+from __future__ import annotations
+
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Optional
 
-# 向后兼容导入
 from share.types import ServiceLifecycleState
 from share.types.config_types import RestartPolicy
 from zinfra.logging import get_logger
 
-
 # 配置读取口径（Phase 2 收口）：
 # - 正式优先：config.unified_config_v2.get_config_value("background_services", {})
 # - 兼容兜底：保留 legacy `services` / `default_services` 结构，避免旧测试/旧调用方立刻失效
-def get_config() -> dict[str, Any]:
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _list_value(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _int_value(value: object, default: int) -> int:
+    if not isinstance(value, (str, int, float)):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _float_value(value: object, default: float) -> float:
+    if not isinstance(value, (str, int, float)):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def get_config() -> JsonDict:
     try:
         from config.unified_config_v2 import get_config_value
 
         canonical = get_config_value("background_services", {})
         if isinstance(canonical, dict):
-            return dict(canonical)
+            return _dict_value(canonical)
 
         legacy = get_config_value("services", {})
         if isinstance(legacy, dict):
-            return dict(legacy)
+            return _dict_value(legacy)
     except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
         pass
     return {}
@@ -83,7 +114,7 @@ class ServiceConfig:
     health_check_interval: float = 30.0
     timeout: float = 60.0
     dependencies: list[str] = field(default_factory=list)
-    config: dict[str, Any] = field(default_factory=dict)
+    config: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -131,7 +162,7 @@ class ServiceInfo:
         """Return the current stop event."""
         return self._stop_event
 
-    def start_thread(self, *, service_id: str, target: Callable[[str, "ServiceInfo"], object]) -> None:
+    def start_thread(self, *, service_id: str, target: Callable[[str, ServiceInfo], object]) -> None:
         """Create and start the managed service thread."""
         self._thread = threading.Thread(
             target=target,
@@ -161,10 +192,10 @@ class ServiceInfo:
 class BackgroundServiceManager:
     """Background service manager with singleton pattern"""
 
-    _instance: Optional["BackgroundServiceManager"] = None
+    _instance: BackgroundServiceManager | None = None
     _lock = threading.Lock()
 
-    def __new__(cls) -> "BackgroundServiceManager":
+    def __new__(cls) -> BackgroundServiceManager:
         """Thread-safe singleton implementation"""
         if cls._instance is None:
             with cls._lock:
@@ -213,44 +244,46 @@ class BackgroundServiceManager:
                     restart_policy=self._coerce_restart_policy(
                         item.get("restart_policy", RestartPolicy.ON_FAILURE.value)
                     ),
-                    max_restart_attempts=int(item.get("max_restart_attempts", 3)),
-                    restart_delay=float(item.get("restart_delay", 5.0)),
-                    health_check_interval=float(item.get("health_check_interval", 30.0)),
-                    timeout=float(item.get("timeout", 60.0)),
-                    dependencies=[str(x) for x in (item.get("dependencies") or []) if x is not None],
-                    config=dict(item.get("config") or {}),
+                    max_restart_attempts=_int_value(item.get("max_restart_attempts"), 3),
+                    restart_delay=_float_value(item.get("restart_delay"), 5.0),
+                    health_check_interval=_float_value(item.get("health_check_interval"), 30.0),
+                    timeout=_float_value(item.get("timeout"), 60.0),
+                    dependencies=[
+                        str(x)
+                        for x in _list_value(item.get("dependencies"))
+                        if x is not None
+                    ],
+                    config=_dict_value(item.get("config")),
                 )
                 self.register_service(config)
             except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
                 logger.exception("Failed to register default service: %s", item)
 
-    def _iter_service_config_items(self) -> list[dict[str, Any]]:
+    def _iter_service_config_items(self) -> JsonRows:
         """Yield normalized service config items from canonical or legacy config."""
         if not isinstance(self._config, dict):
             return []
 
         legacy_items = self._config.get("default_services")
         if isinstance(legacy_items, list):
-            return [item for item in legacy_items if isinstance(item, dict)]
+            return [_dict_value(item) for item in legacy_items if isinstance(item, dict)]
 
         services_cfg = self._config.get("services")
         if not isinstance(services_cfg, dict):
             return []
 
         auto_start_set = {
-            str(item)
-            for item in self._config.get("auto_start", [])
-            if isinstance(item, (str, int, float))
+            str(item) for item in _list_value(self._config.get("auto_start")) if isinstance(item, (str, int, float))
         }
         default_restart_policy = self._config.get("restart_policy", RestartPolicy.ON_FAILURE.value)
         default_health_check_interval = self._config.get("health_check_interval", 30.0)
 
-        normalized: list[dict[str, Any]] = []
+        normalized: JsonRows = []
         for service_id, raw in services_cfg.items():
             if not isinstance(raw, dict):
                 continue
 
-            item = dict(raw)
+            item = _dict_value(raw)
             item.setdefault("service_id", str(service_id))
             item.setdefault("service_type", raw.get("type") or str(service_id))
             item.setdefault("display_name", raw.get("display_name") or raw.get("name") or str(service_id))
@@ -522,7 +555,7 @@ class BackgroundServiceManager:
             logger.error("Error restarting service %s: %s", service_id, e)
             return False
 
-    def get_service_status(self, service_id: str) -> dict[str, Any] | None:
+    def get_service_status(self, service_id: str) -> JsonDict | None:
         """Get service status information"""
         try:
             if service_id not in self._services:
@@ -547,10 +580,10 @@ class BackgroundServiceManager:
             logger.error("Error getting status for service %s: %s", service_id, e)
             return None
 
-    def get_all_services_status(self) -> dict[str, dict[str, Any]]:
+    def get_all_services_status(self) -> dict[str, JsonDict]:
         """Get status of all services"""
         try:
-            result = {}
+            result: dict[str, JsonDict] = {}
             for service_id in self._services:
                 status = self.get_service_status(service_id)
                 if status:

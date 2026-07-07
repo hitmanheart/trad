@@ -3,19 +3,56 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
 
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+DownloadParams = Mapping[str, object]
+
+
+def _string_value(params: Mapping[str, object], key: str, default: str = "") -> str:
+    value = params.get(key)
+    if value is None:
+        return default
+    return str(value)
+
+
+def _int_value(params: Mapping[str, object], key: str, default: int) -> int:
+    value = params.get(key)
+    if isinstance(value, int):
+        return int(value)
+    if not isinstance(value, str | bytes | bytearray):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _rows_from_payload(payload: object, key: str) -> JsonRows:
+    if not isinstance(payload, dict):
+        return []
+    rows = payload.get(key)
+    if not isinstance(rows, list):
+        return []
+    return [_dict_value(row) for row in rows if isinstance(row, dict)]
 
 
 class DataSource(ABC):
     """数据源抽象基类"""
 
     @abstractmethod
-    async def download_data(self, params: dict[str, Any]) -> list[dict]:
+    async def download_data(self, params: DownloadParams) -> JsonRows:
         """下载数据
 
         Args:
@@ -27,7 +64,7 @@ class DataSource(ABC):
         """
 
     @abstractmethod
-    def process_data(self, raw_data: list[dict]) -> list[dict]:
+    def process_data(self, raw_data: JsonRows) -> JsonRows:
         """处理原始数据
 
         Args:
@@ -42,7 +79,7 @@ class DataSource(ABC):
 class NewsDataSource(DataSource):
     """新闻数据源"""
 
-    def __init__(self, config: dict | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         """初始化新闻数据源
 
         Args:
@@ -50,10 +87,10 @@ class NewsDataSource(DataSource):
 
         """
         self.config = config or {}
-        self.base_url = self.config.get("base_url", "https://newsapi.org/v2")
-        self.api_key = self.config.get("api_key", "")
+        self.base_url = _string_value(self.config, "base_url", "https://newsapi.org/v2")
+        self.api_key = _string_value(self.config, "api_key")
 
-    async def download_data(self, params: dict[str, Any]) -> list[dict]:
+    async def download_data(self, params: DownloadParams) -> JsonRows:
         """下载新闻数据
 
         Args:
@@ -70,18 +107,17 @@ class NewsDataSource(DataSource):
                 response = await client.get(
                     f"{self.base_url}/everything",
                     params={
-                        "q": params.get("query", ""),
-                        "language": params.get("language", "zh"),
-                        "from": params.get("from_date"),
-                        "to": params.get("to_date"),
-                        "pageSize": params.get("page_size", 100),
+                        "q": _string_value(params, "query"),
+                        "language": _string_value(params, "language", "zh"),
+                        "from": _string_value(params, "from_date"),
+                        "to": _string_value(params, "to_date"),
+                        "pageSize": _int_value(params, "page_size", 100),
                         "apiKey": self.api_key,
                     },
                 )
 
                 if response.status_code == 200:
-                    data = response.json()
-                    return data.get("articles", [])
+                    return _rows_from_payload(response.json(), "articles")
                 logger.error("新闻数据下载失败: %s", response.status_code)
                 return []
 
@@ -89,7 +125,7 @@ class NewsDataSource(DataSource):
             logger.error("下载新闻数据时出错: %s", e)
             return []
 
-    def process_data(self, raw_data: list[dict]) -> list[dict]:
+    def process_data(self, raw_data: JsonRows) -> JsonRows:
         """处理新闻数据
 
         Args:
@@ -99,16 +135,17 @@ class NewsDataSource(DataSource):
             处理后的新闻数据
 
         """
-        processed_data = []
+        processed_data: JsonRows = []
 
         for article in raw_data:
+            source = _dict_value(article.get("source"))
             processed_article = {
                 "source_type": "news",
                 "title": article.get("title", ""),
                 "content": article.get("content", ""),
                 "url": article.get("url", ""),
                 "published_at": article.get("publishedAt", ""),
-                "source_name": article.get("source", {}).get("name", ""),
+                "source_name": source.get("name", ""),
                 "processed_at": datetime.now().isoformat(),
             }
             processed_data.append(processed_article)
@@ -119,7 +156,7 @@ class NewsDataSource(DataSource):
 class FinancialDataSource(DataSource):
     """金融数据源"""
 
-    def __init__(self, config: dict | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         """初始化金融数据源
 
         Args:
@@ -127,10 +164,14 @@ class FinancialDataSource(DataSource):
 
         """
         self.config = config or {}
-        self.base_url = self.config.get("base_url", "https://api.example.com/finance")
-        self.api_key = self.config.get("api_key", "")
+        self.base_url = _string_value(
+            self.config,
+            "base_url",
+            "https://api.example.com/finance",
+        )
+        self.api_key = _string_value(self.config, "api_key")
 
-    async def download_data(self, params: dict[str, Any]) -> list[dict]:
+    async def download_data(self, params: DownloadParams) -> JsonRows:
         """下载金融数据
 
         Args:
@@ -147,16 +188,15 @@ class FinancialDataSource(DataSource):
                 response = await client.get(
                     f"{self.base_url}/stocks",
                     params={
-                        "symbol": params.get("symbol", ""),
-                        "interval": params.get("interval", "1d"),
-                        "period": params.get("period", "1mo"),
+                        "symbol": _string_value(params, "symbol"),
+                        "interval": _string_value(params, "interval", "1d"),
+                        "period": _string_value(params, "period", "1mo"),
                         "apiKey": self.api_key,
                     },
                 )
 
                 if response.status_code == 200:
-                    data = response.json()
-                    return data.get("data", [])
+                    return _rows_from_payload(response.json(), "data")
                 logger.error("金融数据下载失败: %s", response.status_code)
                 return []
 
@@ -164,7 +204,7 @@ class FinancialDataSource(DataSource):
             logger.error("下载金融数据时出错: %s", e)
             return []
 
-    def process_data(self, raw_data: list[dict]) -> list[dict]:
+    def process_data(self, raw_data: JsonRows) -> JsonRows:
         """处理金融数据
 
         Args:
@@ -174,7 +214,7 @@ class FinancialDataSource(DataSource):
             处理后的金融数据
 
         """
-        processed_data = []
+        processed_data: JsonRows = []
 
         for item in raw_data:
             processed_item = {
@@ -193,7 +233,7 @@ class FinancialDataSource(DataSource):
 class UnifiedDataDownloader:
     """统一数据下载器"""
 
-    def __init__(self, config: dict | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         """初始化统一数据下载器
 
         Args:
@@ -207,10 +247,10 @@ class UnifiedDataDownloader:
     def _setup_data_sources(self) -> None:
         """设置数据源"""
         # 初始化默认数据源
-        self.data_sources["news"] = NewsDataSource(self.config.get("news", {}))
-        self.data_sources["finance"] = FinancialDataSource(self.config.get("finance", {}))
+        self.data_sources["news"] = NewsDataSource(_dict_value(self.config.get("news")))
+        self.data_sources["finance"] = FinancialDataSource(_dict_value(self.config.get("finance")))
 
-    async def download(self, source_type: str, params: dict[str, Any]) -> list[dict]:
+    async def download(self, source_type: str, params: DownloadParams) -> JsonRows:
         """下载数据
 
         Args:
@@ -267,8 +307,8 @@ class UnifiedDataDownloader:
         return False
 
     async def download_multiple(
-        self, download_tasks: list[tuple[str, dict[str, Any]]]
-    ) -> dict[str, list[dict]]:
+        self, download_tasks: list[tuple[str, DownloadParams]]
+    ) -> dict[str, JsonRows]:
         """并发下载多种数据
 
         Args:
@@ -278,7 +318,7 @@ class UnifiedDataDownloader:
             dict: 按数据源类型分组的处理后数据
 
         """
-        results = {}
+        results: dict[str, JsonRows] = {}
 
         # 创建下载任务
         tasks = []
@@ -301,7 +341,9 @@ class UnifiedDataDownloader:
 
 
 # 工厂函数
-def create_unified_data_downloader(config: dict | None = None) -> UnifiedDataDownloader:
+def create_unified_data_downloader(
+    config: Mapping[str, object] | None = None,
+) -> UnifiedDataDownloader:
     """创建统一数据下载器实例
 
     Args:

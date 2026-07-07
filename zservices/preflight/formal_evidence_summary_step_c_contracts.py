@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import TypedDict
 
 SELECTOR_PAIR_REVIEW_MATERIALITY_POLICY = "selector_repair_pair_materiality_v1"
 SELECTOR_PAIR_TOP10_DELTA_MATERIALITY_THRESHOLD = 0.002
@@ -100,7 +100,7 @@ _RL_STEP_C_SAME_WINDOW_REQUIRED_CHECKS: tuple[str, ...] = (
     "rl_closure_readiness_allows_formal_mainline_change",
 )
 
-_SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, Any]] = {
+_SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES: dict[str, dict[str, object]] = {
     "stable": {
         "hypothesis_id": "selector_stable_return_first_compounding_v1",
         "target_failure": "stable_s5_s6_risk_constraints_killed_front_row_profitability",

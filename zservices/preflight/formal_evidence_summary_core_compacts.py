@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, MutableMapping
-from typing import Any, TypedDict, TypeGuard, TypeVar
+from typing import TypedDict, TypeGuard, TypeVar
 
 from zservices.preflight.formal_evidence_summary_profit import (
     ProfitabilityGateCompact,
@@ -15,13 +15,14 @@ from zservices.preflight.formal_evidence_summary_profit import (
 )
 
 CompactRowT = TypeVar("CompactRowT")
+JsonDict = dict[str, object]
 
 
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -182,8 +183,19 @@ class StyleFitShadowCompact(TypedDict):
     by_trader: dict[str, StyleFitShadowCompactRow]
 
 
-def _as_float(value: Any) -> float | None:
+def _as_float(value: object) -> float | None:
     return float(value) if _is_number(value) else None
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float, str, bytes, bytearray)):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+    return default
 
 
 def _extract_metrics_compact(raw: object) -> MetricsCompact:
@@ -455,23 +467,24 @@ def _build_promotion_evidence_compact(raw: object) -> PromotionEvidenceCompact |
         "traders_with_governed": traders_with_governed if _is_number(traders_with_governed) else None,
         "avg_gov_minus_cand_ret": avg_gov_minus_cand_ret if _is_number(avg_gov_minus_cand_ret) else None,
     }
-    return {
+    out: PromotionEvidenceCompact = {
         "generated_at": str(raw.get("generated_at") or ""),
         "recommendation": {
             "status": str(recommendation.get("status") or ""),
             "decision": str(recommendation.get("decision") or ""),
             "reason": str(recommendation.get("reason") or ""),
-            "blockers": [str(item) for item in (recommendation.get("blockers") or []) if str(item or "").strip()],
+            "blockers": [str(item) for item in _as_list(recommendation.get("blockers")) if str(item or "").strip()],
         },
         "profitability_gate": _build_profitability_gate_compact(profitability_gate),
         "execution_sanity": _build_execution_sanity_compact(execution_sanity),
         "summary": summary_compact,
         "by_trader": compact_rows,
     }
+    return out
 
 
 def _build_compact_by_trader(
-    rows: Any,
+    rows: object,
     row_builder: Callable[[Mapping[str, object]], CompactRowT],
 ) -> dict[str, CompactRowT]:
     if not isinstance(rows, dict):
@@ -537,7 +550,7 @@ def _build_style_fit_shadow_compact(raw: object) -> StyleFitShadowCompact | None
         raw.get("per_trader"),
         _build_style_fit_shadow_compact_row,
     )
-    return {
+    out: StyleFitShadowCompact = {
         "generated_at": str(raw.get("generated_at") or ""),
         "as_of_date": str(raw.get("as_of_date") or ""),
         "evidence_mode": str(raw.get("evidence_mode") or ""),
@@ -545,15 +558,16 @@ def _build_style_fit_shadow_compact(raw: object) -> StyleFitShadowCompact | None
         "style_fit_source_mode": str(raw.get("style_fit_source_mode") or summary.get("style_fit_source_mode") or ""),
         "style_fit_shadow_status": str(raw.get("style_fit_shadow_status") or ""),
         "style_fit_shadow_model_load_status": str(raw.get("style_fit_shadow_model_load_status") or ""),
-        "style_fit_shadow_loaded_trader_count": int(raw.get("style_fit_shadow_loaded_trader_count") or 0),
+        "style_fit_shadow_loaded_trader_count": _as_int(raw.get("style_fit_shadow_loaded_trader_count")),
         "stock_selector_version_id": str(raw.get("stock_selector_version_id") or ""),
         "headline": str(summary.get("headline") or ""),
-        "available_trader_count": int(summary.get("available_trader_count") or 0),
-        "fit_trader_count": int(summary.get("fit_trader_count") or 0),
-        "mismatch_trader_count": int(summary.get("mismatch_trader_count") or 0),
+        "available_trader_count": _as_int(summary.get("available_trader_count")),
+        "fit_trader_count": _as_int(summary.get("fit_trader_count")),
+        "mismatch_trader_count": _as_int(summary.get("mismatch_trader_count")),
         "selector_version_id": str(summary.get("selector_version_id") or ""),
         "by_trader": compact_by_trader,
     }
+    return out
 
 
 
@@ -564,6 +578,7 @@ SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_as_list",
     "_is_number",
     "_as_float",
+    "_as_int",
     "_extract_metrics_compact",
     "_extract_delta_summary",
     "_copy_numeric_fields",

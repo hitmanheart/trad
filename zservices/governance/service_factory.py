@@ -11,9 +11,10 @@
 5. 配置统一分发
 """
 
+from collections.abc import Mapping
 from datetime import datetime
 from threading import Lock
-from typing import Any, Protocol, TypedDict, TypeVar
+from typing import Protocol, TypedDict, TypeVar
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types import ServiceHealthStatus
@@ -24,7 +25,7 @@ from zservices.governance.adapters.data_orchestrator_adapter import DataOrchestr
 from zservices.governance.adapters.unified_data_downloader_adapter import (
     UnifiedDataDownloaderAdapter,
 )
-from zservices.governance.service_base import ServiceGovernanceBase
+from zservices.governance.service_base import JsonDict, ServiceGovernanceBase
 
 TService = TypeVar("TService", bound=ServiceGovernanceBase)
 SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS = (
@@ -38,7 +39,7 @@ SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS = (
 
 
 class _ConfigManagerLike(Protocol):
-    def get_config(self, key: str, default: object | None = None) -> dict[str, Any]:
+    def get_config(self, key: str, default: object | None = None) -> object:
         """Return config mapping for a service key."""
 
 
@@ -48,7 +49,7 @@ class ServiceHealthSummary(TypedDict):
     degraded_count: int
     unhealthy_count: int
     unknown_count: int
-    services: dict[str, dict[str, Any]]
+    services: dict[str, JsonDict]
 
 
 class ServiceRegistry:
@@ -56,14 +57,14 @@ class ServiceRegistry:
 
     def __init__(self) -> None:
         self._services: dict[str, ServiceGovernanceBase] = {}
-        self._service_configs: dict[str, dict[str, Any]] = {}
+        self._service_configs: dict[str, JsonDict] = {}
         self._lock = Lock()
         self.logger = get_logger("ServiceRegistry")
 
     def register_service(
         self,
         service: ServiceGovernanceBase,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
     ) -> None:
         """注册服务实例
 
@@ -80,7 +81,7 @@ class ServiceRegistry:
 
             self._services[service_name] = service
             if config:
-                self._service_configs[service_name] = config
+                self._service_configs[service_name] = dict(config)
 
             self.logger.info("服务 %s 注册成功", service_name)
 
@@ -221,7 +222,7 @@ class ServiceGovernanceFactory:
         self,
         service_class: type[TService],
         service_name: str,
-        service_config: dict[str, Any] | None = None,
+        service_config: Mapping[str, object] | None = None,
         auto_register: bool = True,
         **kwargs: object,
     ) -> TService:
@@ -286,7 +287,7 @@ class ServiceGovernanceFactory:
     def register_service(
         self,
         service: ServiceGovernanceBase,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
     ) -> None:
         """注册服务实例到工厂注册表
 
@@ -312,8 +313,8 @@ class ServiceGovernanceFactory:
     def _merge_service_config(
         self,
         service_name: str,
-        service_config: dict[str, Any] | None,
-    ) -> dict[str, Any]:
+        service_config: Mapping[str, object] | None,
+    ) -> JsonDict:
         """合并服务配置
 
         Args:
@@ -328,7 +329,7 @@ class ServiceGovernanceFactory:
         raw_global_service_config = self.config_manager.get_config(f"services.{service_name}", {})
 
         # 合并配置（服务专用配置优先）
-        merged_config: dict[str, Any] = {}
+        merged_config: JsonDict = {}
         global_service_config = (
             dict(raw_global_service_config) if isinstance(raw_global_service_config, dict) else {}
         )
@@ -355,7 +356,7 @@ class ServiceGovernanceFactory:
         self,
         service_class: type[TService],
         service_name: str,
-        service_config: dict[str, Any] | None = None,
+        service_config: Mapping[str, object] | None = None,
         **kwargs: object,
     ) -> TService:
         """获取或创建服务实例，满足 IUnifiedServiceFactory 契约。"""
@@ -424,7 +425,7 @@ class ServiceGovernanceFactory:
     def create_unified_data_downloader_adapter(
         self,
         service_name: str = "unified_data_downloader",
-        service_config: dict[str, Any] | None = None,
+        service_config: Mapping[str, object] | None = None,
         auto_register: bool = True,
     ) -> UnifiedDataDownloaderAdapter:
         """创建统一数据下载器适配器
@@ -447,7 +448,7 @@ class ServiceGovernanceFactory:
     def create_data_operation_service_adapter(
         self,
         service_name: str = "data_operation_service",
-        service_config: dict[str, Any] | None = None,
+        service_config: Mapping[str, object] | None = None,
         auto_register: bool = True,
     ) -> DataOperationServiceAdapter:
         """创建数据操作服务适配器
@@ -470,7 +471,7 @@ class ServiceGovernanceFactory:
     def create_data_orchestrator_adapter(
         self,
         service_name: str = "data_orchestrator",
-        service_config: dict[str, Any] | None = None,
+        service_config: Mapping[str, object] | None = None,
         auto_register: bool = True,
     ) -> DataOrchestratorAdapter:
         """创建数据编排器适配器

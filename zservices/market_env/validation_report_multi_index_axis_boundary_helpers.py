@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
 
 import pandas as pd
 
@@ -19,23 +19,26 @@ from zservices.market_env.validation_report_utils import (
     _safe_float,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _as_dict(value: object) -> dict[str, Any]:
+
+def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _profile_metric_value(profile: dict[str, Any], metric_id: str) -> float | None:
+def _profile_metric_value(profile: Mapping[str, object], metric_id: str) -> float | None:
     if metric_id == "semantic_mismatch_rate":
         return _safe_float(profile.get("semantic_mismatch_rate"))
     if metric_id == "medium_volatility_boundary_share":
         volatility = _as_dict(profile.get("market_volatility_state_distribution"))
-        sample_count = int(profile.get("sample_count") or 0)
+        sample_count = int(_safe_float(profile.get("sample_count")) or 0)
         return (
-            float(int(volatility.get("medium") or 0) / sample_count)
+            float(int(_safe_float(volatility.get("medium")) or 0) / sample_count)
             if sample_count > 0
             else None
         )
@@ -51,20 +54,25 @@ def _profile_metric_value(profile: dict[str, Any], metric_id: str) -> float | No
     return None
 
 
-def _build_market_env_four_axis_repair_focus_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_market_env_four_axis_repair_focus_review(report: Mapping[str, object]) -> JsonDict:
     priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
     flatness = _as_dict(report.get("confidence_probability_flatness_calibration_review"))
     trend_transition = _as_dict(report.get("market_env_trend_transition_mainline_review"))
     transition_profile = _as_dict(report.get("transition_axis_miss_false_positive_profile_review"))
     market_sector = _as_dict(report.get("market_sector_state_framework_review"))
     axis_rows = _as_list(priority.get("axis_rows"))
-    axis_by_id = {
-        str(row.get("axis_id") or ""): row
-        for row in axis_rows
-        if isinstance(row, dict) and str(row.get("axis_id") or "")
-    }
+    axis_by_id: dict[str, JsonDict] = {}
+    for row in axis_rows:
+        source_row = _as_dict(row)
+        axis_id = str(source_row.get("axis_id") or "")
+        if axis_id:
+            axis_by_id[axis_id] = source_row
     flat_label_pairs = _as_list(flatness.get("top_flat_label_pair_rows"))
-    top_pairs = [row for row in flat_label_pairs[:3] if isinstance(row, dict)]
+    top_pairs: JsonRows = []
+    for row in flat_label_pairs[:3]:
+        source_row = _as_dict(row)
+        if source_row:
+            top_pairs.append(source_row)
     focus_specs = [
         {
             "axis_id": "trend_axis",
@@ -91,7 +99,7 @@ def _build_market_env_four_axis_repair_focus_review(report: dict[str, Any]) -> d
             "source_review": flatness.get("review_version"),
         },
     ]
-    focus_axis_rows: list[dict[str, Any]] = []
+    focus_axis_rows: JsonRows = []
     for spec in focus_specs:
         axis = _as_dict(axis_by_id.get(str(spec["axis_id"])))
         focus_axis_rows.append(
@@ -100,7 +108,7 @@ def _build_market_env_four_axis_repair_focus_review(report: dict[str, Any]) -> d
                 "axis_name": axis.get("axis_name"),
                 "priority_level": axis.get("priority_level"),
                 "gap_score": axis.get("gap_score"),
-                    "main_blockers": _as_list(axis.get("main_blockers")),
+                "main_blockers": _as_list(axis.get("main_blockers")),
                 "current_primary_metric": {
                     "metric": axis.get("primary_metric"),
                     "value": axis.get("primary_metric_value"),
@@ -115,7 +123,7 @@ def _build_market_env_four_axis_repair_focus_review(report: dict[str, Any]) -> d
                 ],
             }
         )
-    boundary_pair_to_axis_map: list[dict[str, Any]] = []
+    boundary_pair_to_axis_map: JsonRows = []
     for row in top_pairs:
         pair = str(row.get("pair") or "")
         mapped_axes = ["confidence_stability_axis"]
@@ -189,7 +197,7 @@ def _build_market_env_four_axis_repair_focus_review(report: dict[str, Any]) -> d
     }
 
 
-def _four_axis_boundary_candidate_profile(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _four_axis_boundary_candidate_profile(rows: JsonRows) -> JsonDict:
     profile = _boundary_fact_profile(rows)
     if not rows:
         return {
@@ -271,11 +279,11 @@ def _build_four_axis_candidate_rule_row(
     *,
     rule_id: str,
     human_read: str,
-    source_rows: list[dict[str, Any]],
-    selected_rows: list[dict[str, Any]],
+    source_rows: JsonRows,
+    selected_rows: JsonRows,
     rule: str,
     axis_ids: list[str],
-) -> dict[str, Any]:
+) -> JsonDict:
     source_count = int(len(source_rows))
     selected_count = int(len(selected_rows))
     return {
@@ -306,9 +314,9 @@ def _build_four_axis_candidate_rule_row(
 
 def _build_minimal_four_axis_candidate_rule_draft(
     *,
-    rows: list[dict[str, Any]],
+    rows: JsonRows,
     required_axes_represented: bool,
-) -> dict[str, Any]:
+) -> JsonDict:
     medium_semantic_low_conf = [
         row
         for row in rows
@@ -329,7 +337,10 @@ def _build_minimal_four_axis_candidate_rule_draft(
         and (
             bool(row.get("turn_overlap"))
             or str(row.get("market_trend_direction") or "").strip().lower() == "sideways"
-            or (_safe_float(row.get("top2_margin")) is not None and float(row.get("top2_margin") or 0.0) < 0.05)
+            or (
+                (top2_margin := _safe_float(row.get("top2_margin"))) is not None
+                and top2_margin < 0.05
+            )
         )
     ]
     rule_rows = [
@@ -371,7 +382,9 @@ def _build_minimal_four_axis_candidate_rule_draft(
         ),
     ]
     sample_count = int(len(rows))
-    active_rule_count = sum(1 for row in rule_rows if int(row.get("sample_count") or 0) > 0)
+    active_rule_count = sum(
+        1 for row in rule_rows if int(_safe_float(row.get("sample_count")) or 0) > 0
+    )
     medium_rule_share = (
         _safe_float(rule_rows[0].get("sample_share_within_boundary_scope")) if rule_rows else None
     )
@@ -449,7 +462,7 @@ def _build_minimal_four_axis_candidate_rule_draft(
     }
 
 
-def _four_axis_boundary_row_key(row: dict[str, Any]) -> tuple[str, str, str]:
+def _four_axis_boundary_row_key(row: Mapping[str, object]) -> tuple[str, str, str]:
     return (
         str(row.get("index_symbol") or ""),
         str(row.get("trade_date") or ""),
@@ -457,7 +470,7 @@ def _four_axis_boundary_row_key(row: dict[str, Any]) -> tuple[str, str, str]:
     )
 
 
-def _four_axis_minimal_rule_matches(rows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+def _four_axis_minimal_rule_matches(rows: JsonRows) -> dict[str, JsonRows]:
     return {
         "medium_volatility_semantic_mismatch_low_confidence_boundary": [
             row
@@ -479,7 +492,10 @@ def _four_axis_minimal_rule_matches(rows: list[dict[str, Any]]) -> dict[str, lis
             and (
                 bool(row.get("turn_overlap"))
                 or str(row.get("market_trend_direction") or "").strip().lower() == "sideways"
-                or (_safe_float(row.get("top2_margin")) is not None and float(row.get("top2_margin") or 0.0) < 0.05)
+                or (
+                    (top2_margin := _safe_float(row.get("top2_margin"))) is not None
+                    and top2_margin < 0.05
+                )
             )
         ],
     }
@@ -487,9 +503,9 @@ def _four_axis_minimal_rule_matches(rows: list[dict[str, Any]]) -> dict[str, lis
 
 def _build_minimal_four_axis_candidate_shadow_replay_review(
     *,
-    rows: list[dict[str, Any]],
-    rule_draft: dict[str, Any],
-) -> dict[str, Any]:
+    rows: JsonRows,
+    rule_draft: Mapping[str, object],
+) -> JsonDict:
     rule_matches = _four_axis_minimal_rule_matches(rows)
     explained_keys = {
         _four_axis_boundary_row_key(row)
@@ -505,7 +521,7 @@ def _build_minimal_four_axis_candidate_shadow_replay_review(
     baseline_profile = _four_axis_boundary_candidate_profile(rows)
     explained_profile = _four_axis_boundary_candidate_profile(explained_rows)
     residual_profile = _four_axis_boundary_candidate_profile(residual_rows)
-    metric_rows: list[dict[str, Any]] = []
+    metric_rows: JsonRows = []
     metric_definitions = [
         (
             "semantic_mismatch_rate",
@@ -559,11 +575,12 @@ def _build_minimal_four_axis_candidate_shadow_replay_review(
                 "current_status": current_status,
             }
         )
-    rule_replay_rows = []
-    for rule_row in rule_draft.get("candidate_rule_rows") or []:
-        if not isinstance(rule_row, dict):
+    rule_replay_rows: JsonRows = []
+    for rule_row in _as_list(rule_draft.get("candidate_rule_rows")):
+        source_rule_row = _as_dict(rule_row)
+        if not source_rule_row:
             continue
-        rule_id = str(rule_row.get("rule_id") or "")
+        rule_id = str(source_rule_row.get("rule_id") or "")
         matched_rows = rule_matches.get(rule_id, [])
         rule_replay_rows.append(
             {
@@ -627,19 +644,20 @@ def _build_minimal_four_axis_candidate_shadow_replay_review(
 
 def _build_boundary_exclusion_or_split_review(
     *,
-    rows: list[dict[str, Any]],
-    rule_draft: dict[str, Any],
-    shadow_replay: dict[str, Any],
-    medium_design_review: dict[str, Any],
-    flatness_review: dict[str, Any],
-    report_summary: dict[str, Any],
-) -> dict[str, Any]:
+    rows: JsonRows,
+    rule_draft: Mapping[str, object],
+    shadow_replay: Mapping[str, object],
+    medium_design_review: Mapping[str, object],
+    flatness_review: Mapping[str, object],
+    report_summary: Mapping[str, object],
+) -> JsonDict:
     rule_matches = _four_axis_minimal_rule_matches(rows)
-    rule_rows_by_id = {
-        str(row.get("rule_id") or ""): row
-        for row in (rule_draft.get("candidate_rule_rows") or [])
-        if isinstance(row, dict)
-    }
+    rule_rows_by_id: dict[str, JsonDict] = {}
+    for row in _as_list(rule_draft.get("candidate_rule_rows")):
+        source_row = _as_dict(row)
+        rule_id = str(source_row.get("rule_id") or "")
+        if rule_id:
+            rule_rows_by_id[rule_id] = source_row
     failed_shadow_negative_control = {
         "source": "market_env_shadow_candidate_failure_rootcause_review_v1",
         "failed_candidate": "probability_flatness_penalty_v1",
@@ -650,7 +668,7 @@ def _build_boundary_exclusion_or_split_review(
             "do_not_treat_semantic_agreement_improvement_as_sufficient",
         ],
     }
-    decision_specs: list[dict[str, Any]] = [
+    decision_specs: JsonRows = [
         {
             "rule_id": "medium_volatility_semantic_mismatch_low_confidence_boundary",
             "recommended_action": "split_before_any_weighting",
@@ -673,7 +691,7 @@ def _build_boundary_exclusion_or_split_review(
             "human_read": "震荡/转折观察样本天然低间隔，继续加权可能压平概率；只做观察或排除出重采样。",
         },
     ]
-    decision_rows: list[dict[str, Any]] = []
+    decision_rows: JsonRows = []
     for spec in decision_specs:
         rule_id = str(spec["rule_id"])
         matched_rows = rule_matches.get(rule_id, [])
@@ -700,7 +718,7 @@ def _build_boundary_exclusion_or_split_review(
             }
         )
     exclusion_count = sum(
-        int(row.get("sample_count") or 0)
+        int(_safe_float(row.get("sample_count")) or 0)
         for row in decision_rows
         if bool(row.get("exclude_from_resampling"))
     )
@@ -723,7 +741,7 @@ def _build_boundary_exclusion_or_split_review(
         ("short_state_run_rate", "lower_is_clearer"),
         ("turn_overlap_rate", "lower_is_clearer"),
     ]
-    exclusion_metric_rows: list[dict[str, Any]] = []
+    exclusion_metric_rows: JsonRows = []
     for metric_id, expected_direction in metric_definitions:
         before = _profile_metric_value(baseline_profile, metric_id)
         after = _profile_metric_value(remaining_profile, metric_id)

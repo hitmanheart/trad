@@ -7,10 +7,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypedDict
+from typing import TypedDict
+
+JsonObject = dict[str, object]
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonObject:
     return value if isinstance(value, dict) else {}
 
 
@@ -35,7 +37,7 @@ class ProfitabilityGateCompact(TypedDict):
 
 class ProfitLossLayerSummary(TypedDict, total=False):
     dominant_loss_layers: list[str]
-    aggregate: dict[str, Any]
+    aggregate: JsonObject
 
 
 class ProfitPathCompact(TypedDict):
@@ -44,7 +46,7 @@ class ProfitPathCompact(TypedDict):
     window_end: str
     headline: str
     loss_layer_status: str
-    aggregate: dict[str, Any]
+    aggregate: JsonObject
     dominant_loss_layers: list[str]
 
 
@@ -70,8 +72,17 @@ def _build_profitability_gate_compact(
         "blocks_formal_capital_action": False,
         "blocks_readonly_diagnostics": bool(profitability_gate.get("blocks_readonly_diagnostics")),
         "core_horizons": sorted([str(key) for key in list(by_horizon)]),
-        "min_weeks": int(config.get("min_weeks") or 0),
+        "min_weeks": _int_value(config.get("min_weeks")),
     }
+
+
+def _int_value(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _extract_profit_loss_layer_summary(profit_path: Mapping[str, object]) -> ProfitLossLayerSummary:

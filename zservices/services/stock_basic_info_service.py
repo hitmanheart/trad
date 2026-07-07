@@ -15,7 +15,6 @@
 
 import time
 from datetime import datetime, timedelta
-from typing import Any
 
 import pandas as pd
 
@@ -87,7 +86,7 @@ class StockBasicInfoService(IStockBasicInfoService):
         """"""
         self.logger = logger
 
-        self._memory_cache: dict[str, Any] = {}
+        self._memory_cache: dict[str, pd.DataFrame] = {}
         self._cache_timestamp: dict[str, datetime] = {}
 
         # TTL

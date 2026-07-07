@@ -12,9 +12,10 @@ from __future__ import annotations
 import json
 import os
 import pickle
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -24,6 +25,9 @@ from zservices.market_env.model_feature_contract import (
     MARKET_ENV_ACTIVE_FEATURE_PROFILE,
     get_market_env_model_feature_names,
 )
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 SCHEMA_VERSION = "market_env_regime_similarity_v1"
 FEATURE_SOURCE_VERSION = "market_env_daily_facts_model_features_v1"
@@ -40,7 +44,7 @@ def _default_output_root() -> Path:
     return Path("runtime_data")
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -49,7 +53,7 @@ def _write_last_and_history(
     *,
     out_last: Path,
     out_hist_dir: Path,
-    payload: dict[str, Any],
+    payload: Mapping[str, object],
     as_of_date: str,
     index_symbol: str,
 ) -> None:
@@ -58,7 +62,7 @@ def _write_last_and_history(
     _safe_write_json(out_hist_dir / f"{as_of_date or 'unknown'}__{index_symbol or 'unknown'}__{stamp}.json", payload)
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -68,10 +72,24 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     if not isinstance(value, dict):
         return {}
     return {str(key): item for key, item in value.items()}
+
+
+def _safe_float(value: object) -> float | None:
+    if value is None:
+        return None
+    if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(parsed):
+        return None
+    return parsed
 
 
 def _parse_probability_distribution(value: object) -> dict[str, float]:
@@ -94,7 +112,7 @@ def _parse_probability_distribution(value: object) -> dict[str, float]:
     return out
 
 
-def _build_probability_summary(row: dict[str, Any] | pd.Series) -> dict[str, Any]:
+def _build_probability_summary(row: Mapping[str, object] | pd.Series) -> JsonDict:
     distribution = _parse_probability_distribution(
         row.get("market_env_probability_distribution_json")
         or row.get("market_env_probability_distribution")
@@ -106,14 +124,14 @@ def _build_probability_summary(row: dict[str, Any] | pd.Series) -> dict[str, Any
     return build_market_env_axis_probability_read({})
 
 
-def _load_pointer(pointer_path: Path) -> dict[str, Any]:
+def _load_pointer(pointer_path: Path) -> JsonDict:
     payload = _try_read_json(pointer_path)
     if not isinstance(payload, dict):
         raise FileNotFoundError(f"market_env_daily_facts_pointer_missing:{pointer_path}")
     return payload
 
 
-def _pick_index_symbol(*, files_by_symbol: dict[str, Any], preferred: str | None) -> str:
+def _pick_index_symbol(*, files_by_symbol: Mapping[str, object], preferred: str | None) -> str:
     if preferred and preferred in files_by_symbol:
         return str(preferred)
     for symbol in ("000001.SH", "000300.SH", "000905.SH", "000852.SH"):
@@ -147,7 +165,7 @@ def generate_market_env_regime_similarity_report(
     write: bool = False,
     pointer_path: str | Path = DEFAULT_POINTER_PATH,
     output_root: str | Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     pointer_path = Path(pointer_path)
     output_root_path = Path(output_root) if output_root is not None else _default_output_root()
     out_last = output_root_path / "market_env_regime_similarity_last.json"
@@ -163,7 +181,7 @@ def generate_market_env_regime_similarity_report(
 
     feature_profile = str(pointer.get("model_feature_profile") or MARKET_ENV_ACTIVE_FEATURE_PROFILE)
     feature_names = list(get_market_env_model_feature_names(profile=feature_profile))
-    model_feature_count = int(pointer.get("model_feature_count") or len(feature_names))
+    model_feature_count = int(_safe_float(pointer.get("model_feature_count")) or len(feature_names))
 
     frame = pd.read_csv(csv_path)
     if "trade_date" not in frame.columns:
@@ -173,7 +191,7 @@ def generate_market_env_regime_similarity_report(
 
     missing_feature_names = [name for name in feature_names if name not in frame.columns]
     if missing_feature_names:
-        out = {
+        missing_feature_payload: JsonDict = {
             "schema_version": SCHEMA_VERSION,
             "generated_at": _utc_now_iso(),
             "status": "missing_feature_columns",
@@ -192,11 +210,11 @@ def generate_market_env_regime_similarity_report(
             _write_last_and_history(
                 out_last=out_last,
                 out_hist_dir=out_hist_dir,
-                payload=out,
+                payload=missing_feature_payload,
                 as_of_date=str(as_of_date or ""),
                 index_symbol=chosen_symbol,
             )
-        return out
+        return missing_feature_payload
 
     for name in feature_names:
         frame[name] = pd.to_numeric(frame[name], errors="coerce").fillna(0.0).astype(float)
@@ -221,18 +239,18 @@ def generate_market_env_regime_similarity_report(
         except (TypeError, ValueError, AttributeError):
             scaler_source = f"transform_failed:{scaler_source}"
 
-    similar_days: list[dict[str, Any]] = []
+    similar_days: JsonRows = []
     if len(history_matrix):
         distances = np.linalg.norm(history_matrix - target_vector[0], axis=1)
         history = history.assign(_distance=distances)
         history = history.sort_values("_distance", ascending=True).head(max(1, int(top_k)))
         for row in history.to_dict(orient="records"):
             row_payload = _dict_or_empty(row)
-            distance = float(row.get("_distance") or 0.0)
+            distance = float(_safe_float(row_payload.get("_distance")) or 0.0)
             probability_summary = _build_probability_summary(row_payload)
             similar_days.append(
                 {
-                    "trade_date": pd.Timestamp(row_payload["trade_date"]).date().isoformat(),
+                    "trade_date": pd.Timestamp(str(row_payload.get("trade_date") or "")).date().isoformat(),
                     "distance": distance,
                     "similarity_score": float(1.0 / (1.0 + max(distance, 0.0))),
                     **probability_summary,
@@ -241,7 +259,7 @@ def generate_market_env_regime_similarity_report(
 
     target_trade_date = pd.Timestamp(target_row["trade_date"]).date().isoformat()
     target_probability_summary = _build_probability_summary(target_row)
-    out = {
+    report_payload: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok",
@@ -269,11 +287,11 @@ def generate_market_env_regime_similarity_report(
         _write_last_and_history(
             out_last=out_last,
             out_hist_dir=out_hist_dir,
-            payload=out,
+            payload=report_payload,
             as_of_date=target_trade_date,
             index_symbol=chosen_symbol,
         )
-    return out
+    return report_payload
 
 
 __all__ = ["generate_market_env_regime_similarity_report"]

@@ -10,18 +10,22 @@
 4. 职责分离: 适配器只负责治理功能, 不改变业务逻辑
 """
 
+from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Any, Protocol
+from typing import Protocol
 
 # from zinfra.persistence.data_orchestrator import DataOrchestrator  # 模块不存在，暂时注释
 # from zinfra.persistence.data_service_registry import data_service_registry  # 模块不存在，暂时注释
 from share.types import DataType
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zservices.governance.service_base import (
+    JsonDict,
     ServiceGovernanceBase,
     ServiceHealthStatus,
     _ConfigManagerLike,
 )
+
+JsonRows = list[JsonDict]
 
 
 class _DataOrchestratorLike(Protocol):
@@ -34,11 +38,11 @@ class _DataOrchestratorLike(Protocol):
         start_date: date | None = None,
         end_date: date | None = None,
         **kwargs: object,
-    ) -> dict[str, Any]: ...
+    ) -> JsonDict: ...
 
     def get_supported_data_types(self) -> list[str]: ...
 
-    def get_orchestrator_status(self) -> dict[str, Any]: ...
+    def get_orchestrator_status(self) -> JsonDict: ...
 
 
 class DataOrchestratorAdapter(ServiceGovernanceBase):
@@ -54,7 +58,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
     def __init__(
         self,
         config_manager: _ConfigManagerLike | None = None,
-        service_config: dict[str, Any] | None = None,
+        service_config: Mapping[str, object] | None = None,
     ) -> None:
         """初始化数据编排器适配器
         Args:
@@ -62,13 +66,13 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             service_config: 服务特定配置
         """
         super().__init__(service_name="data_orchestrator", config_manager=config_manager)
-        self._service_config: dict[str, Any] = service_config or {}
+        self._service_config: JsonDict = dict(service_config or {})
 
         self._orchestrator: _DataOrchestratorLike | None = None
         self._initialization_error: str | None = None
 
         # 配置参数
-        self._config = {
+        self._config: JsonDict = {
             "enabled": True,
             "auto_initialize": True,
             "health_check_interval": 60,  # 秒
@@ -130,12 +134,12 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
 
             return False
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         """执行健康检查
         Returns:
             健康状态信息字典（必须包含 status 字段）
         """
-        health_info: dict[str, Any] = {
+        health_info: JsonDict = {
             "service_name": self.service_name,
             "check_time": datetime.now().isoformat(),
         }
@@ -210,8 +214,8 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
         symbols: list[str] | None = None,
         start_date: date | None = None,
         end_date: date | None = None,
-        **kwargs,
-    ) -> dict[str, Any]:
+        **kwargs: object,
+    ) -> JsonDict:
         """编排数据下载流程（带治理功能）
         Args:
             data_types: 数据类型列表
@@ -221,7 +225,7 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             **kwargs: 其他参数
 
         Returns:
-            Dict[str, Any]: 下载结果
+            JsonDict: 下载结果
 
         """
         trace_id = generate_trace_id()
@@ -252,6 +256,9 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
                 end_date=end_date,
                 **kwargs,
             )
+            result_payload: JsonDict = {str(key): value for key, value in result.items()}
+            errors = result_payload.get("errors")
+            download_results = result_payload.get("download_results")
 
             # 审计日志记录结果
             audit_logger.info(
@@ -259,13 +266,15 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
                 event="data_download_success",
                 trace_id=trace_id,
                 data={
-                    "success": result.get("success", False),
-                    "errors_count": len(result.get("errors", [])),
-                    "download_results_count": len(result.get("download_results", {})),
+                    "success": result_payload.get("success", False),
+                    "errors_count": len(errors) if isinstance(errors, list) else 0,
+                    "download_results_count": len(download_results)
+                    if isinstance(download_results, dict)
+                    else 0,
                 },
             )
 
-            return result
+            return result_payload
 
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             error_msg = f"数据下载编排失败: {e}"
@@ -306,14 +315,14 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
             self.logger.error("获取支持的数据类型失败: %s", e, exc_info=True)
             return []
 
-    def get_orchestrator_status(self) -> dict[str, Any]:
+    def get_orchestrator_status(self) -> JsonDict:
         """获取编排器状态信息
         Returns:
-            Dict[str, Any]: 状态信息
+            JsonDict: 状态信息
         """
         try:
             orchestrator = self.get_orchestrator()
-            base_status = {
+            base_status: JsonDict = {
                 "service_name": self.service_name,
                 "health_status": self._health_status.value,
                 "initialized": orchestrator is not None,

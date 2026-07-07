@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -28,18 +29,20 @@ _DOWN_ENVS = {"bear_market", "trend_down"}
 _HIGH_VOL_ENVS = {"high_volatility", "volatile_sideways"}
 _LOW_VOL_ENVS = {"low_volatility", "calm_sideways"}
 _NEUTRAL_ENVS = {"neutral", "range_bound"}
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _load_json(path: Path) -> dict[str, Any] | None:
+def _load_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -61,6 +64,16 @@ def _safe_float(value: object) -> float | None:
         return out
     except (TypeError, ValueError, OverflowError):
         return None
+
+
+def _safe_int(value: object, default: int = 0) -> int:
+    raw = value if value is not None else default
+    if not isinstance(raw, (str, bytes, bytearray, int, float, np.integer, np.floating)):
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 def _normalize_env_label(value: object) -> str:
@@ -113,12 +126,12 @@ def _normalize_trend_sign(env_label: str, trend_direction: object) -> int:
     return 0
 
 
-def _load_pointer_payload(pointer_path: Path = MARKET_ENV_DAILY_FACTS_LAST_PATH) -> dict[str, Any]:
+def _load_pointer_payload(pointer_path: Path = MARKET_ENV_DAILY_FACTS_LAST_PATH) -> JsonDict:
     payload = _load_json(pointer_path)
     return payload if isinstance(payload, dict) else {}
 
 
-def _load_market_breadth_daily_snapshot(*, as_of_date: str) -> tuple[dict[str, Any] | None, str | None]:
+def _load_market_breadth_daily_snapshot(*, as_of_date: str) -> tuple[JsonDict | None, str | None]:
     day = str(as_of_date or "").strip()
     if day and MARKET_BREADTH_DAILY_HISTORY_DIR.exists():
         history_files: list[Path] = []
@@ -136,14 +149,14 @@ def _load_market_breadth_daily_snapshot(*, as_of_date: str) -> tuple[dict[str, A
     return None, None
 
 
-def _load_sector_env_validation_snapshot() -> tuple[dict[str, Any] | None, str | None]:
+def _load_sector_env_validation_snapshot() -> tuple[JsonDict | None, str | None]:
     payload = _load_json(SECTOR_ENV_VALIDATION_LAST_PATH)
     if isinstance(payload, dict):
         return payload, str(SECTOR_ENV_VALIDATION_LAST_PATH).replace("\\", "/")
     return None, None
 
 
-def _probability_top1_label(value: Any) -> str:
+def _probability_top1_label(value: object) -> str:
     distribution = _parse_probability_distribution_for_label(value)
     if not distribution:
         return "unknown"
@@ -295,12 +308,12 @@ def _summarize_future_by_label(
     frame: pd.DataFrame,
     labels: pd.Series,
     horizons: tuple[int, ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     labeled = frame.copy()
     labeled["candidate_environment"] = labels.reindex(frame.index).astype("object")
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for env, group in labeled.groupby("candidate_environment", dropna=False):
-        summary: dict[str, Any] = {"count": int(len(group))}
+        summary: JsonDict = {"count": int(len(group))}
         for horizon in horizons:
             ret_col = f"future_{int(horizon)}d_return"
             dd_col = f"future_{int(horizon)}d_max_drawdown"
@@ -370,7 +383,7 @@ def _parse_probability_distribution(value: object) -> dict[str, float] | None:
     return parsed or None
 
 
-def _mean_metric(rows: list[dict[str, Any]], key: str) -> float | None:
+def _mean_metric(rows: list[Mapping[str, object]], key: str) -> float | None:
     values: list[float] = []
     for row in rows:
         value = _safe_float(row.get(key))
@@ -383,7 +396,7 @@ def _normalize_boundary_pair_text(value: object) -> str:
     return str(value or "").replace(" ", "").replace("->", "->")
 
 
-def _shadow_candidate_rows_to_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
+def _shadow_candidate_rows_to_frame(rows: JsonRows) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()
     frame = pd.DataFrame(rows)
@@ -407,7 +420,7 @@ def _shadow_candidate_rows_to_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
     return frame.dropna(subset=["trade_date"]).sort_values("trade_date").reset_index(drop=True)
 
 
-def _candidate_metric_from_summary(summary: dict[str, Any], candidate_id: str) -> dict[str, Any]:
+def _candidate_metric_from_summary(summary: Mapping[str, object], candidate_id: str) -> JsonDict:
     raw_metrics = summary.get("candidate_metrics")
     metrics = raw_metrics if isinstance(raw_metrics, list) else []
     for row in metrics:
@@ -416,7 +429,7 @@ def _candidate_metric_from_summary(summary: dict[str, Any], candidate_id: str) -
     return {}
 
 
-def _metrics_by_candidate_id(metrics_rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _metrics_by_candidate_id(metrics_rows: JsonRows) -> dict[str, JsonDict]:
     return {str(row.get("shadow_candidate_id") or ""): row for row in metrics_rows if isinstance(row, dict)}
 
 
@@ -431,7 +444,7 @@ def _summarize_shadow_candidate_validation_window(
     frame: pd.DataFrame,
     window_id: str,
     window_type: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     if frame.empty:
         return {
             "window_id": str(window_id),
@@ -442,7 +455,7 @@ def _summarize_shadow_candidate_validation_window(
             "candidate_label_distribution": {},
             "candidate_metrics": [],
         }
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for label, group in frame.groupby("shadow_candidate_label", dropna=False):
         ret_5 = _numeric_column_or_empty(group, "future_5d_return_validation_only")
         ret_20 = _numeric_column_or_empty(group, "future_20d_return_validation_only")
@@ -467,7 +480,7 @@ def _summarize_shadow_candidate_validation_window(
                 ),
             }
         )
-    rows = sorted(rows, key=lambda item: int(item.get("sample_count") or 0), reverse=True)
+    rows = sorted(rows, key=lambda item: _safe_int(item.get("sample_count")), reverse=True)
     return {
         "window_id": str(window_id),
         "window_type": str(window_type),

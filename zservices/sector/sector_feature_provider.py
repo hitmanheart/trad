@@ -14,7 +14,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
@@ -26,6 +26,7 @@ logger = get_logger(__name__)
 
 _SECTOR_FEATURE_PROVIDER_CACHE_SCHEMA_VERSION = 1
 SECTOR_FEATURE_PROVIDER_CACHE_ROOT_ENV = "SECTOR_FEATURE_PROVIDER_CACHE_ROOT"
+JsonDict = dict[str, object]
 
 
 def _resolve_sector_feature_provider_cache_root() -> Path:
@@ -51,7 +52,7 @@ def _get_sector_feature_provider_cache_dir(kind: str) -> Path:
 def _build_sector_feature_provider_cache_path(
     *,
     kind: str,
-    payload: dict[str, Any],
+    payload: JsonDict,
     cache_root: Path | None = None,
 ) -> Path:
     root = Path(cache_root) if cache_root is not None else _get_sector_feature_provider_cache_dir(kind)
@@ -91,11 +92,15 @@ def _best_effort_write_cached_frame(path: Path | None, df: pd.DataFrame | None) 
         return
 
 
-def load_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> dict[str, Any]:
+def _dict_value(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def load_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> JsonDict:
     """读取 sector_env latest 校准快照（facts-only）。"""
 
     path = last_path or (Path("runtime_data") / "sector_env_model_last.json")
-    default_payload = {
+    default_payload: JsonDict = {
         "ready": False,
         "status": "default",
         "reason": "sector_env_model_last_missing",
@@ -121,7 +126,7 @@ def load_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> di
             "reason": "sector_env_model_last_invalid_payload",
         }
     raw_calibration = payload.get("calibration")
-    calibration = raw_calibration if isinstance(raw_calibration, dict) else {}
+    calibration = _dict_value(raw_calibration)
     ready = bool(calibration)
     return {
         "ready": bool(ready),
@@ -129,7 +134,7 @@ def load_sector_env_calibration_snapshot(*, last_path: Path | None = None) -> di
         "reason": "" if ready else "sector_env_calibration_missing",
         "model_version_id": str(payload.get("model_version_id") or ""),
         "artifact_path": str(payload.get("artifact_path") or ""),
-        "calibration": dict(calibration),
+        "calibration": calibration,
         "source": str(path).replace("\\", "/"),
     }
 
@@ -556,7 +561,7 @@ class SectorFeatureProvider:
         self._member_snapshot_missing_reason = "sector_member_snapshot_missing_for_requested_date"
         return pd.DataFrame()
 
-    def diagnostics(self) -> dict[str, Any]:
+    def diagnostics(self) -> JsonDict:
         """仅用于诊断/证据输出，不作为 SSOT。
 
         - member_snapshot_missing_reason：请求日期没有可用成员快照时的显式原因。

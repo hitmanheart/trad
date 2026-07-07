@@ -3,8 +3,8 @@
 实现IDataValidationService接口并包装统一验证服务以提供标准化的验证接口
 """
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -16,6 +16,17 @@ from share.types.validation_types import ValidationResult
 from zinfra.logging import get_logger
 from zservices.interfaces.i_data_orchestrator import IDataValidationService
 from zservices.validation.validation_service_factory import validation_service_factory
+
+JsonDict = dict[str, object]
+
+
+def _call_validation_report(
+    method: Callable[..., ValidationReport],
+    *args: object,
+    **kwargs: object,
+) -> ValidationReport:
+    """集中封装迁移期验证服务的动态扩展参数透传。"""
+    return method(*args, **kwargs)
 
 
 class DataValidationServiceImpl(IDataValidationService):
@@ -47,7 +58,7 @@ class DataValidationServiceImpl(IDataValidationService):
             self.logger.error("健康检查失败: %s", e)
             return False
 
-    def validate_data(self, data_type: DataType, data_path: str, **kwargs) -> dict[str, Any]:
+    def validate_data(self, data_type: DataType, data_path: str, **kwargs: object) -> JsonDict:
         """验证数据(向后兼容方法)
 
         Args:
@@ -64,14 +75,16 @@ class DataValidationServiceImpl(IDataValidationService):
             # 根据路径类型选择相应的验证方法
             path = Path(data_path)
             if path.is_file():
-                report = self._unified_service.validate_file(
+                report = _call_validation_report(
+                    self._unified_service.validate_file,
                     data_path,
                     data_type_str,
                     **kwargs,
                 )
                 result = self._convert_validation_report(report, data_type_str)
             elif path.is_dir():
-                report = self._unified_service.validate_directory(
+                report = _call_validation_report(
+                    self._unified_service.validate_directory,
                     data_path,
                     data_type_str,
                     **kwargs,
@@ -92,7 +105,7 @@ class DataValidationServiceImpl(IDataValidationService):
                 "metadata": {"data_type": str(data_type), "exception": str(e)},
             }
 
-    def validate_dataframe(self, data: pd.DataFrame, data_type: str, **kwargs) -> dict[str, Any]:
+    def validate_dataframe(self, data: pd.DataFrame, data_type: str, **kwargs: object) -> JsonDict:
         """验证DataFrame数据
         Args:
             data: 要验证的DataFrame
@@ -102,7 +115,12 @@ class DataValidationServiceImpl(IDataValidationService):
             验证结果字典
         """
         try:
-            report = self._unified_service.validate_dataframe(data, data_type, **kwargs)
+            report = _call_validation_report(
+                self._unified_service.validate_dataframe,
+                data,
+                data_type,
+                **kwargs,
+            )
             result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
@@ -114,7 +132,7 @@ class DataValidationServiceImpl(IDataValidationService):
                 "metadata": {"data_type": data_type, "exception": str(e)},
             }
 
-    def validate_file(self, file_path: str, data_type: str, **kwargs) -> dict[str, Any]:
+    def validate_file(self, file_path: str, data_type: str, **kwargs: object) -> JsonDict:
         """验证文件数据
         Args:
             file_path: 文件路径
@@ -124,7 +142,12 @@ class DataValidationServiceImpl(IDataValidationService):
             验证结果字典
         """
         try:
-            report = self._unified_service.validate_file(file_path, data_type, **kwargs)
+            report = _call_validation_report(
+                self._unified_service.validate_file,
+                file_path,
+                data_type,
+                **kwargs,
+            )
             result = self._convert_validation_report(report, data_type)
             return self._convert_validation_result(result)
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
@@ -136,7 +159,7 @@ class DataValidationServiceImpl(IDataValidationService):
                 "metadata": {"data_type": data_type, "exception": str(e)},
             }
 
-    def validate_directory(self, directory_path: str, data_type: str, **kwargs) -> dict[str, Any]:
+    def validate_directory(self, directory_path: str, data_type: str, **kwargs: object) -> JsonDict:
         """验证目录数据
         Args:
             directory_path: 目录路径
@@ -146,7 +169,8 @@ class DataValidationServiceImpl(IDataValidationService):
             验证结果字典
         """
         try:
-            report = self._unified_service.validate_directory(
+            report = _call_validation_report(
+                self._unified_service.validate_directory,
                 directory_path,
                 data_type,
                 **kwargs,
@@ -195,7 +219,7 @@ class DataValidationServiceImpl(IDataValidationService):
             elif severity_name == "WARNING":
                 warnings.append(getattr(issue, "message", str(issue)))
 
-        context: dict[str, Any] = {
+        context: JsonDict = {
             "data_type": data_type,
             "total_files": getattr(report, "total_files", 0),
             "passed_files": getattr(report, "passed_files", 0),
@@ -215,7 +239,7 @@ class DataValidationServiceImpl(IDataValidationService):
             context=context,
         )
 
-    def _convert_validation_result(self, result: ValidationResult) -> dict[str, Any]:
+    def _convert_validation_result(self, result: ValidationResult) -> JsonDict:
         """转换 ValidationResult 到字典格式（保持 IDataValidationService 兼容口径）。"""
         return {
             "is_valid": result.is_valid,
@@ -259,6 +283,7 @@ class DataValidationServiceImpl(IDataValidationService):
         self._unified_service.clear_cache()
         self.logger.info("验证结果缓存已清空")
 
-    def get_performance_metrics(self) -> dict[str, Any]:
+    def get_performance_metrics(self) -> JsonDict:
         """获取性能指标"""
-        return self._unified_service.get_performance_metrics()
+        metrics = self._unified_service.get_performance_metrics()
+        return {str(key): value for key, value in metrics.items()}

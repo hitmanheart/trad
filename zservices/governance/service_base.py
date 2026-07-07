@@ -13,10 +13,10 @@
 
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from functools import wraps
-from typing import Any, Protocol
+from typing import Protocol
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 
@@ -45,6 +45,9 @@ SERVICE_GOVERNANCE_OPERATION_EXCEPTIONS = (
 
 class _ConfigManagerLike(Protocol):
     def get_config(self, key: str, default: object | None = None) -> object: ...
+
+
+JsonDict = dict[str, object]
 
 
 class ServiceGovernanceBase(ABC):
@@ -107,7 +110,7 @@ class ServiceGovernanceBase(ABC):
         self,
         operation: str,
         result: str = "success",
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, object] | None = None,
         trace_id: str | None = None,
         level: AuditLevel | str = AuditLevel.INFO,
     ) -> str:
@@ -124,7 +127,11 @@ class ServiceGovernanceBase(ABC):
             trace_id: 追踪ID
 
         """
-        audit_data = {"service_name": self.service_name, "operation": operation, "result": result}
+        audit_data: JsonDict = {
+            "service_name": self.service_name,
+            "operation": operation,
+            "result": result,
+        }
 
         if data:
             audit_data.update(data)
@@ -142,7 +149,7 @@ class ServiceGovernanceBase(ABC):
         operation: str,
         exception: Exception,
         trace_id: str | None = None,
-        additional_data: dict[str, Any] | None = None,
+        additional_data: Mapping[str, object] | None = None,
     ) -> str:
         """记录异常审计日志
 
@@ -156,7 +163,7 @@ class ServiceGovernanceBase(ABC):
             trace_id: 追踪ID
 
         """
-        exception_data = {"service_name": self.service_name, "operation": operation}
+        exception_data: JsonDict = {"service_name": self.service_name, "operation": operation}
 
         if additional_data:
             exception_data.update(additional_data)
@@ -169,7 +176,7 @@ class ServiceGovernanceBase(ABC):
         )
         return generate_trace_id()  # 返回一个trace_id
 
-    def _audit_service_lifecycle(self, event: str, data: dict[str, Any] | None = None) -> str:
+    def _audit_service_lifecycle(self, event: str, data: Mapping[str, object] | None = None) -> str:
         """记录服务生命周期审计日志
 
         Args:
@@ -180,7 +187,7 @@ class ServiceGovernanceBase(ABC):
             trace_id: 追踪ID
 
         """
-        lifecycle_data = {"service_name": self.service_name, "event": event}
+        lifecycle_data: JsonDict = {"service_name": self.service_name, "event": event}
 
         if data:
             lifecycle_data.update(data)
@@ -245,7 +252,7 @@ class ServiceGovernanceBase(ABC):
 
         return decorator
 
-    def check_health(self) -> dict[str, Any]:
+    def check_health(self) -> JsonDict:
         """检查服务健康状态
         Returns:
             健康状态信息
@@ -255,7 +262,10 @@ class ServiceGovernanceBase(ABC):
             health_info = self._perform_health_check()
 
             # 更新健康状态
-            self._health_status = health_info.get("status", ServiceHealthStatus.UNKNOWN)
+            status_raw = health_info.get("status", ServiceHealthStatus.UNKNOWN)
+            self._health_status = (
+                status_raw if isinstance(status_raw, ServiceHealthStatus) else ServiceHealthStatus.UNKNOWN
+            )
             self._last_health_check = datetime.now()
 
             # 记录健康检查结果
@@ -267,7 +277,7 @@ class ServiceGovernanceBase(ABC):
             self._health_status = ServiceHealthStatus.UNHEALTHY
             self._last_health_check = datetime.now()
 
-            error_info = {
+            error_info: JsonDict = {
                 "status": ServiceHealthStatus.UNHEALTHY,
                 "error": str(e),
                 "check_time": self._last_health_check.isoformat(),
@@ -278,7 +288,7 @@ class ServiceGovernanceBase(ABC):
             return error_info
 
     @abstractmethod
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         """执行具体的健康检查逻辑
 
         子类必须实现此方法来定义具体的健康检查逻辑
@@ -288,7 +298,7 @@ class ServiceGovernanceBase(ABC):
 
         """
 
-    def get_service_info(self) -> dict[str, Any]:
+    def get_service_info(self) -> JsonDict:
         """获取服务基本信息
 
         Returns:

@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, TypedDict
 
 from zservices.preflight.formal_evidence_summary_core_compacts import _as_dict, _as_list
 from zservices.preflight.formal_evidence_summary_rl_mainline_io import (
@@ -14,15 +15,65 @@ from zservices.preflight.formal_evidence_summary_rl_mainline_io import (
 )
 
 
+class SelectorPairReviewRow(TypedDict, total=False):
+    trader_type: str
+    review_status: str
+    adoption_recommendation: str
+    paired_control_run_id: str
+    candidate_run_id: str
+    candidate_weighted_top10_avg_return: object
+    candidate_weighted_total_score: object
+
+
+class PairEvidenceBySelectedTraderRow(TypedDict, total=False):
+    trader_type: str
+    review_status: str
+    adoption_recommendation: str
+    paired_control_run_id: str
+    candidate_run_id: str
+    candidate_weighted_top10_avg_return: object
+    candidate_weighted_total_score: object
+    next_required_action: str
+
+
+class PriorityMoneyBehaviorSummary(TypedDict):
+    status: str
+    behavior_source: str
+    consumers: list[str]
+    guardrails: list[str]
+
+
+class PriorityFieldDeletionSummary(TypedDict):
+    status: str
+    shared_contract_fields_kept: list[str]
+    runtime_outputs_stopped: list[str]
+    legacy_readout_unsupported_fields: list[str]
+    result: str
+    future_condition: str
+
+
+class PriorityTrainingSurfaceSummary(TypedDict):
+    status: str
+    frozen_surfaces: list[str]
+    future_condition: str
+
+
+class PriorityClosureSummary(TypedDict):
+    status: str
+    priority_1_money_behavior: PriorityMoneyBehaviorSummary
+    priority_2_field_deletion: PriorityFieldDeletionSummary
+    priority_3_training_surface: PriorityTrainingSurfaceSummary
+
+
 def _clean_string_list(values: Any) -> list[str]:
     return [str(item or "") for item in (values or []) if str(item or "")]
 
 
-def _zero_behavior_cleanup_allowed(row: dict[str, Any]) -> bool:
+def _zero_behavior_cleanup_allowed(row: Mapping[str, object]) -> bool:
     return bool(row.get("zero_behavior_cleanup_allowed", row.get("zero_behavior_apply_allowed", False)))
 
 
-def _zero_behavior_cleanup_blockers(row: dict[str, Any]) -> list[str]:
+def _zero_behavior_cleanup_blockers(row: Mapping[str, object]) -> list[str]:
     return _clean_string_list(row.get("zero_behavior_cleanup_blockers", row.get("zero_behavior_blockers")))
 
 
@@ -71,14 +122,14 @@ _LAYER4_TEAM_GATE_FORBIDDEN_FEEDBACK_TO_RL = [
 def _build_pair_evidence_by_selected_trader(
     *,
     selected_repair_traders: list[str],
-    pair_reviews: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+    pair_reviews: Sequence[Mapping[str, object]],
+) -> list[PairEvidenceBySelectedTraderRow]:
     pair_reviews_by_trader = {
         str(row.get("trader_type") or ""): row
         for row in pair_reviews
-        if isinstance(row, dict) and str(row.get("trader_type") or "")
+        if str(row.get("trader_type") or "")
     }
-    pair_evidence_by_selected_trader: list[dict[str, Any]] = []
+    pair_evidence_by_selected_trader: list[PairEvidenceBySelectedTraderRow] = []
     for trader_type in selected_repair_traders:
         review = pair_reviews_by_trader.get(trader_type, {})
         adoption_recommendation = str(
@@ -104,7 +155,7 @@ def _build_pair_evidence_by_selected_trader(
 def _resolve_paired_control_evidence_status(
     *,
     selected_repair_traders: list[str],
-    pair_evidence_by_selected_trader: list[dict[str, Any]],
+    pair_evidence_by_selected_trader: Sequence[Mapping[str, object]],
 ) -> str:
     selected_review_statuses = {
         str(item.get("adoption_recommendation") or "")
@@ -127,7 +178,7 @@ def _resolve_paired_control_evidence_status(
 def _build_priority_1_to_3_closure_summary(
     *,
     legacy_learning_intent_unsupported_fields: list[str],
-) -> dict[str, Any]:
+) -> PriorityClosureSummary:
     return {
         "status": "complete_scoped_behavior_release_deletion_review_closed_training_contract_frozen",
         "priority_1_money_behavior": {
@@ -169,10 +220,10 @@ def _build_priority_1_to_3_closure_summary(
 
 def _build_rl_responsibility_migration_progress_summary(
     *,
-    layer_rows: dict[str, dict[str, Any]],
-    step_c_field_matrix: dict[str, Any],
-    held_action_h3_stage_completion: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    layer_rows: Mapping[str, Mapping[str, object]],
+    step_c_field_matrix: Mapping[str, object],
+    held_action_h3_stage_completion: Mapping[str, object] | None = None,
+) -> dict[str, object]:
     layer1 = _as_dict(layer_rows.get("layer_1_selector_upstream_candidate_quality"))
     layer2 = _as_dict(layer_rows.get("layer_2_style_fit_held_action_score"))
     layer3 = _as_dict(layer_rows.get("layer_3_posterior_position_confidence"))

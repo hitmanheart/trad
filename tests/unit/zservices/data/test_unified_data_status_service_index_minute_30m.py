@@ -13,9 +13,12 @@ from config.data_download_config import (
     D_STAGE_INITIAL_DOWNLOAD_SAFE_TYPES,
     DAILY_UPDATE_DATA_TYPES,
 )
+from share.types import DataStatusLevel
 from share.types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.data_download_web_service import DataDownloadWebService
+from zservices.data.unified_data_status_service import DataGapInfo
+from zservices.data.unified_data_status_service import DataStatusInfo
 from zservices.data.unified_data_status_service import UnifiedDataStatusService
 
 
@@ -164,4 +167,100 @@ def test_build_unknown_data_type_status_row() -> None:
         "data_type": "mystery_type",
         "available": False,
         "missing_reason": "unknown_data_type",
+    }
+
+
+def test_convert_gaps_to_ui_format_keeps_legacy_gap_days_compatible() -> None:
+    class LegacyGap:
+        symbol = "000002.SZ"
+        start_date = "2026-01-03"
+        end_date = "2026-01-04"
+        gap_days = "2"
+        priority = "high"
+        data_type = "stock"
+
+    rows = UnifiedDataStatusService.convert_gaps_to_ui_format(
+        [
+            {"symbol": "000001.SZ", "gap_days": "3", "priority": "medium"},
+            DataGapInfo(
+                symbol="000300.SH",
+                start_date="2026-01-01",
+                end_date="2026-01-02",
+                missing_days=1,
+                priority="low",
+            ),
+            LegacyGap(),
+        ]
+    )
+
+    assert rows == [
+        {"symbol": "000001.SZ", "priority": "medium", "missing_days": "3"},
+        {
+            "symbol": "000300.SH",
+            "start_date": "2026-01-01",
+            "end_date": "2026-01-02",
+            "missing_days": 1,
+            "priority": "low",
+        },
+        {
+            "symbol": "000002.SZ",
+            "start_date": "2026-01-03",
+            "end_date": "2026-01-04",
+            "missing_days": 2,
+            "priority": "high",
+            "data_type": "stock",
+        },
+    ]
+
+
+def test_data_status_info_to_dict_accepts_ui_gap_rows() -> None:
+    status = DataStatusInfo(
+        status_level=DataStatusLevel.PARTIAL,
+        message="发现缺口",
+        gaps=[
+            {
+                "symbol": "000001.SZ",
+                "start_date": "2026-01-01",
+                "end_date": "2026-01-02",
+                "missing_days": 1,
+                "priority": "medium",
+            }
+        ],
+        total_symbols=1,
+        symbols_with_gaps=1,
+        total_missing_days=1,
+    )
+
+    payload = status.to_dict()
+
+    assert payload["gaps"] == [
+        {
+            "symbol": "000001.SZ",
+            "start_date": "2026-01-01",
+            "end_date": "2026-01-02",
+            "missing_days": 1,
+            "priority": "medium",
+        }
+    ]
+
+
+def test_generate_bucket_stats_handles_json_like_missing_days() -> None:
+    service = cast(Any, UnifiedDataStatusService)()
+
+    stats = service._generate_bucket_stats(
+        [
+            {"missing_days": "1"},
+            {"missing_days": 5},
+            {"missing_days": 20},
+            {"missing_days": "21"},
+            {"missing_days": "bad"},
+        ]
+    )
+
+    assert stats.to_dict() == {
+        "1_day": 1,
+        "2_5_days": 1,
+        "6_20_days": 1,
+        ">20_days": 1,
+        "total": 4,
     }

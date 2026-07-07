@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import get_type_hints
 
 
 def _write_calendar(path: Path, *, open_days: list[str]) -> None:
@@ -16,6 +17,15 @@ def _write_calendar(path: Path, *, open_days: list[str]) -> None:
         lines.append(f"{d},1")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def test_raw_snapshot_coverage_audit_public_return_contract_is_typed() -> None:
+    from zservices.preflight.raw_snapshot_coverage_audit_service import (
+        RawSnapshotCoveragePayload,
+        generate_raw_snapshot_coverage_audit_report,
+    )
+
+    assert get_type_hints(generate_raw_snapshot_coverage_audit_report)["return"] is RawSnapshotCoveragePayload
 
 
 def test_raw_snapshot_coverage_audit_calendar_missing(tmp_path: Path) -> None:

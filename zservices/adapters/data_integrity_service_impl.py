@@ -8,9 +8,10 @@
 """
 
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 from share.interfaces import (
     IDataIntegrityService,
@@ -25,6 +26,23 @@ from zinfra.interfaces.i_data_integrity_service import (
 )
 from zinfra.logging import get_logger
 from zinfra.persistence.data_integrity_service import DataIntegrityService
+
+JsonDict = dict[str, object]
+
+
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    if not isinstance(value, (str, int, float)):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class DataIntegrityServiceImpl(IDataIntegrityService):
@@ -41,13 +59,13 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         self._integrity_service = integrity_service or DataIntegrityService()
         self.logger = get_logger(self.__class__.__name__)
         self._reports: dict[str, IntegrityReport] = {}
-        self._rules: dict[str, dict[str, Any]] = {}
+        self._rules: dict[str, JsonDict] = {}
         self.logger.info("DataIntegrityServiceImpl初始化完成")
 
     def check_integrity(
         self,
         data: object,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         level: IntegrityLevel = IntegrityLevel.STANDARD,
     ) -> IntegrityReport:
         """检查数据完整性
@@ -65,11 +83,11 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             if not isinstance(data, list) or not all(isinstance(x, str) for x in data):
                 raise TypeError("check_integrity 当前仅支持 symbols: list[str]")
 
-            cfg = config or {}
+            cfg = dict(config or {})
             data_type = str(cfg.get("data_type", "stock"))
             data_dir = cast(str | None, cfg.get("data_dir"))
             validation_rules = cfg.get("validation_rules")
-            validation_rules_dict = validation_rules if isinstance(validation_rules, dict) else None
+            validation_rules_dict = _dict_value(validation_rules) if isinstance(validation_rules, dict) else None
 
             z_level = ZInfraIntegrityLevel(level.value)
             raw_report = self._integrity_service.check_integrity(
@@ -209,7 +227,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             self.logger.error("目录完整性检查失败: %s", e)
             raise
 
-    def validate_data_schema(self, data: object, schema: dict[str, Any]) -> IntegrityReport:
+    def validate_data_schema(self, data: object, schema: Mapping[str, object]) -> IntegrityReport:
         """验证数据模式
 
         Args:
@@ -286,7 +304,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         # 当前底层未提供可用 repair API：显式 fail-fast，避免调用方误以为已修复。
         raise NotImplementedError("repair_data 暂未实现（底层无可用修复接口）")
 
-    def register_rule(self, rule_name: str, rule_config: dict[str, Any]) -> bool:
+    def register_rule(self, rule_name: str, rule_config: Mapping[str, object]) -> bool:
         """注册完整性规则
         Args:
             rule_name: 规则名称
@@ -304,7 +322,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             self.logger.error("注册完整性规则失败: %s", e)
             return False
 
-    def get_rule(self, rule_name: str) -> dict[str, Any] | None:
+    def get_rule(self, rule_name: str) -> JsonDict | None:
         """获取完整性规则
         Args:
             rule_name: 规则名称
@@ -337,7 +355,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
         *,
         level: IntegrityLevel,
         issues: list[IntegrityIssue],
-        metadata: dict[str, Any],
+        metadata: Mapping[str, object],
         total_checks: int,
     ) -> IntegrityReport:
         check_id = uuid.uuid4().hex
@@ -363,7 +381,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             failed_checks=error_count,
             warning_checks=warning_count,
             issues=issues,
-            metadata=metadata,
+            metadata=dict(metadata),
         )
 
     def _convert_report(self, report: ZInfraIntegrityReport) -> IntegrityReport:
@@ -403,10 +421,15 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
                 )
             )
 
-        summary = getattr(report, "summary", {}) if isinstance(getattr(report, "summary", {}), dict) else {}
-        total_checks = int(summary.get("total_files", len(getattr(report, "symbols", []) or [])) or 0)
-        failed_checks = int(summary.get("invalid_files", summary.get("error_count", 0)) or 0)
-        warning_checks = int(summary.get("warning_count", 0) or 0)
+        summary = _dict_value(getattr(report, "summary", {}))
+        symbols = getattr(report, "symbols", [])
+        symbol_count = len(symbols) if isinstance(symbols, list) else 0
+        total_checks = _int_value(summary.get("total_files"), symbol_count)
+        failed_checks = _int_value(
+            summary.get("invalid_files", summary.get("error_count")),
+            0,
+        )
+        warning_checks = _int_value(summary.get("warning_count"), 0)
         passed_checks = max(0, total_checks - failed_checks - warning_checks)
 
         status = IntegrityStatus.VALID

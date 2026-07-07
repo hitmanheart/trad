@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex, cast
+from typing import SupportsFloat, SupportsIndex, cast
 
 import pandas as pd
 
@@ -33,6 +33,13 @@ _OPTIONAL_FACT_COLUMNS: tuple[str, ...] = (
     "dragon_tiger_sell_pressure_score",
     "market_confirmation_score",
 )
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 def _normalize_yyyymmdd(value: str | None) -> str | None:
@@ -78,9 +85,9 @@ def _max_or_none(values: list[float | None]) -> float | None:
 class DistributionRiskFeatureProvider:
     def __init__(self, *, runtime_root: str | Path = "runtime_data") -> None:
         self._runtime_root = Path(runtime_root)
-        self._day_cache: dict[str, dict[str, dict[str, Any]]] = {}
+        self._day_cache: dict[str, dict[str, JsonDict]] = {}
 
-    def _load_day(self, trade_date: str) -> dict[str, dict[str, Any]]:
+    def _load_day(self, trade_date: str) -> dict[str, JsonDict]:
         day = _normalize_yyyymmdd(trade_date)
         if not day:
             return {}
@@ -88,7 +95,7 @@ class DistributionRiskFeatureProvider:
         if isinstance(cached, dict):
             return cached
         hist_dir = self._runtime_root / "distribution_risk_fact_history"
-        payload: dict[str, Any] = {}
+        payload: JsonDict = {}
         paths = sorted(hist_dir.glob(f"{day}__*.json")) if hist_dir.exists() else []
         if paths:
             for path in reversed(paths):
@@ -97,7 +104,7 @@ class DistributionRiskFeatureProvider:
                 except READONLY_DISTRIBUTION_RISK_ATTACH_EXCEPTIONS:
                     continue
                 if isinstance(raw, dict):
-                    payload = raw
+                    payload = _json_dict(raw)
                     break
         else:
             last_path = self._runtime_root / "distribution_risk_fact_last.json"
@@ -108,11 +115,11 @@ class DistributionRiskFeatureProvider:
             if isinstance(raw, dict):
                 last_day = _normalize_yyyymmdd(str(raw.get("as_of_date") or ""))
                 if last_day == day:
-                    payload = raw
+                    payload = _json_dict(raw)
         fact_map_raw = payload.get("fact_map")
         fact_map = fact_map_raw if isinstance(fact_map_raw, dict) else {}
         out = {
-            str(symbol): dict(row)
+            str(symbol): _json_dict(row)
             for symbol, row in fact_map.items()
             if isinstance(row, dict) and str(symbol).strip()
         }
@@ -134,7 +141,7 @@ class DistributionRiskFeatureProvider:
         start_ts = pd.Timestamp(f"{start[:4]}-{start[4:6]}-{start[6:8]}")
         end_ts = pd.Timestamp(f"{end[:4]}-{end[4:6]}-{end[6:8]}")
         days = pd.date_range(start_ts, end_ts, freq="D")
-        rows: list[dict[str, Any]] = []
+        rows: list[JsonDict] = []
         rolling_risk_values: list[float | None] = []
         rolling_confidence_values: list[float | None] = []
         rolling_level_values: list[str] = []

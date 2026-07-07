@@ -13,7 +13,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import NotRequired, TypedDict
 
 from zservices.preflight.held_action_score_report_service import (
     OUT_HISTORY_DIR_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_HISTORY_DIR_RELATIVE_PATH,
@@ -87,6 +87,44 @@ class ContextHubTopicIndexRow(TypedDict):
     asset_count: int
     available_asset_count: int
     latest_asset_updated_at: str
+
+
+class ContextHubReferenceRoot(TypedDict):
+    key: str
+    path: str
+    summary: str
+    exists: bool
+
+
+class ContextHubReferenceRootSpec(TypedDict):
+    key: str
+    path: str
+    summary: str
+
+
+class ContextHubRecommendedCommand(TypedDict):
+    name: str
+    purpose: str
+    command: str
+
+
+class ContextHubManifestPayload(TypedDict):
+    schema_version: str
+    generated_at: str
+    status: str
+    read_only: bool
+    input_root: str
+    output_root: str
+    as_of_date: str
+    missing_required_assets: list[str]
+    topic_order: list[str]
+    topic_indexes: list[ContextHubTopicIndexRow]
+    input_sources: dict[str, str | None]
+    assets: list[ContextHubAssetRow]
+    reference_roots: list[ContextHubReferenceRoot]
+    recommended_commands: list[ContextHubRecommendedCommand]
+    redlines: list[str]
+    note: str
 
 
 _ASSET_SPECS: tuple[ContextHubAssetSpec, ...] = (
@@ -717,7 +755,7 @@ _TOPIC_SUMMARIES: dict[str, str] = {
     "data_quality": "预检、覆盖率与执行门禁目录。",
 }
 
-_REFERENCE_ROOTS: tuple[dict[str, str], ...] = (
+_REFERENCE_ROOTS: tuple[ContextHubReferenceRootSpec, ...] = (
     {
         "key": "training_runs",
         "path": "runtime_data/training_runs",
@@ -737,7 +775,7 @@ _REDLINES = (
     "paper / 训练解释 / 云端归因只能作为线索或附录，不能长成平行正式记忆出口。",
 )
 
-_RECOMMENDED_COMMANDS: tuple[dict[str, str], ...] = (
+_RECOMMENDED_COMMANDS: tuple[ContextHubRecommendedCommand, ...] = (
     {
         "name": "build_context_hub_manifest",
         "purpose": "生成统一资料总目录与主题子索引。",
@@ -955,7 +993,7 @@ def generate_context_hub_manifest(
     input_root: str | Path = DEFAULT_INPUT_ROOT,
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     write: bool = False,
-) -> dict[str, Any]:
+) -> ContextHubManifestPayload:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     manifest_last = output_root_path / "manifest" / "context_hub_last.json"
@@ -980,7 +1018,7 @@ def generate_context_hub_manifest(
         for item in topic_payloads
     ]
 
-    payload = {
+    payload: ContextHubManifestPayload = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok" if not missing_required_assets else "missing_required_assets",
@@ -995,7 +1033,9 @@ def generate_context_hub_manifest(
         "assets": assets,
         "reference_roots": [
             {
-                **item,
+                "key": item["key"],
+                "path": item["path"],
+                "summary": item["summary"],
                 "exists": Path(item["path"]).exists(),
             }
             for item in _REFERENCE_ROOTS

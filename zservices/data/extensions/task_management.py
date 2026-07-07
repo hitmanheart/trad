@@ -6,9 +6,10 @@
 from zinfra.logging import get_logger
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 
 from zservices.data.core.download_types import DownloadStatus
+
+JsonDict = dict[str, object]
 
 
 @dataclass
@@ -23,7 +24,7 @@ class TaskInfo:
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
     error_message: str | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 class TaskManagementExtension:
@@ -45,7 +46,7 @@ class TaskManagementExtension:
         task_type: str,
         data_type: str,
         symbols: list[str],
-        **params
+        **params: object,
     ) -> str:
         """创建下载任务
 
@@ -66,7 +67,7 @@ class TaskManagementExtension:
             data_type=data_type,
             symbols=symbols,
             status=DownloadStatus.PENDING,
-            metadata=params
+            metadata={str(key): value for key, value in params.items()}
         )
 
         self._tasks[task_id] = task
@@ -114,7 +115,7 @@ class TaskManagementExtension:
         """查询任务状态"""
         return self._tasks.get(task_id)
 
-    def update_progress(self, task_id: str, progress: float):
+    def update_progress(self, task_id: str, progress: float) -> None:
         """更新任务进度"""
         if task_id in self._tasks:
             self._tasks[task_id].progress = progress

@@ -83,6 +83,41 @@ def _normalize_repo_relative_path(value: object) -> str:
     return text.rstrip("/")
 
 
+def _resolve_training_run_manifest_path_by_run_id(run_id: str) -> Path | None:
+    run_id_text = str(run_id or "").strip()
+    if not run_id_text:
+        return None
+
+    top_level_path = Path("runtime_data") / "training_runs" / run_id_text / "manifest.json"
+    if top_level_path.exists():
+        return top_level_path
+
+    optuna_root = Path("runtime_data") / "experiments" / "optuna"
+    if not optuna_root.exists():
+        return None
+    matches = sorted(
+        optuna_root.glob(f"*/trial_runtime/trial_*/training_runs/{run_id_text}/manifest.json")
+    )
+    if len(matches) > 1:
+        joined = ",".join(str(path.as_posix()) for path in matches)
+        raise ValueError(f"ambiguous_training_run_manifest:{run_id_text}:{joined}")
+    return matches[0] if matches else None
+
+
+def _resolve_training_run_selection_symbols_path_by_run_id(run_id: str) -> Path | None:
+    run_id_text = str(run_id or "").strip()
+    if not run_id_text:
+        return None
+    top_level_path = Path("runtime_data") / "training_runs" / run_id_text / "selection_symbols.json"
+    if top_level_path.exists():
+        return top_level_path
+    manifest_path = _resolve_training_run_manifest_path_by_run_id(run_id)
+    if manifest_path is None:
+        return None
+    selection_path = manifest_path.parent / "selection_symbols.json"
+    return selection_path if selection_path.exists() else None
+
+
 def _try_int_list(value: object) -> list[int]:
     items = value if isinstance(value, list) else []
     out: list[int] = []
@@ -347,8 +382,8 @@ def _resolve_selection_artifact_path_from_run_id_by_trader(
         run_id = str(selection_run_id_by_trader.get(str(trader)) or "").strip()
         if not run_id:
             continue
-        selection_path = Path("runtime_data") / "training_runs" / run_id / "selection_symbols.json"
-        if not selection_path.exists():
+        selection_path = _resolve_training_run_selection_symbols_path_by_run_id(run_id)
+        if selection_path is None:
             raise ValueError(f"selection_artifact_from_run_id_not_found:{trader}:{run_id}")
         out[str(trader)] = f"/app/{selection_path.as_posix()}"
     return out
@@ -537,8 +572,8 @@ def _resolve_explicit_compare_baseline_by_trader(
         run_id = str(baseline_run_id_by_trader.get(str(trader)) or "").strip()
         if not run_id:
             continue
-        manifest_path = Path("runtime_data") / "training_runs" / run_id / "manifest.json"
-        if not manifest_path.exists():
+        manifest_path = _resolve_training_run_manifest_path_by_run_id(run_id)
+        if manifest_path is None:
             raise ValueError(f"compare_baseline_manifest_not_found:{trader}:{run_id}")
         manifest = _read_json(manifest_path)
         stages = _dict_node(manifest.get("stages"))

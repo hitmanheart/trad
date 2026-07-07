@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zservices.trading.trading_plan_generation_shared import (
     resolve_current_formal_team_plan_path,
@@ -17,32 +16,34 @@ from zservices.trading.trading_plan_generation_shared import (
 
 DEFAULT_INPUT_ROOT = Path("reports") / "trader_plans"
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _load_json_dict(path: Path) -> dict[str, Any] | None:
+def _load_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return _dict_value(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _dict_value(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_value(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _list_value(value: object) -> list[Any]:
+def _list_value(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -61,55 +62,66 @@ def _f(value: object) -> float | None:
     return None
 
 
-def _signal_rows_by_symbol(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _i(value: object) -> int:
+    try:
+        if value is None:
+            return 0
+        if isinstance(value, (str, bytes, int, float)):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return 0
+
+
+def _signal_rows_by_symbol(payload: JsonDict) -> dict[str, JsonDict]:
     signals = _list_value(payload.get("signals"))
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, JsonDict] = {}
     for row in signals:
         if not isinstance(row, dict):
             continue
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
-        out[symbol] = dict(row)
+        out[symbol] = _dict_value(row)
     return out
 
 
-def _rebalance_rows_by_symbol(payload: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _rebalance_rows_by_symbol(payload: JsonDict) -> dict[str, JsonDict]:
     diag = _dict_value(payload.get("diagnostics"))
     root = _dict_value(diag.get("rebalance_scheduler"))
     exec_diag = _dict_value(diag.get("executable_orders"))
     if not root:
         root = _dict_value(exec_diag.get("rebalance_scheduler"))
     per_symbol = _dict_value(root.get("per_symbol"))
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, JsonDict] = {}
     for symbol, row in per_symbol.items():
         if not isinstance(row, dict):
             continue
-        out[str(symbol)] = dict(row)
+        out[str(symbol)] = _dict_value(row)
     return out
 
 
-def _orders_by_symbol(payload: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+def _orders_by_symbol(payload: JsonDict) -> dict[str, JsonRows]:
     trading_plan = _dict_value(payload.get("trading_plan"))
     orders = _list_value(trading_plan.get("orders"))
-    out: dict[str, list[dict[str, Any]]] = {}
+    out: dict[str, JsonRows] = {}
     for row in orders:
         if not isinstance(row, dict):
             continue
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
-        out.setdefault(symbol, []).append(dict(row))
+        out.setdefault(symbol, []).append(_dict_value(row))
     return out
 
 
-def _preview_order_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    preview: list[dict[str, Any]] = []
+def _preview_order_rows(rows: JsonRows) -> JsonRows:
+    preview: JsonRows = []
     for row in rows[:5]:
         preview.append(
             {
                 "action": str(row.get("action") or ""),
-                "quantity": int(row.get("quantity") or 0),
+                "quantity": _i(row.get("quantity")),
                 "value": _f(row.get("value")),
                 "policy_scope": str(row.get("policy_scope") or ""),
                 "seat_id": str(row.get("seat_id") or ""),
@@ -123,10 +135,10 @@ def _preview_order_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _build_symbol_trace(
     *,
     symbol: str,
-    signal_row: dict[str, Any],
-    rebalance_row: dict[str, Any] | None,
-    order_rows: list[dict[str, Any]] | None,
-) -> dict[str, Any]:
+    signal_row: JsonDict,
+    rebalance_row: JsonDict | None,
+    order_rows: JsonRows | None,
+) -> JsonDict:
     rebalance = rebalance_row if isinstance(rebalance_row, dict) else {}
     orders = list(order_rows or [])
 
@@ -215,12 +227,13 @@ def generate_buy_path_compression_trace(
     output_root: Path = DEFAULT_OUTPUT_ROOT,
     symbols: list[str] | None = None,
     write: bool = True,
-) -> dict[str, Any]:
+) -> JsonDict:
     plan_dir = Path(input_root) / str(as_of_date)
     plan_path = _resolve_readonly_formal_plan_path(plan_dir) or (plan_dir / "trading_plan_final.json")
     payload = _load_json_dict(plan_path)
 
-    result: dict[str, Any] = {
+    artifacts: JsonDict = {}
+    result: JsonDict = {
         "schema_version": 1,
         "schema_id": "buy_path_compression_trace_v1",
         "generated_at": _utc_now_iso(),
@@ -244,13 +257,13 @@ def generate_buy_path_compression_trace(
         "reason": "trading_plan_current_formal_missing",
         "summary": {},
         "rows": [],
-        "artifacts": {},
+        "artifacts": artifacts,
     }
 
     if not isinstance(payload, dict):
         if write:
             out_path = Path(output_root) / "review" / "buy_path_compression_trace_last.json"
-            result["artifacts"]["last_path"] = str(out_path).replace("\\", "/")
+            artifacts["last_path"] = str(out_path).replace("\\", "/")
             _safe_write_json(out_path, result)
         return result
 
@@ -260,7 +273,7 @@ def generate_buy_path_compression_trace(
     wanted_symbols = [str(s).strip() for s in (symbols or []) if str(s).strip()]
     trace_symbols = wanted_symbols or sorted(signal_rows.keys())
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for symbol in trace_symbols:
         signal_row = signal_rows.get(symbol)
         if not isinstance(signal_row, dict):
@@ -295,7 +308,7 @@ def generate_buy_path_compression_trace(
 
     if write:
         out_path = Path(output_root) / "review" / "buy_path_compression_trace_last.json"
-        result["artifacts"]["last_path"] = str(out_path).replace("\\", "/")
+        artifacts["last_path"] = str(out_path).replace("\\", "/")
         _safe_write_json(out_path, result)
     return result
 

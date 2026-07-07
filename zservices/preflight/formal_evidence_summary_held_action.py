@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
 
 from zservices.preflight.formal_evidence_summary_core_compacts import (
     _as_dict,
@@ -20,15 +20,24 @@ from zservices.preflight.formal_evidence_summary_profit import (
     _extract_profit_loss_layer_summary,
 )
 
+JsonDict = dict[str, object]
+
+
+def _json_int_or_raise(value: object, default: int = 0) -> int:
+    candidate = value or default
+    if not isinstance(candidate, (str, bytes, bytearray, int, float)):
+        raise TypeError(f"expected JSON scalar for int conversion, got {type(candidate).__name__}")
+    return int(candidate)
+
 
 def _build_responsibility_layer_2_completion_summary(
     *,
-    style_fit_shadow_report: dict[str, Any] | None,
-    held_action_score_report: dict[str, Any] | None,
-    held_action_formal_candidate_evidence: dict[str, Any] | None,
-    held_action_same_direction_assist_gate: dict[str, Any] | None,
-    held_action_same_direction_assist_apply_request: dict[str, Any] | None,
-) -> dict[str, Any]:
+    style_fit_shadow_report: Mapping[str, object] | None,
+    held_action_score_report: Mapping[str, object] | None,
+    held_action_formal_candidate_evidence: Mapping[str, object] | None,
+    held_action_same_direction_assist_gate: Mapping[str, object] | None,
+    held_action_same_direction_assist_apply_request: Mapping[str, object] | None,
+) -> JsonDict:
     from zservices.preflight.formal_evidence_summary_layers import (
         build_responsibility_layer_2_completion_summary,
     )
@@ -42,16 +51,16 @@ def _build_responsibility_layer_2_completion_summary(
     )
 
 
-def _build_held_action_score_compact_row(item: dict[str, Any]) -> dict[str, Any]:
+def _build_held_action_score_compact_row(item: Mapping[str, object]) -> JsonDict:
     return {
         "status": str(item.get("status") or ""),
-        "held_action_count": int(item.get("held_action_count") or 0),
+        "held_action_count": _json_int_or_raise(item.get("held_action_count")),
         "score_0_1_mean": item.get("score_0_1_mean") if _is_number(item.get("score_0_1_mean")) else None,
         "action_hint_counts": item.get("action_hint_counts") if isinstance(item.get("action_hint_counts"), dict) else {},
     }
 
 
-def _build_held_action_score_compact(raw: Any) -> dict[str, Any] | None:
+def _build_held_action_score_compact(raw: object) -> JsonDict | None:
     if not isinstance(raw, dict):
         return None
     summary = _as_dict(raw.get("summary"))
@@ -66,26 +75,26 @@ def _build_held_action_score_compact(raw: Any) -> dict[str, Any] | None:
         "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
         "rl_visibility": str(raw.get("rl_visibility") or ""),
         "headline": str(summary.get("headline") or ""),
-        "available_trader_count": int(summary.get("available_trader_count") or 0),
-        "held_action_count": int(summary.get("held_action_count") or 0),
+        "available_trader_count": _json_int_or_raise(summary.get("available_trader_count")),
+        "held_action_count": _json_int_or_raise(summary.get("held_action_count")),
         "by_trader": compact_by_trader,
     }
 
 
-def _build_held_action_formal_candidate_compact_row(item: dict[str, Any]) -> dict[str, Any]:
+def _build_held_action_formal_candidate_compact_row(item: Mapping[str, object]) -> JsonDict:
     return {
-        "held_action_count": int(item.get("held_action_count") or 0),
-        "supervised_action_count": int(item.get("supervised_action_count") or 0),
-        "same_direction_count": int(item.get("same_direction_count") or 0),
-        "formal_candidate_allowed_count": int(item.get("formal_candidate_allowed_count") or 0),
-        "rule_fallback_count": int(item.get("rule_fallback_count") or 0),
+        "held_action_count": _json_int_or_raise(item.get("held_action_count")),
+        "supervised_action_count": _json_int_or_raise(item.get("supervised_action_count")),
+        "same_direction_count": _json_int_or_raise(item.get("same_direction_count")),
+        "formal_candidate_allowed_count": _json_int_or_raise(item.get("formal_candidate_allowed_count")),
+        "rule_fallback_count": _json_int_or_raise(item.get("rule_fallback_count")),
         "model_readiness_counts": item.get("model_readiness_counts")
         if isinstance(item.get("model_readiness_counts"), dict)
         else {},
     }
 
 
-def _build_held_action_readiness_compact_row(item: dict[str, Any]) -> dict[str, Any]:
+def _build_held_action_readiness_compact_row(item: Mapping[str, object]) -> JsonDict:
     return {
         "same_direction_assist_stage": str(item.get("same_direction_assist_stage") or ""),
         "h2_candidate": bool(item.get("h2_candidate")),
@@ -101,8 +110,8 @@ def _build_held_action_readiness_compact_row(item: dict[str, Any]) -> dict[str, 
     }
 
 
-def _build_held_action_formal_candidate_example_rows(raw: dict[str, Any]) -> list[dict[str, Any]]:
-    examples: list[dict[str, Any]] = []
+def _build_held_action_formal_candidate_example_rows(raw: Mapping[str, object]) -> list[JsonDict]:
+    examples: list[JsonDict] = []
     for item in _as_list(raw.get("examples")):
         if not isinstance(item, dict):
             continue
@@ -127,7 +136,7 @@ def _build_held_action_formal_candidate_example_rows(raw: dict[str, Any]) -> lis
     return examples
 
 
-def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, Any] | None:
+def _build_held_action_formal_candidate_evidence_compact(raw: object) -> JsonDict | None:
     if not isinstance(raw, dict):
         return None
     summary = _as_dict(raw.get("summary"))
@@ -164,13 +173,13 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
         if _is_number(summary.get("supervised_action_rate"))
         else None,
         "totals": {
-            "dates_scanned": int(totals.get("dates_scanned") or 0),
-            "dates_with_held_actions": int(totals.get("dates_with_held_actions") or 0),
-            "held_action_count": int(totals.get("held_action_count") or 0),
-            "supervised_action_count": int(totals.get("supervised_action_count") or 0),
-            "same_direction_count": int(totals.get("same_direction_count") or 0),
-            "formal_candidate_allowed_count": int(totals.get("formal_candidate_allowed_count") or 0),
-            "rule_fallback_count": int(totals.get("rule_fallback_count") or 0),
+            "dates_scanned": _json_int_or_raise(totals.get("dates_scanned")),
+            "dates_with_held_actions": _json_int_or_raise(totals.get("dates_with_held_actions")),
+            "held_action_count": _json_int_or_raise(totals.get("held_action_count")),
+            "supervised_action_count": _json_int_or_raise(totals.get("supervised_action_count")),
+            "same_direction_count": _json_int_or_raise(totals.get("same_direction_count")),
+            "formal_candidate_allowed_count": _json_int_or_raise(totals.get("formal_candidate_allowed_count")),
+            "rule_fallback_count": _json_int_or_raise(totals.get("rule_fallback_count")),
         },
         "by_trader": compact_by_trader,
         "same_direction_assist_stage_by_trader": {
@@ -207,7 +216,7 @@ def _build_held_action_formal_candidate_evidence_compact(raw: Any) -> dict[str, 
     }
 
 
-def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw: Any) -> dict[str, Any] | None:
+def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw: object) -> JsonDict | None:
     if not isinstance(raw, dict):
         return None
     evidence_refs = _as_dict(raw.get("evidence_refs"))
@@ -280,7 +289,7 @@ def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw:
     }
 
 
-def _held_action_compare_blocked_by_advisory_only(compare: dict[str, Any]) -> bool:
+def _held_action_compare_blocked_by_advisory_only(compare: Mapping[str, object]) -> bool:
     compare_status = str(compare.get("system_review_status") or "")
     compare_candidate = _as_dict(compare.get("candidate_compare"))
     return bool(
@@ -302,10 +311,10 @@ def _held_action_compare_blocked_by_advisory_only(compare: dict[str, Any]) -> bo
 
 def build_held_action_same_direction_assist_apply_request_summary(
     *,
-    held_action_same_direction_assist: dict[str, Any] | None,
-    held_action_same_direction_assist_gate: dict[str, Any] | None,
-    held_action_same_direction_assist_apply_candidate_compare: dict[str, Any] | None,
-) -> dict[str, Any] | None:
+    held_action_same_direction_assist: Mapping[str, object] | None,
+    held_action_same_direction_assist_gate: Mapping[str, object] | None,
+    held_action_same_direction_assist_apply_candidate_compare: Mapping[str, object] | None,
+) -> JsonDict | None:
     held = held_action_same_direction_assist if isinstance(held_action_same_direction_assist, dict) else {}
     gate = held_action_same_direction_assist_gate if isinstance(held_action_same_direction_assist_gate, dict) else {}
     compare = (
@@ -398,10 +407,10 @@ def build_held_action_same_direction_assist_apply_request_summary(
 
 def build_held_action_h3_stage_completion_summary(
     *,
-    responsibility_layer_2_completion: dict[str, Any] | None,
-    held_action_h3_independent_override_readiness: dict[str, Any] | None,
-    held_quality_for_team_gate_shadow: dict[str, Any] | None,
-) -> dict[str, Any]:
+    responsibility_layer_2_completion: Mapping[str, object] | None,
+    held_action_h3_independent_override_readiness: Mapping[str, object] | None,
+    held_quality_for_team_gate_shadow: Mapping[str, object] | None,
+) -> JsonDict:
     layer2 = responsibility_layer_2_completion if isinstance(responsibility_layer_2_completion, dict) else {}
     h3_readiness = (
         held_action_h3_independent_override_readiness
@@ -620,12 +629,12 @@ def build_held_action_h3_stage_completion_summary(
 
 def build_held_action_same_direction_assist_gate_summary(
     *,
-    held_action_formal_candidate_evidence: dict[str, Any] | None,
-    offline_eval: dict[str, Any] | None,
-    promotion_evidence: dict[str, Any] | None,
-    profit_path: dict[str, Any] | None,
-    held_action_same_direction_assist_apply_candidate_compare: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    held_action_formal_candidate_evidence: Mapping[str, object] | None,
+    offline_eval: Mapping[str, object] | None,
+    promotion_evidence: Mapping[str, object] | None,
+    profit_path: Mapping[str, object] | None,
+    held_action_same_direction_assist_apply_candidate_compare: Mapping[str, object] | None = None,
+) -> JsonDict:
     held = held_action_formal_candidate_evidence if isinstance(held_action_formal_candidate_evidence, dict) else {}
     offline = offline_eval if isinstance(offline_eval, dict) else {}
     promotion = promotion_evidence if isinstance(promotion_evidence, dict) else {}
@@ -663,7 +672,7 @@ def build_held_action_same_direction_assist_gate_summary(
     profit_aggregate = _as_dict(profit.get("aggregate"))
     loss_layer_aggregate = _as_dict(profit_loss_layer_summary.get("aggregate"))
     attribution_source = profit_aggregate or loss_layer_aggregate
-    loss_layer_attribution: dict[str, Any] = {}
+    loss_layer_attribution: dict[str, JsonDict] = {}
     for layer in dominant_loss_layers:
         layer_payload = _as_dict(attribution_source.get(layer))
         loss_layer_attribution[layer] = {
@@ -858,34 +867,34 @@ def build_held_action_same_direction_assist_gate_summary(
     }
 
 
-def _add_held_action_formal_summary_fields(summary: dict[str, Any]) -> None:
+def _add_held_action_formal_summary_fields(summary: dict[str, object]) -> None:
     summary["held_action_same_direction_assist_gate"] = build_held_action_same_direction_assist_gate_summary(
-        held_action_formal_candidate_evidence=summary.get("held_action_formal_candidate_evidence"),
-        offline_eval=summary.get("offline_eval"),
-        promotion_evidence=summary.get("promotion_evidence"),
-        profit_path=summary.get("profit_path"),
-        held_action_same_direction_assist_apply_candidate_compare=summary.get(
-            "held_action_same_direction_assist_apply_candidate_compare"
+        held_action_formal_candidate_evidence=_as_dict(summary.get("held_action_formal_candidate_evidence")),
+        offline_eval=_as_dict(summary.get("offline_eval")),
+        promotion_evidence=_as_dict(summary.get("promotion_evidence")),
+        profit_path=_as_dict(summary.get("profit_path")),
+        held_action_same_direction_assist_apply_candidate_compare=_as_dict(
+            summary.get("held_action_same_direction_assist_apply_candidate_compare")
         ),
     )
     summary["held_action_same_direction_assist_apply_request"] = build_held_action_same_direction_assist_apply_request_summary(
-        held_action_same_direction_assist=summary.get("held_action_formal_candidate_evidence"),
-        held_action_same_direction_assist_gate=summary.get("held_action_same_direction_assist_gate"),
-        held_action_same_direction_assist_apply_candidate_compare=summary.get(
-            "held_action_same_direction_assist_apply_candidate_compare"
+        held_action_same_direction_assist=_as_dict(summary.get("held_action_formal_candidate_evidence")),
+        held_action_same_direction_assist_gate=_as_dict(summary.get("held_action_same_direction_assist_gate")),
+        held_action_same_direction_assist_apply_candidate_compare=_as_dict(
+            summary.get("held_action_same_direction_assist_apply_candidate_compare")
         ),
     )
     summary["responsibility_layer_2_completion"] = _build_responsibility_layer_2_completion_summary(
-        style_fit_shadow_report=summary.get("style_fit_shadow_report"),
-        held_action_score_report=summary.get("held_action_score_report"),
-        held_action_formal_candidate_evidence=summary.get("held_action_formal_candidate_evidence"),
-        held_action_same_direction_assist_gate=summary.get("held_action_same_direction_assist_gate"),
-        held_action_same_direction_assist_apply_request=summary.get("held_action_same_direction_assist_apply_request"),
+        style_fit_shadow_report=_as_dict(summary.get("style_fit_shadow_report")),
+        held_action_score_report=_as_dict(summary.get("held_action_score_report")),
+        held_action_formal_candidate_evidence=_as_dict(summary.get("held_action_formal_candidate_evidence")),
+        held_action_same_direction_assist_gate=_as_dict(summary.get("held_action_same_direction_assist_gate")),
+        held_action_same_direction_assist_apply_request=_as_dict(summary.get("held_action_same_direction_assist_apply_request")),
     )
     summary["held_action_h3_stage_completion"] = build_held_action_h3_stage_completion_summary(
-        responsibility_layer_2_completion=summary.get("responsibility_layer_2_completion"),
-        held_action_h3_independent_override_readiness=summary.get("held_action_h3_independent_override_readiness"),
-        held_quality_for_team_gate_shadow=summary.get("held_quality_for_team_gate_shadow"),
+        responsibility_layer_2_completion=_as_dict(summary.get("responsibility_layer_2_completion")),
+        held_action_h3_independent_override_readiness=_as_dict(summary.get("held_action_h3_independent_override_readiness")),
+        held_quality_for_team_gate_shadow=_as_dict(summary.get("held_quality_for_team_gate_shadow")),
     )
 
 
@@ -893,6 +902,7 @@ def _add_held_action_formal_summary_fields(summary: dict[str, Any]) -> None:
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_json_int_or_raise",
     "_build_held_action_score_compact_row",
     "_build_responsibility_layer_2_completion_summary",
     "_build_held_action_score_compact",

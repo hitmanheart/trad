@@ -12,10 +12,10 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 from zservices.preflight.review_case_pack_service import (
     resolve_cognitive_evidence_mode,
@@ -35,7 +35,77 @@ _CODE_SUMMARY = {
     "paper_execution_gap": "近期高频问题是执行链路落差，应优先看计划到成交的断层。",
     "similar_history_probability_market_high_confidence": "近期高频问题是相似概率市场较明确，应先看历史表现和风控边界，不要急着加大出手。",
 }
-JsonReader = Callable[[Path], dict[str, Any] | None]
+JsonReader = Callable[[Path], dict[str, object] | None]
+
+
+class StrategyQualityInputSources(TypedDict):
+    review_case_pack_last: str
+    review_case_pack_history_dir: str
+
+
+class StrategyQualitySummary(TypedDict, total=False):
+    case_count: int
+    issue_type_count: int
+    source_lane_counts: dict[str, int]
+    source_lane_priority_order: list[str]
+    research_candidate_issue_count: int
+    primary_focus_code: str
+    primary_focus_summary: str
+
+
+class StrategyQualityTopIssueCode(TypedDict):
+    code: str
+    summary: str
+    hit_count: int
+    weighted_hit_score: int
+    last_hit_date: str
+    source_lanes: list[str]
+    dominant_source_lane: str
+    research_candidate: bool
+    responsibility_layer: str
+    owner_module: str
+    evidence_mode: str
+
+
+class StrategyQualityLaneQuality(TypedDict):
+    case_count: int
+    issue_hits: int
+
+
+class StrategyQualityRecentCaseDigest(TypedDict):
+    case_id: str
+    as_of_date: str
+    source_lane: str
+    is_research_candidate: bool
+    issue_codes: list[str]
+
+
+class StrategyQualityReport(TypedDict):
+    schema_version: str
+    generated_at: str
+    status: str
+    as_of_date: str
+    input_sources: StrategyQualityInputSources
+    summary: StrategyQualitySummary
+    top_issue_codes: list[StrategyQualityTopIssueCode]
+    source_lane_quality: dict[str, StrategyQualityLaneQuality]
+    recent_case_digest: list[StrategyQualityRecentCaseDigest]
+
+
+class StrategyQualityIssueRow(TypedDict):
+    code: str
+    source_lane: str
+    case_id: str
+    as_of_date: str
+
+
+class StrategyQualityIssueAccumulator(TypedDict):
+    code: str
+    summary: str
+    hit_count: int
+    weighted_hit_score: int
+    last_hit_date: str
+    source_lanes: set[str]
 
 
 def _lane_priority_order() -> list[str]:
@@ -57,18 +127,24 @@ def _default_output_root() -> Path:
     return _RUNTIME_ROOT
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _write_last_and_history(*, out_last: Path, out_hist_dir: Path, payload: dict[str, Any], as_of_date: str) -> None:
+def _write_last_and_history(
+    *,
+    out_last: Path,
+    out_hist_dir: Path,
+    payload: StrategyQualityReport,
+    as_of_date: str,
+) -> None:
     _safe_write_json(out_last, payload)
     stamp = datetime.now(tz=timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     _safe_write_json(out_hist_dir / f"{as_of_date or 'unknown'}__{stamp}.json", payload)
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> dict[str, object] | None:
     try:
         if not path.exists():
             return None
@@ -78,7 +154,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> dict[str, object]:
     return value if isinstance(value, dict) else {}
 
 
@@ -93,8 +169,8 @@ def _load_case_packs(
     review_root: Path,
     as_of_date: str | None,
     read_json: JsonReader = _try_read_json,
-) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+) -> list[dict[str, object]]:
+    out: list[dict[str, object]] = []
     hist_dir = review_root / "review_case_pack_history"
     last_path = review_root / "review_case_pack_last.json"
     seen_case_ids: set[str] = set()
@@ -128,9 +204,11 @@ def _load_case_packs(
     return out
 
 
-def _iter_issue_rows(case_packs: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    issue_rows: list[dict[str, Any]] = []
-    recent_cases: list[dict[str, Any]] = []
+def _iter_issue_rows(
+    case_packs: list[dict[str, object]],
+) -> tuple[list[StrategyQualityIssueRow], list[StrategyQualityRecentCaseDigest]]:
+    issue_rows: list[StrategyQualityIssueRow] = []
+    recent_cases: list[StrategyQualityRecentCaseDigest] = []
     for case_pack in case_packs:
         meta = _as_dict(case_pack.get("case_meta"))
         source_lane = str(meta.get("source_lane") or "real")
@@ -173,7 +251,7 @@ def generate_strategy_quality_report(
     write: bool = False,
     output_root: str | Path | None = None,
     read_json: JsonReader = _try_read_json,
-) -> dict[str, Any]:
+) -> StrategyQualityReport:
     out_root = Path(output_root) if output_root is not None else _default_output_root()
     review_root = out_root / "review"
     out_last = review_root / "strategy_quality_last.json"
@@ -181,7 +259,7 @@ def generate_strategy_quality_report(
 
     case_packs = _load_case_packs(review_root=review_root, as_of_date=as_of_date, read_json=read_json)
     if not case_packs:
-        out: dict[str, Any] = {
+        out: StrategyQualityReport = {
             "schema_version": SCHEMA_VERSION,
             "generated_at": _utc_now_iso(),
             "status": "missing_review_case_pack",
@@ -204,7 +282,7 @@ def generate_strategy_quality_report(
         str(_as_dict(item.get("case_meta")).get("source_lane") or "real")
         for item in case_packs
     )
-    grouped: dict[str, dict[str, Any]] = {}
+    grouped: dict[str, StrategyQualityIssueAccumulator] = {}
     for row in issue_rows:
         code = str(row.get("code") or "")
         current = grouped.setdefault(
@@ -226,22 +304,24 @@ def generate_strategy_quality_report(
         if last_hit_date and last_hit_date >= str(current.get("last_hit_date") or ""):
             current["last_hit_date"] = last_hit_date
 
-    top_issue_codes: list[dict[str, Any]] = sorted(
+    top_issue_codes: list[StrategyQualityTopIssueCode] = sorted(
         [
-            (
-                lambda row: {
-                    "code": str(item.get("code") or ""),
-                    "summary": str(item.get("summary") or ""),
-                    "hit_count": int(item.get("hit_count") or 0),
-                    "weighted_hit_score": int(item.get("weighted_hit_score") or 0),
-                    "last_hit_date": str(item.get("last_hit_date") or ""),
-                    "source_lanes": row,
-                    "dominant_source_lane": "",
-                    "research_candidate": False,
-                }
-            )(
-                sorted(_as_str_list(item.get("source_lanes")), key=lambda x: (-int(_LANE_PRIORITY.get(x, 0)), x))
-            )
+            {
+                "code": item["code"],
+                "summary": item["summary"],
+                "hit_count": int(item["hit_count"]),
+                "weighted_hit_score": int(item["weighted_hit_score"]),
+                "last_hit_date": item["last_hit_date"],
+                "source_lanes": sorted(
+                    item["source_lanes"],
+                    key=lambda x: (-int(_LANE_PRIORITY.get(x, 0)), x),
+                ),
+                "dominant_source_lane": "",
+                "research_candidate": False,
+                "responsibility_layer": "",
+                "owner_module": "",
+                "evidence_mode": "",
+            }
             for item in grouped.values()
         ],
         key=lambda item: (
@@ -260,7 +340,7 @@ def generate_strategy_quality_report(
         item["owner_module"] = str(issue_contract.get("owner_module") or "zservices/preflight/review_case_pack_service.py")
         item["evidence_mode"] = resolve_cognitive_evidence_mode(source_lanes=source_lanes)
 
-    lane_quality: dict[str, Any] = {}
+    lane_quality: dict[str, StrategyQualityLaneQuality] = {}
     for lane, count in source_lane_counts.items():
         lane_issue_hits = sum(1 for row in issue_rows if str(row.get("source_lane") or "") == str(lane))
         lane_quality[str(lane)] = {
@@ -268,11 +348,12 @@ def generate_strategy_quality_report(
             "issue_hits": int(lane_issue_hits),
         }
 
-    primary = top_issue_codes[0] if top_issue_codes else {}
+    primary_focus_code = top_issue_codes[0]["code"] if top_issue_codes else ""
+    primary_focus_summary = top_issue_codes[0]["summary"] if top_issue_codes else ""
     research_candidate_issue_count = sum(1 for item in top_issue_codes if bool(item.get("research_candidate")))
     last_case_meta = _as_dict(case_packs[-1].get("case_meta"))
     resolved_as_of = str(as_of_date or last_case_meta.get("as_of_date") or "")
-    out = {
+    report: StrategyQualityReport = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok",
@@ -287,16 +368,16 @@ def generate_strategy_quality_report(
             "source_lane_counts": {str(k): int(v) for k, v in source_lane_counts.items()},
             "source_lane_priority_order": _lane_priority_order(),
             "research_candidate_issue_count": int(research_candidate_issue_count),
-            "primary_focus_code": str(primary.get("code") or ""),
-            "primary_focus_summary": str(primary.get("summary") or ""),
+            "primary_focus_code": primary_focus_code,
+            "primary_focus_summary": primary_focus_summary,
         },
         "top_issue_codes": top_issue_codes,
         "source_lane_quality": lane_quality,
         "recent_case_digest": recent_cases[-10:],
     }
     if write:
-        _write_last_and_history(out_last=out_last, out_hist_dir=out_hist_dir, payload=out, as_of_date=resolved_as_of)
-    return out
+        _write_last_and_history(out_last=out_last, out_hist_dir=out_hist_dir, payload=report, as_of_date=resolved_as_of)
+    return report
 
 
 __all__ = ["generate_strategy_quality_report"]

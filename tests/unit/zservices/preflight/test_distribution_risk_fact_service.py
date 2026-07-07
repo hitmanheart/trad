@@ -9,11 +9,12 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
 from zservices.preflight.distribution_risk_fact_service import (
     PRODUCER_VERSION,
     SCHEMA_VERSION,
+    DistributionRiskFactReport,
     generate_distribution_risk_fact_report,
 )
 
@@ -99,6 +100,10 @@ def _write_index_csv(root: Path, symbol: str, closes: list[float], *, start: dat
         day = start + timedelta(days=idx)
         lines.append(f"{symbol},{day.isoformat()},{close},{close},{close},{close},{close},0,0,1,1.0")
     (root / f"{symbol}_daily.csv").write_text("\n".join(lines), encoding="utf-8")
+
+
+def test_distribution_risk_fact_report_public_return_contract_is_typed() -> None:
+    assert get_type_hints(generate_distribution_risk_fact_report)["return"] is DistributionRiskFactReport
 
 
 def _write_index_minute_30m_multiday_csv(root: Path, symbol: str, *, trade_dates: list[str]) -> None:

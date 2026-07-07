@@ -10,21 +10,18 @@
 """
 
 from __future__ import annotations
-from zinfra.logging import get_logger
 
 import logging
-from datetime import datetime, timedelta
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, Protocol, TypeGuard, cast
+from collections.abc import Mapping, Sequence
+from datetime import date, datetime
+from typing import Protocol, TypeGuard, cast
 
-from share.interfaces.i_unified_data_manager import IUnifiedDataManager
-from trad_data.stock_pool_manager import StockPoolManager
-from zinfra.base.unified_base_manager import UnifiedManager
-from zinfra.interfaces.i_data_operation_service import (
-    IDataOperationService,
-    OperationType,
-    TaskStatus,
+from zinfra.config.mongo_settings import (
+    DEFAULT_MONGO_URI,
+    mongo_db_name_from_env,
+    mongo_uri_from_env,
 )
+from zinfra.logging import get_logger
 
 DATA_OPERATION_ORCHESTRATION_EXCEPTIONS = (
     RuntimeError,
@@ -35,36 +32,22 @@ DATA_OPERATION_ORCHESTRATION_EXCEPTIONS = (
     AttributeError,
 )
 
-# 延迟导入ServiceOrchestrator避免循环依赖
-# from zservices.governance.service_orchestrator import ServiceOrchestrator
 # DataSourceManager已废弃，使用统一数据管理器
 # from trad_data.loader.data_source_manager import DataSourceManager
-from zinfra.persistence.unified_data_manager import (
-    UnifiedDataManager,
-    get_unified_data_manager,
-)
-from zservices.monitoring.data_status_checker import DataStatusChecker
-from zservices.jobs.task_queue_manager import TaskQueueManager
-
-if TYPE_CHECKING:
-    from trad_data.loader.base_loader import BaseLoader as DataLoader
-
-    ServiceOrchestrator = Any
-else:
-    DataLoader = Any  # 运行时使用Any类型
-    ServiceOrchestrator = Any  # 运行时使用Any类型
-
-from zinfra.config.mongo_settings import (
-    DEFAULT_MONGO_URI,
-    mongo_db_name_from_env,
-    mongo_uri_from_env,
-)
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _json_dict(raw: object) -> JsonDict:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): value for key, value in raw.items()}
 
 
 class _GapInfoLike(Protocol):
-    metadata: dict[str, Any]
+    metadata: JsonDict
 
 
 class _GapAnalysisResultLike(Protocol):
@@ -168,7 +151,7 @@ def _append_high_gap_recommendation(
         return
     top_3 = sorted(high_gap_types, key=lambda x: x[1], reverse=True)[:3]
     recommendations.append(
-        f"📊 以下数据类型缺口较多："
+        "📊 以下数据类型缺口较多："
         + ", ".join(f"{dt}({count}个)" for dt, count in top_3)
         + "，建议优先下载或使用抽样分析"
     )
@@ -199,7 +182,7 @@ def _append_default_gap_recommendation(recommendations: list[str], *, total_gaps
 
 
 def _collect_recommendation_inputs(
-    analysis_results: dict[str, Any], *, gap_analysis_result_cls: type
+    analysis_results: Mapping[str, object], *, gap_analysis_result_cls: type
 ) -> tuple[int, list[str], list[tuple[str, int]]]:
     unknown_count = 0
     metadata_unavailable_types: list[str] = []
@@ -229,7 +212,7 @@ def _build_multi_type_download_summary(
     stock_symbols_count: int,
     index_symbols_count: int,
     data_types_count: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "total_gaps": total_gaps,
         "total_estimated_time_minutes": total_estimated_time,
@@ -254,7 +237,7 @@ class DataOperationServiceOrchestrationMixin:
 
     def trigger_unified_download(
         self, dry_run: bool = False, trace_id: str | None = None
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """统一触发数据下载（基于缺口检测的增量更新）
 
         使用新下载管线（DataDownloadFacade/UnifiedDataDownloadService）的缺口检测逻辑，统一进行增量更新
@@ -263,7 +246,7 @@ class DataOperationServiceOrchestrationMixin:
             dry_run: 是否为预演模式，仅分析不下载
             trace_id: 跟踪ID，用于审计日志贯通，如果为None则自动生成
         Returns:
-            Dict[str, Any]: 结果信息
+            结果信息
         """
         # 导入审计相关模块
         from zinfra.base.audit import audit_logger, generate_trace_id
@@ -292,7 +275,7 @@ class DataOperationServiceOrchestrationMixin:
 
             facade = DataDownloadFacade()
 
-            result = {
+            result: JsonDict = {
                 "success": False,
                 "action": "gap_based_download",
                 "message": "",
@@ -419,7 +402,7 @@ class DataOperationServiceOrchestrationMixin:
         use_cache: bool = False,
         start_date: str | None = None,  # ✅ 添加开始日期参数
         end_date: str | None = None,  # ✅ 添加结束日期参数
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """多数据类型统一下载编排（扩展到10种数据类型）
 
         100%复用 GapAnalysisService 的缜密逻辑，支持10种核心数据类型的智能缺口分析。
@@ -460,8 +443,6 @@ class DataOperationServiceOrchestrationMixin:
         """
         try:
             from share.types import DataType
-            from zservices.data.gap_analysis_service import GapAnalysisService
-
             # 默认下载的9种数据类型
             if data_types is None:
                 data_types = [
@@ -488,7 +469,7 @@ class DataOperationServiceOrchestrationMixin:
             gap_service = get_gap_analysis_service()
 
             # 🔍 临时调试日志 - 检查服务初始化状态
-            logger.info(f"🔍 [DEBUG] GapAnalysisService 初始化状态:")
+            logger.info("🔍 [DEBUG] GapAnalysisService 初始化状态:")
             logger.info(f"   - is_initialized: {gap_service.is_initialized}")
             logger.info(f"   - is_started: {gap_service.is_started}")
             logger.info(f"   - has meta_factory: {hasattr(gap_service, 'meta_factory')}")
@@ -497,7 +478,7 @@ class DataOperationServiceOrchestrationMixin:
                 logger.info(f"   - meta_factory type: {type(gap_service.meta_factory).__name__}")
 
             # 结果汇总
-            analysis_results: dict[str, Any] = {}
+            analysis_results: dict[str, object] = {}
             total_gaps = 0
             total_estimated_time = 0.0
             total_estimated_volume = 0
@@ -575,7 +556,7 @@ class DataOperationServiceOrchestrationMixin:
                     }
 
             # 返回汇总结果
-            result = {
+            result: JsonDict = {
                 "success": True,
                 "analysis_results": analysis_results,
                 "summary": _build_multi_type_download_summary(
@@ -627,7 +608,7 @@ class DataOperationServiceOrchestrationMixin:
 
     def _generate_recommendations(
         self,
-        analysis_results: dict[str, Any],
+        analysis_results: Mapping[str, object],
         total_gaps: int,
         total_estimated_time: float,
         total_estimated_volume: int,
@@ -686,7 +667,7 @@ class DataOperationServiceOrchestrationMixin:
         index_symbols: list[str],
         enable_integrity_check: bool = True,
         use_cache: bool = False,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """统一编排数据分析与下载流程（保留用于向后兼容）
         按照B2.1的核心编排器，复用现有3个窗口检测和指数检测的单独实现
         统一处理UI按钮触发的数据状态检测和下载触发逻辑
@@ -758,7 +739,7 @@ class DataOperationServiceOrchestrationMixin:
                 stock_total_gaps + fund_total_gaps + index_total_gaps
             )
 
-            result = {
+            result: JsonDict = {
                 "success": True,
                 "analysis_results": {
                     "stock": stock_analysis,
@@ -801,7 +782,7 @@ class DataOperationServiceOrchestrationMixin:
         end_date: str | None = None,
         limit: int = 100,
         offset: int = 0,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         """获取操作历史记录
 
         Args:
@@ -825,7 +806,7 @@ class DataOperationServiceOrchestrationMixin:
             collection = db["audit_logs"]
 
             # 构建查询
-            query: dict[str, Any] = {}
+            query: JsonDict = {}
 
             # 操作类型过滤
             if operation_type:
@@ -833,7 +814,7 @@ class DataOperationServiceOrchestrationMixin:
 
             # 日期范围过滤
             if start_date or end_date:
-                date_filter: dict[str, Any] = {}
+                date_filter: JsonDict = {}
                 if start_date:
                     date_filter["$gte"] = datetime.fromisoformat(start_date)
                 if end_date:
@@ -844,24 +825,27 @@ class DataOperationServiceOrchestrationMixin:
             cursor = collection.find(query).sort("timestamp", -1).skip(offset).limit(limit)
 
             # 转换为用户友好格式
-            history = []
+            history: JsonRows = []
             for record in cursor:
+                record_payload = _json_dict(record)
                 # 处理时间戳
-                timestamp = record.get("timestamp")
+                timestamp = record_payload.get("timestamp")
                 if isinstance(timestamp, str):
                     formatted_time = timestamp
+                elif isinstance(timestamp, (datetime, date)):
+                    formatted_time = timestamp.isoformat()
                 else:
-                    formatted_time = timestamp.isoformat() if timestamp else "未知时间"
+                    formatted_time = str(timestamp) if timestamp else "未知时间"
 
                 history_item = {
-                    "id": str(record.get("_id", "")),
+                    "id": str(record_payload.get("_id", "")),
                     "timestamp": formatted_time,
-                    "operation": record.get("operation", "未知操作"),
-                    "stage": record.get("stage", ""),
-                    "event": record.get("event", ""),
-                    "trace_id": record.get("trace_id", ""),
-                    "level": record.get("level", "INFO"),
-                    "data": record.get("data", {}),
+                    "operation": record_payload.get("operation", "未知操作"),
+                    "stage": record_payload.get("stage", ""),
+                    "event": record_payload.get("event", ""),
+                    "trace_id": record_payload.get("trace_id", ""),
+                    "level": record_payload.get("level", "INFO"),
+                    "data": record_payload.get("data", {}),
                 }
                 history.append(history_item)
 

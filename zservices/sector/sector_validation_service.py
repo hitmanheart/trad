@@ -14,7 +14,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
@@ -34,6 +34,8 @@ RUNTIME_DIR = Path("runtime_data")
 SECTOR_ENV_VALIDATION_LAST_PATH = RUNTIME_DIR / "sector_env_validation_last.json"
 SECTOR_ENV_VALIDATION_HISTORY_DIR = RUNTIME_DIR / "sector_env_validation_history"
 SECTOR_ENV_VALIDATION_SCHEMA_VERSION = "sector_env_validation_v1"
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class _SectorMemberDataManager(Protocol):
@@ -44,7 +46,7 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -68,6 +70,15 @@ def _safe_float(value: object) -> float | None:
     except (TypeError, ValueError):
         return None
     return out if np.isfinite(out) else None
+
+
+def _float_or_default(value: object, *, default: float) -> float:
+    out = _safe_float(value)
+    return float(default) if out is None else float(out)
+
+
+def _dict_value(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
 def _numeric_series_or_default(df: pd.DataFrame, column: str, *, default: float = 0.0) -> pd.Series:
@@ -106,7 +117,7 @@ def _build_member_history_audit(
     snapshot_dates: list[str],
     data_start_compact: str,
     data_end_compact: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     normalized_dates = sorted({d for d in snapshot_dates if len(str(d)) == 8 and str(d).isdigit()})
     latest_member = pd.DataFrame()
     earliest_member = pd.DataFrame()
@@ -200,8 +211,8 @@ def _build_member_history_audit(
 def _build_resonance_shadow_summary(
     *,
     frame: pd.DataFrame,
-    calibration_snapshot: dict[str, Any],
-) -> dict[str, Any]:
+    calibration_snapshot: JsonDict,
+) -> JsonDict:
     if frame.empty or "sector_heat_resonance_level_code" not in frame.columns:
         return {
             "status": "missing_shadow_fields",
@@ -209,9 +220,9 @@ def _build_resonance_shadow_summary(
             "no_behavior_change": True,
         }
     raw_calibration = calibration_snapshot.get("calibration")
-    calibration = raw_calibration if isinstance(raw_calibration, dict) else {}
-    high_thr = float(calibration.get("heat_strength_high", 0.2) or 0.2)
-    low_thr = float(calibration.get("heat_strength_low", -0.2) or -0.2)
+    calibration = _dict_value(raw_calibration)
+    high_thr = _float_or_default(calibration.get("heat_strength_high"), default=0.2)
+    low_thr = _float_or_default(calibration.get("heat_strength_low"), default=-0.2)
     persistence_state = _threshold_state(
         _numeric_series_or_default(frame, "sector_heat_persistence"),
         high_thr=high_thr,
@@ -268,7 +279,7 @@ def _build_feature_check(
     frame: pd.DataFrame,
     feature_name: str,
     cfg: SectorValidationConfig,
-) -> dict[str, Any]:
+) -> JsonDict:
     if feature_name not in frame.columns:
         return {"status": "missing_feature", "feature_name": feature_name}
     series = pd.to_numeric(frame[feature_name], errors="coerce")
@@ -317,10 +328,10 @@ def _build_feature_check(
 
 def _build_recommendations(
     *,
-    summary: dict[str, Any],
-    feature_checks: dict[str, Any],
-) -> list[dict[str, str]]:
-    recommendations: list[dict[str, str]] = []
+    summary: JsonDict,
+    feature_checks: dict[str, JsonDict],
+) -> JsonRows:
+    recommendations: JsonRows = []
     if not bool(summary.get("ready_for_governed_reference")):
         claim_boundary = str(summary.get("claim_boundary") or "")
         if claim_boundary == "research_only_member_snapshot_proxy":
@@ -370,7 +381,7 @@ def generate_sector_env_validation_report(
     as_of_date: str | None = None,
     write: bool = True,
     config: SectorValidationConfig | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     cfg = config or SectorValidationConfig()
     run_id = uuid.uuid4().hex[:12]
     end_ts = pd.to_datetime(as_of_date or datetime.now().date())
@@ -379,7 +390,7 @@ def generate_sector_env_validation_report(
     end_s = end_ts.strftime("%Y%m%d")
 
     calibration_snapshot = load_sector_env_calibration_snapshot()
-    report: dict[str, Any] = {
+    report: JsonDict = {
         "schema_version": SECTOR_ENV_VALIDATION_SCHEMA_VERSION,
         "run_id": run_id,
         "generated_at_utc": _utc_now_iso(),
@@ -495,7 +506,7 @@ def generate_sector_env_validation_report(
     elif str(diagnostics.get("member_snapshot_missing_reason") or "").strip():
         claim_boundary = "partial_evidence_member_snapshot_missing"
 
-    feature_checks = {
+    feature_checks: dict[str, JsonDict] = {
         feature_name: _build_feature_check(frame=working, feature_name=feature_name, cfg=cfg)
         for feature_name in SECTOR_SUMMARY_FEATURE_NAMES
     }
@@ -510,7 +521,7 @@ def generate_sector_env_validation_report(
             if isinstance(payload, dict) and bool(payload.get("observed_relation"))
         )
     )
-    summary = {
+    summary: JsonDict = {
         "summary_rows": int(len(working)),
         "data_start_date": data_start_date,
         "data_end_date": data_end_date,

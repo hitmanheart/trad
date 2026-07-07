@@ -19,9 +19,6 @@ import json
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import Any
-
-import pandas as pd
 from zservices.trading.calendar_service import get_calendar_service
 
 from zinfra.persistence.baseline_result_cache import BaselineResultCache
@@ -32,6 +29,13 @@ from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.audit import audit_logger
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 class StockStatus(Enum):
     """股票状态枚举"""
@@ -84,7 +88,7 @@ class DataBaseline:
     end_date: str
     calculation_time: datetime
     # 详细信息
-    stock_details: dict[str, dict[str, Any]]  # 每只股票的详细信息
+    stock_details: dict[str, JsonDict]  # 每只股票的详细信息
     trading_days: list[str]  # 交易日列表
 
     def get(self, key: str, default: object | None = None) -> object | None:
@@ -97,7 +101,7 @@ class DataBaseline:
         """
         return getattr(self, key, default)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式
         Returns:
             包含所有属性的字典
@@ -413,9 +417,9 @@ class DataBaselineService:
             self.logger.error(f"DataBaselineService 健康检查失败: {message}")
             raise RuntimeError(message)
 
-    def get_stock_pool_cache_stats(self) -> dict[str, Any]:
+    def get_stock_pool_cache_stats(self) -> JsonDict:
         """获取股票池缓存统计信息"""
-        return self._stock_pool_file_cache.get_cache_stats()
+        return _json_dict(self._stock_pool_file_cache.get_cache_stats())
 
     def clear_stock_pool_cache(self) -> bool:
         """清空股票池缓存"""
@@ -510,14 +514,14 @@ class DataBaselineService:
             self.logger.warning(f"未知数据类型: {data_type}")
             return 0
 
-    def _normalize_date(self, date_value: Any) -> str | None:
+    def _normalize_date(self, date_value: object) -> str | None:
         """标准化日期格式为 YYYY-MM-DD"""
-        if pd.isna(date_value) or date_value is None:
+        if date_value is None:
             return None
         try:
             # 处理不同的日期格式
             date_str = str(date_value).strip()
-            if not date_str or date_str.lower() in ["nan", "none", ""]:
+            if not date_str or date_str.lower() in ["nan", "none", "nat", ""]:
                 return None
             # 尝试解析不同格式
             for fmt in ["%Y-%m-%d", "%Y%m%d", "%Y/%m/%d"]:
@@ -533,7 +537,7 @@ class DataBaselineService:
             self.logger.warning(f"日期标准化失败: {date_value}, 错误: {e}")
             return None
 
-    def get_baseline_summary(self, baseline: DataBaseline) -> dict[str, Any]:
+    def get_baseline_summary(self, baseline: DataBaseline) -> JsonDict:
         """获取基准摘要信息"""
         return {
             "data_type": baseline.data_type.value,
@@ -577,13 +581,13 @@ class DataBaselineService:
             self.logger.warning(f"获取股票池版本号失败: {e}")
             return "unknown"
 
-    def get_baseline_cache_stats(self) -> dict[str, Any]:
+    def get_baseline_cache_stats(self) -> JsonDict:
         """获取基准结果缓存统计信息
 
         Returns:
             缓存统计信息
         """
-        return self._baseline_cache.get_cache_stats()
+        return _json_dict(self._baseline_cache.get_cache_stats())
 
     def cleanup_expired_baseline_caches(self) -> int:
         """清理过期的基准结果缓存

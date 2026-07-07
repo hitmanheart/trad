@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -39,27 +39,58 @@ if TYPE_CHECKING:
     from zservices.market_env.validation_report_service import ValidationConfig
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _dict_list_or_empty(value: object) -> list[dict[str, Any]]:
+def _dict_list_or_empty(value: object) -> JsonRows:
     return [dict(item) for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
+
+
+def _json_int(value: object) -> int:
+    parsed = _safe_float(value)
+    return int(parsed) if parsed is not None else 0
+
+
+def _json_float_list(bucket: JsonDict, key: str) -> list[float]:
+    values = bucket.get(key)
+    if not isinstance(values, list):
+        return []
+    return [float(parsed) for item in values if (parsed := _safe_float(item)) is not None]
+
+
+def _append_json_float(bucket: JsonDict, key: str, value: object) -> None:
+    parsed = _safe_float(value)
+    if parsed is not None:
+        values = bucket.setdefault(key, [])
+        if not isinstance(values, list):
+            values = []
+            bucket[key] = values
+        values.append(float(parsed))
+
+
+def _mean_json_float_list(bucket: JsonDict, key: str) -> float | None:
+    values = _json_float_list(bucket, key)
+    return float(np.mean(values)) if values else None
 
 
 def _numeric_profile_delta(
     *,
-    left: dict[str, Any] | None,
-    right: dict[str, Any] | None,
+    left: JsonDict | None,
+    right: JsonDict | None,
     keys: tuple[str, ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     if not isinstance(left, dict) or not isinstance(right, dict):
         return {}
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for key in keys:
         left_value = _safe_float(left.get(key))
         right_value = _safe_float(right.get(key))
@@ -126,7 +157,7 @@ def _build_low_volatility_bucket_taxonomy_review(
     total_low_vol: int,
     config: ValidationConfig | None = None,
     actual_turn_dates: list[pd.Timestamp] | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     class_rules = {
         "true_low_volatility_low_amplitude": "semantic_proxy=low_volatility 且 market_volatility_state=low。",
         "neutral_chop_boundary": "semantic_proxy=neutral，代表更像中性震荡边界。",
@@ -176,8 +207,8 @@ def _build_low_volatility_bucket_taxonomy_review(
         if config is not None and "trade_date" in working.columns
         else pd.Series(False, index=working.index)
     )
-    rows: list[dict[str, Any]] = []
-    calendar_year_rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
+    calendar_year_rows: JsonRows = []
     for class_name, group in working.groupby("_taxonomy_class", dropna=False):
         group_index = group.index
         sample_count = int(len(group))
@@ -226,7 +257,7 @@ def _build_low_volatility_bucket_taxonomy_review(
             class_key = ""
         year_int = _safe_float(year_key)
         group_index = group.index
-        row: dict[str, Any] = {
+        row: JsonDict = {
             "period_type": "calendar_year",
             "period": str(int(year_int)) if year_int is not None else str(year_key),
             "class_name": str(class_key),
@@ -245,7 +276,7 @@ def _build_low_volatility_bucket_taxonomy_review(
             row[f"future_{int(horizon)}d_max_drawdown_mean"] = float(dd.mean()) if not dd.empty else None
             row[f"future_{int(horizon)}d_volatility_mean"] = float(vol.mean()) if not vol.empty else None
         calendar_year_rows.append(row)
-    rows = sorted(rows, key=lambda item: int(item.get("sample_count") or 0), reverse=True)
+    rows = sorted(rows, key=lambda item: _json_int(item.get("sample_count")), reverse=True)
     calendar_year_rows = sorted(
         calendar_year_rows,
         key=lambda item: (str(item.get("period") or ""), str(item.get("class_name") or "")),
@@ -286,7 +317,7 @@ def _build_low_volatility_boundary_confidence_review(
     total_low_vol: int,
     config: ValidationConfig,
     actual_turn_dates: list[pd.Timestamp],
-) -> dict[str, Any]:
+) -> JsonDict:
     base = {
         "apply_path": "readonly_or_zero_behavior",
         "facts_only": True,
@@ -425,7 +456,7 @@ def _build_low_volatility_mapping_review(
     proxy: pd.Series,
     config: ValidationConfig,
     actual_turn_dates: list[pd.Timestamp],
-) -> dict[str, Any]:
+) -> JsonDict:
     low_vol = merged.loc[predicted == "low_volatility"].copy()
     total_low_vol = int(len(low_vol))
     if total_low_vol <= 0:
@@ -509,7 +540,7 @@ def _build_low_volatility_mapping_review(
         config=config,
         actual_turn_dates=actual_turn_dates,
     )
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for proxy_label, group in low_vol.groupby(proxy_low_vol, dropna=False):
         proxy_key = str(proxy_label)
         sample_count = int(len(group))
@@ -531,9 +562,9 @@ def _build_low_volatility_mapping_review(
                 "rsi_5d_change_mean": _mean_if_present(group, "rsi_5d_change"),
             }
         )
-    rows = sorted(rows, key=lambda item: int(item.get("sample_count") or 0), reverse=True)
+    rows = sorted(rows, key=lambda item: _json_int(item.get("sample_count")), reverse=True)
     absorbed = [item for item in rows if str(item.get("proxy_environment") or "") != "low_volatility"]
-    absorbed_count = int(sum(int(item.get("sample_count") or 0) for item in absorbed))
+    absorbed_count = int(sum(_json_int(item.get("sample_count")) for item in absorbed))
     row_by_proxy = {str(item.get("proxy_environment") or ""): item for item in rows}
     neutral_row = row_by_proxy.get("neutral")
     low_volatility_row = row_by_proxy.get("low_volatility")
@@ -625,13 +656,13 @@ def _build_low_volatility_mapping_review(
 def _build_low_volatility_trend_down_neutral_boundary_review(
     *,
     frames_by_symbol: dict[str, pd.DataFrame],
-    report: dict[str, Any],
+    report: JsonDict,
     config: ValidationConfig,
-) -> dict[str, Any]:
+) -> JsonDict:
     source_trace = _dict_or_empty(report.get("source_traceability_gap_review"))
     source_status = str(source_trace.get("status") or "")
-    all_rows: list[dict[str, Any]] = []
-    by_index: list[dict[str, Any]] = []
+    all_rows: JsonRows = []
+    by_index: JsonRows = []
     for symbol, frame in frames_by_symbol.items():
         rows = _probability_boundary_rows_for_frame(
             frame,
@@ -653,7 +684,7 @@ def _build_low_volatility_trend_down_neutral_boundary_review(
                 ],
             }
         )
-    family_rows: list[dict[str, Any]] = []
+    family_rows: JsonRows = []
     for family in ("low_volatility_vs_trend_down", "low_volatility_vs_neutral"):
         family_rows.append(
             {
@@ -723,11 +754,11 @@ def _build_low_volatility_trend_down_neutral_boundary_review(
 
 
 def _build_low_volatility_boundary_feature_expression_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     boundary = _dict_or_empty(report.get("low_volatility_trend_down_neutral_boundary_review"))
     rows = _dict_list_or_empty(boundary.get("boundary_rows"))
-    profile_by_family: dict[str, dict[str, Any]] = {}
+    profile_by_family: dict[str, JsonDict] = {}
     for row in rows:
         family = str(row.get("boundary_family") or "")
         profile = _dict_or_empty(row.get("profile"))
@@ -744,7 +775,7 @@ def _build_low_volatility_boundary_feature_expression_review(
         ("volatility_ratio_mean", "volatility_axis", "波动比率"),
         ("top2_margin_mean", "confidence_stability_axis", "概率边界间隔"),
     ]
-    separation_rows: list[dict[str, Any]] = []
+    separation_rows: JsonRows = []
     axis_scores: dict[str, float] = {}
     if isinstance(down, dict) and isinstance(neutral, dict):
         for key, axis, human_name in feature_specs:
@@ -792,7 +823,7 @@ def _build_low_volatility_boundary_feature_expression_review(
         "feature_separation_rows": sorted(
             separation_rows,
             key=lambda row: (
-                -float(row.get("separation_strength") or 0.0),
+                -float(_safe_float(row.get("separation_strength")) or 0.0),
                 str(row.get("feature_name") or ""),
             ),
         ),
@@ -826,12 +857,12 @@ def _build_low_volatility_boundary_feature_expression_review(
 
 
 def _build_low_volatility_trend_label_boundary_repair_plan_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     boundary = _dict_or_empty(report.get("low_volatility_trend_down_neutral_boundary_review"))
     feature = _dict_or_empty(report.get("low_volatility_boundary_feature_expression_review"))
     boundary_rows = _dict_list_or_empty(boundary.get("boundary_rows"))
-    profile_by_family: dict[str, dict[str, Any]] = {}
+    profile_by_family: dict[str, JsonDict] = {}
     for row in boundary_rows:
         family = str(row.get("boundary_family") or "")
         profile = _dict_or_empty(row.get("profile"))
@@ -840,11 +871,11 @@ def _build_low_volatility_trend_label_boundary_repair_plan_review(
 
     down_profile = _dict_or_empty(profile_by_family.get("low_volatility_vs_trend_down"))
     neutral_profile = _dict_or_empty(profile_by_family.get("low_volatility_vs_neutral"))
-    down_count = int(down_profile.get("sample_count") or 0)
-    neutral_count = int(neutral_profile.get("sample_count") or 0)
+    down_count = _json_int(down_profile.get("sample_count"))
+    neutral_count = _json_int(neutral_profile.get("sample_count"))
     recommended_focus = str(feature.get("recommended_expression_focus") or "")
 
-    repair_rows: list[dict[str, Any]] = []
+    repair_rows: JsonRows = []
     if down_count > 0:
         repair_rows.append(
             {
@@ -964,11 +995,11 @@ def _build_low_volatility_trend_label_boundary_repair_plan_review(
 def _build_low_volatility_downtrend_boundary_shadow_replay_review(
     *,
     frames_by_symbol: dict[str, pd.DataFrame],
-    report: dict[str, Any],
+    report: JsonDict,
     config: ValidationConfig,
-) -> dict[str, Any]:
+) -> JsonDict:
     plan = _dict_or_empty(report.get("low_volatility_trend_label_boundary_repair_plan_review"))
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for symbol, frame in frames_by_symbol.items():
         for row in _probability_boundary_rows_for_frame(
             frame,
@@ -991,7 +1022,7 @@ def _build_low_volatility_downtrend_boundary_shadow_replay_review(
         window_id="full_probability_boundary_rows",
         window_type="all_available_boundary_rows",
     )
-    recent_window_rows: list[dict[str, Any]] = []
+    recent_window_rows: JsonRows = []
     if not frame.empty:
         recent_window_rows.append(
             _summarize_boundary_shadow_frame(
@@ -1007,7 +1038,7 @@ def _build_low_volatility_downtrend_boundary_shadow_replay_review(
                 window_type="row_count_window",
             )
         )
-    calendar_year_rows: list[dict[str, Any]] = []
+    calendar_year_rows: JsonRows = []
     if not frame.empty and "trade_date" in frame.columns:
         dated = frame.copy()
         dated["trade_date"] = pd.to_datetime(dated["trade_date"], errors="coerce")
@@ -1092,16 +1123,16 @@ def _build_low_volatility_downtrend_boundary_shadow_replay_review(
 
 
 def _build_low_volatility_downtrend_annual_reversal_rootcause_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     replay = _dict_or_empty(report.get("low_volatility_downtrend_boundary_shadow_replay_review"))
-    source_rows: list[dict[str, Any]] = []
+    source_rows: JsonRows = []
     for row in _dict_list_or_empty(replay.get("calendar_year_rows")):
         source_rows.append({**row, "source_scope": "calendar_year"})
     for row in _dict_list_or_empty(replay.get("recent_window_rows")):
         source_rows.append({**row, "source_scope": "recent_window"})
 
-    target_rows: list[dict[str, Any]] = []
+    target_rows: JsonRows = []
     rootcause_counts: dict[str, int] = {}
     for row in source_rows:
         down = _candidate_metric_from_summary(row, "downtrend_low_volatility_boundary_readonly")
@@ -1111,8 +1142,8 @@ def _build_low_volatility_downtrend_annual_reversal_rootcause_review(
         )
         if not down or not neutral:
             continue
-        down_count = int(down.get("sample_count") or 0)
-        neutral_count = int(neutral.get("sample_count") or 0)
+        down_count = _json_int(down.get("sample_count"))
+        neutral_count = _json_int(neutral.get("sample_count"))
         down_ret = _safe_float(down.get("future_20d_return_mean"))
         neutral_ret = _safe_float(neutral.get("future_20d_return_mean"))
         down_median = _safe_float(down.get("future_20d_return_median"))
@@ -1184,11 +1215,11 @@ def _build_low_volatility_downtrend_annual_reversal_rootcause_review(
 
     reversal_rows = []
     for row in target_rows:
-        rootcauses = _list_or_empty(row.get("rootcauses"))
+        rootcause_values = _list_or_empty(row.get("rootcauses"))
         if (
-            "downtrend_mean_return_not_worse" in rootcauses
-            or "downtrend_sample_too_sparse" in rootcauses
-            or "candidate_direction_reversal_against_risk_hypothesis" in rootcauses
+            "downtrend_mean_return_not_worse" in rootcause_values
+            or "downtrend_sample_too_sparse" in rootcause_values
+            or "candidate_direction_reversal_against_risk_hypothesis" in rootcause_values
         ):
             reversal_rows.append(row)
     status = "annual_reversal_rootcause_observed" if reversal_rows else "no_material_reversal"
@@ -1238,9 +1269,9 @@ def _build_low_volatility_downtrend_annual_reversal_rootcause_review(
 
 
 def _build_multi_index_low_volatility_boundary_confidence_review(
-    by_symbol_report: dict[str, Any],
-) -> dict[str, Any]:
-    rows: list[dict[str, Any]] = []
+    by_symbol_report: JsonDict,
+) -> JsonDict:
+    rows: JsonRows = []
     proxy_totals: dict[str, int] = {}
     for symbol, payload in by_symbol_report.items():
         if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
@@ -1258,15 +1289,15 @@ def _build_multi_index_low_volatility_boundary_confidence_review(
         for key, value in _dict_or_empty(
             review.get("semantic_proxy_distribution_within_boundary")
         ).items():
-            proxy_totals[str(key)] = int(proxy_totals.get(str(key), 0) + int(value or 0))
+            proxy_totals[str(key)] = int(proxy_totals.get(str(key), 0) + _json_int(value))
 
-    sample_total = int(sum(int(row.get("sample_count") or 0) for row in rows))
-    true_total = int(sum(int(row.get("true_low_volatility_count") or 0) for row in rows))
-    boundary_total = int(sum(int(row.get("boundary_uncertain_count") or 0) for row in rows))
-    low_conf_total = int(sum(int(row.get("low_confidence_count") or 0) for row in rows))
-    medium_total = int(sum(int(row.get("medium_volatility_count") or 0) for row in rows))
-    mismatch_total = int(sum(int(row.get("semantic_mismatch_count") or 0) for row in rows))
-    turn_total = int(sum(int(row.get("turn_overlap_count") or 0) for row in rows))
+    sample_total = int(sum(_json_int(row.get("sample_count")) for row in rows))
+    true_total = int(sum(_json_int(row.get("true_low_volatility_count")) for row in rows))
+    boundary_total = int(sum(_json_int(row.get("boundary_uncertain_count")) for row in rows))
+    low_conf_total = int(sum(_json_int(row.get("low_confidence_count")) for row in rows))
+    medium_total = int(sum(_json_int(row.get("medium_volatility_count")) for row in rows))
+    mismatch_total = int(sum(_json_int(row.get("semantic_mismatch_count")) for row in rows))
+    turn_total = int(sum(_json_int(row.get("turn_overlap_count")) for row in rows))
     boundary_share = float(boundary_total / sample_total) if sample_total > 0 else None
     status = "candidate_observing" if rows else "no_data"
     if boundary_share is not None and boundary_share >= 0.50:
@@ -1328,10 +1359,10 @@ def _build_multi_index_low_volatility_boundary_confidence_review(
     }
 
 
-def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, Any]) -> dict[str, Any]:
-    class_totals: dict[str, dict[str, Any]] = {}
-    period_totals: dict[tuple[str, str], dict[str, Any]] = {}
-    by_index: list[dict[str, Any]] = []
+def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: JsonDict) -> JsonDict:
+    class_totals: dict[str, JsonDict] = {}
+    period_totals: dict[tuple[str, str], JsonDict] = {}
+    by_index: JsonRows = []
     for symbol, payload in by_symbol_report.items():
         if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
             continue
@@ -1366,8 +1397,8 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
                     "future_20d_volatility_means": [],
                 },
             )
-            bucket["sample_count"] = int(bucket.get("sample_count") or 0) + int(period_row.get("sample_count") or 0)
-            bucket["index_count"] = int(bucket.get("index_count") or 0) + 1
+            bucket["sample_count"] = _json_int(bucket.get("sample_count")) + _json_int(period_row.get("sample_count"))
+            bucket["index_count"] = _json_int(bucket.get("index_count")) + 1
             for key, target in (
                 ("turn_overlap_rate", "turn_overlap_rates"),
                 ("low_confidence_rate", "low_confidence_rates"),
@@ -1377,10 +1408,8 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
                 ("future_20d_max_drawdown_mean", "future_20d_max_drawdown_means"),
                 ("future_20d_volatility_mean", "future_20d_volatility_means"),
             ):
-                parsed = _safe_float(period_row.get(key))
-                if parsed is not None:
-                    bucket[target].append(float(parsed))
-        index_classes: list[dict[str, Any]] = []
+                _append_json_float(bucket, target, period_row.get(key))
+        index_classes: JsonRows = []
         for item in _dict_list_or_empty(taxonomy.get("classes")):
             class_name = str(item.get("class_name") or "")
             if not class_name:
@@ -1400,16 +1429,14 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
                     "future_20d_volatility_means": [],
                 },
             )
-            sample_count = int(item.get("sample_count") or 0)
-            bucket["sample_count"] = int(bucket.get("sample_count") or 0) + sample_count
-            bucket["index_count"] = int(bucket.get("index_count") or 0) + 1
+            sample_count = _json_int(item.get("sample_count"))
+            bucket["sample_count"] = _json_int(bucket.get("sample_count")) + sample_count
+            bucket["index_count"] = _json_int(bucket.get("index_count")) + 1
             for key, target in (
                 ("turn_overlap_rate", "turn_overlap_rates"),
                 ("low_confidence_rate", "low_confidence_rates"),
             ):
-                parsed = _safe_float(item.get(key))
-                if parsed is not None:
-                    bucket[target].append(float(parsed))
+                _append_json_float(bucket, target, item.get(key))
             for key, target in (
                 ("future_5d_return_mean", "future_5d_return_means"),
                 ("future_10d_return_mean", "future_10d_return_means"),
@@ -1417,9 +1444,7 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
                 ("future_20d_max_drawdown_mean", "future_20d_max_drawdown_means"),
                 ("future_20d_volatility_mean", "future_20d_volatility_means"),
             ):
-                parsed = _safe_float(perf.get(key))
-                if parsed is not None:
-                    bucket[target].append(float(parsed))
+                _append_json_float(bucket, target, perf.get(key))
             index_classes.append(
                 {
                     "class_name": class_name,
@@ -1445,80 +1470,44 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
                 }
             )
 
-    class_rows: list[dict[str, Any]] = []
+    class_rows: JsonRows = []
     for class_name, bucket in class_totals.items():
         class_rows.append(
             {
                 "class_name": str(class_name),
-                "sample_count": int(bucket.get("sample_count") or 0),
-                "index_count": int(bucket.get("index_count") or 0),
-                "turn_overlap_rate_mean": (
-                    float(np.mean(bucket["turn_overlap_rates"])) if bucket["turn_overlap_rates"] else None
-                ),
-                "low_confidence_rate_mean": (
-                    float(np.mean(bucket["low_confidence_rates"])) if bucket["low_confidence_rates"] else None
-                ),
-                "future_5d_return_mean": (
-                    float(np.mean(bucket["future_5d_return_means"])) if bucket["future_5d_return_means"] else None
-                ),
-                "future_10d_return_mean": (
-                    float(np.mean(bucket["future_10d_return_means"])) if bucket["future_10d_return_means"] else None
-                ),
-                "future_20d_return_mean": (
-                    float(np.mean(bucket["future_20d_return_means"])) if bucket["future_20d_return_means"] else None
-                ),
-                "future_20d_max_drawdown_mean": (
-                    float(np.mean(bucket["future_20d_max_drawdown_means"]))
-                    if bucket["future_20d_max_drawdown_means"]
-                    else None
-                ),
-                "future_20d_volatility_mean": (
-                    float(np.mean(bucket["future_20d_volatility_means"]))
-                    if bucket["future_20d_volatility_means"]
-                    else None
-                ),
+                "sample_count": _json_int(bucket.get("sample_count")),
+                "index_count": _json_int(bucket.get("index_count")),
+                "turn_overlap_rate_mean": _mean_json_float_list(bucket, "turn_overlap_rates"),
+                "low_confidence_rate_mean": _mean_json_float_list(bucket, "low_confidence_rates"),
+                "future_5d_return_mean": _mean_json_float_list(bucket, "future_5d_return_means"),
+                "future_10d_return_mean": _mean_json_float_list(bucket, "future_10d_return_means"),
+                "future_20d_return_mean": _mean_json_float_list(bucket, "future_20d_return_means"),
+                "future_20d_max_drawdown_mean": _mean_json_float_list(bucket, "future_20d_max_drawdown_means"),
+                "future_20d_volatility_mean": _mean_json_float_list(bucket, "future_20d_volatility_means"),
             }
         )
-    class_rows = sorted(class_rows, key=lambda row: int(row.get("sample_count") or 0), reverse=True)
-    period_rows: list[dict[str, Any]] = []
+    class_rows = sorted(class_rows, key=lambda row: _json_int(row.get("sample_count")), reverse=True)
+    period_rows: JsonRows = []
     for (_period, _class_name), bucket in period_totals.items():
         period_rows.append(
             {
                 "period_type": "calendar_year",
                 "period": str(bucket.get("period") or ""),
                 "class_name": str(bucket.get("class_name") or ""),
-                "sample_count": int(bucket.get("sample_count") or 0),
-                "index_count": int(bucket.get("index_count") or 0),
-                "turn_overlap_rate_mean": (
-                    float(np.mean(bucket["turn_overlap_rates"])) if bucket["turn_overlap_rates"] else None
-                ),
-                "low_confidence_rate_mean": (
-                    float(np.mean(bucket["low_confidence_rates"])) if bucket["low_confidence_rates"] else None
-                ),
-                "future_5d_return_mean": (
-                    float(np.mean(bucket["future_5d_return_means"])) if bucket["future_5d_return_means"] else None
-                ),
-                "future_10d_return_mean": (
-                    float(np.mean(bucket["future_10d_return_means"])) if bucket["future_10d_return_means"] else None
-                ),
-                "future_20d_return_mean": (
-                    float(np.mean(bucket["future_20d_return_means"])) if bucket["future_20d_return_means"] else None
-                ),
-                "future_20d_max_drawdown_mean": (
-                    float(np.mean(bucket["future_20d_max_drawdown_means"]))
-                    if bucket["future_20d_max_drawdown_means"]
-                    else None
-                ),
-                "future_20d_volatility_mean": (
-                    float(np.mean(bucket["future_20d_volatility_means"]))
-                    if bucket["future_20d_volatility_means"]
-                    else None
-                ),
+                "sample_count": _json_int(bucket.get("sample_count")),
+                "index_count": _json_int(bucket.get("index_count")),
+                "turn_overlap_rate_mean": _mean_json_float_list(bucket, "turn_overlap_rates"),
+                "low_confidence_rate_mean": _mean_json_float_list(bucket, "low_confidence_rates"),
+                "future_5d_return_mean": _mean_json_float_list(bucket, "future_5d_return_means"),
+                "future_10d_return_mean": _mean_json_float_list(bucket, "future_10d_return_means"),
+                "future_20d_return_mean": _mean_json_float_list(bucket, "future_20d_return_means"),
+                "future_20d_max_drawdown_mean": _mean_json_float_list(bucket, "future_20d_max_drawdown_means"),
+                "future_20d_volatility_mean": _mean_json_float_list(bucket, "future_20d_volatility_means"),
             }
         )
     period_rows = sorted(
         period_rows,
-        key=lambda row: (str(row.get("period") or ""), int(row.get("sample_count") or 0)),
+        key=lambda row: (str(row.get("period") or ""), _json_int(row.get("sample_count"))),
         reverse=True,
     )
     uptrend = next((row for row in class_rows if row.get("class_name") == "uptrend_low_volatility"), None)
@@ -1532,10 +1521,10 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
         for row in period_rows
         if str(row.get("class_name") or "") in {"uptrend_low_volatility", "downtrend_low_volatility"}
     ]
-    periods_by_class: dict[str, list[dict[str, Any]]] = {}
+    periods_by_class: dict[str, JsonRows] = {}
     for row in period_rows_for_candidates:
         periods_by_class.setdefault(str(row.get("class_name") or ""), []).append(row)
-    candidate_expression_rows: list[dict[str, Any]] = []
+    candidate_expression_rows: JsonRows = []
     for candidate_id, source_class, human_read in (
         (
             "low_volatility_uptrend_boundary_readonly",
@@ -1566,8 +1555,8 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
                 }
             )
             continue
-        sample_count = int(source_row.get("sample_count") or 0)
-        index_count = int(source_row.get("index_count") or 0)
+        sample_count = _json_int(source_row.get("sample_count"))
+        index_count = _json_int(source_row.get("index_count"))
         status = "candidate_observing"
         if index_count >= 3 and sample_count >= 100:
             status = "candidate_has_cross_index_evidence"
@@ -1603,10 +1592,10 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
     has_cross_index_sample_support = bool(
         uptrend
         and downtrend
-        and int(uptrend.get("index_count") or 0) >= 3
-        and int(downtrend.get("index_count") or 0) >= 3
-        and int(uptrend.get("sample_count") or 0) >= 100
-        and int(downtrend.get("sample_count") or 0) >= 100
+        and _json_int(uptrend.get("index_count")) >= 3
+        and _json_int(downtrend.get("index_count")) >= 3
+        and _json_int(uptrend.get("sample_count")) >= 100
+        and _json_int(downtrend.get("sample_count")) >= 100
     )
     has_cross_index_directional_separation = bool(
         up_ret is not None
@@ -1719,7 +1708,7 @@ def _build_low_volatility_taxonomy_consensus_review(by_symbol_report: dict[str, 
     }
 
 
-def _build_low_volatility_label_governance_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_low_volatility_label_governance_review(report: JsonDict) -> JsonDict:
     boundary = _dict_or_empty(report.get("low_volatility_boundary_confidence_review"))
     taxonomy = _dict_or_empty(report.get("low_volatility_taxonomy_consensus_review"))
     confidence = _dict_or_empty(report.get("confidence_system_review"))
@@ -1850,7 +1839,7 @@ def _build_low_volatility_label_governance_review(report: dict[str, Any]) -> dic
     }
 
 
-def _build_low_volatility_rebuild_candidate_spec_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_low_volatility_rebuild_candidate_spec_review(report: JsonDict) -> JsonDict:
     boundary = _dict_or_empty(report.get("low_volatility_boundary_confidence_review"))
     taxonomy = _dict_or_empty(report.get("low_volatility_taxonomy_consensus_review"))
     governance = _dict_or_empty(report.get("low_volatility_label_governance_review"))
@@ -2050,9 +2039,9 @@ def _build_low_volatility_rebuild_candidate_spec_review(report: dict[str, Any]) 
 def _build_low_volatility_shadow_candidate_daily_rows_review(
     *,
     frames_by_symbol: dict[str, pd.DataFrame],
-    report: dict[str, Any],
+    report: JsonDict,
     config: ValidationConfig,
-) -> dict[str, Any]:
+) -> JsonDict:
     spec = _dict_or_empty(report.get("low_volatility_rebuild_candidate_spec_review"))
     candidate_label_version = str(
         spec.get("candidate_label_version_draft")
@@ -2062,8 +2051,8 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
         spec.get("confidence_calibration_version_draft")
         or "market_env_confidence_calibration_candidate_v1_readonly"
     )
-    rows: list[dict[str, Any]] = []
-    by_index: list[dict[str, Any]] = []
+    rows: JsonRows = []
+    by_index: JsonRows = []
     future_frames: list[pd.DataFrame] = []
     future_labels: list[pd.Series] = []
     for symbol, frame in frames_by_symbol.items():
@@ -2094,7 +2083,7 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
             actual_turn_dates=actual_turn_dates,
             config=config,
         )
-        symbol_rows: list[dict[str, Any]] = []
+        symbol_rows: JsonRows = []
         symbol_labels = pd.Series(index=working.index, dtype=object)
         for idx, row in working.loc[low_vol_mask].iterrows():
             proxy_label = str(proxy.at[idx])
@@ -2139,7 +2128,7 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
                 if trade_date_value is not None and not pd.isna(trade_date_value)
                 else ""
             )
-            daily_row = {
+            daily_row: JsonDict = {
                 "index_symbol": str(symbol),
                 "trade_date": trade_date_text,
                 "current_probability_top1_label": _normalize_env_label(
@@ -2249,8 +2238,8 @@ def _build_low_volatility_shadow_candidate_daily_rows_review(
 
 
 def _build_low_volatility_shadow_candidate_history_validation_review(
-    daily_rows_review: dict[str, Any],
-) -> dict[str, Any]:
+    daily_rows_review: JsonDict,
+) -> JsonDict:
     rows = _dict_list_or_empty(daily_rows_review.get("rows"))
     frame = _shadow_candidate_rows_to_frame(rows)
     base_must_not = [
@@ -2293,7 +2282,7 @@ def _build_low_volatility_shadow_candidate_history_validation_review(
             "must_not_read_as": base_must_not,
         }
 
-    windows: list[dict[str, Any]] = [
+    windows: JsonRows = [
         _summarize_shadow_candidate_validation_window(
             frame=frame,
             window_id="full_available_history",
@@ -2310,7 +2299,7 @@ def _build_low_volatility_shadow_candidate_history_validation_review(
             )
         )
 
-    calendar_year_rows: list[dict[str, Any]] = []
+    calendar_year_rows: JsonRows = []
     working = frame.copy()
     working["_calendar_year"] = working["trade_date"].dt.year.astype("Int64")
     for year, group in working.dropna(subset=["_calendar_year"]).groupby("_calendar_year"):
@@ -2340,7 +2329,7 @@ def _build_low_volatility_shadow_candidate_history_validation_review(
     boundary_metrics = full_metrics.get("low_volatility_boundary_uncertain_readonly_candidate", {})
     trend_metrics = full_metrics.get("low_volatility_trend_context_readonly_candidate", {})
 
-    def _delta(left: dict[str, Any], right: dict[str, Any], key: str) -> float | None:
+    def _delta(left: JsonDict, right: JsonDict, key: str) -> float | None:
         left_value = _safe_float(left.get(key))
         right_value = _safe_float(right.get(key))
         return float(left_value - right_value) if left_value is not None and right_value is not None else None
@@ -2350,7 +2339,7 @@ def _build_low_volatility_shadow_candidate_history_validation_review(
     boundary_turn_rate = _safe_float(boundary_metrics.get("turn_overlap_rate"))
     true_turn_rate = _safe_float(true_metrics.get("turn_overlap_rate"))
     has_sample_support = all(
-        int(metrics.get("sample_count") or 0) > 0
+        _json_int(metrics.get("sample_count")) > 0
         for metrics in (true_metrics, boundary_metrics, trend_metrics)
     )
     has_directional_separation = bool(
@@ -2439,6 +2428,10 @@ def _build_low_volatility_shadow_candidate_history_validation_review(
 
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
+    "_json_int",
+    "_json_float_list",
+    "_append_json_float",
+    "_mean_json_float_list",
     "_low_volatility_proxy_remap_candidate",
     "_low_volatility_boundary_expression_candidate",
     "_low_volatility_bucket_taxonomy_class",

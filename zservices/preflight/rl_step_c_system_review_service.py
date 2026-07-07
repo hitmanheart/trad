@@ -13,12 +13,15 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
 from zservices.trading.trading_plan_generation_shared import (
     resolve_current_formal_team_plan_path,
 )
+
+JsonDict = dict[str, object]
+JsonDictByTrader = dict[str, JsonDict]
 
 SCHEMA_VERSION = "rl_step_c_system_review_v0"
 DEFAULT_INPUT_ROOT = Path("runtime_data")
@@ -63,30 +66,40 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return {str(key): value for key, value in obj.items()} if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, Mapping) else {}
 
 
 def _safe_list(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
-def _build_effective_scores_review_closure_precondition(input_root: Path) -> dict[str, Any]:
+def _safe_int(value: object) -> int:
+    if not value:
+        return 0
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (int, float, str, bytes, bytearray)):
+        return int(value)
+    return 0
+
+
+def _build_effective_scores_review_closure_precondition(input_root: Path) -> JsonDict:
     effective_scores_review_path = input_root / _RUNTIME_TMP_DIR / "rl_step_c_effective_scores_system_review_last.json"
     manual_review_ack_path = input_root / "manual_review_ack.json"
     effective_scores_review = _safe_dict(_try_read_json(effective_scores_review_path))
@@ -153,17 +166,17 @@ def _resolve_smoke_plan_path(*, input_root: Path, field: str) -> Path | None:
     return resolve_current_formal_team_plan_path(latest)
 
 
-def _extract_shadow_summary(row: dict[str, Any] | None, field: str) -> dict[str, Any] | None:
-    payload = row if isinstance(row, dict) else {}
+def _extract_shadow_summary(row: Mapping[str, object] | None, field: str) -> JsonDict | None:
+    payload = row if isinstance(row, Mapping) else {}
     top_level = _safe_dict(payload.get("rl_step_c_shadow_summary"))
     nested = _safe_dict(_safe_dict(payload.get("rl_serving_summary")).get("step_c_shadow_summary"))
     for candidate in (top_level, nested):
         if isinstance(candidate, dict) and str(candidate.get("field_under_test") or "") == str(field):
-            return dict(candidate)
+            return _safe_dict(candidate)
     return None
 
 
-def _build_local_shadow_summary(*, input_root: Path, field: str, smoke_field: str | None = None) -> dict[str, Any]:
+def _build_local_shadow_summary(*, input_root: Path, field: str, smoke_field: str | None = None) -> JsonDict:
     smoke_lane = str(smoke_field or field)
     expected_policy = str(_EXPECTED_REPLACEMENT_POLICY_BY_LANE.get(smoke_lane, "") or "")
     plan_path = _resolve_smoke_plan_path(input_root=input_root, field=smoke_lane)
@@ -191,7 +204,7 @@ def _build_local_shadow_summary(*, input_root: Path, field: str, smoke_field: st
     payload = _safe_dict(_try_read_json(plan_path))
     diagnostics = _safe_dict(payload.get("diagnostics"))
     per_trader = _safe_dict(diagnostics.get("per_trader"))
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDictByTrader = {}
     for trader_type, row in per_trader.items():
         trader_name = str(trader_type or "").strip()
         if not trader_name or trader_name == "data_manager" or not isinstance(row, dict):
@@ -218,12 +231,12 @@ def _build_local_shadow_summary(*, input_root: Path, field: str, smoke_field: st
     seat_action_mode_counts_stable_count = sum(
         1 for row in by_trader.values() if bool(row.get("seat_action_mode_counts_stable"))
     )
-    difference_symbol_count_total = sum(int(row.get("difference_symbol_count") or 0) for row in by_trader.values())
+    difference_symbol_count_total = sum(_safe_int(row.get("difference_symbol_count")) for row in by_trader.values())
     allowed_difference_symbol_count_total = sum(
-        int(row.get("allowed_difference_symbol_count") or 0) for row in by_trader.values()
+        _safe_int(row.get("allowed_difference_symbol_count")) for row in by_trader.values()
     )
     unexpected_difference_symbol_count_total = sum(
-        int(row.get("unexpected_difference_symbol_count") or 0) for row in by_trader.values()
+        _safe_int(row.get("unexpected_difference_symbol_count")) for row in by_trader.values()
     )
     status = "ready" if traders_with_summary > 0 else "missing"
     summary_line = (
@@ -254,14 +267,14 @@ def _build_local_shadow_summary(*, input_root: Path, field: str, smoke_field: st
     }
 
 
-def _build_replacement_source_shadow_summary(*, input_root: Path, field: str) -> dict[str, Any]:
+def _build_replacement_source_shadow_summary(*, input_root: Path, field: str) -> JsonDict:
     lane = str(_REPLACEMENT_SHADOW_LANE_BY_FIELD.get(str(field), "") or "")
     if not lane:
         return {"status": "not_applicable", "field_under_test": str(field), "shadow_lane": ""}
     summary = _build_local_shadow_summary(input_root=input_root, field=str(field), smoke_field=lane)
     expected_policy = str(_EXPECTED_REPLACEMENT_POLICY_BY_LANE.get(lane, "") or "")
-    traders_with_summary = int(summary.get("traders_with_summary") or 0)
-    matched_count = int(summary.get("effective_scores_replacement_policy_matched_count") or 0)
+    traders_with_summary = _safe_int(summary.get("traders_with_summary"))
+    matched_count = _safe_int(summary.get("effective_scores_replacement_policy_matched_count"))
     policy_matched = bool(not expected_policy or (traders_with_summary > 0 and matched_count == traders_with_summary))
     summary["status"] = "ready" if str(summary.get("status") or "") == "ready" and policy_matched else str(summary.get("status") or "")
     summary["replacement_source_ready"] = bool(str(summary.get("status") or "") == "ready" and policy_matched)
@@ -297,7 +310,7 @@ def _resolve_latest_rank_based_replay_report_path(input_root: Path) -> Path | No
     return None
 
 
-def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str, Any]:
+def _build_historical_candidate_replay_evidence(*, input_root: Path) -> JsonDict:
     report_path = _resolve_latest_rank_based_replay_report_path(input_root)
     if report_path is None:
         return {
@@ -325,7 +338,7 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
 
     trader_types = [str(item) for item in _safe_list(request.get("trader_types")) if str(item).strip()]
     days = [str(item) for item in _safe_list(trading_days.get("sample")) if str(item).strip()]
-    by_day: dict[str, Any] = {}
+    by_day: JsonDict = {}
     rows_total = 0
     rows_with_summary = 0
     local_shadow_passed_count = 0
@@ -337,7 +350,7 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
     policy_matched_count = 0
 
     for day in days:
-        day_rows: dict[str, Any] = {}
+        day_rows: JsonDict = {}
         for trader_type in trader_types:
             rows_total += 1
             plan_path = effective_plan_root / str(day) / f"trading_plan_{trader_type}.json"
@@ -362,7 +375,7 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
                 action_counts_stable_count += 1
             if bool(shadow.get("seat_action_mode_counts_stable")):
                 seat_action_mode_counts_stable_count += 1
-            unexpected = int(shadow.get("unexpected_difference_symbol_count") or 0)
+            unexpected = _safe_int(shadow.get("unexpected_difference_symbol_count"))
             unexpected_difference_symbol_count_total += unexpected
             day_rows[str(trader_type)] = {
                 "status": "ready",
@@ -390,7 +403,7 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
         and action_counts_stable_count == rows_total
         and seat_action_mode_counts_stable_count == rows_total
         and unexpected_difference_symbol_count_total == 0
-        and int(backfill.get("errors") or 0) == 0
+        and _safe_int(backfill.get("errors")) == 0
         and formal_latest_not_overwritten
     )
     return {
@@ -400,9 +413,9 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
         "runtime_channel": str(report.get("runtime_channel") or request.get("runtime_channel") or ""),
         "snapshot_root": str(request.get("snapshot_root") or ""),
         "effective_plan_root": effective_plan_root_text,
-        "trading_days_count": int(trading_days.get("count") or len(days)),
+        "trading_days_count": _safe_int(trading_days.get("count")) or len(days),
         "trading_days_sample": list(days[:10]),
-        "selected_window_ends": list(results.get("selected_window_ends") or []),
+        "selected_window_ends": _safe_list(results.get("selected_window_ends")),
         "trader_types": list(trader_types),
         "rows_total": int(rows_total),
         "rows_with_summary": int(rows_with_summary),
@@ -413,10 +426,10 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
         "action_counts_stable_count": int(action_counts_stable_count),
         "seat_action_mode_counts_stable_count": int(seat_action_mode_counts_stable_count),
         "unexpected_difference_symbol_count_total": int(unexpected_difference_symbol_count_total),
-        "generated_days": int(backfill.get("generated_days") or 0),
-        "files_written": int(backfill.get("files_written") or 0),
-        "days_with_missing_account_snapshot": int(backfill.get("days_with_missing_account_snapshot") or 0),
-        "errors": int(backfill.get("errors") or 0),
+        "generated_days": _safe_int(backfill.get("generated_days")),
+        "files_written": _safe_int(backfill.get("files_written")),
+        "days_with_missing_account_snapshot": _safe_int(backfill.get("days_with_missing_account_snapshot")),
+        "errors": _safe_int(backfill.get("errors")),
         "formal_latest_not_overwritten": bool(formal_latest_not_overwritten),
         "orders_positions_reward_observation_action_space_label_unchanged": True,
         "summary_line": (
@@ -433,7 +446,7 @@ def _build_historical_candidate_replay_evidence(*, input_root: Path) -> dict[str
     }
 
 
-def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
+def _build_system_review_gate(*, input_root: Path) -> JsonDict:
     rootcause = _safe_dict(_try_read_json(input_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json"))
     readiness = _safe_dict(rootcause.get("rl_closure_readiness"))
     current_evidence = _safe_dict(readiness.get("current_evidence"))
@@ -451,7 +464,10 @@ def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
     profitability_gate_by_horizon = _safe_dict(profitability_gate.get("by_horizon"))
     dominant_loss_layers = [
         str(item or "")
-        for item in (loss_layer_summary.get("dominant_loss_layers") or profit_path.get("dominant_loss_layers") or [])
+        for item in (
+            _safe_list(loss_layer_summary.get("dominant_loss_layers"))
+            or _safe_list(profit_path.get("dominant_loss_layers"))
+        )
         if str(item or "").strip()
     ]
     return {
@@ -478,7 +494,7 @@ def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
         "profitability_gate_core_horizons": [
             str(item or "")
             for item in (
-                current_evidence.get("profitability_gate_core_horizons")
+                _safe_list(current_evidence.get("profitability_gate_core_horizons"))
                 or list(profitability_gate_by_horizon.keys())
             )
             if str(item or "").strip()
@@ -486,12 +502,12 @@ def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
         "posterior_reason": str(current_evidence.get("posterior_reason") or posterior_diag.get("reason") or ""),
         "posterior_step_c_review_ready": bool(current_evidence.get("posterior_step_c_review_ready")),
         "posterior_step_c_review_reason": str(current_evidence.get("posterior_step_c_review_reason") or ""),
-        "posterior_windows_used": int(
+        "posterior_windows_used": _safe_int(
             current_evidence.get("posterior_windows_used")
             or posterior_diag.get("windows_used")
             or 0
         ),
-        "posterior_traders_ready_count": int(
+        "posterior_traders_ready_count": _safe_int(
             current_evidence.get("posterior_traders_ready_count")
             or posterior_diag.get("traders_ready_count")
             or 0
@@ -505,34 +521,34 @@ def _build_system_review_gate(*, input_root: Path) -> dict[str, Any]:
     }
 
 
-def _lane_has_stable_behavior(summary: dict[str, Any]) -> bool:
-    traders_with_summary = int(summary.get("traders_with_summary") or 0)
+def _lane_has_stable_behavior(summary: Mapping[str, object]) -> bool:
+    traders_with_summary = _safe_int(summary.get("traders_with_summary"))
     return bool(
         str(summary.get("status") or "") == "ready"
         and traders_with_summary > 0
-        and int(summary.get("row_contract_stable_count") or 0) == traders_with_summary
-        and int(summary.get("projection_stable_count") or 0) == traders_with_summary
-        and int(summary.get("action_counts_stable_count") or 0) == traders_with_summary
-        and int(summary.get("seat_action_mode_counts_stable_count") or 0) == traders_with_summary
-        and int(summary.get("unexpected_difference_symbol_count_total") or 0) == 0
+        and _safe_int(summary.get("row_contract_stable_count")) == traders_with_summary
+        and _safe_int(summary.get("projection_stable_count")) == traders_with_summary
+        and _safe_int(summary.get("action_counts_stable_count")) == traders_with_summary
+        and _safe_int(summary.get("seat_action_mode_counts_stable_count")) == traders_with_summary
+        and _safe_int(summary.get("unexpected_difference_symbol_count_total")) == 0
     )
 
 
 def _build_supplier_stability_review(
     *,
     field: str,
-    local_shadow: dict[str, Any],
-    replacement_source_shadow: dict[str, Any],
-) -> dict[str, Any]:
+    local_shadow: Mapping[str, object],
+    replacement_source_shadow: Mapping[str, object],
+) -> JsonDict:
     if str(field) != "effective_scores":
         return {}
     expected_policy = "rank_based_effective_score_v1"
     replacement_policy = str(replacement_source_shadow.get("effective_scores_replacement_policy") or "")
-    replacement_traders = int(replacement_source_shadow.get("traders_with_summary") or 0)
+    replacement_traders = _safe_int(replacement_source_shadow.get("traders_with_summary"))
     replacement_policy_matched = bool(
         replacement_policy == expected_policy
         and replacement_traders > 0
-        and int(replacement_source_shadow.get("effective_scores_replacement_policy_matched_count") or 0)
+        and _safe_int(replacement_source_shadow.get("effective_scores_replacement_policy_matched_count"))
         == replacement_traders
     )
     main_lane_stable = _lane_has_stable_behavior(local_shadow)
@@ -552,15 +568,15 @@ def _build_supplier_stability_review(
         "main_lane": {
             "field": str(field),
             "status": str(local_shadow.get("status") or ""),
-            "traders_with_summary": int(local_shadow.get("traders_with_summary") or 0),
-            "row_contract_stable_count": int(local_shadow.get("row_contract_stable_count") or 0),
-            "projection_stable_count": int(local_shadow.get("projection_stable_count") or 0),
-            "action_counts_stable_count": int(local_shadow.get("action_counts_stable_count") or 0),
-            "seat_action_mode_counts_stable_count": int(
-                local_shadow.get("seat_action_mode_counts_stable_count") or 0
+            "traders_with_summary": _safe_int(local_shadow.get("traders_with_summary")),
+            "row_contract_stable_count": _safe_int(local_shadow.get("row_contract_stable_count")),
+            "projection_stable_count": _safe_int(local_shadow.get("projection_stable_count")),
+            "action_counts_stable_count": _safe_int(local_shadow.get("action_counts_stable_count")),
+            "seat_action_mode_counts_stable_count": _safe_int(
+                local_shadow.get("seat_action_mode_counts_stable_count")
             ),
-            "unexpected_difference_symbol_count_total": int(
-                local_shadow.get("unexpected_difference_symbol_count_total") or 0
+            "unexpected_difference_symbol_count_total": _safe_int(
+                local_shadow.get("unexpected_difference_symbol_count_total")
             ),
             "stable_for_supplier_review": bool(main_lane_stable),
         },
@@ -573,20 +589,20 @@ def _build_supplier_stability_review(
             "expected_replacement_policy": expected_policy,
             "replacement_policy_matched": bool(replacement_policy_matched),
             "traders_with_summary": replacement_traders,
-            "row_contract_stable_count": int(replacement_source_shadow.get("row_contract_stable_count") or 0),
-            "projection_stable_count": int(replacement_source_shadow.get("projection_stable_count") or 0),
-            "action_counts_stable_count": int(replacement_source_shadow.get("action_counts_stable_count") or 0),
-            "seat_action_mode_counts_stable_count": int(
-                replacement_source_shadow.get("seat_action_mode_counts_stable_count") or 0
+            "row_contract_stable_count": _safe_int(replacement_source_shadow.get("row_contract_stable_count")),
+            "projection_stable_count": _safe_int(replacement_source_shadow.get("projection_stable_count")),
+            "action_counts_stable_count": _safe_int(replacement_source_shadow.get("action_counts_stable_count")),
+            "seat_action_mode_counts_stable_count": _safe_int(
+                replacement_source_shadow.get("seat_action_mode_counts_stable_count")
             ),
-            "difference_symbol_count_total": int(
-                replacement_source_shadow.get("difference_symbol_count_total") or 0
+            "difference_symbol_count_total": _safe_int(
+                replacement_source_shadow.get("difference_symbol_count_total")
             ),
-            "allowed_difference_symbol_count_total": int(
-                replacement_source_shadow.get("allowed_difference_symbol_count_total") or 0
+            "allowed_difference_symbol_count_total": _safe_int(
+                replacement_source_shadow.get("allowed_difference_symbol_count_total")
             ),
-            "unexpected_difference_symbol_count_total": int(
-                replacement_source_shadow.get("unexpected_difference_symbol_count_total") or 0
+            "unexpected_difference_symbol_count_total": _safe_int(
+                replacement_source_shadow.get("unexpected_difference_symbol_count_total")
             ),
             "stable_for_supplier_review": bool(replacement_lane_stable),
         },
@@ -618,10 +634,10 @@ def _build_supplier_stability_review(
 def _build_candidate_lane_replay_admission(
     *,
     field: str,
-    local_shadow: dict[str, Any],
-    replacement_source_shadow: dict[str, Any],
-    supplier_stability_review: dict[str, Any],
-) -> dict[str, Any]:
+    local_shadow: Mapping[str, object],
+    replacement_source_shadow: Mapping[str, object],
+    supplier_stability_review: Mapping[str, object],
+) -> JsonDict:
     if str(field) != "effective_scores":
         return {}
 
@@ -707,10 +723,10 @@ def _build_candidate_lane_replay_evidence(
     *,
     input_root: Path,
     field: str,
-    local_shadow: dict[str, Any],
-    replacement_source_shadow: dict[str, Any],
-    candidate_lane_replay_admission: dict[str, Any],
-) -> dict[str, Any]:
+    local_shadow: Mapping[str, object],
+    replacement_source_shadow: Mapping[str, object],
+    candidate_lane_replay_admission: Mapping[str, object],
+) -> JsonDict:
     if str(field) != "effective_scores":
         return {}
 
@@ -736,20 +752,20 @@ def _build_candidate_lane_replay_evidence(
         "baseline_lane": {
             "shadow_lane": "effective_scores",
             "status": str(local_shadow.get("status") or ""),
-            "traders_with_summary": int(local_shadow.get("traders_with_summary") or 0),
-            "local_shadow_passed_count": int(local_shadow.get("local_shadow_passed_count") or 0),
-            "row_contract_stable_count": int(local_shadow.get("row_contract_stable_count") or 0),
-            "projection_stable_count": int(local_shadow.get("projection_stable_count") or 0),
-            "action_counts_stable_count": int(local_shadow.get("action_counts_stable_count") or 0),
-            "seat_action_mode_counts_stable_count": int(
-                local_shadow.get("seat_action_mode_counts_stable_count") or 0
+            "traders_with_summary": _safe_int(local_shadow.get("traders_with_summary")),
+            "local_shadow_passed_count": _safe_int(local_shadow.get("local_shadow_passed_count")),
+            "row_contract_stable_count": _safe_int(local_shadow.get("row_contract_stable_count")),
+            "projection_stable_count": _safe_int(local_shadow.get("projection_stable_count")),
+            "action_counts_stable_count": _safe_int(local_shadow.get("action_counts_stable_count")),
+            "seat_action_mode_counts_stable_count": _safe_int(
+                local_shadow.get("seat_action_mode_counts_stable_count")
             ),
-            "unexpected_difference_symbol_count_total": int(
-                local_shadow.get("unexpected_difference_symbol_count_total") or 0
+            "unexpected_difference_symbol_count_total": _safe_int(
+                local_shadow.get("unexpected_difference_symbol_count_total")
             ),
             "artifact": (
-                str((local_shadow.get("artifacts") or {}).get("plan_path") or "")
-                if isinstance(local_shadow.get("artifacts"), dict)
+                str(_safe_dict(local_shadow.get("artifacts")).get("plan_path") or "")
+                if isinstance(local_shadow.get("artifacts"), Mapping)
                 else ""
             ),
             "stable_for_replay_evidence": bool(baseline_ready),
@@ -759,24 +775,24 @@ def _build_candidate_lane_replay_evidence(
             "status": str(replacement_source_shadow.get("status") or ""),
             "replacement_policy": str(replacement_source_shadow.get("effective_scores_replacement_policy") or ""),
             "replacement_source_ready": bool(replacement_source_shadow.get("replacement_source_ready")),
-            "traders_with_summary": int(replacement_source_shadow.get("traders_with_summary") or 0),
-            "local_shadow_passed_count": int(replacement_source_shadow.get("local_shadow_passed_count") or 0),
-            "row_contract_stable_count": int(
-                replacement_source_shadow.get("row_contract_stable_count") or 0
+            "traders_with_summary": _safe_int(replacement_source_shadow.get("traders_with_summary")),
+            "local_shadow_passed_count": _safe_int(replacement_source_shadow.get("local_shadow_passed_count")),
+            "row_contract_stable_count": _safe_int(
+                replacement_source_shadow.get("row_contract_stable_count")
             ),
-            "projection_stable_count": int(replacement_source_shadow.get("projection_stable_count") or 0),
-            "action_counts_stable_count": int(
-                replacement_source_shadow.get("action_counts_stable_count") or 0
+            "projection_stable_count": _safe_int(replacement_source_shadow.get("projection_stable_count")),
+            "action_counts_stable_count": _safe_int(
+                replacement_source_shadow.get("action_counts_stable_count")
             ),
-            "seat_action_mode_counts_stable_count": int(
-                replacement_source_shadow.get("seat_action_mode_counts_stable_count") or 0
+            "seat_action_mode_counts_stable_count": _safe_int(
+                replacement_source_shadow.get("seat_action_mode_counts_stable_count")
             ),
-            "unexpected_difference_symbol_count_total": int(
-                replacement_source_shadow.get("unexpected_difference_symbol_count_total") or 0
+            "unexpected_difference_symbol_count_total": _safe_int(
+                replacement_source_shadow.get("unexpected_difference_symbol_count_total")
             ),
             "artifact": (
-                str((replacement_source_shadow.get("artifacts") or {}).get("plan_path") or "")
-                if isinstance(replacement_source_shadow.get("artifacts"), dict)
+                str(_safe_dict(replacement_source_shadow.get("artifacts")).get("plan_path") or "")
+                if isinstance(replacement_source_shadow.get("artifacts"), Mapping)
                 else ""
             ),
             "stable_for_replay_evidence": bool(candidate_ready),
@@ -803,18 +819,18 @@ def _build_bounded_transfer_review(
     *,
     input_root: Path,
     field: str,
-    decision: dict[str, Any],
-    local_shadow: dict[str, Any],
-    replacement_source_shadow: dict[str, Any],
-    system_review_gate: dict[str, Any],
-) -> dict[str, Any]:
+    decision: Mapping[str, object],
+    local_shadow: Mapping[str, object],
+    replacement_source_shadow: Mapping[str, object],
+    system_review_gate: Mapping[str, object],
+) -> JsonDict:
     if str(decision.get("apply_path") or "") != "bounded_responsibility_transfer":
         return {}
     formal_behavior_blockers = [
-        str(item or "") for item in (decision.get("formal_behavior_blockers") or []) if str(item or "").strip()
+        str(item or "") for item in _safe_list(decision.get("formal_behavior_blockers")) if str(item or "").strip()
     ]
     money_gate_blockers = [
-        str(item or "") for item in (decision.get("money_gate_blockers") or []) if str(item or "").strip()
+        str(item or "") for item in _safe_list(decision.get("money_gate_blockers")) if str(item or "").strip()
     ]
     supplier_stability_review = _build_supplier_stability_review(
         field=str(field),
@@ -920,7 +936,7 @@ def _build_bounded_transfer_review(
             "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
             "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
             "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
-            "dominant_loss_layers": list(system_review_gate.get("dominant_loss_layers") or []),
+            "dominant_loss_layers": _safe_list(system_review_gate.get("dominant_loss_layers")),
         },
     }
 
@@ -974,11 +990,11 @@ def _build_path_read_guardrails(field: str, decision: Mapping[str, object]) -> P
 def _build_ranked_symbols_blocking_review(
     *,
     field: str,
-    decision: dict[str, Any],
-    local_shadow: dict[str, Any],
-    system_review_gate: dict[str, Any],
-    effective_scores_review_closure_precondition: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    decision: Mapping[str, object],
+    local_shadow: Mapping[str, object],
+    system_review_gate: Mapping[str, object],
+    effective_scores_review_closure_precondition: Mapping[str, object] | None = None,
+) -> JsonDict:
     if str(field) != "ranked_symbols":
         return {}
     required_forbidden_actions = [
@@ -999,14 +1015,14 @@ def _build_ranked_symbols_blocking_review(
         "attempt_to_delete_ranked_symbols_runtime_input",
         "attempt_to_change_orders_positions_reward_observation_action_space_or_rl_training_label",
     ]
-    traders_with_summary = int(local_shadow.get("traders_with_summary") or 0)
-    local_shadow_passed_count = int(local_shadow.get("local_shadow_passed_count") or 0)
-    row_contract_stable_count = int(local_shadow.get("row_contract_stable_count") or 0)
-    projection_stable_count = int(local_shadow.get("projection_stable_count") or 0)
-    action_counts_stable_count = int(local_shadow.get("action_counts_stable_count") or 0)
-    seat_action_mode_counts_stable_count = int(local_shadow.get("seat_action_mode_counts_stable_count") or 0)
-    unexpected_difference_symbol_count_total = int(
-        local_shadow.get("unexpected_difference_symbol_count_total") or 0
+    traders_with_summary = _safe_int(local_shadow.get("traders_with_summary"))
+    local_shadow_passed_count = _safe_int(local_shadow.get("local_shadow_passed_count"))
+    row_contract_stable_count = _safe_int(local_shadow.get("row_contract_stable_count"))
+    projection_stable_count = _safe_int(local_shadow.get("projection_stable_count"))
+    action_counts_stable_count = _safe_int(local_shadow.get("action_counts_stable_count"))
+    seat_action_mode_counts_stable_count = _safe_int(local_shadow.get("seat_action_mode_counts_stable_count"))
+    unexpected_difference_symbol_count_total = _safe_int(
+        local_shadow.get("unexpected_difference_symbol_count_total")
     )
     expected_replacement_order = "effective_scores_then_selection_scores_raw_then_symbol"
     by_trader = _safe_dict(local_shadow.get("by_trader"))
@@ -1031,8 +1047,8 @@ def _build_ranked_symbols_blocking_review(
         and unexpected_difference_symbol_count_total == 0
     )
     effective_scores_closure = (
-        effective_scores_review_closure_precondition
-        if isinstance(effective_scores_review_closure_precondition, dict)
+        _safe_dict(effective_scores_review_closure_precondition)
+        if isinstance(effective_scores_review_closure_precondition, Mapping)
         else {}
     )
     effective_scores_closure_visible = bool(
@@ -1095,7 +1111,7 @@ def _build_ranked_symbols_blocking_review(
             "effective_scores_closure_visible": effective_scores_closure_visible,
             "precondition_recheck_result": precondition_recheck_result,
             "ranked_symbols_status_after_recheck": "formal_owner_handoff_applied_keep_field_for_trace",
-            "effective_scores_review_closure": dict(effective_scores_closure),
+            "effective_scores_review_closure": _safe_dict(effective_scores_closure),
             "deletion_allowed_after_precondition_recheck": False,
             "bounded_transfer_review_allowed_after_precondition_recheck": True,
             "formal_behavior_apply_allowed_after_precondition_recheck": False,
@@ -1200,17 +1216,17 @@ def _build_ranked_symbols_blocking_review(
         "shadow_contract": {
             "replacement_order": "effective_scores_then_selection_scores_raw_then_symbol",
             "local_shadow_status": str(local_shadow.get("status") or ""),
-            "projection_stable_count": int(local_shadow.get("projection_stable_count") or 0),
-            "traders_with_summary": int(local_shadow.get("traders_with_summary") or 0),
-            "unexpected_difference_symbol_count_total": int(
-                local_shadow.get("unexpected_difference_symbol_count_total") or 0
+            "projection_stable_count": _safe_int(local_shadow.get("projection_stable_count")),
+            "traders_with_summary": _safe_int(local_shadow.get("traders_with_summary")),
+            "unexpected_difference_symbol_count_total": _safe_int(
+                local_shadow.get("unexpected_difference_symbol_count_total")
             ),
         },
         "system_gate_snapshot": {
             "rl_closure_readiness_status": str(system_review_gate.get("rl_closure_readiness_status") or ""),
             "formal_mainline_change_allowed": bool(system_review_gate.get("formal_mainline_change_allowed")),
             "promotion_decision": str(system_review_gate.get("promotion_decision") or ""),
-            "dominant_loss_layers": list(system_review_gate.get("dominant_loss_layers") or []),
+            "dominant_loss_layers": _safe_list(system_review_gate.get("dominant_loss_layers")),
         },
     }
 
@@ -1218,10 +1234,10 @@ def _build_ranked_symbols_blocking_review(
 def _build_decision(
     *,
     field: str,
-    local_shadow: dict[str, Any],
-    system_review_gate: dict[str, Any],
-    replacement_source_shadow: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    local_shadow: Mapping[str, object],
+    system_review_gate: Mapping[str, object],
+    replacement_source_shadow: Mapping[str, object] | None = None,
+) -> JsonDict:
     formal_behavior_blockers: list[str] = []
     money_gate_blockers: list[str] = []
     soft_warnings: list[str] = []
@@ -1259,14 +1275,14 @@ def _build_decision(
             "soft_warnings": ["step_c_local_shadow_missing"],
         }
 
-    traders_total = int(local_shadow.get("traders_total") or 0)
-    traders_with_summary = int(local_shadow.get("traders_with_summary") or 0)
-    local_shadow_passed_count = int(local_shadow.get("local_shadow_passed_count") or 0)
-    row_contract_stable_count = int(local_shadow.get("row_contract_stable_count") or 0)
-    projection_stable_count = int(local_shadow.get("projection_stable_count") or 0)
-    action_counts_stable_count = int(local_shadow.get("action_counts_stable_count") or 0)
-    seat_action_mode_counts_stable_count = int(local_shadow.get("seat_action_mode_counts_stable_count") or 0)
-    unexpected_difference_symbol_count_total = int(local_shadow.get("unexpected_difference_symbol_count_total") or 0)
+    traders_total = _safe_int(local_shadow.get("traders_total"))
+    traders_with_summary = _safe_int(local_shadow.get("traders_with_summary"))
+    local_shadow_passed_count = _safe_int(local_shadow.get("local_shadow_passed_count"))
+    row_contract_stable_count = _safe_int(local_shadow.get("row_contract_stable_count"))
+    projection_stable_count = _safe_int(local_shadow.get("projection_stable_count"))
+    action_counts_stable_count = _safe_int(local_shadow.get("action_counts_stable_count"))
+    seat_action_mode_counts_stable_count = _safe_int(local_shadow.get("seat_action_mode_counts_stable_count"))
+    unexpected_difference_symbol_count_total = _safe_int(local_shadow.get("unexpected_difference_symbol_count_total"))
 
     if traders_total <= 0 or traders_with_summary <= 0:
         return {
@@ -1316,13 +1332,13 @@ def _build_decision(
         formal_behavior_blockers.append("rl_closure_readiness_not_ready")
     if str(system_review_gate.get("promotion_decision") or "") == "propose_pause_and_investigate":
         money_gate_blockers.append("promotion_recommendation_blocked")
-    if list(system_review_gate.get("dominant_loss_layers") or []):
+    if _safe_list(system_review_gate.get("dominant_loss_layers")):
         money_gate_blockers.append("profit_path_has_dominant_loss_layers")
 
     if str(field) in {"effective_scores", "ranked_symbols"}:
         soft_warnings.append(f"{field}_is_heavier_than_selection_scores_raw")
     if str(field) == "effective_scores":
-        replacement_shadow = replacement_source_shadow if isinstance(replacement_source_shadow, dict) else {}
+        replacement_shadow = replacement_source_shadow if isinstance(replacement_source_shadow, Mapping) else {}
         if bool(replacement_shadow.get("replacement_source_ready")):
             soft_warnings.append("effective_scores_replacement_source_shadow_ready")
             soft_warnings.append("effective_scores_explicit_bounded_transfer_contract_ready")
@@ -1363,7 +1379,7 @@ def _build_decision(
         str(field) == "effective_scores"
         and zero_behavior_cleanup_allowed
         and formal_behavior_blockers
-        and isinstance(replacement_source_shadow, dict)
+        and isinstance(replacement_source_shadow, Mapping)
         and bool(replacement_source_shadow.get("replacement_source_ready"))
     )
     if (
@@ -1477,7 +1493,7 @@ def generate_rl_step_c_system_review(
     output_root: Path = DEFAULT_OUTPUT_ROOT,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> JsonDict:
     field_name = str(field or "").strip()
     if field_name not in ALLOWED_FIELDS:
         raise ValueError(f"unsupported field: {field_name}")
@@ -1528,25 +1544,25 @@ def generate_rl_step_c_system_review(
         "apply_path_status": str(decision.get("apply_path_status") or ""),
         "path_read": str(path_guardrails.get("path_read") or ""),
         "path_human_read": str(path_guardrails.get("path_human_read") or ""),
-        "must_not_read_as": list(path_guardrails.get("must_not_read_as") or []),
-        "path_blockers": list(decision.get("path_blockers") or []),
+        "must_not_read_as": _safe_list(path_guardrails.get("must_not_read_as")),
+        "path_blockers": _safe_list(decision.get("path_blockers")),
         "capability_gate_status": str(decision.get("capability_gate_status") or ""),
         "capability_migration_ready": bool(decision.get("capability_migration_ready")),
-        "capability_blockers": list(decision.get("capability_blockers") or []),
+        "capability_blockers": _safe_list(decision.get("capability_blockers")),
         "capability_scope": str(decision.get("capability_scope") or ""),
         "replacement_owner_module": str(decision.get("replacement_owner_module") or ""),
         "field_weight": str(decision.get("field_weight") or ""),
         "formal_behavior_gate_status": str(decision.get("formal_behavior_gate_status") or ""),
         "formal_behavior_apply_allowed": bool(decision.get("formal_behavior_apply_allowed")),
-        "formal_behavior_blockers": list(decision.get("formal_behavior_blockers") or []),
+        "formal_behavior_blockers": _safe_list(decision.get("formal_behavior_blockers")),
         "zero_behavior_gate_status": str(decision.get("zero_behavior_gate_status") or ""),
         "zero_behavior_apply_allowed": bool(decision.get("zero_behavior_apply_allowed")),
-        "zero_behavior_blockers": list(decision.get("zero_behavior_blockers") or []),
+        "zero_behavior_blockers": _safe_list(decision.get("zero_behavior_blockers")),
         "zero_behavior_cleanup_allowed": bool(decision.get("zero_behavior_cleanup_allowed")),
-        "zero_behavior_cleanup_blockers": list(decision.get("zero_behavior_cleanup_blockers") or []),
+        "zero_behavior_cleanup_blockers": _safe_list(decision.get("zero_behavior_cleanup_blockers")),
         "zero_behavior_scope": str(decision.get("zero_behavior_scope") or ""),
         "money_gate_status": str(decision.get("money_gate_status") or ""),
-        "money_gate_blockers": list(decision.get("money_gate_blockers") or []),
+        "money_gate_blockers": _safe_list(decision.get("money_gate_blockers")),
         "system_review_status": str(decision.get("system_review_status") or ""),
         "ready_for_deletion_discussion": bool(decision.get("ready_for_deletion_discussion")),
         "ready_for_formal_deletion": bool(decision.get("ready_for_formal_deletion")),
@@ -1556,21 +1572,21 @@ def generate_rl_step_c_system_review(
         "rollback_plan": "keep_rl_default_inputs_and_continue_readonly_shadow",
         "bounded_transfer_review": bounded_transfer_review,
         "ranked_symbols_blocking_review": ranked_symbols_blocking_review,
-        "hard_blockers": list(decision.get("hard_blockers") or []),
-        "compare_failures": list(decision.get("compare_failures") or []),
-        "soft_warnings": list(decision.get("soft_warnings") or []),
+        "hard_blockers": _safe_list(decision.get("hard_blockers")),
+        "compare_failures": _safe_list(decision.get("compare_failures")),
+        "soft_warnings": _safe_list(decision.get("soft_warnings")),
         "local_shadow": local_shadow,
         "replacement_source_shadow": replacement_source_shadow,
         "system_review_gate": system_review_gate,
         "evidence_refs": {
             "local_shadow_plan_path": (
-                ((local_shadow.get("artifacts") or {}).get("plan_path"))
-                if isinstance(local_shadow.get("artifacts"), dict)
+                (_safe_dict(local_shadow.get("artifacts")).get("plan_path"))
+                if isinstance(local_shadow.get("artifacts"), Mapping)
                 else None
             ),
             "replacement_source_shadow_plan_path": (
-                ((replacement_source_shadow.get("artifacts") or {}).get("plan_path"))
-                if isinstance(replacement_source_shadow.get("artifacts"), dict)
+                (_safe_dict(replacement_source_shadow.get("artifacts")).get("plan_path"))
+                if isinstance(replacement_source_shadow.get("artifacts"), Mapping)
                 else None
             ),
             "offline_eval_last": (input_root / "trading_plan_offline_eval_last.json").as_posix(),

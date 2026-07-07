@@ -10,14 +10,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 
 SCHEMA_VERSION = "distribution_risk_daily_snapshot_v1"
 PRODUCER_VERSION = "distribution_risk_daily_snapshot_service_v1"
+JsonDict = dict[str, object]
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data")
 DEFAULT_HISTORY_KEEP = 30
@@ -27,15 +28,15 @@ OUT_LAST_NAME = "distribution_risk_daily_snapshot_last.json"
 OUT_HISTORY_DIR_NAME = "distribution_risk_daily_snapshot_history"
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _dict_at(row: dict[str, Any], key: str) -> dict[str, Any]:
+def _dict_at(row: Mapping[str, object], key: str) -> JsonDict:
     return _as_dict(row.get(key))
 
 
@@ -47,7 +48,7 @@ def _utc_now_stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -57,7 +58,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -94,6 +95,17 @@ def _normalize_score_100(value: object) -> float | None:
     return None
 
 
+def _int_or_default(value: object, default: int = 0) -> int:
+    try:
+        if value is None or (isinstance(value, str) and value == ""):
+            return default
+        if not isinstance(value, (str, bytes, int, float)):
+            return default
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
 def _risk_level_from_score(score: float | None) -> str:
     if score is None:
         return "low"
@@ -127,7 +139,7 @@ def _iter_report_candidates(root: Path) -> list[Path]:
     return paths
 
 
-def _extract_symbol_rows(window: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _extract_symbol_rows(window: Mapping[str, object]) -> dict[str, JsonDict]:
     symbol_map = window.get("symbol_readout_map")
     if not isinstance(symbol_map, dict):
         return {}
@@ -142,9 +154,9 @@ def _select_best_window(
     *,
     input_root: Path,
     as_of_date: str | None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     target_date = _normalize_iso_date(as_of_date)
-    best: dict[str, Any] | None = None
+    best: JsonDict | None = None
     for source_rank, (source_mode, root) in enumerate(_resolve_source_roots(input_root)):
         for path in _iter_report_candidates(root):
             payload = _try_read_json(path)
@@ -165,7 +177,7 @@ def _select_best_window(
                 symbol_rows = _extract_symbol_rows(window)
                 if not symbol_rows:
                     continue
-                candidate = {
+                candidate: JsonDict = {
                     "trade_date": trade_date,
                     "source_mode": source_mode,
                     "source_rank": int(source_rank),
@@ -185,8 +197,8 @@ def _select_best_window(
                     continue
                 if cand_trade_date < best_trade_date:
                     continue
-                candidate_rank = int(str(candidate.get("source_rank") or 999))
-                best_rank = int(best["source_rank"]) if best.get("source_rank") is not None else 999
+                candidate_rank = _int_or_default(candidate.get("source_rank"), 999)
+                best_rank = _int_or_default(best.get("source_rank"), 999)
                 if candidate_rank < best_rank:
                     best = candidate
                     continue
@@ -197,7 +209,7 @@ def _select_best_window(
     return best
 
 
-def _candidate_is_better(candidate: dict[str, Any], best: dict[str, Any] | None) -> bool:
+def _candidate_is_better(candidate: Mapping[str, object], best: Mapping[str, object] | None) -> bool:
     if best is None:
         return True
     best_trade_date = str(best.get("trade_date") or "")
@@ -206,8 +218,8 @@ def _candidate_is_better(candidate: dict[str, Any], best: dict[str, Any] | None)
         return True
     if cand_trade_date < best_trade_date:
         return False
-    candidate_rank = int(candidate["source_rank"]) if candidate.get("source_rank") is not None else 999
-    best_rank = int(best["source_rank"]) if best.get("source_rank") is not None else 999
+    candidate_rank = _int_or_default(candidate.get("source_rank"), 999)
+    best_rank = _int_or_default(best.get("source_rank"), 999)
     if candidate_rank < best_rank:
         return True
     if candidate_rank > best_rank:
@@ -219,7 +231,7 @@ def _load_existing_snapshot_payload(
     *,
     output_root: Path,
     as_of_date: str,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     target_date = _normalize_iso_date(as_of_date)
     if not target_date:
         return None
@@ -247,11 +259,11 @@ def _select_best_windows(
     *,
     input_root: Path,
     as_of_dates: list[str],
-) -> dict[str, dict[str, Any]]:
+) -> dict[str, JsonDict]:
     target_dates = {_normalize_iso_date(item) for item in as_of_dates if _normalize_iso_date(item)}
     if not target_dates:
         return {}
-    best_by_date: dict[str, dict[str, Any]] = {}
+    best_by_date: dict[str, JsonDict] = {}
     for source_rank, (source_mode, root) in enumerate(_resolve_source_roots(input_root)):
         for path in _iter_report_candidates(root):
             payload = _try_read_json(path)
@@ -270,7 +282,7 @@ def _select_best_windows(
                 symbol_rows = _extract_symbol_rows(window)
                 if not symbol_rows:
                     continue
-                candidate = {
+                candidate: JsonDict = {
                     "trade_date": trade_date,
                     "source_mode": source_mode,
                     "source_rank": int(source_rank),
@@ -291,8 +303,8 @@ def _build_symbol_snapshot(
     ts_code: str,
     source_trade_date: str,
     source_mode: str,
-    row: dict[str, Any],
-) -> dict[str, Any]:
+    row: Mapping[str, object],
+) -> JsonDict:
     scores = _dict_at(row, "structure_scores")
     raw_score = scores.get("distribution_risk_score")
     normalized_score = _normalize_score_100(raw_score)
@@ -307,8 +319,8 @@ def _build_symbol_snapshot(
             "source_mode": str(source_mode),
             "raw_structure_distribution_risk_score": raw_score,
             "structure_label": str(row.get("structure_label") or ""),
-            "risk_flags": [str(item) for item in (row.get("risk_flags") or []) if str(item).strip()],
-            "context_tags": [str(item) for item in (row.get("context_tags") or []) if str(item).strip()],
+            "risk_flags": [str(item) for item in _as_list(row.get("risk_flags")) if str(item).strip()],
+            "context_tags": [str(item) for item in _as_list(row.get("context_tags")) if str(item).strip()],
             "label_confidence": row.get("label_confidence"),
             "score_confidence": row.get("score_confidence"),
             "rule_support_count": row.get("rule_support_count"),
@@ -316,7 +328,7 @@ def _build_symbol_snapshot(
             "row_status": str(row.get("row_status") or ""),
             "coverage_ratio": row.get("coverage_ratio"),
             "missing_required_features": [
-                str(item) for item in (row.get("missing_required_features") or []) if str(item).strip()
+                str(item) for item in _as_list(row.get("missing_required_features")) if str(item).strip()
             ],
             "freshness_days": row.get("freshness_days"),
         },
@@ -325,9 +337,9 @@ def _build_symbol_snapshot(
 
 def _build_snapshot_payload(
     *,
-    selected: dict[str, Any] | None,
+    selected: Mapping[str, object] | None,
     requested_as_of_date: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     normalized_requested_date = _normalize_iso_date(requested_as_of_date)
     if selected is None:
         return {
@@ -352,13 +364,13 @@ def _build_snapshot_payload(
 
     source_trade_date = str(selected.get("trade_date") or "")
     symbol_rows = _dict_at(selected, "symbol_rows")
-    symbol_snapshot_map = {
+    symbol_snapshot_map: dict[str, JsonDict] = {
         str(ts_code): _build_symbol_snapshot(
             as_of_date=source_trade_date,
             ts_code=str(ts_code),
             source_trade_date=source_trade_date,
             source_mode=str(selected.get("source_mode") or ""),
-            row=dict(row),
+            row=_as_dict(row),
         )
         for ts_code, row in symbol_rows.items()
         if isinstance(row, dict)
@@ -400,7 +412,7 @@ def generate_distribution_risk_daily_snapshot_batch(
     as_of_dates: list[str],
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> JsonDict:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     out_last = output_root_path / OUT_LAST_NAME
@@ -413,7 +425,7 @@ def generate_distribution_risk_daily_snapshot_batch(
             continue
         seen.add(date_text)
         normalized_dates.append(date_text)
-    payloads_by_date: dict[str, dict[str, Any]] = {}
+    payloads_by_date: dict[str, JsonDict] = {}
     generated_dates: list[str] = []
     missing_dates: list[str] = []
     unresolved_dates: list[str] = []
@@ -464,7 +476,7 @@ def generate_distribution_risk_daily_snapshot(
     as_of_date: str | None = None,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> JsonDict:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     selected = _select_best_window(input_root=input_root_path, as_of_date=as_of_date)

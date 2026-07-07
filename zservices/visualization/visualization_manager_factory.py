@@ -4,9 +4,9 @@
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from threading import RLock
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, overload
+from typing import TYPE_CHECKING, ClassVar, Protocol, cast, overload
 
 if TYPE_CHECKING:
     from zinfra.base.factory_base import SingletonFactory
@@ -17,6 +17,8 @@ else:
 
     VisualizationManager = None
 
+JsonDict = dict[str, object]
+
 
 class _ConfigManagerLike(Protocol):
     def get_config(self, key: str = "", default: object | None = None) -> object: ...
@@ -26,6 +28,12 @@ class _VisualizationManagerLike(Protocol):
     manager_name: str
 
     def cleanup(self) -> None: ...
+
+
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 class _HybridManagerGetInstance:
@@ -90,10 +98,10 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
-        super().__init__(name=self.__class__.__name__, config=config or {}, logger=logger)
+        super().__init__(name=self.__class__.__name__, config=dict(config or {}), logger=logger)
         self.logger = self._logger
 
         from .visualization_manager import VisualizationManager
@@ -138,7 +146,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
         raw_provided_config = kwargs.get("config")
         provided_config = raw_provided_config if isinstance(raw_provided_config, dict) else None
-        loaded_config: dict[str, Any] | None = None
+        loaded_config: JsonDict | None = None
         if provided_config is None:
             loaded_config = self.get_manager_config()
             config_for_validation = loaded_config or self._get_default_manager_config()
@@ -197,7 +205,7 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             ):
                 try:
                     loaded = config_manager.get_config("visualization_manager", None)
-                    config = loaded if isinstance(loaded, dict) else None
+                    config = _dict_value(loaded) if isinstance(loaded, dict) else None
                 except (RuntimeError, TypeError, ValueError, AttributeError):
                     config = None
             # 如果仍然没有配置，尝试从工厂配置获取
@@ -228,21 +236,21 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             self._logger.error("创建可视化管理器失败: %s", e)
             raise
 
-    def get_manager_config(self) -> dict[str, Any]:
+    def get_manager_config(self) -> JsonDict:
         """获取管理器配置
 
         Returns:
-            Dict[str, Any]: 管理器配置
+            JsonDict: 管理器配置
 
         """
         base = getattr(self, "_config", None)
         if isinstance(base, dict):
             loaded = base.get("visualization_manager")
             if isinstance(loaded, dict):
-                return loaded
+                return _dict_value(loaded)
         return {}
 
-    def validate_manager_config(self, config: dict[str, Any]) -> bool:
+    def validate_manager_config(self, config: Mapping[str, object]) -> bool:
         """验证管理器配置
         Args:
             config: 要验证的配置
@@ -326,10 +334,10 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             self._logger.error("管理器重置失败: %s", e)
             raise
 
-    def _get_default_manager_config(self) -> dict[str, Any]:
+    def _get_default_manager_config(self) -> JsonDict:
         """获取默认管理器配置
         Returns:
-            Dict[str, Any]: 默认配置
+            JsonDict: 默认配置
         """
         return {
             "service_config": {
@@ -370,7 +378,7 @@ def get_visualization_manager_factory() -> "VisualizationManagerFactory":
 
 
 def get_visualization_manager(
-    config: dict[str, Any] | None = None,
+    config: Mapping[str, object] | None = None,
     config_manager: object | None = None,
     **kwargs: object,
 ) -> "VisualizationManager":

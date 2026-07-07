@@ -5,45 +5,23 @@
 """
 
 from __future__ import annotations
-from zinfra.logging import get_logger
 
-# 为保持迁移最小风险，这里复用与原文件一致的导入集合（后续可再收敛）。
-import logging
-import functools
 import hashlib
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
-from enum import Enum
-from pathlib import Path
-from typing import Any, TYPE_CHECKING, TypedDict, cast
-
-from zservices.trading.universe_resolver import AssetType, UniverseResolver
-from zservices.trading.calendar_service import CalendarSource, get_calendar_service
+from datetime import datetime
+from typing import TYPE_CHECKING
 
 from share.types import DataType as GapDataType
-from share.exceptions import (
-    GapAnalysisException,
-    ValidationError as KernelValidationError,  # noqa: F401
-)
+from share.exceptions import GapAnalysisException
 from zinfra.exceptions import BusinessLogicError
 from zinfra.base.audit import generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
-from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+from zservices.data.gap_analysis.types import GapAnalysisResult, GapInfo, JsonDict
 
-from zservices.data.data_baseline_service import (
-    DataBaseline,
-    DataType as BaselineDataType,
-    get_data_baseline_service,
-)
-from zservices.data.gap_analysis.audit import audit_logger
-from zservices.data.gap_analysis.defaults import (
-    _clone_default_estimation_params,
-    _clone_default_gate_thresholds,
-)
-from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
+if TYPE_CHECKING:
+    import logging
 
-_module_logger = get_logger(__name__)
+    from zservices.data.data_baseline_service import DataType as BaselineDataType
+    from zservices.data.gap_analysis.defaults import _EstimationParams
+    from zservices.data.gap_analysis.types import GateDecision
 
 
 def _deterministic_sample_symbols(
@@ -71,30 +49,80 @@ class GapAnalysisApiMixin:
     if TYPE_CHECKING:
         _initialized: bool
         _started: bool
-        estimation_params: dict[str, Any]
+        estimation_params: dict[str, _EstimationParams]
         logger: logging.Logger
 
-        def _get_cached_result(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _get_cached_result(
+            self,
+            symbols: list[str] | None,
+            data_type: GapDataType,
+            use_full_market: bool,
+            start_date: str | None,
+            end_date: str | None,
+            trace_id: str,
+        ) -> GapAnalysisResult | None: ...
 
-        def _cache_result(self, *args: Any, **kwargs: Any) -> None: ...
+        def _cache_result(
+            self,
+            result: GapAnalysisResult,
+            symbols: list[str] | None,
+            data_type: GapDataType,
+            use_full_market: bool,
+            start_date: str | None,
+            end_date: str | None,
+            trace_id: str,
+        ) -> None: ...
 
-        def _resolve_target_symbols(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _resolve_target_symbols(
+            self,
+            symbols: list[str] | None,
+            data_type: GapDataType,
+            use_full_market: bool,
+            trace_id: str,
+        ) -> list[str]: ...
 
-        def _calculate_date_range(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _calculate_date_range(
+            self,
+            data_type: GapDataType,
+            start_date: str | None,
+            end_date: str | None,
+            trace_id: str,
+        ) -> tuple[str, str]: ...
 
-        def _detect_gaps(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _detect_gaps(
+            self,
+            symbols: list[str],
+            data_type: GapDataType,
+            date_range: tuple[str, str],
+            trace_id: str,
+        ) -> list[GapInfo]: ...
 
-        def _estimate_download_requirements(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _estimate_download_requirements(
+            self,
+            gaps: list[GapInfo],
+            data_type: GapDataType,
+        ) -> tuple[float, int]: ...
 
-        def _make_gate_decision(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _make_gate_decision(
+            self,
+            gaps: list[GapInfo],
+            estimated_time: float,
+            estimated_volume: int,
+        ) -> tuple[GateDecision, str]: ...
 
-        def _generate_diagnosis(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _generate_diagnosis(
+            self,
+            target_symbols: list[str],
+            gaps: list[GapInfo],
+            data_type: GapDataType,
+            use_full_market: bool,
+        ) -> JsonDict: ...
 
-        def _get_data_category(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _get_data_category(self, data_type: GapDataType) -> str: ...
 
-        def _map_gap_to_baseline_type(self, *args: Any, **kwargs: Any) -> Any: ...
+        def _map_gap_to_baseline_type(self, data_type: GapDataType) -> BaselineDataType: ...
 
-    def _convert_accurate_coverage_to_legacy_format(self, accurate_coverage: Any) -> dict[str, Any]:
+    def _convert_accurate_coverage_to_legacy_format(self, accurate_coverage: object) -> JsonDict:
         """将“准确覆盖率对象”转换为旧版 dict 结构（用于兼容历史调用与测试）
 
         关键约束：
@@ -107,7 +135,7 @@ class GapAnalysisApiMixin:
         if not isinstance(ranges, (list, tuple)):
             ranges = []
 
-        covered_ranges: list[dict[str, Any]] = []
+        covered_ranges: list[JsonDict] = []
         for r in ranges:
             # 支持多种形态：contract(CoverageRange.date_range) / legacy(start_date/end_date) / dict
             start = None
@@ -177,7 +205,7 @@ class GapAnalysisApiMixin:
 
     def _parse_actual_coverage_dates(
         self,
-        coverage_result: dict[str, Any],
+        coverage_result: JsonDict,
         baseline_active_days: list[str],
     ) -> set[str]:
         """从覆盖结果中解析“实际覆盖到的交易日集合”（YYYY-MM-DD 字符串）
@@ -187,10 +215,14 @@ class GapAnalysisApiMixin:
         - covered_ranges 使用合约字段名 `start`/`end`（兼容旧 start_date/end_date 输入）。
         """
         ranges = coverage_result.get("covered_ranges") or coverage_result.get("coverage_ranges") or []
+        if not isinstance(ranges, (list, tuple)):
+            ranges = []
         baseline_set = set(baseline_active_days)
         covered: set[str] = set()
 
         for r in ranges:
+            if not isinstance(r, dict):
+                continue
             start = r.get("start") or r.get("start_date")
             end = r.get("end") or r.get("end_date")
             if not start or not end:
@@ -363,7 +395,7 @@ class GapAnalysisApiMixin:
         trace_id: str | None = None,
         start_date: str | datetime | None = None,
         end_date: str | datetime | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """带抽样的缺口分析（Phase 2.1）
 
         通过抽样减少分析时间，然后外推全量估算。

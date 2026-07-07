@@ -9,10 +9,11 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, cast
 
 import pandas as pd
 
@@ -27,16 +28,182 @@ OUT_MARKET_PREFLIGHT_LAST = RUNTIME_DIR / "local_market_data_preflight_last.json
 OUT_MARKET_PREFLIGHT_HIST_DIR = RUNTIME_DIR / "local_market_data_preflight_history"
 
 
+class LocalStockDailyMissingColumns(TypedDict):
+    symbol: str
+    missing: list[str]
+    path: str
+
+
+class LocalStockDailyInsufficientRange(TypedDict, total=False):
+    symbol: str
+    reason: str
+    path: str
+    min_date: str
+    max_date: str
+    need_start: str
+    need_end: str
+
+
+class LocalStockDailyCoverageStats(TypedDict):
+    checked: int
+    ok: int
+    missing_files: int
+    missing_cols: int
+    insufficient_range: int
+    missing_files_sample: list[str]
+    missing_cols_sample: list[LocalStockDailyMissingColumns]
+    insufficient_range_sample: list[LocalStockDailyInsufficientRange]
+    required_columns: list[str]
+    start_date: str
+    end_date: str
+    sample_limit: int
+    generated_at: str
+    source: str
+
+
+class LocalStockDailyCoverageBlock(TypedDict):
+    ok: bool
+    stats: LocalStockDailyCoverageStats
+
+
+class LocalDataCoverageInputs(TypedDict):
+    end_date: str
+    lookback_trading_days: int
+    sample_limit: int
+    calendar_path: str
+    stock_basic_path: str
+
+
+class LocalDataCoverageArtifacts(TypedDict, total=False):
+    last: str
+    history_dir: str
+
+
+class LocalStockDailyCoverageReport(TypedDict, total=False):
+    run_id: str
+    generated_at: str
+    facts_only: bool
+    inputs: LocalDataCoverageInputs
+    stock_daily: LocalStockDailyCoverageBlock
+    artifacts: LocalDataCoverageArtifacts
+
+
+class LocalMarketDataBehindSample(TypedDict, total=False):
+    symbol: str
+    path: str
+    reason: str
+    max_date: str
+    need_date: str
+    need_end: str
+
+
+class LocalMarketDataWindowPolicy(TypedDict):
+    max_insufficient_history_symbols: int
+    max_behind_symbols: int
+    missing_files: str
+    behind: str
+    insufficient_history: str
+
+
+class LocalAsOfCoverageDiag(TypedDict, total=False):
+    status: str
+    as_of_date: str
+    need_yyyymmdd: str | None
+    checked: int
+    missing_files: int
+    behind_count: int
+    max_date_global: str | None
+    missing_files_sample: list[str]
+    behind_sample: list[LocalMarketDataBehindSample]
+    facts_only: bool
+    source: str
+    reason: str
+
+
+class LocalMarketDataWindowDiag(TypedDict, total=False):
+    status: str
+    window_end: str
+    horizon_trading_days: int
+    calendar_lookback_days: int
+    need_start_yyyymmdd: str
+    need_start_by_trading_days_yyyymmdd: str
+    need_start_by_calendar_lookback_yyyymmdd: str | None
+    need_end_yyyymmdd: str
+    window_start: str
+    window_end_iso: str
+    checked: int
+    missing_files: int
+    behind_count: int
+    insufficient_history: int
+    min_date_global: str | None
+    max_date_global: str | None
+    missing_files_sample: list[str]
+    behind_sample: list[LocalMarketDataBehindSample]
+    insufficient_history_sample: list[LocalStockDailyInsufficientRange]
+    facts_only: bool
+    source: str
+    reason: str
+    symbols_count: int
+    symbols_hash: str
+    symbols_preview: list[str]
+    policy: LocalMarketDataWindowPolicy
+    excluded_symbols: list[str]
+    excluded_symbols_count: int
+    excluded_symbols_behind: list[str]
+    excluded_symbols_behind_count: int
+    excluded_symbols_insufficient_history: list[str]
+    excluded_symbols_insufficient_history_count: int
+    degraded: bool
+    error: str
+    run_id: str
+    generated_at: str
+    cache_hit: bool
+
+
+class LocalHistoryClassifierDiag(TypedDict, total=False):
+    status: str
+    facts_only: bool
+    window_end: str
+    calendar_lookback_days: int
+    need_start_yyyymmdd: str | None
+    checked: int
+    kept: list[str]
+    kept_count: int
+    excluded_symbols: list[str]
+    excluded_symbols_count: int
+    excluded_insufficient_history: list[str]
+    excluded_insufficient_history_count: int
+    excluded_missing_file: list[str]
+    excluded_missing_file_count: int
+    excluded_unparseable_first_trade_date: list[str]
+    excluded_unparseable_first_trade_date_count: int
+    reason: str
+
+
+class SnapshotAsOfDateDiag(TypedDict, total=False):
+    status: str
+    snapshot_count: int
+    as_of_dates_by_key: dict[str, str]
+    reason: str
+    unique_as_of_dates: list[str]
+    effective_as_of_date: str
+
+
 @dataclass(frozen=True)
 class LocalCoverageResult:
     ok: bool
-    stats: dict[str, Any]
+    stats: LocalStockDailyCoverageStats
 
 
 class LocalMarketDataCoverageError(RuntimeError):
     """Raised when local stock_daily does not cover the required as_of_date."""
 
-    def __init__(self, message: str, *, diag: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        diag: LocalAsOfCoverageDiag | LocalMarketDataWindowDiag,
+    ) -> None:
         super().__init__(message)
         self.diag = diag
 
@@ -54,7 +221,7 @@ def _yyyymmdd_today() -> str:
     return datetime.now().strftime("%Y%m%d")
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
@@ -211,8 +378,8 @@ def preflight_local_stock_daily_coverage(
     checked = checked[: int(sample_limit)]
 
     missing_files: list[str] = []
-    missing_cols: list[dict[str, Any]] = []
-    insufficient_range: list[dict[str, Any]] = []
+    missing_cols: list[LocalStockDailyMissingColumns] = []
+    insufficient_range: list[LocalStockDailyInsufficientRange] = []
     ok_count = 0
 
     for sym in checked:
@@ -274,7 +441,7 @@ def preflight_local_stock_daily_coverage(
             insufficient_range.append({"symbol": sym, "reason": f"read_failed:{exc}", "path": str(fp)})
 
     total = len(checked)
-    stats = {
+    stats: LocalStockDailyCoverageStats = {
         "checked": total,
         "ok": ok_count,
         "missing_files": len(missing_files),
@@ -300,7 +467,7 @@ def generate_local_stock_daily_coverage_report(
     lookback_trading_days: int,
     sample_limit: int = 200,
     write: bool = True,
-) -> dict[str, Any]:
+) -> LocalStockDailyCoverageReport:
     """Generate a facts-only SSOT report for local stock daily coverage.
 
     Constraints:
@@ -320,7 +487,7 @@ def generate_local_stock_daily_coverage_report(
     )
 
     run_id = uuid.uuid4().hex[:12]
-    out: dict[str, Any] = {
+    out: LocalStockDailyCoverageReport = {
         "run_id": f"local_data_coverage_{run_id}",
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "facts_only": True,
@@ -333,7 +500,7 @@ def generate_local_stock_daily_coverage_report(
         },
         "stock_daily": {
             "ok": bool(pre.ok),
-            "stats": dict(pre.stats),
+            "stats": pre.stats.copy(),
         },
     }
 
@@ -343,10 +510,10 @@ def generate_local_stock_daily_coverage_report(
         _safe_write_json(OUT_LAST, out)
         suffix = str(end_date2).replace("-", "")
         _safe_write_json(OUT_HIST_DIR / f"{suffix}_{run_id}_local_data_coverage.json", out)
-        out.setdefault("artifacts", {})
-        if isinstance(out["artifacts"], dict):
-            out["artifacts"]["last"] = str(OUT_LAST).replace("\\\\", "/")
-            out["artifacts"]["history_dir"] = str(OUT_HIST_DIR).replace("\\\\", "/")
+        out["artifacts"] = {
+            "last": str(OUT_LAST).replace("\\\\", "/"),
+            "history_dir": str(OUT_HIST_DIR).replace("\\\\", "/"),
+        }
 
     return out
 
@@ -421,7 +588,7 @@ def classify_symbols_by_local_stock_daily_history_window(
     symbols: list[str],
     window_end: str,
     calendar_lookback_days: int,
-) -> dict[str, Any]:
+) -> LocalHistoryClassifierDiag:
     """Facts-only classifier for execution candidate filtering (local SSOT only; non-raising).
 
     It classifies symbols into:
@@ -432,7 +599,7 @@ def classify_symbols_by_local_stock_daily_history_window(
     NOTE:
     - This does NOT check "behind" (max_date < window_end). That remains the scheduler/plan preflight's job.
     """
-    out: dict[str, Any] = {
+    out: LocalHistoryClassifierDiag = {
         "status": "success",
         "facts_only": True,
         "window_end": str(window_end or ""),
@@ -509,7 +676,7 @@ def classify_symbols_by_local_stock_daily_history_window(
 
 
 def extract_stock_selection_snapshot_symbols_and_as_of_date(
-    *, payload: dict[str, Any]
+    *, payload: dict[str, object]
 ) -> tuple[list[str], str | None]:
     """Extract selected symbols and as_of_date (YYYYMMDD) from a stock selection snapshot payload."""
     as_of = payload.get("as_of_date")
@@ -547,12 +714,12 @@ def extract_stock_selection_snapshot_symbols_and_as_of_date(
 def resolve_effective_as_of_date_from_snapshot_paths(
     *,
     snapshot_paths: dict[str, str],
-) -> tuple[str | None, dict[str, Any]]:
+) -> tuple[str | None, SnapshotAsOfDateDiag]:
     """Resolve a single effective as_of_date (YYYY-MM-DD) from snapshot JSON paths.
 
     If snapshots disagree on as_of_date, returns None with diagnostics (caller should fail-fast).
     """
-    diag: dict[str, Any] = {
+    diag: SnapshotAsOfDateDiag = {
         "status": "skipped",
         "snapshot_count": 0,
         "as_of_dates_by_key": {},
@@ -601,13 +768,13 @@ def ensure_local_stock_daily_covers_as_of_date(
     symbols: list[str] | None,
     as_of_date: str,
     sample_limit: int = 200,
-) -> dict[str, Any]:
+) -> LocalAsOfCoverageDiag:
     """Fail-fast preflight: ensure local stock_daily for symbols covers the given as_of_date.
 
     Returns a facts-only diagnostics dict; raises RuntimeError on failure.
     """
     need_ymd = _normalize_trade_date(as_of_date)
-    diag: dict[str, Any] = {
+    diag: LocalAsOfCoverageDiag = {
         "status": "skipped",
         "as_of_date": str(as_of_date),
         "need_yyyymmdd": need_ymd,
@@ -642,7 +809,7 @@ def ensure_local_stock_daily_covers_as_of_date(
         )
 
     missing: list[str] = []
-    behind: list[dict[str, Any]] = []
+    behind: list[LocalMarketDataBehindSample] = []
     max_dates: list[str] = []
 
     for sym in syms:
@@ -698,7 +865,7 @@ def ensure_local_stock_daily_covers_trading_day_window(
     sample_limit: int = 200,
     use_cache: bool = True,
     write_report: bool = False,
-) -> dict[str, Any]:
+) -> LocalMarketDataWindowDiag:
     """Fail-fast preflight: ensure local stock_daily covers the trading-day window.
 
     This extends the as_of_date-only check to ensure offline-eval/backtest windows are replayable.
@@ -736,7 +903,7 @@ def ensure_local_stock_daily_covers_trading_day_window(
         y = str(ymd)[:8]
         return f"{y[:4]}-{y[4:6]}-{y[6:8]}"
 
-    diag: dict[str, Any] = {
+    diag: LocalMarketDataWindowDiag = {
         "status": "skipped",
         "window_end": str(window_end),
         "horizon_trading_days": int(hz),
@@ -807,13 +974,18 @@ def ensure_local_stock_daily_covers_trading_day_window(
                     and int(cached.get("policy", {}).get("max_behind_symbols") or 0)
                     == int(diag.get("policy", {}).get("max_behind_symbols") or 0)
                 ):
-                    cached = dict(cached)
-                    cached["cache_hit"] = True
-                    return cached
+                    cached_payload = cast(LocalMarketDataWindowDiag, dict(cached))
+                    cached_payload["cache_hit"] = True
+                    return cached_payload
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             pass
 
-    def _try_write_market_preflight_report(*, payload: dict[str, Any], end_ymd2: str, cache_hit: bool) -> None:
+    def _try_write_market_preflight_report(
+        *,
+        payload: LocalMarketDataWindowDiag,
+        end_ymd2: str,
+        cache_hit: bool,
+    ) -> None:
         """Best-effort write of local market data preflight SSOT (facts-only).
 
         IMPORTANT: must not affect business semantics. This is used for UI/ops explainability.
@@ -837,8 +1009,8 @@ def ensure_local_stock_daily_covers_trading_day_window(
             pass
 
     missing: list[str] = []
-    behind: list[dict[str, Any]] = []
-    insufficient: list[dict[str, Any]] = []
+    behind: list[LocalMarketDataBehindSample] = []
+    insufficient: list[LocalStockDailyInsufficientRange] = []
     min_dates: list[str] = []
     max_dates: list[str] = []
 
@@ -967,6 +1139,13 @@ def ensure_local_stock_daily_covers_trading_day_window(
 __all__ = [
     "LocalCoverageResult",
     "LocalMarketDataCoverageError",
+    "LocalAsOfCoverageDiag",
+    "LocalDataCoverageInputs",
+    "LocalHistoryClassifierDiag",
+    "LocalMarketDataWindowDiag",
+    "LocalStockDailyCoverageReport",
+    "LocalStockDailyCoverageStats",
+    "SnapshotAsOfDateDiag",
     "preflight_local_stock_daily_coverage",
     "generate_local_stock_daily_coverage_report",
     "classify_symbols_by_local_stock_daily_history_window",

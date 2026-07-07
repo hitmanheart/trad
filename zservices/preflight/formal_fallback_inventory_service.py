@@ -16,7 +16,7 @@ from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "formal_fallback_inventory_last.json"
@@ -46,6 +46,9 @@ _EXCLUDE_DIR_NAMES = {
     "temp",
 }
 
+JsonObject = dict[str, object]
+
+
 class FormalFallbackSurfaceSpec(TypedDict):
     surface_id: str
     title: str
@@ -74,7 +77,7 @@ class RuntimeEvidenceRow(TypedDict, total=False):
     reason: object
     candidate_mode_safe_fallback: object
     trader: str
-    snapshot: dict[str, Any]
+    snapshot: JsonObject
     missing_count: int
     policy: object
     run_id: object
@@ -159,7 +162,7 @@ def _resolve_repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonObject) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -171,7 +174,7 @@ def _safe_read_json(path: Path) -> object:
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonObject:
     return value if isinstance(value, dict) else {}
 
 
@@ -251,6 +254,15 @@ def _count_nested_string(value: object, needle: str) -> int:
     return 1 if str(value) == needle else 0
 
 
+def _int_value(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _scan_plan_runtime(*, repo_root: Path, evidence: RuntimeEvidenceMap) -> PlanRuntimeScanSummary:
     latest_dir = _latest_plan_dir(repo_root)
     summary: PlanRuntimeScanSummary = {
@@ -267,7 +279,7 @@ def _scan_plan_runtime(*, repo_root: Path, evidence: RuntimeEvidenceMap) -> Plan
         rel = path.relative_to(repo_root).as_posix()
         diagnostics = _as_dict(payload.get("diagnostics"))
         executable = _as_dict(diagnostics.get("executable_orders"))
-        fallback_count = int(executable.get("seat_budget_signal_fallback_count") or 0)
+        fallback_count = _int_value(executable.get("seat_budget_signal_fallback_count"))
         if fallback_count > 0:
             _append(
                 evidence,
@@ -321,8 +333,8 @@ def _scan_plan_runtime(*, repo_root: Path, evidence: RuntimeEvidenceMap) -> Plan
     return summary
 
 
-def _scan_runtime_files(*, repo_root: Path, evidence: RuntimeEvidenceMap) -> dict[str, object]:
-    runtime_summary: dict[str, object] = {}
+def _scan_runtime_files(*, repo_root: Path, evidence: RuntimeEvidenceMap) -> JsonObject:
+    runtime_summary: JsonObject = {}
     stock_selection = _safe_read_json(repo_root / "runtime_data" / "stock_selection_by_trader.json")
     if isinstance(stock_selection, dict):
         by_trader = _as_dict(stock_selection.get("stock_selection_by_trader"))
@@ -339,7 +351,7 @@ def _scan_runtime_files(*, repo_root: Path, evidence: RuntimeEvidenceMap) -> dic
                         "snapshot": dict(stock_basic),
                     },
                 )
-            missing_count = int(diagnostics.get("style_fit_formal_blend_missing_count") or 0)
+            missing_count = _int_value(diagnostics.get("style_fit_formal_blend_missing_count"))
             if missing_count > 0:
                 _append(
                     evidence,
@@ -427,7 +439,7 @@ def generate_formal_fallback_inventory(
     write: bool = True,
     max_source_refs_per_surface: int = 20,
     max_evidence_samples_per_surface: int = 20,
-) -> dict[str, Any]:
+) -> JsonObject:
     """Generate a facts-only inventory for formal-chain fallback surfaces."""
     root = (Path(repo_root) if repo_root is not None else _resolve_repo_root()).resolve()
     source_refs = _scan_source_refs(
@@ -439,12 +451,12 @@ def generate_formal_fallback_inventory(
     plan_summary = _scan_plan_runtime(repo_root=root, evidence=runtime_evidence)
     runtime_summary = _scan_runtime_files(repo_root=root, evidence=runtime_evidence)
 
-    surfaces: list[dict[str, Any]] = []
+    surfaces: list[JsonObject] = []
     for surface in _SURFACES:
         surface_id = str(surface["surface_id"])
         evidence = list(runtime_evidence.get(surface_id) or [])
         source = list(source_refs.get(surface_id) or [])
-        row = {k: v for k, v in surface.items() if k != "patterns"}
+        row: JsonObject = {k: v for k, v in surface.items() if k != "patterns"}
         row.update(
             {
                 "source_ref_count": int(len(source)),
@@ -474,7 +486,7 @@ def generate_formal_fallback_inventory(
         }
     ]
     run_id = uuid.uuid4().hex[:12]
-    out: dict[str, Any] = {
+    out: JsonObject = {
         "run_id": f"formal_fallback_inventory_{run_id}",
         "generated_at": datetime.now().isoformat(timespec="seconds"),
         "facts_only": True,

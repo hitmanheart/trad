@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from zservices.governance.manual_review_item_ids import rl_step_c_bounded_transfer_item_id
 from zservices.preflight.formal_evidence_summary_held_action import _add_held_action_formal_summary_fields
@@ -30,13 +30,22 @@ from zservices.preflight.style_fit_shadow_report_service import (
     OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH,
 )
 
-
-def _as_dict(value: Any) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+JsonDict = dict[str, object]
 
 
-def _as_list(value: Any) -> list[Any]:
+def _as_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
+
+
+def _json_int_or_raise(value: object, default: int = 0) -> int:
+    candidate = value or default
+    if not isinstance(candidate, (str, bytes, bytearray, int, float)):
+        raise TypeError(f"expected JSON scalar for int conversion, got {type(candidate).__name__}")
+    return int(candidate)
 
 
 class ResponsibilityLayerOverviewRow(TypedDict):
@@ -53,7 +62,7 @@ def build_responsibility_layer_1_completion_summary(
     stock_selection_quality: Mapping[str, object] | None,
     style_fit_shadow_report: Mapping[str, object] | None,
     upstream_selection_repair_priority: Mapping[str, object] | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     quality = stock_selection_quality if isinstance(stock_selection_quality, dict) else {}
     style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
     repair_priority = (
@@ -63,13 +72,12 @@ def build_responsibility_layer_1_completion_summary(
     )
     style_summary = _as_dict(style_fit.get("summary"))
 
-    quality_trader_count = int(quality.get("trader_count") or len(quality.get("by_trader") or {}))
-    style_fit_available_count = int(
+    quality_trader_count = _json_int_or_raise(quality.get("trader_count"), len(_as_dict(quality.get("by_trader"))))
+    style_fit_available_count = _json_int_or_raise(
         style_fit.get("available_trader_count")
         or style_summary.get("available_trader_count")
-        or 0
     )
-    style_fit_loaded_count = int(style_fit.get("style_fit_shadow_loaded_trader_count") or 0)
+    style_fit_loaded_count = _json_int_or_raise(style_fit.get("style_fit_shadow_loaded_trader_count"), 0)
     style_fit_source_mode = str(style_fit.get("style_fit_source_mode") or style_summary.get("style_fit_source_mode") or "")
     repair_priority_status = str(repair_priority.get("status") or "")
     priority_rows = _as_list(repair_priority.get("priority_rows"))
@@ -97,10 +105,9 @@ def build_responsibility_layer_1_completion_summary(
     soft_warnings: list[str] = []
     if bool(style_fit.get("formal_use_allowed", False)):
         soft_warnings.append("style_fit_shadow_formal_use_allowed_unexpected")
-    style_fit_mismatch_count = int(
+    style_fit_mismatch_count = _json_int_or_raise(
         style_fit.get("mismatch_trader_count")
         or style_summary.get("mismatch_trader_count")
-        or 0
     )
     if style_fit_mismatch_count > 0:
         soft_warnings.append(f"style_fit_mismatch_trader_count={style_fit_mismatch_count}")
@@ -223,7 +230,10 @@ def build_responsibility_layer_1_completion_summary(
         "style_fit_source_mode": style_fit_source_mode,
         "style_fit_available_trader_count": style_fit_available_count,
         "style_fit_shadow_loaded_trader_count": style_fit_loaded_count,
-        "style_fit_fit_trader_count": int(style_fit.get("fit_trader_count") or style_summary.get("fit_trader_count") or 0),
+        "style_fit_fit_trader_count": _json_int_or_raise(
+            style_fit.get("fit_trader_count") or style_summary.get("fit_trader_count"),
+            0,
+        ),
         "style_fit_mismatch_trader_count": style_fit_mismatch_count,
         "upstream_selection_repair_priority_status": repair_priority_status,
         "upstream_selection_repair_priority_summary": str(repair_priority.get("summary_line") or ""),
@@ -261,14 +271,14 @@ def build_responsibility_layer_1_completion_summary(
 
 def build_responsibility_layer_1_capability_handoff_summary(
     *,
-    stock_selection_quality: dict[str, Any] | None,
-    style_fit_shadow_report: dict[str, Any] | None,
-    upstream_selection_repair_priority: dict[str, Any] | None,
-    responsibility_layer_1_completion: dict[str, Any] | None,
-    stock_selector_factor_matrix: dict[str, Any] | None = None,
-    rl_step_c_effective_scores_system_review: dict[str, Any] | None = None,
-    manual_review_ack: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    stock_selection_quality: Mapping[str, object] | None,
+    style_fit_shadow_report: Mapping[str, object] | None,
+    upstream_selection_repair_priority: Mapping[str, object] | None,
+    responsibility_layer_1_completion: Mapping[str, object] | None,
+    stock_selector_factor_matrix: Mapping[str, object] | None = None,
+    rl_step_c_effective_scores_system_review: Mapping[str, object] | None = None,
+    manual_review_ack: Mapping[str, object] | None = None,
+) -> JsonDict:
     quality = stock_selection_quality if isinstance(stock_selection_quality, dict) else {}
     style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
     repair_priority = (
@@ -313,7 +323,7 @@ def build_responsibility_layer_1_capability_handoff_summary(
         str(row.get("trader_type") or "") for row in top_weaknesses if str(row.get("trader_type") or "")
     ]
     pair_reviews = _build_selector_repair_pair_reviews(
-        stock_selector_factor_matrix=stock_selector_factor_matrix,
+        stock_selector_factor_matrix=_as_dict(stock_selector_factor_matrix),
         selected_repair_traders=selected_repair_traders,
     )
     production_candidates = _build_selector_repair_production_candidates(pair_reviews=pair_reviews)
@@ -474,12 +484,12 @@ def build_responsibility_layer_1_capability_handoff_summary(
         "replacement_policy": str(bounded_transfer_review.get("replacement_policy") or ""),
         "allowed_changes": [
             str(item)
-            for item in (behavior_delta_scope.get("allowed_changes") or [])
+            for item in _as_list(behavior_delta_scope.get("allowed_changes"))
             if str(item).strip()
         ],
         "forbidden_changes": [
             str(item)
-            for item in (behavior_delta_scope.get("forbidden_changes") or [])
+            for item in _as_list(behavior_delta_scope.get("forbidden_changes"))
             if str(item).strip()
         ],
         "ready_for_formal_deletion": bool(effective_scores_review.get("ready_for_formal_deletion")),
@@ -588,7 +598,7 @@ def build_responsibility_layer_2_completion_summary(
     held_action_formal_candidate_evidence: Mapping[str, object] | None,
     held_action_same_direction_assist_gate: Mapping[str, object] | None,
     held_action_same_direction_assist_apply_request: Mapping[str, object] | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     style_fit = style_fit_shadow_report if isinstance(style_fit_shadow_report, dict) else {}
     held_shadow = held_action_score_report if isinstance(held_action_score_report, dict) else {}
     held_candidate = (
@@ -641,7 +651,7 @@ def build_responsibility_layer_2_completion_summary(
     )
     h2_candidate_traders: list[str] = []
     h2_missing_traders: list[str] = []
-    h2_trader_rows: dict[str, Any] = {}
+    h2_trader_rows: dict[str, JsonDict] = {}
     for trader in formal_traders:
         readiness = _as_dict(h2_readiness_by_trader.get(trader))
         stage = str(readiness.get("same_direction_assist_stage") or "")
@@ -865,16 +875,16 @@ def build_responsibility_layer_2_completion_summary(
 def build_responsibility_layer_3_completion_summary(
     *,
     position_sizing_posterior: Mapping[str, object] | None,
-) -> dict[str, Any]:
-    posterior = position_sizing_posterior if isinstance(position_sizing_posterior, dict) else {}
+) -> JsonDict:
+    posterior: Mapping[str, object] = position_sizing_posterior if isinstance(position_sizing_posterior, dict) else {}
     if posterior and "trader_credibility_summary" not in posterior:
         posterior = _build_position_sizing_posterior_compact(posterior) or {}
     trader_credibility = _as_dict(posterior.get("trader_credibility_summary"))
     regime_credibility = _as_dict(posterior.get("regime_conditional_credibility"))
     rebalance_thresholds = _as_dict(posterior.get("rebalance_evidence_thresholds"))
 
-    windows_used = int(posterior.get("windows_used") or 0)
-    traders_ready_count = int(posterior.get("traders_ready_count") or 0)
+    windows_used = _json_int_or_raise(posterior.get("windows_used"))
+    traders_ready_count = _json_int_or_raise(posterior.get("traders_ready_count"))
     trader_credibility_status = str(trader_credibility.get("status") or "")
     regime_status = str(regime_credibility.get("status") or "")
     rebalance_status = str(rebalance_thresholds.get("status") or "")
@@ -1049,7 +1059,7 @@ def build_responsibility_layer_3_completion_summary(
 def build_responsibility_layer_4_completion_summary(
     *,
     team_gate_context: Mapping[str, object] | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     team_gate = team_gate_context if isinstance(team_gate_context, dict) else {}
     policy_status = str(team_gate.get("policy_status") or "")
     seat_budget_status = str(team_gate.get("seat_budget_status") or "")
@@ -1385,7 +1395,7 @@ def build_responsibility_layer_4_completion_summary(
 def build_responsibility_layer_5_completion_summary(
     *,
     rl_closure_readiness: Mapping[str, object] | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     closure = rl_closure_readiness if isinstance(rl_closure_readiness, dict) else {}
     closure_status = str(closure.get("status") or "")
     closure_reason = str(closure.get("reason") or "")
@@ -1641,7 +1651,7 @@ def build_responsibility_layer_5_completion_summary(
             "team_gate_final_decision_can_feedback_to_rl",
         ],
     }
-    future_degradable_outputs: list[dict[str, Any]] = []
+    future_degradable_outputs: list[JsonDict] = []
     downgraded_outputs_fields_retained = [
         {
             "field": "selection_scores_raw",
@@ -2026,8 +2036,8 @@ def build_responsibility_layers_completion_overview(
     responsibility_layer_4_completion: Mapping[str, object] | None,
     responsibility_layer_5_completion: Mapping[str, object] | None,
     held_action_h3_stage_completion: Mapping[str, object] | None,
-    rl_step_c_system_reviews: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    rl_step_c_system_reviews: Mapping[str, object] | None = None,
+) -> JsonDict:
     layer_rows = {
         "layer_1_selector_upstream_candidate_quality": (
             responsibility_layer_1_completion if isinstance(responsibility_layer_1_completion, dict) else {}
@@ -2091,7 +2101,7 @@ def build_responsibility_layers_completion_overview(
         "urgency",
         "trader_local_action_intent",
     ]
-    step_c_field_matrix = _build_step_c_field_matrix_for_overview(rl_step_c_system_reviews)
+    step_c_field_matrix = _build_step_c_field_matrix_for_overview(_as_dict(rl_step_c_system_reviews))
     return {
         "status": status,
         "current_phase_closure_status": current_phase_closure_status,
@@ -2346,42 +2356,42 @@ def build_responsibility_layers_completion_overview(
 
 
 def _add_responsibility_layer_formal_summary_fields(
-    summary: dict[str, Any],
+    summary: dict[str, object],
     *,
-    raw_inputs: dict[str, Any],
+    raw_inputs: Mapping[str, object],
 ) -> None:
     summary["responsibility_layer_1_completion"] = build_responsibility_layer_1_completion_summary(
-        stock_selection_quality=summary.get("stock_selection_quality"),
-        style_fit_shadow_report=summary.get("style_fit_shadow_report"),
-        upstream_selection_repair_priority=summary.get("upstream_selection_repair_priority_summary"),
+        stock_selection_quality=_as_dict(summary.get("stock_selection_quality")),
+        style_fit_shadow_report=_as_dict(summary.get("style_fit_shadow_report")),
+        upstream_selection_repair_priority=_as_dict(summary.get("upstream_selection_repair_priority_summary")),
     )
     summary["responsibility_layer_1_capability_handoff"] = build_responsibility_layer_1_capability_handoff_summary(
-        stock_selection_quality=summary.get("stock_selection_quality"),
-        style_fit_shadow_report=summary.get("style_fit_shadow_report"),
-        upstream_selection_repair_priority=summary.get("upstream_selection_repair_priority_summary"),
-        responsibility_layer_1_completion=summary.get("responsibility_layer_1_completion"),
-        stock_selector_factor_matrix=raw_inputs.get("stock_selector_factor_matrix"),
-        rl_step_c_effective_scores_system_review=summary.get("rl_step_c_effective_scores_system_review"),
-        manual_review_ack=raw_inputs.get("manual_review_ack"),
+        stock_selection_quality=_as_dict(summary.get("stock_selection_quality")),
+        style_fit_shadow_report=_as_dict(summary.get("style_fit_shadow_report")),
+        upstream_selection_repair_priority=_as_dict(summary.get("upstream_selection_repair_priority_summary")),
+        responsibility_layer_1_completion=_as_dict(summary.get("responsibility_layer_1_completion")),
+        stock_selector_factor_matrix=_as_dict(raw_inputs.get("stock_selector_factor_matrix")),
+        rl_step_c_effective_scores_system_review=_as_dict(summary.get("rl_step_c_effective_scores_system_review")),
+        manual_review_ack=_as_dict(raw_inputs.get("manual_review_ack")),
     )
     _add_held_action_formal_summary_fields(summary)
     summary["responsibility_layer_3_completion"] = build_responsibility_layer_3_completion_summary(
-        position_sizing_posterior=summary.get("position_sizing_posterior"),
+        position_sizing_posterior=_as_dict(summary.get("position_sizing_posterior")),
     )
     summary["responsibility_layer_4_completion"] = build_responsibility_layer_4_completion_summary(
-        team_gate_context=summary.get("team_gate_context"),
+        team_gate_context=_as_dict(summary.get("team_gate_context")),
     )
     summary["responsibility_layer_5_completion"] = build_responsibility_layer_5_completion_summary(
-        rl_closure_readiness=summary.get("rl_closure_readiness"),
+        rl_closure_readiness=_as_dict(summary.get("rl_closure_readiness")),
     )
     summary["responsibility_layers_completion_overview"] = build_responsibility_layers_completion_overview(
-        responsibility_layer_1_completion=summary.get("responsibility_layer_1_completion"),
-        responsibility_layer_2_completion=summary.get("responsibility_layer_2_completion"),
-        responsibility_layer_3_completion=summary.get("responsibility_layer_3_completion"),
-        responsibility_layer_4_completion=summary.get("responsibility_layer_4_completion"),
-        responsibility_layer_5_completion=summary.get("responsibility_layer_5_completion"),
-        held_action_h3_stage_completion=summary.get("held_action_h3_stage_completion"),
-        rl_step_c_system_reviews=summary.get("rl_step_c_system_reviews"),
+        responsibility_layer_1_completion=_as_dict(summary.get("responsibility_layer_1_completion")),
+        responsibility_layer_2_completion=_as_dict(summary.get("responsibility_layer_2_completion")),
+        responsibility_layer_3_completion=_as_dict(summary.get("responsibility_layer_3_completion")),
+        responsibility_layer_4_completion=_as_dict(summary.get("responsibility_layer_4_completion")),
+        responsibility_layer_5_completion=_as_dict(summary.get("responsibility_layer_5_completion")),
+        held_action_h3_stage_completion=_as_dict(summary.get("held_action_h3_stage_completion")),
+        rl_step_c_system_reviews=_as_dict(summary.get("rl_step_c_system_reviews")),
     )
 
 
@@ -2390,6 +2400,7 @@ def _add_responsibility_layer_formal_summary_fields(
 
 SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "STYLE_FIT_OUT_LAST_RELATIVE_PATH",
+    "_json_int_or_raise",
     "build_responsibility_layer_1_completion_summary",
     "build_responsibility_layer_1_capability_handoff_summary",
     "build_responsibility_layer_2_completion_summary",

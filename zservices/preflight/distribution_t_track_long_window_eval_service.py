@@ -9,8 +9,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, cast
 
 from config import unified_config_v2 as unified_config
 from zservices.preflight.distribution_risk_shared_loader import (
@@ -27,6 +28,7 @@ from zservices.preflight.distribution_risk_shared_loader import (
 
 SCHEMA_VERSION = "distribution_t_track_long_window_eval_v1"
 PRODUCER_VERSION = "distribution_t_track_long_window_eval_service_v1"
+JsonDict = dict[str, object]
 DEFAULT_RUNTIME_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "research" / "distribution_t_track"
 DEFAULT_REPO_ROOT = Path(".")
@@ -35,7 +37,7 @@ DEFAULT_HORIZON_DAYS = 5
 DEFAULT_ENTRY_DELAY_DAYS = 1
 DEFAULT_MAX_WINDOWS = 120
 DEFAULT_HORIZON_DAY_SET: tuple[int, ...] = (5, 10, 20, 60)
-_TRADER_STYLE_HORIZON_CONTRACTS: dict[str, dict[str, Any]] = {
+_TRADER_STYLE_HORIZON_CONTRACTS: dict[str, JsonDict] = {
     "stable": {
         "primary_horizon_days": 20,
         "style_horizon_days": [10, 20, 60],
@@ -59,6 +61,16 @@ _TRADER_STYLE_HORIZON_CONTRACTS: dict[str, dict[str, Any]] = {
 }
 
 
+class _TraderWindowStats(TypedDict):
+    affected_window_dates: set[str]
+    adjusted_symbol_count: int
+    baseline_returns_by_horizon: dict[str, list[float]]
+    final_returns_by_horizon: dict[str, list[float]]
+    delta_returns_by_horizon: dict[str, list[float]]
+    improved_counts_by_horizon: dict[str, int]
+    evaluated_counts_by_horizon: dict[str, int]
+
+
 def _coerce_float(value: object) -> float | None:
     try:
         if value is None:
@@ -75,9 +87,9 @@ def _coerce_float(value: object) -> float | None:
     return float(parsed)
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
+def _safe_dict(value: object) -> JsonDict:
     if isinstance(value, dict):
-        return value
+        return cast(JsonDict, value)
     return {}
 
 
@@ -131,7 +143,7 @@ def _normalize_horizon_day_set(primary_horizon_days: int) -> list[int]:
     return sorted(horizons)
 
 
-def _resolve_owner_trader(*, baseline_signal: dict[str, Any], final_signal: dict[str, Any]) -> str:
+def _resolve_owner_trader(*, baseline_signal: Mapping[str, object], final_signal: Mapping[str, object]) -> str:
     for signal in (baseline_signal, final_signal):
         if not isinstance(signal, dict):
             continue
@@ -154,13 +166,13 @@ def _safe_window_horizon_mean(values: dict[int, list[float | None]], *, horizon_
 
 def _build_trader_style_summary(
     *,
-    trader_window_stats: dict[str, dict[str, Any]],
+    trader_window_stats: Mapping[str, Mapping[str, object]],
     horizon_days_list: list[int],
-) -> dict[str, Any]:
-    out: dict[str, Any] = {}
+) -> JsonDict:
+    out: JsonDict = {}
     for trader, contract in _TRADER_STYLE_HORIZON_CONTRACTS.items():
         stats = _safe_dict(trader_window_stats.get(str(trader)))
-        primary_horizon_days = int(contract.get("primary_horizon_days") or 0)
+        primary_horizon_days = _coerce_int(contract.get("primary_horizon_days"))
         style_horizon_days = []
         for item in _safe_list(contract.get("style_horizon_days")):
             horizon_item = _coerce_int(item)
@@ -171,14 +183,14 @@ def _build_trader_style_summary(
         delta_lists = _safe_dict(stats.get("delta_returns_by_horizon"))
         improved_counts = _safe_dict(stats.get("improved_counts_by_horizon"))
         evaluated_counts = _safe_dict(stats.get("evaluated_counts_by_horizon"))
-        by_horizon: dict[str, Any] = {}
+        by_horizon: JsonDict = {}
         for horizon_days in style_horizon_days:
             horizon_key = _horizon_key(horizon_days)
             baseline_values = _float_list(baseline_lists.get(horizon_key))
             final_values = _float_list(final_lists.get(horizon_key))
             delta_values = _float_list(delta_lists.get(horizon_key))
-            evaluated_count = int(evaluated_counts.get(horizon_key) or 0)
-            improved_count = int(improved_counts.get(horizon_key) or 0)
+            evaluated_count = _coerce_int(evaluated_counts.get(horizon_key))
+            improved_count = _coerce_int(improved_counts.get(horizon_key))
             by_horizon[horizon_key] = {
                 "evaluated_window_count": evaluated_count,
                 "improved_window_count": improved_count,
@@ -195,10 +207,10 @@ def _build_trader_style_summary(
             "style_horizon_days": style_horizon_days,
             "human_read": str(contract.get("human_read") or ""),
             "affected_window_count": int(len(_safe_list(stats.get("affected_window_dates")))),
-            "adjusted_symbol_count": int(stats.get("adjusted_symbol_count") or 0),
+            "adjusted_symbol_count": _coerce_int(stats.get("adjusted_symbol_count")),
             "primary_horizon_key": primary_horizon_key,
             "primary_horizon_read": (
-                dict(by_horizon.get(primary_horizon_key) or {}) if primary_horizon_key else {}
+                _safe_dict(by_horizon.get(primary_horizon_key)) if primary_horizon_key else {}
             ),
             "by_horizon": by_horizon,
         }
@@ -227,7 +239,7 @@ def _calc_symbol_future_return(
     entry_delay_days: int,
     commission: float,
     slippage: float,
-    day_cache: dict[str, Any],
+    day_cache: Mapping[str, object],
     available_days: list[str] | None,
 ) -> float | None:
     del day_cache
@@ -254,16 +266,16 @@ def _resolve_plan_path(repo_root: Path, raw_path: str | None) -> Path | None:
     return candidate if candidate.exists() else None
 
 
-def _signals_by_symbol(plan_payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+def _signals_by_symbol(plan_payload: Mapping[str, object] | None) -> dict[str, JsonDict]:
     signals = _safe_list(_safe_dict(plan_payload).get("signals"))
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, JsonDict] = {}
     for row in signals:
         if not isinstance(row, dict):
             continue
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
-        out[symbol] = dict(row)
+        out[symbol] = cast(JsonDict, dict(row))
     return out
 
 
@@ -272,9 +284,9 @@ def _load_adjustment_history_rows(
     runtime_root: Path,
     as_of_date: str | None,
     max_windows: int,
-) -> list[tuple[str, dict[str, Any], str]]:
+) -> list[tuple[str, JsonDict, str]]:
     hist_dir = runtime_root / "distribution_plan_adjustment_history"
-    rows_by_date: dict[str, tuple[str, dict[str, Any], str]] = {}
+    rows_by_date: dict[str, tuple[str, JsonDict, str]] = {}
     target_date = normalize_iso_date(as_of_date)
     if not hist_dir.exists():
         return []
@@ -304,7 +316,7 @@ def generate_distribution_t_track_long_window_eval(
     max_windows: int = DEFAULT_MAX_WINDOWS,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> JsonDict:
     runtime_root_path = Path(runtime_root)
     output_root_path = Path(output_root)
     repo_root_path = Path(repo_root)
@@ -318,10 +330,10 @@ def generate_distribution_t_track_long_window_eval(
         as_of_date=as_of_date,
         max_windows=int(max_windows),
     )
-    day_cache: dict[str, Any] = {}
+    day_cache: dict[str, object] = {}
     available_days = _list_available_trade_days(repo_root_path)
     future_return_cache: dict[tuple[str, str, int], float | None] = {}
-    window_rows: list[dict[str, Any]] = []
+    window_rows: list[JsonDict] = []
     delta_returns: list[float | None] = []
     baseline_plan_returns: list[float | None] = []
     final_plan_returns: list[float | None] = []
@@ -333,7 +345,7 @@ def generate_distribution_t_track_long_window_eval(
     by_horizon_symbol_eval_count: dict[int, int] = {item: 0 for item in horizon_days_list}
     by_horizon_negative_return_hit_count: dict[int, int] = {item: 0 for item in horizon_days_list}
     by_horizon_negative_return_improved_count: dict[int, int] = {item: 0 for item in horizon_days_list}
-    trader_window_stats: dict[str, dict[str, Any]] = {}
+    trader_window_stats: dict[str, _TraderWindowStats] = {}
     replayed_window_count = 0
     actionable_window_count = 0
     improved_window_count = 0
@@ -345,10 +357,10 @@ def generate_distribution_t_track_long_window_eval(
     missing_future_return_dates: list[str] = []
     status_counts: dict[str, int] = {}
 
-    for window_date, payload, history_path in history_rows:
-        status = str(payload.get("status") or "unknown")
+    for window_date, adjustment_payload, history_path in history_rows:
+        status = str(adjustment_payload.get("status") or "unknown")
         status_counts[status] = int(status_counts.get(status) or 0) + 1
-        plan_paths = _safe_dict(payload.get("plan_paths"))
+        plan_paths = _safe_dict(adjustment_payload.get("plan_paths"))
         baseline_path = _resolve_plan_path(repo_root_path, str(plan_paths.get("baseline_plan_path") or ""))
         final_path = _resolve_plan_path(repo_root_path, str(plan_paths.get("final_plan_path") or ""))
         if baseline_path is None:
@@ -362,7 +374,7 @@ def generate_distribution_t_track_long_window_eval(
         replayed_window_count += 1
         baseline_signals = _signals_by_symbol(baseline_plan)
         final_signals = _signals_by_symbol(final_plan)
-        adjustment = _safe_dict(payload.get("distribution_plan_adjustment"))
+        adjustment = _safe_dict(adjustment_payload.get("distribution_plan_adjustment"))
         adjusted_symbols = [str(item) for item in _safe_list(adjustment.get("adjusted_symbols")) if str(item).strip()]
         if not adjusted_symbols:
             continue
@@ -376,18 +388,18 @@ def generate_distribution_t_track_long_window_eval(
         window_horizon_negative_improved_count = {item: 0 for item in horizon_days_list}
         window_trader_totals_by_horizon: dict[str, dict[int, dict[str, float]]] = {}
         window_trader_adjusted_symbols: dict[str, set[str]] = {}
-        window_symbol_rows: list[dict[str, Any]] = []
+        window_symbol_rows: list[JsonDict] = []
         for symbol in adjusted_symbols:
-            baseline_signal = baseline_signals.get(symbol) if isinstance(baseline_signals.get(symbol), dict) else {}
-            final_signal = final_signals.get(symbol) if isinstance(final_signals.get(symbol), dict) else {}
+            baseline_signal = baseline_signals.get(symbol) or {}
+            final_signal = final_signals.get(symbol) or {}
             baseline_target = float(_coerce_float((baseline_signal or {}).get("target_position")) or 0.0)
             final_target = float(_coerce_float((final_signal or {}).get("target_position")) or 0.0)
             owner_trader = _resolve_owner_trader(
-                baseline_signal=dict(baseline_signal or {}),
-                final_signal=dict(final_signal or {}),
+                baseline_signal=baseline_signal,
+                final_signal=final_signal,
             )
             future_return_by_horizon: dict[str, float | None] = {}
-            contribution_by_horizon: dict[str, dict[str, Any]] = {}
+            contribution_by_horizon: dict[str, JsonDict] = {}
             has_any_future_return = False
             for horizon_days_item in horizon_days_list:
                 cache_key = (window_date, symbol, int(horizon_days_item))
@@ -444,12 +456,12 @@ def generate_distribution_t_track_long_window_eval(
             primary_future_ret = future_return_by_horizon.get(_horizon_key(int(horizon_days)))
             primary_contrib = _safe_dict(contribution_by_horizon.get(_horizon_key(int(horizon_days))))
             if primary_future_ret is not None:
-                baseline_plan_total += float(primary_contrib.get("baseline_contribution") or 0.0)
-                final_plan_total += float(primary_contrib.get("final_contribution") or 0.0)
+                baseline_plan_total += float(_coerce_float(primary_contrib.get("baseline_contribution")) or 0.0)
+                final_plan_total += float(_coerce_float(primary_contrib.get("final_contribution")) or 0.0)
                 symbol_eval_count += 1
                 if float(primary_future_ret) < 0.0:
                     negative_return_hit_count += 1
-                    if float(primary_contrib.get("delta_contribution") or 0.0) > 0.0:
+                    if float(_coerce_float(primary_contrib.get("delta_contribution")) or 0.0) > 0.0:
                         negative_return_improved_count += 1
             if not has_any_future_return:
                 continue
@@ -480,7 +492,7 @@ def generate_distribution_t_track_long_window_eval(
         delta_returns.append(window_delta)
         baseline_plan_returns.append(float(baseline_plan_total))
         final_plan_returns.append(float(final_plan_total))
-        horizon_return_rows: dict[str, Any] = {}
+        horizon_return_rows: JsonDict = {}
         for horizon_days_item in horizon_days_list:
             if int(window_horizon_symbol_count[int(horizon_days_item)]) <= 0:
                 continue
@@ -503,7 +515,7 @@ def generate_distribution_t_track_long_window_eval(
                 "negative_return_hit_count": int(window_horizon_negative_hit_count[int(horizon_days_item)]),
                 "negative_return_improved_count": int(window_horizon_negative_improved_count[int(horizon_days_item)]),
             }
-        owner_trader_rows: dict[str, Any] = {}
+        owner_trader_rows: JsonDict = {}
         for trader, trader_horizon_totals in window_trader_totals_by_horizon.items():
             trader_stats = trader_window_stats.setdefault(
                 str(trader),
@@ -517,12 +529,10 @@ def generate_distribution_t_track_long_window_eval(
                     "evaluated_counts_by_horizon": {},
                 },
             )
-            affected_window_dates = trader_stats.get("affected_window_dates")
-            if isinstance(affected_window_dates, set):
-                affected_window_dates.add(window_date)
+            trader_stats["affected_window_dates"].add(window_date)
             adjusted_symbol_set = window_trader_adjusted_symbols.get(str(trader)) or set()
-            trader_stats["adjusted_symbol_count"] = int(trader_stats.get("adjusted_symbol_count") or 0) + int(len(adjusted_symbol_set))
-            horizon_rows_by_trader: dict[str, Any] = {}
+            trader_stats["adjusted_symbol_count"] += int(len(adjusted_symbol_set))
+            horizon_rows_by_trader: JsonDict = {}
             for horizon_days_item, trader_totals in trader_horizon_totals.items():
                 horizon_key = _horizon_key(horizon_days_item)
                 baseline_total = float(trader_totals.get("baseline_total") or 0.0)
@@ -550,7 +560,7 @@ def generate_distribution_t_track_long_window_eval(
         window_rows.append(
             {
                 "as_of_date": window_date,
-                "status": str(payload.get("status") or "unknown"),
+                "status": str(adjustment_payload.get("status") or "unknown"),
                 "adjusted_symbol_count": int(len(window_symbol_rows)),
                 "baseline_plan_return_5d_proxy": float(baseline_plan_total),
                 "final_plan_return_5d_proxy": float(final_plan_total),
@@ -566,9 +576,21 @@ def generate_distribution_t_track_long_window_eval(
         )
 
     effective_date = normalize_iso_date(as_of_date) or (
-        window_rows[-1]["as_of_date"] if window_rows else (history_rows[-1][0] if history_rows else "")
+        str(window_rows[-1].get("as_of_date") or "") if window_rows else (history_rows[-1][0] if history_rows else "")
     )
-    payload = {
+    trader_style_stats: dict[str, JsonDict] = {
+        trader: {
+            "affected_window_dates": sorted(stats["affected_window_dates"]),
+            "adjusted_symbol_count": int(stats["adjusted_symbol_count"]),
+            "baseline_returns_by_horizon": stats["baseline_returns_by_horizon"],
+            "final_returns_by_horizon": stats["final_returns_by_horizon"],
+            "delta_returns_by_horizon": stats["delta_returns_by_horizon"],
+            "improved_counts_by_horizon": stats["improved_counts_by_horizon"],
+            "evaluated_counts_by_horizon": stats["evaluated_counts_by_horizon"],
+        }
+        for trader, stats in trader_window_stats.items()
+    }
+    payload: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "producer_version": PRODUCER_VERSION,
         "generated_at": utc_now_iso(),
@@ -647,15 +669,7 @@ def generate_distribution_t_track_long_window_eval(
                 for horizon_days_item in horizon_days_list
             },
             "by_trader_style": _build_trader_style_summary(
-                trader_window_stats={
-                    trader: {
-                        **dict(stats),
-                        "affected_window_dates": sorted(list(stats.get("affected_window_dates") or []))
-                        if isinstance(stats.get("affected_window_dates"), set)
-                        else _safe_list(stats.get("affected_window_dates")),
-                    }
-                    for trader, stats in trader_window_stats.items()
-                },
+                trader_window_stats=trader_style_stats,
                 horizon_days_list=horizon_days_list,
             ),
         },

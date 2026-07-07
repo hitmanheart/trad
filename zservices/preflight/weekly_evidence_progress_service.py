@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any, NotRequired, TypedDict
+from typing import NotRequired, TypedDict
 
 RUNTIME_DIR = Path("runtime_data")
 OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
@@ -24,6 +24,8 @@ OUT_HIST_DIR = RUNTIME_DIR / "weekly_evidence_progress_history"
 PAPER_FEEDBACK_LAST = RUNTIME_DIR / "paper_trading_feedback_last.json"
 RAW_SNAPSHOT_COVERAGE_LAST = RUNTIME_DIR / "raw_snapshot_coverage_last.json"
 PROMOTION_EVIDENCE_LAST = RUNTIME_DIR / "promotion_evidence_last.json"
+
+JsonObject = dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -95,7 +97,7 @@ def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _try_read_json_dict(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None

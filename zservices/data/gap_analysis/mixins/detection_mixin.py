@@ -5,45 +5,19 @@
 """
 
 from __future__ import annotations
-from zinfra.logging import get_logger
 
-# 为保持迁移最小风险，这里复用与原文件一致的导入集合（后续可再收敛）。
 import logging
 import functools
-import hashlib
 import re
-from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
-from enum import Enum
 from pathlib import Path
-from typing import Any, TYPE_CHECKING, TypedDict, cast
+from typing import TYPE_CHECKING
 
-from zservices.trading.universe_resolver import AssetType, UniverseResolver
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
 
 from share.types import DataType as GapDataType
-from share.exceptions import (
-    GapAnalysisException,
-    ValidationError as KernelValidationError,  # noqa: F401
-)
-from zinfra.exceptions import BusinessLogicError
-from zinfra.base.audit import generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
-from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
-
-from zservices.data.data_baseline_service import (
-    DataBaseline,
-    DataType as BaselineDataType,
-    get_data_baseline_service,
-)
-from zservices.data.gap_analysis.audit import audit_logger
-from zservices.data.gap_analysis.defaults import (
-    _clone_default_estimation_params,
-    _clone_default_gate_thresholds,
-)
-from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
-_module_logger = get_logger(__name__)
+from share.exceptions import GapAnalysisException
+from zservices.data.gap_analysis.types import GapInfo, JsonDict
 
 
 class GapAnalysisDetectionMixin:
@@ -263,10 +237,10 @@ class GapAnalysisDetectionMixin:
 
     def _get_symbol_files_legacy(
         self,
-        metadata: dict[str, Any],
+        metadata: JsonDict,
         symbol: str,
         data_type: GapDataType
-    ) -> list[dict[str, Any]]:
+    ) -> list[JsonDict]:
         """传统方法：遍历所有文件查找指定标的的文件（降级方法）
 
         当symbol_index不可用时使用此方法。
@@ -279,17 +253,23 @@ class GapAnalysisDetectionMixin:
         Returns:
             该标的的文件信息列表
         """
-        symbol_files = []
+        symbol_files: list[JsonDict] = []
         files = metadata.get("files", [])
+        if not isinstance(files, (list, tuple)):
+            return symbol_files
 
         for file_info in files:
+            if not isinstance(file_info, dict):
+                continue
             # 从文件路径中提取标的代码
             file_path = file_info.get("path", "")
+            if not isinstance(file_path, str):
+                continue
             file_symbol = self._extract_symbol_from_path(file_path, data_type)
 
             # 如果是目标标的，加入列表
             if file_symbol == symbol:
-                symbol_files.append(file_info)
+                symbol_files.append({str(key): value for key, value in file_info.items()})
 
         return symbol_files
 

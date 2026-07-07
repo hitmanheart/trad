@@ -75,13 +75,16 @@ class DistributionRiskSourceDatesDict(TypedDict, total=False):
     structure_trade_date: str | None
     dragon_tiger_trade_date: str | None
     market_trade_date: str | None
+    market_intraday_confirmation_trade_date: str | None
     fact_generated_at: str | None
 
 
 class DistributionRiskFactDict(TypedDict, total=False):
     schema_version: str
+    producer_version: str
     as_of_date: str
     ts_code: str
+    symbol: str
     risk_score: float | None
     risk_level: DistributionRiskLevel
     confidence_score: float
@@ -89,11 +92,15 @@ class DistributionRiskFactDict(TypedDict, total=False):
     structure_distribution_risk_score: float | None
     dragon_tiger_sell_pressure_score: float | None
     market_confirmation_score: float | None
+    market_intraday_confirmation_score: float | None
     hit_reasons: list[str]
     source_dates: DistributionRiskSourceDatesDict
     data_freshness: int | None
+    research_only: bool
+    formal_use_allowed: bool
     usage_boundary: DistributionUsageBoundary
     metadata: dict[str, Any]
+    diagnostics: dict[str, Any]
 
 
 class DistributionPlanAdjustmentDict(TypedDict, total=False):

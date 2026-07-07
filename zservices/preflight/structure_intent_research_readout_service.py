@@ -10,7 +10,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
 from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
@@ -29,6 +29,8 @@ READOUT_LABELS = {
     "mixed_structure": "混合结构",
     "insufficient_structure_evidence": "结构证据不足",
 }
+
+JsonObject = dict[str, object]
 
 
 class StructureIntentTraderReadoutRow(TypedDict):
@@ -58,7 +60,7 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
@@ -68,7 +70,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonObject) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -82,7 +84,7 @@ def _prune_history(history_dir: Path, keep: int) -> None:
             continue
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
+def _safe_dict(value: object) -> JsonObject:
     if isinstance(value, dict):
         return value
     return {}
@@ -107,7 +109,7 @@ def _safe_float(value: object) -> float | None:
         return None
 
 
-def _score_rows_from_structure(payload: Mapping[str, object] | None) -> dict[str, dict[str, Any]]:
+def _score_rows_from_structure(payload: Mapping[str, object] | None) -> dict[str, JsonObject]:
     raw = _safe_dict(payload)
     results = _safe_dict(raw.get("results"))
     acceptance = _safe_dict(results.get("score_acceptance_read"))
@@ -197,18 +199,18 @@ def generate_structure_intent_research_readout(
     output_root: Path = DEFAULT_OUTPUT_ROOT,
     write: bool = False,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> JsonObject:
     structure_live_latest = load_structure_intent_live_latest(input_root=input_root)
     style_fit_path = input_root / STYLE_FIT_OUT_LAST_RELATIVE_PATH
     style_fit = _try_read_json(style_fit_path)
-    score_rows = {
+    score_rows: dict[str, JsonObject] = {
         str(key): dict(value)
-        for key, value in dict(structure_live_latest.get("score_rows") or {}).items()
+        for key, value in _safe_dict(structure_live_latest.get("score_rows")).items()
         if isinstance(value, dict)
     }
     current_readout = _current_candidate_readout(style_fit)
     recommendation = _score_recommendation(score_rows)
-    payload = {
+    payload: JsonObject = {
         "schema_version": "structure_intent_research_readout_v1",
         "generated_at": _utc_now_iso(),
         "status": "ready" if score_rows else "missing_structure_score_rows",

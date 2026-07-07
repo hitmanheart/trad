@@ -131,7 +131,7 @@ if TYPE_CHECKING:
         *,
         actual_turn_dates: list[pd.Timestamp],
         config: ValidationConfig,
-    ) -> dict[str, Any]: ...
+    ) -> JsonDict: ...
 
     def _build_market_env_label_candidate_paired_review(
         *,
@@ -141,14 +141,14 @@ if TYPE_CHECKING:
         horizons: tuple[int, ...],
         actual_turn_dates: list[pd.Timestamp],
         config: ValidationConfig,
-    ) -> dict[str, Any]: ...
+    ) -> JsonDict: ...
 
     def _build_market_env_probability_vs_label_offline_ablation_readout_review(
         *,
         frames_by_symbol: dict[str, pd.DataFrame],
-        report: dict[str, Any],
+        report: JsonDict,
         config: ValidationConfig,
-    ) -> dict[str, Any]: ...
+    ) -> JsonDict: ...
 
 RUNTIME_DIR = Path("runtime_data")
 INDEX_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "index" / "daily"
@@ -274,11 +274,24 @@ _install_service_exports(
 )
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _json_int(value: object) -> int:
+    parsed = _safe_float(value)
+    return int(parsed) if parsed is not None else 0
+
+
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _dict_list_or_empty(value: object) -> list[dict[str, Any]]:
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _dict_list_or_empty(value: object) -> JsonRows:
     return [dict(item) for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
@@ -297,9 +310,9 @@ def _mean_float(values: list[float | None]) -> float | None:
 
 def _build_market_breadth_confirmation(
     *,
-    market_breadth: dict[str, Any] | None,
+    market_breadth: JsonDict | None,
     source_path: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     if not isinstance(market_breadth, dict):
         return {
             "status": "missing",
@@ -339,7 +352,7 @@ def _build_market_breadth_confirmation(
     }
 
 
-def _build_index_minute_30m_validation_read(*, as_of_date: str) -> dict[str, Any]:
+def _build_index_minute_30m_validation_read(*, as_of_date: str) -> JsonDict:
     """指数 30 分钟 facts 已退役；保留只读诊断壳，避免调用方误读为可用。"""
     if not str(as_of_date or "").strip():
         return {
@@ -429,13 +442,13 @@ def _resolve_scaler_source(model_version_id: str) -> str:
 
 def _build_feature_contract(
     *,
-    pointer_payload: dict[str, Any],
-    symbol_payload: dict[str, Any] | None = None,
+    pointer_payload: JsonDict,
+    symbol_payload: JsonDict | None = None,
     facts_frame: pd.DataFrame | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     feature_profile = str(pointer_payload.get("model_feature_profile") or MARKET_ENV_ACTIVE_FEATURE_PROFILE)
     feature_names = list(get_market_env_model_feature_names(profile=feature_profile))
-    model_feature_count = int(pointer_payload.get("model_feature_count") or len(feature_names))
+    model_feature_count = _json_int(pointer_payload.get("model_feature_count")) or len(feature_names)
     model_version_id = str((symbol_payload or {}).get("model_version_id") or pointer_payload.get("model_version_id") or "")
     missing_feature_names: list[str] = []
     feature_columns_present_count: int | None = None
@@ -509,7 +522,7 @@ def _compute_forward_stats(close: pd.Series, *, horizons: tuple[int, ...]) -> pd
     return pd.DataFrame(out)
 
 
-def _top_mismatches(predicted: pd.Series, proxy: pd.Series, *, limit: int = 5) -> list[dict[str, Any]]:
+def _top_mismatches(predicted: pd.Series, proxy: pd.Series, *, limit: int = 5) -> JsonRows:
     subset = pd.DataFrame({"predicted": predicted, "proxy": proxy})
     subset = subset[(subset["predicted"] != subset["proxy"]) & subset["proxy"].notna()]
     if subset.empty:
@@ -587,7 +600,7 @@ def _evaluate_turn_points(
     predicted_dates: list[pd.Timestamp],
     *,
     tolerance_days: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     actual = [pd.Timestamp(x).normalize() for x in actual_dates]
     predicted = [pd.Timestamp(x).normalize() for x in predicted_dates]
     matched_actual: set[int] = set()
@@ -613,7 +626,7 @@ def _evaluate_turn_points(
     predicted_count = int(len(predicted))
     false_positive_count = int(max(predicted_count - len(matched_predicted), 0))
     missed_count = int(max(actual_count - captured_count, 0))
-    missed_samples: list[dict[str, Any]] = []
+    missed_samples: JsonRows = []
     for actual_idx, actual_date in enumerate(actual):
         if actual_idx in matched_actual:
             continue
@@ -649,7 +662,7 @@ def _evaluate_turn_points(
     }
 
 
-def _build_turning_delta(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+def _build_turning_delta(left: JsonDict, right: JsonDict) -> JsonDict:
     left_turning = _dict_or_empty(left.get("turning_points"))
     right_turning = _dict_or_empty(right.get("turning_points"))
     left_missed_samples = _dict_list_or_empty(left_turning.get("missed_turn_samples"))
@@ -671,10 +684,13 @@ def _build_turning_delta(left: dict[str, Any], right: dict[str, Any]) -> dict[st
         "right_candidate_id": right.get("candidate_id"),
         "meaning": "right_minus_left; positive missed_count_delta means smoothing lost extra actual turns",
         "capture_rate_delta": _float_delta(left_turning.get("capture_rate"), right_turning.get("capture_rate")),
-        "captured_count_delta": int((right_turning.get("captured_count") or 0) - (left_turning.get("captured_count") or 0)),
-        "missed_count_delta": int((right_turning.get("missed_count") or 0) - (left_turning.get("missed_count") or 0)),
+        "captured_count_delta": _json_int(right_turning.get("captured_count"))
+        - _json_int(left_turning.get("captured_count")),
+        "missed_count_delta": _json_int(right_turning.get("missed_count"))
+        - _json_int(left_turning.get("missed_count")),
         "predicted_count_delta": int(
-            (right_turning.get("predicted_count") or 0) - (left_turning.get("predicted_count") or 0)
+            _json_int(right_turning.get("predicted_count"))
+            - _json_int(left_turning.get("predicted_count"))
         ),
         "false_positive_rate_delta": _float_delta(
             left_turning.get("false_positive_rate"),
@@ -717,7 +733,7 @@ def _compute_run_lengths(values: pd.Series) -> list[int]:
     return runs
 
 
-def _summarize_run_lengths(values: pd.Series) -> dict[str, Any]:
+def _summarize_run_lengths(values: pd.Series) -> JsonDict:
     runs = _compute_run_lengths(values)
     if not runs:
         return {
@@ -790,7 +806,7 @@ def _is_60d_position_switch_risk(frame: pd.DataFrame) -> pd.Series:
     return (edge_switch | fast_distance_change).fillna(False)
 
 
-def _turn_guard_mask(frame: pd.DataFrame, labels: pd.Series, config: ValidationConfig) -> tuple[pd.Series, dict[str, Any]]:
+def _turn_guard_mask(frame: pd.DataFrame, labels: pd.Series, config: ValidationConfig) -> tuple[pd.Series, JsonDict]:
     trend_direction_change = _is_trend_turn_risk(labels)
     rsi_shock = _numeric_abs_change_exceeds(frame, "rsi_5d_change", 12.0)
     position_switch = _is_60d_position_switch_risk(frame)
@@ -831,7 +847,7 @@ def _turn_guarded_trailing_majority_smooth(
     config: ValidationConfig,
     window: int = 3,
     base_candidate: str = "low_volatility_boundary_expression_readonly",
-) -> tuple[pd.Series, dict[str, Any]]:
+) -> tuple[pd.Series, JsonDict]:
     smoothed = _trailing_majority_smooth(values, window=window)
     guard_mask, guard_summary = _turn_guard_mask(frame, values, config)
     guarded = smoothed.copy()
@@ -891,7 +907,7 @@ def _build_high_position_medium_neutral_detail(
     turn_context: pd.Series,
     short_run_context: pd.Series,
     rsi_move: pd.Series,
-) -> dict[str, Any]:
+) -> JsonDict:
     sample_count = int(len(group))
     high_position_medium = medium_mask & near_high
     high_position_medium_count = int(high_position_medium.sum())
@@ -1006,12 +1022,12 @@ def _merge_high_position_medium_neutral_detail(
     merged_counts: dict[str, int],
     *,
     merged_expression_counts: dict[str, int],
-    low_confidence_high_position_detail: dict[str, Any] | None,
+    low_confidence_high_position_detail: JsonDict | None,
     high_position_medium_count: int,
     weighted_high_position_confidence_sum: float,
     weighted_high_position_confidence_weight: int,
     sample_count: int,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if not merged_counts and high_position_medium_count <= 0:
         return None
     dominant_high_position_read = (
@@ -1064,13 +1080,13 @@ def _median_if_present(frame: pd.DataFrame, column: str) -> float | None:
 
 def _numeric_profile_delta(
     *,
-    left: dict[str, Any] | None,
-    right: dict[str, Any] | None,
+    left: JsonDict | None,
+    right: JsonDict | None,
     keys: tuple[str, ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     if not isinstance(left, dict) or not isinstance(right, dict):
         return {}
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for key in keys:
         left_value = _safe_float(left.get(key))
         right_value = _safe_float(right.get(key))
@@ -1088,12 +1104,12 @@ def _summarize_future_by_label(
     frame: pd.DataFrame,
     labels: pd.Series,
     horizons: tuple[int, ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     labeled = frame.copy()
     labeled["candidate_environment"] = labels.reindex(frame.index).astype("object")
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for env, group in labeled.groupby("candidate_environment", dropna=False):
-        summary: dict[str, Any] = {"count": int(len(group))}
+        summary: JsonDict = {"count": int(len(group))}
         for horizon in horizons:
             ret_col = f"future_{int(horizon)}d_return"
             dd_col = f"future_{int(horizon)}d_max_drawdown"
@@ -1119,7 +1135,7 @@ def _summarize_label_candidate(
     horizons: tuple[int, ...],
     actual_turn_dates: list[pd.Timestamp],
     config: ValidationConfig,
-) -> dict[str, Any]:
+) -> JsonDict:
     normalized = labels.map(_normalize_candidate_semantic_label)
     semantic_rate = float((normalized == proxy).mean()) if len(frame) else None
     run_summary = _summarize_run_lengths(normalized)
@@ -1170,7 +1186,7 @@ def _build_weak_supervision_label_candidate_review(
     horizons: tuple[int, ...],
     actual_turn_dates: list[pd.Timestamp],
     config: ValidationConfig,
-) -> dict[str, Any]:
+) -> JsonDict:
     candidate = _summarize_label_candidate(
         candidate_id="first_principles_kline_weak_label_readonly",
         label_source="semantic_proxy_environment_trailing_kline_rules",
@@ -1238,7 +1254,7 @@ def _build_weak_supervision_label_candidate_review(
     }
 
 
-def _candidate_metric_delta(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+def _candidate_metric_delta(left: JsonDict, right: JsonDict) -> JsonDict:
     left_runs = _dict_or_empty(left.get("run_lengths"))
     right_runs = _dict_or_empty(right.get("run_lengths"))
     return {
@@ -1283,7 +1299,7 @@ def _build_candidate_comparison_rows(
     horizons: tuple[int, ...],
     actual_turn_dates: list[pd.Timestamp],
     config: ValidationConfig,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     current_summary = _summarize_label_candidate(
         candidate_id="current_market_env_label",
         label_source="probability_top1_label",
@@ -1367,8 +1383,8 @@ def _build_candidate_window_comparison(
     low_vol_boundary_expression_smoothed: pd.Series,
     low_vol_boundary_expression_turn_guarded: pd.Series,
     config: ValidationConfig,
-) -> list[dict[str, Any]]:
-    windows: list[dict[str, Any]] = []
+) -> JsonRows:
+    windows: JsonRows = []
     total = int(len(merged))
     for lookback in config.candidate_lookback_trade_days:
         window_size = int(lookback)
@@ -1452,17 +1468,17 @@ def _build_candidate_window_comparison(
         )
         current_flip = _safe_float(current_summary.get("flip_rate"))
         smoothed_flip = _safe_float(smoothed_summary.get("flip_rate"))
-        current_short = _safe_float((current_summary.get("run_lengths") or {}).get("short_run_le_2d_rate"))
-        smoothed_short = _safe_float((smoothed_summary.get("run_lengths") or {}).get("short_run_le_2d_rate"))
+        current_short = _safe_float(_dict_or_empty(current_summary.get("run_lengths")).get("short_run_le_2d_rate"))
+        smoothed_short = _safe_float(_dict_or_empty(smoothed_summary.get("run_lengths")).get("short_run_le_2d_rate"))
         current_semantic = _safe_float(current_summary.get("semantic_agreement_rate"))
         smoothed_semantic = _safe_float(smoothed_summary.get("semantic_agreement_rate"))
         boundary_semantic = _safe_float(boundary_summary.get("semantic_agreement_rate"))
         boundary_smoothed_semantic = _safe_float(boundary_smoothed_summary.get("semantic_agreement_rate"))
         boundary_flip = _safe_float(boundary_summary.get("flip_rate"))
         boundary_smoothed_flip = _safe_float(boundary_smoothed_summary.get("flip_rate"))
-        boundary_short = _safe_float((boundary_summary.get("run_lengths") or {}).get("short_run_le_2d_rate"))
+        boundary_short = _safe_float(_dict_or_empty(boundary_summary.get("run_lengths")).get("short_run_le_2d_rate"))
         boundary_smoothed_short = _safe_float(
-            (boundary_smoothed_summary.get("run_lengths") or {}).get("short_run_le_2d_rate")
+            _dict_or_empty(boundary_smoothed_summary.get("run_lengths")).get("short_run_le_2d_rate")
         )
         boundary_low_vol_mismatch = _safe_float(boundary_summary.get("low_volatility_absorption_mismatch_rate"))
         boundary_smoothed_low_vol_mismatch = _safe_float(
@@ -1471,7 +1487,7 @@ def _build_candidate_window_comparison(
         boundary_turn_guarded_semantic = _safe_float(boundary_turn_guarded_summary.get("semantic_agreement_rate"))
         boundary_turn_guarded_flip = _safe_float(boundary_turn_guarded_summary.get("flip_rate"))
         boundary_turn_guarded_short = _safe_float(
-            (boundary_turn_guarded_summary.get("run_lengths") or {}).get("short_run_le_2d_rate")
+            _dict_or_empty(boundary_turn_guarded_summary.get("run_lengths")).get("short_run_le_2d_rate")
         )
         boundary_turn_guarded_low_vol_mismatch = _safe_float(
             boundary_turn_guarded_summary.get("low_volatility_absorption_mismatch_rate")
@@ -1567,16 +1583,16 @@ def _build_candidate_window_comparison(
 
 def _build_primary_judgment_review(
     *,
-    semantic_proxy: dict[str, Any],
-    turning_points: dict[str, Any],
-    label_review: dict[str, Any],
-) -> dict[str, Any]:
+    semantic_proxy: JsonDict,
+    turning_points: JsonDict,
+    label_review: JsonDict,
+) -> JsonDict:
     """Summarize MarketEnv's own job: accurate, clear, and stable environment judgment."""
 
-    low_vol = label_review.get("low_volatility_absorption") or {}
-    state = label_review.get("state_persistence") or {}
-    smoothing = label_review.get("smoothing_candidate") or {}
-    blockers: list[dict[str, Any]] = []
+    low_vol = _dict_or_empty(label_review.get("low_volatility_absorption"))
+    state = _dict_or_empty(label_review.get("state_persistence"))
+    smoothing = _dict_or_empty(label_review.get("smoothing_candidate"))
+    blockers: JsonRows = []
     agreement = _safe_float(semantic_proxy.get("agreement_rate"))
     turn_capture = _safe_float(turning_points.get("capture_rate"))
     low_vol_mismatch = _safe_float(low_vol.get("proxy_mismatch_rate_within_predicted_low_volatility"))
@@ -1680,10 +1696,10 @@ def _days_since_latest(dates: list[pd.Timestamp], latest: pd.Timestamp) -> int |
 
 def _build_market_sector_state_framework_review(
     *,
-    by_index_symbol: dict[str, Any],
-    market_breadth_confirmation: dict[str, Any],
-) -> dict[str, Any]:
-    axis_rows: list[dict[str, Any]] = []
+    by_index_symbol: JsonDict,
+    market_breadth_confirmation: JsonDict,
+) -> JsonDict:
+    axis_rows: JsonRows = []
     for symbol, payload in by_index_symbol.items():
         if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
             continue
@@ -1740,17 +1756,17 @@ def _build_market_sector_state_framework_review(
     }
 
 
-def _summarize_future_by_environment(frame: pd.DataFrame, horizons: tuple[int, ...]) -> dict[str, Any]:
+def _summarize_future_by_environment(frame: pd.DataFrame, horizons: tuple[int, ...]) -> JsonDict:
     labels = _current_env_label_series(frame)
     return _summarize_future_by_label(frame, labels, horizons)
 
 
 def _rank_environments_by_future_return(
-    future_by_environment: dict[str, Any],
+    future_by_environment: JsonDict,
     *,
     horizon: int,
-) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+) -> JsonRows:
+    rows: JsonRows = []
     key = f"future_{int(horizon)}d_return_mean"
     for env, payload in future_by_environment.items():
         if not isinstance(payload, dict):
@@ -1759,7 +1775,7 @@ def _rank_environments_by_future_return(
         if value is None:
             continue
         rows.append({"probability_top1_label": str(env), "value": float(value)})
-    return sorted(rows, key=lambda item: item["value"], reverse=True)
+    return sorted(rows, key=lambda item: _safe_float(item.get("value")) or 0.0, reverse=True)
 
 
 def _build_turn_overlap_mask(
@@ -1786,10 +1802,10 @@ def _build_symbol_report(
     symbol: str,
     facts_path: Path,
     index_path: Path,
-    pointer_payload: dict[str, Any],
-    symbol_payload: dict[str, Any],
+    pointer_payload: JsonDict,
+    symbol_payload: JsonDict,
     config: ValidationConfig,
-) -> tuple[dict[str, Any], pd.DataFrame]:
+) -> tuple[JsonDict, pd.DataFrame]:
     facts = _load_facts_frame(facts_path)
     index_df = _load_index_daily_frame(symbol)
     merged = facts.merge(
@@ -1842,7 +1858,7 @@ def _build_symbol_report(
     if len(merged) > 1:
         flip_rate = float((current_env != current_env.shift(1)).iloc[1:].mean())
 
-    semantic_proxy = {
+    semantic_proxy: JsonDict = {
         "agreement_rate": float(semantic_match.mean()) if len(merged) else None,
         "mismatch_rate": float((~semantic_match).mean()) if len(merged) else None,
         "top_mismatches": _top_mismatches(
@@ -1918,8 +1934,8 @@ def _build_symbol_report(
 
 
 def _build_recommendations(
-    by_symbol_report: dict[str, Any],
-    multi_index_divergence: dict[str, Any],
+    by_symbol_report: JsonDict,
+    multi_index_divergence: JsonDict,
     config: ValidationConfig,
 ) -> list[dict[str, str]]:
     recommendations: list[dict[str, str]] = []
@@ -2013,7 +2029,7 @@ def _label_vs_proxy_metrics(
     volatility: pd.Series,
     low_confidence_threshold: float,
     top2_margin: pd.Series | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     aligned = pd.DataFrame(
         {
             "label": labels.map(_normalize_env_label),
@@ -2059,11 +2075,11 @@ def _label_vs_proxy_metrics(
 def _metric_delta_row(
     *,
     metric_id: str,
-    baseline: dict[str, Any],
-    candidate: dict[str, Any],
+    baseline: JsonDict,
+    candidate: JsonDict,
     prefer: str,
     axis_id: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     left = _safe_float(baseline.get(metric_id))
     right = _safe_float(candidate.get(metric_id))
     delta = float(right - left) if left is not None and right is not None else None
@@ -2088,8 +2104,8 @@ def _metric_delta_row(
 
 
 def build_rl_observation_probability_candidate_export_payload(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     migration = _dict_or_empty(report.get("probability_market_unification_migration_audit_review"))
     design = _dict_or_empty(migration.get("formal_consumer_migration_and_label_deletion_design"))
     precheck = _dict_or_empty(design.get("rl_observation_probability_schema_precheck"))
@@ -2111,7 +2127,7 @@ def build_rl_observation_probability_candidate_export_payload(
         "probability_diagnostic_fields",
         "candidate_axis_fact_fields",
     ):
-        feature_names.extend([str(name) for name in list(candidate_contract.get(group_key) or [])])
+        feature_names.extend([str(name) for name in _list_or_empty(candidate_contract.get(group_key))])
     missing_count = sum(1 for row in feature_rows if bool(row.get("probability_missing")))
     return {
         "export_version": "rl_observation_probability_candidate_export_v1",
@@ -2166,10 +2182,10 @@ def build_rl_observation_probability_candidate_export_payload(
 
 
 def write_rl_observation_probability_candidate_export_artifact(
-    report: dict[str, Any],
+    report: JsonDict,
     *,
     output_root: Path | str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     root = Path(output_root) if output_root is not None else RUNTIME_DIR / "tmp"
     export_root = root / RL_OBSERVATION_PROBABILITY_CANDIDATE_DIR_NAME
     payload = build_rl_observation_probability_candidate_export_payload(report)
@@ -2200,9 +2216,9 @@ def _driver_level(rate: float | None) -> str:
     return "observe"
 
 
-def _build_source_traceability_gap_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_source_traceability_gap_review(report: JsonDict) -> JsonDict:
     by_symbol = _dict_or_empty(report.get("by_index_symbol"))
-    by_index: list[dict[str, Any]] = []
+    by_index: JsonRows = []
     probability_rates: list[float] = []
     for symbol, payload in by_symbol.items():
         if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
@@ -2284,8 +2300,8 @@ def _build_source_traceability_gap_review(report: dict[str, Any]) -> dict[str, A
     }
 
 
-def _consensus_pair_rows(rows: list[Any], *, pair_key: str = "pair") -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+def _consensus_pair_rows(rows: list[Any], *, pair_key: str = "pair") -> JsonRows:
+    out: JsonRows = []
     total = 0
     for row in rows:
         if not isinstance(row, dict):
@@ -2311,20 +2327,20 @@ def _consensus_pair_rows(rows: list[Any], *, pair_key: str = "pair") -> list[dic
 
 
 def _profile_distribution_share(
-    profile: dict[str, Any],
+    profile: JsonDict,
     distribution_key: str,
     value: str,
 ) -> float | None:
     distribution = profile.get(distribution_key)
     if not isinstance(distribution, dict):
         return None
-    sample_count = int(profile.get("sample_count") or 0)
+    sample_count = _json_int(profile.get("sample_count"))
     if sample_count <= 0:
         return None
     return float(int(distribution.get(value) or 0) / sample_count)
 
 
-def _profile_metric_value(profile: dict[str, Any], metric_id: str) -> float | None:
+def _profile_metric_value(profile: JsonDict, metric_id: str) -> float | None:
     if metric_id == "semantic_mismatch_rate":
         return _safe_float(profile.get("semantic_mismatch_rate"))
     if metric_id == "medium_volatility_boundary_share":
@@ -2347,11 +2363,11 @@ def _current_env_label_series(frame: pd.DataFrame) -> pd.Series:
     return pd.Series(["unknown"] * len(frame), index=frame.index, dtype="object")
 
 
-def _metrics_by_candidate_id(metrics_rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+def _metrics_by_candidate_id(metrics_rows: JsonRows) -> dict[str, JsonDict]:
     return {str(row.get("shadow_candidate_id") or ""): row for row in metrics_rows if isinstance(row, dict)}
 
 
-def _candidate_metric_from_summary(summary: dict[str, Any], candidate_id: str) -> dict[str, Any]:
+def _candidate_metric_from_summary(summary: JsonDict, candidate_id: str) -> JsonDict:
     metrics = _dict_list_or_empty(summary.get("candidate_metrics"))
     for row in metrics:
         if isinstance(row, dict) and str(row.get("shadow_candidate_id") or "") == candidate_id:
@@ -2364,7 +2380,7 @@ def _summarize_shadow_candidate_validation_window(
     frame: pd.DataFrame,
     window_id: str,
     window_type: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     if frame.empty:
         return {
             "window_id": str(window_id),
@@ -2375,7 +2391,7 @@ def _summarize_shadow_candidate_validation_window(
             "candidate_label_distribution": {},
             "candidate_metrics": [],
         }
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for label, group in frame.groupby("shadow_candidate_label", dropna=False):
         ret_5 = pd.to_numeric(group["future_5d_return_validation_only"], errors="coerce").dropna()
         ret_20 = pd.to_numeric(group["future_20d_return_validation_only"], errors="coerce").dropna()
@@ -2400,7 +2416,7 @@ def _summarize_shadow_candidate_validation_window(
                 ),
             }
         )
-    rows = sorted(rows, key=lambda item: int(item.get("sample_count") or 0), reverse=True)
+    rows = sorted(rows, key=lambda item: _json_int(item.get("sample_count")), reverse=True)
     return {
         "window_id": str(window_id),
         "window_type": str(window_type),
@@ -2412,7 +2428,7 @@ def _summarize_shadow_candidate_validation_window(
     }
 
 
-def build_market_env_shadow_training_manifest_payload(report: dict[str, Any]) -> dict[str, Any]:
+def build_market_env_shadow_training_manifest_payload(report: JsonDict) -> JsonDict:
     spec_review = _dict_or_empty(report.get("market_env_shadow_training_spec_review"))
     shadow_spec = _dict_or_empty(spec_review.get("shadow_training_spec"))
     candidate_versions = _dict_or_empty(shadow_spec.get("candidate_versions"))
@@ -2500,10 +2516,10 @@ def build_market_env_shadow_training_manifest_payload(report: dict[str, Any]) ->
 
 
 def write_market_env_shadow_training_manifest_artifact(
-    report: dict[str, Any],
+    report: JsonDict,
     *,
     output_root: Path | str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     root = Path(output_root) if output_root is not None else RUNTIME_DIR / "tmp"
     shadow_root = root / MARKET_ENV_SHADOW_TRAINING_DIR_NAME
     payload = build_market_env_shadow_training_manifest_payload(report)
@@ -2528,7 +2544,7 @@ def generate_market_env_validation_report(
     write: bool = True,
     config: ValidationConfig | None = None,
     pointer_path: str | Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     cfg = config or ValidationConfig()
     resolved_pointer_path = Path(pointer_path) if pointer_path is not None else MARKET_ENV_DAILY_FACTS_LAST_PATH
     pointer_payload = _load_pointer_payload(resolved_pointer_path)
@@ -2537,7 +2553,7 @@ def generate_market_env_validation_report(
     if not requested_symbols:
         requested_symbols = [str(symbol) for symbol in files_by_index_symbol.keys() if str(symbol)]
 
-    report: dict[str, Any] = {
+    report: JsonDict = {
         "schema_version": MARKET_ENV_VALIDATION_SCHEMA_VERSION,
         "generated_at_utc": _utc_now_iso(),
         "run_id": uuid.uuid4().hex[:12],
@@ -2545,7 +2561,7 @@ def generate_market_env_validation_report(
         "inputs": {
             "daily_facts_pointer_path": str(resolved_pointer_path).replace("\\", "/"),
             "daily_facts_model_version_id": str(pointer_payload.get("model_version_id") or ""),
-            "daily_facts_lookback_days": int(pointer_payload.get("lookback_days") or 0),
+            "daily_facts_lookback_days": _json_int(pointer_payload.get("lookback_days")),
             "requested_index_symbols": list(requested_symbols),
             "feature_contract": _build_feature_contract(pointer_payload=pointer_payload),
             "config": asdict(cfg),
@@ -2584,7 +2600,7 @@ def generate_market_env_validation_report(
 
     frames_by_symbol: dict[str, pd.DataFrame] = {}
     errors: list[dict[str, str]] = []
-    by_index_symbol: dict[str, Any] = {}
+    by_index_symbol: JsonDict = {}
     for symbol in requested_symbols:
         symbol_payload = files_by_index_symbol.get(str(symbol)) if isinstance(files_by_index_symbol, dict) else None
         if not isinstance(symbol_payload, dict):
@@ -2611,92 +2627,89 @@ def generate_market_env_validation_report(
     report["by_index_symbol"] = by_index_symbol
     report["multi_index_divergence"] = multi_index_divergence
 
-    ok_reports = [
-        payload for payload in by_index_symbol.values() if isinstance(payload, dict) and str(payload.get("status") or "") == "ok"
+    ok_reports: JsonRows = [
+        dict(payload)
+        for payload in by_index_symbol.values()
+        if isinstance(payload, dict) and str(payload.get("status") or "") == "ok"
     ]
+    def _report_section_float(payload: JsonDict, section: str, key: str) -> float | None:
+        return _safe_float(_dict_or_empty(payload.get(section)).get(key))
+
+    def _label_quality_section_float(payload: JsonDict, section: str, key: str) -> float | None:
+        label_quality = _dict_or_empty(payload.get("label_quality_candidate_review"))
+        return _safe_float(_dict_or_empty(label_quality.get(section)).get(key))
+
     semantic_rates = [
-        _safe_float((payload.get("semantic_proxy") or {}).get("agreement_rate"))
+        _report_section_float(payload, "semantic_proxy", "agreement_rate")
         for payload in ok_reports
     ]
     semantic_rates = [value for value in semantic_rates if value is not None]
     turn_capture_rates = [
-        _safe_float((payload.get("turning_points") or {}).get("capture_rate"))
+        _report_section_float(payload, "turning_points", "capture_rate")
         for payload in ok_reports
     ]
     turn_capture_rates = [value for value in turn_capture_rates if value is not None]
     low_conf_rates = [
-        _safe_float((payload.get("low_confidence") or {}).get("rate"))
+        _report_section_float(payload, "low_confidence", "rate")
         for payload in ok_reports
     ]
     low_conf_rates = [value for value in low_conf_rates if value is not None]
     low_conf_harmful_rates = [
-        _safe_float((payload.get("low_confidence") or {}).get("harmful_rate"))
+        _report_section_float(payload, "low_confidence", "harmful_rate")
         for payload in ok_reports
     ]
     low_conf_harmful_rates = [value for value in low_conf_harmful_rates if value is not None]
     low_conf_turn_overlap_rates = [
-        _safe_float((payload.get("low_confidence") or {}).get("turn_overlap_rate"))
+        _report_section_float(payload, "low_confidence", "turn_overlap_rate")
         for payload in ok_reports
     ]
     low_conf_turn_overlap_rates = [value for value in low_conf_turn_overlap_rates if value is not None]
     low_conf_proxy_mismatch_rates = [
-        _safe_float((payload.get("low_confidence") or {}).get("proxy_mismatch_rate"))
+        _report_section_float(payload, "low_confidence", "proxy_mismatch_rate")
         for payload in ok_reports
     ]
     low_conf_proxy_mismatch_rates = [value for value in low_conf_proxy_mismatch_rates if value is not None]
     calibrated_low_conf_rates = [
-        _safe_float((payload.get("confidence_calibration") or {}).get("calibrated_low_confidence_rate"))
+        _report_section_float(payload, "confidence_calibration", "calibrated_low_confidence_rate")
         for payload in ok_reports
     ]
     calibrated_low_conf_rates = [value for value in calibrated_low_conf_rates if value is not None]
     confidence_ece_proxies = [
-        _safe_float((payload.get("confidence_calibration") or {}).get("ece_proxy"))
+        _report_section_float(payload, "confidence_calibration", "ece_proxy")
         for payload in ok_reports
     ]
     confidence_ece_proxies = [value for value in confidence_ece_proxies if value is not None]
     confidence_overconfidence_rates = [
-        _safe_float((payload.get("confidence_calibration") or {}).get("overconfidence_rate"))
+        _report_section_float(payload, "confidence_calibration", "overconfidence_rate")
         for payload in ok_reports
     ]
     confidence_overconfidence_rates = [value for value in confidence_overconfidence_rates if value is not None]
     confidence_underconfidence_rates = [
-        _safe_float((payload.get("confidence_calibration") or {}).get("underconfidence_rate"))
+        _report_section_float(payload, "confidence_calibration", "underconfidence_rate")
         for payload in ok_reports
     ]
     confidence_underconfidence_rates = [value for value in confidence_underconfidence_rates if value is not None]
     low_vol_absorption_rates = [
-        _safe_float(
-            ((payload.get("label_quality_candidate_review") or {}).get("low_volatility_absorption") or {}).get(
-                "proxy_mismatch_rate_within_predicted_low_volatility"
-            )
+        _label_quality_section_float(
+            payload,
+            "low_volatility_absorption",
+            "proxy_mismatch_rate_within_predicted_low_volatility",
         )
         for payload in ok_reports
     ]
     low_vol_absorption_rates = [value for value in low_vol_absorption_rates if value is not None]
     short_run_rates = [
-        _safe_float(
-            ((payload.get("label_quality_candidate_review") or {}).get("state_persistence") or {}).get(
-                "short_run_le_2d_rate"
-            )
-        )
+        _label_quality_section_float(payload, "state_persistence", "short_run_le_2d_rate")
         for payload in ok_reports
     ]
     short_run_rates = [value for value in short_run_rates if value is not None]
     smoothing_semantic_deltas = [
-        _safe_float(
-            ((payload.get("label_quality_candidate_review") or {}).get("smoothing_candidate") or {}).get(
-                "semantic_agreement_delta"
-            )
-        )
+        _label_quality_section_float(payload, "smoothing_candidate", "semantic_agreement_delta")
         for payload in ok_reports
     ]
     smoothing_semantic_deltas = [value for value in smoothing_semantic_deltas if value is not None]
     smoothing_flip_deltas = [
-        _safe_float(
-            ((payload.get("label_quality_candidate_review") or {}).get("smoothing_candidate") or {}).get(
-                "flip_rate_delta"
-            )
-        )
+        _label_quality_section_float(payload, "smoothing_candidate", "flip_rate_delta")
         for payload in ok_reports
     ]
     smoothing_flip_deltas = [value for value in smoothing_flip_deltas if value is not None]
@@ -2706,10 +2719,14 @@ def generate_market_env_validation_report(
         if str(payload.get("trade_date_max") or "")
     ]
 
-    report["summary"] = {
+    summary: JsonDict = {
         "index_count_requested": int(len(requested_symbols)),
         "index_count_ready": int(len(ok_reports)),
-        "index_symbols_ready": [str(symbol) for symbol, payload in by_index_symbol.items() if str(payload.get("status") or "") == "ok"],
+        "index_symbols_ready": [
+            str(symbol)
+            for symbol, payload in by_index_symbol.items()
+            if str(_dict_or_empty(payload).get("status") or "") == "ok"
+        ],
         "as_of_date_max": max(as_of_candidates) if as_of_candidates else "",
         "semantic_agreement_rate_mean": _mean_float(semantic_rates),
         "turn_capture_rate_mean": _mean_float(turn_capture_rates),
@@ -2728,16 +2745,17 @@ def generate_market_env_validation_report(
         "multi_index_divergence_rate_mean": _safe_float(multi_index_divergence.get("daily_divergence_rate_mean")),
         "error_count": int(len(errors)),
     }
+    report["summary"] = summary
     report["index_minute_30m_validation_read"] = _build_index_minute_30m_validation_read(
-        as_of_date=str(report["summary"].get("as_of_date_max") or "")
+        as_of_date=str(summary.get("as_of_date_max") or "")
     )
     minute_validation = report["index_minute_30m_validation_read"]
     if isinstance(minute_validation, dict):
-        report["summary"]["index_minute_30m_validation_status"] = minute_validation.get("status")
-        report["summary"]["index_minute_30m_ready_count"] = minute_validation.get("ready_count")
-        report["summary"]["index_minute_30m_required_count"] = minute_validation.get("required_count")
+        summary["index_minute_30m_validation_status"] = minute_validation.get("status")
+        summary["index_minute_30m_ready_count"] = minute_validation.get("ready_count")
+        summary["index_minute_30m_required_count"] = minute_validation.get("required_count")
     market_breadth, market_breadth_path = _load_market_breadth_daily_snapshot(
-        as_of_date=str(report["summary"].get("as_of_date_max") or "")
+        as_of_date=str(summary.get("as_of_date_max") or "")
     )
     market_breadth_confirmation = _build_market_breadth_confirmation(
         market_breadth=market_breadth,
@@ -2745,9 +2763,9 @@ def generate_market_env_validation_report(
     )
     sector_env_validation, sector_env_validation_path = _load_sector_env_validation_snapshot()
     report["market_breadth_confirmation"] = market_breadth_confirmation
-    report["summary"]["market_breadth_crosscheck_signal"] = market_breadth_confirmation.get("crosscheck_signal")
-    report["summary"]["market_breadth_health_state"] = market_breadth_confirmation.get("health_state")
-    report["summary"]["market_breadth_direction_warning"] = market_breadth_confirmation.get(
+    summary["market_breadth_crosscheck_signal"] = market_breadth_confirmation.get("crosscheck_signal")
+    summary["market_breadth_health_state"] = market_breadth_confirmation.get("health_state")
+    summary["market_breadth_direction_warning"] = market_breadth_confirmation.get(
         "market_env_direction_warning"
     )
     report["market_sector_state_framework_review"] = _build_market_sector_state_framework_review(
@@ -2758,31 +2776,31 @@ def generate_market_env_validation_report(
     report["confidence_system_review"] = _build_multi_index_confidence_system_review(by_index_symbol)
     confidence_system_summary = report["confidence_system_review"]
     if isinstance(confidence_system_summary, dict):
-        report["summary"]["probability_top2_margin_mean"] = confidence_system_summary.get(
+        summary["probability_top2_margin_mean"] = confidence_system_summary.get(
             "probability_top2_margin_mean"
         )
-        report["summary"]["probability_flat_distribution_rate_mean"] = (
+        summary["probability_flat_distribution_rate_mean"] = (
             confidence_system_summary.get("probability_flat_distribution_rate_mean")
         )
-        report["summary"]["probability_normalized_entropy_mean"] = (
+        summary["probability_normalized_entropy_mean"] = (
             confidence_system_summary.get("probability_normalized_entropy_mean")
         )
-        report["summary"]["axis_direction_unclear_rate_lt_0_10_mean"] = (
+        summary["axis_direction_unclear_rate_lt_0_10_mean"] = (
             confidence_system_summary.get("axis_direction_unclear_rate_lt_0_10_mean")
         )
-        report["summary"]["axis_volatility_unclear_rate_lt_0_10_mean"] = (
+        summary["axis_volatility_unclear_rate_lt_0_10_mean"] = (
             confidence_system_summary.get("axis_volatility_unclear_rate_lt_0_10_mean")
         )
-        report["summary"]["axis_legacy_cross_axis_flat_rate_lt_0_10_mean"] = (
+        summary["axis_legacy_cross_axis_flat_rate_lt_0_10_mean"] = (
             confidence_system_summary.get("axis_legacy_cross_axis_flat_rate_lt_0_10_mean")
         )
-        report["summary"]["axis_formal_two_axis_uncertain_rate_mean"] = (
+        summary["axis_formal_two_axis_uncertain_rate_mean"] = (
             confidence_system_summary.get("axis_formal_two_axis_uncertain_rate_mean")
         )
-        report["summary"]["axis_formal_legacy_allows_axis_blocks_rate_mean"] = (
+        summary["axis_formal_legacy_allows_axis_blocks_rate_mean"] = (
             confidence_system_summary.get("axis_formal_legacy_allows_axis_blocks_rate_mean")
         )
-        report["summary"]["axis_formal_legacy_blocks_axis_allows_rate_mean"] = (
+        summary["axis_formal_legacy_blocks_axis_allows_rate_mean"] = (
             confidence_system_summary.get("axis_formal_legacy_blocks_axis_allows_rate_mean")
         )
     report["weak_supervision_label_candidate_review"] = _build_multi_index_weak_supervision_label_review(
@@ -2936,16 +2954,17 @@ def generate_market_env_validation_report(
     report["low_volatility_downtrend_annual_reversal_rootcause_review"] = (
         _build_low_volatility_downtrend_annual_reversal_rootcause_review(report)
     )
-    report["low_volatility_shadow_candidate_daily_rows_review"] = (
+    low_volatility_shadow_candidate_daily_rows_review = (
         _build_low_volatility_shadow_candidate_daily_rows_review(
             frames_by_symbol=frames_by_symbol,
             report=report,
             config=cfg,
         )
     )
+    report["low_volatility_shadow_candidate_daily_rows_review"] = low_volatility_shadow_candidate_daily_rows_review
     report["low_volatility_shadow_candidate_history_validation_review"] = (
         _build_low_volatility_shadow_candidate_history_validation_review(
-            report["low_volatility_shadow_candidate_daily_rows_review"]
+            low_volatility_shadow_candidate_daily_rows_review
         )
     )
     report["recommendations"] = _build_recommendations(by_index_symbol, multi_index_divergence, cfg)
@@ -2961,7 +2980,7 @@ def generate_market_env_validation_report(
 
     if write:
         MARKET_ENV_VALIDATION_HISTORY_DIR.mkdir(parents=True, exist_ok=True)
-        history_day = str(report["summary"].get("as_of_date_max") or "unknown")
+        history_day = str(summary.get("as_of_date_max") or "unknown")
         history_path = MARKET_ENV_VALIDATION_HISTORY_DIR / f"{history_day}_{report['run_id']}_market_env_validation.json"
         report["artifacts"] = {
             "last": str(MARKET_ENV_VALIDATION_LAST_PATH).replace("\\", "/"),

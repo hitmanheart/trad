@@ -23,6 +23,8 @@ from zservices.services.unified_service_registry import UnifiedServiceRegistry
 
 logger = get_logger(__name__)
 
+JsonDict = dict[str, object]
+
 _REGISTRY_KEY_PREFIX = "zservices.services.unified_service_registry:"
 
 
@@ -40,10 +42,10 @@ def _string_list_or_none(value: object) -> list[str] | None:
     return items or None
 
 
-def _dict_or_none(value: object) -> dict[str, Any] | None:
+def _dict_or_none(value: object) -> JsonDict | None:
     if not isinstance(value, dict):
         return None
-    payload = dict(value)
+    payload: JsonDict = {str(key): item for key, item in value.items()}
     return payload or None
 
 
@@ -158,7 +160,7 @@ class ServiceRegistryFacade:
                 result[f"{service_type.value}:{sid}"] = bool(reg.health_check(sid))
         return result
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         all_checks = self.health_check_all()
         total = len(all_checks)
         ok = sum(1 for v in all_checks.values() if v)
@@ -179,6 +181,6 @@ class ServiceRegistryFacade:
                 ok = bool(reg.clear_all()) and ok
         return ok
 
-    def get_legacy_registry(self) -> dict[str, Any]:
+    def get_legacy_registry(self) -> JsonDict:
         # Migration-time compatibility: provide observable structure without importing UI layer objects.
         return {"ssot": "zinfra.di.container.Container", "registries": self.list_all_services()}

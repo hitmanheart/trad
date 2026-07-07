@@ -10,25 +10,36 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION = "trad_data_asset_index"
 SCHEMA_VERSION = "trad_data_asset_index_v1"
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class _MongoCollection(Protocol):
-    def create_index(self, keys: Any, **kwargs: Any) -> Any: ...
+    def create_index(self, keys: object, **kwargs: object) -> object: ...
 
-    def replace_one(self, filter: dict[str, Any], replacement: dict[str, Any], *, upsert: bool = False) -> Any: ...
+    def replace_one(self, filter: Mapping[str, object], replacement: Mapping[str, object], *, upsert: bool = False) -> object: ...
 
-    def count_documents(self, filter: dict[str, Any]) -> int: ...
+    def count_documents(self, filter: Mapping[str, object]) -> int: ...
 
-    def find(self, filter: dict[str, Any], projection: dict[str, Any] | None = None) -> Any: ...
+    def find(self, filter: Mapping[str, object], projection: Mapping[str, object] | None = None) -> Iterable[object]: ...
 
-    def delete_many(self, filter: dict[str, Any]) -> Any: ...
+    def delete_many(self, filter: Mapping[str, object]) -> object: ...
+
+
+class _MongoDatabase(Protocol):
+    def __getitem__(self, name: str) -> _MongoCollection: ...
+
+
+class _MongoClientLike(Protocol):
+    def __getitem__(self, name: str) -> _MongoDatabase: ...
 
 
 @dataclass(frozen=True)
@@ -41,7 +52,7 @@ class TradDataAssetIndexResult:
     upserted_count: int
     source_root: str
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "schema_version": self.schema_version,
             "collection": self.collection,
@@ -69,6 +80,12 @@ def _mtime_iso(path: Path) -> str:
 
 def _normalize_path(path: Path) -> str:
     return path.as_posix()
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 def _date_from_name(name: str) -> str:
@@ -140,7 +157,7 @@ def build_trad_data_asset_documents(
     include_raw: bool = True,
     include_derived: bool = True,
     limit: int | None = None,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     root = Path(unified_root)
     scan_roots: list[Path] = []
     if include_raw:
@@ -148,7 +165,7 @@ def build_trad_data_asset_documents(
     if include_derived:
         scan_roots.append(root / "derived")
 
-    documents: list[dict[str, Any]] = []
+    documents: JsonRows = []
     generated_at = _utc_now_iso()
     for scan_root in scan_roots:
         if not scan_root.exists():
@@ -162,7 +179,7 @@ def build_trad_data_asset_documents(
                 size = int(path.stat().st_size)
             except OSError:
                 size = 0
-            document = {
+            document: JsonDict = {
                 "_id": rel_path,
                 "schema_version": SCHEMA_VERSION,
                 "kind": "trad_data_asset",
@@ -226,7 +243,7 @@ def build_trad_data_asset_document_for_path(
     path: str | Path,
     unified_root: str | Path = Path("trad_data") / "unified",
     indexed_at: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     root = Path(unified_root)
     file_path = Path(path)
     if not file_path.exists() or not file_path.is_file():
@@ -274,10 +291,10 @@ def upsert_trad_data_asset_index_for_paths(
     paths: list[str | Path],
     unified_root: str | Path = Path("trad_data") / "unified",
     collection_name: str = DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION,
-) -> dict[str, Any]:
+) -> JsonDict:
     ensure_trad_data_asset_index_indexes(collection)
     indexed_at = _utc_now_iso()
-    documents: list[dict[str, Any]] = []
+    documents: JsonRows = []
     skipped_paths: list[str] = []
     for item in paths:
         try:
@@ -317,7 +334,7 @@ def upsert_trad_data_asset_index_for_trade_date(
     collection_name: str = DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION,
     include_raw: bool = True,
     include_derived: bool = True,
-) -> dict[str, Any]:
+) -> JsonDict:
     paths = list_trad_data_asset_paths_for_trade_date(
         trade_date=trade_date,
         unified_root=unified_root,
@@ -349,7 +366,7 @@ def rebuild_trad_data_asset_index(
     include_derived: bool = True,
     dry_run: bool = True,
     limit: int | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     documents = build_trad_data_asset_documents(
         unified_root=unified_root,
         include_raw=include_raw,
@@ -382,7 +399,7 @@ def reconcile_trad_data_asset_index(
     include_raw: bool = True,
     include_derived: bool = True,
     limit: int | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     docs = build_trad_data_asset_documents(
         unified_root=unified_root,
         include_raw=include_raw,
@@ -390,8 +407,8 @@ def reconcile_trad_data_asset_index(
         limit=limit,
     )
     expected_ids = {str(doc["_id"]) for doc in docs}
-    existing_rows = list(collection.find({"kind": "trad_data_asset"}, {"_id": 1}))
-    existing_ids = {str(row.get("_id") or "") for row in existing_rows if isinstance(row, dict)}
+    existing_rows = [_json_dict(row) for row in collection.find({"kind": "trad_data_asset"}, {"_id": 1})]
+    existing_ids = {str(row.get("_id") or "") for row in existing_rows if str(row.get("_id") or "")}
     missing_in_mongo = sorted(expected_ids - existing_ids)
     stale_in_mongo = sorted(existing_ids - expected_ids)
     return {
@@ -416,8 +433,8 @@ def _query_filter(
     partition: str | None = None,
     trade_date: str | None = None,
     symbol: str | None = None,
-) -> dict[str, Any]:
-    query: dict[str, Any] = {"kind": "trad_data_asset"}
+) -> JsonDict:
+    query: JsonDict = {"kind": "trad_data_asset"}
     for key, value in {
         "storage_layer": storage_layer,
         "domain": domain,
@@ -434,7 +451,7 @@ def _query_filter(
 
 
 def _filter_documents(
-    docs: list[dict[str, Any]],
+    docs: JsonRows,
     *,
     storage_layer: str | None = None,
     domain: str | None = None,
@@ -442,7 +459,7 @@ def _filter_documents(
     partition: str | None = None,
     trade_date: str | None = None,
     symbol: str | None = None,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     query = _query_filter(
         storage_layer=storage_layer,
         domain=domain,
@@ -464,7 +481,7 @@ def query_trad_data_asset_index(
     trade_date: str | None = None,
     symbol: str | None = None,
     limit: int = 20,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     query = _query_filter(
         storage_layer=storage_layer,
         domain=domain,
@@ -488,7 +505,7 @@ def query_trad_data_asset_index(
         "source_of_truth": 1,
         "formal_consumer_changed": 1,
     }
-    rows = list(collection.find(query, projection))
+    rows = [_json_dict(row) for row in collection.find(query, projection)]
     rows.sort(
         key=lambda row: (
             str(row.get("trade_date") or ""),
@@ -512,7 +529,7 @@ def query_trad_data_asset_index_from_files(
     include_raw: bool = True,
     include_derived: bool = True,
     limit: int = 20,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     docs = build_trad_data_asset_documents(
         unified_root=unified_root,
         include_raw=include_raw,
@@ -542,8 +559,10 @@ def summarize_trad_data_asset_index(
     *,
     collection: _MongoCollection,
     limit: int = 5000,
-) -> dict[str, Any]:
-    rows = list(
+) -> JsonDict:
+    rows = [
+        _json_dict(row)
+        for row in
         collection.find(
             {"kind": "trad_data_asset"},
             {
@@ -554,7 +573,7 @@ def summarize_trad_data_asset_index(
                 "updated_at": 1,
             },
         )
-    )
+    ]
     rows = rows[: max(0, int(limit))]
     trade_dates = sorted({str(row.get("trade_date") or "") for row in rows if str(row.get("trade_date") or "")})
     datasets = sorted({str(row.get("dataset") or "") for row in rows if str(row.get("dataset") or "")})
@@ -579,14 +598,14 @@ def get_trad_data_asset_index_collection(
     db_name: str | None = None,
     collection_name: str = DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION,
     server_selection_timeout_ms: int = 3000,
-) -> tuple[Any, _MongoCollection]:
+) -> tuple[object, _MongoCollection]:
     from pymongo import MongoClient
 
     from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, resolve_mongo_db_name, resolve_mongo_uri
 
     resolved_uri = mongo_uri or resolve_mongo_uri(default=DEFAULT_MONGO_URI)
     resolved_db_name = db_name or resolve_mongo_db_name(default="trading_system")
-    client: Any = MongoClient(resolved_uri, serverSelectionTimeoutMS=int(server_selection_timeout_ms))
+    client = cast(_MongoClientLike, MongoClient(resolved_uri, serverSelectionTimeoutMS=int(server_selection_timeout_ms)))
     return client, client[resolved_db_name][collection_name]
 
 

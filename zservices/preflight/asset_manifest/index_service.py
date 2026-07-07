@@ -9,8 +9,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from zservices.preflight.cognitive_asset_manifest_service import (
     DEFAULT_INPUT_ROOT as COGNITIVE_DEFAULT_INPUT_ROOT,
@@ -28,6 +28,8 @@ from zservices.preflight.evaluation_asset_manifest_service import (
     generate_evaluation_asset_manifest,
 )
 
+JsonObject = Mapping[str, object]
+
 
 def generate_asset_manifest(
     *,
@@ -35,7 +37,7 @@ def generate_asset_manifest(
     input_root: str | Path,
     output_root: str | Path,
     write: bool,
-) -> dict[str, Any]:
+) -> JsonObject:
     kind = str(manifest_kind or "").strip().lower()
     if kind == "cognitive":
         return generate_cognitive_asset_manifest(

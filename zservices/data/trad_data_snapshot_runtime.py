@@ -18,7 +18,6 @@ import time
 from datetime import date as _date
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zinfra.utils.run_receipts import best_effort_write_run_receipt
@@ -29,13 +28,20 @@ SNAPSHOT_STATUS_LAST_PATH = Path("runtime_data/tmp/trad_data_snapshot_status_las
 SNAPSHOT_REFRESH_LOCK_PATH = "runtime_data/tmp/locks/trad_data_unified_snapshot_refresh.lock"
 DEFAULT_WAIT_TIMEOUT_SECONDS = 15 * 60
 DEFAULT_WAIT_POLL_SECONDS = 3.0
+JsonDict = dict[str, object]
 
 
 def _utc_now_iso_z() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
@@ -57,9 +63,9 @@ def _find_latest_dated_snapshot_ymd(*, daily_dir: Path, suffix: str) -> str:
     return best
 
 
-def _collect_trading_calendar_diag(*, unified_root: Path) -> dict[str, Any]:
+def _collect_trading_calendar_diag(*, unified_root: Path) -> JsonDict:
     calendar_path = unified_root / "trading_calendar.csv"
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "path": str(calendar_path.as_posix()),
         "exists": bool(calendar_path.exists()),
         "row_count": 0,
@@ -107,7 +113,7 @@ def _collect_trading_calendar_diag(*, unified_root: Path) -> dict[str, Any]:
         return out
 
 
-def collect_unified_data_latest_dates(*, unified_root: Path) -> dict[str, Any]:
+def collect_unified_data_latest_dates(*, unified_root: Path) -> JsonDict:
     stock_daily_dir = unified_root / "raw" / "stock" / "stock_daily" / "daily"
     index_daily_dir = unified_root / "raw" / "index" / "daily"
     stock_latest = _find_latest_dated_snapshot_ymd(daily_dir=stock_daily_dir, suffix="_stock_daily.csv")
@@ -131,7 +137,7 @@ def collect_unified_data_latest_dates(*, unified_root: Path) -> dict[str, Any]:
     }
 
 
-def _resolve_required_end_ymd(*, required_end_date: str | None, host_diag: dict[str, Any]) -> str:
+def _resolve_required_end_ymd(*, required_end_date: str | None, host_diag: JsonDict) -> str:
     raw = str(required_end_date or "").strip()
     if raw:
         return _iso_to_ymd(raw)
@@ -139,16 +145,16 @@ def _resolve_required_end_ymd(*, required_end_date: str | None, host_diag: dict[
     return common_latest
 
 
-def _is_ready_for_end_ymd(*, diag: dict[str, Any], required_end_ymd: str) -> bool:
+def _is_ready_for_end_ymd(*, diag: JsonDict, required_end_ymd: str) -> bool:
     if not required_end_ymd:
         return False
-    stock_latest = str(((diag.get("stock_daily") or {}).get("latest_trade_date")) or "").strip()
-    index_latest = str(((diag.get("index_daily") or {}).get("latest_trade_date")) or "").strip()
+    stock_latest = str(_json_dict(diag.get("stock_daily")).get("latest_trade_date") or "").strip()
+    index_latest = str(_json_dict(diag.get("index_daily")).get("latest_trade_date") or "").strip()
     return bool(stock_latest) and bool(index_latest) and stock_latest >= required_end_ymd and index_latest >= required_end_ymd
 
 
-def _is_trading_calendar_ready(*, diag: dict[str, Any], required_end_ymd: str) -> bool:
-    calendar_diag = (diag.get("trading_calendar") or {}) if isinstance(diag, dict) else {}
+def _is_trading_calendar_ready(*, diag: JsonDict, required_end_ymd: str) -> bool:
+    calendar_diag = _json_dict(diag.get("trading_calendar"))
     max_trade_date = str(calendar_diag.get("max_trade_date") or "").strip()
     if not max_trade_date:
         return False
@@ -157,9 +163,9 @@ def _is_trading_calendar_ready(*, diag: dict[str, Any], required_end_ymd: str) -
     return max_trade_date >= required_end_ymd
 
 
-def _is_trading_calendar_in_sync(*, host_diag: dict[str, Any], snapshot_diag: dict[str, Any]) -> bool:
-    host_calendar = (host_diag.get("trading_calendar") or {}) if isinstance(host_diag, dict) else {}
-    snapshot_calendar = (snapshot_diag.get("trading_calendar") or {}) if isinstance(snapshot_diag, dict) else {}
+def _is_trading_calendar_in_sync(*, host_diag: JsonDict, snapshot_diag: JsonDict) -> bool:
+    host_calendar = _json_dict(host_diag.get("trading_calendar"))
+    snapshot_calendar = _json_dict(snapshot_diag.get("trading_calendar"))
     host_sig = str(host_calendar.get("signature") or "").strip()
     snapshot_sig = str(snapshot_calendar.get("signature") or "").strip()
     if host_sig and snapshot_sig:
@@ -177,7 +183,7 @@ def build_snapshot_status(
     snapshot_root: Path = SNAPSHOT_UNIFIED_ROOT,
     required_end_date: str | None = None,
     refresh_reason: str = "",
-) -> dict[str, Any]:
+) -> JsonDict:
     host_diag = collect_unified_data_latest_dates(unified_root=host_root)
     snapshot_diag = collect_unified_data_latest_dates(unified_root=snapshot_root)
     required_end_ymd = _resolve_required_end_ymd(required_end_date=required_end_date, host_diag=host_diag)
@@ -207,7 +213,7 @@ def build_snapshot_status(
     }
 
 
-def _wipe_dir_contents(dst: Path) -> dict[str, Any]:
+def _wipe_dir_contents(dst: Path) -> JsonDict:
     removed_entries = 0
     for child in dst.iterdir():
         if child.is_symlink() or child.is_file():
@@ -224,7 +230,7 @@ def refresh_unified_snapshot(
     snapshot_root: Path = SNAPSHOT_UNIFIED_ROOT,
     required_end_date: str | None = None,
     refresh_reason: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     receipt_id = f"{int(time.time())}_{int(time.time_ns() % 1000000):06d}"
     pre_status = build_snapshot_status(
         host_root=source_root,
@@ -276,8 +282,12 @@ def refresh_unified_snapshot(
             "required_end_date": str(required_end_date or ""),
             "required_end_ymd": required_end_ymd,
             "refresh_reason": str(refresh_reason or ""),
-            "host_latest_stock_daily_ymd": str((((pre_status.get("host") or {}).get("stock_daily") or {}).get("latest_trade_date")) or ""),
-            "host_latest_index_daily_ymd": str((((pre_status.get("host") or {}).get("index_daily") or {}).get("latest_trade_date")) or ""),
+            "host_latest_stock_daily_ymd": str(
+                _json_dict(_json_dict(pre_status.get("host")).get("stock_daily")).get("latest_trade_date") or ""
+            ),
+            "host_latest_index_daily_ymd": str(
+                _json_dict(_json_dict(pre_status.get("host")).get("index_daily")).get("latest_trade_date") or ""
+            ),
         },
     )
 
@@ -311,11 +321,21 @@ def refresh_unified_snapshot(
             "required_end_date": str(required_end_date or ""),
             "required_end_ymd": required_end_ymd,
             "refresh_reason": str(refresh_reason or ""),
-            "host_latest_stock_daily_ymd": str((((out.get("host") or {}).get("stock_daily") or {}).get("latest_trade_date")) or ""),
-            "host_latest_index_daily_ymd": str((((out.get("host") or {}).get("index_daily") or {}).get("latest_trade_date")) or ""),
-            "snapshot_latest_stock_daily_ymd": str((((out.get("snapshot") or {}).get("stock_daily") or {}).get("latest_trade_date")) or ""),
-            "snapshot_latest_index_daily_ymd": str((((out.get("snapshot") or {}).get("index_daily") or {}).get("latest_trade_date")) or ""),
-            "latest_stock_daily_ymd": str((((out.get("snapshot") or {}).get("stock_daily") or {}).get("latest_trade_date")) or ""),
+            "host_latest_stock_daily_ymd": str(
+                _json_dict(_json_dict(out.get("host")).get("stock_daily")).get("latest_trade_date") or ""
+            ),
+            "host_latest_index_daily_ymd": str(
+                _json_dict(_json_dict(out.get("host")).get("index_daily")).get("latest_trade_date") or ""
+            ),
+            "snapshot_latest_stock_daily_ymd": str(
+                _json_dict(_json_dict(out.get("snapshot")).get("stock_daily")).get("latest_trade_date") or ""
+            ),
+            "snapshot_latest_index_daily_ymd": str(
+                _json_dict(_json_dict(out.get("snapshot")).get("index_daily")).get("latest_trade_date") or ""
+            ),
+            "latest_stock_daily_ymd": str(
+                _json_dict(_json_dict(out.get("snapshot")).get("stock_daily")).get("latest_trade_date") or ""
+            ),
             "elapsed_sec": round(elapsed, 3),
             "wipe": dict(wipe_diag),
             "finished_at_utc": _utc_now_iso_z(),
@@ -332,7 +352,7 @@ def ensure_snapshot_ready(
     snapshot_root: Path = SNAPSHOT_UNIFIED_ROOT,
     wait_timeout_seconds: int = DEFAULT_WAIT_TIMEOUT_SECONDS,
     wait_poll_seconds: float = DEFAULT_WAIT_POLL_SECONDS,
-) -> dict[str, Any]:
+) -> JsonDict:
     status = build_snapshot_status(
         host_root=host_root,
         snapshot_root=snapshot_root,

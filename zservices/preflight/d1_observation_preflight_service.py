@@ -12,10 +12,10 @@ from __future__ import annotations
 import json
 import re
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol, TypedDict, cast
 
 import pandas as pd
 
@@ -41,6 +41,32 @@ _DATE_SOURCE_TO_REQUIRED_DATASET_KEY: dict[str, str] = {
 }
 _REQUIRED_CYQ_COLS: tuple[str, ...] = ("winner_rate", "cost_15pct", "cost_50pct", "cost_85pct")
 
+JsonObject = dict[str, object]
+
+
+class D1ObservationPreflightReport(TypedDict, total=False):
+    status: str
+    reason: str
+    facts_only: bool
+    source: str
+    as_of_date: str | None
+    symbols_count: int
+    symbols_preview: list[str]
+    required_sources: list[str]
+    latest_complete_trade_date: str | None
+    latest_date_based_complete_trade_date: str | None
+    latest_complete_trade_date_resolution_status: str | None
+    source_latest_dates: JsonObject
+    date_based_sources_missing_as_of: list[str]
+    cyq_missing_symbols_count: int
+    cyq_missing_symbols_sample: list[str]
+    cyq_missing_columns_by_symbol: dict[str, list[str]]
+    cyq_suspend_exempt_symbol_count: int
+    cyq_suspend_exempt_symbols_sample: list[str]
+    cyq_tradability_context_missing_symbols_sample: list[str]
+    sector_mapping: JsonObject
+    auto_repair_hints: JsonObject
+
 
 class _SectorDataManager(Protocol):
     def load_sector_index(self) -> pd.DataFrame: ...
@@ -61,9 +87,13 @@ def _normalize_yyyymmdd(value: str | None) -> str | None:
     return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _json_object(value: object) -> JsonObject:
+    return cast(JsonObject, value) if isinstance(value, dict) else {}
 
 
 def _pick_stock_daily_symbol_file(*, raw_root: Path, symbol: str) -> Path | None:
@@ -164,11 +194,11 @@ def _check_sector_mapping_for_trade_date(
     *,
     udm: _SectorDataManager,
     trade_date: str,
-) -> tuple[bool, list[str], dict[str, Any]]:
+) -> tuple[bool, list[str], JsonObject]:
     index_df = udm.load_sector_index()
     ind_df = udm.load_sector_moneyflow_ind(start_date=trade_date, end_date=trade_date)
     cnt_df = udm.load_sector_moneyflow_cnt(start_date=trade_date, end_date=trade_date)
-    diag: dict[str, Any] = {
+    diag: JsonObject = {
         "trade_date": str(trade_date),
         "index_rows": int(len(index_df)) if isinstance(index_df, pd.DataFrame) else 0,
         "industry_rows": int(len(ind_df)) if isinstance(ind_df, pd.DataFrame) else 0,
@@ -210,11 +240,11 @@ def _build_auto_repair_hints(
     *,
     reason: str,
     as_of_yyyymmdd: str,
-    source_latest_dates: dict[str, Any],
+    source_latest_dates: Mapping[str, object],
     cyq_missing_symbols: list[str],
     cyq_missing_columns_by_symbol: dict[str, list[str]],
     missing_sector_codes: list[str] | None = None,
-) -> dict[str, Any]:
+) -> JsonObject:
     missing_date_sources_as_of: list[str] = []
     required_keys: list[str] = []
     for source_name, latest in (source_latest_dates or {}).items():
@@ -228,8 +258,13 @@ def _build_auto_repair_hints(
     required_keys = sorted(set(required_keys))
     missing_date_sources_as_of = sorted(set(missing_date_sources_as_of))
     missing_sector_codes = [str(x).strip() for x in (missing_sector_codes or []) if str(x).strip()]
+    manual_reasons: list[str] = []
+    manual_investigation: JsonObject = {
+        "required": False,
+        "reasons": manual_reasons,
+    }
 
-    hints: dict[str, Any] = {
+    hints: JsonObject = {
         "reason": str(reason or ""),
         "required_open_day_repair": {
             "eligible": bool(required_keys),
@@ -242,25 +277,22 @@ def _build_auto_repair_hints(
             "symbols_count": int(len(cyq_missing_symbols)),
             "symbols_sample": list(cyq_missing_symbols[:10]),
         },
-        "manual_investigation": {
-            "required": False,
-            "reasons": [],
-        },
+        "manual_investigation": manual_investigation,
     }
 
     if bool(cyq_missing_columns_by_symbol):
-        hints["manual_investigation"]["required"] = True
-        hints["manual_investigation"]["reasons"].append("cyq_required_columns_missing")
+        manual_investigation["required"] = True
+        manual_reasons.append("cyq_required_columns_missing")
     if bool(missing_sector_codes):
-        hints["manual_investigation"]["required"] = True
-        hints["manual_investigation"]["reasons"].append("sector_type_mapping_failed")
-        hints["manual_investigation"]["missing_sector_codes_sample"] = list(missing_sector_codes[:10])
+        manual_investigation["required"] = True
+        manual_reasons.append("sector_type_mapping_failed")
+        manual_investigation["missing_sector_codes_sample"] = list(missing_sector_codes[:10])
     if str(reason or "") == "cyq_perf_not_aligned" and not cyq_missing_symbols and not bool(cyq_missing_columns_by_symbol):
-        hints["manual_investigation"]["required"] = True
-        hints["manual_investigation"]["reasons"].append("cyq_trade_date_alignment_gap")
+        manual_investigation["required"] = True
+        manual_reasons.append("cyq_trade_date_alignment_gap")
     if str(reason or "") == "cyq_tradability_context_missing":
-        hints["manual_investigation"]["required"] = True
-        hints["manual_investigation"]["reasons"].append("cyq_tradability_context_missing")
+        manual_investigation["required"] = True
+        manual_reasons.append("cyq_tradability_context_missing")
 
     return hints
 
@@ -270,7 +302,7 @@ def run_d1_observation_preflight(
     symbols: list[str] | tuple[str, ...],
     as_of_date: str,
     write_report: bool = True,
-) -> dict[str, Any]:
+) -> D1ObservationPreflightReport:
     as_of_yyyymmdd = _normalize_yyyymmdd(as_of_date)
     clean_symbols = []
     seen: set[str] = set()
@@ -281,7 +313,8 @@ def run_d1_observation_preflight(
         seen.add(sym)
         clean_symbols.append(sym)
 
-    payload: dict[str, Any] = {
+    source_latest_dates_payload: JsonObject = {}
+    payload: D1ObservationPreflightReport = {
         "status": "blocked",
         "reason": "unknown",
         "facts_only": True,
@@ -293,7 +326,7 @@ def run_d1_observation_preflight(
         "latest_complete_trade_date": None,
         "latest_date_based_complete_trade_date": None,
         "latest_complete_trade_date_resolution_status": None,
-        "source_latest_dates": {},
+        "source_latest_dates": source_latest_dates_payload,
         "date_based_sources_missing_as_of": [],
         "cyq_missing_symbols_count": 0,
         "cyq_missing_symbols_sample": [],
@@ -328,10 +361,8 @@ def run_d1_observation_preflight(
             as_of_yyyymmdd=as_of_yyyymmdd,
         )
         source_dates[source_name] = dates
-        payload["source_latest_dates"][source_name] = dates[-1] if dates else None
-    source_latest_dates = payload.get("source_latest_dates")
-    if not isinstance(source_latest_dates, dict):
-        source_latest_dates = {}
+        source_latest_dates_payload[source_name] = dates[-1] if dates else None
+    source_latest_dates = source_latest_dates_payload
     missing_date_sources: list[str] = []
     for source_name, latest in source_latest_dates.items():
         latest_yyyymmdd = _normalize_yyyymmdd(str(latest) if latest is not None else None)
@@ -352,7 +383,7 @@ def run_d1_observation_preflight(
         payload["auto_repair_hints"] = _build_auto_repair_hints(
             reason=str(payload["reason"]),
             as_of_yyyymmdd=as_of_yyyymmdd,
-            source_latest_dates=payload.get("source_latest_dates") or {},
+            source_latest_dates=source_latest_dates,
             cyq_missing_symbols=[],
             cyq_missing_columns_by_symbol={},
         )
@@ -418,7 +449,7 @@ def run_d1_observation_preflight(
             payload["auto_repair_hints"] = _build_auto_repair_hints(
                 reason=str(payload["reason"]),
                 as_of_yyyymmdd=as_of_yyyymmdd,
-                source_latest_dates=payload.get("source_latest_dates") or {},
+                source_latest_dates=source_latest_dates,
                 cyq_missing_symbols=[],
                 cyq_missing_columns_by_symbol={},
             )
@@ -471,7 +502,7 @@ def run_d1_observation_preflight(
             payload["auto_repair_hints"] = _build_auto_repair_hints(
                 reason=str(payload["reason"]),
                 as_of_yyyymmdd=as_of_yyyymmdd,
-                source_latest_dates=payload.get("source_latest_dates") or {},
+                source_latest_dates=source_latest_dates,
                 cyq_missing_symbols=cyq_missing_symbols,
                 cyq_missing_columns_by_symbol=cyq_missing_columns_by_symbol,
                 missing_sector_codes=missing_sector_codes,
@@ -503,7 +534,7 @@ def run_d1_observation_preflight(
                 payload["auto_repair_hints"] = _build_auto_repair_hints(
                     reason=str(payload["reason"]),
                     as_of_yyyymmdd=as_of_yyyymmdd,
-                    source_latest_dates=payload.get("source_latest_dates") or {},
+                    source_latest_dates=source_latest_dates,
                     cyq_missing_symbols=[],
                     cyq_missing_columns_by_symbol=cyq_missing_columns_by_symbol,
                 )
@@ -521,7 +552,7 @@ def run_d1_observation_preflight(
         payload["auto_repair_hints"] = _build_auto_repair_hints(
             reason=str(payload["reason"]),
             as_of_yyyymmdd=as_of_yyyymmdd,
-            source_latest_dates=payload.get("source_latest_dates") or {},
+            source_latest_dates=source_latest_dates,
             cyq_missing_symbols=cyq_missing_symbols,
             cyq_missing_columns_by_symbol=cyq_missing_columns_by_symbol,
         )
@@ -536,7 +567,7 @@ def run_d1_observation_preflight(
     payload["auto_repair_hints"] = _build_auto_repair_hints(
         reason=str(payload["reason"]),
         as_of_yyyymmdd=as_of_yyyymmdd,
-        source_latest_dates=payload.get("source_latest_dates") or {},
+        source_latest_dates=source_latest_dates,
         cyq_missing_symbols=[],
         cyq_missing_columns_by_symbol={},
     )
@@ -545,7 +576,7 @@ def run_d1_observation_preflight(
     return payload
 
 
-def _write_report(payload: dict[str, Any]) -> None:
+def _write_report(payload: Mapping[str, object]) -> None:
     obj = dict(payload)
     obj["generated_at"] = datetime.now().isoformat(timespec="seconds")
     run_id = uuid.uuid4().hex[:12]

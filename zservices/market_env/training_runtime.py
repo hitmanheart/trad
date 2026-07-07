@@ -25,7 +25,7 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex, SupportsInt
+from typing import SupportsFloat, SupportsIndex, SupportsInt
 
 import numpy as np
 import pandas as pd
@@ -60,6 +60,9 @@ _RECOVERABLE_TORCH_SEED_EXCEPTIONS = (
     AttributeError,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 @dataclass
 class MarketEnvTrainingRunManifest:
@@ -83,9 +86,9 @@ class MarketEnvTrainingRunManifest:
     model_version_id: str | None
     model_path: str | None
     label_mapping: dict[str, str] | None
-    cluster_stats: dict[str, Any] | None
-    metrics: dict[str, Any] | None
-    metadata: dict[str, Any]
+    cluster_stats: JsonDict | None
+    metrics: JsonDict | None
+    metadata: JsonDict
 
 
 def _utc_now_iso() -> str:
@@ -96,11 +99,11 @@ def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
@@ -113,13 +116,21 @@ def _int_or_zero(value: object) -> int:
     return 0
 
 
-def _append_history(history_path: Path, entry: dict[str, Any], max_keep: int = 200) -> None:
-    history: list[dict[str, Any]]
+def _int_or_default(value: object, default: int) -> int:
+    if isinstance(value, str | bytes | bytearray | SupportsInt | SupportsIndex):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return int(default)
+    return int(default)
+
+
+def _append_history(history_path: Path, entry: JsonDict, max_keep: int = 200) -> None:
+    history: JsonRows
     if history_path.exists():
         try:
-            history = json.loads(history_path.read_text(encoding="utf-8"))
-            if not isinstance(history, list):
-                history = []
+            raw_history = json.loads(history_path.read_text(encoding="utf-8"))
+            history = [_dict_or_empty(item) for item in raw_history] if isinstance(raw_history, list) else []
         except (OSError, json.JSONDecodeError, TypeError, ValueError):
             history = []
     else:
@@ -128,13 +139,14 @@ def _append_history(history_path: Path, entry: dict[str, Any], max_keep: int = 2
     # Migration cleanup:
     # - Old placeholder runs may have status=not_implemented. They are not replayable
     #   and confuse Web display, so we drop them on the next real append.
-    cleaned: list[dict[str, Any]] = []
+    cleaned: JsonRows = []
     for x in history:
         if not isinstance(x, dict):
             continue
-        if str(x.get("status") or "").lower() == "not_implemented":
+        row = _dict_or_empty(x)
+        if str(row.get("status") or "").lower() == "not_implemented":
             continue
-        cleaned.append(x)
+        cleaned.append(row)
     history = cleaned
 
     history.append(dict(entry))
@@ -261,7 +273,7 @@ def _build_feature_matrix(
     return np.asarray(xs, dtype=float), np.asarray(rets, dtype=float), np.asarray(vols, dtype=float), dates
 
 
-def _sanitize_feature_matrix(X: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
+def _sanitize_feature_matrix(X: np.ndarray) -> tuple[np.ndarray, JsonDict]:
     """清洗训练矩阵里的 NaN/inf，避免自动训练因脏数据中断。"""
     arr = np.asarray(X, dtype=float)
     if arr.ndim != 2:
@@ -308,7 +320,7 @@ def _derive_label_mapping(
     cluster_labels: np.ndarray,
     ret_20d: np.ndarray,
     vol_20d: np.ndarray,
-) -> tuple[dict[int, MarketEnvironment], dict[str, Any]]:
+) -> tuple[dict[int, MarketEnvironment], JsonDict]:
     """把聚类标签映射为可解释 MarketEnvironment（确定性，一对一）。"""
     unique = sorted({int(x) for x in np.unique(cluster_labels)})
     if len(unique) != 5:
@@ -343,7 +355,7 @@ def _derive_label_mapping(
         int(neutral): MarketEnvironment.NEUTRAL,
     }
 
-    stats_out: dict[str, Any] = {
+    stats_out: JsonDict = {
         "by_cluster": {str(k): v for k, v in stats.items()},
         "assigned": {str(k): v.value for k, v in mapping.items()},
     }
@@ -407,7 +419,7 @@ def _derive_label_mapping_with_direction_axis_proxy(
     ret_20d: np.ndarray,
     vol_20d: np.ndarray,
     direction_proxy_labels: np.ndarray,
-) -> tuple[dict[int, MarketEnvironment], dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[int, MarketEnvironment], JsonDict, JsonDict]:
     """Shadow-only mapping: keep vol extremes, assign direction labels by K-line proxy."""
 
     base_mapping, base_stats = _derive_label_mapping(
@@ -428,7 +440,7 @@ def _derive_label_mapping_with_direction_axis_proxy(
             "cluster_label_count": int(cluster_labels.shape[0]),
         }
 
-    stats: dict[int, dict[str, Any]] = {}
+    stats: dict[int, JsonDict] = {}
     for c in unique:
         mask = cluster_labels == c
         vols = vol_20d[mask]
@@ -455,7 +467,7 @@ def _derive_label_mapping_with_direction_axis_proxy(
             else 0.0,
         }
 
-    by_vol = sorted(unique, key=lambda c: (float(stats[c]["vol_20d_median"]), c))
+    by_vol = sorted(unique, key=lambda c: (_finite_float(stats[c].get("vol_20d_median")) or 0.0, c))
     low_vol = by_vol[0]
     high_vol = by_vol[-1]
     remaining = [c for c in unique if c not in {low_vol, high_vol}]
@@ -473,14 +485,14 @@ def _derive_label_mapping_with_direction_axis_proxy(
     selected = (int(remaining[0]), int(remaining[1]), int(remaining[2]))
     for trend_up, trend_down, neutral in itertools.permutations(remaining, 3):
         proxy_score = (
-            float(stats[trend_up]["direction_proxy_share_trend_up"])
-            + float(stats[trend_down]["direction_proxy_share_trend_down"])
-            + float(stats[neutral]["direction_proxy_share_neutral"])
+            (_finite_float(stats[trend_up].get("direction_proxy_share_trend_up")) or 0.0)
+            + (_finite_float(stats[trend_down].get("direction_proxy_share_trend_down")) or 0.0)
+            + (_finite_float(stats[neutral].get("direction_proxy_share_neutral")) or 0.0)
         )
-        return_separation = float(stats[trend_up]["ret_20d_median"]) - float(
-            stats[trend_down]["ret_20d_median"]
+        return_separation = (_finite_float(stats[trend_up].get("ret_20d_median")) or 0.0) - (
+            _finite_float(stats[trend_down].get("ret_20d_median")) or 0.0
         )
-        neutral_abs_return = -abs(float(stats[neutral]["ret_20d_median"]))
+        neutral_abs_return = -abs(_finite_float(stats[neutral].get("ret_20d_median")) or 0.0)
         candidate = (proxy_score, return_separation, neutral_abs_return, (-trend_up, -trend_down, -neutral))
         if best is None or candidate > best:
             best = candidate
@@ -498,7 +510,7 @@ def _derive_label_mapping_with_direction_axis_proxy(
         str(k): int(v)
         for k, v in pd.Series(proxy).astype(str).value_counts(dropna=False).sort_index().items()
     }
-    stats_out: dict[str, Any] = {
+    stats_out: JsonDict = {
         "by_cluster": {str(k): v for k, v in stats.items()},
         "assigned": {str(k): v.value for k, v in mapping.items()},
         "baseline_assigned": base_stats.get("assigned"),
@@ -539,14 +551,14 @@ def _build_shadow_probability_flatness_resampling_proxy(
     vol_20d: np.ndarray,
     sample_dates: list[str],
     max_repeat: int = 1,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str], dict[str, Any]]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str], JsonDict]:
     """Shadow-only proxy：重复中波/趋势边界样本，让候选训练输入产生可追踪变化。"""
 
     arr = np.asarray(X, dtype=float)
     ret = np.asarray(ret_20d, dtype=float)
     vol = np.asarray(vol_20d, dtype=float)
     dates = list(sample_dates)
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "implementation_kind": "shadow_only_boundary_resampling_proxy",
         "candidate_objective": "probability_flatness_penalty_v1",
         "original_sample_count": int(arr.shape[0]) if arr.ndim == 2 else 0,
@@ -607,15 +619,15 @@ def run_scheduled_market_env_training_job(
     as_of_date: str | None = None,
     sampling_strategy: str | None = None,
     trigger_source: str = "manual",
-    extra_metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    extra_metadata: JsonDict | None = None,
+) -> JsonDict:
     """触发一次 MarketEnv 离线训练任务（真实训练：本地指数 SSOT -> 版本化模型产物）。"""
 
     meta = dict(extra_metadata or {})
     meta.setdefault("model_family_version", MARKET_ENV_MODEL_FAMILY_VERSION)
     meta.setdefault("feature_profile_version", MARKET_ENV_FEATURE_PROFILE_VERSION)
     meta.setdefault("manifest_schema_version", MARKET_ENV_MANIFEST_SCHEMA_VERSION)
-    seed = int(meta.get("seed", 42))
+    seed = _int_or_default(meta.get("seed"), 42)
 
     job_id = f"market_env_{datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
     base_dir = Path("runtime_data") / "market_env_training_runs" / job_id
@@ -689,8 +701,8 @@ def run_scheduled_market_env_training_job(
         )
         X, matrix_sanitization = _sanitize_feature_matrix(X_raw)
         manifest.training_sample_count = int(X.shape[0])
-        meta.setdefault("model_feature_contract", {})
-        meta["model_feature_contract"].update(
+        model_feature_contract = _dict_or_empty(meta.get("model_feature_contract"))
+        model_feature_contract.update(
             {
                 "profile": str(feature_profile),
                 "feature_names": list(get_market_env_model_feature_names(profile=feature_profile)),
@@ -698,13 +710,14 @@ def run_scheduled_market_env_training_job(
                 "feature_inventory": build_market_env_feature_inventory(),
             }
         )
+        meta["model_feature_contract"] = model_feature_contract
         meta["training_matrix_sanitization"] = dict(matrix_sanitization)
 
         model_config = ModelConfig(
             n_clusters=5,
             kmeans_random_state=seed,
-            num_epochs=int(meta.get("num_epochs", 30)),
-            early_stopping_patience=int(meta.get("early_stopping_patience", 5)),
+            num_epochs=_int_or_default(meta.get("num_epochs"), 30),
+            early_stopping_patience=_int_or_default(meta.get("early_stopping_patience"), 5),
         )
         model = KMeansTransformerModel(model_config)
         model.feature_names = list(get_market_env_model_feature_names(profile=feature_profile))
@@ -777,7 +790,9 @@ def run_scheduled_market_env_training_job(
             "model_version_id": str(version_id),
             "mode": "single_active_model",
         }
-        daily_facts_lookback_days = max(20, int(meta.get("market_env_lookback_days", 120) or 120))
+        daily_facts_lookback_days = max(20, _int_or_default(meta.get("market_env_lookback_days"), 120))
+        pointer_value = meta.get("market_env_daily_facts_pointer_path")
+        pointer_path = pointer_value if isinstance(pointer_value, str | Path) else None
         daily_facts_cache = write_market_env_daily_facts_artifacts(
             model_version_id=str(version_id),
             model_path=str(model_path),
@@ -786,7 +801,7 @@ def run_scheduled_market_env_training_job(
             lookback_days=int(daily_facts_lookback_days),
             model_feature_profile=str(feature_profile),
             model_feature_count=int(len(get_market_env_model_feature_names(profile=feature_profile))),
-            pointer_path=meta.get("market_env_daily_facts_pointer_path"),
+            pointer_path=pointer_path,
         )
         manifest.metadata["daily_facts_cache"] = dict(daily_facts_cache)
         _flush_manifest()
@@ -861,8 +876,8 @@ def run_market_env_shadow_training_dry_run(
     as_of_date: str | None = None,
     output_root: str | Path = Path("runtime_data") / "tmp" / "market_env_shadow_training",
     trigger_source: str = "manual_shadow",
-    extra_metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    extra_metadata: JsonDict | None = None,
+) -> JsonDict:
     """运行隔离 MarketEnv shadow 训练；只写 tmp shadow 产物，不更新正式 registry/history/daily facts。"""
 
     meta = dict(extra_metadata or {})
@@ -873,7 +888,7 @@ def run_market_env_shadow_training_dry_run(
     meta.setdefault("formal_latest_written", False)
     meta.setdefault("formal_history_written", False)
     meta.setdefault("active_pointer_updated", False)
-    seed = int(meta.get("seed", 42))
+    seed = _int_or_default(meta.get("seed"), 42)
 
     job_id = f"market_env_shadow_{datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
     shadow_root = Path(output_root)
@@ -979,8 +994,8 @@ def run_market_env_shadow_training_dry_run(
         )
         X, matrix_sanitization = _sanitize_feature_matrix(X_raw)
         manifest.training_sample_count = int(X.shape[0])
-        meta.setdefault("model_feature_contract", {})
-        meta["model_feature_contract"].update(
+        model_feature_contract = _dict_or_empty(meta.get("model_feature_contract"))
+        model_feature_contract.update(
             {
                 "profile": str(feature_profile),
                 "feature_names": list(get_market_env_model_feature_names(profile=feature_profile)),
@@ -988,9 +1003,10 @@ def run_market_env_shadow_training_dry_run(
                 "feature_inventory": build_market_env_feature_inventory(),
             }
         )
+        meta["model_feature_contract"] = model_feature_contract
         meta["training_matrix_sanitization"] = dict(matrix_sanitization)
         candidate_objective = str(meta.get("candidate_objective") or "").strip()
-        candidate_implementation_readiness: dict[str, Any] = {
+        candidate_implementation_readiness: JsonDict = {
             "candidate_id": candidate_objective or "plain_shadow_dry_run",
             "candidate_objective": candidate_objective or None,
             "candidate_implementation_ready": False,
@@ -1021,7 +1037,7 @@ def run_market_env_shadow_training_dry_run(
                     ret_20d=ret20,
                     vol_20d=vol20,
                     sample_dates=sample_dates,
-                    max_repeat=int(meta.get("candidate_boundary_repeat", 1) or 1),
+                    max_repeat=_int_or_default(meta.get("candidate_boundary_repeat"), 1),
                 )
             )
             candidate_implementation_readiness = {
@@ -1048,8 +1064,8 @@ def run_market_env_shadow_training_dry_run(
         model_config = ModelConfig(
             n_clusters=5,
             kmeans_random_state=seed,
-            num_epochs=int(meta.get("num_epochs", 1)),
-            early_stopping_patience=int(meta.get("early_stopping_patience", 1)),
+            num_epochs=_int_or_default(meta.get("num_epochs"), 1),
+            early_stopping_patience=_int_or_default(meta.get("early_stopping_patience"), 1),
         )
         model = KMeansTransformerModel(model_config)
         model.feature_names = list(get_market_env_model_feature_names(profile=feature_profile))
@@ -1155,7 +1171,7 @@ def build_market_env_shadow_training_readout(
     / "tmp"
     / "market_env_shadow_training"
     / "market_env_shadow_training_manifest_last.json",
-) -> dict[str, Any]:
+) -> JsonDict:
     """只读比较 shadow training 产物和当前正式 MarketEnv 上下文。"""
 
     from zservices.market_env.daily_facts_runtime import resolve_active_market_env_model_context
@@ -1334,7 +1350,7 @@ def build_market_env_shadow_validation_report(
     index_symbols: list[str] | None = None,
     as_of_date: str | None = None,
     lookback_days: int = 120,
-) -> dict[str, Any]:
+) -> JsonDict:
     """只读生成 shadow daily facts 并复用 MarketEnv validation 做 no-write 对照。"""
 
     from zservices.market_env.daily_facts_runtime import (
@@ -1388,7 +1404,7 @@ def build_market_env_shadow_validation_report(
             "formal_consumers": [],
         }
 
-    files_by_index_symbol: dict[str, Any] = {}
+    files_by_index_symbol: JsonDict = {}
     for symbol in symbols:
         idx_df = _load_index_daily_csv(str(symbol))
         if as_of_date:
@@ -1447,7 +1463,7 @@ def build_market_env_shadow_validation_report(
     shadow_summary = _dict_or_empty(shadow_report.get("summary"))
     formal_confidence = _dict_or_empty(formal_report.get("confidence_system_review"))
     shadow_confidence = _dict_or_empty(shadow_report.get("confidence_system_review"))
-    metric_rows: list[dict[str, Any]] = []
+    metric_rows: JsonRows = []
     for metric_id in metric_ids:
         formal_value = _coerce_optional_float(
             formal_summary.get(metric_id, formal_confidence.get(metric_id))
@@ -1555,10 +1571,10 @@ def _directional_metric_result(metric_id: str, delta: float | None) -> str:
 
 def _build_shadow_validation_result_record(
     *,
-    metric_rows: list[dict[str, Any]],
-    confidence_split_diagnosis: dict[str, Any],
-) -> dict[str, Any]:
-    metric_records: list[dict[str, Any]] = []
+    metric_rows: JsonRows,
+    confidence_split_diagnosis: JsonDict,
+) -> JsonDict:
+    metric_records: JsonRows = []
     improved_count = 0
     worse_count = 0
     flat_count = 0
@@ -1620,9 +1636,9 @@ def _build_shadow_validation_result_record(
 
 def _write_shadow_validation_report_artifacts(
     *,
-    payload: dict[str, Any],
+    payload: JsonDict,
     output_root: Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     last_path = output_root / "market_env_shadow_validation_last.json"
     history_dir = output_root / "history"
     _ensure_dir(history_dir)
@@ -1643,7 +1659,7 @@ def _write_shadow_validation_report_artifacts(
     return artifacts
 
 
-def _metric_delta(metric_rows: list[dict[str, Any]], metric_id: str) -> float | None:
+def _metric_delta(metric_rows: JsonRows, metric_id: str) -> float | None:
     for row in metric_rows:
         if str(row.get("metric_id") or "") != str(metric_id):
             continue
@@ -1651,7 +1667,7 @@ def _metric_delta(metric_rows: list[dict[str, Any]], metric_id: str) -> float | 
     return None
 
 
-def _shadow_manifest_candidate_read(readout: dict[str, Any]) -> dict[str, Any]:
+def _shadow_manifest_candidate_read(readout: JsonDict) -> JsonDict:
     manifest_path = (
         readout.get("manifest_path")
         if isinstance(readout.get("manifest_path"), str)
@@ -1670,10 +1686,10 @@ def _shadow_manifest_candidate_read(readout: dict[str, Any]) -> dict[str, Any]:
 
 def _build_shadow_candidate_failure_rootcause_review(
     *,
-    readout: dict[str, Any],
-    metric_rows: list[dict[str, Any]],
-    confidence_split_diagnosis: dict[str, Any],
-) -> dict[str, Any]:
+    readout: JsonDict,
+    metric_rows: JsonRows,
+    confidence_split_diagnosis: JsonDict,
+) -> JsonDict:
     """只读解释 shadow 候选为什么语义改善但概率/ECE 失败。"""
 
     candidate = _shadow_manifest_candidate_read(readout)
@@ -1855,17 +1871,17 @@ def _build_shadow_candidate_failure_rootcause_review(
     }
 
 
-def _confidence_review(report: dict[str, Any]) -> dict[str, Any]:
+def _confidence_review(report: JsonDict) -> JsonDict:
     review = report.get("confidence_system_review")
     return review if isinstance(review, dict) else {}
 
 
 def _build_shadow_validation_confidence_split_diagnosis(
     *,
-    metric_rows: list[dict[str, Any]],
-    formal_report: dict[str, Any],
-    shadow_report: dict[str, Any],
-) -> dict[str, Any]:
+    metric_rows: JsonRows,
+    formal_report: JsonDict,
+    shadow_report: JsonDict,
+) -> JsonDict:
     """解释 shadow validation 中置信指标同升同降不一致的只读诊断。"""
 
     formal_confidence = _confidence_review(formal_report)
@@ -1886,7 +1902,7 @@ def _build_shadow_validation_confidence_split_diagnosis(
         else:
             diagnosis = "mixed_confidence_tradeoff"
 
-    def _mean_delta(field: str) -> dict[str, Any]:
+    def _mean_delta(field: str) -> JsonDict:
         formal_value = _coerce_optional_float(formal_confidence.get(field))
         shadow_value = _coerce_optional_float(shadow_confidence.get(field))
         return {
@@ -1900,21 +1916,23 @@ def _build_shadow_validation_confidence_split_diagnosis(
             ),
         }
 
-    by_index_rows: list[dict[str, Any]] = []
+    by_index_rows: JsonRows = []
     formal_by_index = {
         str(row.get("index_symbol") or ""): row
-        for row in (formal_confidence.get("by_index") or [])
-        if isinstance(row, dict)
+        for item in _list_or_empty(formal_confidence.get("by_index"))
+        if isinstance(item, dict)
+        for row in [_dict_or_empty(item)]
     }
     shadow_by_index = {
         str(row.get("index_symbol") or ""): row
-        for row in (shadow_confidence.get("by_index") or [])
-        if isinstance(row, dict)
+        for item in _list_or_empty(shadow_confidence.get("by_index"))
+        if isinstance(item, dict)
+        for row in [_dict_or_empty(item)]
     }
     for symbol in sorted(set(formal_by_index) | set(shadow_by_index)):
         formal_row = formal_by_index.get(symbol) or {}
         shadow_row = shadow_by_index.get(symbol) or {}
-        row: dict[str, Any] = {"index_symbol": symbol}
+        row: JsonDict = {"index_symbol": symbol}
         for field in (
             "lt_validation_threshold_rate",
             "calibrated_low_confidence_rate",

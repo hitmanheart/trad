@@ -7,56 +7,34 @@
 from __future__ import annotations
 from zinfra.logging import get_logger
 
-# 为保持迁移最小风险，这里复用与原文件一致的导入集合（后续可再收敛）。
 import logging
-import functools
 import hashlib
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
-from enum import Enum
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from datetime import timedelta
+from typing import Protocol
 
-from zservices.trading.universe_resolver import AssetType, UniverseResolver
-from zservices.trading.calendar_service import CalendarSource, get_calendar_service
-
-from share.types import DataType as GapDataType
-from share.exceptions import (
-    GapAnalysisException,
-    ValidationError as KernelValidationError,  # noqa: F401
-)
-from zinfra.exceptions import BusinessLogicError
 from zinfra.base.audit import generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
-from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
-
-from zservices.data.data_baseline_service import (
-    DataBaseline,
-    DataType as BaselineDataType,
-    get_data_baseline_service,
-)
-from zservices.data.gap_analysis.audit import audit_logger
-from zservices.data.gap_analysis.defaults import (
-    _clone_default_estimation_params,
-    _clone_default_gate_thresholds,
-)
+from share.types import DataType as GapDataType
 from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
 _module_logger = get_logger(__name__)
+JsonDict = dict[str, object]
+
+
+class _CacheManagerLike(Protocol):
+    def get(self, key: str, default: object = None) -> object: ...
+
+    def set(self, key: str, value: object, ttl: int | timedelta | None = None) -> bool: ...
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 class GapAnalysisCacheMixin:
     logger: logging.Logger = _module_logger
-
-    if TYPE_CHECKING:
-        from zinfra.persistence.cache_strategy_manager import ICacheManager
-
-        cache_manager: ICacheManager | None
-    else:
-        cache_manager: Any | None
-
-    # B2（元数据统一 SSOT）后：不再支持 legacy MetaManagerFactory。
-    meta_factory: Any | None
+    cache_manager: _CacheManagerLike | None
+    meta_factory: object | None
 
     def _get_cached_result(
         self,
@@ -126,7 +104,7 @@ class GapAnalysisCacheMixin:
         data_type: GapDataType,
         trace_id: str | None = None,
         force_refresh: bool = False,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """检查元数据是否可用/可覆盖，并对结果做缓存。
 
         说明：
@@ -146,7 +124,7 @@ class GapAnalysisCacheMixin:
             try:
                 cached = cache_manager.get(cache_key)
                 if isinstance(cached, dict):
-                    cached = {**cached, "cache_used": True}
+                    cached = {**_json_dict(cached), "cache_used": True}
                     return cached
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"元数据完整性缓存读取失败: {e}", extra={"trace_id": trace_id})
@@ -181,7 +159,7 @@ class GapAnalysisCacheMixin:
             else:
                 status = "healthy"
 
-            result = {
+            result: JsonDict = {
                 "status": status,
                 "cache_used": False,
                 "data_type": data_type.value,

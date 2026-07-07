@@ -13,7 +13,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict, cast
 
 from share.contracts.model_version_contracts import get_held_action_rl_feedback_policy_contract
 from zservices.trading.trading_plan_generation_shared import (
@@ -64,6 +64,9 @@ H3_SMALL_SCOPE_FORMAL_APPLY_FORBIDDEN_FIELDS: tuple[str, ...] = (
     "training_label",
     "serving_default_inputs",
 )
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class TraderReadinessRow(TypedDict):
@@ -152,23 +155,23 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return _safe_dict(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _safe_dict(raw: object) -> dict[str, Any]:
-    return dict(raw) if isinstance(raw, dict) else {}
+def _safe_dict(raw: object) -> JsonDict:
+    return {str(key): value for key, value in raw.items()} if isinstance(raw, dict) else {}
 
 
 def _safe_list(raw: object) -> list[object]:
@@ -241,7 +244,7 @@ def _resolve_repo_path(*, input_root: Path, raw_path: str | Path | None) -> Path
     return candidates[0]
 
 
-def _load_shadow_manifest(*, input_root: Path, training_summary: dict[str, Any]) -> tuple[dict[str, Any], str]:
+def _load_shadow_manifest(*, input_root: Path, training_summary: JsonDict) -> tuple[JsonDict, str]:
     meta = _safe_dict(training_summary.get("resolved_shadow_metadata"))
     raw_path = (
         str(meta.get("held_action_shadow_artifact_path") or "").strip()
@@ -249,10 +252,10 @@ def _load_shadow_manifest(*, input_root: Path, training_summary: dict[str, Any])
     )
     manifest_path = _resolve_repo_path(input_root=input_root, raw_path=raw_path)
     manifest = _try_read_json(manifest_path) if manifest_path is not None else None
-    return (manifest if isinstance(manifest, dict) else {}, manifest_path.as_posix() if manifest_path is not None else "")
+    return (_safe_dict(manifest), manifest_path.as_posix() if manifest_path is not None else "")
 
 
-def _dict_str_map(raw: object) -> dict[str, Any]:
+def _dict_str_map(raw: object) -> JsonDict:
     return {str(key): value for key, value in raw.items()} if isinstance(raw, dict) else {}
 
 
@@ -266,23 +269,23 @@ def _json_equal(left: object, right: object) -> bool:
     )
 
 
-def _extract_plan_signals(plan: dict[str, Any]) -> list[dict[str, Any]]:
+def _extract_plan_signals(plan: JsonDict) -> JsonRows:
     raw = plan.get("signals")
     if isinstance(raw, list):
-        return [row for row in raw if isinstance(row, dict)]
+        return [cast(JsonDict, row) for row in raw if isinstance(row, dict)]
     trading_plan = _safe_dict(plan.get("trading_plan"))
     raw = trading_plan.get("signals")
-    return [row for row in _safe_list(raw) if isinstance(row, dict)]
+    return [cast(JsonDict, row) for row in _safe_list(raw) if isinstance(row, dict)]
 
 
-def _extract_plan_field(plan: dict[str, Any], field: str) -> object:
+def _extract_plan_field(plan: JsonDict, field: str) -> object:
     if field in plan:
         return plan.get(field)
     trading_plan = _safe_dict(plan.get("trading_plan"))
     return trading_plan.get(field)
 
 
-def _signal_key(row: dict[str, Any], index: int) -> str:
+def _signal_key(row: JsonDict, index: int) -> str:
     trader = (
         str(row.get("trader_type") or row.get("trader") or row.get("owner_trader") or "").strip()
         or "unknown_trader"
@@ -291,7 +294,7 @@ def _signal_key(row: dict[str, Any], index: int) -> str:
     return f"{trader}:{symbol}:{index}"
 
 
-def _extract_h3_candidate_action(row: dict[str, Any]) -> str:
+def _extract_h3_candidate_action(row: JsonDict) -> str:
     direct = str(row.get("h3_candidate_held_action") or "").strip()
     if direct:
         return direct
@@ -299,7 +302,7 @@ def _extract_h3_candidate_action(row: dict[str, Any]) -> str:
     return str(candidate.get("held_action") or candidate.get("seat_action_mode") or "").strip()
 
 
-def _infer_held_action_from_positions(row: dict[str, Any]) -> str:
+def _infer_held_action_from_positions(row: JsonDict) -> str:
     current = _safe_float(row.get("current_position"))
     target = _safe_float(row.get("target_position"))
     if current <= 0:
@@ -338,26 +341,26 @@ def _h3_action_hint_for_candidate(candidate_action: str) -> str:
 
 def build_h3_apply_candidate_dry_run_fixture_diff(
     *,
-    baseline_plan: dict[str, Any],
-    candidate_plan: dict[str, Any],
-) -> dict[str, Any]:
+    baseline_plan: JsonDict,
+    candidate_plan: JsonDict,
+) -> JsonDict:
     """Compare H3 apply-candidate fixtures without allowing formal behavior changes."""
     baseline_signals = _extract_plan_signals(baseline_plan if isinstance(baseline_plan, dict) else {})
     candidate_signals = _extract_plan_signals(candidate_plan if isinstance(candidate_plan, dict) else {})
     baseline_by_key = {_signal_key(row, idx): row for idx, row in enumerate(baseline_signals)}
     candidate_by_key = {_signal_key(row, idx): row for idx, row in enumerate(candidate_signals)}
 
-    protected_plan_deltas: list[dict[str, Any]] = []
+    protected_plan_deltas: JsonRows = []
     for field in H3_DRY_RUN_PROTECTED_PLAN_FIELDS:
         before = _extract_plan_field(baseline_plan, field)
         after = _extract_plan_field(candidate_plan, field)
         if not _json_equal(before, after):
             protected_plan_deltas.append({"field": field, "before": before, "after": after})
 
-    protected_signal_deltas: list[dict[str, Any]] = []
-    allowed_signal_deltas: list[dict[str, Any]] = []
-    candidate_scope_violations: list[dict[str, Any]] = []
-    missing_or_extra_rows: list[dict[str, Any]] = []
+    protected_signal_deltas: JsonRows = []
+    allowed_signal_deltas: JsonRows = []
+    candidate_scope_violations: JsonRows = []
+    missing_or_extra_rows: JsonRows = []
     h3_candidate_row_count = 0
 
     all_keys = sorted(set(baseline_by_key) | set(candidate_by_key))
@@ -455,9 +458,9 @@ def build_h3_apply_candidate_dry_run_fixture_diff(
 
 def build_h3_small_scope_formal_apply_fixture_contract(
     *,
-    baseline_plan: dict[str, Any],
-    candidate_plan: dict[str, Any],
-) -> dict[str, Any]:
+    baseline_plan: JsonDict,
+    candidate_plan: JsonDict,
+) -> JsonDict:
     """Validate a single-signal H3 formal-apply fixture without enabling runtime apply."""
     baseline = baseline_plan if isinstance(baseline_plan, dict) else {}
     candidate = candidate_plan if isinstance(candidate_plan, dict) else {}
@@ -466,12 +469,12 @@ def build_h3_small_scope_formal_apply_fixture_contract(
     baseline_by_key = {_signal_key(row, idx): row for idx, row in enumerate(baseline_signals)}
     candidate_by_key = {_signal_key(row, idx): row for idx, row in enumerate(candidate_signals)}
 
-    explained_behavior_deltas: list[dict[str, Any]] = []
-    unexplained_behavior_deltas: list[dict[str, Any]] = []
-    forbidden_deltas: list[dict[str, Any]] = []
-    missing_or_extra_rows: list[dict[str, Any]] = []
+    explained_behavior_deltas: JsonRows = []
+    unexplained_behavior_deltas: JsonRows = []
+    forbidden_deltas: JsonRows = []
+    missing_or_extra_rows: JsonRows = []
     changed_signal_keys: set[str] = set()
-    candidate_scope_violations: list[dict[str, Any]] = []
+    candidate_scope_violations: JsonRows = []
 
     for field in H3_SMALL_SCOPE_FORMAL_APPLY_PLAN_FIELDS:
         before = _extract_plan_field(baseline, field)
@@ -607,8 +610,8 @@ def build_h3_small_scope_formal_apply_fixture_contract(
 
 def _build_minimal_h3_apply_candidate_dry_run_from_readiness(
     *,
-    h2_candidate_by_trader: dict[str, Any],
-) -> dict[str, Any]:
+    h2_candidate_by_trader: JsonDict,
+) -> JsonDict:
     candidate_trader = next((trader for trader in TRADERS if bool(h2_candidate_by_trader.get(trader))), "")
     if not candidate_trader:
         return {
@@ -624,7 +627,7 @@ def _build_minimal_h3_apply_candidate_dry_run_from_readiness(
             "new_readboard_required": False,
         }
 
-    baseline = {
+    baseline: JsonDict = {
         "orders": [],
         "positions": {"H3_FIXTURE.SZ": {"qty": 100}},
         "signals": [
@@ -640,7 +643,7 @@ def _build_minimal_h3_apply_candidate_dry_run_from_readiness(
             }
         ],
     }
-    candidate = {
+    candidate: JsonDict = {
         "orders": [],
         "positions": {"H3_FIXTURE.SZ": {"qty": 100}},
         "signals": [
@@ -676,7 +679,7 @@ def _build_minimal_h3_apply_candidate_dry_run_from_readiness(
 def build_h3_apply_candidate_real_plan_cache_diff(
     *,
     plan_path: str | Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     path = Path(plan_path)
     baseline_plan = _try_read_json(path)
     if not isinstance(baseline_plan, dict):
@@ -694,7 +697,7 @@ def build_h3_apply_candidate_real_plan_cache_diff(
             "new_readboard_required": False,
         }
 
-    candidate_plan = json.loads(json.dumps(baseline_plan, ensure_ascii=False, default=str))
+    candidate_plan = _safe_dict(json.loads(json.dumps(baseline_plan, ensure_ascii=False, default=str)))
     candidate_signals = _extract_plan_signals(candidate_plan)
     selected_index = -1
     selected_action = ""
@@ -742,7 +745,7 @@ def build_h3_apply_candidate_real_plan_cache_diff(
 def build_h3_single_signal_formal_apply_real_plan_cache_probe(
     *,
     plan_path: str | Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Probe one cached real-plan signal with H3 single-signal formal-apply semantics in memory."""
     path = Path(plan_path)
     baseline_plan = _try_read_json(path)
@@ -761,7 +764,7 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe(
             "new_readboard_required": False,
         }
 
-    candidate_plan = json.loads(json.dumps(baseline_plan, ensure_ascii=False, default=str))
+    candidate_plan = _safe_dict(json.loads(json.dumps(baseline_plan, ensure_ascii=False, default=str)))
     candidate_signals = _extract_plan_signals(candidate_plan)
     selected_index = -1
     current_action = ""
@@ -774,7 +777,7 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe(
         inferred_current_action = _infer_held_action_from_positions(row)
         if not inferred_current_action:
             continue
-        current_position = float(row.get("current_position") or 0.0)
+        current_position = _safe_float(row.get("current_position"))
         next_action, next_target = _h3_probe_candidate_for_current_action(
             current_action=inferred_current_action,
             current_position=current_position,
@@ -851,7 +854,7 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe(
         "selected_h3_candidate_target_position": candidate_target,
         "fixture_source": "real_plan_cache_single_signal_formal_apply_probe",
         "must_not_read_as": [
-            *list(out.get("must_not_read_as") or []),
+            *_safe_list(out.get("must_not_read_as")),
             "default_h3_formal_apply_enabled",
             "all_real_plan_cache_samples_released",
         ],
@@ -865,7 +868,7 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
     max_valid_samples: int = 5,
     min_valid_samples: int = 3,
     max_files_scanned: int = 40,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Scan existing official plan caches with the in-memory H3 single-signal apply probe."""
     root = Path(plan_root)
     min_as_of_date = (
@@ -880,8 +883,8 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
         ),
         reverse=True,
     )
-    selected_results: list[dict[str, Any]] = []
-    skipped_results: list[dict[str, Any]] = []
+    selected_results: JsonRows = []
+    skipped_results: JsonRows = []
     scanned_file_count = 0
 
     for path in paths[: max(0, int(max_files_scanned))]:
@@ -893,7 +896,7 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
                 {
                     "plan_path": result.get("plan_path", path.as_posix()),
                     "status": status,
-                    "blockers": list(result.get("blockers") or []),
+                    "blockers": _safe_list(result.get("blockers")),
                     "baseline_signal_count": result.get("baseline_signal_count", 0),
                 }
             )
@@ -906,10 +909,12 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
     blocked_results = [
         row for row in selected_results if row.get("status") != "passed_h3_small_scope_formal_apply_fixture_contract"
     ]
-    changed_signal_count = sum(int(row.get("changed_signal_count") or 0) for row in selected_results)
-    forbidden_delta_count = sum(len(row.get("forbidden_deltas") or []) for row in selected_results)
-    unexplained_delta_count = sum(len(row.get("unexplained_behavior_deltas") or []) for row in selected_results)
-    multi_signal_change_count = sum(1 for row in selected_results if int(row.get("changed_signal_count") or 0) > 1)
+    changed_signal_count = sum(_safe_int(row.get("changed_signal_count")) for row in selected_results)
+    forbidden_delta_count = sum(len(_safe_list(row.get("forbidden_deltas"))) for row in selected_results)
+    unexplained_delta_count = sum(
+        len(_safe_list(row.get("unexplained_behavior_deltas"))) for row in selected_results
+    )
+    multi_signal_change_count = sum(1 for row in selected_results if _safe_int(row.get("changed_signal_count")) > 1)
 
     blockers: list[str] = []
     if valid_count < max(0, int(min_valid_samples)):
@@ -969,14 +974,14 @@ def build_h3_single_signal_formal_apply_real_plan_cache_probe_scan(
 
 def _build_h3_manual_release_decision(
     *,
-    probe_scan: dict[str, Any],
-) -> dict[str, Any]:
+    probe_scan: JsonDict,
+) -> JsonDict:
     scan_passed = str(probe_scan.get("status") or "") == "passed_h3_real_plan_cache_formal_apply_probe_scan"
-    valid_samples = int(probe_scan.get("valid_sample_count") or 0)
-    min_samples = int(probe_scan.get("min_valid_samples") or 3)
-    no_forbidden = int(probe_scan.get("forbidden_delta_count") or 0) == 0
-    no_unexplained = int(probe_scan.get("unexplained_behavior_delta_count") or 0) == 0
-    no_multi_signal = int(probe_scan.get("multi_signal_change_count") or 0) == 0
+    valid_samples = _safe_int(probe_scan.get("valid_sample_count"))
+    min_samples = _safe_int(probe_scan.get("min_valid_samples"), default=3)
+    no_forbidden = _safe_int(probe_scan.get("forbidden_delta_count")) == 0
+    no_unexplained = _safe_int(probe_scan.get("unexplained_behavior_delta_count")) == 0
+    no_multi_signal = _safe_int(probe_scan.get("multi_signal_change_count")) == 0
     ready = bool(scan_passed and valid_samples >= min_samples and no_forbidden and no_unexplained and no_multi_signal)
     blockers: list[str] = []
     if not scan_passed:
@@ -1005,9 +1010,9 @@ def _build_h3_manual_release_decision(
             "probe_scan_status": str(probe_scan.get("status") or ""),
             "valid_sample_count": valid_samples,
             "min_valid_samples": min_samples,
-            "forbidden_delta_count": int(probe_scan.get("forbidden_delta_count") or 0),
-            "unexplained_behavior_delta_count": int(probe_scan.get("unexplained_behavior_delta_count") or 0),
-            "multi_signal_change_count": int(probe_scan.get("multi_signal_change_count") or 0),
+            "forbidden_delta_count": _safe_int(probe_scan.get("forbidden_delta_count")),
+            "unexplained_behavior_delta_count": _safe_int(probe_scan.get("unexplained_behavior_delta_count")),
+            "multi_signal_change_count": _safe_int(probe_scan.get("multi_signal_change_count")),
         },
         "blockers": blockers,
         "profit_improvement_required": False,
@@ -1027,7 +1032,7 @@ def build_h3_apply_candidate_real_plan_cache_diff_scan(
     max_valid_samples: int = 5,
     min_valid_samples: int = 3,
     max_files_scanned: int = 40,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Scan existing official plan caches for bounded H3 candidate scope diffs."""
     root = Path(plan_root)
     min_as_of_date = (
@@ -1042,8 +1047,8 @@ def build_h3_apply_candidate_real_plan_cache_diff_scan(
         ),
         reverse=True,
     )
-    selected_results: list[dict[str, Any]] = []
-    skipped_results: list[dict[str, Any]] = []
+    selected_results: JsonRows = []
+    skipped_results: JsonRows = []
     scanned_file_count = 0
 
     for path in paths[: max(0, int(max_files_scanned))]:
@@ -1055,7 +1060,7 @@ def build_h3_apply_candidate_real_plan_cache_diff_scan(
                 {
                     "plan_path": result.get("plan_path", path.as_posix()),
                     "status": status,
-                    "blockers": list(result.get("blockers") or []),
+                    "blockers": _safe_list(result.get("blockers")),
                     "baseline_signal_count": result.get("baseline_signal_count", 0),
                 }
             )
@@ -1066,9 +1071,9 @@ def build_h3_apply_candidate_real_plan_cache_diff_scan(
 
     valid_count = len(selected_results)
     blocked_results = [row for row in selected_results if row.get("status") != "passed_h3_apply_candidate_dry_run_scope_check"]
-    protected_plan_delta_count = sum(len(row.get("protected_plan_deltas") or []) for row in selected_results)
-    protected_signal_delta_count = sum(len(row.get("protected_signal_deltas") or []) for row in selected_results)
-    candidate_row_count = sum(int(row.get("h3_candidate_row_count") or 0) for row in selected_results)
+    protected_plan_delta_count = sum(len(_safe_list(row.get("protected_plan_deltas"))) for row in selected_results)
+    protected_signal_delta_count = sum(len(_safe_list(row.get("protected_signal_deltas"))) for row in selected_results)
+    candidate_row_count = sum(_safe_int(row.get("h3_candidate_row_count")) for row in selected_results)
 
     blockers: list[str] = []
     if valid_count < max(0, int(min_valid_samples)):
@@ -1133,7 +1138,7 @@ def _feature_scope(feature_cols_by_trader: dict[str, list[str]]) -> tuple[list[s
     return shared, independent
 
 
-def _promotion_capital_blocker(promotion: dict[str, Any]) -> str:
+def _promotion_capital_blocker(promotion: JsonDict) -> str:
     recommendation = _safe_dict(promotion.get("recommendation"))
     if (
         str(recommendation.get("decision") or "") == "propose_pause_and_investigate"
@@ -1393,10 +1398,12 @@ def _build_responsibility_handoff_admission_review(
     real_plan_cache_scan = _safe_dict(payload.get("apply_candidate_real_plan_cache_diff_scan"))
     h3_scope_diff_closed = (
         str(real_plan_cache_scan.get("status") or "") == "passed_h3_real_plan_cache_diff_scan_scope_check"
-        and int(real_plan_cache_scan.get("valid_sample_count") or 0) >= int(real_plan_cache_scan.get("min_valid_samples") or 3)
-        and int(real_plan_cache_scan.get("protected_plan_delta_count") or 0) == 0
-        and int(real_plan_cache_scan.get("protected_signal_delta_count") or 0) == 0
-        and not list(real_plan_cache_scan.get("blockers") or [])
+        and _safe_int(real_plan_cache_scan.get("valid_sample_count")) >= _safe_int(
+            real_plan_cache_scan.get("min_valid_samples"), default=3
+        )
+        and _safe_int(real_plan_cache_scan.get("protected_plan_delta_count")) == 0
+        and _safe_int(real_plan_cache_scan.get("protected_signal_delta_count")) == 0
+        and not _safe_list(real_plan_cache_scan.get("blockers"))
     )
     order_position_scope_signout_review = {
         "status": (
@@ -1682,8 +1689,8 @@ def _build_responsibility_handoff_admission_review(
             "formal_apply_allowed_false",
             "behavior_changed_false",
         ],
-        "protected_plan_delta_count": int(real_plan_cache_scan.get("protected_plan_delta_count") or 0),
-        "protected_signal_delta_count": int(real_plan_cache_scan.get("protected_signal_delta_count") or 0),
+        "protected_plan_delta_count": _safe_int(real_plan_cache_scan.get("protected_plan_delta_count")),
+        "protected_signal_delta_count": _safe_int(real_plan_cache_scan.get("protected_signal_delta_count")),
         "behavior_changed": bool(behavior_changed),
         "formal_apply_allowed": bool(formal_apply_allowed),
         "profit_improvement_required_to_close": False,
@@ -1926,10 +1933,10 @@ def _build_responsibility_handoff_admission_review(
     }
 
 
-def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
+def build_h3_independent_override_readiness_summary(raw: JsonDict | None) -> JsonDict:
     payload = raw if isinstance(raw, dict) else {}
     by_trader_raw = _safe_dict(payload.get("by_trader"))
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     for trader in TRADERS:
         item = _safe_dict(by_trader_raw.get(trader))
         by_trader[trader] = {
@@ -1937,11 +1944,11 @@ def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) 
             "readiness_status": str(item.get("readiness_status") or "missing"),
             "h2_candidate": bool(item.get("h2_candidate")),
             "model_readiness": str(item.get("model_readiness") or ""),
-            "sample_count": int(item.get("sample_count") or 0),
-            "feature_count": int(item.get("feature_count") or 0),
+            "sample_count": _safe_int(item.get("sample_count")),
+            "feature_count": _safe_int(item.get("feature_count")),
             "primary_block_reason": str(item.get("primary_block_reason") or ""),
             "readiness_block_reasons": [
-                str(reason) for reason in list(item.get("readiness_block_reasons") or []) if str(reason)
+                str(reason) for reason in _safe_list(item.get("readiness_block_reasons")) if str(reason)
             ],
         }
     summary = _safe_dict(payload.get("summary"))
@@ -1961,10 +1968,10 @@ def build_h3_independent_override_readiness_summary(raw: dict[str, Any] | None) 
         "formal_holding_decision_override": bool(payload.get("formal_holding_decision_override")),
         "all_trader_enable_policy": str(payload.get("all_trader_enable_policy") or ""),
         "headline": str(summary.get("headline") or ""),
-        "ready_trader_count": int(summary.get("ready_trader_count") or 0),
-        "blocked_trader_count": int(summary.get("blocked_trader_count") or 0),
-        "global_blockers": [str(item) for item in list(payload.get("global_blockers") or []) if str(item)],
-        "shared_feature_count": len(list(payload.get("shared_feature_cols") or [])),
+        "ready_trader_count": _safe_int(summary.get("ready_trader_count")),
+        "blocked_trader_count": _safe_int(summary.get("blocked_trader_count")),
+        "global_blockers": [str(item) for item in _safe_list(payload.get("global_blockers")) if str(item)],
+        "shared_feature_count": len(_safe_list(payload.get("shared_feature_cols"))),
         "feature_scope_mode": str(payload.get("feature_scope_mode") or ""),
         "by_trader": by_trader,
         "artifacts": _safe_dict(payload.get("artifacts")),
@@ -1994,7 +2001,7 @@ def generate_held_action_h3_independent_override_readiness(
     output_root: Path = DEFAULT_OUTPUT_ROOT,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> JsonDict:
     generated_at = _utc_now_iso()
     held_evidence = _safe_dict(
         _try_read_json(input_root / _RUNTIME_TMP_DIR / "held_action_formal_candidate_evidence_last.json")
@@ -2078,7 +2085,7 @@ def generate_held_action_h3_independent_override_readiness(
     )
     manual_release_decision = _build_h3_manual_release_decision(probe_scan=real_plan_apply_probe_scan)
     selected_plan_paths = [
-        str(item) for item in list(real_plan_cache_scan.get("selected_plan_paths") or []) if str(item).strip()
+        str(item) for item in _safe_list(real_plan_cache_scan.get("selected_plan_paths")) if str(item).strip()
     ]
     real_plan_apply_probe = (
         build_h3_single_signal_formal_apply_real_plan_cache_probe(plan_path=selected_plan_paths[0])
@@ -2097,7 +2104,7 @@ def generate_held_action_h3_independent_override_readiness(
         }
     )
 
-    payload = {
+    payload: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": generated_at,
         "status": "blocked_h3_frozen",
@@ -2108,7 +2115,7 @@ def generate_held_action_h3_independent_override_readiness(
         "default_rl_feedback_allowed": bool(rl_feedback_contract.get("default_rl_feedback_allowed")),
         "formal_rl_feedback_allowed": bool(rl_feedback_contract.get("formal_rl_feedback_allowed")),
         "allowed_rl_research_mode": str(rl_feedback_contract.get("allowed_research_mode") or ""),
-        "forbidden_rl_feedback_surfaces": list(rl_feedback_contract.get("forbidden_surfaces") or []),
+            "forbidden_rl_feedback_surfaces": _safe_list(rl_feedback_contract.get("forbidden_surfaces")),
         "global_h3_enable_allowed": False,
         "formal_apply_allowed": False,
         "behavior_changed": False,
@@ -2132,10 +2139,7 @@ def generate_held_action_h3_independent_override_readiness(
         "global_blockers": deduped_global_blockers,
         "h3_candidate_by_trader": h3_candidate_by_trader,
         "readiness_block_reason_by_trader": readiness_block_reason_by_trader,
-        "sample_count_by_trader": {
-            trader: int(sample_count_by_trader.get(trader) or 0)
-            for trader in TRADERS
-        },
+        "sample_count_by_trader": {trader: _safe_int(sample_count_by_trader.get(trader)) for trader in TRADERS},
         "model_readiness_by_trader": {
             trader: str(model_readiness_by_trader.get(trader) or "")
             for trader in TRADERS

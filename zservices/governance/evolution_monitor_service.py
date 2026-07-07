@@ -8,32 +8,37 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex, cast
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 
 from share.types.business_types import TraderType
-from share.utils.runtime_parse_utils import normalize_trader_type, read_json_dict
+from share.utils.runtime_parse_utils import JsonDict, normalize_trader_type, read_json_dict
 
 PAPER_FEEDBACK_LAST = Path("runtime_data/paper_trading_feedback_last.json")
+JsonRows = list[JsonDict]
 
 
-def _extract_paper_feedback_summary() -> dict[str, Any]:
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _extract_paper_feedback_summary() -> JsonDict:
     """Read paper self-feedback SSOT and return a small, UI-safe summary (facts-only)."""
 
     obj = read_json_dict(PAPER_FEEDBACK_LAST)
     if not isinstance(obj, dict) or not obj:
         return {"status": "missing", "path": str(PAPER_FEEDBACK_LAST).replace("\\", "/")}
 
-    paper_raw = obj.get("paper")
-    summ_raw = obj.get("summary")
-    mb_raw = obj.get("metrics_basic")
-    paper: dict[str, Any] = paper_raw if isinstance(paper_raw, dict) else {}
-    summ: dict[str, Any] = summ_raw if isinstance(summ_raw, dict) else {}
-    mb: dict[str, Any] = mb_raw if isinstance(mb_raw, dict) else {}
+    paper = _dict_value(obj.get("paper"))
+    summ = _dict_value(obj.get("summary"))
+    mb = _dict_value(obj.get("metrics_basic"))
 
     return {
         "status": str(obj.get("status") or "unknown"),
@@ -62,11 +67,13 @@ def _now_iso() -> str:
 
 
 def _safe_float(
-    value: str | bytes | bytearray | SupportsFloat | SupportsIndex | None,
+    value: object,
     default: float = 0.0,
 ) -> float:
     """将输入稳健收敛为 float，异常值回退到默认值。"""
     if value is None:
+        return float(default)
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
         return float(default)
     try:
         parsed = float(value)
@@ -93,7 +100,7 @@ class EvolutionMonitorService:
         self._cfg = config or EvolutionMonitorServiceConfig()
 
         # canonical archive (供 Web enhanced 可视化使用): trader_type -> generation -> list[record]
-        self.performance_archive: dict[str, dict[int, list[dict[str, Any]]]] = {}
+        self.performance_archive: dict[str, dict[int, JsonRows]] = {}
         self.current_generation: int = 0
 
         self._last_persist_at: str | None = None
@@ -105,13 +112,13 @@ class EvolutionMonitorService:
         self,
         trader_type: TraderType | str,
         generation: int,
-        performance_record: dict[str, Any],
+        performance_record: Mapping[str, object],
     ) -> None:
         """记录单条代际表现记录（facts-only）。"""
         tt = normalize_trader_type(trader_type)
         gen = int(generation)
 
-        rec = dict(performance_record or {})
+        rec: JsonDict = dict(performance_record or {})
         rec.setdefault("generation", gen)
         rec.setdefault("trader_type", tt)
 
@@ -134,7 +141,7 @@ class EvolutionMonitorService:
 
     def get_fitness_history(self) -> pd.DataFrame:
         """返回适应度历史 DataFrame（供可视化组件直接使用）。"""
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         for tt, gen_map in (self.performance_archive or {}).items():
             if not isinstance(gen_map, dict):
                 continue
@@ -227,7 +234,7 @@ class EvolutionMonitorService:
 
         # 以 trader_type 聚合（facts-only 指标，避免引入新业务规则）
         grouped = df.groupby("trader_type", dropna=False)
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         for tt, g in grouped:
             fitness = pd.to_numeric(g["fitness"], errors="coerce").dropna()
             if fitness.empty:
@@ -275,7 +282,7 @@ class EvolutionMonitorService:
             drop=True
         )
 
-    def get_evolution_summary(self, time_range: object | None = None) -> dict[str, Any]:
+    def get_evolution_summary(self, time_range: object | None = None) -> JsonDict:
         """返回概览摘要（供 Web 页面展示；字段兼容 EvolutionSummaryStats）。"""
         _ = time_range  # 当前实现仅提供"全量事实"的轻量汇总
         df = self.get_fitness_history()
@@ -337,7 +344,7 @@ class EvolutionMonitorService:
         except (KeyError, TypeError, ValueError):
             last_update = None
 
-        out = {
+        out: JsonDict = {
             "total_generations": total_generations,
             "active_tribes": active_tribes,
             "best_overall_fitness": best_overall_fitness,
@@ -385,13 +392,13 @@ class EvolutionMonitorService:
         if not isinstance(archive, dict):
             return
 
-        loaded: dict[str, dict[int, list[dict[str, Any]]]] = {}
+        loaded: dict[str, dict[int, JsonRows]] = {}
         current_gen = 0
         for tt, gen_map in archive.items():
             if not isinstance(gen_map, dict):
                 continue
             tt_key = str(tt).strip().lower()
-            out_gen_map: dict[int, list[dict[str, Any]]] = {}
+            out_gen_map: dict[int, JsonRows] = {}
             for gen_str, recs in gen_map.items():
                 try:
                     gen = int(gen_str)
@@ -399,7 +406,7 @@ class EvolutionMonitorService:
                     continue
                 if not isinstance(recs, list):
                     continue
-                out_gen_map[gen] = [dict(cast(dict[str, Any], r)) for r in recs if isinstance(r, dict)]
+                out_gen_map[gen] = [_dict_value(r) for r in recs if isinstance(r, dict)]
                 if gen > current_gen:
                     current_gen = gen
             if out_gen_map:

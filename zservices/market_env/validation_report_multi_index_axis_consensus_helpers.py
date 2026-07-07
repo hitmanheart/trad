@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import numpy as np
 import pandas as pd
 
@@ -24,6 +22,9 @@ from zservices.market_env.validation_report_utils import (
     _short_run_context_mask,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 def _rate_level(value: float | None) -> str:
     if value is None:
@@ -37,7 +38,7 @@ def _rate_level(value: float | None) -> str:
     return "low"
 
 
-def _top_mismatches(predicted: pd.Series, proxy: pd.Series, *, limit: int = 5) -> list[dict[str, Any]]:
+def _top_mismatches(predicted: pd.Series, proxy: pd.Series, *, limit: int = 5) -> JsonRows:
     subset = pd.DataFrame({"predicted": predicted, "proxy": proxy})
     subset = subset[(subset["predicted"] != subset["proxy"]) & subset["proxy"].notna()]
     if subset.empty:
@@ -59,11 +60,11 @@ def _top_mismatches(predicted: pd.Series, proxy: pd.Series, *, limit: int = 5) -
     ]
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
@@ -71,12 +72,12 @@ def _merge_high_position_medium_neutral_detail(
     merged_counts: dict[str, int],
     *,
     merged_expression_counts: dict[str, int],
-    low_confidence_high_position_detail: dict[str, Any] | None,
+    low_confidence_high_position_detail: JsonDict | None,
     high_position_medium_count: int,
     weighted_high_position_confidence_sum: float,
     weighted_high_position_confidence_weight: int,
     sample_count: int,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if not merged_counts and high_position_medium_count <= 0:
         return None
     dominant_high_position_read = (
@@ -129,7 +130,7 @@ def _build_axis_driver_breakdown(
     semantic_mismatch: pd.Series,
     guard_mask: pd.Series,
     short_run_le_2d_rate: float | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     sample_count = int(len(frame_window))
     volatility_state = (
         frame_window["market_volatility_state"].astype(str).str.lower()
@@ -240,7 +241,7 @@ def _build_neutral_boundary_fact_classification(
     group: pd.DataFrame,
     predicted: str,
     proxy: str,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if predicted != "low_volatility" or proxy != "neutral":
         return None
     sample_count = int(len(group))
@@ -354,7 +355,7 @@ def _build_high_position_medium_neutral_detail(
     turn_context: pd.Series,
     short_run_context: pd.Series,
     rsi_move: pd.Series,
-) -> dict[str, Any]:
+) -> JsonDict:
     sample_count = int(len(group))
     high_position_medium = medium_mask & near_high
     high_position_medium_count = int(high_position_medium.sum())
@@ -472,7 +473,7 @@ def _build_medium_volatility_neutral_boundary_detail(
     low_confidence: pd.Series,
     turn_context: pd.Series,
     short_run_context: pd.Series,
-) -> dict[str, Any]:
+) -> JsonDict:
     sample_count = int(len(group))
     medium_mask = volatility_state.eq("medium")
     medium_count = int(medium_mask.sum())
@@ -576,10 +577,10 @@ def _build_medium_volatility_neutral_boundary_detail(
 
 
 def _merge_neutral_boundary_fact_classifications(
-    pair_rows: list[dict[str, Any]],
+    pair_rows: JsonRows,
     *,
     total_count: int,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     merged_counts: dict[str, int] = {}
     merged_low_confidence_detail_counts: dict[str, int] = {}
     merged_medium_volatility_detail_counts: dict[str, int] = {}
@@ -598,81 +599,86 @@ def _merge_neutral_boundary_fact_classifications(
     weighted_high_position_confidence_sum = 0.0
     weighted_high_position_confidence_weight = 0
     for row in pair_rows:
-        classification = row.get("neutral_boundary_fact_classification")
-        if not isinstance(classification, dict):
+        classification = _dict_or_empty(row.get("neutral_boundary_fact_classification"))
+        if not classification:
             continue
-        counts = classification.get("classification_counts")
-        if not isinstance(counts, dict):
+        counts = _dict_or_empty(classification.get("classification_counts"))
+        if not counts:
             continue
         for key, value in counts.items():
-            merged_counts[str(key)] = int(merged_counts.get(str(key), 0) + int(value or 0))
-        detail = classification.get("low_confidence_detail")
-        if not isinstance(detail, dict):
+            merged_counts[str(key)] = int(merged_counts.get(str(key), 0) + int(_safe_float(value) or 0))
+        detail = _dict_or_empty(classification.get("low_confidence_detail"))
+        if not detail:
             continue
-        low_confidence_detail_count += int(detail.get("low_confidence_count") or 0)
+        low_confidence_detail_count += int(_safe_float(detail.get("low_confidence_count")) or 0)
         detail_counts = _dict_or_empty(detail.get("breakdown_counts"))
         for key, value in detail_counts.items():
             merged_low_confidence_detail_counts[str(key)] = int(
-                merged_low_confidence_detail_counts.get(str(key), 0) + int(value or 0)
+                merged_low_confidence_detail_counts.get(str(key), 0) + int(_safe_float(value) or 0)
             )
         mean_confidence = _safe_float(detail.get("market_env_confidence_mean_within_low_confidence"))
-        detail_weight = int(detail.get("low_confidence_count") or 0)
+        detail_weight = int(_safe_float(detail.get("low_confidence_count")) or 0)
         if mean_confidence is not None and detail_weight > 0:
             weighted_confidence_sum += float(mean_confidence) * detail_weight
             weighted_confidence_weight += detail_weight
-        medium_detail = classification.get("medium_volatility_detail")
-        if not isinstance(medium_detail, dict):
+        medium_detail = _dict_or_empty(classification.get("medium_volatility_detail"))
+        if not medium_detail:
             continue
-        medium_volatility_detail_count += int(medium_detail.get("medium_volatility_count") or 0)
+        medium_volatility_detail_count += int(_safe_float(medium_detail.get("medium_volatility_count")) or 0)
         medium_counts = _dict_or_empty(medium_detail.get("breakdown_counts"))
         for key, value in medium_counts.items():
             merged_medium_volatility_detail_counts[str(key)] = int(
-                merged_medium_volatility_detail_counts.get(str(key), 0) + int(value or 0)
+                merged_medium_volatility_detail_counts.get(str(key), 0) + int(_safe_float(value) or 0)
             )
         medium_mean_confidence = _safe_float(
             medium_detail.get("market_env_confidence_mean_within_medium_volatility")
         )
-        medium_detail_weight = int(medium_detail.get("medium_volatility_count") or 0)
+        medium_detail_weight = int(_safe_float(medium_detail.get("medium_volatility_count")) or 0)
         if medium_mean_confidence is not None and medium_detail_weight > 0:
             weighted_medium_confidence_sum += float(medium_mean_confidence) * medium_detail_weight
             weighted_medium_confidence_weight += medium_detail_weight
-        high_position_detail = medium_detail.get("high_position_medium_neutral_detail")
-        if not isinstance(high_position_detail, dict):
+        high_position_detail = _dict_or_empty(medium_detail.get("high_position_medium_neutral_detail"))
+        if not high_position_detail:
             continue
-        high_position_medium_detail_count += int(high_position_detail.get("high_position_medium_count") or 0)
-        low_confidence_high_position_detail = high_position_detail.get(
-            "low_confidence_high_position_detail"
+        high_position_medium_detail_count += int(
+            _safe_float(high_position_detail.get("high_position_medium_count")) or 0
+        )
+        low_confidence_high_position_detail = _dict_or_empty(
+            high_position_detail.get("low_confidence_high_position_detail")
         )
         high_position_counts = _dict_or_empty(high_position_detail.get("breakdown_counts"))
         for key, value in high_position_counts.items():
             merged_high_position_medium_detail_counts[str(key)] = int(
-                merged_high_position_medium_detail_counts.get(str(key), 0) + int(value or 0)
+                merged_high_position_medium_detail_counts.get(str(key), 0) + int(_safe_float(value) or 0)
             )
         expression_counts = _dict_or_empty(high_position_detail.get("candidate_expression_counts"))
         for key, value in expression_counts.items():
             merged_high_position_medium_expression_counts[str(key)] = int(
-                merged_high_position_medium_expression_counts.get(str(key), 0) + int(value or 0)
+                merged_high_position_medium_expression_counts.get(str(key), 0) + int(_safe_float(value) or 0)
             )
         high_position_mean_confidence = _safe_float(
             high_position_detail.get("market_env_confidence_mean_within_high_position_medium")
         )
-        high_position_weight = int(high_position_detail.get("high_position_medium_count") or 0)
+        high_position_weight = int(_safe_float(high_position_detail.get("high_position_medium_count")) or 0)
         if high_position_mean_confidence is not None and high_position_weight > 0:
             weighted_high_position_confidence_sum += float(high_position_mean_confidence) * high_position_weight
             weighted_high_position_confidence_weight += high_position_weight
-        if isinstance(low_confidence_high_position_detail, dict):
+        if low_confidence_high_position_detail:
             low_confidence_high_position_detail_count += int(
-                low_confidence_high_position_detail.get("low_confidence_high_position_count") or 0
+                _safe_float(
+                    low_confidence_high_position_detail.get("low_confidence_high_position_count")
+                )
+                or 0
             )
             low_confidence_counts = _dict_or_empty(low_confidence_high_position_detail.get("breakdown_counts"))
             low_confidence_read_counts = _dict_or_empty(low_confidence_high_position_detail.get("candidate_read_counts"))
             for key, value in low_confidence_counts.items():
                 merged_low_confidence_high_position_counts[str(key)] = int(
-                    merged_low_confidence_high_position_counts.get(str(key), 0) + int(value or 0)
+                    merged_low_confidence_high_position_counts.get(str(key), 0) + int(_safe_float(value) or 0)
                 )
             for key, value in low_confidence_read_counts.items():
                 merged_low_confidence_high_position_read_counts[str(key)] = int(
-                    merged_low_confidence_high_position_read_counts.get(str(key), 0) + int(value or 0)
+                    merged_low_confidence_high_position_read_counts.get(str(key), 0) + int(_safe_float(value) or 0)
                 )
     if not merged_counts:
         return None
@@ -746,9 +752,9 @@ def _merge_medium_volatility_neutral_boundary_detail(
     medium_volatility_count: int,
     weighted_medium_confidence_sum: float,
     weighted_medium_confidence_weight: int,
-    high_position_medium_detail: dict[str, Any] | None,
+    high_position_medium_detail: JsonDict | None,
     sample_count: int,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if not merged_counts and medium_volatility_count <= 0:
         return None
     dominant_medium_volatility_subreason = (
@@ -785,30 +791,32 @@ def _merge_medium_volatility_neutral_boundary_detail(
     }
 
 
-def _axis_driver_row_by_axis(axis_driver: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def _axis_driver_row_by_axis(axis_driver: JsonDict) -> dict[str, JsonDict]:
     rows = _list_or_empty(axis_driver.get("driver_priorities"))
-    return {
-        str(row.get("axis") or ""): row
-        for row in rows
-        if isinstance(row, dict) and str(row.get("axis") or "")
-    }
+    out: dict[str, JsonDict] = {}
+    for item in rows:
+        row = _dict_or_empty(item)
+        axis = str(row.get("axis") or "")
+        if axis:
+            out[axis] = row
+    return out
 
 
-def _build_multi_window_axis_driver_summary(windows: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_multi_window_axis_driver_summary(windows: JsonRows) -> JsonDict:
     top_axis_counts: dict[str, int] = {}
     axis_rates: dict[str, list[float]] = {}
     axis_high_or_severe_counts: dict[str, int] = {}
-    window_top_drivers: list[dict[str, Any]] = []
+    window_top_drivers: JsonRows = []
     mismatch_pair_counts: dict[tuple[str, str], int] = {}
     mismatch_pair_windows: dict[tuple[str, str], set[int]] = {}
-    mismatch_window_rows: list[dict[str, Any]] = []
+    mismatch_window_rows: JsonRows = []
     for window in windows:
         axis_driver = _dict_or_empty(window.get("axis_driver_breakdown"))
         axis_driver_rows = _axis_driver_row_by_axis(axis_driver)
         top_axis = str(axis_driver.get("top_driver_axis") or "")
         if top_axis:
             top_axis_counts[top_axis] = int(top_axis_counts.get(top_axis, 0) + 1)
-        lookback = int(window.get("lookback_trade_days") or 0)
+        lookback = int(_safe_float(window.get("lookback_trade_days")) or 0)
         window_top_drivers.append(
             {
                 "lookback_trade_days": lookback,
@@ -836,10 +844,16 @@ def _build_multi_window_axis_driver_summary(windows: list[dict[str, Any]]) -> di
             }
         )
         for mismatch in mismatches:
-            if not isinstance(mismatch, dict):
+            mismatch_row = _dict_or_empty(mismatch)
+            if not mismatch_row:
                 continue
-            key = (str(mismatch.get("predicted") or ""), str(mismatch.get("proxy") or ""))
-            mismatch_pair_counts[key] = int(mismatch_pair_counts.get(key, 0) + int(mismatch.get("count") or 0))
+            key = (
+                str(mismatch_row.get("predicted") or ""),
+                str(mismatch_row.get("proxy") or ""),
+            )
+            mismatch_pair_counts[key] = int(
+                mismatch_pair_counts.get(key, 0) + int(_safe_float(mismatch_row.get("count")) or 0)
+            )
             mismatch_pair_windows.setdefault(key, set()).add(lookback)
 
     axis_mean_rates = {
@@ -909,18 +923,19 @@ def _build_multi_window_axis_driver_summary(windows: list[dict[str, Any]]) -> di
     }
 
 
-def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) -> dict[str, Any]:
-    rows: list[dict[str, Any]] = []
+def _build_multi_index_axis_consensus_review(by_index_symbol: JsonDict) -> JsonDict:
+    rows: JsonRows = []
     axis_index_counts: dict[str, int] = {}
     axis_window_counts: dict[str, int] = {}
     mismatch_pair_counts: dict[tuple[str, str], int] = {}
     mismatch_pair_index_symbols: dict[tuple[str, str], set[str]] = {}
     mismatch_pair_window_counts: dict[tuple[str, str], int] = {}
-    mismatch_fact_profile_rows: list[dict[str, Any]] = []
+    mismatch_fact_profile_rows: JsonRows = []
     for symbol, payload in by_index_symbol.items():
-        if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
+        payload_row = _dict_or_empty(payload)
+        if not payload_row or str(payload_row.get("status") or "") != "ok":
             continue
-        state_axis = _dict_or_empty(payload.get("market_state_axis_review"))
+        state_axis = _dict_or_empty(payload_row.get("market_state_axis_review"))
         historical_window_stability = _dict_or_empty(state_axis.get("historical_window_stability"))
         window_summary = _dict_or_empty(historical_window_stability.get("multi_window_axis_driver_summary"))
         if not window_summary:
@@ -930,31 +945,37 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
         if top_counts:
             dominant_axis = max(
                 top_counts.items(),
-                key=lambda item: (int(item[1] or 0), str(item[0])),
+                key=lambda item: (int(_safe_float(item[1]) or 0), str(item[0])),
             )[0]
         if dominant_axis:
             axis_index_counts[dominant_axis] = int(axis_index_counts.get(dominant_axis, 0) + 1)
         for axis, count in top_counts.items():
-            axis_window_counts[str(axis)] = int(axis_window_counts.get(str(axis), 0) + int(count or 0))
+            axis_window_counts[str(axis)] = int(
+                axis_window_counts.get(str(axis), 0) + int(_safe_float(count) or 0)
+            )
         mismatch_pairs = _list_or_empty(window_summary.get("semantic_mismatch_pair_summary"))
         for pair in mismatch_pairs:
-            if not isinstance(pair, dict):
+            pair_row = _dict_or_empty(pair)
+            if not pair_row:
                 continue
-            key = (str(pair.get("predicted") or ""), str(pair.get("proxy") or ""))
-            mismatch_pair_counts[key] = int(mismatch_pair_counts.get(key, 0) + int(pair.get("total_count") or 0))
+            key = (str(pair_row.get("predicted") or ""), str(pair_row.get("proxy") or ""))
+            mismatch_pair_counts[key] = int(
+                mismatch_pair_counts.get(key, 0) + int(_safe_float(pair_row.get("total_count")) or 0)
+            )
             mismatch_pair_window_counts[key] = int(
-                mismatch_pair_window_counts.get(key, 0) + int(pair.get("window_count") or 0)
+                mismatch_pair_window_counts.get(key, 0) + int(_safe_float(pair_row.get("window_count")) or 0)
             )
             mismatch_pair_index_symbols.setdefault(key, set()).add(str(symbol))
         fact_profile = _dict_or_empty(historical_window_stability.get("semantic_mismatch_fact_profile"))
         fact_pairs = _list_or_empty(fact_profile.get("pairs"))
         for pair in fact_pairs:
-            if not isinstance(pair, dict):
+            pair_row = _dict_or_empty(pair)
+            if not pair_row:
                 continue
             mismatch_fact_profile_rows.append(
                 {
                     "index_symbol": str(symbol),
-                    **pair,
+                    **pair_row,
                 }
             )
         rows.append(
@@ -994,13 +1015,13 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
             ),
         )[:10]
     ]
-    fact_profile_by_pair: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    fact_profile_by_pair: dict[tuple[str, str], JsonRows] = {}
     for row in mismatch_fact_profile_rows:
         key = (str(row.get("predicted") or ""), str(row.get("proxy") or ""))
         if key[0] and key[1]:
             fact_profile_by_pair.setdefault(key, []).append(row)
 
-    fact_profile_pair_summary: list[dict[str, Any]] = []
+    fact_profile_pair_summary: JsonRows = []
     weighted_metric_keys = (
         "market_trend_strength_mean",
         "market_env_confidence_mean",
@@ -1011,15 +1032,15 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
         "short_run_context_rate",
     )
     for (predicted, proxy), pair_rows in fact_profile_by_pair.items():
-        total_count = int(sum(int(row.get("sample_count") or 0) for row in pair_rows))
+        total_count = int(sum(int(_safe_float(row.get("sample_count")) or 0) for row in pair_rows))
         merged_distribution: dict[str, int] = {}
         for row in pair_rows:
             distribution = _dict_or_empty(row.get("market_volatility_state_distribution"))
             for state, count in distribution.items():
                 merged_distribution[str(state)] = int(
-                    merged_distribution.get(str(state), 0) + int(count or 0)
+                    merged_distribution.get(str(state), 0) + int(_safe_float(count) or 0)
                 )
-        summary_row: dict[str, Any] = {
+        summary_row: JsonDict = {
             "predicted": predicted,
             "proxy": proxy,
             "sample_count": total_count,
@@ -1039,7 +1060,7 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
             denominator = 0
             for row in pair_rows:
                 value = _safe_float(row.get(metric))
-                weight = int(row.get("sample_count") or 0)
+                weight = int(_safe_float(row.get("sample_count")) or 0)
                 if value is None or weight <= 0:
                     continue
                 numerator += float(value) * weight
@@ -1053,8 +1074,8 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
     fact_profile_pair_summary = sorted(
         fact_profile_pair_summary,
         key=lambda item: (
-            -int(item.get("index_count") or 0),
-            -int(item.get("sample_count") or 0),
+            -int(_safe_float(item.get("index_count")) or 0),
+            -int(_safe_float(item.get("sample_count")) or 0),
             str(item.get("predicted") or ""),
             str(item.get("proxy") or ""),
         ),
@@ -1065,7 +1086,7 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
         if predicted:
             probability_top1_label_totals[predicted] = int(
                 probability_top1_label_totals.get(predicted, 0)
-                + int(row.get("sample_count") or 0)
+                + int(_safe_float(row.get("sample_count")) or 0)
             )
     return {
         "status": "candidate_observing",
@@ -1089,7 +1110,10 @@ def _build_multi_index_axis_consensus_review(by_index_symbol: dict[str, Any]) ->
             "pair_summary": fact_profile_pair_summary,
             "pairs": sorted(
                 mismatch_fact_profile_rows,
-                key=lambda item: (-int(item.get("sample_count") or 0), str(item.get("index_symbol") or "")),
+                key=lambda item: (
+                    -int(_safe_float(item.get("sample_count")) or 0),
+                    str(item.get("index_symbol") or ""),
+                ),
             )[:20],
             "human_read": "跨指数保留高频错配画像明细，便于看同一错配在不同指数上是否有类似事实特征。",
             "must_not_read_as": [

@@ -4,8 +4,9 @@
 遵循适配器模式，提供统一的验证缓存管理服务。
 """
 
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol
 
 from share.interfaces import (
     CacheScope,
@@ -15,6 +16,32 @@ from share.interfaces import (
     ValidationStatus,
 )
 from zinfra.logging import get_logger
+
+JsonDict = dict[str, object]
+
+
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    if not isinstance(value, (str, int, float)):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, (str, int, float)):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class _ValidationCacheBackend(Protocol):
@@ -36,7 +63,7 @@ class _ValidationCacheBackend(Protocol):
         rules: list[str],
     ) -> object | None: ...
 
-    def get_cache_stats(self) -> dict[str, Any]: ...
+    def get_cache_stats(self) -> JsonDict: ...
 
 
 class ValidationCacheManagerImpl(IValidationCacheManager):
@@ -248,17 +275,19 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
 
             # 调用底层服务获取统计信息
             if self._validation_cache_manager:
-                stats_data = self._validation_cache_manager.get_cache_stats()
+                stats_data = _dict_value(self._validation_cache_manager.get_cache_stats())
 
                 # 计算总条目数
-                total_entries = stats_data.get("cache_hits", 0) + stats_data.get("cache_misses", 0)
+                hit_count = _int_value(stats_data.get("cache_hits"))
+                miss_count = _int_value(stats_data.get("cache_misses"))
+                total_entries = hit_count + miss_count
 
                 # 构造统计信息对象
                 return ValidationCacheStats(
                     total_entries=total_entries,
-                    hit_count=stats_data.get("cache_hits", 0),
-                    miss_count=stats_data.get("cache_misses", 0),
-                    hit_rate=stats_data.get("hit_rate", 0.0),
+                    hit_count=hit_count,
+                    miss_count=miss_count,
+                    hit_rate=_float_value(stats_data.get("hit_rate")),
                     cache_size_bytes=0,
                     expired_entries=0,
                     last_cleanup=datetime.now(),
@@ -319,7 +348,7 @@ class ValidationCacheManagerImpl(IValidationCacheManager):
         # 简单实现
         return False
 
-    def update_cache_metadata(self, cache_key: str, metadata: dict[str, Any]) -> bool:
+    def update_cache_metadata(self, cache_key: str, metadata: Mapping[str, object]) -> bool:
         """更新缓存元数据
 
         Args:

@@ -5,51 +5,22 @@
 """
 
 from __future__ import annotations
-from zinfra.logging import get_logger
 
-# 为保持迁移最小风险，这里复用与原文件一致的导入集合（后续可再收敛）。
 import logging
-import functools
-import hashlib
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
-from enum import Enum
-from pathlib import Path
-from typing import Any, TYPE_CHECKING, TypedDict, cast
-
-from zservices.trading.universe_resolver import AssetType, UniverseResolver
-from zservices.trading.calendar_service import CalendarSource, get_calendar_service
+from typing import TYPE_CHECKING
 
 from share.types import DataType as GapDataType
-from share.exceptions import (
-    GapAnalysisException,
-    ValidationError as KernelValidationError,  # noqa: F401
-)
-from zinfra.exceptions import BusinessLogicError
-from zinfra.base.audit import generate_trace_id
-from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
-from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
 
-from zservices.data.data_baseline_service import (
-    DataBaseline,
-    DataType as BaselineDataType,
-    get_data_baseline_service,
-)
-from zservices.data.gap_analysis.audit import audit_logger
-from zservices.data.gap_analysis.defaults import (
-    _clone_default_estimation_params,
-    _clone_default_gate_thresholds,
-)
-from zservices.data.gap_analysis.types import GateDecision, GapAnalysisResult, GapInfo
+from zservices.data.gap_analysis.types import GateDecision, GapInfo, JsonDict
 
-_module_logger = get_logger(__name__)
+if TYPE_CHECKING:
+    from zservices.data.gap_analysis.defaults import _EstimationParams
 
 
 class GapAnalysisGateMixin:
     if TYPE_CHECKING:
-        estimation_params: dict[str, Any]
-        gate_thresholds: dict[str, Any]
+        estimation_params: dict[str, _EstimationParams]
+        gate_thresholds: dict[str, int]
         logger: logging.Logger
 
     def _estimate_download_requirements(self, gaps: list[GapInfo], data_type: GapDataType) -> tuple[float, int]:
@@ -118,8 +89,10 @@ class GapAnalysisGateMixin:
         """做出Gate决策"""
         # ===== 临时调试日志 START =====
         self.logger.debug(
-            f"🚪 [GATE-DECISION] 评估下载请求: gaps={len(gaps)}, "
-            f"time={estimated_time:.1f}min, volume={estimated_volume}MB"
+            "🚪 [GATE-DECISION] 评估下载请求: gaps=%s, time=%.1fmin, volume=%sMB",
+            len(gaps),
+            estimated_time,
+            estimated_volume,
         )
         # ===== 临时调试日志 END =====
 
@@ -127,19 +100,19 @@ class GapAnalysisGateMixin:
         if len(gaps) >= self.gate_thresholds["max_gaps_block"]:
             decision_msg = f"缺口数量过多({len(gaps)}),超过阻塞阈值"
             # ===== 临时调试日志 START =====
-            self.logger.warning(f"❌ [GATE-DECISION] BLOCK: {decision_msg}")
+            self.logger.warning("❌ [GATE-DECISION] BLOCK: %s", decision_msg)
             # ===== 临时调试日志 END =====
             return GateDecision.BLOCK, decision_msg
         if estimated_time >= self.gate_thresholds["max_time_block_minutes"]:
             decision_msg = f"预估时间过长({estimated_time:.1f}分钟),超过阻塞阈值"
             # ===== 临时调试日志 START =====
-            self.logger.warning(f"❌ [GATE-DECISION] BLOCK: {decision_msg}")
+            self.logger.warning("❌ [GATE-DECISION] BLOCK: %s", decision_msg)
             # ===== 临时调试日志 END =====
             return GateDecision.BLOCK, decision_msg
         if estimated_volume >= self.gate_thresholds["max_volume_block_mb"]:
             decision_msg = f"预估数据量过大({estimated_volume}MB),超过阻塞阈值"
             # ===== 临时调试日志 START =====
-            self.logger.warning(f"❌ [GATE-DECISION] BLOCK: {decision_msg}")
+            self.logger.warning("❌ [GATE-DECISION] BLOCK: %s", decision_msg)
             # ===== 临时调试日志 END =====
             return GateDecision.BLOCK, decision_msg
         # 检查单个标的的最大缺口天数
@@ -147,7 +120,7 @@ class GapAnalysisGateMixin:
         if max_symbol_gap_days >= self.gate_thresholds["max_symbol_gap_days_block"]:
             decision_msg = f"单个标的缺口天数过多({max_symbol_gap_days}),超过阻塞阈值"
             # ===== 临时调试日志 START =====
-            self.logger.warning(f"❌ [GATE-DECISION] BLOCK: {decision_msg}")
+            self.logger.warning("❌ [GATE-DECISION] BLOCK: %s", decision_msg)
             # ===== 临时调试日志 END =====
             return GateDecision.BLOCK, decision_msg
         # 检查警告阈值
@@ -157,12 +130,12 @@ class GapAnalysisGateMixin:
             max_symbol_gap_days >= self.gate_thresholds["max_symbol_gap_days_warn"]):
             decision_msg = "存在较多缺口,建议分批处理"
             # ===== 临时调试日志 START =====
-            self.logger.info(f"⚠️ [GATE-DECISION] WARN: {decision_msg}")
+            self.logger.info("⚠️ [GATE-DECISION] WARN: %s", decision_msg)
             # ===== 临时调试日志 END =====
             return GateDecision.WARN, decision_msg
 
         # ===== 临时调试日志 START =====
-        self.logger.info(f"✅ [GATE-DECISION] PASS: 缺口分析通过,可以进行下载")
+        self.logger.info("✅ [GATE-DECISION] PASS: 缺口分析通过,可以进行下载")
         # ===== 临时调试日志 END =====
         return GateDecision.PASS, "缺口分析通过,可以进行下载"
 
@@ -172,7 +145,7 @@ class GapAnalysisGateMixin:
         gaps: list[GapInfo],
         data_type: GapDataType,
         use_full_market: bool,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """生成诊断信息"""
         if not target_symbols:
             return self._diagnose_empty_stock_pool(data_type, use_full_market)
@@ -200,10 +173,10 @@ class GapAnalysisGateMixin:
             "suggestions": suggestions,
         }
 
-    def _diagnose_empty_stock_pool(self, data_type: GapDataType, use_full_market: bool) -> dict[str, Any]:
+    def _diagnose_empty_stock_pool(self, data_type: GapDataType, use_full_market: bool) -> JsonDict:
         """诊断空标的池"""
         suggestions: list[str] = []
-        diagnosis: dict[str, Any] = {
+        diagnosis: JsonDict = {
             "status": "warning",
             "message": "Symbol universe is empty; gap analysis cannot proceed",
             "suggestions": suggestions,
@@ -215,7 +188,7 @@ class GapAnalysisGateMixin:
             suggestions.append("Provide explicit symbol list")
         return diagnosis
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置"""
         return {
             "cache_ttl_seconds": 3600,  # 缓存1小时

@@ -11,7 +11,6 @@ import shutil
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -40,12 +39,12 @@ class ModelVersion:
     config_hash: str
     created_at: datetime
     training_data_hash: str
-    # 运行时会混合存放：核心指标（float）+ 配置快照（dict）等；类型上用 Any 收敛为真实语义。
-    performance_metrics: dict[str, Any]
+    # 运行时会混合存放：核心指标（float）+ 配置快照（dict）等 JSON-like payload。
+    performance_metrics: dict[str, object]
     model_size_mb: float
     description: str = ""
     tags: list[str] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.tags is None:
@@ -60,7 +59,7 @@ class TrainingJob:
 
     job_id: str
     model_type: str
-    config: dict[str, Any]
+    config: dict[str, object]
     status: str  # pending, running, completed, failed
     created_at: datetime
     started_at: datetime | None = None
@@ -203,7 +202,7 @@ class ModelRegistry:
         self._save_training_jobs()
         logger.info("创建训练任务: %s", job.job_id)
 
-    def update_training_job(self, job_id: str, updates: dict[str, Any]) -> bool:
+    def update_training_job(self, job_id: str, updates: dict[str, object]) -> bool:
         """更新训练任务"""
         if job_id in self.training_jobs:
             job = self.training_jobs[job_id]
@@ -507,7 +506,7 @@ class ModelManager:
 
         try:
             # 重建配置
-            config_data: Any = version.performance_metrics.get("config", {})
+            config_data: object = version.performance_metrics.get("config", {})
             if isinstance(config_data, dict):
                 config = ModelConfig(**config_data)
             else:
@@ -565,7 +564,7 @@ class ModelManager:
 
         return results
 
-    def get_model_lineage(self, version_id: str) -> dict[str, Any]:
+    def get_model_lineage(self, version_id: str) -> dict[str, object]:
         """获取模型血缘关系"""
 
         version = self.registry.get_version(version_id)

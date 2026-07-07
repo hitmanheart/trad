@@ -8,14 +8,20 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
+from zservices.preflight import rl_attribution_service
 from zservices.preflight.rl_attribution_service import generate_rl_attribution
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def test_rl_attribution_keeps_typed_payload_boundary() -> None:
+    hints = get_type_hints(generate_rl_attribution)
+    assert hints["return"] is rl_attribution_service.RlAttributionPayload
 
 
 def test_generate_rl_attribution_builds_minimal_summary_and_writes_history(tmp_path: Path) -> None:

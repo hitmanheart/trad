@@ -11,7 +11,7 @@
 """
 
 from datetime import datetime
-from typing import Any, TypedDict, cast
+from typing import TypedDict
 
 from share.types import DataType
 from zinfra.base.audit import generate_trace_id
@@ -31,6 +31,9 @@ class _DownloadMetrics(TypedDict):
     last_download_time: str | None
     average_download_time: float
     total_download_time: float
+
+
+JsonDict = dict[str, object]
 from zservices.monitoring.data_status_checker import DataStatusChecker
 
 ADAPTER_OPERATION_EXCEPTIONS = (
@@ -162,7 +165,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             )
         return self._status_checker
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         """执行具体的健康检查逻辑
 
         Returns:
@@ -174,7 +177,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
             downloader = self._get_facade()
 
             # 基本健康检查
-            health_info = {
+            health_info: JsonDict = {
                 "status": ServiceHealthStatus.HEALTHY,
                 "downloader_available": downloader is not None,
                 "metrics": self._metrics.copy(),
@@ -207,7 +210,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         start_date: datetime | None = None,
         end_date: datetime | None = None,
         **kwargs: object,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """下载股票数据（带治理增强）
         Args:
             symbols: 股票代码列表
@@ -253,7 +256,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
                 trace_id=trace_id,
             )
             status = raw.get("status", "unknown")
-            result = {
+            result: JsonDict = {
                 "success": status in {"completed", "dry_run"},
                 "status": status,
                 "symbols_count": len(symbols),
@@ -263,7 +266,11 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
             # 更新性能指标
             download_time = (datetime.now() - start_time).total_seconds()
-            self._update_metrics(success=result.get("success", False), download_time=download_time)
+            success_raw = result.get("success", False)
+            self._update_metrics(
+                success=success_raw if isinstance(success_raw, bool) else False,
+                download_time=download_time,
+            )
 
             # 审计下载结果
             self.audit_operation(
@@ -307,7 +314,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         symbols: list[str] | None = None,
         use_full_market: bool = True,
         data_type: str = "stock",
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """分析数据缺口（带治理增强）
         Args:
             symbols: 股票代码列表
@@ -350,20 +357,25 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
                 use_full_market=use_full_market,
                 trace_id=trace_id,
             )
+            result_payload: JsonDict = {str(key): value for key, value in result.items()}
+            diagnosis = result_payload.get("diagnosis")
+            diagnosis_status = (
+                str(diagnosis.get("status", "unknown")) if isinstance(diagnosis, dict) else "unknown"
+            )
 
             # 审计分析结果
             self.audit_operation(
                 operation="analyze_data_gaps_complete",
                 data={
-                    "total_symbols": result.get("total_symbols", 0),
-                    "total_gaps": result.get("total_gaps", 0),
-                    "estimated_time": result.get("estimated_time", 0),
-                    "diagnosis_status": result.get("diagnosis", {}).get("status", "unknown"),
+                    "total_symbols": result_payload.get("total_symbols", 0),
+                    "total_gaps": result_payload.get("total_gaps", 0),
+                    "estimated_time": result_payload.get("estimated_time", 0),
+                    "diagnosis_status": diagnosis_status,
                 },
                 trace_id=trace_id,
             )
 
-            return result
+            return result_payload
 
         except ADAPTER_OPERATION_EXCEPTIONS as e:
             # 审计异常
@@ -376,7 +388,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
 
             raise
 
-    def get_data_status(self) -> dict:
+    def get_data_status(self) -> JsonDict:
         """获取数据状态（带治理增强）
 
         Returns:
@@ -385,7 +397,7 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         """
         try:
             raw = self._get_status_checker().check()
-            status = {
+            status: JsonDict = {
                 "total_files": raw.get("file_count", 0),
                 "latest_date": raw.get("latest_update", raw.get("last_check", "unknown")),
                 "details": raw,
@@ -429,14 +441,14 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         if total_downloads > 0:
             self._metrics["average_download_time"] = self._metrics["total_download_time"] / total_downloads
 
-    def get_metrics(self) -> dict[str, Any]:
+    def get_metrics(self) -> JsonDict:
         """获取服务性能指标
 
         Returns:
             性能指标字典
 
         """
-        return cast(dict[str, Any], self._metrics.copy())
+        return dict(self._metrics.copy())
 
     def shutdown(self) -> None:
         """关闭服务"""

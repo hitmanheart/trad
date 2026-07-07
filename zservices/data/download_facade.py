@@ -3,10 +3,12 @@
 为用户提供最简单的接口,隐藏复杂性,向后兼容现有代码.
 """
 
+from __future__ import annotations
+
 from zinfra.logging import get_logger
-from typing import Any
 
 from share.types import DataType
+from zservices.data.core.download_types import DownloadResult, GapAnalysisResult, JsonDict
 from zservices.data.unified_download_service import UnifiedDataDownloadService
 
 
@@ -71,7 +73,7 @@ class DataDownloadFacade:
         use_full_market: bool = True,
         dry_run: bool = False,
         trace_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """下载股票数据 (简化接口)
 
         向后兼容 UnifiedDataDownloader.analyze_data_gaps()
@@ -94,9 +96,7 @@ class DataDownloadFacade:
                     "duration_seconds": 123.45,
                 }
         """
-        self.logger.info(
-            f"Download stock data: use_full_market={use_full_market}, dry_run={dry_run}"
-        )
+        self.logger.info("Download stock data: use_full_market=%s, dry_run=%s", use_full_market, dry_run)
 
         # 1. 分析缺口
         gaps = self.service.analyze_gaps(
@@ -122,7 +122,7 @@ class DataDownloadFacade:
         symbols: list[str] | None = None,
         dry_run: bool = False,
         trace_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """下载资金数据 (简化接口)
 
         Args:
@@ -133,7 +133,7 @@ class DataDownloadFacade:
         Returns:
             dict: 下载结果
         """
-        self.logger.info(f"Download fund data: dry_run={dry_run}")
+        self.logger.info("Download fund data: dry_run=%s", dry_run)
 
         # 1. 分析缺口
         gaps = self.service.analyze_gaps(
@@ -159,7 +159,7 @@ class DataDownloadFacade:
         symbols: list[str] | None = None,
         dry_run: bool = False,
         trace_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """下载指数数据 (简化接口)
 
         Args:
@@ -170,7 +170,7 @@ class DataDownloadFacade:
         Returns:
             dict: 下载结果
         """
-        self.logger.info(f"Download index data: dry_run={dry_run}")
+        self.logger.info("Download index data: dry_run=%s", dry_run)
 
         # 1. 分析缺口
         gaps = self.service.analyze_gaps(
@@ -197,7 +197,7 @@ class DataDownloadFacade:
         use_full_market: bool = True,
         dry_run: bool = False,
         trace_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """下载技术指标数据 (简化接口)
 
         Args:
@@ -209,9 +209,7 @@ class DataDownloadFacade:
         Returns:
             dict: 下载结果
         """
-        self.logger.info(
-            f"Download technical data: use_full_market={use_full_market}, dry_run={dry_run}"
-        )
+        self.logger.info("Download technical data: use_full_market=%s, dry_run=%s", use_full_market, dry_run)
 
         # 1. 分析缺口
         gaps = self.service.analyze_gaps(
@@ -239,8 +237,8 @@ class DataDownloadFacade:
         data_type: DataType,
         symbols: list[str] | None = None,
         use_full_market: bool = True,
-        **kwargs
-    ) -> dict[str, Any]:
+        **kwargs: str | None,
+    ) -> JsonDict:
         """分析数据缺口 (向后兼容)
 
         向后兼容 UnifiedDataDownloader.analyze_data_gaps()
@@ -268,8 +266,8 @@ class DataDownloadFacade:
         data_type: DataType,
         symbols: list[str] | None = None,
         use_full_market: bool = True,
-        **kwargs
-    ) -> dict[str, Any]:
+        **kwargs: str | None,
+    ) -> JsonDict:
         """Dry-run分析 (向后兼容)
 
         向后兼容 UnifiedDataDownloader.dry_run_analysis()
@@ -294,7 +292,7 @@ class DataDownloadFacade:
 
     # ==================== 结果格式化 ====================
 
-    def _format_download_result(self, result, gaps) -> dict[str, Any]:
+    def _format_download_result(self, result: DownloadResult, gaps: GapAnalysisResult) -> JsonDict:
         """格式化下载结果
 
         Args:
@@ -327,7 +325,7 @@ class DataDownloadFacade:
             "estimated_volume_mb": gaps.estimated_volume_mb,
         }
 
-    def _format_dry_run_result(self, gaps) -> dict[str, Any]:
+    def _format_dry_run_result(self, gaps: GapAnalysisResult) -> JsonDict:
         """格式化dry-run结果
 
         Args:
@@ -355,7 +353,7 @@ class DataDownloadFacade:
             "diagnosis": gaps.diagnosis,
         }
 
-    def _format_gap_result(self, gaps) -> dict[str, Any]:
+    def _format_gap_result(self, gaps: GapAnalysisResult) -> JsonDict:
         """格式化缺口分析结果
 
         Args:

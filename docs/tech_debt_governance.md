@@ -72,9 +72,43 @@
 
 - 当前治理目标不是机械消灭所有 `dict[str, Any]`，而是优先收窄有真实消费者、字段稳定、可测试的核心契约和只读读板 payload。
 - 2026-07-06 已收窄 `share/contracts/evaluation_contracts.py::EvaluationResult.performance_metrics`，避免核心评估结果继续用 `Any | None` 承载性能指标。
-- 2026-07-06 已完成多批 zservices 低风险 readout / compact / metadata 边界治理，重点覆盖 `held_action_shadow_training_service.py`、`held_action_score_report_service.py`、`formal_evidence_summary_profit.py`、`formal_evidence_summary_team_gate.py`、`evidence_chain_freshness_service.py`、`formal_evidence_summary_core_compacts.py`、`formal_evidence_summary_layers.py`、`formal_evidence_summary_step_c.py`、`held_action_h3_independent_override_readiness_service.py`、`rl_step_c_system_review_service.py`、`cloud_review_payload_service.py`、`evaluation_asset_manifest_service.py`、`cognitive_asset_manifest_service.py`、`cache_governance_inventory_service.py`、`structure_intent_research_readout_service.py`、`theme_structure_research_readout_service.py`、`redis_readout_cache_service.py`、`formal_fallback_inventory_service.py`、`context_hub_manifest_service.py`、`import_surface_audit_service.py`、`stable_env_shadow_summary.py`、`distribution_t_track_formal_pre_review_service.py`、`invisible_mainline_scan_service.py`、`weekly_evidence_progress_service.py` 与 `paper_trading_feedback_service.py`。
-- `formal_evidence_summary_core_compacts.py` 本轮将 offline eval、promotion evidence、execution sanity、stock selection quality、style fit shadow 等只读 compact 块补为局部 `TypedDict` 契约；保留 `_as_dict` 的通用安全转换，不强行约束整份 formal summary 输出。
-- 验证口径：Docker/app targeted `ruff`、`mypy` 与 `tests/unit/test_formal_evidence_summary_service.py` 已通过；后续继续治理仍必须按消费者、字段稳定性和测试覆盖小批推进。
+- 2026-07-06 已完成多批 zservices 低风险 readout / compact / metadata 边界治理，重点覆盖 `held_action_shadow_training_service.py`、`held_action_score_report_service.py`、`held_quality_for_team_gate_shadow_service.py`、`formal_evidence_summary_profit.py`、`formal_evidence_summary_team_gate.py`、`evidence_chain_freshness_service.py`、`formal_evidence_summary_core_compacts.py`、`formal_evidence_summary_layers.py`、`formal_evidence_summary_step_c.py`、`formal_evidence_summary_rl_migration.py`、`held_action_h3_independent_override_readiness_service.py`、`held_action_same_direction_assist_apply_candidate_compare_service.py`、`rl_step_c_system_review_service.py`、`rl_attribution_service.py`、`cloud_review_payload_service.py`、`evaluation_asset_manifest_service.py`、`cognitive_asset_manifest_service.py`、`cache_governance_inventory_service.py`、`structure_intent_research_readout_service.py`、`theme_structure_research_readout_service.py`、`theme_structure_forward_validation_service.py`、`redis_readout_cache_service.py`、`formal_fallback_inventory_service.py`、`context_hub_manifest_service.py`、`context_hub_mongo/index_service.py`、`raw_snapshot_coverage_audit_service.py`、`local_data_coverage_service.py`、`distribution_risk_fact_service.py`、`d1d2_evidence_chain_service.py`、`import_surface_audit_service.py`、`stable_env_shadow_summary.py`、`distribution_t_track_formal_pre_review_service.py`、`invisible_mainline_scan_service.py`、`weekly_evidence_progress_service.py` 与 `paper_trading_feedback_service.py`。
+- 本轮追加收窄 `formal_evidence_summary_rl_migration.py`、`held_action_same_direction_assist_apply_candidate_compare_service.py`、`theme_structure_forward_validation_service.py`、`style_fit_shadow_report_service.py` 四个只读/研究读板边界；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 727 降至 658，未改变正式交易、scheduler、训练或模型产物语义。
+- 本轮继续收窄 `profit_path_diagnostics_result_builders.py` 赚钱链诊断结果 builder：将稳定 readout 输出补为 `TypedDict`，动态 JSON 输入边界收敛到 `Mapping[str, object]` / `dict[str, object]`，`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 658 降至 629；不改变损耗判断、输出字段、执行事实读取或正式交易语义。
+- 本轮继续收窄 `held_action_score_report_service.py` 外围报告契约：补齐 held action score report / trader report / summary / artifacts 的 `TypedDict`，将 JSON helper 与 supervised label/calibration payload 收敛到 `dict[str, object]`，并用最小 `predict()` Protocol 表达 shadow pipeline 边界；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 629 降至 619，不改变 held-action bridge、模型预测规则、formal_candidate 或正式持仓/下单语义。
+- 本轮继续收窄 `weekly_s1_s3_readonly_probe_service.py` 只读探针契约：将 JSON helper、S1/S3 probe report、results/write_scope/artifacts 边界收敛到 `dict[str, object]` / `TypedDict`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 619 降至 610，不触发完整 weekly 治理写入链，不改变订单、仓位、selector registry、RL artifact 或正式消费者。
+- 本轮继续收窄 `distribution_t_track_backfill_service.py` research-only 回填报告契约：将 plan context、run row、summary、artifacts 和回填 report 补为 `TypedDict`，将下游 research payload 边界收敛到 `dict[str, object]`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 610 降至 601，不改变 snapshot/fact/adjustment/long-window/phase5/formal-pre-review 的调用顺序、写入路径或 history keep 语义。
+- 本轮继续收窄 `d1_observation_preflight_service.py` 训练 observation preflight 报告契约：将 fail-closed 报告、sector mapping diag、auto repair hints 和 JSON 写盘边界收敛到 `TypedDict` / `dict[str, object]`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 601 降至 592，不改变 latest_complete_trade_date 选择、CYQ/板块对齐检查、阻断原因或 D1 训练前置语义。
+- 本轮继续收窄 `formal_evidence_summary_payload.py` / `formal_evidence_summary_utils.py` formal evidence 聚合与读盘工具壳契约：将 RL closure readiness compact、raw input 汇总边界、JSON helper 和 section filter 收敛到 `TypedDict` / `Mapping[str, object]` / `dict[str, object]`，并兼容旧 `formal_evidence_summary_service.py` 统一导出命名空间；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 592 降至 580，不改变 section 名称、过滤规则、读盘路径或 formal evidence summary 消费语义。
+- 本轮继续收窄 `structure_intent_research_readout_service.py` / `theme_structure_research_readout_service.py` 两个 research-only 结构读板契约：将 JSON 读写、safe dict、score rows、brief preview 和输出 payload 边界收敛到 `dict[str, object]`，并保留 `research_only/formal_use_allowed/must_not_read_as` 防误用语义；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 580 降至 569，不改变默认 no-write/显式 write、历史保留、主题状态判断或正式交易/RL 非消费者边界。
+- 本轮继续收窄 `formal_fallback_inventory_service.py` fallback 治理库存契约：将 runtime evidence、safe dict、JSON 写盘和 facts-only inventory 输出收敛到 `dict[str, object]`，并补显式 JSON int 收窄；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 569 降至 563，不改变 fallback surface pattern、runtime 扫描路径、保护性 fail-closed 判断或默认写盘语义。
+- 本轮继续收窄 `cognitive_asset_manifest_service.py` 认知资产清单契约：将 JSON 读取、测试态 manifest 写盘和输出 payload 收敛到 `dict[str, object]`，并拆开输入资产 payload 与最终 manifest 变量边界；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 563 降至 560，不改变默认 `runtime_data/test` 输出、不污染正式 latest 的约束或 read-only 资产索引语义。
+- 本轮继续收窄 `evidence_chain_freshness_service.py` 赚钱证据链新鲜度报告契约：将 JSON 读取、safe dict、测试态报告写盘和输出 payload 收敛到 `dict[str, object]`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 560 降至 556，不改变 stale/window/blocker 判断、post-adopt freshness 读法、默认 `runtime_data/test/evaluation` 输出或禁止覆盖正式 latest 的边界。
+- 本轮继续收窄 `data_readiness_service.py` 回测/对照数据就绪 fail-fast 接口：将 `DataReadinessIssue.details` 与 calendar/market-data `context` 从 `dict[str, Any]` 收敛为 `dict[str, object]` / `Mapping[str, object]`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 556 降至 553，不改变交易日历检查、行情缺失 fail-fast、calendar alignment 或正式 offline eval 消费语义。
+- 本轮继续收窄 `evaluation_asset_manifest_service.py` / `formal_evidence_summary_profit.py` 评价资产入口地图与 formal profit compact 边界：将 question guide、appendix refs、JSON 读写、manifest 输出、profit aggregate 与 loss layer summary 收敛到 `TypedDict` / `dict[str, object]`，并补显式 JSON int 收窄；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 553 降至 542，不改变 manifest 读取顺序、默认 `runtime_data/test/evaluation` 输出、profit path 字段或 formal summary 旧导出机制。
+- 本轮继续收窄 `distribution_risk_shared_loader.py` 出货风险四轨共享加载 helper：将 JSON latest/history 读取返回值和 stock daily future return cache key 从 `Any` 收敛到 `dict[str, object]` / `tuple[object, ...]`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 542 降至 540，不改变 latest/history 优先级、交易日解析、stock daily 缓存失效或 future return 计算语义。
+- 本轮继续收窄 `asset_manifest/index_service.py`、`governance_inventory/index_service.py`、`offline_eval_compare/index_service.py`、`research_replay_sandbox/index_service.py` 四个 canonical facade 返回边界：将返回口径从可变 `dict[str, Any]` 收敛为只读 `Mapping[str, object]`，保留 `**kwargs: Any` 作为动态 dispatcher 的必要兼容面；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 540 降至 536，不改变 kind 分发、旧 shim guard、输出路径或 schema。
+- 本轮继续收窄 `weekly_evidence_progress_service.py` / `paper_trading_feedback_service.py` 两个 facts-only SSOT 读板边界：将 JSON 读取 helper 和 list helper 收敛到 `dict[str, object]` / `list[object]`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 536 降至 534，不改变 weekly evidence mode 统计、paper feedback gate 配置、promotion/paper-only 消费语义或默认写盘路径。
+- 本轮继续收窄 `context_hub_manifest_service.py`、`held_quality_for_team_gate_shadow_service.py`、`rl_attribution_service.py` 三个只读 manifest / shadow / attribution 边界：将 context hub 总 manifest 补为 `TypedDict`，并将两个 JSON helper 从 `dict[str, Any]` 收敛为 `dict[str, object]`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 534 降至 531，不改变资料目录写盘、Team Gate shadow 聚合、RL attribution 归因导航或正式交易/RL 消费语义。
+- 本轮继续收窄 `formal_evidence_summary_rl_mainline_io.py` RL 主线 I/O 删除可行性只读摘要边界：将动态 context 从 `dict[str, Any]` 收敛为 `Mapping[str, object]`，并显式校验 downstream coordination fields 后再展开；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 531 降至 530，不改变 reward、observation、action_space、training_label、orders、positions 或正式主线变更冻结语义。
+- 本轮继续收窄 `context_hub_mongo/index_service.py` context hub Mongo metadata-only 查询索引边界：将 manifest / asset / topic index 输入从 `dict[str, Any]` 收敛为只读 `Mapping[str, object]`，并用显式 helper 处理数字和字符串列表；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 530 降至 525，不改变 Mongo collection、metadata-only 文档字段、诊断 CLI、UI 只读查询或文件 SSOT 语义。
+- 本轮继续收窄 `trading_plan_briefing_service.py` / `trading_plan_briefing_helpers.py` 正式计划只读简报边界：将 JSON 读写、runtime artifact helper、订单/仓位/市场读板摘要从 `dict[str, Any]` 收敛为 `dict[str, object]`，并显式处理 list / int / float 动态值；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 525 降至 518，不改变正式计划路径解析、current final 读取、T 轨刷新、订单/仓位事实或简报写盘路径。
+- 本轮继续收窄 `distribution_phase5_gate_review_service.py` research-only 分轨门槛摘要边界：将 Phase 5 payload、T 轨 review、summary helper 从 `dict[str, Any]` 收敛为 `dict[str, object]` / `Mapping[str, object]`，并显式处理 int / float 动态值；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 518 降至 511，不改变 T 轨活跃门槛、S/R/D retired-candidate 读法、history 写盘、review_case_pack 消费或“不得解释成正式放行”的契约。
+- 本轮继续收窄 `distribution_risk_daily_snapshot_service.py` research-only 上游快照边界：将 structure_intent fullscope 窗口、symbol rows、snapshot payload 和 batch payload 从 `dict[str, Any]` 收敛为 `dict[str, object]` / `Mapping[str, object]`，并显式处理 source_rank / 分数 / 列表动态值；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 511 降至 493，不改变 fullscope-only source policy、latest/history 写盘、`distribution_risk_fact` 下游消费字段或 research-only 使用边界。
+- 本轮继续收窄 `held_action_formal_candidate_evidence_service.py` formal candidate 只读证据边界：将 reports root context、trader row、same-direction readiness、consumer summary 和输出 payload 从 `dict[str, Any]` 收敛为 `dict[str, object]` / `Mapping[str, object]`，并显式处理计数累加和 readiness 统计；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 493 降至 475，不改变 held_action_score formal_candidate 读法、scheduler plan export best-effort 刷新、正式持仓裁决、订单、Team Gate 权重或 RL 标签边界。
+- 本轮继续收窄 `review_memory_service.py` 长期记忆只读产物边界：将 review case pack JSON 读取、长期记忆 payload、active warning 输出与内部 pattern accumulator 从 `dict[str, Any]` 收敛为 `dict[str, object]` / `Mapping[str, object]` / 局部 `TypedDict`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 475 降至 456，不改变 `review_memory_last.json` 字段、history 写盘、pattern 排序、认知提醒消费者或正式交易语义。
+- 本轮继续收窄 `distribution_t_track_long_window_eval_service.py` T 轨 research-only 长窗评估边界：将计划 JSON、调整历史、窗口行、trader style 摘要与内部窗口统计从 `dict[str, Any]` 收敛为 `dict[str, object]` / `Mapping[str, object]` / 局部 `TypedDict`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 456 降至 435，不改变 5/10/20/60 日后验代理收益算法、latest/history 写盘、research-only 使用边界或正式 plan adjustment/final plan 语义。
+- 本轮继续收窄 `cloud_review_payload_service.py` 云端/新窗口只读输入打包边界：将 artifact JSON、scene artifacts、formal evidence compact、prompt bundle 与训练 batch 选择从 `dict[str, Any]` 收敛为 `dict[str, object]` / `Mapping[str, object]`；`zservices/preflight` 的 `dict[str, Any]` 粗略计数从 435 降至 410，不改变 `cloud_review_payload_last.json` 字段、prompt 模板填充、scene 推断、mainline batch 优先级、云端分析只读边界或正式训练/交易决策语义。
+- 后续完成 `held_action_h3_independent_override_readiness_service.py` H3 readiness 只读准入研究卡边界收窄；`zservices/preflight` 显式 `dict[str, Any]` 当前已清零，`zservices` 全体粗略计数降至 3926。后续不建议为了数字追逐必要动态边界，仍按真实消费者、字段稳定性和可验证性小批治理。
+- 本轮继续收窄 `buy_path_compression_trace_service.py` 只读追踪工具边界：将 formal plan JSON 读取、signals/rebalance/orders 索引、trace rows 和输出 report 收敛为 `JsonDict` / `JsonRows`；`zservices/review` 的 `dict[str, Any]` 粗略计数从 51 降至 33，`zservices` 全体降至 3908，不改变 buy path compression 分层判断、formal plan 解析入口、写盘路径或正式交易语义。
+- 本轮继续收窄 `zservices/monitoring` 只读状态/性能报告边界：将 DataStatusChecker 状态 payload 和 performance report 返回值收敛到 `JsonDict` / `dict[str, object]`；`zservices/monitoring` 的 `dict[str, Any]` 粗略计数从 5 降至 0，`zservices` 全体降至 3903，不改变本地数据目录探测、metadata 读取、过期判断或性能指标算法。
+- 本轮继续收窄 `cloud_review_reasoning_service.py` 本地云评审结果物化边界：将 response/payload JSON、primary cause、attribution breakdown、scene/model context 和输出 result 收敛为 `JsonDict` / `JsonRows`；`zservices/review` 的 `dict[str, Any]` 粗略计数从 33 降至 24，`zservices` 全体降至 3894，不改变 schema 校验、fail-closed、scene last/history 写盘或 cloud review auto 消费语义。
+- 本轮继续收窄 `cloud_review_provider_config_service.py` provider 配置边界：将 config/profile map、active profile、summary 和 save/load payload 收敛为 `JsonObject = dict[str, object]`；`zservices/review` 的 `dict[str, Any]` 粗略计数从 24 降至 20，`zservices` 全体降至 3890，不改变配置 SSOT、密钥遮蔽、legacy inline key 读取或 save 时剥离真实 `api_key` 的安全契约。
+- 本轮继续收窄 `cloud_review_auto_service.py` 自动云评审本地编排边界：将外部 provider 响应、JSON 文本解析、delivery status、scene receipt、request body 和输出 result 收敛为 `JsonDict`；`zservices/review` 显式 `dict[str, Any]` 已清零，`zservices` 全体降至 3870，不改变真实请求路径、provider fail-closed、自动发送开关、receipt 去重或 scheduler best-effort 消费语义。
+- 本轮继续收窄 `zservices/sector` facts-only 板块边界：将 `sector_resonance_daily_service.py`、`sector_feature_provider.py`、`sector_validation_service.py` 中的 report/cache/calibration/diagnostics/validation payload 收敛为 `JsonDict` / `JsonRows`；`zservices/sector` 显式 `dict[str, Any]` 已清零，`zservices` 全体降至 3855，不改变 sector_resonance latest/history/manifest、SectorEnv validation 判定、member snapshot policy 或 scheduler refresh 消费语义。
+- `distribution_risk_fact_service.py` 本轮不新建第二套事实口径；已复用并扩展 `share/contracts/distribution_risk_contracts.py::DistributionRiskFactDict`，覆盖 producer 当前真实字段，并由 T 轨、provider、UI research 相关消费者测试保护。
+- `formal_evidence_summary_core_compacts.py` 本轮将 offline eval、promotion evidence、execution sanity、stock selection quality、style fit shadow 等只读 compact 块补为局部 `TypedDict` 契约；后续已把 `_as_dict/_as_list/_as_int` 统一收窄为 JSON-like helper，并保持旧动态导出兼容。
+- 验证口径：每批均按影响面执行 Docker/app targeted `ruff`、`mypy` 与对应消费者 `pytest`；后续继续治理仍必须按消费者、字段稳定性和测试覆盖小批推进。
 - 暂停边界：不得为了降数字把正式交易计划、订单、仓位、资金、scheduler 正式消费、训练 reward/observation/action、模型 latest/history/manifest 的动态 payload 强行改成窄类型。
 
 ### UI 页面依赖治理
@@ -248,6 +282,2285 @@
     - `_apply_position_sizing_to_signals`
     - 暂停原因：这是正式仓位主入口，会在 enforce 模式改写 `target_position`，并处理 auto policy、candidate mode block、market regime overlay、Bayes degrade、volatility cap 和 per-symbol diagnostics；不属于低风险壳。
 - 后续若要继续治理，应优先找不参与 `target_position`、cap、posterior shrink、market regime cap、mode policy 或 learning-intent guard 的纯 readout 壳；涉及上述任一项必须升级为高风险任务。
+
+### `weekly_governance_review_service.py` JSON helper/readout/top-level 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变周治理编排、写盘路径和 facts-only 输出字段的前提下，把 JSON helper、market breadth 摘要、PositionSizing/ExitPolicy/trader style 只读摘要的 `dict[str, Any]` 收窄到 `JsonDict = dict[str, object]` / `Mapping[str, object]`。
+- 为什么要做
+  - `weekly_governance_review_service.py` 是 scheduler 周治理任务、UI、review case pack、production aligned replay 与 asset manifest 的共同消费者入口；随意重构风险高。但其中一部分 helper 只是 JSON 读取、写入和只读摘要组装，字段稳定且已有契约测试保护，适合小步治理类型逃逸。
+- 治理内容
+  - `_safe_write_json`、`_try_read_json`、`_safe_dict` 改为明确 JSON mapping 边界。
+  - market breadth、PositionSizing compare/policy alert、ExitPolicy compare、trader style snapshot 等只读摘要 helper 改为 `Mapping[str, object]` 输入与 `JsonDict` 输出。
+  - 新增 JSON 标量转换 helper，避免把 JSON 读取出的 `object` 直接传给 `int()` / `float()`。
+  - 后续补充将 `generate_weekly_governance_review_report()` 的 `context/out/snap` 顶层边界收窄为 `Mapping[str, object]` / `JsonDict`，并显式拆出 `results`、`artifacts`、`action_items` 三个局部 JSON 容器，避免顶层聚合继续依赖 `dict[str, Any]`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/weekly_governance_review_service.py` passed。
+  - Docker/app：`pytest -q tests/services/test_weekly_governance_review_service.py --no-cov` passed。
+- 未治理项及原因
+  - 当前本文件已无 `dict[str, Any]`；未继续拆分周治理主编排函数。
+  - 暂停原因：这是周治理主编排聚合出口，连接 MarketEnv validation、sector validation、walk-forward、TradingPolicy tuning、PositionSizing compare/policy/alert、ExitPolicy compare 与 trader style snapshot；拆函数会改变维护边界和测试面，不属于本批类型边界收窄的必要动作。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：25 -> 0。
+  - `zservices/preflight` 粗略计数：410 -> 385；本轮补充后当前总剩余为 101。
+
+### Formal summary 常量与小 helper 类型边界补充（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 对 formal evidence summary 里已经只剩少量逃逸的小边界做补充收窄，避免后续 Step C/compact 读板继续扩散 `Any`。
+- 治理内容
+  - `formal_evidence_summary_step_c_contracts.py`：将 `_SELECTOR_REPAIR_NEXT_HYPOTHESIS_TEMPLATES` 从 `dict[str, dict[str, Any]]` 收窄为 `dict[str, dict[str, object]]`，不改变任何模板字段。
+  - `formal_evidence_summary_core_compacts.py`：将 `_build_compact_by_trader(rows)` 入参从 `Any` 收窄为 `object`。
+  - 后续补充将 `formal_evidence_summary_core_compacts.py::_as_dict/_as_list/_as_float` 收窄为 `object` / `JsonDict` / `list[object]`，新增 `_as_int` 并纳入 `SERVICE_EXPORT_NAMES`，保持 `formal_evidence_summary_service.py` 旧动态命名空间兼容。
+  - 同批将 `formal_evidence_summary_layers.py::_as_dict/_as_list` 收窄为 `object` / `JsonDict` / `list[object]`，并补显式 JSON int/list 收窄。
+  - 同批将 `formal_evidence_summary_step_c.py::_as_dict` 和 `_add_rl_step_c_formal_summary_fields(summary)` 收窄为 `JsonDict` 边界，并用 `Sequence[Mapping[str, object]]` 表达只读列表参数，避免可变 list 类型扩散。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy` passed。
+  - Docker/app：`pytest -q tests/unit/test_formal_evidence_summary_service.py --no-cov`，37 passed。
+  - Docker/app：补充 `pytest -q tests/unit/test_formal_evidence_summary_service.py tests/unit/test_formal_evidence_summary_service_layer_tests.py tests/unit/test_formal_evidence_summary_service_overview_tail_tests.py tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，57 passed。
+- 未治理项及原因
+  - 当前 formal summary 三个拆分模块已无 `dict[str, Any]`。
+  - 暂停原因：未继续把完整 formal evidence summary 顶层输出改成大型 `TypedDict`；该顶层跨 offline eval、promotion、execution、selector、H2/H3、Step C、RL migration 多个读板，完整 TypedDict 会显著增加维护成本，当前 `JsonDict`/局部 `TypedDict` 已满足接口边界收窄目标。
+- 当前效果
+  - `zservices/preflight` 粗略计数：389 -> 384；本轮补充后当前总剩余为 96。
+
+### `distribution_risk_fact_service.py` research-only fact producer 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `distribution_risk_fact_last/history`、T 轨读取路径、`research_only/formal_use_allowed` 语义和事实字段的前提下，收窄 research-only fact producer 内部 JSON payload 与 component helper 的类型边界。
+- 治理内容
+  - 新增 `JsonDict = dict[str, object]`，并将 L2 second-stage evidence、runtime payload resolver、selection snapshot、market/dragon-tiger/intraday component、fact row 输入从 `dict[str, Any]` 收窄为 `JsonDict` / `Mapping[str, object]`。
+  - `_safe_dict` 改为返回字符串 key 的 `JsonDict`。
+  - component 分数合成处改为先用 `_coerce_float` / `isinstance(list)` 收窄，再读取 confidence 与 hit reasons，避免 JSON `object` 直接进入 `float()` 或 `list()`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/distribution_risk_fact_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_distribution_risk_fact_service.py --no-cov`，7 passed。
+  - Docker/app：下游契约 `test_distribution_t_track_plan_adjustment_service.py` + `test_distribution_risk_feature_provider.py`，11 passed。
+- 影响面确认
+  - 不改变 `DistributionRiskFactReport` 的返回语义，不新增第二套 fact 口径。
+  - 不改变 T 轨 final plan adjustment、fact snapshot freeze、provider 读取、UI research 读法。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：21 -> 0。
+  - `zservices/preflight` 粗略计数：388 -> 367。
+
+### `formal_evidence_summary_layers.py` 五层职责读板类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 formal evidence 五层职责 completion / handoff / overview 字段、不改变 Step C/H3/Team Gate/RL retention 读法的前提下，收窄只读 layer summary 的输入输出类型边界。
+- 治理内容
+  - 新增 `JsonDict = dict[str, object]`，将 layer 1-5 completion、layer 1 capability handoff、五层 overview 的返回类型从 `dict[str, Any]` 收窄为 `JsonDict`。
+  - 将公开 summary 函数输入从 `dict[str, Any]` 收窄为 `Mapping[str, object]`。
+  - `_add_responsibility_layer_formal_summary_fields` 在调用公开 summary 前显式用 `_as_dict` 收窄 `summary/raw_inputs` 的动态值。
+  - 补 `_json_int_or_raise` 处理 posterior JSON 数字字段，并纳入 `SERVICE_EXPORT_NAMES`，保持 `formal_evidence_summary_service.py` 的旧命名空间动态绑定兼容。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/formal_evidence_summary_layers.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_formal_evidence_summary_service.py --no-cov`，37 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，3 passed。
+- 未治理项及原因
+  - 当前本文件已无 `dict[str, Any]`。
+  - 暂停原因：未继续重写完整五层职责 overview `TypedDict`；现有 `JsonDict` 与局部 `TypedDict` 已覆盖本轮接口边界风险，继续强拆会增加维护成本。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：20 -> 0。
+  - `zservices/preflight` 粗略计数：367 -> 347；本轮补充后当前总剩余为 96。
+
+### `formal_evidence_summary_held_action.py` H2/H3 held action 读板类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 H2 same-direction assist gate、H3 frozen/readiness、profitability advisory、formal held 主裁决边界的前提下，收窄 held action formal evidence 摘要的类型边界。
+- 治理内容
+  - 新增 `JsonDict = dict[str, object]`，将 held action score compact、formal candidate compact、apply candidate compare summary、H2 apply request、H3 stage completion、H2 gate summary 等返回边界从 `dict[str, Any]` 收窄为 `JsonDict`。
+  - 将相关输入从 `dict[str, Any]` 收窄为 `Mapping[str, object]`。
+  - `_add_held_action_formal_summary_fields` 在调用 H2/H3 summary 前显式 `_as_dict` 收窄动态 `summary` 值。
+  - 补 `_json_int_or_raise` 处理 held action JSON 数字字段，并纳入 `SERVICE_EXPORT_NAMES`，保持 `formal_evidence_summary_service.py` 旧命名空间动态绑定兼容。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/formal_evidence_summary_held_action.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_formal_evidence_summary_service.py --no-cov`，37 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，3 passed。
+- 影响面确认
+  - 不改变 `formal_apply_candidate_allowed`、`formal_capital_action_allowed`、`auto_apply_enabled`、`behavior_changed=false`、`formal_holding_decision_override=false` 等语义。
+  - 不改变 H2/H3 读板输出字段，不接入订单、仓位、RL reward/observation/action 或正式 held 主裁决。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：31 -> 0。
+  - `zservices/preflight` 粗略计数：348 -> 317。
+
+### `review_case_pack_service.py` 案卷外围 helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `runtime_data/review/review_case_pack_last.json` / history、长期记忆上游、cloud review、strategy quality 或正式复盘案卷字段语义的前提下，收窄 review case pack 的外围 JSON/helper 类型边界。
+- 治理内容
+  - 新增 `JsonDict = dict[str, object]`，将 JSON 读写、`_as_dict`、责任拆分静态摘要、focus targets、upstream selection repair priority、RL Step C review 小摘要、analysis appendix references、governance market env summary、offline eval 小摘要、hypotheses builder 等边界从 `dict[str, Any]` 收窄为 `Mapping[str, object]` / `JsonDict`。
+  - 补 `_json_int_or_raise` / `_json_float_or_raise`，显式处理 focus 排序、held action 计数和 offline eval 负收益判断中的动态 JSON 标量。
+  - 后续补充将 `generate_review_case_pack_report()` 顶层返回注解收窄为 `JsonDict`，并显式标注顶层 `out: JsonDict`；不重写完整案卷 `TypedDict`，不改变任何输出字段。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/review_case_pack_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_review_case_pack_service.py tests/integration/test_cognitive_runtime_test_isolation.py --no-cov`，6 passed。
+- 影响面确认
+  - 不改变案卷 latest/history 路径，不改变测试态 `runtime_data/test/review` 隔离，不改变长期记忆主链 `facts -> review_case_pack -> review_memory / strategy_quality`。
+  - 不改变正式交易、订单、仓位、RL reward/observation/action、模型 latest/history/manifest 或 scheduler 消费语义。
+- 未治理项及原因
+  - 当前本文件已无 `dict[str, Any]`。
+  - 暂停原因：未继续重写完整案卷 `TypedDict`；该顶层案卷字段横跨 plan/eval/evidence/paper/governance/cognitive/focus/hypotheses/artifacts，完整 TypedDict 会显著增加维护成本，当前 `JsonDict` 已满足本轮接口边界收窄目标。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：32 -> 0。
+  - `zservices/preflight` 粗略计数：317 -> 285；本轮补充后当前总剩余为 100。
+
+### `formal_evidence_summary_step_c.py` Step C readout/compact 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 Step C formal evidence 输出字段、五层职责 overview、selector pair review 读法、RL reward/observation/action 或正式交易语义的前提下，收窄 Step C 只读摘要和 compact helper 的类型边界。
+- 治理内容
+  - 新增 `JsonDict = dict[str, object]` / `JsonDictByField`，将 Step C system review compact、next apply candidate summary、selector pair review row、production candidates、next hypotheses、field matrix overview 等只读 payload 从 `dict[str, Any]` 收窄为明确 JSON-like 摘要字典。
+  - 将相关输入改为 `Mapping[str, object]`，并用 `_json_dict_copy` / `_json_dict_list` / `_clean_string_list` / `_as_int_legacy` 显式收窄动态 JSON 值，避免从 `object` 直接迭代、`dict()` 或 `int()`。
+  - 将新增 helper 与 `Mapping` 纳入 `SERVICE_EXPORT_NAMES`，保持 `formal_evidence_summary_service.py` 旧命名空间动态绑定兼容。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/formal_evidence_summary_step_c.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_formal_evidence_summary_service.py tests/unit/test_formal_evidence_summary_service_layer_tests.py tests/unit/test_formal_evidence_summary_service_overview_tail_tests.py tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，57 passed。
+- 影响面确认
+  - 不改变 formal evidence summary 的字段名、Step C apply path/status 语义、selector pair adoption recommendation、五层 overview 读法或动态 service 绑定机制。
+  - 不接入订单、仓位、资金、RL reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 未治理项及原因
+  - 当前本文件已无 `dict[str, Any]`。
+  - 暂停原因：未继续重写完整 Step C formal summary 顶层 `TypedDict`；现有 `JsonDictByField`、局部 `TypedDict` 与动态导出测试已覆盖本轮风险。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：50 -> 0。
+  - `zservices/preflight` 粗略计数：286 -> 236；本轮补充后当前总剩余为 96。
+
+### `rl_step_c_system_review_service.py` Step C system review payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 Step C 系统复核 latest/history 写入路径、apply path/status 判定、formal deletion safety contract、订单仓位或 RL reward/observation/action 语义的前提下，收窄系统复核 JSON/helper/readout payload 的类型边界。
+- 治理内容
+  - 新增 `JsonDict = dict[str, object]` / `JsonDictByTrader`，将 JSON 读写、local shadow summary、replacement source shadow、historical candidate replay evidence、system review gate、supplier/candidate lane review、bounded transfer review、ranked_symbols blocking review、decision payload 与 `generate_rl_step_c_system_review()` 输出从 `dict[str, Any]` 收窄为 `JsonDict` / `Mapping[str, object]`。
+  - 新增 `_safe_int`，并将动态 JSON 数字与列表读取改为 `_safe_int` / `_safe_list`，避免从 `object` 直接 `int()`、`list()` 或迭代。
+  - 保持 `SCHEMA_VERSION`、latest/history 文件名、payload 字段名、`formal_behavior_apply_allowed=false` / `ready_for_formal_deletion` 等安全语义不变。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/rl_step_c_system_review_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_rl_step_c_system_review_service.py --no-cov`，8 passed。
+  - Docker/app：`pytest -q tests/unit/test_formal_evidence_summary_service.py tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，40 passed。
+- 影响面确认
+  - 不改变 `runtime_data/tmp/rl_step_c_*_system_review_last.json` / history 的写入契约，不改变 formal evidence summary 对 Step C system review 的读取。
+  - 不接入订单、仓位、资金、RL reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：39 -> 0。
+  - `zservices/preflight` 粗略计数：238 -> 199。
+
+### `structure_intent_phase1a_probe_service.py` research-only fullscope 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 structure intent fullscope 输出根、legacy runtime 根禁写、`symbol_scope=stock_daily_symbols` 默认、research-only 禁止正式使用语义的前提下，收窄结构意图探针报告、统计 row、manifest 和 scheduler metadata summary 的类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows` / `JsonDictBySymbol`，将 JSON helper、label/score row、future path、window report、forward stats、score bucket stats、baseline bucket stats、manifest、refresh summary、顶层 report 输出从 `dict[str, Any]` 收窄到 JSON-like mapping。
+  - 新增 `_safe_int`，并将动态 JSON 数字、列表和嵌套统计读取改为 `_safe_int` / `_safe_float` / `_safe_list` / `_safe_dict`。
+  - 补 `_forward_horizon_stats` / `_score_bucket_horizon_stats`，集中处理 forward stats 与 score bucket stats 的嵌套 JSON 读取，避免继续散落 `.get(...).get(...)` 式 Any 逃逸。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/structure_intent_phase1a_probe_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_structure_intent_phase1a_probe_service.py tests/tools/test_build_structure_intent_phase1a_probe.py --no-cov`，13 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_research_replay_sandbox_index_service.py tests/unit/zservices/jobs/test_scheduler_stock_selection_style_fit_refresh.py --no-cov`，13 passed。
+- 影响面确认
+  - 不改变 `runtime_data/tmp/structure_intent_fullscope` report/manifest 写盘契约，不恢复 legacy `runtime_data/tmp` 根写盘。
+  - 不改变 `FORBIDDEN_USES`、`formal_use_allowed=False`、`research_only=True`、scheduler metadata 只读 summary 或 research sandbox public 入口。
+  - 不接入订单、仓位、资金、正式 selector registry、LGBM 正式训练、RL reward/observation/action 或正式交易消费语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：40 -> 0。
+  - `zservices/preflight` 粗略计数：199 -> 159。
+
+### `fix_jiaqiang_stage1_rootcause_service.py` RL 阶段 1 根因复核只读报告类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `fix_jiaqiang_stage1_rootcause_last.json` / history 写盘路径、阶段 2 分流口径、`rl_closure_readiness` 判定字段或正式 RL 主脑冻结语义的前提下，收窄阶段 1 根因复核报告的 JSON/helper/readout 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows` / `JsonDictBySymbol` / `JsonDictByTrader`，将 JSON 读取、写入、signal homogeneity 重建、selector money-first 摘要、quality/homogeneity/downstream/boundary/stage2/closure/deferred sections 和顶层 report 输出从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 新增 `_safe_float`，并将动态 JSON 数字、列表、嵌套 dict 读取改为 `_safe_int` / `_safe_float_or_none` / `_safe_float` / `_safe_list` / `_safe_dict`，避免从 JSON `object` 直接 `int()` / `float()` / `.get()`。
+  - 对 `compute_team_signal_homogeneity()` 保留显式 `cast(Any, ...)` 兼容旧交易计划生成签名；本批不顺手改交易主链类型签名，避免跨层扩散。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/fix_jiaqiang_stage1_rootcause_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_fix_jiaqiang_stage1_rootcause_service.py --no-cov`，6 passed。
+  - Docker/app：`pytest -q tests/unit/test_rl_step_c_system_review_service.py tests/unit/test_formal_evidence_summary_service.py --no-cov`，45 passed。
+- 影响面确认
+  - 不改变 `runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json` / history 的写盘契约、artifact 字段或 `history_keep` 行为。
+  - 不改变 `formal_mainline_change_allowed=false`、`step_c_review_ready`、`rl_feedback_policy=readonly_shadow_only`、`current_evidence` 字段语义。
+  - 不接入订单、仓位、资金、RL reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：54 -> 0。
+  - `zservices/preflight` 粗略计数：159 -> 105。
+- 未治理项及原因
+  - 当时剩余集中在 `held_action_h3_independent_override_readiness_service.py`、`profit_path_diagnostics_service.py`、`distribution_t_track_plan_adjustment_service.py`。
+  - 暂停原因：这些分别靠近 H3 formal apply readiness、赚钱链核心诊断和 T 轨 final plan/target_position 调整；继续治理需要单独设计顶层 payload/scene 契约，不能为清数字机械推进。后续已按专项分别完成，见下文。
+
+### `profit_path_diagnostics_service.py` 赚钱链只读诊断 JSON 边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `profit_path_diagnostics_last.json`、scene latest/history 写盘路径、loss layer 判断、五类诊断字段和正式消费者读法的前提下，收窄赚钱链只读诊断主服务的 JSON/helper/readback 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows` / `JsonDictByTrader`，将 JSON 读取、写入、formal/replay plan readback、paper execution facts、held action shadow watch、scene input 和顶层 payload 输出从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 新增 `_i()`，将动态 JSON 计数字段读取改为显式 int 收窄，避免从 `object` 直接 `int()`。
+  - 保留 `profit_path_diagnostics_result_builders.py` 既有 builder 契约，不改 `team_value_add`、`buy_path_dilution`、`seat_capacity_pressure`、`behavior_quality_watch`、`loss_layer_summary` 的输出字段和判断逻辑。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/profit_path_diagnostics_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_profit_path_diagnostics_service.py --no-cov`，11 passed。
+  - Docker/app：`pytest -q tests/unit/test_review_case_pack_service.py tests/unit/test_trading_plan_briefing_service.py tests/unit/test_rl_step_c_system_review_service.py --no-cov`，16 passed。
+  - Docker/app：`pytest -q tests/unit/zui/test_icir_tools_and_quality_pages.py tests/unit/zservices/preflight/test_offline_eval_compare_index_service.py --no-cov`，17 passed。
+- 影响面确认
+  - 不改变 `runtime_data/profit_path_diagnostics_last.json`、`runtime_data/profit_path_diagnostics_scene_last/*.json`、`runtime_data/profit_path_diagnostics_history/*.json` 的路径和字段口径。
+  - 不新建第二套 `offline_eval / promotion_evidence / profit_path_diagnostics`，不改变 formal evidence、review case、trading briefing、RL Step C、scheduler metadata、UI 和 production aligned replay 的消费语义。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler request 消费。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：33 -> 0。
+  - `zservices/preflight` 粗略计数：96 -> 63。
+- 未治理项及原因
+  - 当时仍需单独专项处理的是 `held_action_h3_independent_override_readiness_service.py`（42）和 `distribution_t_track_plan_adjustment_service.py`（21）。
+  - 暂停原因：前者靠近 H3 formal apply readiness，后者靠近 T 轨 final plan / target_position 调整；继续治理需要单独设计和更宽消费者验证，不能为清数字机械推进。后续已优先处理 T 轨类型边界，见下一节。
+
+### `distribution_t_track_plan_adjustment_service.py` T 轨盘前修订 JSON 边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `baseline -> final` 两层正式读法、`formal_active` 写 final 条件、出货风险调整公式、scheduler/request 显式入口和 fail-closed 语义的前提下，收窄 T 轨盘前修订服务的 plan/fact/report JSON 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows` / `JsonDictBySymbol`，将 plan 读取、龙虎榜就绪快照、distribution risk fact map、冻结输入快照、调整 summary 和顶层 payload 从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 新增 `_as_list()` 并复用 `_as_dict()`，将 `summary.get(...)` 后的列表、行对象、risk snapshot 和 no-adjustment diagnostics 改为显式收窄。
+  - 保留 `_apply_signal_adjustments()` 的 target_position 调整规则、订单移除规则、metadata 写入和 contract validation 调用顺序。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/distribution_t_track_plan_adjustment_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_distribution_t_track_plan_adjustment_service.py --no-cov`，9 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/test_scheduler_trader_plan_export_distribution_adjustment.py tests/zservices/jobs/test_scheduler_signal_export.py --no-cov`，8 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_distribution_t_track_formal_pre_review_service.py tests/unit/trading_plan_briefing_service_tail_tests.py --no-cov`，6 passed。
+- 影响面确认
+  - 不改变 `reports/trader_plans/{date}/trading_plan_baseline.json`、`trading_plan_final.json`、`runtime_data/distribution_plan_adjustment_last.json` 或 history 写盘语义。
+  - 不改变 `distribution_t_track_pre_open_adjustment` 自动入口、`TRADER_PLAN_EXPORT` 显式 request 入口、`usage_boundary` 三档含义或 formal pre-review/briefing 消费口径。
+  - 不接入订单、仓位、资金、RL reward/observation/action、模型 latest/history/manifest 以外的新路径；本批只是类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：21 -> 0。
+  - `zservices/preflight` 粗略计数：63 -> 42。
+- 未治理项及原因
+  - 当时仅剩 `held_action_h3_independent_override_readiness_service.py`（42）。
+  - 暂停原因：该文件横跨 H3 dry-run / small-scope formal apply / real plan cache probe / manual release decision / readiness summary，靠近 formal apply readiness；继续治理需要单独 no-write 设计和更宽 H3 消费者验证。后续已完成专项治理，见下一节。
+
+### `held_action_h3_independent_override_readiness_service.py` H3 readiness JSON 边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 H3 dry-run、小范围 formal apply 只读准入研究卡、真实 plan cache probe、manual release decision 和 readiness summary 消费语义的前提下，收窄 H3 readiness 服务的 JSON/helper/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 JSON 读取、fixture diff、plan cache scan、summary 组装和 `generate_held_action_h3_independent_override_readiness()` 顶层输出从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - `_extract_plan_signals()` 保留原 plan row 引用，确保 probe 对 `candidate_plan` 的保护性标记仍写回原对象；没有用复制后的 dict 掩盖真实行为。
+  - 保留订单、仓位、target position、action hint、signal action、projection、seat action mode 等保护字段的 blocked / forbidden 语义。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/preflight/held_action_h3_independent_override_readiness_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_held_action_h3_independent_override_readiness_service.py --no-cov`，19 passed。
+  - Docker/app：`pytest -q tests/unit/test_build_held_action_h3_independent_override_readiness_cli.py tests/unit/test_formal_evidence_summary_service.py tests/unit/test_formal_evidence_summary_service_overview_tail_tests.py tests/unit/test_review_case_pack_service.py tests/unit/test_trading_plan_briefing_service.py --no-cov`，50 passed。
+- 影响面确认
+  - 不改变 `runtime_data/tmp/held_action_h3_independent_override_readiness_last.json` 或 history 写盘路径。
+  - 固定保留 `formal_apply_allowed=false`，不改变正式持仓裁决、订单、Team Gate 正式权重、RL 标签、训练 reward/observation/action 或正式 scheduler 消费语义。
+  - 不改变 formal evidence summary、trading plan brief、review case pack、cloud review/manual diagnosis 的消费字段。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：42 -> 0。
+  - `zservices/preflight` 粗略计数：42 -> 0。
+  - `zservices` 全体粗略计数：3968 -> 3926。
+- 未治理项及原因
+  - `zservices/preflight` 显式 `dict[str, Any]` 当前已清零；后续不建议为了数字追逐必要动态边界。
+  - 全 `zservices` 仍有较多 `dict[str, Any]`，热点集中在 `trading`、`training`、`data`、`jobs`。后续必须先 no-write 评估真实消费者和回滚方式，避免误碰正式交易、训练、调度和资金主链。
+
+### `validation_report_utils.py` MarketEnv validation 工具壳类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `market_env_validation_last.json` / history 写盘路径、MarketEnv 只读验证口径、动态 service export 列表或 daily facts / 指数日线读取语义的前提下，收窄 MarketEnv validation 通用工具壳的 JSON/metric row 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 JSON 读写、pointer payload、market breadth snapshot、sector env validation snapshot、future-by-label summary、shadow candidate summary 和 candidate metric helper 从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 新增 `_safe_int()`，用于 shadow candidate metric row 的 `sample_count` 排序，避免从 JSON `object` 直接 `int()`。
+  - 修复动态绑定约束：导出函数内部不引用仅存在于 utils 模块 globals 的 `cast()`，避免 `validation_report_service.py` 重新绑定后运行时 `NameError`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_utils.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service.py tests/unit/zservices/market_env/test_validation_report_market_breadth.py --no-cov`，4 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，3 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service_summary_tail_tests.py::test_generate_market_env_validation_report_writes_artifacts_and_summary --no-cov`，1 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_retired_validation_report_zero_consumer_helpers_stay_removed tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_handles_single_index_mode tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_reads_custom_pointer_path --no-cov`，3 passed。
+- 影响面确认
+  - 不改变 MarketEnv validation 的输出字段、概率/标签解释口径、`market_env_daily_facts` 读取、指数日线读取或 `SERVICE_EXPORT_NAMES`。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate 或正式 MarketEnv latest pointer。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：14 -> 0。
+  - `zservices/market_env` 粗略计数：619 -> 605。
+  - `zservices` 全体粗略计数：4587 -> 4573。
+- 未治理项及原因
+  - MarketEnv 剩余主要集中在 `validation_report_service.py`、`validation_report_multi_index_axis.py`、`validation_report_low_volatility.py` 等大报告/评价口径文件。
+  - 暂停原因：这些文件包含 MarketEnv 五轴评价、弱监督候选、概率/标签对照等只读但高语义报告；后续应按单个 review helper 小批治理，不应为降数字整体重写。
+
+### `validation_report_probability_boundary_helpers.py` MarketEnv 概率边界 helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 MarketEnv 概率边界样本筛选、flatness 小修复只读候选设计、`SERVICE_EXPORT_NAMES` 动态导出或 validation report 写盘语义的前提下，收窄概率边界 helper 的 JSON row / candidate payload 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `_probability_boundary_rows_for_frame()` 输出行和 `_build_probability_flatness_confidence_small_repair_candidate()` 返回 payload 从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将 flatness / transition boundary / four-axis scope / shadow read 输入从可变 `dict[str, Any]` 收窄为只读 `Mapping[str, object]`。
+  - 避免新增未导出的 runtime helper；`boundary_count` 复用已导出的 `_safe_float()` 做显式数值收窄，防止 `validation_report_service.py` 动态绑定后出现运行时缺名。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_probability_boundary_helpers.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_probability_distribution_shape_review_flags_flat_model_probabilities tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_handles_single_index_mode tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_reads_custom_pointer_path --no-cov`，3 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，3 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service.py tests/unit/zservices/market_env/test_validation_report_market_breadth.py --no-cov`，4 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service_summary_tail_tests.py::test_generate_market_env_validation_report_writes_artifacts_and_summary --no-cov`，1 passed。
+- 影响面确认
+  - 不改变 probability boundary rows 的筛选条件、字段名、flatness candidate 口径、MarketEnv validation 输出路径或动态导出名单。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、MarketEnv active pointer 或正式交易消费者。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：9 -> 0。
+  - `zservices/market_env` 粗略计数：605 -> 596。
+  - `zservices` 全体粗略计数：4573 -> 4564。
+- 未治理项及原因
+  - MarketEnv 剩余仍主要集中在大报告/评价口径文件；下一批应继续选择单一 helper 或单一 review 函数，避免整体改写 `validation_report_service.py`。
+
+### `validation_report_multi_index_axis_location_helpers.py` MarketEnv 位置轴 helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变位置轴 bucket 规则、跨指数/年度稳定性判断、五轴优先级排序、`SERVICE_EXPORT_NAMES` 动态导出或 validation report 写盘语义的前提下，收窄位置轴 helper 的 JSON row / review payload 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将位置轴 bucket summary、target-vs-rest row、stability read、standalone validation review 和 axis priority review 返回值从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将 `_safe_float_values()` 输入收窄为 `Sequence[Mapping[str, object]]`，避免 list 不变性导致的类型逃逸。
+  - 将 `sample_count` 动态 JSON 读取改为 `_safe_float()` 后显式转 int，避免直接 `int(object)`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_multi_index_axis_location_helpers.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_location_axis_standalone_validation_summarizes_position_buckets tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_location_axis_stability_read_requires_cross_index_and_year_support --no-cov`，2 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，3 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service_summary_tail_tests.py::test_generate_market_env_validation_report_writes_artifacts_and_summary --no-cov`，1 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service.py tests/unit/zservices/market_env/test_validation_report_market_breadth.py --no-cov`，4 passed。
+- 影响面确认
+  - 不改变位置轴 `drawdown_from_60d_high / rally_from_60d_low` 分桶规则、stability blocker、axis priority gap score 或正式输出字段。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、MarketEnv active pointer 或正式交易消费者。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：8 -> 0。
+  - `zservices/market_env` 粗略计数：596 -> 588。
+  - `zservices` 全体粗略计数：4564 -> 4556。
+- 未治理项及原因
+  - `validation_report_multi_index_axis_contract_helpers.py` 虽然也有小批类型边界，但包含 RL observation 预检和 contract draft，下一批治理前需单独 no-write 复核消费者与验证矩阵。
+
+### `validation_report_multi_index_axis_contract_helpers.py` MarketEnv observation contract 预检 helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变五轴 observation 候选字段、位置轴 RL observation 预检 blocker、转折轴漏报误报画像、`SERVICE_EXPORT_NAMES` 动态导出或 validation report 写盘语义的前提下，收窄 observation contract 预检 helper 的 JSON/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 axis observation candidate spec、location axis RL observation precheck、transition miss/false-positive profile review 返回值从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将三个 review 函数入参从可变 `dict[str, Any]` 收窄为 `Mapping[str, object]`。
+  - 将 `_as_dict()` / `_as_list()` 收窄为 `JsonDict` / `list[object]`，并用 `_safe_float()` 显式处理 missed count 数字读取。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_multi_index_axis_contract_helpers.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_location_axis_rl_observation_contract_precheck_stays_readonly --no-cov`，1 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，3 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service_summary_tail_tests.py::test_generate_market_env_validation_report_writes_artifacts_and_summary --no-cov`，1 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service.py tests/unit/zservices/market_env/test_validation_report_market_breadth.py --no-cov`，4 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_handles_single_index_mode tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_reads_custom_pointer_path --no-cov`，2 passed。
+- 影响面确认
+  - 不改变 `candidate_observation_fields`、`proposed_contract_draft`、`offline_ablation_plan`、promotion blockers、transition miss/false-positive 业务读法或 `must_not_read_as`。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、MarketEnv active pointer 或正式交易消费者；本批只是只读 report 类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：7 -> 0。
+  - `zservices/market_env` 粗略计数：588 -> 581。
+  - `zservices` 全体粗略计数：4556 -> 4549。
+- 未治理项及原因
+  - MarketEnv 剩余仍集中在大报告/评价口径和训练 runtime 文件；后续继续优先单一 helper 小批治理，避免整体改写主报告入口或训练链路。
+
+### `validation_report_multi_index_axis_review_helpers.py` MarketEnv 五轴验收 review helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变五轴验收、四弱轴评价方法、趋势/转折主线 review 口径、`SERVICE_EXPORT_NAMES` 动态导出或 validation report 写盘语义的前提下，收窄 review helper 的 JSON/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `_as_dict()` / `_as_list()`、三个 `_build_*_review()` 入口和返回 payload 从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将 axis rows 聚合改为显式 `_as_dict()` 收窄；`_rank_for_summary` 使用已导出的 `_safe_float()` 显式转 int，避免动态 JSON 值直接 `int(object)`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_multi_index_axis_review_helpers.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，3 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service_summary_tail_tests.py::test_generate_market_env_validation_report_writes_artifacts_and_summary --no-cov`，1 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service.py tests/unit/zservices/market_env/test_validation_report_market_breadth.py --no-cov`，4 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_handles_single_index_mode tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_reads_custom_pointer_path --no-cov`，2 passed。
+- 影响面确认
+  - 不改变 `acceptance_status`、`ready_for_rl_observation`、`ready_for_trading_or_position_signal`、`formal_consumers`、`must_not_read_as`、四弱轴评价读法或趋势/转折主线 blocker。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、MarketEnv active pointer 或正式交易消费者；本批只是只读 report 类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：5 -> 0。
+  - `zservices/market_env` 粗略计数：581 -> 576。
+  - `zservices` 全体粗略计数：4549 -> 4544。
+- 未治理项及原因
+  - MarketEnv 剩余仍集中在概率置信 review、语义/低波大报告、训练 runtime 和模型管理文件；后续继续优先单一 helper 小批治理，不整体改写主报告入口、训练链路或正式模型产物链路。
+
+### `validation_report_probability_confidence_review_helpers.py` MarketEnv 置信/概率 review helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变置信稳定漏斗、修复路线、trace gate、flatness calibration、概率边界归因、`SERVICE_EXPORT_NAMES` 动态导出或 validation report 写盘语义的前提下，收窄置信/概率 review helper 的 JSON/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `_as_dict()` / `_as_list()`、共识 pair rows、四个 `_build_*_review()` 入口和返回 payload 从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将 `sample_count`、`index_count`、trace missing count、probability driver count 等动态 JSON 数字读取统一经 `_safe_float()` 显式转 int/float。
+  - 将 driver / trace row 聚合改为显式 `_as_dict()` 收窄，避免在 `object` JSON 值上直接 `.get()` 或 `int()`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_probability_confidence_review_helpers.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service_summary_tail_tests.py::test_generate_market_env_validation_report_writes_artifacts_and_summary --no-cov`，1 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，3 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service.py tests/unit/zservices/market_env/test_validation_report_market_breadth.py --no-cov`，4 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_handles_single_index_mode tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_reads_custom_pointer_path --no-cov`，2 passed。
+- 影响面确认
+  - 不改变 `driver_rate` 排序、repair route、trace completeness 判定、非模型预测来源策略、flatness status、transition false-positive probability boundary read 或 `must_not_read_as`。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、MarketEnv active pointer、模型参数或正式交易消费者；本批只是只读 report 类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：11 -> 0。
+  - `zservices/market_env` 粗略计数：576 -> 565。
+  - `zservices` 全体粗略计数：4544 -> 4533。
+- 未治理项及原因
+  - MarketEnv 剩余仍集中在语义/低波大报告、训练 runtime、模型管理、market index risk facts 等文件；后续应按真实消费者分批，不为数字清零整体重写报告主链或训练/模型产物链路。
+
+### `validation_report_multi_index_axis_boundary_helpers.py` MarketEnv 四轴边界 helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变四轴修复聚焦、minimal candidate rule、shadow replay、boundary exclusion/split 只读判定、`SERVICE_EXPORT_NAMES` 动态导出或 validation report 写盘语义的前提下，收窄四轴边界 helper 的 JSON/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `_as_dict()` / `_as_list()`、profile、rule row、rule draft、shadow replay、exclusion/split review 等边界从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将 `sample_count`、medium volatility count、rule sample count 等动态 JSON 数字读取统一经 `_safe_float()` 显式转 int/float。
+  - 将 axis rows、top pair rows、rule rows、decision specs 聚合改为显式 `_as_dict()` / `_as_list()` 收窄，避免直接在 `object` JSON 值上 `.get()`、迭代或 `int()`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_multi_index_axis_boundary_helpers.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service_summary_tail_tests.py::test_generate_market_env_validation_report_writes_artifacts_and_summary --no-cov`，1 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/preflight/test_dynamic_exec_install_guard.py --no-cov`，3 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_handles_single_index_mode tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_generate_market_env_validation_report_reads_custom_pointer_path tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_write_market_env_boundary_candidate_pointer_artifact_is_tmp_only tests/unit/zservices/market_env/validation_report_service_extracted_tests.py::test_write_market_env_boundary_candidate_pointer_narrows_downward_split_rows --no-cov`，4 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service.py tests/unit/zservices/market_env/test_validation_report_market_breadth.py --no-cov`，4 passed。
+- 影响面确认
+  - 不改变 candidate rule 筛选条件、boundary pair 归一化、shadow replay metric 方向、exclusion/split decision、训练 blocker、`formal_consumers`、`ready_for_formal_promotion` 或 `must_not_read_as`。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、MarketEnv active pointer、模型参数、candidate artifact 或正式交易消费者；本批只是只读 report 类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：27 -> 0。
+  - `zservices/market_env` 粗略计数：565 -> 538。
+  - `zservices` 全体粗略计数：4533 -> 4506。
+- 未治理项及原因
+  - MarketEnv 剩余仍集中在 `validation_report_service.py`、`validation_report_multi_index_axis.py`、`validation_report_low_volatility.py`、`training_runtime.py`、`market_env_rootcause_report_service.py`、`validation_report_semantic.py` 等大入口或高语义链路。
+  - 后续继续优先拆出的只读 helper；训练 runtime、模型管理、主报告大入口和正式消费者相关链路必须单独 no-write 设计，不应为计数清零整体改写。
+
+### `market_breadth_service.py` MarketEnv 市场广度 facts-only 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变市场广度快照数据源、last/history 写盘路径、三源 crosscheck、consumers allowed/forbidden 或 MarketEnv 只读消费语义的前提下，收窄 market breadth facts-only JSON payload 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 JSON 写盘、daily counts、MarketEnv direction、sector breadth、crosscheck、error payload、最终 report payload 从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将 `symbol_count`、涨跌平家数、invalid count 等动态 DataFrame/JSON 数字读取统一经 `_safe_float()` 显式转 int。
+  - 将 crosscheck 输入改为只读 `Mapping[str, object]`，避免函数签名表达可变动态 payload。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/market_breadth_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_market_breadth_service.py --no-cov`，3 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_market_breadth.py --no-cov`，1 passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_validation_report_service.py tests/unit/zservices/market_env/test_validation_report_market_breadth.py --no-cov`，4 passed。
+- 影响面确认
+  - 不改变 stock daily / sector daily / market_env_daily_facts pointer 读取、rolling window、health_state、crosscheck signal、错误 payload、latest/history artifact 路径或默认 write 行为。
+  - 不接入交易计划、选股、LGBM、RL reward/observation/action/label、订单、仓位、Team Gate 或资金行为；市场广度仍只是 facts-only 只读旁证。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：11 -> 0。
+  - `zservices/market_env` 粗略计数：538 -> 527。
+  - `zservices` 全体粗略计数：4506 -> 4495。
+- 未治理项及原因
+  - MarketEnv 剩余热点仍集中在主报告、大语义报告、训练 runtime、模型管理和指数风险 facts；后续继续按消费者和风险分层治理，不把 facts-only 旁证治理扩大成正式数据链路改造。
+
+### `regime_similarity_service.py` MarketEnv 相似环境 facts-only 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `market_env_daily_facts` 指针读取、12 维模型特征/scaler 复用、相似度算法、测试态输出根、last/history 写盘路径或 scheduler 任务语义的前提下，收窄 MarketEnv 相似环境 facts-only JSON payload 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 JSON 写盘、pointer 读取、safe dict、概率摘要、最终 report payload 和 similar days 从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 新增局部 `_safe_float()`，显式处理 pointer feature count、历史距离等动态 JSON / DataFrame 数字值。
+  - 拆分 missing-feature fail-closed payload 与正常 report payload 变量，避免同一 `out` 变量跨分支承载不同契约。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/regime_similarity_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_regime_similarity_service.py --no-cov`，2 passed。
+  - Docker/app：`pytest -q tests/integration/test_cognitive_runtime_test_isolation.py --no-cov`，1 passed。
+  - Docker/app：`pytest -q tests/unit/test_cognitive_layer_contracts.py tests/unit/test_scheduler_cognitive_tasks_wiring.py --no-cov`，4 passed。
+- 影响面确认
+  - 不改变 daily facts CSV 选择、feature profile、feature_names、scaler 加载/transform、top_k 相似日排序、probability summary、测试态 runtime_data/test 隔离或 scheduler cognitive task 接线。
+  - 不接入 RL observation/reward/action、模型 latest/history/manifest、MarketEnv active pointer、交易计划、订单、仓位、Team Gate 或资金行为；本批仍是 facts-only 相似环境提示。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：9 -> 0。
+  - `zservices/market_env` 粗略计数：527 -> 518。
+  - `zservices` 全体粗略计数：4495 -> 4486。
+- 未治理项及原因
+  - MarketEnv 剩余热点继续集中在主报告、大语义报告、训练 runtime、模型管理和指数风险 facts；后续需要按消费者与写盘/模型风险分层，不应把相似环境提示治理扩大成模型训练或正式决策链路改造。
+
+### `validation_report_multi_index_axis_consensus_helpers.py` MarketEnv 多指数共识 helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变多窗口轴驱动汇总、多指数共识排序、语义错配统计、边界事实分类、`SERVICE_EXPORT_NAMES` 动态导出或 validation report 写盘语义的前提下，收窄多指数共识 helper 的 JSON/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 top mismatch、轴驱动 breakdown、多窗口 summary、多指数 consensus、neutral boundary fact classification 等返回和局部 rows 从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将动态 JSON 数字读取统一改为 `_safe_float()` 后再转整数，避免 `object` 直接进入 `int()`；保留原有非数字按 0 处理的容错口径。
+  - 调整 axis driver / mismatch pair / fact profile 的 list item 读取，先收窄为 dict 再访问字段，避免动态 payload 类型逃逸。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_multi_index_axis_consensus_helpers.py` passed。
+  - Docker/app：summary 写盘场景 1 passed。
+  - Docker/app：dynamic exec install guard 3 passed。
+  - Docker/app：extracted/single-index/custom pointer 场景 3 passed。
+  - Docker/app：MarketEnv validation 基础入口 3 passed，market breadth validation 1 passed。
+- 影响面确认
+  - 不改变 driver rate/severity 计算、top axis 选择、semantic mismatch pair 聚合、neutral boundary fact classification 合并、输出字段或写盘路径。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、MarketEnv active pointer、模型参数、latest/history/manifest 或正式交易消费者；本批只是只读 validation report 类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：22 -> 0。
+  - `zservices/market_env` 粗略计数：518 -> 496。
+  - `zservices` 全体粗略计数：4486 -> 4464。
+- 未治理项及原因
+  - MarketEnv 剩余热点仍集中在 `validation_report_service.py`、`validation_report_multi_index_axis.py`、`validation_report_low_volatility.py`、`training_runtime.py` 等更靠近主报告编排或训练 runtime 的文件；后续必须继续按消费者、写盘和模型风险分层小批推进，不能为了清数字强拆正式主链。
+
+### `validation_report_market_env_core.py` MarketEnv validation core helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变当前 MarketEnv validation core 计算、label candidate 评审、shadow training spec 只读口径、`SERVICE_EXPORT_NAMES` 动态导出或 validation report 写盘语义的前提下，收窄核心 helper 的 JSON/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `_as_dict()` / `_as_list()`、turning delta、run length、turn guard、label candidate、weak label rootcause、model label repair design review、shadow training spec review、shadow run preflight readiness 等返回和局部 rows 从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将动态 JSON 计数差值、sample count 读取统一改为 `_safe_float()` 后再转整数；将 manifest fields、primary metrics、safety metrics、training blockers 读取统一改为 `_as_list()`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_market_env_core.py` passed。
+  - Docker/app：dynamic exec install guard 3 passed。
+  - Docker/app：MarketEnv validation 基础入口 3 passed。
+  - Docker/app：summary 写盘场景 1 passed，single-index/custom pointer 场景 2 passed。
+- 影响面确认
+  - 不改变 current label series、turn point 评估、run length、turn guard、label candidate delta、weak label rootcause、shadow spec readiness 的字段和值语义。
+  - 不启动训练、不写 candidate artifact、不改 active pointer、不写 formal latest/history/manifest、不接入 RL observation/reward/action、订单、仓位、Team Gate、资金或正式交易消费者；shadow training 相关内容仍是只读 spec/review。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：18 -> 0。
+  - `zservices/market_env` 粗略计数：496 -> 478。
+  - `zservices` 全体粗略计数：4464 -> 4446。
+- 未治理项及原因
+  - MarketEnv 剩余热点仍集中在 `validation_report_service.py`、`validation_report_multi_index_axis.py`、`validation_report_low_volatility.py`、`training_runtime.py`、`market_env_rootcause_report_service.py` 等主报告/训练/写盘相关文件；后续继续按只读 helper 优先，训练 runtime 和正式数据链路需单独设计验证。
+
+### `validation_archived_low_volatility_reviews.py` 低波 shadow 归档研究读板类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变低波 shadow 候选归档研究读板、tmp-only 写盘路径、年度稳定性/失效根因/边界修复上下文读法的前提下，收窄研究 payload 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 JSON helper、shadow rows、年度代表案例、年度失效根因、boundary uncertain repair context、research payload 和 tmp-only writer 返回从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将动态样本数和 reason_code_distribution 读取统一改为 `_safe_int()` / `_dict_or_empty()`，保留缺失或非数字按 0 处理的既有容错语义。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_archived_low_volatility_reviews.py` passed。
+  - Docker/app：MarketEnv validation 基础入口 3 passed。
+  - Docker/app：dynamic exec install guard 3 passed。
+  - Docker/app：低波 shadow research tmp-only 写盘 1 passed，daily/history 前置用例 2 passed。
+- 影响面确认
+  - 不改变 representative row 选择、年度 failure scenario 判定、rootcause 统计、repair context 分类、artifact 字段或 `runtime_data/tmp` 写盘语义。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、正式 latest/history/manifest 或正式交易消费者；本批仍是归档研究读板类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：25 -> 0。
+  - `zservices/market_env` 粗略计数：478 -> 453。
+  - `zservices` 全体粗略计数：4446 -> 4421。
+- 未治理项及原因
+  - `validation_report_probability_confidence_migration_helpers.py` 虽然也属于 helper，但涉及 RL observation 迁移、schema、manifest、rollback 等正式契约文案；后续若治理，需要单独 no-write 复核，不能和普通 report helper 混在一批。
+
+### `validation_report_semantic.py` MarketEnv semantic validation helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变语义代理、错配画像、弱标签转折漏报根因、label quality candidate、transition axis review、趋势轴窗口 review、语义边界候选和中波/低置信边界设计只读口径的前提下，收窄 semantic validation helper 的 JSON/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `_dict_or_empty()` / `_list_or_empty()`、candidate delta、comparison rows、semantic mismatch fact profile、weak label rootcause、label quality review、transition axis 内部 readout、trend axis semantic mismatch window review、probability top1 semantic boundary candidate review、medium volatility semantic mismatch boundary design review 等边界从 `dict[str, Any]` 收窄为 JSON-like mapping。
+  - 将动态 sample count、lookback_trade_days、分布计数、weighted mean 权重读取统一改为 `_safe_float()` 后再转整数，保留缺失/非数字按 0 的既有容错语义。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_semantic.py` passed。
+  - Docker/app：semantic mismatch fact profile 1 passed。
+  - Docker/app：MarketEnv validation 基础入口 3 passed。
+  - Docker/app：dynamic exec install guard 3 passed。
+  - Docker/app：summary 写盘场景 1 passed。
+- 影响面确认
+  - 不改变 semantic proxy 规则、candidate 排序、错配 pair 聚合、turn/rootcause 判断、transition policy、边界候选设计、输出字段或 `SERVICE_EXPORT_NAMES` 动态导出语义。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、模型参数、正式 latest/history/manifest 或正式交易消费者；本批仍是 validation-only semantic report 类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：38 -> 0。
+  - `zservices/market_env` 粗略计数：453 -> 415。
+  - `zservices` 全体粗略计数：4421 -> 4383。
+- 未治理项及原因
+  - 剩余 MarketEnv 热点继续集中在 `validation_report_service.py`、`validation_report_multi_index_axis.py`、`validation_report_low_volatility.py`、`training_runtime.py`、`market_env_rootcause_report_service.py`、`validation_report_probability_confidence.py` 等文件；下一批仍建议优先只读 helper/report，训练 runtime、daily facts、market index risk facts 和 rootcause 写盘链路需更宽影响面验证。
+
+### `validation_report_probability_confidence.py` MarketEnv probability/confidence helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变概率分布、置信校准、flatness、axis probability、formal migration precheck 等只读验证口径的前提下，收窄 probability/confidence report helper 的 JSON/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将低置信边界、概率分布摘要、置信校准 bins、bucket rows、traceability review、probability shape rows、axis probability review、formal migration precheck、multi-index confidence review 等返回边界从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 动态 JSON/list 读取先做类型判断，sample count、margin、entropy、class count 等数值字段统一经 `_safe_float()` 收窄后再计算，保留缺失/非数字按 0 或空集合处理的既有容错语义。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_probability_confidence.py` passed。
+  - Docker/app：confidence traceability / probability distribution shape 2 passed。
+  - Docker/app：axis probability formal migration precheck / confidence improvement feasibility 2 passed。
+  - Docker/app：MarketEnv validation 基础入口 3 passed。
+  - Docker/app：dynamic exec install guard 3 passed。
+  - Docker/app：summary 写盘场景 1 passed。
+- 影响面确认
+  - 不改变概率 label 顺序、置信阈值、flat probability 判定、axis two-gate 迁移预检、输出字段或 `SERVICE_EXPORT_NAMES` 动态导出语义。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、模型参数、正式 latest/history/manifest 或正式交易消费者；本批仍是 validation-only probability/confidence report 类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：36 -> 0。
+  - `zservices/market_env` 粗略计数：415 -> 379。
+  - `zservices` 全体粗略计数：4383 -> 4347。
+- 未治理项及原因
+  - `validation_report_probability_confidence_migration_helpers.py` 涉及 RL observation 迁移、schema、manifest、rollback 等正式契约文案；后续若治理，需要单独 no-write 复核，不能和普通 report helper 混在一批。
+  - `training_runtime.py`、daily facts、model management、market index risk facts、rootcause 写盘链路风险更高，后续必须先明确生产者、消费者、验证面和回滚方式。
+
+### `validation_report_low_volatility.py` MarketEnv low-volatility validation helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 low_volatility 标签治理建议、低波边界候选、shadow daily rows/history validation 和 multi-index consensus 只读口径的前提下，收窄低波验证 helper 的 JSON/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 taxonomy、boundary confidence、mapping、trend-down/neutral boundary、feature expression、repair plan、shadow replay、annual reversal rootcause、multi-index consensus、label governance、rebuild candidate spec、shadow daily rows/history validation 等边界从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 新增 `_json_int()`、`_json_float_list()`、`_append_json_float()`、`_mean_json_float_list()`，把 JSON object 中的 sample count 和聚合均值先显式收窄后再计算，避免继续依赖 `Any`。
+  - 将新增 helper 纳入 `SERVICE_EXPORT_NAMES`，保持 `validation_report_service.py` 旧动态导出机制下的完整报告入口可用。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_low_volatility.py` passed。
+  - Docker/app：low-volatility 专项行为测试 8 passed。
+  - Docker/app：MarketEnv validation 基础入口 3 passed。
+  - Docker/app：dynamic exec install guard 3 passed。
+  - Docker/app：summary 写盘场景 1 passed。
+- 影响面确认
+  - 不改变 low_volatility 分类规则、低置信/medium volatility/semantic mismatch/turn overlap 判定、shadow candidate label、future 字段 validation-only 读法、输出字段或历史报告聚合口径。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、模型参数、正式 latest/history/manifest 或正式交易消费者；本批仍是 validation-only low-volatility report 类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：59 -> 0。
+  - `zservices/market_env` 粗略计数：379 -> 320。
+  - `zservices` 全体粗略计数：4347 -> 4288。
+- 未治理项及原因
+  - `validation_report_multi_index_axis.py` 仍是 MarketEnv 大型主报告 helper，包含 axis/window/boundary/shadow candidate 多段职责；后续若治理，应先按函数簇 no-write 分段，不能整文件强拆。
+  - `validation_report_probability_confidence_migration_helpers.py`、`training_runtime.py`、daily facts、model management、market index risk facts、rootcause 写盘链路仍需更高风险影响面复核。
+
+### `validation_report_multi_index_axis.py` MarketEnv multi-index axis validation 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变多指数轴读板、四轴边界候选、transition axis 聚合、direction axis shadow candidate 和 confidence feasibility 只读语义的前提下，收窄 multi-index axis report 的 JSON/report 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 multi-index divergence、weak supervision、label candidate paired、transition axis、trend mismatch sample、four-axis boundary candidate、boundary fact profile、direction axis readout、confidence feasibility、boundary shadow frame summary 等边界从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 新增 `_json_int()` / `_mean_json_metric()`，统一处理 JSON object 中的计数和 `_mean_metric()` 聚合入参。
+  - 修正 `_float_list_bucket()` / `_int_list_bucket()`：已有 list 会先规范化并写回 bucket，避免后续 `.append()` 落在临时副本上导致聚合值丢失。
+  - 将新增 helper 纳入 `SERVICE_EXPORT_NAMES`，保持 `validation_report_service.py` 动态导出机制下的完整报告入口可用。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_multi_index_axis.py` passed。
+  - Docker/app：MarketEnv validation 基础入口 3 passed。
+  - Docker/app：dynamic exec install guard 3 passed。
+  - Docker/app：direction axis shadow candidate / axis probability combination 2 passed。
+  - Docker/app：summary 写盘场景 1 passed。
+- 影响面确认
+  - 不改变 boundary candidate 写盘路径、candidate_id 支持范围、四轴 required axes、transition policy 推荐、direction axis candidate 定义、confidence-only feasibility 判定、输出字段或 validation report 聚合口径。
+  - 不接入训练 target、RL observation/reward/action、订单、仓位、Team Gate、模型参数、正式 latest/history/manifest 或正式交易消费者；本批仍是 validation-only multi-index axis report 类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：72 -> 0。
+  - `zservices/market_env` 粗略计数：320 -> 248。
+  - `zservices` 全体粗略计数：4288 -> 4216。
+- 未治理项及原因
+  - `validation_report_service.py` 仍是 MarketEnv validation 主编排入口，剩余 `dict[str, Any]` 多数在服务总装、动态导出兼容和 report 组装处；后续治理应先分离只读输出壳，不能直接强拆主入口。
+  - `training_runtime.py`、`validation_report_probability_confidence_migration_helpers.py`、daily facts、model management、market index risk facts、rootcause 写盘链路仍涉及训练、schema、manifest、facts 或写盘消费者，需要单独高风险 no-write 复核。
+
+### `validation_report_service.py` MarketEnv validation service facade 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `generate_market_env_validation_report()` 主编排、正式 last/history 写盘、RL observation candidate tmp-only 导出、shadow training manifest tmp-only 导出的前提下，收窄 service facade 中剩余 JSON/report payload 的 `dict[str, Any]` 接口边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 market breadth confirmation、feature contract、turning delta、run length summary、turn guard summary、candidate comparison、source traceability、shadow training manifest payload、RL observation probability candidate export payload、report summary 等边界从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 新增 `_json_int()` 和 `_list_or_empty()`，把 JSON object 中的计数、list 字段和 summary 统计读取先显式收窄后再计算。
+  - 将 `generate_market_env_validation_report()` 内部 `summary` 与 `ok_reports` 拆成局部 `JsonDict` / `JsonRows`，避免大 `report` 容器里的 `object` 被反复链式读写。
+  - 保留 `_install_service_exports(*modules: Any)` 和 `_consensus_pair_rows(rows: list[Any])` 的必要动态输入面：前者服务旧动态导出机制，后者是兼容任意来源 row list 的防御型解析，不再属于 `dict[str, Any]` 接口逃逸。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_service.py` passed。
+  - Docker/app：facade / dynamic guard 6 passed。
+  - Docker/app：summary 写盘场景 1 passed。
+  - Docker/app：RL observation candidate tmp-only、shadow training manifest tmp-only、多种 validation 生成入口 6 passed。
+- 影响面确认
+  - 不改变 service facade 公共导出名、动态 `_bind_service_export()` 行为、report 输出字段、正式 validation last/history 写盘路径、RL candidate tmp-only 写盘策略或 shadow training manifest tmp-only 策略。
+  - 不接入训练 target、RL reward/action、订单、仓位、Team Gate、模型参数、正式模型 latest/history/manifest 或正式交易消费者；本批是 service facade 类型边界收窄，不是语义迁移。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：77 -> 0。
+  - `zservices/market_env` 粗略计数：248 -> 171。
+  - `zservices` 全体粗略计数：4216 -> 4139。
+- 未治理项及原因
+  - `training_runtime.py` 与 `validation_report_probability_confidence_migration_helpers.py` 明确涉及训练运行、RL observation、schema、manifest 或 rollback，需要单独高风险 no-write 复核。
+  - `market_env_rootcause_report_service.py`、`market_index_risk_facts_service.py`、daily facts、model management 等仍有写盘/事实/模型管理消费者，后续应按生产者和消费者逐个专项治理。
+
+### `market_index_risk_facts_service.py` MarketEnv 多指数风险 facts-only 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变多指数风险 facts-only 输出、兼容 3 档 risk floor、30m 分钟事实 retired 状态、正式消费者空列表、latest/history/manifest 不写入约束的前提下，收窄市场指数风险事实服务中的 JSON payload 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 CSV 行、诊断 diag、指数事实、分钟事实、risk floor read、multi-index read 等返回边界从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 新增 `_json_int()` / `_increment_json_int()` / `_dict_or_empty()` / `_float_dict_or_empty()` / `_nested_float()`，把 JSON object 中的计数、嵌套 returns/drawdowns/volatility/amount 和 compat returns 先显式收窄后再计算。
+  - 将原先 `float(row["close"])`、`row.get("returns", {}).get(...)`、`dict(compat_source.get("returns") or {})` 等隐式动态读取改为 `_safe_float()` / `_nested_float()` / `_float_dict_or_empty()`，保留原有缺数据时降级为 `None` 或 `unknown` 的行为。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/market_index_risk_facts_service.py` passed。
+  - Docker/app：`tests/unit/zservices/market_env/test_market_index_risk_facts_service.py` 10 passed。
+- 影响面确认
+  - 不改变风险阈值、bucket 判定、compat split-only floor、strong/normal/short/extreme 读法、shadow fact fields、30m retired 输出或测试数据构造。
+  - 不写 formal latest/history/manifest，不接入 scheduler、PositionSizing 正式 cap、订单、仓位、资金、RL reward/observation/action、训练或选股；本批仍是 facts-only payload 类型边界收窄。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：29 -> 0。
+  - `zservices/market_env` 粗略计数：171 -> 142。
+  - `zservices` 全体粗略计数：4139 -> 4110。
+- 未治理项及原因
+  - `market_env_rootcause_report_service.py` 读取模型 registry / artifact 并写 rootcause last/history，风险高于 facts-only risk facts，需要单独 no-write 复核。
+  - `training_runtime.py` 与 `validation_report_probability_confidence_migration_helpers.py` 涉及训练运行、RL observation、schema、manifest 或 rollback，不能并入普通类型清理批次。
+  - daily facts、model management、judge service 等仍有生产者/消费者或模型管理边界，后续应按正式影响面分专项治理。
+
+### `model_feature_contract.py` MarketEnv feature inventory 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变训练/推理共享特征名、active profile、feature vector 构造和 manifest 消费字段的前提下，收窄 feature inventory 的只读清单返回类型。
+- 治理内容
+  - 移除不再需要的 `typing.Any` 导入。
+  - 将 `build_market_env_feature_inventory()` 返回值从 `list[dict[str, Any]]` 收窄为 `list[dict[str, object]]`。
+  - 保持输出字段不变：仍只输出 `feature_name` 与 `in_active_model`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/model_feature_contract.py` passed。
+  - Docker/app：MarketEnv training runtime 相关测试 27 passed。
+- 影响面确认
+  - 不改变 active feature profile、feature name tuple、向量维度、训练 manifest 中 `feature_inventory` 的字段或训练/推理特征对齐逻辑。
+  - 不写 latest/history/manifest，不改变模型训练、RL reward/observation/action、正式交易或 scheduler 消费语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：2 -> 0。
+  - `zservices/market_env` 粗略计数：142 -> 140。
+  - `zservices` 全体粗略计数：4110 -> 4108。
+- 未治理项及原因
+  - `sector_env_training_runtime.py` 后续已按模型产物写盘链路做受控类型收窄，见下方专项记录。
+  - `daily_facts_runtime.py` 后续已按正式 daily facts 产物入口做受控类型收窄，见下方专项记录。
+  - `model_management.py` 后续已按模型 registry JSON-like 边界做受控类型收窄，见下方专项记录。
+  - `training_runtime.py` 等仍涉及训练边界，继续治理需按消费者和回滚方式分专项推进。
+
+### `market_env_judge_service.py` MarketEnv 推理输出壳类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 MarketEnv 模型加载、预测、fallback 规则、缓存、特征工程、交易计划消费者或 RL 训练消费者的前提下，收窄推理服务中几个稳定输出 payload 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 将 `get_model_info()`、`_fallback_prediction()`、`_features_to_dict()` 从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - 新增 `_MarketEnvDefaultOutput` TypedDict，让 heavy mixin 中 `_default_market_env_output()` 读取默认输出时保留字段类型，不再经 `dict(...)` 洗成 `object`。
+  - 将 `_get_default_output()` 返回契约对齐到 `_MarketEnvDefaultOutput`。
+  - 修正 heavy mixin 中 `DatetimeIndex.strftime()` 的静态类型窄口，用 `pd.DatetimeIndex(index_data.index).strftime(...)` 表达真实前置判断。
+  - 保留 `Mapping[Any, Any]` 概率分布动态输入面：该边界接收模型/枚举概率键，不属于 `dict[str, Any]` 输出逃逸；强行改成 `Mapping[object, object]` 会和 `dict[MarketEnvironment, float]` 产生 mypy key 类型冲突。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/market_env_judge_service.py zservices/market_env/market_env_judge_service_heavy_mixin.py` passed。
+  - Docker/app：MarketEnv judge 与 fallback evidence 测试 31 passed。
+- 影响面确认
+  - 不改变 `_normalize_probability_distribution()` 归一化逻辑、模型预测结果解析、axis probability read、fallback 输出字段、默认 NEUTRAL 输出、缓存 key、模型版本或服务注册入口。
+  - 不写 latest/history/manifest，不改变训练、RL reward/observation/action、正式交易计划、订单、仓位、资金或 scheduler 消费语义。
+- 当前效果
+  - `market_env_judge_service.py` 本轮 `dict[str, Any]` 粗略计数：4 -> 0。
+  - `market_env_judge_service_heavy_mixin.py` 维持 0 个 `dict[str, Any]`，并补齐 default output TypedDict。
+  - `zservices/market_env` 粗略计数：140 -> 136。
+  - `zservices` 全体粗略计数：4108 -> 4104。
+- 未治理项及原因
+  - `Mapping[Any, Any]` 概率分布仍保留为必要动态边界，消费者会传入模型/枚举键，不建议为了数字把它改窄。
+  - `sector_env_training_runtime.py` 后续已按模型产物写盘链路做受控类型收窄，见下方专项记录。
+  - `daily_facts_runtime.py` 后续已按正式 daily facts 产物入口做受控类型收窄，见下方专项记录。
+  - `model_management.py` 后续已按模型 registry JSON-like 边界做受控类型收窄，见下方专项记录。
+  - `training_runtime.py`、`market_env_rootcause_report_service.py` 等仍涉及训练、写盘或模型 artifact，继续治理需要单独专项和更完整影响面。
+
+### `sector_env_training_runtime.py` SectorEnv 轻量校准产物写盘类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 sector env manifest、last pointer、history 写盘路径、字段、保留 100 条策略或 scheduler training 调用入口的前提下，收窄 sector env 轻量校准产物写盘链路的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `extra_metadata`、函数返回值、manifest payload、history rows 从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 将 `calibration` 标为 `dict[str, float]`，表达实际输出的四个阈值字段均为浮点数。
+  - 读取 `sector_env_training_history.json` 时先校验 list，再将历史 row 的 key 显式转为 `str`，避免 `json.loads()` 动态值直接扩散到 history 写回。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/sector_env_training_runtime.py` passed。
+  - Docker/app：`test_sector_env_training_runtime_writes_artifacts` 1 passed。
+- 影响面确认
+  - 不改变 `runtime_data/sector_env_training_runs/<id>/manifest.json`、`runtime_data/sector_env_model_last.json`、`runtime_data/sector_env_training_history.json` 的写盘位置、字段名或保留策略。
+  - 不改变 `SECTOR_ENV_CALIBRATION_VERSION`、manifest schema version、summary feature set version、quantile 算法、Scheduler training 调用入口、RL sector summary facts 消费语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：3 -> 0。
+  - `zservices/market_env` 粗略计数：136 -> 133。
+  - `zservices` 全体粗略计数：4104 -> 4101。
+- 未治理项及原因
+  - `daily_facts_runtime.py` 后续已按正式 daily facts 产物入口做受控类型收窄，见下方专项记录。
+  - `model_management.py` 后续已按模型 registry JSON-like 边界做受控类型收窄，见下方专项记录。
+  - `training_runtime.py`、`market_env_rootcause_report_service.py` 等仍涉及训练、模型 artifact 或 history 写盘边界，需要单独 no-write 复核和更完整测试面。
+
+### `daily_facts_runtime.py` MarketEnv 正式 daily facts 产物入口类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 MarketEnv daily facts CSV、latest pointer、refresh/incremental 逻辑、Pandera 只读告警、RL/交易消费者读取语义的前提下，收窄 daily facts 入口和诊断 payload 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 将 `refresh_market_env_daily_facts_for_model()`、`ensure_active_market_env_daily_facts_ready()`、`write_market_env_daily_facts_artifacts()` 的返回值从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - 将 `load_active_market_env_daily_fact()` 返回的 row/diag 从 `dict[str, Any]` 收窄为 `dict[str, object]`，并将 pandas row 转换显式标注为 JSON-like payload。
+  - 将 `load_market_env_daily_facts_frame()` 的 diag 从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - 保留 `_MarketEnvDailyFactsServiceProtocol._normalize_probability_distribution()` 的 `Mapping[Any, Any]`：该输入来自模型/枚举概率键，是必要动态边界，不属于 `dict[str, Any]` 接口逃逸。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/daily_facts_runtime.py` passed。
+  - Docker/app：daily facts refresh/pointer/Pandera 相关测试 16 passed。
+- 影响面确认
+  - 不改变 `runtime_data/market_env_daily_facts_last.json`、`runtime_data/market_env_daily_facts/market_env_daily_facts__*.csv` 的写盘路径、字段、ready/attention 语义、增量复用逻辑、feature/provenance column 检查或刷新触发条件。
+  - 不改变 RL 训练、正式交易计划、LGBM ranker adapter、scheduler workflow、MarketEnv validation 对 daily facts 的消费语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：6 -> 0。
+  - `zservices/market_env` 粗略计数：133 -> 127。
+  - `zservices` 全体粗略计数：4101 -> 4095。
+- 未治理项及原因
+  - `model_management.py` 后续已按模型 registry JSON-like 边界做受控类型收窄，见下方专项记录。
+  - `training_runtime.py`、`market_env_rootcause_report_service.py` 等仍涉及训练、模型 artifact 或 history 写盘，需要单独专项和更完整测试面。
+
+### `model_management.py` MarketEnv model registry JSON-like 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变模型注册、训练任务更新、模型加载、评估、导入/导出或 lineage 字段的前提下，收窄 model registry 中稳定 JSON-like payload 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 将 `ModelVersion.performance_metrics` / `metadata` 从 `dict[str, Any]` 收窄为 `dict[str, object]`，保留“核心指标 + 配置快照”的 JSON-like 语义。
+  - 将 `TrainingJob.config` 与 `ModelRegistry.update_training_job()` 的 updates 从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - 将 `ModelManager.get_model_lineage()` 返回值从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - 将 `load_model()` 内部 `config_data` 从 `Any` 收窄为 `object`，并继续通过 `isinstance(config_data, dict)` 判断后再构造 `ModelConfig`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/model_management.py` passed。
+  - Docker/app：active MarketEnv model context registry/pointer 测试 2 passed。
+  - Docker/app：RL training market env 消费测试 6 passed。
+- 影响面确认
+  - 不改变 `models/registry/versions.json`、`training_jobs.json`、`evaluations.json` 的读写路径、字段、排序、删除、导入/导出或模型文件位置。
+  - 不改变 `ModelRegistry.get_current_version()`、MarketEnv daily facts active model context、RL market-env runtime 对 registry 的读取语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：5 -> 0。
+  - `zservices/market_env` 粗略计数：127 -> 122。
+  - `zservices` 全体粗略计数：4095 -> 4090。
+- 未治理项及原因
+  - `validation_report_probability_confidence_migration_helpers.py` 后续已按 validation-only probability/RL observation candidate 读板做受控类型收窄，见下方专项记录。
+  - `training_runtime.py`、`market_env_rootcause_report_service.py` 仍有 `dict[str, Any]`：前者涉及训练/manifest/shadow readout，后者涉及模型 registry/artifact 与 rootcause last/history，继续治理需单独高风险专项。
+
+### `validation_report_probability_confidence_migration_helpers.py` MarketEnv probability/RL observation validation-only 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 validation report facade、RL observation probability candidate tmp-only 读板、offline ablation design/readout、migration audit 字段或旧动态导出命名空间的前提下，收窄 probability migration helper 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 probability candidate rows、input consistency、axis probability contract、offline ablation design/readout、RL observation schema precheck、candidate feature row、migration audit 等返回边界从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 将 `_as_dict()` / `_as_list()` 改为返回 `JsonDict` / `list[object]`，并新增 `_json_int()` / `_string_list()`，避免 JSON object 直接传给 `int()` / `list()`。
+  - 将 `sample_rows`、`by_index`、`rows_for_sampling`、`formal_consumers` 等稳定 row list 改为 `JsonRows`。
+  - 保持 `SERVICE_EXPORT_NAMES`、review_version、status/reason 字段、validation-only / tmp-only / rollback 文案不变。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/validation_report_probability_confidence_migration_helpers.py` passed。
+  - Docker/app：RL probability candidate export / ablation design / ablation readout 测试 3 passed。
+  - Docker/app：dynamic exec install guard 3 passed。
+- 影响面确认
+  - 不改变 validation report 主编排接线、RL observation candidate export 写盘路径、formal latest/history/manifest、训练 reward/observation/action、订单、仓位、资金或 scheduler 消费语义。
+  - 本批仍是 validation-only 读板和迁移审计 payload 类型收窄，不代表 RL observation probability candidate 已接入正式训练。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：35 -> 0。
+  - `zservices/market_env` 粗略计数：122 -> 87。
+  - `zservices` 全体粗略计数：4090 -> 4055。
+- 未治理项及原因
+  - `training_runtime.py` 仍涉及训练运行、manifest、shadow readout、history 与模型 registry 写入，必须单独高风险 no-write 复核。
+  - `market_env_rootcause_report_service.py` 仍读取模型 registry/artifact 并写 rootcause last/history，也必须单独专项治理。
+
+### `market_env_rootcause_report_service.py` MarketEnv rootcause 写盘报告类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 MarketEnv `V2 vs V4` 根因诊断报告、validation history/model registry/本地指数日线读取、rootcause last/history 写盘路径或 `history_keep` 保留语义的前提下，收窄 rootcause 报告 JSON/readout 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 JSON 读取、history 写入、profile 解析、分指数对照、未来收益分层、cluster quality、特征消融、recommendations 和顶层 report 输出从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 将 `_dict_or_empty()` 改为返回 `JsonDict`，对动态 JSON key 做字符串化，避免 `json.loads()` 的动态 dict 直接扩散。
+  - 新增 `_json_int()` 并复用 `_to_float()`，让 `daily_facts_lookback_days`、sanitization 汇总、leaderboard 排序和 ablation 排序先显式收窄再计算。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/market_env_rootcause_report_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/market_env/test_rootcause_report_service.py tests/tools/test_build_market_env_rootcause_report.py --no-cov`，3 passed。
+- 影响面确认
+  - 不改变 `runtime_data/market_env_rootcause_last.json`、`runtime_data/market_env_rootcause_history/*_market_env_rootcause.json`、`runtime_data/market_env_validation_last.json`、`runtime_data/market_env_validation_history/*.json` 或 `models/registry/versions.json` 的路径、字段或读取顺序。
+  - 不改变特征消融方法、模型 artifact 加载、semantic proxy、推荐规则、CLI 参数传递、训练 reward/observation/action、正式交易计划、订单、仓位、资金或 scheduler 消费语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：43 -> 0。
+  - `zservices/market_env` 粗略计数：87 -> 44。
+  - `zservices` 全体粗略计数：4055 -> 4012。
+- 未治理项及原因
+  - `training_runtime.py` 是当前 MarketEnv 剩余唯一热点，涉及训练运行、manifest、shadow validation readout、history 与模型 registry 写入，继续治理必须先做高风险 no-write 复核，并优先只处理稳定 JSON/readout/helper 边界。
+
+### `training_runtime.py` MarketEnv 训练运行时 JSON/readout 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变正式 MarketEnv 训练目标、采样逻辑、label mapping 策略、模型 registry 写入、daily facts 正式刷新、shadow tmp-only 边界或 validation no-write 对照语义的前提下，收窄训练运行时 manifest/history/readout/report 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 manifest metadata、cluster stats、metrics、history entry、matrix sanitization、shadow candidate readiness、shadow validation metric rows、result record、rootcause review 和 confidence split diagnosis 收敛为 JSON-like payload。
+  - 将 `_dict_or_empty()` 改为返回字符串 key 的 `JsonDict`，将 `_list_or_empty()` 改为 `list[object]`，避免动态 JSON 值直接扩散。
+  - 新增 `_int_or_default()`，用于 seed、epoch、daily facts lookback、candidate repeat 等配置读取；可解析值保持原值，不可解析才回默认，避免把合法 `0` 误改成默认值。
+  - 对 `model_feature_contract`、daily facts pointer path、confidence by-index rows 做显式类型收窄，保留原字段、路径和写盘行为。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/market_env/training_runtime.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/test_market_env_training_runtime.py tests/unit/zservices/market_env_training_runtime_tail_tests.py tests/tools/test_train_market_env_shadow_dry_run.py tests/tools/test_build_market_env_shadow_validation.py tests/tools/test_read_market_env_shadow_training.py --no-cov`，32 passed。
+- 影响面确认
+  - 不改变 `runtime_data/market_env_training_runs/*/manifest.json`、`runtime_data/market_env_training_history.json`、`models/registry/versions.json`、`models/registry/models/*.pkl`、`runtime_data/market_env_daily_facts_last.json`、`runtime_data/tmp/market_env_shadow_training/*` 的路径、字段或写入时机。
+  - 不改变正式训练 reward/observation/action、正式交易计划、订单、仓位、资金、scheduler 消费语义或 shadow 候选晋级规则。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：44 -> 0。
+  - `zservices/market_env` 粗略计数：44 -> 0。
+  - `zservices` 全体粗略计数：4012 -> 3968。
+- 未治理项及原因
+  - 当前 MarketEnv 包内显式 `dict[str, Any]` 已清零；后续不建议继续为了数字在 MarketEnv 内追逐 `Mapping[Any, Any]` 或测试 helper 的动态边界，除非出现真实消费者契约风险。
+
+### `buy_path_compression_trace_service.py` buy path 只读追踪类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变当前 formal team plan 解析入口、buy path compression 分层判断、只读诊断产物路径或工具 CLI 消费语义的前提下，收窄 buy path compression trace 的 JSON/readout 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `_load_json_dict()`、`_dict_value()`、signals/rebalance/orders 索引、order preview、symbol trace rows 和 `generate_buy_path_compression_trace()` 输出从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 新增 `_i()`，让订单数量等动态 JSON 数字先显式收窄再进入输出，避免从 `object` 直接 `int()`。
+  - 保留 `resolve_current_formal_team_plan_path()` 读取当前 formal plan 的既有入口，不新建第二套 plan 解析链。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/review/buy_path_compression_trace_service.py` passed。
+  - Docker/app：`pytest -q tests/tools/test_buy_path_compression_trace.py tests/unit/zservices/test_current_formal_consumer_no_default_fallback_guard.py --no-cov`，5 passed。
+- 影响面确认
+  - 不改变 `runtime_data/test/review/buy_path_compression_trace_last.json` 写盘路径、`schema_id=buy_path_compression_trace_v1`、`facts_only/read_only` 和 `usage_contract` 字段。
+  - 不改变 signal、rebalance、orders 的读取字段，不改变 dominant layer 判断规则。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：18 -> 0。
+  - `zservices/review` 粗略计数：51 -> 33。
+  - `zservices` 全体粗略计数：3926 -> 3908。
+- 未治理项及原因
+  - 当时 `zservices/review` 剩余主要在 `cloud_review_auto_service.py`、`cloud_review_reasoning_service.py`、`cloud_review_provider_config_service.py`。后续已按专项完成这三处，`zservices/review` 当前已清零。
+
+### `zservices/monitoring` 数据状态与性能报告类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变本地数据状态只读检查、UI shared resource、data operation adapter 消费语义或性能指标算法的前提下，收窄 monitoring 包内剩余 `dict[str, Any]` 边界。
+- 治理内容
+  - `data_status_checker.py` 新增 `JsonDict` / `_dict_or_empty()`，将 `check_data_status()`、`get_recommended_action_text()`、`check()` 的状态 payload 从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - metadata JSON 读取后先显式校验 dict 和日期字段，再参与 latest_date 判断，避免 `json.load()` 动态对象直接扩散。
+  - `performance_utils.py` 将 `create_performance_report()` 返回值和内部 report 从 `dict[str, Any]` 收窄为 `dict[str, object]`，不改变 strategy/benchmark/relative/periods 输出结构。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/monitoring/data_status_checker.py zservices/monitoring/performance/performance_utils.py` passed。
+  - Docker/app：`pytest -q tests/ui/services/test_shared_resources.py tests/zservices/governance/test_data_operation_service_adapter.py tests/unit/zservices/governance/test_data_operation_service_adapter_contract.py --no-cov`，15 passed。
+- 影响面确认
+  - 不改变 `TRAD_DATA_ROOT` / `zinfra.config.path_settings` 数据目录口径、canonical/兼容股票数据目录探测、metadata 路径、状态文案或 fail-fast 行为。
+  - 不改变 `calculate_performance_metrics()`、beta、information ratio、period analysis 或图表函数算法。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `zservices/monitoring` 显式 `dict[str, Any]` 粗略计数：5 -> 0。
+  - `zservices` 全体粗略计数：3908 -> 3903。
+- 未治理项及原因
+  - 后续仍应优先选择外围、只读、有测试保护的模块；`trading` / `training` / `jobs` / `data` 的大热点多贴近正式主链，继续治理前必须单独 no-write 评估生产者、消费者、回滚方式和 targeted tests。
+
+### `cloud_review_reasoning_service.py` 云评审本地结果物化类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变云评审结果 schema 校验、fail-closed 规则、默认 test 输出路径、scene last/history 写盘或 `cloud_review_auto_service.py` 消费语义的前提下，收窄本地 JSON 物化服务的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `_safe_write_json()`、`_try_read_json()`、primary cause、attribution breakdown、scene/model context 和 `materialize_cloud_review_reasoning()` 输出从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 新增 `_dict_value()` / `_list_value()` / `_float_or_none()`，让 `json.loads()` 结果、breakdown 权重和 evidence refs 先显式收窄再参与校验。
+  - 保留 attribution breakdown 字典输入的原有 code 覆盖顺序，不借类型治理改变外部响应兼容口径。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/review/cloud_review_reasoning_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_cloud_review_reasoning_service.py tests/unit/test_materialize_cloud_review_result_cli.py --no-cov`，6 passed。
+  - Docker/app：`pytest -q tests/unit/test_cloud_review_auto_service.py tests/unit/zservices/jobs/data_update_scheduler/test_scheduler_training_mixin_cognitive_cloud_review.py tests/unit/zservices/test_scheduler_trader_plan_export_cloud_review.py --no-cov`，10 passed。
+- 影响面确认
+  - 不改变 `runtime_data/test/review/cloud_review_last.json`、`cloud_review_history/`、`cloud_review_scene_last/`、`cloud_review_scene_history/` 写盘路径或字段。
+  - 不改变 `guard_grade`、`read_only`、primary cause、attribution breakdown sum 校验、recommendations/missing_facts 归一化或 invalid response fail-closed 状态。
+  - 不触网，不调用外部 AI；不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：9 -> 0。
+  - `zservices/review` 粗略计数：33 -> 24。
+  - `zservices` 全体粗略计数：3903 -> 3894。
+- 未治理项及原因
+  - 当时 `zservices/review` 剩余主要在 `cloud_review_auto_service.py` 和 `cloud_review_provider_config_service.py`。后续已按专项完成这两处，`zservices/review` 当前已清零。
+
+### `cloud_review_provider_config_service.py` provider 配置/密钥摘要类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变云评审 provider 配置 SSOT、密钥引用/遮蔽、legacy inline key 读取兼容或 UI read-model facade 消费语义的前提下，收窄 provider config 服务的 `dict[str, Any]` 边界。
+- 治理内容
+  - 将 `JsonObject` 从 `dict[str, Any]` 收窄为 `dict[str, object]`，并将 `ProfileMap` 建立在该 JSON-like payload 上。
+  - 新增 `_dict_value()`，让 `json.loads()`、profile map 读取和配置对象统一转为字符串 key 的 JSON-like dict，避免动态 dict 继续扩散。
+  - 将 `save_cloud_review_provider_config()` 的 profiles、`resolve_active_cloud_review_profile()` / `build_cloud_review_provider_config_summary()` 的 config 入参收窄到 `ProfileMap` / `JsonObject`。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/review/cloud_review_provider_config_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_cloud_review_provider_config_service.py tests/unit/test_cloud_review_auto_service.py tests/unit/zui/test_ui_read_model_facades.py --no-cov`，20 passed。
+- 影响面确认
+  - 不改变 `runtime_data/system/cloud_review_provider_config.json` 路径、默认 profiles、active profile 选择、history keep limit clamp、profile create/delete/set active 语义。
+  - 不改变运行时配置文件只允许保存 `api_key_env`、save 时剥离真实 `api_key`、summary 遮蔽密钥或 legacy inline key 只读兼容口径。
+  - 不触网，不调用外部 AI；不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：4 -> 0。
+  - `zservices/review` 粗略计数：24 -> 20。
+  - `zservices` 全体粗略计数：3894 -> 3890。
+- 未治理项及原因
+  - 当时 `zservices/review` 剩余集中在 `cloud_review_auto_service.py`，涉及外部 API 响应解析、delivery status、receipt 去重和 scheduler best-effort 自动云评审；后续已按受控专项完成，见下一节。
+
+### `cloud_review_auto_service.py` 自动云评审本地编排类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变真实 provider 请求路径、自动发送开关、fail-closed、receipt 去重、delivery status 写盘或 scheduler best-effort 消费语义的前提下，收窄自动云评审本地编排的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `_safe_write_json()`、provider response payload、JSON 文本解析结果、delivery payload、scene receipt、request body 和 `run_cloud_review_auto*()` 输出收窄为 JSON-like payload。
+  - 新增 `_dict_value()` / `_list_value()` / `_int_or_default()`，让外部响应、prompt bundle、source meta、history keep 和 timeout 等动态值先显式收窄再参与编排。
+  - 保留 `_post_openai_responses()` 的真实 URL、proxy bypass、timeout、HTTPError body 读取和 provider failure 返回口径；测试仍通过 monkeypatch，不触发真实外部请求。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/review/cloud_review_auto_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_cloud_review_auto_service.py tests/unit/test_cloud_review_provider_config_service.py tests/unit/test_cloud_review_reasoning_service.py tests/unit/test_materialize_cloud_review_result_cli.py tests/unit/zservices/jobs/data_update_scheduler/test_scheduler_training_mixin_cognitive_cloud_review.py tests/unit/zservices/test_scheduler_trader_plan_export_cloud_review.py tests/unit/zui/test_ui_read_model_facades.py --no-cov`，28 passed。
+- 影响面确认
+  - 不改变 `runtime_data/review/cloud_review_delivery_last.json`、`cloud_review_delivery_history/`、`tmp/cloud_review_response_auto_last.json`、scene receipt 的写盘路径或字段。
+  - 不改变 `auto_send_enabled=false` / profile disabled / missing inputs / missing provider config / unsupported provider / provider request failed / parse failed / invalid response 的 fail-closed 状态。
+  - 不改变 `generate_cloud_review_payload()`、`materialize_cloud_review_reasoning()`、provider config 或 scheduler training / trader plan export 的 best-effort 调用语义。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler request 消费。
+- 当前效果
+  - 本文件 `dict[str, Any]` 粗略计数：20 -> 0。
+  - `zservices/review` 显式 `dict[str, Any]` 粗略计数：20 -> 0。
+  - `zservices` 全体粗略计数：3890 -> 3870。
+- 未治理项及原因
+  - `zservices/review` 当前已清零；后续不建议为了数字继续追逐必要动态边界。
+  - 下一批建议回到 no-write 选择外围、有测试保护的 `governance` / `validation` / `sector` 小模块；`trading`、`training`、`jobs`、`data` 大热点仍需单独影响面评估。
+
+### `zservices/sector` facts-only 板块报告与验证类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变板块 facts-only 产物、SectorEnv validation 判定、member snapshot 边界、scheduler refresh 或 research-only 使用语义的前提下，收窄 `zservices/sector` 包内剩余 `dict[str, Any]` 边界。
+- 治理内容
+  - `sector_resonance_daily_service.py`：新增 `JsonDict`，将 report、manifest、artifacts 写盘 payload 从 `dict[str, Any]` 收窄为 JSON-like payload，并避免从 `manifest.get()` 动态取回 artifacts。
+  - `sector_feature_provider.py`：新增 `JsonDict` / `_dict_value()`，将 cache key payload、`load_sector_env_calibration_snapshot()` 和 `diagnostics()` 返回值收窄；校准 JSON 读取后统一转为字符串 key dict。
+  - `sector_validation_service.py`：新增 `JsonDict` / `JsonRows`，将 member history audit、resonance shadow summary、feature check、recommendations、顶层 validation report 和写盘 payload 收窄；新增 `_float_or_default()` 显式处理校准阈值。
+- 验证结果
+  - Docker/app：`ruff` passed。
+  - Docker/app：`mypy zservices/sector/sector_feature_provider.py zservices/sector/sector_resonance_daily_service.py zservices/sector/sector_validation_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/sector/test_sector_feature_provider.py tests/unit/zservices/sector/test_sector_resonance_daily_service.py tests/unit/zservices/sector/test_sector_validation_service.py tests/tools/test_replay_sector_resonance_daily_history.py tests/tools/test_build_sector_env_validation.py tests/unit/zservices/jobs/test_scheduler_market_env_breadth_refresh.py --no-cov`，19 passed。
+- 影响面确认
+  - 不改变 `runtime_data/sector_resonance_daily_last.json`、`sector_resonance_daily_history/`、`sector_resonance_daily_manifest_last.json`、`sector_env_validation_last.json`、`sector_env_validation_history/` 路径和字段。
+  - 不改变 `research_only/facts_only/formal_use_allowed=false`、must-not-read-as、member snapshot missing / proxy / governed reference 判定、resonance shadow summary、SectorEnv calibration 读取或 scheduler market env breadth refresh 消费语义。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler request 消费。
+- 当前效果
+  - `sector_resonance_daily_service.py` 粗略计数：3 -> 0。
+  - `sector_feature_provider.py` 粗略计数：3 -> 0。
+  - `sector_validation_service.py` 粗略计数：9 -> 0。
+  - `zservices/sector` 显式 `dict[str, Any]` 粗略计数：15 -> 0。
+  - `zservices` 全体粗略计数：3870 -> 3855。
+- 未治理项及原因
+  - `zservices/sector` 当前已清零；后续不建议为了数字继续追逐 DataFrame / pandas 动态边界。
+  - 下一批建议继续 no-write 评估 `validation` 或小型 `governance` 只读状态/ID helper；`trading` / `training` / `jobs` / `data` 仍需专项影响面分析。
+
+### `zservices/validation` 统一验证服务类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 Pandera 契约校验、已注册规则默认显式 opt-in、验证规则可选导入、DataType 历史兼容映射或 `IDataValidationService` 包装口径的前提下，收窄统一验证服务的 `dict[str, Any]` 边界。
+- 治理内容
+  - `validation_service.py`：新增 `JsonDict` / `JsonRows`，将 health check、规则执行 record、规则 issue context、registered rules、cache stats、performance metrics 收窄为稳定 JSON-like payload；同时对 DataFrame/dict/list 输入统一转为字符串 key 记录。
+  - `data_validation_service_impl.py`：将旧接口返回 payload、`ValidationReport` 转换 context、performance metrics 收窄为 `JsonDict`；集中封装迁移期动态 `**kwargs` 透传，保留 Pandera 和 registered rule 扩展参数。
+  - `validation_service_factory.py`：将动态配置输入先解析为字符串 key 的 `JsonDict`，收窄规则类 registry、rules config、rule params；保留可选规则类动态导入、抽象类过滤和 `rule_class(**params)` 构造语义。
+- 验证结果
+  - Docker/app：`ruff check zservices/validation/validation_service.py zservices/validation/data_validation_service_impl.py zservices/validation/validation_service_factory.py` passed。
+  - Docker/app：`mypy zservices/validation/validation_service.py zservices/validation/data_validation_service_impl.py zservices/validation/validation_service_factory.py` passed。
+  - Docker/app：`pytest -q tests/unit/share/validation/test_pandera_report_adapter.py tests/unit/test_validation_service_factory_lazy_imports.py tests/tools/test_quality_governance_gate.py --no-cov`，29 passed。
+- 影响面确认
+  - 不改变 `UnifiedDataValidationService.validate_dataframe()` 的 None/empty 兜底、Pandera 开关、未注册 data_type legacy pass path、registered rules 默认不执行、显式开启后合并 issues 的语义。
+  - 不改变 `validation_service_factory.create_default_service()` 默认服务 owner、可选规则模块缺失记录、抽象规则跳过、RequiredFieldsRule / DataTypeValidationRule / PriceConsistencyRule 等可用规则注册行为。
+  - 不改变 `DataValidationServiceImpl.validate_data()` 的文件/目录分流、异常返回 payload、DataType `fund_data/index_daily/stock_basic/stock_fundamental/stock_technical` 历史兼容映射。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `zservices/validation` 显式 `dict[str, Any]` 粗略计数：13 -> 0。
+  - `zservices` 全体粗略计数：3855 -> 3837。
+- 未治理项及原因
+  - `share/interfaces/i_unified_data_validation_service.py` 仍保留接口层 `dict[str, Any]`，这是跨实现抽象契约，后续若要治理应单独评估所有实现、测试替身和下游消费者，不应混在本批实现层治理中。
+  - 后续建议继续 no-write 选择外围、小型、有 targeted tests 的 `governance` / `visualization` / readout helper；`trading`、`training`、`jobs`、`data` 的热点仍需独立影响面分析。
+
+### `manual_review_item_ids.py` 人工复核 item_id helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变人工复核 item_id 生成规则、ack 口径或 UI/services 共享契约的前提下，收窄纯函数 helper 的 payload 类型边界。
+- 治理内容
+  - 新增 `JsonDict` 和 `_dict_value()`，将 `promotion_evidence_item_id()`、`stock_selector_auto_promotion_item_id()`、`stock_selector_quality_repair_item_id()`、`rl_step_c_bounded_transfer_item_id()`、`distribution_t_track_formal_pre_review_item_id()`、`distribution_phase5_track_manual_review_item_id()` 的 payload 从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - 对 `decision` / `current_after` 嵌套 payload 先显式收窄再读取 `version_id_after` / `version_id`，保留原有 fallback 顺序。
+- 验证结果
+  - Docker/app：`ruff check zservices/governance/manual_review_item_ids.py` passed。
+  - Docker/app：`mypy zservices/governance/manual_review_item_ids.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_ssot_schema_smoke.py tests/unit/test_rl_step_c_system_review_service.py tests/zservices/trading/test_paper_risk_management_promotion_service.py tests/tools/test_quality_governance_gate.py --no-cov`，28 passed。
+- 影响面确认
+  - 不改变 `promotion_evidence:*`、`stock_selector_auto_promotion:*`、`stock_selector_quality_repair:*`、`paper_auto_evolution:*`、`paper_risk_management_promotion:*`、`rl_step_c_bounded_transfer:*`、`distribution_t_track_formal_pre_review:*`、`distribution_phase5_track_manual_review:*` 的字符串规则。
+  - 不触发 I/O，不依赖 zui，不改变 manual review ack 写盘或正式交易、资金、订单、仓位、训练 reward/observation/action、模型 latest/history/manifest。
+- 当前效果
+  - `zservices/governance/manual_review_item_ids.py` 显式 `dict[str, Any]` 粗略计数：7 -> 0。
+  - `zservices/governance` 粗略计数：106 -> 99。
+  - `zservices` 全体粗略计数：3837 -> 3830。
+- 未治理项及原因
+  - governance 剩余热点主要在 service factory、adapter、orchestrator、health monitor 等运行时编排/状态模块，继续治理前需要逐个确认是否影响服务生命周期、审计事件、调度动作或数据更新入口。
+
+### `service_registry_facade.py` DI 注册门面状态 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变主 DI 容器作为服务注册 SSOT、注册/注销/查找/health check 行为或 legacy observable 结构的前提下，收窄 facade 状态 payload 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict`，将 `properties` 读取 helper、`health_check()`、`get_legacy_registry()` 返回 payload 收窄为 `dict[str, object]`。
+  - `_dict_or_none()` 对输入 properties 显式转换为字符串 key，保持返回空 dict 时仍降为 `None` 的既有语义。
+- 验证结果
+  - Docker/app：`ruff check zservices/facade/service_registry_facade.py` passed。
+  - Docker/app：`mypy zservices/facade/service_registry_facade.py` passed。
+  - Docker/app：`pytest -q tests/tools/test_quality_governance_gate.py --no-cov`，9 passed。
+- 影响面确认
+  - 不改变 registry key 前缀、`Container.get_instance()`、`UnifiedServiceRegistry` 创建/复用、`register_service()` 元数据字段、`health_check_all()` 聚合或 `clear_all()` 行为。
+  - 保留 `ServiceRegistration[Any]` 泛型注册表口径；这是现有抽象注册表的服务实例泛型，不在本批机械治理范围内。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `zservices/facade` 显式 `dict[str, Any]` 粗略计数：3 -> 0。
+  - `zservices` 全体粗略计数：3830 -> 3827。
+- 未治理项及原因
+  - 本文件剩余 `Any` 只在 `ServiceRegistration[Any]` 泛型服务实例注册口径中出现；若要继续治理，应先调整 `IServiceRegistryFacade` 和 `UnifiedServiceRegistry` 泛型契约，不应在 facade 局部硬改。
+
+### `manual_review_ack_service.py` / `alert_ssot.py` facts-only SSOT payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变人工复核 ack SSOT、append-only history、promotion 兼容 history、alert SSOT 写盘路径或 dedupe 语义的前提下，收窄 governance facts-only JSON payload 的 `dict[str, Any]` 边界。
+- 治理内容
+  - `manual_review_ack_service.py`：新增 `JsonDict` / `_dict_value()`，将 `_safe_read_json_dict()`、`_atomic_write_json()`、`_append_jsonl()`、`_load_ack_payload()` 收窄为 JSON-like payload；ack map 读取后显式收窄，再写入 `ack_at/note`。
+  - `alerting/alert_ssot.py`：新增 `JsonDict`，将 `AlertFact.evidence`、`AlertFact.to_dict()`、`write_alert_fact(evidence=...)` 从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+- 验证结果
+  - Docker/app：`ruff check zservices/governance/manual_review_ack_service.py zservices/governance/alerting/alert_ssot.py` passed。
+  - Docker/app：`mypy zservices/governance/manual_review_ack_service.py zservices/governance/alerting/alert_ssot.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_alert_ssot.py tests/unit/test_manual_review_ack_copy.py tests/unit/zservices/test_promotion_evidence_service.py tests/zservices/trading/test_paper_risk_management_promotion_service.py tests/zservices/trading/test_paper_auto_evolution_service.py --no-cov`，49 passed。
+- 影响面确认
+  - 不改变 `runtime_data/manual_review_ack.json`、`runtime_data/manual_review_ack_history.jsonl`、`runtime_data/promotion_ack_history.jsonl`、`runtime_data/alerts/YYYY-MM-DD/*.json` 路径和字段口径。
+  - 不改变 ack 只表示“已阅/已知悉”、不触发自动切换/晋升/拦截的契约；不改变 alert fingerprint/dedupe、source 文件名清洗、retention purge 行为。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `manual_review_ack_service.py` 显式 `dict[str, Any]` 粗略计数：4 -> 0。
+  - `alert_ssot.py` 显式 `dict[str, Any]` 粗略计数：4 -> 0。
+  - `zservices/governance` 粗略计数：99 -> 91。
+  - `zservices` 全体粗略计数：3827 -> 3819。
+- 未治理项及原因
+  - governance 剩余主要在 service factory、service base、orchestrator、health monitor 和 data operation adapters；这些会影响服务生命周期、审计事件或数据操作编排，继续治理需逐个 no-write 分析。
+
+### `ServiceOrchestrator` 编排任务状态 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变服务编排任务创建、队列执行、启动/停止/重启、审计事件或状态 readout 字段的前提下，收窄编排任务 metadata 和状态 payload 的 `dict[str, Any]` 边界。
+- 治理内容
+  - `service_orchestrator_types.py`：新增 `JsonDict` / `JsonRows`，将 `OrchestrationTask.metadata` 收窄为 `dict[str, object]`。
+  - `interfaces/i_service_orchestrator.py`：将 `get_task_status()`、`get_orchestration_status()`、`list_pending_tasks()`、`list_running_tasks()` 的返回口径收窄为 `JsonDict` / `JsonRows`。
+  - `service_orchestrator_heavy_mixin.py`：将 `_enqueue_task(extra_metadata=...)`、任务 metadata、审计 data 收窄为 `JsonDict`；读取 `force` 时显式判断 bool 后再传给停止服务实现。
+  - `service_orchestrator.py`：将 `_task_to_dict()` 和编排状态 readout 返回收窄为 `JsonDict` / `JsonRows`。
+- 验证结果
+  - Docker/app：`ruff check zservices/governance/service_orchestrator_types.py zservices/governance/interfaces/i_service_orchestrator.py zservices/governance/service_orchestrator_heavy_mixin.py zservices/governance/service_orchestrator.py` passed。
+  - Docker/app：`mypy zservices/governance/service_orchestrator_types.py zservices/governance/interfaces/i_service_orchestrator.py zservices/governance/service_orchestrator_heavy_mixin.py zservices/governance/service_orchestrator.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/governance/test_service_orchestrator_contract.py tests/tools/test_quality_governance_gate.py --no-cov`，11 passed。
+- 影响面确认
+  - 不改变任务 ID 生成、依赖图、任务队列、超时处理、metrics 累计、audit event 名称或 readout 字段名。
+  - 不改变 `start_service()` / `stop_service()` / `restart_service()` 行为；仅将 metadata 中的 `force` 从动态 object 显式收窄为 bool 后传入停止实现。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - 本专项 4 个文件显式 `dict[str, Any]` 粗略计数：13 -> 0。
+  - `zservices/governance` 粗略计数：91 -> 78。
+  - `zservices` 全体粗略计数：3819 -> 3806。
+- 未治理项及原因
+  - governance 剩余热点仍主要在 `data_operation_service_adapter.py`、`service_factory.py`、`evolution_monitor_service.py`、`data_orchestrator_adapter.py`、`service_base.py`、`health_monitor.py` 等运行时治理/适配层。后续应继续按专项确认生产者、消费者和 targeted tests。
+
+### `health_monitor.py` 健康监控 readout payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变健康检查线程、自动恢复、告警、审计事件或历史保留逻辑的前提下，收窄健康检查结果和只读 summary/history payload 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `HealthCheckResult.details`、`HealthCheckResult.metrics`、`get_health_summary()`、`get_service_health_history()` 收窄为 JSON-like payload。
+  - 新增 `_dict_value()`，对 service `check_health()` / `get_metrics()` 返回的动态 details/metrics 先转为字符串 key dict；`error_message` 保持无值为 `None` 的既有语义。
+- 验证结果
+  - Docker/app：`ruff check zservices/governance/health_monitor.py` passed。
+  - Docker/app：`mypy zservices/governance/health_monitor.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/governance/test_health_monitor_contract.py tests/unit/zservices/governance/test_service_orchestrator_contract.py tests/tools/test_quality_governance_gate.py --no-cov`，13 passed。
+- 影响面确认
+  - 不改变 `HealthCheckStrategy`、`RecoveryAction`、失败计数、恢复冷却、custom recovery、monitor metrics 累计、audit resource/event 或历史清理逻辑。
+  - 不启动长跑监控线程，不改变服务生命周期、不触发真实恢复动作。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `health_monitor.py` 显式 `dict[str, Any]` 粗略计数：4 -> 0。
+  - `zservices/governance` 粗略计数：78 -> 74。
+  - `zservices` 全体粗略计数：3806 -> 3802。
+- 未治理项及原因
+  - governance 剩余热点仍在 data operation / data orchestrator / unified downloader adapters、service factory、service base、evolution monitor。它们比本批更贴近运行时治理和数据操作编排，下一轮需要独立 no-write 后再小步治理。
+
+### `unified_data_downloader_adapter.py` 下载治理适配器 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `DataDownloadFacade` 延迟初始化、股票下载、缺口分析、数据状态检查、审计事件或 metrics 累计语义的前提下，收窄统一下载治理适配器的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict`，将 `_perform_health_check()`、`download_stock_data()`、`analyze_data_gaps()`、`get_data_status()`、`get_metrics()` 返回 payload 收窄为 `dict[str, object]`。
+  - 对 `download_stock_data()` 的 `success`、`analyze_data_gaps()` 的 `diagnosis.status` 先显式收窄再用于 metrics 和审计。
+  - 移除 `cast(dict[str, Any], ...)`，`_DownloadMetrics` copy 直接作为 JSON-like metrics readout 返回。
+- 验证结果
+  - Docker/app：`ruff check zservices/governance/adapters/unified_data_downloader_adapter.py` passed。
+  - Docker/app：`mypy zservices/governance/adapters/unified_data_downloader_adapter.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/governance/test_unified_data_downloader_adapter_contract.py tests/core/di/test_service_factory.py tests/tools/test_quality_governance_gate.py --no-cov`，20 passed。
+- 影响面确认
+  - 不改变 `DataDownloadFacade` 创建、初始化失败缓存、`download_stock_data()` dry-run/trace_id 传参、date-range unsupported fail-fast、data type mapping 或 `DataStatusChecker.check()` 使用。
+  - 不触发真实下载，不改变统一下载管道、metadata、latest/history/manifest、正式 scheduler 或资金/订单/仓位语义。
+- 当前效果
+  - `unified_data_downloader_adapter.py` 显式 `dict[str, Any]` 粗略计数：5 -> 0。
+  - `zservices/governance` 粗略计数：74 -> 69。
+  - `zservices` 全体粗略计数：3802 -> 3797。
+- 未治理项及原因
+  - `service_base.py` 是治理服务基类，影响所有继承者；若继续治理应单独确认 `_perform_health_check()` 抽象契约、`audit_operation()` / `audit_exception()` 数据参数和各 adapter override 的兼容范围。
+
+### `service_base.py` 治理服务基类 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变治理服务生命周期、审计事件、监控装饰器、健康检查调用或初始化/关闭语义的前提下，收窄治理服务基类的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict = dict[str, object]`，将 `check_health()`、`_perform_health_check()`、`get_service_info()` 返回 payload 收窄为 JSON-like dict。
+  - `audit_operation()`、`audit_exception()`、`_audit_service_lifecycle()` 的外部 data 入参改为 `Mapping[str, object] | None`，内部仍汇总到 `JsonDict`，避免调用方 `dict[str, float]` 等只读 payload 因 dict 不变性被误拒。
+  - `check_health()` 对 `_perform_health_check()` 返回的 `status` 显式判断为 `ServiceHealthStatus` 后再更新 `_health_status`；异常分支保持 `UNHEALTHY` 和原有 error/check_time 字段。
+- 验证结果
+  - Docker/app：`ruff check zservices/governance/service_base.py zservices/governance/adapters/unified_data_downloader_adapter.py` passed。
+  - Docker/app：`mypy zservices/governance/service_base.py zservices/governance/adapters/unified_data_downloader_adapter.py zservices/governance/adapters/data_orchestrator_adapter.py zservices/governance/adapters/data_operation_service_adapter.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/test_service_base_logging.py tests/unit/zservices/governance/test_unified_data_downloader_adapter_contract.py tests/unit/zservices/governance/test_data_orchestrator_adapter_contract.py tests/unit/zservices/governance/test_data_operation_service_adapter_contract.py tests/unit/zservices/governance/test_service_factory_contract.py tests/core/di/test_service_factory.py tests/tools/test_quality_governance_gate.py --no-cov`，30 passed。
+- 影响面确认
+  - 不改变 `get_config_value()` fallback、audit stage/event 名称、`with_monitoring()` 返回值透传、`initialize()` / `shutdown()` 状态切换或 `_perform_shutdown()` 抽象契约。
+  - 不改变各 adapter 的真实业务行为；本批只收窄基类 payload 类型，并用继承者 mypy/合同测试确认兼容。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `service_base.py` 显式 `dict[str, Any]` 粗略计数：6 -> 0。
+  - `zservices/governance` 粗略计数：69 -> 63。
+  - `zservices` 全体粗略计数：3797 -> 3791。
+- 未治理项及原因
+  - governance 剩余热点集中在 `data_operation_service_adapter.py`、`service_factory.py`、`evolution_monitor_service.py`、`data_orchestrator_adapter.py`。其中 data operation adapter 贴近数据任务编排，后续要单独 no-write 后分批治理。
+
+### `data_orchestrator_adapter.py` 数据编排治理适配器 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 DataOrchestrator 依赖缺失时的默认空实现、自动初始化、健康检查、编排下载或停止行为的前提下，收窄数据编排治理适配器的 `dict[str, Any]` 边界。
+- 治理内容
+  - 复用 `service_base.JsonDict`，将 `_DataOrchestratorLike` 协议、`service_config`、`_service_config`、`_config`、`_perform_health_check()`、`orchestrate_data_download()`、`get_orchestrator_status()` 收窄为 JSON-like payload。
+  - 对真实 orchestrator 返回的结果统一转字符串 key dict；审计 `errors_count` / `download_results_count` 前先判断 list/dict 类型。
+  - 保留当前“DataOrchestrator 模块不存在，`_orchestrator=None`”的默认未初始化行为。
+- 验证结果
+  - Docker/app：`ruff check zservices/governance/adapters/data_orchestrator_adapter.py` passed。
+  - Docker/app：`mypy zservices/governance/adapters/data_orchestrator_adapter.py zservices/governance/service_base.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/governance/test_data_orchestrator_adapter_contract.py tests/unit/zservices/governance/test_service_factory_contract.py tests/tools/test_quality_governance_gate.py --no-cov`，13 passed。
+- 影响面确认
+  - 不改变 `get_orchestrator()` 懒初始化、`get_supported_data_types()` fallback、`reload_config()`、`stop()` 或 `_perform_shutdown()` 行为。
+  - 不触发真实下载，不新增 DataOrchestrator 实现，不改变数据源、metadata、latest/history/manifest、正式 scheduler 或资金/订单/仓位语义。
+- 当前效果
+  - `data_orchestrator_adapter.py` 显式 `dict[str, Any]` 粗略计数：8 -> 0。
+  - `zservices/governance` 粗略计数：63 -> 55。
+  - `zservices` 全体粗略计数：3791 -> 3783。
+- 未治理项及原因
+  - governance 剩余集中在 `data_operation_service_adapter.py`、`service_factory.py`、`evolution_monitor_service.py`。其中 `data_operation_service_adapter.py` 是数据操作编排适配层，虽然治理收益高，但影响面更接近数据任务动作，下一轮应单独 no-write 后再拆小批。
+
+### `evolution_monitor_service.py` 进化监控 SSOT/readout 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `runtime_data/evolution_monitor_history.json` SSOT、UI 只读展示、离线评估写入或 DataFrame 输出字段的前提下，收窄进化监控服务的 `dict[str, Any]` 边界。
+- 治理内容
+  - 复用 `share.utils.runtime_parse_utils.JsonDict`，新增 `JsonRows` / `_dict_value()`，将 paper feedback summary、performance archive、record 输入、fitness/KPI rows、summary readout、disk load payload 收窄为 JSON-like dict/list。
+  - `record_generation_performance()` 输入改为 `Mapping[str, object]`；写入前仍复制为 dict 并保留 generation/trader_type/timestamp fallback。
+  - `_safe_float()` 接受 object 后先显式判断可转换类型，保持异常值回退默认值的原语义。
+  - 移除 `cast(dict[str, Any], ...)`，从磁盘恢复记录时统一转字符串 key dict。
+- 验证结果
+  - Docker/app：`ruff check zservices/governance/evolution_monitor_service.py` passed。
+  - Docker/app：`mypy zservices/governance/evolution_monitor_service.py zservices/adapters/evolution_data_adapter.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_evolution_monitor_service.py tests/unit/test_evolution_data_adapter.py tests/unit/zservices/test_evolution_monitor_di_registration.py tests/ui/pages/test_evolution_monitoring_page.py tests/contracts/test_evolution_monitoring_contracts.py --no-cov`，46 passed。
+- 影响面确认
+  - 不改变 `get_fitness_history()`、`get_fitness_trend()`、`get_kpi_report()`、`get_evolution_summary()` 的字段口径、排序、聚合指标或 convergence/diversity 监控算法。
+  - 不改变 persist/load 路径、schema_version、updated_at、current_generation、performance_archive 落盘结构。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `evolution_monitor_service.py` 显式 `dict[str, Any]` 粗略计数：12 -> 0。
+  - `zservices/governance` 粗略计数：55 -> 43。
+  - `zservices` 全体粗略计数：3783 -> 3771。
+- 未治理项及原因
+  - governance 剩余集中在 `service_factory.py` 和 `data_operation_service_adapter.py`。`service_factory.py` 可作为下一批配置/注册 readout 专项；`data_operation_service_adapter.py` 贴近数据操作任务动作，应继续拆分处理。
+
+### `service_factory.py` 服务治理工厂配置/健康摘要类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变服务实例创建、注册、健康检查、关闭或全局工厂 holder 行为的前提下，收窄服务治理工厂的配置和健康摘要 `dict[str, Any]` 边界。
+- 治理内容
+  - 复用 `service_base.JsonDict`，将 `_ConfigManagerLike.get_config()` 返回放宽为 `object`，由 `_merge_service_config()` 显式判断 mapping 后收窄。
+  - `ServiceHealthSummary.services`、`ServiceRegistry._service_configs`、`register_service()`、`create_service()`、`get_service_instance()`、`create_*_adapter()` 的服务配置口径收窄为 `JsonDict` / `Mapping[str, object]`。
+  - `_merge_service_config()` 返回 `JsonDict`，保留全局配置 + 服务专用配置后者优先的合并顺序。
+- 验证结果
+  - Docker/app：`ruff check zservices/governance/service_factory.py` passed。
+  - Docker/app：`mypy zservices/governance/service_factory.py zservices/governance/service_base.py zservices/governance/adapters/unified_data_downloader_adapter.py zservices/governance/adapters/data_orchestrator_adapter.py zservices/governance/adapters/data_operation_service_adapter.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/governance/test_service_factory_contract.py tests/core/di/test_service_factory.py tests/unit/zservices/governance/test_health_monitor_contract.py tests/unit/zservices/governance/test_service_orchestrator_contract.py tests/tools/test_quality_governance_gate.py --no-cov`，24 passed。
+- 影响面确认
+  - 不改变 `ServiceRegistry.register_service()` 替换策略、`get_service_health_summary()` 计数逻辑、`shutdown_all_services()`、`ServiceGovernanceFactory.create_service()` 或全局 `get_service_factory()` / `reset_service_factory()` 行为。
+  - 不改变各 adapter 的构造路径，不触发真实下载/编排/数据操作。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `service_factory.py` 显式 `dict[str, Any]` 粗略计数：13 -> 0。
+  - `zservices/governance` 粗略计数：43 -> 30。
+  - `zservices` 全体粗略计数：3771 -> 3758。
+- 未治理项及原因
+  - governance 当前只剩 `data_operation_service_adapter.py`。该文件贴近数据操作服务、任务状态、全量/增量/统一下载触发，继续治理必须单独 no-write 拆分，避免误改数据任务动作语义。
+
+### `data_operation_service_adapter.py` 数据操作治理适配器 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 DataOperationService 延迟初始化、全量加载、增量更新、统一下载、任务状态检查、审计事件或 metrics 累计语义的前提下，收窄数据操作治理适配器的 `dict[str, Any]` 边界。
+- 治理内容
+  - 复用 `service_base.JsonDict`，将 `_DataOperationServiceLike` 协议、治理执行 helper、健康检查 payload、数据/任务状态 readout、统一下载返回和 metrics readout 收窄为 JSON-like payload。
+  - 新增 `_json_dict()`，对底层服务返回的数据状态和任务状态统一转为字符串 key dict，避免动态 payload 继续向健康检查、审计和 readout 扩散。
+  - 将异常审计补充数据放宽为 `Mapping[str, object]`，保留调用方传入小型只读 payload 的兼容性。
+- 验证结果
+  - Docker/app：`ruff check zservices/governance/adapters/data_operation_service_adapter.py` passed。
+  - Docker/app：`mypy zservices/governance/adapters/data_operation_service_adapter.py zservices/governance/service_base.py zservices/governance/service_factory.py` passed。
+  - Docker/app：`pytest -q tests/zservices/governance/test_data_operation_service_adapter.py tests/unit/zservices/governance/test_data_operation_service_adapter_contract.py tests/tools/test_quality_governance_gate.py --no-cov`，20 passed。
+- 影响面确认
+  - 不改变 `_get_service()` 对 `is_initialized: bool` 属性的 fail-fast 口径，不改变 `trigger_full_load_async()`、`trigger_incremental_update_async()`、`trigger_unified_download()` 参数传递和审计 operation 名称。
+  - 不触发真实下载，不改变数据源、metadata、latest/history/manifest、正式 scheduler 或资金/订单/仓位语义。
+- 当前效果
+  - `data_operation_service_adapter.py` 显式 `dict[str, Any]` 粗略计数：30 -> 0。
+  - `zservices/governance` 显式 `dict[str, Any]` 粗略计数：30 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3758 -> 3728。
+- 未治理项及原因
+  - governance 当前按显式 `dict[str, Any]` 口径已清零；后续不应继续在 governance 内机械找数字，应转回 zservices 全局 no-write 盘点，优先选择 readout/report/helper/config 等低风险边界。
+  - `trading`、`training`、`data`、`jobs` 等剩余热点更贴近正式交易、训练、数据和调度主链，继续治理前必须单独确认生产者、消费者、验证方式和回滚方式。
+
+### `zservices/services` 服务管理状态/readout 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变后台服务启动/停止/重启、监控线程、统一服务注册、事件通知或健康检查语义的前提下，收窄服务管理配置/status/stats readout 的 `dict[str, Any]` 边界。
+- 治理内容
+  - `background_service_manager.py` 新增 `JsonDict` / `JsonRows` 和小型收窄 helper，将配置读取、默认服务配置归一、`ServiceConfig.config`、单服务状态、全服务状态输出收窄为 JSON-like payload。
+  - `unified_service_registry.py` 将 `get_stats()` 返回收窄为 `JsonDict`，保留注册表名称、服务总数、类型计数、health checker 和 listener 计数字段不变。
+  - 对配置中的数值和列表显式收窄后再使用，避免用 `Any` 掩盖配置异常；异常值仍走既有默认值口径。
+- 验证结果
+  - Docker/app：`ruff check zservices/services/background_service_manager.py zservices/services/unified_service_registry.py` passed。
+  - Docker/app：`mypy zservices/services/background_service_manager.py zservices/services/unified_service_registry.py zservices/interfaces/i_unified_service_registry.py` passed。
+  - Docker/app：`pytest -q tests/zservices/services/test_background_service_manager.py tests/zservices/services/test_unified_service_registry.py tests/tools/test_quality_governance_gate.py --no-cov`，44 passed。
+- 影响面确认
+  - 不改变 singleton、默认服务注册、依赖检查、service thread、stop event、restart policy、`get_service_status()` 字段或 `get_stats()` 字段。
+  - 不启动正式调度任务，不改变订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `zservices/services` 显式 `dict[str, Any]` 粗略计数：13 -> 6。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3728 -> 3721。
+- 未治理项及原因
+  - `zservices/services` 剩余主要在统一下载服务等下载参数/结果契约，贴近真实下载服务入口；继续治理前需要单独确认消费者和 targeted tests。
+  - 下一批仍建议优先看 visualization/status readout 或 adapters 小型契约，暂不直接碰 trading/training/accounting/jobs 主链热点。
+
+### `zservices/visualization` factory 配置/readout 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 VisualizationService / VisualizationManager 创建、单例缓存、配置合并、验证规则或对外便捷函数语义的前提下，收窄两个 visualization factory 的配置和只读信息 `dict[str, Any]` 边界。
+- 治理内容
+  - `visualization_service_factory.py` 新增 `JsonDict` 和 `_dict_value()`，将服务工厂配置、增量配置、深度合并、服务配置别名、服务信息 readout 收窄为 `Mapping[str, object]` / `dict[str, object]`。
+  - `visualization_manager_factory.py` 新增 `JsonDict` 和 `_dict_value()`，将管理器工厂配置、配置中心加载结果、默认配置、管理器配置校验和便捷函数入参收窄为 JSON-like payload。
+  - 保留历史 hybrid `get_instance()` descriptor、singleton factory 行为和默认配置字段；只在配置读入处统一字符串 key dict，避免动态配置继续扩散。
+- 验证结果
+  - Docker/app：`ruff check zservices/visualization/visualization_service_factory.py zservices/visualization/visualization_manager_factory.py` passed。
+  - Docker/app：`mypy zservices/visualization/visualization_service_factory.py zservices/visualization/visualization_manager_factory.py zservices/visualization/visualization_service.py zservices/visualization/visualization_manager.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/visualization/test_visualization_service_factory.py tests/unit/zservices/visualization/test_visualization_manager_factory.py tests/contracts/test_visualization_service_contract.py tests/zservices/visualization/test_visualization_service.py tests/tools/test_quality_governance_gate.py --no-cov`，87 passed。
+- 影响面确认
+  - 不改变真实图表渲染、dashboard 生成、cache、export、manager component status 或 service health 行为。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `visualization_service_factory.py` 显式 `dict[str, Any]` 粗略计数：12 -> 0。
+  - `visualization_manager_factory.py` 显式 `dict[str, Any]` 粗略计数：6 -> 0。
+  - `zservices/visualization` 显式 `dict[str, Any]` 粗略计数：44 -> 26。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3721 -> 3703。
+- 未治理项及原因
+  - `visualization_service.py` 和 `visualization_manager.py` 仍有服务状态、主题配置、图表配置、dashboard 配置等动态边界；这些更贴近渲染/缓存/health 行为，建议下一批单独 no-write 后治理。
+  - 不建议把 visualization 剩余 26 处一口气机械清完，避免把 chart data / dashboard config 这类自然动态输入误收窄过度。
+
+### `visualization_manager.py` 管理器状态/config 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 VisualizationManager 初始化、服务委托、组件状态、性能指标或服务不可用空态语义的前提下，收窄管理器配置和状态 readout 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict` 和 `_dict_value()`，将默认配置、外部配置合并、服务状态协议、管理器状态输出和便捷函数入参收窄为 `Mapping[str, object]` / `dict[str, object]`。
+  - 对传入 `VisualizationService` 的 `service_config` 做 JSON-like dict 归一，避免配置中心动态 payload 继续向服务初始化扩散。
+  - 保留服务不可用时 `not_available` 状态、`service_status` 聚合、`component_status` 和 `performance_metrics` 字段不变。
+- 验证结果
+  - Docker/app：`ruff check zservices/visualization/visualization_manager.py` passed。
+  - Docker/app：`mypy zservices/visualization/visualization_manager.py zservices/visualization/visualization_service.py zservices/visualization/visualization_manager_factory.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/visualization/test_visualization_manager.py tests/contracts/test_visualization_service_contract.py tests/zservices/visualization/test_visualization_manager.py tests/tools/test_quality_governance_gate.py --no-cov`，66 passed。
+- 影响面确认
+  - 不改变 `render_chart()`、`render_evolution_chart()`、`render_system_dashboard()`、`export_chart()`、`clear_cache()` 的委托行为。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `visualization_manager.py` 显式 `dict[str, Any]` 粗略计数：11 -> 0。
+  - `zservices/visualization` 显式 `dict[str, Any]` 粗略计数：26 -> 15。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3703 -> 3692。
+- 未治理项及原因
+  - `visualization_service.py` 剩余 15 处，涉及主题校验、chart data、dashboard config、health/status payload 和便捷函数配置；下一批应单独治理，尤其避免把 chart data 这种自然动态输入过度收窄。
+
+### `visualization_service.py` 服务配置/status/health 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 VisualizationService 图表渲染、cache、export、dashboard、主题校验或服务状态字段语义的前提下，收窄服务配置和 status/health/readout 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict`、`_dict_value()`、`_float_value()` 和 `_config_section()`，将配置中心读取、默认配置、theme、chart config、cache config、performance/chart_types/rendering section 读取收窄为 JSON-like payload。
+  - `health_check()`、`get_service_status()`、`_perform_health_check()` 返回收窄为 `JsonDict`，保留 `healthy`、`service_name`、`is_initialized`、`component_count`、`cache_enabled`、`status` 等字段。
+  - `generate_dashboard()` / `_generate_dashboard_impl()` 的 dashboard config 从可变 `dict[str, Any]` 收窄为只读 `Mapping[str, object]`，输出仍复制为普通 dict，避免调用方对象被服务内部持有。
+  - 保留 chart data 的对象动态性；只将 `_validate_chart_data()` 输入表达为 `Mapping[str, object]`，不改变 x/y/labels 长度校验逻辑。
+- 验证结果
+  - Docker/app：`ruff check zservices/visualization/visualization_service.py` passed。
+  - Docker/app：`mypy zservices/visualization/visualization_service.py zservices/visualization/visualization_manager.py zservices/visualization/visualization_service_factory.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/visualization/test_visualization_service.py tests/zservices/visualization/test_visualization_service.py tests/contracts/test_visualization_service_contract.py tests/unit/zservices/visualization/test_visualization_service_factory.py tests/tools/test_quality_governance_gate.py --no-cov`，90 passed。
+- 影响面确认
+  - 不改变 `render_chart()`、`render_evolution_chart()`、`render_system_dashboard()`、`generate_dashboard()`、`export_chart()`、`clear_cache()` 的行为。
+  - 不改变配置默认值、缓存 TTL 默认值、禁用 chart type 的 warning 行为、theme fallback 或 service status 字段。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `visualization_service.py` 显式 `dict[str, Any]` 粗略计数：15 -> 0。
+  - `zservices/visualization` 显式 `dict[str, Any]` 粗略计数：15 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3692 -> 3677。
+- 未治理项及原因
+  - visualization 包当前按显式 `dict[str, Any]` 口径已清零；后续不应继续在 visualization 内机械治理。
+  - 下一批建议回到 zservices 全局 no-write，优先选择 adapters/providers/utils 这类边界小、测试明确的模块；暂不直接碰 trading/training/accounting/jobs 主链热点。
+
+### `strategy_config_manager.py` / `data_integrity_service_impl.py` 配置与完整性适配器类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变策略 YAML 配置读写、DataIntegrityServiceImpl 规则注册、schema fail-fast 校验或底层 zinfra DataIntegrityService 委托语义的前提下，收窄两个小型基础设施模块的 `dict[str, Any]` 边界。
+- 治理内容
+  - `strategy_config_manager.py` 新增 `JsonDict`，将 YAML 读取返回和配置更新入参收窄为 `dict[str, object]` / `Mapping[str, object]`；读取时统一字符串 key，写入时复制为普通 dict。
+  - `data_integrity_service_impl.py` 新增 `JsonDict`、`_dict_value()`、`_int_value()`，将 integrity config、schema、rule config、metadata、summary 转换边界收窄为 `Mapping[str, object]` / JSON-like payload。
+  - 保留 `check_integrity()` 对 `symbols: list[str]` 的 fail-fast 行为、底层 zinfra `check_integrity()` 参数传递、report 转换字段和 repair 未实现的显式失败口径。
+  - 新增 `tests/unit/zservices/test_config_and_integrity_type_boundaries.py`，直接覆盖 YAML key 归一、rule config 存取和 schema metadata 输出，避免只靠静态检查。
+- 验证结果
+  - Docker/app：`ruff check zservices/utils/strategy_config_manager.py zservices/adapters/data_integrity_service_impl.py tests/unit/zservices/test_config_and_integrity_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/utils/strategy_config_manager.py zservices/adapters/data_integrity_service_impl.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/test_config_and_integrity_type_boundaries.py tests/tools/test_quality_governance_gate.py --no-cov`，11 passed。
+  - Docker/app：补充 `pytest -q tests/tools/test_quality_governance_gate.py tests/unit/test_imports.py tests/unit/test_service_bootstrap_injection_debt_governance.py --no-cov`，31 passed。
+- 影响面确认
+  - 不触发真实数据完整性扫描，不改变 bootstrap 注册、share `IDataIntegrityService` 稳定接口或底层 zinfra 数据检查逻辑。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `strategy_config_manager.py` 显式 `dict[str, Any]` 粗略计数：2 -> 0。
+  - `data_integrity_service_impl.py` 显式 `dict[str, Any]` 粗略计数：6 -> 0。
+  - `zservices/adapters` 显式 `dict[str, Any]` 粗略计数：16 -> 10。
+  - `zservices/utils` 显式 `dict[str, Any]` 粗略计数：5 -> 3。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3677 -> 3669。
+- 未治理项及原因
+  - `evolution_data_adapter.py`、`validation_cache_manager_impl.py`、`market_data_provider_impl.py`、`distribution_risk_feature_provider.py` 等仍有少量边界；其中 distribution risk provider 会进入 RL runtime 特征链，后续治理前需要单独 no-write 影响面确认。
+  - 下一批建议优先看 `evolution_data_adapter.py` 或 `validation_cache_manager_impl.py` 这类已有测试/质量门禁覆盖的小型 adapter。
+
+### `evolution_data_adapter.py` evolution monitoring adapter 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 EvolutionMonitorService canonical vB archive 读取、历史 vA archive fallback、summary stats、fitness trend、refresh 或 cache 语义的前提下，收窄 evolution monitoring adapter 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict` / `GenerationData` 和 JSON scalar helper，将 `get_evolution_summary()` 协议、cache 容器、summary payload、generation data、metadata 和历史 archive 转换收窄为 JSON-like payload。
+  - cache 命中按调用点显式收窄：generation records 返回 list，performance/fitness trend 返回 DataFrame；类型不匹配时走既有空态。
+  - `EvolutionGenerationRecord` 构造前显式转换 strategy/trader 字段和 float 指标，避免动态 JSON object 直接进入契约 dataclass。
+  - 保留 `_get_generation_data()` 对 vA/vB 两种 archive 的兼容读取，不改变 record key、generation/trader_type fallback 或 refresh 清缓存行为。
+- 验证结果
+  - Docker/app：`ruff check zservices/adapters/evolution_data_adapter.py` passed。
+  - Docker/app：`mypy zservices/adapters/evolution_data_adapter.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_evolution_data_adapter.py tests/tools/test_quality_governance_gate.py --no-cov`，29 passed。
+- 影响面确认
+  - 不改变 EvolutionMonitorService 的 SSOT、`get_kpi_report()`、`get_fitness_trend()`、`get_evolution_summary()` 消费语义。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `evolution_data_adapter.py` 显式 `dict[str, Any]` 粗略计数：6 -> 0。
+  - `zservices/adapters` 显式 `dict[str, Any]` 粗略计数：10 -> 4。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3669 -> 3663。
+- 未治理项及原因
+  - `validation_cache_manager_impl.py`、`market_data_provider_impl.py` 仍有少量 adapter 边界，可继续小步治理。
+  - `distribution_risk_feature_provider.py` 会被 RL runtime 消费，虽然数量少，但涉及训练特征链，后续需要单独 no-write 影响面确认。
+
+### `validation_cache_manager_impl.py` / `market_data_provider_impl.py` adapter readout 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 validation cache 委托、缓存统计字段、market data provider 空态 readout 或 share 接口契约的前提下，清理 adapters 包最后的 `dict[str, Any]` 边界。
+- 治理内容
+  - `validation_cache_manager_impl.py` 新增 `JsonDict`、`_dict_value()`、`_int_value()`、`_float_value()`，将 backend `get_cache_stats()` payload 和 `update_cache_metadata()` 入参收窄为 JSON-like payload / `Mapping[str, object]`。
+  - `market_data_provider_impl.py` 新增 `JsonNestedDict`，将当前空态 `get_symbol_info()` 和 `check_data_availability()` 返回边界收窄为 `dict[str, dict[str, object]]`。
+  - 新增 `tests/unit/zservices/test_validation_cache_manager_type_boundaries.py`，覆盖 stats 动态 payload 数值收窄和 metadata mapping 入参。
+  - 新增 `tests/unit/zservices/test_market_data_provider_type_boundaries.py`，覆盖 symbol info / availability 空态 readout 契约。
+- 验证结果
+  - Docker/app：`ruff check zservices/adapters/validation_cache_manager_impl.py zservices/adapters/market_data_provider_impl.py tests/unit/zservices/test_validation_cache_manager_type_boundaries.py tests/unit/zservices/test_market_data_provider_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/adapters/validation_cache_manager_impl.py zservices/adapters/market_data_provider_impl.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/test_validation_cache_manager_type_boundaries.py tests/unit/zservices/test_market_data_provider_type_boundaries.py tests/tools/test_quality_governance_gate.py --no-cov`，12 passed。
+- 影响面确认
+  - 不触发真实缓存清理、不触发真实行情下载，不改变 bootstrap 注册、share `IValidationCacheManager` / `IMarketDataProvider` 接口或底层 zinfra provider/cache manager 行为。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `validation_cache_manager_impl.py` 显式 `dict[str, Any]` 粗略计数：2 -> 0。
+  - `market_data_provider_impl.py` 显式 `dict[str, Any]` 粗略计数：2 -> 0。
+  - `zservices/adapters` 显式 `dict[str, Any]` 粗略计数：4 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3663 -> 3659。
+- 未治理项及原因
+  - `zservices/adapters` 当前按显式 `dict[str, Any]` 口径已清零；后续不应继续在 adapters 内机械治理。
+  - 下一批建议看 `zservices/providers` / `zservices/utils` 剩余小边界；其中 `distribution_risk_feature_provider.py` 涉及 RL runtime 特征链，需先做 no-write 影响面确认。
+
+### `stock_basic_info_service.py` 内存缓存类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变股票基础信息读取、UnifiedDataManager 缓存优先、内存缓存 TTL、外部数据源回退或空 DataFrame 降级语义的前提下，收窄 StockBasicInfoService 内存缓存的 `dict[str, Any]` 边界。
+- 治理内容
+  - 将 `_memory_cache` 从 `dict[str, Any]` 收窄为 `dict[str, pd.DataFrame]`。
+  - 保留 `_save_to_cache()` 写入 `data.copy()`、`_get_from_cache()` TTL 判断和 DataFrame 返回语义。
+- 验证结果
+  - Docker/app：`ruff check zservices/services/stock_basic_info_service.py tests/zservices/services/test_stock_basic_info_service.py` passed。
+  - Docker/app：`mypy zservices/services/stock_basic_info_service.py` passed。
+  - Docker/app：`pytest -q tests/zservices/services/test_stock_basic_info_service.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不触发真实外部下载，不改变 `get_all_stocks()`、`get_stock_info()`、`refresh_cache()`、`clear_cache()`、`get_cache_metrics()` 的调用口径。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `stock_basic_info_service.py` 显式 `dict[str, Any]` 粗略计数：1 -> 0。
+  - `zservices/services` 当前小模块显式 `dict[str, Any]` 粗略计数减少 1。
+- 未治理项及原因
+  - `unified_data_downloader.py` 是真实下载入口，暂不为清类型数字直接治理，需要单独评估数据源/下载副作用。
+  - `distribution_risk_feature_provider.py` 进入 RL runtime 特征链，需单独 no-write 影响面分析。
+  - `ai_assistant.py`、`i_data_orchestrator.py`、`i_unified_service_registry.py` 可作为下一批候选，但应先确认消费者和接口契约。
+
+### `ai_assistant.py` 辅助工具输入类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 GPTAssistant 初始化、OpenAI 可用性 fail-fast、prompt 拼接、`json.dumps()` 序列化或 API 调用重试语义的前提下，收窄辅助分析入口的 `dict[str, Any]` 入参边界。
+- 治理内容
+  - 将 `stock_analysis()` 的 `stock_data`、`strategy_optimization()` 的 `performance_data`、`market_trend_analysis()` 的 `market_data` 从可变 `dict[str, Any]` 收窄为只读 `Mapping[str, object]`。
+  - 移除该文件对 `Any` 的依赖，保留 conversation history、config 读取和 mock_mode/fail-fast 行为。
+- 验证结果
+  - Docker/app：`ruff check zservices/utils/ai_assistant.py` passed。
+  - Docker/app：`mypy zservices/utils/ai_assistant.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_imports.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 当前直接消费者主要是辅助提交工具，且其调用集中在 `code_completion()` / 历史 chat completion 入口；本批不改变这些入口。
+  - 不触发真实 OpenAI 调用，不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `ai_assistant.py` 显式 `dict[str, Any]` 粗略计数：3 -> 0。
+  - `zservices/utils` 显式 `dict[str, Any]` 粗略计数：3 -> 0。
+- 未治理项及原因
+  - `i_data_orchestrator.py` / `i_unified_service_registry.py` 是接口契约文件，下一批若治理需先确认实现与消费者。
+  - `unified_data_downloader.py` 和 `distribution_risk_feature_provider.py` 分别涉及真实下载入口与 RL 特征链，继续暂缓到独立影响面分析。
+
+### `zservices/interfaces` 最小接口 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不扩大 zservices/interfaces 接口面、不恢复历史数据编排空壳、不改变统一验证服务或服务注册表运行语义的前提下，将接口层 JSON-like payload 与已有实现对齐。
+- 治理内容
+  - `i_data_orchestrator.py` 新增 `JsonDict`，将 `IDataValidationService.validate_data()` 返回值从 `dict[str, Any]` 收窄为 `dict[str, object]`，对齐 `DataValidationServiceImpl.validate_data()` 既有返回口径。
+  - `i_unified_service_registry.py` 新增 `JsonDict`，将 `ServiceRegistration.properties` 从 `dict[str, Any] | None` 收窄为 `dict[str, object] | None`，对齐 `ServiceRegistryFacade._dict_or_none()` 的字符串 key metadata payload。
+  - 保留 `ServiceRegistration[Any]` 和 `IUnifiedServiceRegistry[Any]` 泛型服务实例注册口径；这表达“可注册任意服务实例”，不是本批 JSON payload 边界。
+- 验证结果
+  - Docker/app：`ruff check zservices/interfaces/i_data_orchestrator.py zservices/interfaces/i_unified_service_registry.py zservices/validation/data_validation_service_impl.py zservices/facade/service_registry_facade.py zservices/services/unified_service_registry.py` passed。
+  - Docker/app：`mypy zservices/interfaces/i_data_orchestrator.py zservices/interfaces/i_unified_service_registry.py zservices/validation/data_validation_service_impl.py zservices/facade/service_registry_facade.py zservices/services/unified_service_registry.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_zservices_interfaces_surface.py tests/zservices/services/test_unified_service_registry.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变 `zservices/interfaces` 当前最小正式面：`IDataService`、`IDataValidationService`、`IUnifiedServiceRegistry`、`ServiceRegistration` 等仍为现有入口。
+  - 不改变注册表 key、DI 容器 SSOT、注册/注销/list/health check 行为，也不改变验证服务文件/目录分流或异常返回字段。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `i_data_orchestrator.py` 显式 `dict[str, Any]` 粗略计数：1 -> 0。
+  - `i_unified_service_registry.py` 显式 `dict[str, Any]` 粗略计数：1 -> 0。
+  - `zservices/interfaces` 显式 `dict[str, Any]` 粗略计数：2 -> 0。
+- 未治理项及原因
+  - `i_unified_service_registry.py` 中 `ServiceRegistration[Any]` 仍保留，原因是服务实例泛型，不是 JSON payload；若要进一步收窄需整体调整 registry/facade 泛型契约，不建议为数字治理。
+  - `unified_data_downloader.py` 和 `distribution_risk_feature_provider.py` 仍需独立影响面分析。
+
+### `unified_data_downloader.py` legacy 下载器 JSON payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不触发外部 HTTP、不改变正式 A 股数据下载主链、不改变 legacy news/finance downloader 分发语义的前提下，收窄旧下载器的动态参数和响应 payload 边界。
+- 治理内容
+  - 新增 `JsonDict`、`JsonRows`、`DownloadParams` 和 JSON/参数收窄 helper。
+  - 将 `DataSource.download_data()`、`NewsDataSource.download_data()`、`FinancialDataSource.download_data()`、`UnifiedDataDownloader.download()`、`download_multiple()` 的 `params` 从 `dict[str, Any]` 收窄为只读 `Mapping[str, object]`。
+  - 将 HTTP JSON 响应通过 `_rows_from_payload()` 显式过滤为字符串 key 的 JSON-like rows；保留 200 返回数据、非 200 返回空列表、异常返回空列表的原有降级口径。
+  - 新增 `tests/unit/zservices/test_unified_data_downloader_type_boundaries.py`，用内存假数据源验证 `download_multiple()`，并验证新闻 `source.name` 嵌套读取，不触发外部网络。
+- 验证结果
+  - Docker/app：`ruff check zservices/services/unified_data_downloader.py tests/unit/zservices/test_unified_data_downloader_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/services/unified_data_downloader.py tests/unit/zservices/test_unified_data_downloader_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/test_unified_data_downloader_type_boundaries.py tests/unit/zservices/governance/test_unified_data_downloader_adapter_contract.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 当前正式数据下载契约主要走 `zservices/data/*`、scheduler request 和 `DataDownloadFacade`；本 legacy 文件不作为正式 A 股下载主链。
+  - 不改变 `create_unified_data_downloader()`、`add_data_source()`、`remove_data_source()`、`download()`、`download_multiple()` 的外部调用形态。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `unified_data_downloader.py` 显式 `dict[str, Any]` 粗略计数：5 -> 0。
+  - `zservices/services` 当前剩余小模块显式 `dict[str, Any]` 粗略计数减少 5。
+- 未治理项及原因
+  - `distribution_risk_feature_provider.py` 仍进入 RL observation 特征链，不能为数字清零直接治理；需要单独确认历史 facts 读取、空态填充、特征列契约和 RL runtime 测试。
+
+### `distribution_risk_feature_provider.py` RL observation facts attach 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 distribution risk 历史 facts 读取、`DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS`、rolling 3 日特征、空态补列或 RL observation attach 语义的前提下，收窄 provider 内部 JSON facts payload 的 `dict[str, Any]` 边界。
+- 治理内容
+  - 新增 `JsonDict` 与 `_json_dict()`，将 JSON 读取结果、`fact_map` 行、日缓存和 DataFrame rows 从动态 `dict[str, Any]` 收窄为字符串 key 的 JSON-like payload。
+  - 保留 history 文件优先、`distribution_risk_fact_last.json` fallback、`as_of_date` 匹配、`risk_score/confidence_score/risk_level` 读取、可选 `dragon_tiger_sell_pressure_score / market_confirmation_score` 字段和 NaN 空态填充语义。
+- 验证结果
+  - Docker/app：`ruff check zservices/providers/distribution_risk_feature_provider.py tests/unit/zservices/providers/test_distribution_risk_feature_provider.py` passed。
+  - Docker/app：`mypy zservices/providers/distribution_risk_feature_provider.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/providers/test_distribution_risk_feature_provider.py tests/unit/share/contracts/test_distribution_risk_contracts.py tests/unit/zservices/test_rl_serving_runtime.py::test_predict_trader_rl_target_rows_attaches_distribution_risk_candidate_features tests/zservices/training/test_rl_training_runtime_runs.py::test_rl_training_runtime_persists_distribution_risk_candidate_contract tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变 provider 对 `runtime_data/distribution_risk_fact_history/` 与 `runtime_data/distribution_risk_fact_last.json` 的只读读取路径。
+  - 不改变 RL serving/training 的 `enable_distribution_risk_candidate_features` 开关、feature group counts 或 observation feature columns。
+  - 不接入订单、仓位、资金、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `distribution_risk_feature_provider.py` 显式 `dict[str, Any]` 粗略计数：4 -> 0。
+  - `zservices/providers` 当前显式 `dict[str, Any]` 粗略计数：4 -> 0。
+- 未治理项及原因
+  - 本批只治理 JSON facts 容器，不继续扩展到 RL attach helper 中的 provider `Any` 协议；后者需要单独设计 Protocol，避免误改训练/serving 调用契约。
+
+### `zservices/settings.py` / `zservices/session.py` 配置与会话 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 ConfigManager 作为配置 SSOT、Pydantic 校验、懒加载单例、会话字段或 session lifecycle 语义的前提下，收窄配置和会话 JSON-like payload 的 `dict[str, Any]` 边界。
+- 治理内容
+  - `settings.py` 新增 `JsonDict`，将一级配置块、`UnifiedSettings.as_dict()`、`_config_dict_or_empty()`、`get_config()` 返回口径从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - 保留 `extra="allow"`、校验失败 fallback、`settings = get_settings()` 兼容入口和 ConfigManager 读取路径。
+  - `session.py` 新增 `JsonDict`，将 `TradingSession.results` 与 `to_dict()` 返回口径收窄为 JSON-like payload。
+  - 新增 `tests/unit/zservices/test_settings_and_session_type_boundaries.py`，覆盖 settings 导出与 session 序列化。
+- 验证结果
+  - Docker/app：`ruff check zservices/settings.py zservices/session.py tests/unit/zservices/test_settings_and_session_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/settings.py zservices/session.py tests/unit/zservices/test_settings_and_session_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/test_settings_and_session_type_boundaries.py tests/unit/test_imports.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变配置来源、默认配置块、懒加载时机或 `get_settings()` / `get_config()` 兼容入口。
+  - 不改变 `TradingSession` 的 `session_id/start_time/end_time/status/parameters/results/logs` 字段。
+  - 不接入订单、仓位、资金、训练 reward/observation/action、模型 latest/history/manifest 或正式 scheduler 消费语义。
+- 当前效果
+  - `zservices/settings.py` 显式 `dict[str, Any]` 粗略计数：11 -> 0。
+  - `zservices/session.py` 显式 `dict[str, Any]` 粗略计数：2 -> 0。
+- 未治理项及原因
+  - 下一批不再有外围小模块可直接扫尾；剩余主要集中在 `trading`、`training`、`data`、`jobs`、`accounting`，应按正式链路/只读 readout/helper 专项分别 no-write 影响面分析。
+
+### `data_baseline_service.py` baseline summary/cache stats 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变数据基准计算、股票池缓存、交易日历读取、缺口分析消费或 baseline result cache 语义的前提下，收窄 DataBaselineService 的 summary/cache stats JSON-like 输出边界。
+- 治理内容
+  - 新增 `JsonDict` 与 `_json_dict()`，将 `DataBaseline.stock_details`、`DataBaseline.to_dict()`、`get_stock_pool_cache_stats()`、`get_baseline_summary()`、`get_baseline_cache_stats()` 从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - `_normalize_date()` 入参收窄为 `object`，移除本文件对 `Any` 的依赖。
+  - 保留缓存命中恢复 `DataBaseline`、股票 lifecycle 计算、交易日历 fail-closed、审计日志和 baseline cache 写入语义。
+  - 在 `tests/zservices/data/test_data_baseline_service.py` 补充 baseline payload/summary/cache stats 类型边界测试，避免触发真实股票池或交易日历。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/data_baseline_service.py tests/zservices/data/test_data_baseline_service.py` passed（项目 ruff 配置会过滤该路径，故本批用 isolated 做目标文件静态复核）。
+  - Docker/app：`mypy zservices/data/data_baseline_service.py tests/zservices/data/test_data_baseline_service.py` passed。
+  - Docker/app：`pytest -q tests/zservices/data/test_data_baseline_service.py tests/zservices/services/test_gap_analysis_service.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变 `calculate_baseline()`、`get_baseline()`、`clear_cache()`、股票池文件缓存、baseline result cache 或 gap analysis mixin 调用入口。
+  - 不触发真实下载，不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型 latest/history/manifest。
+- 当前效果
+  - `data_baseline_service.py` 显式 `dict[str, Any]` 粗略计数：5 -> 0。
+- 未治理项及原因
+  - `zservices/data` 剩余热点主要在 data download web/status/index/job 相关链路，涉及 UI/正式 request/下载状态，后续应按单文件消费者和写盘副作用逐项评估。
+
+### `market_data_loader.py` scheduler snapshot helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 scheduler 行情快照 helper 的 fail-fast、逐 symbol 读取、空结果报错或输出 DataFrame 语义的前提下，收窄 data manager 与 rows payload 边界。
+- 治理内容
+  - 新增 `_MarketDataManager` Protocol，表达 helper 只依赖 `get_stock_data()`，不再把 `data_manager` 标成 `Any`。
+  - 将 `load_equity_market_snapshot()` 返回值标为 `pd.DataFrame`，将内部 rows 从 `list[dict[str, Any]]` 收窄为 `list[dict[str, object]]`。
+  - 新增 `_json_dict()`，对 `df.iloc[-1].to_dict()` 的动态结果先转为字符串 key payload 再补 `symbol`。
+  - 新增 `tests/unit/zservices/data/test_market_data_loader_type_boundaries.py`，用内存 fake data manager 覆盖成功与空 universe fail-fast。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/market_data_loader.py tests/unit/zservices/data/test_market_data_loader_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/market_data_loader.py tests/unit/zservices/data/test_market_data_loader_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_market_data_loader_type_boundaries.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变 `DataUpdateScheduler` 上层调用时的异常处理边界；仍由上层决定是否兜底。
+  - 不触发真实下载，不改变正式 request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `market_data_loader.py` 显式 `dict[str, Any]` 粗略计数：1 -> 0。
+- 未治理项及原因
+  - 后续可评估 `task_management.py` / `async_download.py` 这类扩展层 metadata，但下载 core/web/status 相关文件需单独看写盘和 UI 消费。
+
+### `extensions/task_management.py` 下载任务 metadata 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 TaskManagementExtension 内存任务管理、任务 ID 生成、状态流转或 UnifiedDataDownloadService 可选扩展语义的前提下，收窄任务 metadata payload。
+- 治理内容
+  - 新增 `JsonDict`，将 `TaskInfo.metadata` 从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - `create_task()` 的动态 `**params` 显式标为 `object`，写入 metadata 前统一字符串 key。
+  - 为 `update_progress()` 补返回注解。
+  - 新增 `tests/unit/zservices/data/test_task_management_type_boundaries.py`，覆盖 metadata 保存、状态流转和 list 查询。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/extensions/task_management.py tests/unit/zservices/data/test_task_management_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/extensions/task_management.py tests/unit/zservices/data/test_task_management_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_task_management_type_boundaries.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变任务存储仍为内存版 `_tasks`，不改变 `start_task()`、`pause_task()`、`cancel_task()`、`get_task_status()` 或 `list_tasks()` 行为。
+  - 不触发真实下载，不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `extensions/task_management.py` 显式 `dict[str, Any]` 粗略计数：1 -> 0。
+- 未治理项及原因
+  - `async_download.py` 还有 params/batch result 边界，但会进入异步下载执行封装，后续应单独验证 core downloader 调用语义。
+
+### `extensions/async_download.py` 异步下载扩展 params/batch result 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 AsyncDownloadExtension 可选扩展、线程池委托、batch 聚合、retry 或 core downloader 调用形态的前提下，收窄异步下载请求参数和批次结果 payload。
+- 治理内容
+  - 新增 `JsonDict`、`_CoreDownloader` Protocol、`_BatchDownloadResult` TypedDict 和 `_int_param()`。
+  - 将 `DownloadRequest.params` 从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - 将 `_download_batch()` 返回值从 `dict[str, Any]` 收窄为 `_BatchDownloadResult`，并将动态 failed symbols 统一转成 `list[str]`。
+  - 为 `AsyncDownloadExtension.__init__()`、`set_core_downloader()`、`async_download()`、`_download_batch()`、`download_with_retry()` 补充真实边界注解。
+  - 新增 `tests/unit/zservices/data/test_async_download_type_boundaries.py`，用 fake core downloader 验证 params 透传、批次聚合和 batch download request 传参。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/extensions/async_download.py tests/unit/zservices/data/test_async_download_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/extensions/async_download.py tests/unit/zservices/data/test_async_download_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_async_download_type_boundaries.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变 `UnifiedDataDownloadService(enable_async=True)` 的扩展初始化路径，不改变 `async_download()` / `batch_download()` 对 core downloader 的委托方式。
+  - 不触发真实下载，不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `extensions/async_download.py` 显式 `dict[str, Any]` 粗略计数：2 -> 0。
+- 未治理项及原因
+  - `zservices/data/core/download_types.py` 仍有核心 dataclass metadata/diagnosis 动态字段；这是跨 download core 的共享结果契约，后续需单独评估所有消费者，不应混入扩展层治理。
+
+### `gap_analysis/mixins/cache_mixin.py` 元数据完整性诊断 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 gap analysis 缓存键、metadata integrity 状态判断、短 TTL 缓存或缺口分析主流程的前提下，收窄元数据完整性诊断返回 payload。
+- 治理内容
+  - 新增 `JsonDict` 与 `_json_dict()`，将 `check_metadata_integrity()` 返回值从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - 缓存命中路径先统一字符串 key，再补 `cache_used=True`。
+  - 新增 `tests/unit/zservices/data/test_gap_analysis_cache_mixin_type_boundaries.py`，覆盖缓存命中和 metadata manager 计算/写缓存路径。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/gap_analysis/mixins/cache_mixin.py tests/unit/zservices/data/test_gap_analysis_cache_mixin_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/gap_analysis/mixins/cache_mixin.py tests/unit/zservices/data/test_gap_analysis_cache_mixin_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_gap_analysis_cache_mixin_type_boundaries.py tests/zservices/services/test_gap_analysis_service.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变 `_generate_metadata_integrity_cache_key()`、`force_refresh`、metadata manager 读取、`cache_manager.set(..., ttl=600)` 或状态字段。
+  - 不触发真实下载，不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `gap_analysis/mixins/cache_mixin.py` 显式 `dict[str, Any]` 粗略计数：1 -> 0。
+- 未治理项及原因
+  - gap analysis 其他 mixin 仍有 gate/api/detection 动态 payload；其中部分可能影响缺口诊断与 UI/API 输出，后续需逐个小批验证。
+
+### `extensions/progress_tracking.py` 下载进度 metadata 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变下载进度百分比、统计计算、回调触发、tracker 生命周期或 ProgressTrackingExtension 可选扩展语义的前提下，收窄进度 metadata payload。
+- 治理内容
+  - 新增 `JsonDict`，将 `ProgressInfo.metadata`、`DownloadStatistics.metadata` 和 `ProgressTracker.metadata` 从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - `set_metadata()` 的 value 从 `Any` 收窄为 `object`，并补充 `__post_init__()`、`ProgressTracker.__init__()`、`update_progress()` 返回注解。
+  - 新增 `tests/unit/zservices/data/test_progress_tracking_type_boundaries.py`，覆盖 metadata、callback、statistics、active task 和 remove tracker。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/extensions/progress_tracking.py tests/unit/zservices/data/test_progress_tracking_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/extensions/progress_tracking.py tests/unit/zservices/data/test_progress_tracking_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_progress_tracking_type_boundaries.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变 `track_progress()`、`get_progress()`、`get_statistics()`、`remove_tracker()` 或 `get_all_progress()` 的行为。
+  - 不触发真实下载，不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `extensions/progress_tracking.py` 显式 `dict[str, Any]` 粗略计数：3 -> 0。
+- 未治理项及原因
+  - `gap_analysis/types.py` / `core/download_types.py` 是共享结果 dataclass 契约，后续可单独治理，但必须覆盖 gap analysis、download core、validation report 等消费者。
+
+### `gap_analysis/types.py` 缺口分析领域模型类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 GapAnalysisResult / GapInfo 字段、gate decision 枚举、`to_dict()` 公共输出格式或 gap analysis 消费语义的前提下，收窄缺口分析领域模型的 metadata/diagnosis payload。
+- 治理内容
+  - 新增 `JsonDict`，将 `GapInfo.metadata`、`GapAnalysisResult.diagnosis` 和 `GapAnalysisResult.to_dict()` 返回值从 `dict[str, Any]` 收窄为 `dict[str, object]`。
+  - `to_dict()` 改为显式构造稳定 public shape，保留 `gaps[].date_range`、`gate_decision.value`、`cache_hit` 等原字段。
+  - 新增 `tests/unit/zservices/data/test_gap_analysis_types_type_boundaries.py`，锁住 `to_dict()` 对外格式。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/gap_analysis/types.py tests/unit/zservices/data/test_gap_analysis_types_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/gap_analysis/types.py tests/unit/zservices/data/test_gap_analysis_types_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_gap_analysis_types_type_boundaries.py tests/zservices/services/test_gap_analysis_service.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变 `zservices.data.gap_analysis` exports、`GapAnalysisCacheMixin._cache_result()` 使用 `result.to_dict()` 的语义或 gap analysis service 的 gate decision 行为。
+  - 不触发真实下载，不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `gap_analysis/types.py` 显式 `dict[str, Any]` 粗略计数：3 -> 0。
+- 未治理项及原因
+  - `core/download_types.py` 仍是更底层共享 download/gap/validation result 契约，后续需要覆盖 core/download service/async extension/validation report 消费。
+
+### `core/download_types.py` 下载核心结果 dataclass 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 DownloadStatus、GapInfo、GapAnalysisResult、DownloadResult、ValidationReport 字段名、默认值或构造语义的前提下，收窄下载核心结果 dataclass 的 JSON-like payload。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `GapInfo.metadata`、`GapAnalysisResult.diagnosis`、`DownloadResult.metadata`、`ValidationReport.validation_errors`、`ValidationReport.metadata` 从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为 JSON-like payload。
+  - 新增 `tests/unit/zservices/data/test_core_download_types_type_boundaries.py`，覆盖四个核心 dataclass 的 metadata / diagnosis / validation error rows。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/core/download_types.py tests/unit/zservices/data/test_core_download_types_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/core/download_types.py tests/unit/zservices/data/test_core_download_types_type_boundaries.py zservices/data/extensions/async_download.py tests/unit/zservices/data/test_async_download_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_core_download_types_type_boundaries.py tests/unit/zservices/data/test_async_download_type_boundaries.py tests/zservices/data/test_unified_download_core_index_minute_30m.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变 download core 返回对象字段、async extension 使用 `DownloadResult` 的语义、ValidationReport 基本字段或 GapAnalysisResult 构造。
+  - 不触发真实下载，不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `core/download_types.py` 显式 `dict[str, Any]` 粗略计数：5 -> 0。
+- 未治理项及原因
+  - `unified_download_core.py`、`data_download_web_service.py`、`download_status_manager.py` 等仍有大量动态 payload；这些涉及真实下载、UI 状态或调度消费，后续需单独影响面分析。
+
+### `extensions/breakpoint_resume.py` checkpoint payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变断点续传 backend 选择、file/Mongo 存储行为、checkpoint 字段或恢复信息语义的前提下，收窄 checkpoint JSON payload。
+- 治理内容
+  - 新增 `JsonDict`、`_json_dict()`、`_str_list()`，将 `Checkpoint.metadata`、`Checkpoint.to_dict()`、`Checkpoint.from_dict()`、`save_checkpoint(metadata=...)`、`get_resume_info()` 从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - `Checkpoint.to_dict()` 改为显式构造字段，保留 status value 与 created/updated ISO 字符串。
+  - `Checkpoint.from_dict()` 不再原地修改输入 dict，而是复制/转换后构造 dataclass。
+  - 新增 `tests/unit/zservices/data/test_breakpoint_resume_type_boundaries.py`，覆盖 checkpoint round-trip、文件存储 save/load 和 resume info。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/extensions/breakpoint_resume.py tests/unit/zservices/data/test_breakpoint_resume_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/extensions/breakpoint_resume.py tests/unit/zservices/data/test_breakpoint_resume_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_breakpoint_resume_type_boundaries.py tests/tools/test_quality_governance_gate.py --no-cov` passed。
+- 影响面确认
+  - 不改变 `BreakpointResumeExtension(backend="file"|"mongodb")`、`save_checkpoint()`、`load_checkpoint()`、`delete_checkpoint()`、`can_resume()` 或 `get_resume_info()` 的外部语义。
+  - 测试只用临时目录 file backend，不触发 MongoDB 或真实下载。
+  - 不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `extensions/breakpoint_resume.py` 显式 `dict[str, Any]` 粗略计数：5 -> 0。
+- 未治理项及原因
+  - `unified_download_service.py` 仍有异构 `extensions` 注册表 `Any`；后续可用 Protocol/Union 单独治理，但需覆盖 task/breakpoint/async/progress 四类扩展委托。
+
+### `gap_analysis/mixins/gate_mixin.py` 门控配置与诊断 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变缺口分析门控阈值、BLOCK/WARN/PASS 判定、估算公式、诊断字段或 GapAnalysisService 消费语义的前提下，收窄 gate mixin 的配置读取和诊断 payload 类型边界。
+- 治理内容
+  - 清理迁移期未使用导入，移除对原大文件残留依赖的表象，避免后续误判消费者。
+  - 将 `estimation_params` 收窄为现有 `_EstimationParams` 契约，将 `gate_thresholds` 收窄为 `dict[str, int]`。
+  - 将 `_generate_diagnosis()`、`_diagnose_empty_stock_pool()`、`_get_default_config()` 返回值从 `dict[str, Any]` 收窄为已有 `JsonDict`。
+  - 将 gate 日志从 f-string 改为惰性格式化，不改变日志文案和分支行为。
+  - 新增 `tests/unit/zservices/data/test_gap_analysis_gate_mixin_type_boundaries.py`，覆盖估算参数读取、BLOCK/WARN/PASS、空标的池诊断、缺口优先级分布和默认配置 section。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/gap_analysis/mixins/gate_mixin.py tests/unit/zservices/data/test_gap_analysis_gate_mixin_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/gap_analysis/mixins/gate_mixin.py tests/unit/zservices/data/test_gap_analysis_gate_mixin_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_gap_analysis_gate_mixin_type_boundaries.py tests/zservices/services/test_gap_analysis_service.py tests/tools/test_quality_governance_gate.py --no-cov` passed，51 passed。
+- 影响面确认
+  - 不改变 `_estimate_download_requirements()`、`_make_gate_decision()`、`_generate_diagnosis()` 的字段、阈值、返回文案或 GateDecision。
+  - 不触发真实下载，不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `gap_analysis/mixins/gate_mixin.py` 显式 `dict[str, Any]` / `Any` 粗略计数：8 -> 0。
+- 未治理项及原因
+  - `unified_download_service.py` 的异构 extension registry 仍可治理，但需要单独设计 typed registry/getter 并覆盖四类扩展委托，避免把异构对象草率改成 `object` 后依赖 cast。
+
+### `unified_download_service.py` 可选扩展注册表类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 UnifiedDataDownloadService core 初始化、扩展开关、任务/进度/异步委托、DataDownloadFacade 消费语义或真实下载路径的前提下，收窄异构 `extensions` 注册表。
+- 治理内容
+  - 新增 `_DataDownloadExtension` Union 类型，覆盖 TaskManagement、BreakpointResume、AsyncDownload、ProgressTracking 四类可选扩展。
+  - 将 `self.extensions` 从 `dict[str, Any]` 收窄为 `dict[str, _DataDownloadExtension]`。
+  - 新增四个 typed getter：`_task_management_extension()`、`_breakpoint_resume_extension()`、`_async_download_extension()`、`_progress_tracking_extension()`，公开委托方法统一通过 getter 调用。
+  - 将 `create_task()` params、`save_checkpoint()` checkpoint 参数、`async_download()` batch_size、`batch_download()` requests、progress callback 和各类返回值补为真实扩展契约。
+  - 新增 `tests/unit/zservices/data/test_unified_download_service_extension_types.py`，覆盖 task/progress facade 委托、空 symbol async 委托、缺失扩展 fail-fast 和 string-based 扩展 introspection。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/unified_download_service.py tests/unit/zservices/data/test_unified_download_service_extension_types.py` passed。
+  - Docker/app：`mypy zservices/data/unified_download_service.py tests/unit/zservices/data/test_unified_download_service_extension_types.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_unified_download_service_extension_types.py tests/unit/zservices/data/test_async_download_type_boundaries.py tests/unit/zservices/data/test_task_management_type_boundaries.py tests/unit/zservices/data/test_progress_tracking_type_boundaries.py tests/contracts/test_data_download_facade_contract.py tests/tools/test_quality_governance_gate.py --no-cov` passed，22 passed。
+- 影响面确认
+  - 不改变扩展名字符串、`has_extension()`、`list_extensions()`、`_require_extension()` 的 public 行为。
+  - 异步测试使用空 symbol 列表，不进入真实 core 单标的下载；本批不触发真实下载、checkpoint 写盘、MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `unified_download_service.py` 显式 `dict[str, Any]` / `Any` 粗略计数：2 -> 0。
+- 未治理项及原因
+  - `zservices/data` 后续剩余热点主要在 web/status/core 下载状态，涉及 UI 状态、真实下载或调度消费，下一批仍需按单文件消费者和副作用边界 no-write 评估。
+
+### `error_status_handler.py` ERROR 诊断 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 ERROR 状态识别、metadata SSOT 读取、统计口径、修复建议文案或诊断服务消费者边界的前提下，收窄错误行、摘要和修复建议 payload。
+- 治理内容
+  - 新增 `JsonDict`、`ErrorRecord`、`RepairSuggestion`，将错误诊断行和修复建议从 `dict[str, Any]` 收窄为稳定 `TypedDict`。
+  - 将 `analyze_error_status()`、`get_error_summary()`、`_collect_errors_for_data_type()`、`_generate_error_statistics()`、`_generate_repair_suggestions()`、`_get_default_config()` 的动态返回边界收窄。
+  - `get_error_summary()` 对 `statistics` 增加 `ErrorStatistics` 类型守卫，避免动态 payload 被误当统计对象使用。
+  - 将本文件触达的 logger f-string 改为惰性格式化，不改变日志内容。
+  - 新增 `tests/unit/zservices/data/test_error_status_handler_type_boundaries.py`，覆盖错误统计、修复建议、metadata 缺失错误行和摘要返回。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/error_status_handler.py tests/unit/zservices/data/test_error_status_handler_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/error_status_handler.py tests/unit/zservices/data/test_error_status_handler_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_error_status_handler_type_boundaries.py tests/tools/test_quality_governance_gate.py --no-cov` passed，13 passed。
+- 影响面确认
+  - 当前检索未发现正式业务消费者直接调用 `ErrorStatusHandler`；本批保护的是诊断服务自身边界。
+  - 测试只使用临时 metadata root 和 stub，不触发真实下载、真实 metadata 写盘、MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `error_status_handler.py` 显式 `dict[str, Any]` / `Any` 粗略计数：7 -> 0。
+- 未治理项及原因
+  - `data_download_web_service.py`、`unified_data_status_service.py`、`download_status_manager.py` 仍是 `zservices/data` 热点，但它们涉及 UI/status/readout 和下载状态消费，后续应继续 no-write 评估消费者后小步治理。
+
+### `core/metadata_manager.py` metadata JSON payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 metadata root、atomic save、storage_mode 纠偏、索引字段、统计口径或 UnifiedDownloadCore / data_download_web_service 消费语义的前提下，收窄 metadata JSON payload。
+- 治理内容
+  - 新增 `JsonDict`、`_json_dict()`、`_int_value()`、`_float_value()`，将 `MetadataEntry` / `MetadataPayload` 从 `dict[str, Any]` 收窄为 JSON-like `dict[str, object]`。
+  - 将 `get_statistics()`、`update_metadata(**kwargs)`、`_create_empty_metadata()`、`_ensure_metadata_index_shape()` 的动态边界收窄。
+  - 在 `get_file_count()`、`get_latest_data_date()`、`_update_statistics()` 中补显式 dict / numeric 收窄，避免直接把 JSON object 当成 dict/list/int 使用。
+  - 新增 `tests/unit/zservices/data/test_metadata_manager_type_boundaries.py`，直接覆盖 statistics payload 字符串 key 归一、`total_files` 数字收窄和 `_update_statistics()` 数值聚合。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/core/metadata_manager.py tests/unit/zservices/data/test_metadata_manager_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/core/metadata_manager.py tests/unit/zservices/data/test_metadata_manager_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_metadata_manager_type_boundaries.py tests/zservices/data/test_unified_download_core_index_minute_30m.py tests/zservices/data/test_unified_download_core_dual_storage_date_normalization.py tests/zservices/data/test_data_download_web_service_symbol_universe_contract.py tests/tools/test_quality_governance_gate.py --no-cov` passed，40 passed。
+- 影响面确认
+  - 不改变 `.meta.json` 文件路径、save/load 逻辑、storage mode SSOT、macro yearly 特判、索引字段名或统计字段名。
+  - 测试只使用临时 metadata root，不触发真实下载、正式 metadata 文件写入、MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `core/metadata_manager.py` 显式 `dict[str, Any]` / `Any` 粗略计数：7 -> 0。
+- 未治理项及原因
+  - `gap_analysis/mixins/api_mixin.py` 仍有迁移期宽泛 TYPE_CHECKING 和抽样外推 payload；该文件连接 gap analysis public API，后续需要单独整理导入、协议和抽样结果测试，不应混入 metadata 写盘治理。
+
+### `unified_symbol_service.py` symbol service 状态与 ST 过滤边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 StockPoolManager / UniverseResolver 获取入口、股票符号规范化、ST 过滤规则、`name=` 兼容入口或正式调度消费语义的前提下，收窄 symbol service 的状态/健康 payload 和 stock pool 输入边界。
+- 治理内容
+  - 新增 `JsonDict`，将 `config`、`get_service_status()`、`health_check()` 从 `dict[str, Any]` 收窄到 JSON-like payload。
+  - 将 `config_manager` 和初始化 hook 动态参数从 `Any` 收窄为 `object`，移除无限 `**kwargs` 参数袋，同时保留 `name`/`manager_name` 兼容入口。
+  - 将 `_is_st_stock()`、`_filter_st_stocks()` 的 `stock_pool` 从 `Any` 收窄为 `pd.DataFrame`。
+  - 新增 `tests/unit/zservices/data/test_unified_symbol_service_type_boundaries.py`，覆盖 `name` 兼容入口、status/health payload shape 和 DataFrame ST 过滤边界。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/unified_symbol_service.py tests/unit/zservices/data/test_unified_symbol_service_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/unified_symbol_service.py tests/unit/zservices/data/test_unified_symbol_service_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_unified_symbol_service_type_boundaries.py tests/zservices/data/test_unified_symbol_service.py tests/contracts/test_symbol_service_contracts.py tests/tools/test_quality_governance_gate.py --no-cov` passed，36 passed。
+- 影响面确认
+  - 不改变 `get_stock_symbols()`、`get_index_symbols()`、`get_all_symbols()` 返回的 `SymbolResult` 字段，不改变错误时不返回占位符股票的 fail-closed 语义。
+  - 测试使用 mock/fake DataFrame，不触发真实下载、真实股票池刷新、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `unified_symbol_service.py` 显式 `dict[str, Any]` / `Any` 粗略计数：7 -> 0。
+- 未治理项及原因
+  - `gap_analysis/mixins/api_mixin.py`、`core/gap_detector.py`、`core/unified_download_core.py` 仍有少量边界债；其中 `api_mixin.py` 还含大量迁移期未用导入，建议单独治理并覆盖抽样外推结果。
+
+### `core/gap_detector.py` 缺口行与 metadata index 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 symbol-based 缺口检测、GateDecision 判定、交易日粗估、metadata index 复用或下载建议文案的前提下，收窄缺口行 JSON 输出和 metadata index 输入边界。
+- 治理内容
+  - 清理未使用的 `timedelta` / `Optional` 迁移残留导入，替换旧 `typing.List`。
+  - 新增 `JsonDict`，将 `DataGap.to_dict()` 从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 复用 `MetadataIndex`，将 `_detect_symbol_based_gaps()` / `_detect_gaps_for_symbol()` 的 metadata index 从 `dict[str, dict[str, Any]]` 收窄。
+  - 在比较 metadata 日期前显式转成字符串，保持缺失/非法值走“元数据不完整”分支。
+  - 新增 `tests/unit/zservices/data/test_gap_detector_type_boundaries.py`，覆盖 `DataGap.to_dict()` 输出和非字符串 metadata 日期的边界。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/core/gap_detector.py tests/unit/zservices/data/test_gap_detector_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/core/gap_detector.py tests/unit/zservices/data/test_gap_detector_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_gap_detector_type_boundaries.py tests/unit/zservices/data/test_gap_detector_metadata_index.py tests/simple_architecture_test.py tests/tools/test_quality_governance_gate.py --no-cov` passed，15 passed。
+- 影响面确认
+  - 不改变 `detect_gaps()`、`_count_trading_days()`、`_estimate_volume()`、`_estimate_time()`、`_make_gate_decision()` 的算法和返回字段。
+  - 测试使用 stub metadata manager，不触发真实下载、真实 metadata 写盘、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `core/gap_detector.py` 显式 `dict[str, Any]` / `Any` 粗略计数：4 -> 0。
+- 未治理项及原因
+  - `gap_analysis/mixins/api_mixin.py` 仍是下一个小热点，但它连接 public gap analysis API、缓存、抽样外推和较多 TYPE_CHECKING 协议，应单独治理并覆盖抽样结果 shape。
+
+### `gap_analysis/mixins/api_mixin.py` public API 与抽样结果类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 gap analysis public API、缓存读取/写入、目标标的解析、缺口检测、门控、诊断或抽样外推算法的前提下，收窄 api mixin 的内部协议和 coverage/sampling payload 类型边界。
+- 治理内容
+  - 清理原大文件迁移残留的未使用导入，保留 api mixin 实际依赖。
+  - 将 TYPE_CHECKING 内部 mixin 协议从 `*args/**kwargs -> Any` 收窄为现有真实方法契约，包括缓存、目标标的解析、日期范围、缺口检测、下载估算、门控、诊断和 baseline 类型映射。
+  - 将 `_convert_accurate_coverage_to_legacy_format()` 入参从 `Any` 收窄为 `object`，返回值收窄为已有 `JsonDict`，并将 `covered_ranges` 收窄为 `list[JsonDict]`。
+  - 将 `_parse_actual_coverage_dates()` 输入从 `dict[str, Any]` 收窄为 `JsonDict`，对 `covered_ranges` / `coverage_ranges` 增加 list/tuple 与 dict 行守卫，坏行直接忽略。
+  - 将 `analyze_gaps_with_sampling()` 返回值收窄为 `JsonDict`，保留 `sample_result` 中包含 `GapAnalysisResult` 对象的既有行为。
+  - 新增 `tests/unit/zservices/data/test_gap_analysis_api_mixin_type_boundaries.py`，覆盖 coverage contract/legacy range 转换、坏 coverage 行忽略、抽样无可确认缺口时的 none confidence 返回。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/gap_analysis/mixins/api_mixin.py tests/unit/zservices/data/test_gap_analysis_api_mixin_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/gap_analysis/mixins/api_mixin.py tests/unit/zservices/data/test_gap_analysis_api_mixin_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_gap_analysis_api_mixin_type_boundaries.py tests/zservices/services/test_coverage_field_consistency.py tests/zservices/services/test_gap_analysis_service.py tests/tools/test_quality_governance_gate.py --no-cov` passed，50 passed。
+- 影响面确认
+  - 不改变 `analyze_gaps()` / `analyze_gaps_with_sampling()` 对外字段、抽样盐、外推公式、缓存 key、GateDecision 或 GapAnalysisResult 构造。
+  - 测试使用 harness/stub，不触发真实下载、真实 metadata 写盘、MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `gap_analysis/mixins/api_mixin.py` 显式 `dict[str, Any]` / `Any` 粗略计数：15 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：188 -> 183。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3581 -> 3576。
+- 未治理项及原因
+  - `gap_analysis/mixins/init_config_mixin.py` / `detection_mixin.py` 仍有少量边界债，但分别涉及 service 初始化配置、baseline/metadata 缺口检测，应先单独 no-write 后治理。
+  - `data_download_web_service.py`、`unified_data_status_service.py`、`download_status_manager.py`、`data_operation_service.py` 仍是 `zservices/data` 热点，涉及 UI/status/readout、真实下载或调度消费，下一批需要消费者和副作用边界复查后再小步治理。
+
+### `gap_analysis/mixins/init_config_mixin.py` 初始化默认配置类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 GapAnalysisService 初始化流程、PathManager/MetadataManager/UniverseResolver/DataBaselineService/CacheManager 接线、gate 阈值、估算参数或默认配置字段的前提下，收窄初始化配置 payload。
+- 治理内容
+  - 清理原大文件迁移残留的未使用导入，避免误判该 mixin 仍依赖已下沉的检测/门控/结果模型符号。
+  - 将 `__init__(config=...)` 和 `_get_default_config()` 从 `dict[str, Any]` 收窄为 gap analysis 领域已有 `JsonDict`。
+  - 保留 data consistency/cache/metadata/meta_factory 等动态 manager 属性的 `Any | None`，原因是它们代表外部服务对象，不属于本批 JSON payload 边界；强行收窄容易引入假协议。
+  - 新增 `tests/unit/zservices/data/test_gap_analysis_init_config_mixin_type_boundaries.py`，锁住默认配置的 cache、gate、estimation、diagnosis section。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/gap_analysis/mixins/init_config_mixin.py tests/unit/zservices/data/test_gap_analysis_init_config_mixin_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/gap_analysis/mixins/init_config_mixin.py tests/unit/zservices/data/test_gap_analysis_init_config_mixin_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_gap_analysis_init_config_mixin_type_boundaries.py tests/zservices/services/test_gap_analysis_service.py tests/tools/test_quality_governance_gate.py --no-cov` passed，46 passed。
+- 影响面确认
+  - 不改变 `_initialize_impl()`、`_load_gate_config()`、`_load_estimation_params()`、`_ensure_dependency_health()`、`_get_trading_days()` 或 `_preload_metadata()` 的行为。
+  - 测试不触发真实初始化、不连接 PathManager/MetadataManager/CacheManager，不触发真实下载、真实 metadata 写盘、MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `gap_analysis/mixins/init_config_mixin.py` 显式 `dict[str, Any]` 粗略计数：2 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：183 -> 181。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3576 -> 3574。
+- 未治理项及原因
+  - `gap_analysis/mixins/detection_mixin.py` 还剩 legacy 文件查找 helper 的 `dict[str, Any]`；该 helper 涉及旧 metadata shape 和路径解析，下一批应单独治理，不能混入初始化配置边界。
+  - `data_download_web_service.py`、`unified_data_status_service.py`、`download_status_manager.py` 等仍是较大热点，触及 UI/status/readout 和下载状态消费，需要单独消费者复查。
+
+### `gap_analysis/mixins/detection_mixin.py` legacy metadata helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 SSOT 优先读取、元数据不可用处理、交易日历 fail-fast、缺口合并、缺口优先级或路径提取规则的前提下，收窄 legacy metadata 文件查找 helper 的输入输出边界。
+- 治理内容
+  - 清理原大文件迁移残留的未使用导入，保留 detection mixin 实际依赖。
+  - 将 `_get_symbol_files_legacy()` 的 metadata 输入和返回文件行从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为已有 `JsonDict` / `list[JsonDict]`。
+  - 对 legacy `files` payload 增加 list/tuple 守卫，对单行增加 dict 与字符串 path 守卫；坏行忽略，不改变可识别路径的匹配规则。
+  - 新增 `tests/unit/zservices/data/test_gap_analysis_detection_mixin_type_boundaries.py`，覆盖坏文件行过滤和非 list files payload。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/gap_analysis/mixins/detection_mixin.py tests/unit/zservices/data/test_gap_analysis_detection_mixin_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/gap_analysis/mixins/detection_mixin.py tests/unit/zservices/data/test_gap_analysis_detection_mixin_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_gap_analysis_detection_mixin_type_boundaries.py tests/unit/zservices/data/test_gap_analysis_ssot_priority.py tests/zservices/services/test_gap_analysis_service.py tests/tools/test_quality_governance_gate.py --no-cov` passed，51 passed。
+- 影响面确认
+  - 不改变 `_detect_gaps()`、`_detect_symbol_gaps()`、`get_existing_dates()`、`get_expected_dates()`、`_merge_consecutive_dates()` 或 `_calculate_gap_priority()` 的算法。
+  - 测试使用 legacy helper 输入和既有 SSOT priority 测试，不触发真实下载、真实 metadata 写盘、MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `gap_analysis/mixins/detection_mixin.py` 显式 `dict[str, Any]` / `Any` 粗略计数：4 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：181 -> 179。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3574 -> 3572。
+- 未治理项及原因
+  - gap analysis mixins 当前按显式 `dict[str, Any]` 口径已基本清理；后续不建议继续在该子包机械扫数字，应回到 `zservices/data` 全局 no-write。
+  - `data_download_web_service.py`、`unified_data_status_service.py`、`download_status_manager.py`、`data_operation_service.py`、`data_type_specific_handler.py` 是后续真实热点，但涉及 UI/status/readout、真实下载、调度消费或数据类型校验，必须逐个专项评估。
+
+### `download_facade.py` 门面格式化结果类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 DataDownloadFacade 简化入口、dry-run 行为、底层 UnifiedDataDownloadService 委托、返回字段或真实下载触发条件的前提下，收窄 facade readout payload 类型边界。
+- 治理内容
+  - 引入 core download_types 的 `DownloadResult`、`GapAnalysisResult`、`JsonDict`，将 `download_stock_data()`、`download_fund_data()`、`download_index_data()`、`download_technical_data()`、`analyze_data_gaps()`、`dry_run_analysis()` 以及三个 `_format_*()` helper 返回值从 `dict[str, Any]` 收窄为 `JsonDict`。
+  - 将 `_format_download_result()` / `_format_dry_run_result()` / `_format_gap_result()` 的参数收窄为真实 core dataclass 契约。
+  - 将向后兼容方法的 `**kwargs` 从任意 object 收窄到下游当前实际支持的 `str | None`，对齐 `UnifiedDataDownloadService.analyze_gaps(trace_id=...)`。
+  - 将本文件触达的 logger f-string 改为惰性格式化，不改变日志文案。
+  - 新增 `tests/unit/zservices/data/test_download_facade_type_boundaries.py`，直接用 core dataclass 覆盖 download/dry-run/gap 三种格式化结果 shape。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/download_facade.py tests/unit/zservices/data/test_download_facade_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/download_facade.py tests/unit/zservices/data/test_download_facade_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_download_facade_type_boundaries.py tests/contracts/test_data_download_facade_contract.py tests/unit/zservices/data/test_unified_download_service_extension_types.py tests/tools/test_quality_governance_gate.py --no-cov` passed，20 passed。
+- 影响面确认
+  - 不改变 facade 对 `service.analyze_gaps()`、`service.download_data()` 的调用顺序，不改变 `status`、`gaps`、`diagnosis`、`trace_id` 等 public 字段。
+  - 测试只使用 dataclass / mock，不触发真实下载、真实 metadata 写盘、MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `download_facade.py` 显式 `dict[str, Any]` / `Any` 粗略计数：10 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：179 -> 170。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3572 -> 3563。
+- 未治理项及原因
+  - `data_download_web_service.py`、`unified_data_status_service.py`、`download_status_manager.py`、`data_operation_service.py`、`data_type_specific_handler.py` 仍是 `zservices/data` 主要热点；它们更贴近 UI/status/readout、真实下载、调度消费或数据类型校验，后续仍需按消费者与副作用边界逐个治理。
+
+### `data_type_specific_handler.py` 数据类型校验与报告 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 stock/fund/index 专属校验规则、生命周期调整、优先级计算、gate 策略、处理估算或审计日志语义的前提下，收窄数据类型专属 handler 的输入和报告 payload 类型边界。
+- 治理内容
+  - 新增 `JsonDict` 与 `PriorityRules`，将 `EnhancedGapInfo.metadata` 从 `dict[str, Any]` 收窄为 JSON-like payload，将 `DataTypeConfig.priority_adjustment_rules` 收窄为数值 multiplier 规则。
+  - 将 `add_metadata()` / `get_metadata()` 从 `Any` 收窄为 `object` 边界。
+  - 将 stock/fund/index 的 `validate_data_specific()` 和内部校验 helper 输入从可变 `dict[str, Any]` 收窄为只读 `Mapping[str, object]`。
+  - 将 `DataTypeSpecificHandler.validate_data_with_specific_rules()` 输入收窄为只读 Mapping，将 `generate_processing_report()` 返回值收窄为 `JsonDict`，并显式标注 `status_statistics` shape。
+  - 新增 `tests/unit/zservices/data/test_data_type_specific_handler_type_boundaries.py`，覆盖 metadata JSON-like payload、processing report shape 和 audit 调用。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/data_type_specific_handler.py tests/unit/zservices/data/test_data_type_specific_handler_type_boundaries.py` passed。
+  - Docker/app：`mypy zservices/data/data_type_specific_handler.py tests/unit/zservices/data/test_data_type_specific_handler_type_boundaries.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_data_type_specific_handler_type_boundaries.py tests/zservices/services/test_data_type_specific_handler.py tests/tools/test_quality_governance_gate.py --no-cov` passed，59 passed。
+- 影响面确认
+  - 不改变 `validate_data_specific()` 返回错误文案、不改变 `calculate_priority_score()` multiplier、不改变 `apply_gate_strategy()` 判定阈值、不改变 `generate_processing_report()` public 字段。
+  - 测试只用本地 handler/dataclass 和 monkeypatch audit logger，不触发真实下载、真实 metadata 写盘、MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `data_type_specific_handler.py` 显式 `dict[str, Any]` / `Any` 粗略计数：22 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：170 -> 152。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3563 -> 3545。
+- 未治理项及原因
+  - `data_download_web_service.py`、`unified_data_status_service.py`、`download_status_manager.py`、`data_operation_service.py` 仍是高频热点，分别触及 UI/status/readout、真实下载编排或调度消费，后续必须按单文件消费者与副作用边界治理。
+
+### `trad_data_snapshot_runtime.py` 快照状态 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 host/snapshot 对账、交易日历同步判断、快照刷新、目录清理、状态落盘、run receipt 或 scheduler hook 消费语义的前提下，收窄快照状态 JSON payload。
+- 治理内容
+  - 新增 `JsonDict` 与 `_json_dict()`，将 `_write_json()`、`_collect_trading_calendar_diag()`、`collect_unified_data_latest_dates()`、`build_snapshot_status()`、`_wipe_dir_contents()`、`refresh_unified_snapshot()`、`ensure_snapshot_ready()` 的 payload 边界从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 将 `_resolve_required_end_ymd()`、`_is_ready_for_end_ymd()`、`_is_trading_calendar_ready()`、`_is_trading_calendar_in_sync()` 的输入从动态 dict 收窄为 `JsonDict`。
+  - 用 `_json_dict()` 替代链式 `(obj or {}).get(...)`，避免 JSON object 被直接当 dict 使用。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/trad_data_snapshot_runtime.py` passed。
+  - Docker/app：`mypy zservices/data/trad_data_snapshot_runtime.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_trad_data_snapshot_runtime.py tests/unit/zservices/jobs/test_scheduler_snapshot_sync_hooks.py tests/zservices/jobs/test_scheduler_stock_price_daily_integrity.py tests/tools/test_quality_governance_gate.py --no-cov` passed，28 passed。
+- 影响面确认
+  - 不改变 `refresh_unified_snapshot()` 的复制命令、`_wipe_dir_contents()` 的清理行为、lock 等待、状态字段、receipt 字段或 scheduler metadata 消费字段。
+  - 测试使用临时目录和 monkeypatch，不触发真实 `/app/trad_data/unified` 到 `/snapshot_unified` 的刷新，不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `trad_data_snapshot_runtime.py` 显式 `dict[str, Any]` / `Any` 粗略计数：13 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：152 -> 140。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3545 -> 3533。
+- 未治理项及原因
+  - 剩余热点继续集中在 `data_download_web_service.py`、`unified_data_status_service.py`、`download_status_manager.py`、`data_operation_service.py`、`trad_data_asset_index/index_service.py`、`stock_behavior_runtime.py`；其中 web/status/operation 更接近 UI、下载和调度，建议下一批继续先 no-write 消费者评估。
+
+### `trad_data_asset_index/index_service.py` 可重建资产索引类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 trad_data 文件系统 SSOT、Mongo 可重建索引角色、dry-run、upsert、reconcile、query、summary 或 scheduler/UI/diagnostics 消费字段的前提下，收窄资产索引文档与 Mongo 协议类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `TradDataAssetIndexResult.to_dict()`、文档构建、单路径文档构建、upsert/rebuild/reconcile/query/summary 返回值从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为 JSON-like payload。
+  - 将 `_MongoCollection` 的 filter/replacement/projection 从可变 `dict[str, Any]` 收窄为只读 `Mapping[str, object]`，并将返回值收窄为 `object` / `Iterable[object]`。
+  - 新增 `_json_dict()`，对 Mongo 返回行做字符串 key 归一和类型守卫，避免动态 row 直接参与排序/摘要。
+  - 新增 `_MongoClientLike` / `_MongoDatabase` 最小协议，避免把具体 pymongo 类型扩散到业务函数。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/trad_data_asset_index/index_service.py` passed。
+  - Docker/app：`mypy zservices/data/trad_data_asset_index/index_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_trad_data_asset_index_service.py tests/unit/test_query_trad_data_asset_index_cli.py tests/unit/test_rebuild_trad_data_asset_index_cli.py tests/unit/zservices/jobs/test_scheduler_lgbm_weekly_asset_index_reconcile.py tests/tools/test_quality_governance_gate.py --no-cov` passed，30 passed。
+- 影响面确认
+  - 不改变 `_id`、`schema_version`、`kind`、`path`、`relative_path`、`trade_date`、`symbol`、`source_of_truth`、`mongo_role`、`formal_consumer_changed` 等 public 字段。
+  - 不改变 `replace_one()`、`find()`、`count_documents()` 调用语义，不触发真实 Mongo；测试使用 fake collection/临时文件。
+  - 不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `trad_data_asset_index/index_service.py` 显式 `dict[str, Any]` / `Any` 粗略计数：24 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：140 -> 120。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3533 -> 3513。
+- 未治理项及原因
+  - `data_download_web_service.py`、`unified_data_status_service.py`、`download_status_manager.py`、`data_operation_service.py` 仍是主要热点；它们触及 UI/status/readout、真实下载编排或正式调度 metadata，后续仍需单文件 no-write 后小步治理。
+
+### `stock_behavior_runtime.py` 股性派生层 manifest/report 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `stock_behavior` 特征列、计算公式、daily/manifest/last pointer 写盘路径、range ready/backfill 行为、LGBM/RL 消费语义或 asset index best-effort 刷新语义的前提下，收窄股性派生层的 manifest/report payload。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `_refresh_stock_behavior_asset_index_best_effort()`、`_compute_symbol_behavior()`、`build_stock_behavior_frame_for_date()`、`refresh_stock_behavior_for_date()`、`load_stock_behavior_daily_frame()`、`ensure_stock_behavior_ready()`、`ensure_stock_behavior_range_ready()`、`backfill_stock_behavior_range()` 的返回 payload 从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 新增 `_json_dict()`、`_int_value()`、`_float_value()`，对 manifest 数字字段和 asset index refresh 结果做显式收窄。
+  - 新增 `_Closable` 协议，只描述 Mongo client best-effort 分支所需的 `close()`，避免把具体 pymongo 类型扩散到股性运行时。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/stock_behavior_runtime.py` passed。
+  - Docker/app：`mypy zservices/data/stock_behavior_runtime.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_stock_behavior_runtime.py tests/unit/zservices/data/test_trad_data_asset_index_service.py tests/tools/test_quality_governance_gate.py --no-cov` passed，29 passed。
+- 影响面确认
+  - 不改变 `STOCK_BEHAVIOR_FEATURE_COLUMNS` / `STOCK_BEHAVIOR_EXTENDED_FEATURE_COLUMNS`，不改变公式、ready/stale 判定、写盘文件名或 last pointer 字段。
+  - 测试使用临时数据目录和 fake asset index，不触发真实 Mongo，不改变正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `stock_behavior_runtime.py` 显式 `dict[str, Any]` / `Any` 粗略计数：11 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：120 -> 110。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3513 -> 3503。
+- 未治理项及原因
+  - 剩余热点主要在 `data_download_web_service.py`、`unified_data_status_service.py`、`download_status_manager.py`、`data_operation_service.py`、`data_operation_service_orchestration_mixin.py`；这些更接近 UI/status/readout、真实下载编排或调度 metadata，下一批仍需先 no-write。
+
+### `download_status_manager.py` 下载状态 readout 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 SQLite schema、状态记录、purge、每日更新进度、RAW snapshot audit 覆盖判断、data web 或正式 scheduler handler 消费语义的前提下，收窄下载状态 readout payload。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 RAW audit status、effective status、download history、download summary、batch summary、recent batch summary、today status 的返回边界从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为 JSON-like payload。
+  - 将 `_as_dict()` 改为字符串 key 归一；新增 `_json_rows()`、`_int_value()`，避免动态 JSON/SQLite row 直接参与数值和分组逻辑。
+  - 将 `_string_values()`、`_attach_effective_status()`、`get_download_history_window()`、`get_download_batch_summary()` 内部 row/bucket 类型收窄。
+  - 保留 SQLite 参数、状态值、字段名和排序逻辑不变。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/download_status_manager.py` passed。
+  - Docker/app：`mypy zservices/data/download_status_manager.py` passed。
+  - Docker/app：`pytest -q tests/unit/test_download_status_manager_batch_summary.py tests/zservices/jobs/test_scheduler_stock_price_daily_integrity.py tests/unit/zservices/jobs/test_daily_workflow_stock_price_gap_repair_hook.py tests/unit/zservices/jobs/test_scheduler_snapshot_sync_hooks.py tests/tools/test_quality_governance_gate.py --no-cov` passed，30 passed。
+- 影响面确认
+  - 不改变 `download_history` / `daily_update_status` 表结构，不改变 `record_download_attempt()`、`start_daily_update()`、`update_daily_progress()`、`complete_daily_update()` 写入语义。
+  - 不改变 `effective_data_status`、`raw_snapshot_coverage`、`db_status_overridden_by_raw_coverage`、`failed_types` 等 scheduler/data web 消费字段。
+  - 测试使用临时 SQLite DB 与 monkeypatch，不触发真实下载、真实 metadata 写盘、MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `download_status_manager.py` 显式 `dict[str, Any]` / `Any` 粗略计数：16 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：110 -> 96。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3503 -> 3489。
+- 未治理项及原因
+  - 剩余热点主要在 `data_download_web_service.py`、`unified_data_status_service.py`、`data_operation_service.py`、`data_operation_service_orchestration_mixin.py`、`core/unified_download_core.py`；下一批建议优先治理 `unified_data_status_service.py` 的 dataclass/readout 边界，暂不直接碰真实下载编排。
+
+### `unified_data_status_service.py` 状态读板类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变缺口分析调用、metadata SSOT 路径、状态等级判定、股票池停机判断或 UI/data web/data operation 消费字段的前提下，收窄统一数据状态服务的 readout payload。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `DataGapInfo.to_dict()`、`DataStatusInfo.to_dict()`、`GapBucketStats.to_dict()`、`GapAnalysisResult.to_dict()`、metadata summary、coverage validation、stock pool status、cache stats 返回边界从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为 JSON-like payload。
+  - 新增 `_json_dict()`、`_str_value()`、`_int_value()`，对 legacy gap 对象、`gap_days`/`missing_days`、metadata 和 cache 动态值做显式收窄。
+  - 保留 `convert_gaps_to_ui_format()` 对 dict、`DataGapInfo`、legacy gap 对象的兼容行为，继续把旧 `gap_days` 规范到 `missing_days`。
+  - 补充单测锁定 UI gap row 转换、`DataStatusInfo.to_dict()` 接受 UI row、bucket stats 处理字符串缺失天数。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/unified_data_status_service.py tests/unit/zservices/data/test_unified_data_status_service_index_minute_30m.py` passed。
+  - Docker/app：`mypy zservices/data/unified_data_status_service.py tests/unit/zservices/data/test_unified_data_status_service_index_minute_30m.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/data/test_unified_data_status_service_index_minute_30m.py tests/tools/test_quality_governance_gate.py --no-cov` passed，19 passed。
+- 影响面确认
+  - 不改变 `get_metadata_status_summary()` 的 INDEX_MINUTE_30M facts-only 展示字段，不改变 import surface guard：仍只允许 data web / data operation / UI readout 消费。
+  - 不改变 `analyze_data_status_and_gaps()` 对 GapAnalysisService 的调用参数、状态阈值、cache key 或审计 extra 字段。
+  - 测试使用临时 metadata 目录和现有 guard，不触发真实下载、真实 MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `unified_data_status_service.py` 显式 `dict[str, Any]` / `Any` 粗略计数：21 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：96 -> 75。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3489 -> 3468。
+- 未治理项及原因
+  - 剩余热点主要在 `data_download_web_service.py`、`data_operation_service.py`、`data_operation_service_orchestration_mixin.py`、`core/unified_download_core.py`；其中 `data_download_web_service.py` 更接近真实下载编排，后续应先 no-write 消费者与副作用复查，再只治理稳定 readout/diagnostic payload。
+
+### `data_operation_service.py` 数据操作外层 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 DataOperationService 初始化、全量加载、增量更新、统一下载委托、任务队列写入或治理 adapter 消费语义的前提下，收窄数据操作服务外层 JSON-like payload。
+- 治理内容
+  - 新增 `JsonDict`、`_json_dict()`、`_int_value()`，将配置、运行任务记录、数据状态、下载薄别名、任务状态、接口包装、参数校验、配置更新、健康检查和单例入口从 `dict[str, Any]` 收窄为 JSON-like payload。
+  - 用 `ServiceOrchestrator` 最小 `Protocol` 替代运行时 `Any`，仅描述本文件实际调用的 `stop()`。
+  - 清理未使用的 `UnifiedDataManager` 与 Mongo 配置 import，并把 mixin import 放回顶层 import 区，避免 import surface 继续松散。
+  - 对 `check_task_status()` 的任务和 counts 做字符串 key 归一，对 running/pending 计数做显式 int 收窄。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/data_operation_service.py` passed。
+  - Docker/app：`mypy zservices/data/data_operation_service.py` passed。
+  - Docker/app：`pytest -q tests/integration/test_data_operation_service_unified.py tests/zservices/governance/test_data_operation_service_adapter.py tests/unit/zservices/governance/test_data_operation_service_adapter_contract.py tests/tools/test_quality_governance_gate.py --no-cov` passed，22 passed。
+- 影响面确认
+  - 不改变 `trigger_full_load_async()` / `trigger_incremental_update_async()` 的 task_manager `add_task()` 参数、时间窗口计算、股票列表获取或返回布尔语义。
+  - 不改变 `trigger_unified_download()` 的实际实现来源：仍由 `DataOperationServiceOrchestrationMixin` 提供；本批只收窄本文件薄别名和接口包装返回类型。
+  - 测试使用 fake facade / fake adapter service，不触发真实下载、真实 MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `data_operation_service.py` 显式 `dict[str, Any]` / `Any` 粗略计数：16 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：75 -> 59。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3468 -> 3452。
+- 未治理项及原因
+  - 剩余热点主要在 `data_download_web_service.py`、`data_operation_service_orchestration_mixin.py`、`core/unified_download_core.py`；它们更靠近真实下载编排和 unified download core，后续必须先 no-write 拆分 readout/diagnostic 与动作路径。
+
+### `data_operation_service_orchestration_mixin.py` 编排 mixin readout 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 DataOperationService 组合入口、统一下载触发、multi-type gap analysis 调用、审计历史查询字段或推荐文案触发条件的前提下，收窄编排 mixin 的 readout/diagnostic payload。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows` 与 `_json_dict()`，将 gap metadata 协议、multi-type summary、`trigger_unified_download()`、`orchestrate_multi_type_data_download()`、`orchestrate_unified_data_analysis_and_download()`、`get_operation_history()` 返回边界从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为 JSON-like payload。
+  - 将 `_generate_recommendations()` 与推荐输入收窄为 `Mapping[str, object]`，保留 GapAnalysisResult type guard，不改变 metadata_unavailable/high_gap/gate/volume/time 推荐规则。
+  - 将 Mongo audit history 查询条件和日期过滤器收窄为 `JsonDict`，对返回 record 做字符串 key 归一，并显式处理 timestamp 的 `str` / `datetime` / `date` / 其他值。
+  - 清理本文件未使用 import 和无占位 f-string，避免 mixin 继续携带旧拆分残留。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/data_operation_service_orchestration_mixin.py` passed。
+  - Docker/app：`mypy zservices/data/data_operation_service.py zservices/data/data_operation_service_orchestration_mixin.py` passed。
+  - Docker/app：`pytest -q tests/zservices/data/test_data_operation_service_orchestration_mixin_recommendations.py tests/integration/test_data_operation_service_unified.py tests/zservices/governance/test_data_operation_service_adapter.py tests/unit/zservices/governance/test_data_operation_service_adapter_contract.py tests/tools/test_quality_governance_gate.py --no-cov` passed，25 passed。
+- 影响面确认
+  - 不改变 mixin import surface guard：仍只允许 `DataOperationService` 内部组合，外部消费者应走 `DataOperationService`。
+  - 不改变 `facade.download_stock_data()` / `download_fund_data()` / `download_index_data()` 调用参数，不改变 GapAnalysisService `analyze_gaps()` 调用参数、gate_counts 统计、summary 字段或 recommendation 文案条件。
+  - 测试使用 fake facade、patched GapAnalysisResult 和 adapter fake service，不触发真实下载、真实 MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `data_operation_service_orchestration_mixin.py` 显式 `dict[str, Any]` / `Any` 粗略计数：11 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：59 -> 48。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3452 -> 3441。
+- 未治理项及原因
+  - 剩余热点主要在 `data_download_web_service.py` 与 `core/unified_download_core.py`；二者更接近真实下载动作和 unified download core，后续只建议先治理稳定 diagnostic/readout payload，不直接碰下载参数、写盘路径、latest/history/manifest 或调度消费语义。
+
+### `core/unified_download_core.py` dual-storage/validation payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 unified download core 的下载参数、文件写入、metadata 更新、dual-storage 日期覆盖语义或配置兼容面的前提下，收窄少量稳定 JSON-like payload。
+- 治理内容
+  - 复用 `zservices.data.core.download_types.JsonDict/JsonRows`，将 `convert_date_snapshot_to_symbol_store()`、`convert_date_snapshots_to_symbol_store()` 返回边界从 `dict[str, Any]` 收窄为 `JsonDict`。
+  - 新增 `_DualStorageSpec` TypedDict，表达 dual-storage spec 中的 path builder、symbol/date 字段、date value 转换、可选 `snapshot_date_col`、可选 `prepare_symbol_rows`、可选 `symbol_store_date_format`。
+  - 将 validation framework issue 转换出来的 `validation_errors` 收窄为 `JsonRows`。
+  - 新增 `_int_or_zero()`，对宏观年度写入统计 `record_count` 做显式数字收窄。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/core/unified_download_core.py` passed。
+  - Docker/app：`mypy zservices/data/core/unified_download_core.py` passed。
+  - Docker/app：`pytest -q tests/zservices/data/test_unified_download_core_dual_storage_date_normalization.py tests/unit/zservices/data/test_d_stage_registered_data_types_contracts.py tests/unit/zservices/data/test_core_download_types_type_boundaries.py tests/tools/test_quality_governance_gate.py --no-cov` passed，20 passed。
+- 影响面确认
+  - 不改变 `_get_snapshot_rel_path()`、symbol file path、date normalization、同日覆盖去重、metadata save、ValidationReport 字段或错误兜底行为。
+  - 不改变 `download_data()`、真实 provider 下载、latest/history/manifest、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+  - `get_config_value(key, default) -> Any` 保留：这是 UnifiedManager 配置兼容面，不属于本批 JSON payload；强行清理容易影响动态配置读取。
+- 当前效果
+  - `core/unified_download_core.py` 显式 `dict[str, Any]` 粗略计数：4 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：48 -> 44。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3441 -> 3437。
+- 未治理项及原因
+  - `zservices/data` 当前显式 `dict[str, Any]` 只剩 `data_download_web_service.py`；该文件直接承载 data web、daily update、missing tail repair、asset index refresh 等动作入口，后续必须拆 readout/diagnostic 小批治理，不能一次性全文件硬改。
 
 ## 历史归档索引
 

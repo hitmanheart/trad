@@ -15,7 +15,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -40,6 +40,9 @@ MARKET_ENV_ROOTCAUSE_HISTORY_DIR = RUNTIME_DIR / "market_env_rootcause_history"
 MODEL_REGISTRY_VERSIONS_PATH = Path("models") / "registry" / "versions.json"
 MARKET_ENV_ROOTCAUSE_SCHEMA_VERSION = "market_env_rootcause_v1"
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 @dataclass(frozen=True)
 class RootcauseConfig:
@@ -62,26 +65,26 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+def _read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
-        return payload if isinstance(payload, dict) else None
+        return {str(key): value for key, value in payload.items()} if isinstance(payload, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _append_history(history_dir: Path, payload: dict[str, Any], *, max_keep: int) -> str:
+def _append_history(history_dir: Path, payload: JsonDict, *, max_keep: int) -> str:
     history_dir.mkdir(parents=True, exist_ok=True)
     run_id = str(payload.get("run_id") or uuid.uuid4().hex[:12])
     stamp = str(payload.get("generated_at_utc") or _utc_now_iso())[:10]
@@ -94,14 +97,14 @@ def _append_history(history_dir: Path, payload: dict[str, Any], *, max_keep: int
     return str(out).replace("\\", "/")
 
 
-def _extract_feature_profile(payload: dict[str, Any]) -> str | None:
+def _extract_feature_profile(payload: JsonDict) -> str | None:
     inputs = _dict_or_empty(payload.get("inputs"))
     contract = _dict_or_empty(inputs.get("feature_contract"))
     profile = str(contract.get("feature_profile") or "").strip()
     return profile or None
 
 
-def _extract_generated_at(payload: dict[str, Any]) -> datetime:
+def _extract_generated_at(payload: JsonDict) -> datetime:
     raw = str(payload.get("generated_at_utc") or payload.get("generated_at") or "").strip()
     if raw:
         try:
@@ -111,8 +114,8 @@ def _extract_generated_at(payload: dict[str, Any]) -> datetime:
     return datetime.fromtimestamp(0, tz=timezone.utc)
 
 
-def _resolve_validation_report_for_profile(profile: str) -> tuple[Path, dict[str, Any]]:
-    candidates: list[tuple[Path, dict[str, Any]]] = []
+def _resolve_validation_report_for_profile(profile: str) -> tuple[Path, JsonDict]:
+    candidates: list[tuple[Path, JsonDict]] = []
     for path in [MARKET_ENV_VALIDATION_LAST_PATH, *sorted(MARKET_ENV_VALIDATION_HISTORY_DIR.glob("*.json"))]:
         payload = _read_json(path)
         if not isinstance(payload, dict):
@@ -153,17 +156,22 @@ def _metric_delta(right: object, left: object) -> float | None:
     return float(right_f - left_f)
 
 
+def _json_int(value: object, default: int = 0) -> int:
+    number = _to_float(value)
+    return int(number) if number is not None else int(default)
+
+
 def _build_per_index_comparison(
-    left_payload: dict[str, Any],
-    right_payload: dict[str, Any],
+    left_payload: JsonDict,
+    right_payload: JsonDict,
     *,
     left_profile: str,
     right_profile: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     left_map = _dict_or_empty(left_payload.get("by_index_symbol"))
     right_map = _dict_or_empty(right_payload.get("by_index_symbol"))
     shared_symbols = sorted(set(left_map.keys()) & set(right_map.keys()))
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for symbol in shared_symbols:
         left_item = _dict_or_empty(left_map.get(symbol))
         right_item = _dict_or_empty(right_map.get(symbol))
@@ -200,6 +208,8 @@ def _build_per_index_comparison(
     semantic_better: list[str] = []
     low_conf_worse: list[str] = []
     for sym, payload in out.items():
+        if not isinstance(payload, dict):
+            continue
         delta = _dict_or_empty(payload.get("delta_right_minus_left"))
         semantic_delta = _to_float(delta.get("semantic_agreement_rate"))
         low_conf_delta = _to_float(delta.get("low_confidence_rate"))
@@ -218,7 +228,7 @@ def _build_per_index_comparison(
     }
 
 
-def _aggregate_future_stats(payload: dict[str, Any]) -> dict[str, Any]:
+def _aggregate_future_stats(payload: JsonDict) -> JsonDict:
     by_index = _dict_or_empty(payload.get("by_index_symbol"))
     acc: dict[str, dict[str, float]] = {}
     counts: dict[str, int] = {}
@@ -243,10 +253,10 @@ def _aggregate_future_stats(payload: dict[str, Any]) -> dict[str, Any]:
                     if value is None:
                         continue
                     bucket[key] = bucket.get(key, 0.0) + float(value) * float(cnt)
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for env, bucket in acc.items():
         total = int(counts.get(env) or 0)
-        payload_out: dict[str, Any] = {"count": total}
+        payload_out: JsonDict = {"count": total}
         for key, weighted_sum in bucket.items():
             payload_out[key] = float(weighted_sum / total) if total > 0 else None
         out[str(env)] = payload_out
@@ -254,21 +264,21 @@ def _aggregate_future_stats(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _build_future_stratification_comparison(
-    left_payload: dict[str, Any],
-    right_payload: dict[str, Any],
+    left_payload: JsonDict,
+    right_payload: JsonDict,
     *,
     left_profile: str,
     right_profile: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     left_agg = _aggregate_future_stats(left_payload)
     right_agg = _aggregate_future_stats(right_payload)
     shared_envs = sorted(set(left_agg.keys()) & set(right_agg.keys()))
     horizons = (5, 10, 20)
-    compared: dict[str, Any] = {}
+    compared: JsonDict = {}
     for env in shared_envs:
         left_env = _dict_or_empty(left_agg.get(env))
         right_env = _dict_or_empty(right_agg.get(env))
-        delta: dict[str, Any] = {}
+        delta: JsonDict = {}
         for horizon in horizons:
             for metric in ("return_mean", "max_drawdown_mean", "volatility_mean"):
                 key = f"future_{int(horizon)}d_{metric}"
@@ -279,8 +289,8 @@ def _build_future_stratification_comparison(
             "delta_right_minus_left": delta,
         }
 
-    def _leaderboard(agg: dict[str, Any], *, horizon: int) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
+    def _leaderboard(agg: JsonDict, *, horizon: int) -> JsonRows:
+        rows: JsonRows = []
         key = f"future_{int(horizon)}d_return_mean"
         for env, payload in agg.items():
             if not isinstance(payload, dict):
@@ -289,7 +299,7 @@ def _build_future_stratification_comparison(
             if value is None:
                 continue
             rows.append({"probability_top1_label": str(env), "value": float(value)})
-        return sorted(rows, key=lambda item: item["value"], reverse=True)
+        return sorted(rows, key=lambda item: _to_float(item.get("value")) or 0.0, reverse=True)
 
     return {
         "shared_environments": shared_envs,
@@ -303,12 +313,12 @@ def _build_future_stratification_comparison(
     }
 
 
-def _load_registry_versions() -> dict[str, Any]:
+def _load_registry_versions() -> JsonDict:
     payload = _read_json(MODEL_REGISTRY_VERSIONS_PATH)
     return payload if isinstance(payload, dict) else {}
 
 
-def _build_cluster_quality_entry(report_payload: dict[str, Any], registry_versions: dict[str, Any]) -> dict[str, Any]:
+def _build_cluster_quality_entry(report_payload: JsonDict, registry_versions: JsonDict) -> JsonDict:
     inputs = _dict_or_empty(report_payload.get("inputs"))
     feature_contract = _dict_or_empty(inputs.get("feature_contract"))
     version_id = str(feature_contract.get("model_version_id") or inputs.get("daily_facts_model_version_id") or "").strip()
@@ -330,11 +340,11 @@ def _build_cluster_quality_entry(report_payload: dict[str, Any], registry_versio
 
 
 def _build_cluster_quality_comparison(
-    left_payload: dict[str, Any],
-    right_payload: dict[str, Any],
+    left_payload: JsonDict,
+    right_payload: JsonDict,
     *,
-    registry_versions: dict[str, Any],
-) -> dict[str, Any]:
+    registry_versions: JsonDict,
+) -> JsonDict:
     left_entry = _build_cluster_quality_entry(left_payload, registry_versions)
     right_entry = _build_cluster_quality_entry(right_payload, registry_versions)
     return {
@@ -384,7 +394,7 @@ def _sanitize_feature_frame_like_training(
     frame: pd.DataFrame,
     *,
     feature_names: list[str],
-) -> tuple[pd.DataFrame, dict[str, Any]]:
+) -> tuple[pd.DataFrame, JsonDict]:
     if frame.empty or not feature_names:
         return frame.copy(), {
             "strategy": "column_median_then_zero_degraded_fill",
@@ -450,7 +460,7 @@ def _build_feature_rows_for_symbol(
         & (index_df["trade_date"] <= pd.Timestamp(str(trade_date_max)).normalize())
     ].reset_index(drop=True)
     engineer = MarketFeatureEngineer(FeatureConfig())
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for idx in range(len(index_df)):
         end_idx = idx + 1
         start_idx = max(0, end_idx - max(int(lookback_days), 20))
@@ -458,7 +468,7 @@ def _build_feature_rows_for_symbol(
         if window.empty or len(window) < 20:
             continue
         features = engineer.extract_all_features(window)
-        row: dict[str, str | float] = {"trade_date": pd.Timestamp(index_df["trade_date"].iloc[idx]).date().isoformat()}
+        row: JsonDict = {"trade_date": pd.Timestamp(index_df["trade_date"].iloc[idx]).date().isoformat()}
         for name in feature_names:
             row[str(name)] = float(getattr(features, str(name), 0.0) or 0.0)
         rows.append(row)
@@ -466,10 +476,10 @@ def _build_feature_rows_for_symbol(
 
 
 def _build_feature_ablation_comparison(
-    right_payload: dict[str, Any],
+    right_payload: JsonDict,
     *,
     config: RootcauseConfig,
-) -> dict[str, Any]:
+) -> JsonDict:
     inputs = _dict_or_empty(right_payload.get("inputs"))
     feature_contract = _dict_or_empty(inputs.get("feature_contract"))
     version_id = str(feature_contract.get("model_version_id") or inputs.get("daily_facts_model_version_id") or "").strip()
@@ -485,12 +495,12 @@ def _build_feature_ablation_comparison(
     feature_names = list(get_market_env_model_feature_names(profile=config.right_profile))
     model = KMeansTransformerModel()
     model.load_model(str(model_path))
-    lookback_days = int(inputs.get("daily_facts_lookback_days") or 120)
+    lookback_days = _json_int(inputs.get("daily_facts_lookback_days"), default=120)
     validation_cfg = ValidationConfig(low_confidence_threshold=float(config.low_confidence_threshold))
     by_index = _dict_or_empty(right_payload.get("by_index_symbol"))
 
-    baseline_rows: list[dict[str, Any]] = []
-    sanitization_reports: list[dict[str, Any]] = []
+    baseline_rows: JsonRows = []
+    sanitization_reports: JsonRows = []
     for symbol, payload in by_index.items():
         if not isinstance(payload, dict):
             continue
@@ -561,9 +571,9 @@ def _build_feature_ablation_comparison(
     }
 
     candidates = [name for name in config.ablation_features if name in feature_names]
-    ablations: list[dict[str, Any]] = []
+    ablations: JsonRows = []
     for feature_name in candidates:
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         fill_value = float(medians.get(feature_name, 0.0))
         for _, row in baseline.iterrows():
             row_values = {name: float(row[name]) for name in feature_names}
@@ -601,9 +611,9 @@ def _build_feature_ablation_comparison(
 
     ablations.sort(
         key=lambda item: (
-            -abs(float(item.get("semantic_agreement_delta") or 0.0)),
-            -abs(float(item.get("low_confidence_rate_delta") or 0.0)),
-            -float(item.get("predicted_label_change_rate") or 0.0),
+            -abs(_to_float(item.get("semantic_agreement_delta")) or 0.0),
+            -abs(_to_float(item.get("low_confidence_rate_delta")) or 0.0),
+            -(_to_float(item.get("predicted_label_change_rate")) or 0.0),
         )
     )
     return {
@@ -619,9 +629,9 @@ def _build_feature_ablation_comparison(
         },
         "sanitization": {
             "reports_by_symbol": sanitization_reports,
-            "nonfinite_total_before": int(sum(int(item.get("nonfinite_total_before") or 0) for item in sanitization_reports)),
-            "nonfinite_total_after": int(sum(int(item.get("nonfinite_total_after") or 0) for item in sanitization_reports)),
-            "rows_with_nonfinite": int(sum(int(item.get("rows_with_nonfinite") or 0) for item in sanitization_reports)),
+            "nonfinite_total_before": int(sum(_json_int(item.get("nonfinite_total_before")) for item in sanitization_reports)),
+            "nonfinite_total_after": int(sum(_json_int(item.get("nonfinite_total_after")) for item in sanitization_reports)),
+            "rows_with_nonfinite": int(sum(_json_int(item.get("rows_with_nonfinite")) for item in sanitization_reports)),
         },
         "items": ablations,
         "top_suspects": ablations[:3],
@@ -631,23 +641,20 @@ def _build_feature_ablation_comparison(
 
 def _build_recommendations(
     *,
-    per_index_comparison: dict[str, Any],
-    cluster_quality_comparison: dict[str, Any],
-    feature_ablation_comparison: dict[str, Any],
-) -> list[dict[str, Any]]:
-    recommendations: list[dict[str, Any]] = []
+    per_index_comparison: JsonDict,
+    cluster_quality_comparison: JsonDict,
+    feature_ablation_comparison: JsonDict,
+) -> JsonRows:
+    recommendations: JsonRows = []
     summary = _dict_or_empty(per_index_comparison.get("summary"))
-    low_conf_worse = (
-        summary.get("right_profile_low_confidence_worse_symbols")
-        if isinstance(summary.get("right_profile_low_confidence_worse_symbols"), list)
-        else []
-    )
+    raw_low_conf_worse = summary.get("right_profile_low_confidence_worse_symbols")
+    low_conf_worse = [str(item) for item in raw_low_conf_worse] if isinstance(raw_low_conf_worse, list) else []
     if low_conf_worse:
         recommendations.append(
             {
                 "priority": "P1",
                 "title": "先做分指数排查，不急着全局否定 V4",
-                "reason": f"当前 `V4` 在这些指数上低置信明显更差：{', '.join(map(str, low_conf_worse))}；先确认是否由特定指数拖累总体均值。",
+                "reason": f"当前 `V4` 在这些指数上低置信明显更差：{', '.join(low_conf_worse)}；先确认是否由特定指数拖累总体均值。",
             }
         )
     delta = _dict_or_empty(cluster_quality_comparison.get("delta_right_minus_left"))
@@ -660,7 +667,8 @@ def _build_recommendations(
                 "reason": "若 `V4` 的聚类质量下降，问题更像模型/特征空间不适配，而不是单纯验证指标偏。",
             }
         )
-    suspects = feature_ablation_comparison.get("top_suspects") if isinstance(feature_ablation_comparison.get("top_suspects"), list) else []
+    raw_suspects = feature_ablation_comparison.get("top_suspects")
+    suspects = raw_suspects if isinstance(raw_suspects, list) else []
     if suspects:
         names = [str(item.get("feature_name")) for item in suspects if isinstance(item, dict) and item.get("feature_name")]
         if names:
@@ -685,7 +693,7 @@ def generate_market_env_rootcause_report(
     *,
     write: bool = True,
     config: RootcauseConfig | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     cfg = config or RootcauseConfig()
     left_path, left_payload = _resolve_validation_report_for_profile(cfg.left_profile)
     right_path, right_payload = _resolve_validation_report_for_profile(cfg.right_profile)
@@ -718,7 +726,7 @@ def generate_market_env_rootcause_report(
         feature_ablation_comparison=feature_ablation_comparison,
     )
 
-    payload: dict[str, Any] = {
+    payload: JsonDict = {
         "schema_version": MARKET_ENV_ROOTCAUSE_SCHEMA_VERSION,
         "generated_at_utc": _utc_now_iso(),
         "run_id": uuid.uuid4().hex[:12],

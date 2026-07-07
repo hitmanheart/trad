@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from threading import Event, Lock, Thread
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types.performance_types import HealthCheckStrategy, RecoveryAction
@@ -35,6 +35,9 @@ HEALTH_MONITOR_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 # 注意：HealthCheckStrategy 和 RecoveryAction 已迁移到 share.types.performance_types
 # 此处保留注释以说明迁移情况
@@ -57,8 +60,8 @@ class HealthCheckResult:
     service_name: str
     status: ServiceHealthStatus
     check_time: datetime
-    details: dict[str, Any] = field(default_factory=dict)
-    metrics: dict[str, Any] = field(default_factory=dict)
+    details: JsonDict = field(default_factory=dict)
+    metrics: JsonDict = field(default_factory=dict)
     error_message: str | None = None
     recovery_suggested: bool = False
     recovery_action: RecoveryAction = RecoveryAction.NONE
@@ -148,6 +151,11 @@ class ServiceHealthMonitor:
         )
 
         self.logger.info("服务健康监控器初始化完成")
+
+    def _dict_value(self, value: object) -> JsonDict:
+        if not isinstance(value, dict):
+            return {}
+        return {str(key): item for key, item in value.items()}
 
     def start(self) -> None:
         """启动健康监控"""
@@ -311,19 +319,22 @@ class ServiceHealthMonitor:
             # 获取性能指标
             if hasattr(service, "get_metrics"):
                 try:
-                    metrics = service.get_metrics()
+                    metrics = self._dict_value(service.get_metrics())
                     health_info["metrics"] = metrics
                 except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                     self.logger.warning("获取服务 %s 性能指标失败: %s", service_name, e)
+
+        details = self._dict_value(health_info.get("details"))
+        error_raw = details.get("error_message")
 
         # 创建检查结果
         result = HealthCheckResult(
             service_name=service_name,
             status=health_info.get("status", UNKNOWN_STATUS),
             check_time=check_time,
-            details=health_info.get("details", {}),
-            metrics=health_info.get("metrics", {}),
-            error_message=health_info.get("details", {}).get("error_message"),
+            details=details,
+            metrics=self._dict_value(health_info.get("metrics")),
+            error_message=str(error_raw) if error_raw is not None else None,
         )
 
         # 确定恢复建议
@@ -661,13 +672,13 @@ class ServiceHealthMonitor:
         self._custom_recovery_actions[service_name] = recovery_func
         self.logger.info("为服务%s 注册了自定义恢复动作", service_name)
 
-    def get_health_summary(self) -> dict[str, Any]:
+    def get_health_summary(self) -> JsonDict:
         """获取健康状态摘要
         Returns:
             健康状态摘要
         """
         with self._lock:
-            summary = {
+            summary: JsonDict = {
                 "monitor_status": "running" if self._running else "stopped",
                 "total_services": len(self._health_history),
                 "services_with_failures": len(
@@ -685,7 +696,7 @@ class ServiceHealthMonitor:
         self,
         service_name: str,
         limit: int = 100,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         """获取服务健康历史
 
         Args:

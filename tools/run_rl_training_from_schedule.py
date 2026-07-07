@@ -477,6 +477,16 @@ def _resolve_compare_baseline_manifest_metadata_from_run_id(run_id: str) -> tupl
         return "", ""
     manifest_path = Path("runtime_data") / "training_runs" / run_id_text / "manifest.json"
     if not manifest_path.exists():
+        optuna_root = Path("runtime_data") / "experiments" / "optuna"
+        matches = (
+            sorted(optuna_root.glob(f"*/trial_runtime/trial_*/training_runs/{run_id_text}/manifest.json"))
+            if optuna_root.exists()
+            else []
+        )
+        if len(matches) > 1:
+            return "", ""
+        manifest_path = matches[0] if matches else manifest_path
+    if not manifest_path.exists():
         return "", ""
     try:
         manifest = _read_json(manifest_path)
@@ -731,11 +741,17 @@ def _build_trader_plan_context(
         if observation_profile_arg and not observation_schema_arg
         else observation_schema_version
     )
+    selection_reuse_run_id = str(meta.get("selection_reuse_run_id") or "").strip()
     if str(trader_type) in reuse_selection_map:
-        selection_reuse_run_id = str(reuse_selection_map[str(trader_type)])
+        selection_reuse_run_id = str(reuse_selection_map[str(trader_type)]).strip()
         meta["selection_reuse_run_id"] = selection_reuse_run_id
+    selection_artifact_path = str(meta.get("selection_artifact_path") or "").strip()
+    if selection_reuse_run_id:
         meta["selection_reuse_required"] = True
         meta["selection_reuse_summary_line"] = _build_selection_reuse_summary_line(run_id=selection_reuse_run_id)
+    elif selection_artifact_path:
+        meta["selection_reuse_required"] = True
+        meta["selection_reuse_summary_line"] = f"选股池=复用 artifact={selection_artifact_path}"
     else:
         meta.setdefault("selection_reuse_required", False)
         meta.setdefault("selection_reuse_summary_line", _build_selection_reuse_summary_line(run_id=""))

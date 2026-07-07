@@ -4,8 +4,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import numpy as np
 
 from share.contracts.market_env_contracts import (
@@ -141,7 +139,7 @@ def market_state_features_to_vector(
     return np.asarray(values, dtype=float).reshape(1, -1)
 
 
-def build_market_env_feature_inventory() -> list[dict[str, Any]]:
+def build_market_env_feature_inventory() -> list[dict[str, object]]:
     candidate_names = (
         "rsi",
         "macd",
@@ -175,7 +173,7 @@ def build_market_env_feature_inventory() -> list[dict[str, Any]]:
         "concept_concentration",
     )
     active = set(MARKET_ENV_MODEL_FEATURE_NAMES)
-    inventory: list[dict[str, Any]] = []
+    inventory: list[dict[str, object]] = []
     for name in candidate_names:
         inventory.append(
             {

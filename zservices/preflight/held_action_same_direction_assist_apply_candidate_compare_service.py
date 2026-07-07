@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, cast
 
 from zservices.preflight.formal_evidence_summary_service import (
     build_held_action_same_direction_assist_gate_summary,
@@ -35,27 +36,115 @@ DEFAULT_COMPARE_EVIDENCE_HISTORY_DIR = (
 )
 
 
+class CurrentGateInputs(TypedDict):
+    held_summary: dict[str, object]
+    offline_eval: dict[str, object]
+    promotion: dict[str, object]
+    profit_path: dict[str, object]
+    gate: dict[str, object]
+    evidence_refs: dict[str, str]
+
+
+class NormalizedCandidateCompare(TypedDict):
+    status: str
+    compare_scope: str
+    structural_contract_ok: bool
+    mainline_semantics_ok: bool
+    attribution_explained: bool
+    new_execution_failures: bool
+    new_drawdown_regression: bool
+    new_turnover_cost_regression: bool
+    new_dominant_loss_layers: list[str]
+    warning_flags: list[str]
+    evidence_refs: dict[str, str]
+
+
+class CompareSoftGateReadout(TypedDict):
+    scope: str
+    promotion_pause_is_profitability_advisory: bool
+    profitability_gate_decision_level: str
+    profitability_gate_advisory_level: str
+    profitability_gate_release_mode_guidance: str
+    blocks_h2_apply_candidate_by_itself: bool
+    blocks_layer_2_current_phase_readonly_completion: bool
+    must_not_read_as: list[str]
+
+
+class CompareDecision(TypedDict):
+    system_review_status: str
+    formal_apply_candidate_allowed: bool
+    blocking_reason: str
+    hard_blockers: list[str]
+    compare_failures: list[str]
+    pending_reasons: list[str]
+    soft_warnings: list[str]
+    soft_gate_readout: CompareSoftGateReadout
+    compare_payload: NormalizedCandidateCompare
+
+
+class MinimalCompareEvidencePayload(TypedDict, total=False):
+    schema_version: str
+    generated_at: str
+    status: str
+    compare_scope: str
+    structural_contract_ok: bool
+    mainline_semantics_ok: bool
+    attribution_explained: bool
+    new_execution_failures: bool
+    new_drawdown_regression: bool
+    new_turnover_cost_regression: bool
+    new_dominant_loss_layers: list[str]
+    warning_flags: list[str]
+    evidence_refs: dict[str, str]
+    readout: dict[str, object]
+    consumer_boundaries: dict[str, list[str]]
+    artifacts: dict[str, str]
+
+
+class SameDirectionAssistApplyCandidateComparePayload(TypedDict, total=False):
+    schema_version: str
+    generated_at: str
+    field: str
+    status: str
+    system_review_status: str
+    formal_apply_candidate_allowed: bool
+    blocking_reason: str
+    headline: str
+    rollback_plan: str
+    hard_blockers: list[str]
+    compare_failures: list[str]
+    pending_reasons: list[str]
+    soft_warnings: list[str]
+    soft_gate_readout: CompareSoftGateReadout
+    gate_snapshot: dict[str, object]
+    current_gate_readout: dict[str, object]
+    candidate_compare: NormalizedCandidateCompare
+    evidence_refs: dict[str, str]
+    consumer_boundaries: dict[str, list[str]]
+    artifacts: dict[str, str]
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> dict[str, object] | None:
     try:
         if not path.exists():
             return None
-        obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        obj: object = json.loads(path.read_text(encoding="utf-8"))
+        return dict(cast(dict[str, object], obj)) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> dict[str, object]:
+    return dict(cast(dict[str, object], value)) if isinstance(value, dict) else {}
 
 
 def _safe_list(value: object) -> list[object]:
@@ -71,7 +160,7 @@ def _prune_history(history_dir: Path, keep: int) -> None:
             continue
 
 
-def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> tuple[dict[str, Any] | None, Path | None]:
+def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> tuple[dict[str, object] | None, Path | None]:
     candidates = [preferred_root / relative_path]
     runtime_root = _RUNTIME_ROOT
     fallback = runtime_root / relative_path
@@ -86,13 +175,13 @@ def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> tupl
 
 def _load_current_gate_inputs(
     input_root: Path,
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, str]]:
+) -> CurrentGateInputs:
     held_raw, held_path = _try_read_runtime_json(
         relative_path=Path(_RUNTIME_TMP_DIR) / "held_action_formal_candidate_evidence_last.json",
         preferred_root=input_root,
     )
     held_raw = held_raw or {}
-    held_summary = build_same_direction_assist_consumer_summary(held_raw)
+    held_summary = _safe_dict(build_same_direction_assist_consumer_summary(held_raw))
     offline_eval, offline_eval_path = _try_read_runtime_json(
         relative_path=Path("trading_plan_offline_eval_last.json"),
         preferred_root=input_root,
@@ -108,22 +197,29 @@ def _load_current_gate_inputs(
     offline_eval = offline_eval or {}
     promotion = promotion or {}
     profit_path = profit_path or {}
-    gate = build_held_action_same_direction_assist_gate_summary(
+    gate = _safe_dict(build_held_action_same_direction_assist_gate_summary(
         held_action_formal_candidate_evidence=held_summary,
         offline_eval=offline_eval,
         promotion_evidence=promotion,
         profit_path=profit_path,
-    )
+    ))
     evidence_refs = {
         "held_action_formal_candidate_evidence": held_path.as_posix() if isinstance(held_path, Path) else "",
         "trading_plan_offline_eval": offline_eval_path.as_posix() if isinstance(offline_eval_path, Path) else "",
         "promotion_evidence": promotion_path.as_posix() if isinstance(promotion_path, Path) else "",
         "profit_path_diagnostics": profit_path_path.as_posix() if isinstance(profit_path_path, Path) else "",
     }
-    return held_summary, offline_eval, promotion, profit_path, gate, evidence_refs
+    return {
+        "held_summary": held_summary,
+        "offline_eval": offline_eval,
+        "promotion": promotion,
+        "profit_path": profit_path,
+        "gate": gate,
+        "evidence_refs": evidence_refs,
+    }
 
 
-def _normalize_candidate_compare(payload: dict[str, Any] | None) -> dict[str, Any]:
+def _normalize_candidate_compare(payload: Mapping[str, object] | None) -> NormalizedCandidateCompare:
     raw = payload if isinstance(payload, dict) else {}
     evidence_refs = _safe_dict(raw.get("evidence_refs"))
     warning_flags = [str(item or "") for item in _safe_list(raw.get("warning_flags")) if str(item or "")]
@@ -147,9 +243,9 @@ def _normalize_candidate_compare(payload: dict[str, Any] | None) -> dict[str, An
 
 def _build_compare_decision(
     *,
-    gate: dict[str, Any],
-    compare_payload: dict[str, Any] | None,
-) -> dict[str, Any]:
+    gate: Mapping[str, object],
+    compare_payload: Mapping[str, object] | None,
+) -> CompareDecision:
     gate_payload = gate if isinstance(gate, dict) else {}
     structural_gate = _safe_dict(gate_payload.get("structural_gate"))
     system_review_gate = _safe_dict(gate_payload.get("system_review_gate"))
@@ -268,8 +364,11 @@ def build_minimal_same_direction_assist_apply_candidate_compare_evidence(
     output_root: Path = DEFAULT_OUTPUT_ROOT,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
-    held_summary, offline_eval, promotion, profit_path, gate, source_refs = _load_current_gate_inputs(input_root)
+) -> MinimalCompareEvidencePayload:
+    gate_inputs = _load_current_gate_inputs(input_root)
+    held_summary = gate_inputs["held_summary"]
+    gate = gate_inputs["gate"]
+    source_refs = gate_inputs["evidence_refs"]
     structural_gate = _safe_dict(gate.get("structural_gate"))
     system_review_gate = _safe_dict(gate.get("system_review_gate"))
     current_gate = _safe_dict(held_summary)
@@ -313,7 +412,7 @@ def build_minimal_same_direction_assist_apply_candidate_compare_evidence(
     if execution_failed:
         warning_flags.append("execution_sanity_failed")
 
-    payload = {
+    payload: MinimalCompareEvidencePayload = {
         "schema_version": "held_action_same_direction_assist_apply_candidate_compare_evidence_v0",
         "generated_at": _utc_now_iso(),
         "status": status,
@@ -365,33 +464,36 @@ def generate_held_action_same_direction_assist_apply_candidate_compare(
     compare_evidence_path: str | Path | None = None,
     write: bool = True,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
-    held_summary, offline_eval, promotion, profit_path, gate, source_refs = _load_current_gate_inputs(input_root)
+) -> SameDirectionAssistApplyCandidateComparePayload:
+    gate_inputs = _load_current_gate_inputs(input_root)
+    held_summary = gate_inputs["held_summary"]
+    gate = gate_inputs["gate"]
+    source_refs = gate_inputs["evidence_refs"]
     compare_path = Path(compare_evidence_path) if compare_evidence_path else None
     compare_payload = _try_read_json(compare_path) if isinstance(compare_path, Path) else None
     decision = _build_compare_decision(gate=gate, compare_payload=compare_payload)
 
-    payload = {
+    payload: SameDirectionAssistApplyCandidateComparePayload = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "field": "same_direction_assist_apply_candidate",
         "status": "ok",
-        "system_review_status": str(decision.get("system_review_status") or ""),
-        "formal_apply_candidate_allowed": bool(decision.get("formal_apply_candidate_allowed")),
-        "blocking_reason": str(decision.get("blocking_reason") or ""),
+        "system_review_status": decision["system_review_status"],
+        "formal_apply_candidate_allowed": decision["formal_apply_candidate_allowed"],
+        "blocking_reason": decision["blocking_reason"],
         "headline": (
             "same_direction_assist apply_candidate compare 当前负责收口自动接线事实；"
             "满足门槛后自动进入正式同方向辅助，不需要人工拍板。"
         ),
         "rollback_plan": "keep_formal_candidate_readonly_disable_apply_candidate",
-        "hard_blockers": _safe_list(decision.get("hard_blockers")),
-        "compare_failures": _safe_list(decision.get("compare_failures")),
-        "pending_reasons": _safe_list(decision.get("pending_reasons")),
-        "soft_warnings": _safe_list(decision.get("soft_warnings")),
-        "soft_gate_readout": _safe_dict(decision.get("soft_gate_readout")),
+        "hard_blockers": list(decision["hard_blockers"]),
+        "compare_failures": list(decision["compare_failures"]),
+        "pending_reasons": list(decision["pending_reasons"]),
+        "soft_warnings": list(decision["soft_warnings"]),
+        "soft_gate_readout": decision["soft_gate_readout"],
         "gate_snapshot": gate,
         "current_gate_readout": held_summary,
-        "candidate_compare": _safe_dict(decision.get("compare_payload")),
+        "candidate_compare": decision["compare_payload"],
         "evidence_refs": {
             **source_refs,
             "compare_evidence": compare_path.as_posix() if isinstance(compare_path, Path) and compare_path.exists() else "",

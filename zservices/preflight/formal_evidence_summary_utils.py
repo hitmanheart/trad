@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 from zservices.preflight.held_action_score_report_service import (
     OUT_LAST_RELATIVE_PATH as HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH,
@@ -24,7 +23,7 @@ RL_STEP_C_SYSTEM_REVIEW_FIELDS: tuple[str, ...] = (
 )
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> dict[str, object] | None:
     try:
         if not path.exists():
             return None
@@ -68,8 +67,8 @@ def _formal_evidence_paths(input_root: Path) -> dict[str, Path]:
     return paths
 
 
-def _load_formal_evidence_raw_inputs(paths: dict[str, Path]) -> dict[str, Any]:
-    raw_inputs = {
+def _load_formal_evidence_raw_inputs(paths: dict[str, Path]) -> dict[str, object]:
+    raw_inputs: dict[str, object] = {
         "offline_eval": _try_read_json(paths["trading_plan_offline_eval"]),
         "promotion": _try_read_json(paths["promotion_evidence"]),
         "stock_selection_quality": _try_read_json(paths["stock_selection_quality"]),
@@ -98,7 +97,7 @@ def _load_formal_evidence_raw_inputs(paths: dict[str, Path]) -> dict[str, Any]:
     return raw_inputs
 
 
-def _filter_formal_evidence_summary_sections(summary: dict[str, Any]) -> dict[str, Any]:
+def _filter_formal_evidence_summary_sections(summary: dict[str, object]) -> dict[str, object]:
     return {key: value for key, value in summary.items() if isinstance(value, dict)}
 
 
@@ -111,7 +110,7 @@ def _build_formal_evidence_path_status(paths: dict[str, Path]) -> dict[str, str 
 
 def _load_formal_evidence_summary_inputs(
     input_root: str | Path,
-) -> tuple[dict[str, Path], dict[str, Any]]:
+) -> tuple[dict[str, Path], dict[str, object]]:
     input_root_path = Path(input_root)
     paths = _formal_evidence_paths(input_root_path)
     return paths, _load_formal_evidence_raw_inputs(paths)

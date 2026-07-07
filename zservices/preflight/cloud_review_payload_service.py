@@ -13,7 +13,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict, cast
 
 from zservices.preflight.formal_evidence_summary_service import build_formal_evidence_summary
 from zservices.preflight.held_action_score_report_service import (
@@ -22,6 +22,7 @@ from zservices.preflight.held_action_score_report_service import (
 from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 SCHEMA_VERSION = "cloud_review_payload_v1"
+JsonDict = dict[str, object]
 _RUNTIME_ROOT = Path("runtime_data")
 _RUNTIME_TEST_DIR = "test"
 _RUNTIME_TMP_DIR = "tmp"
@@ -125,23 +126,23 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
-        obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        obj: object = json.loads(path.read_text(encoding="utf-8"))
+        return cast(JsonDict, obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> JsonDict:
+    return cast(JsonDict, value) if isinstance(value, dict) else {}
 
 
 def _safe_list(value: object) -> list[object]:
@@ -191,7 +192,7 @@ def _scene_artifact_paths(input_root: Path) -> dict[str, Path]:
     }
 
 
-def _select_training_post_eval_artifact(scene_artifacts: Mapping[str, Any]) -> tuple[dict[str, Any], str]:
+def _select_training_post_eval_artifact(scene_artifacts: Mapping[str, object]) -> tuple[JsonDict, str]:
     for key in (
         "rl_training_batch_last",
         "rl_manual_compat_training_last",
@@ -203,7 +204,7 @@ def _select_training_post_eval_artifact(scene_artifacts: Mapping[str, Any]) -> t
     return {}, ""
 
 
-def _batch_request_purposes(batch_obj: Mapping[str, Any] | None) -> set[str]:
+def _batch_request_purposes(batch_obj: Mapping[str, object] | None) -> set[str]:
     results = _safe_dict(batch_obj.get("results_by_trader_type") if isinstance(batch_obj, Mapping) else None)
     purposes: set[str] = set()
     for node in results.values():
@@ -217,7 +218,7 @@ def _batch_request_purposes(batch_obj: Mapping[str, Any] | None) -> set[str]:
     return purposes
 
 
-def _formal_batch_priority(batch_obj: Mapping[str, Any] | None) -> int:
+def _formal_batch_priority(batch_obj: Mapping[str, object] | None) -> int:
     purposes = _batch_request_purposes(batch_obj)
     if "periodic_scratch_challenger" in purposes:
         return 0
@@ -230,9 +231,9 @@ def _formal_batch_priority(batch_obj: Mapping[str, Any] | None) -> int:
     return 1
 
 
-def _select_preferred_formal_training_batch(input_root: Path, latest_payload: dict[str, Any] | None) -> dict[str, Any] | None:
+def _select_preferred_formal_training_batch(input_root: Path, latest_payload: JsonDict | None) -> JsonDict | None:
     batch_dir = input_root / _RUNTIME_TMP_DIR / "rl_training_batch"
-    candidates: list[tuple[int, float, Path, dict[str, Any]]] = []
+    candidates: list[tuple[int, float, Path, JsonDict]] = []
     if batch_dir.exists():
         for path in batch_dir.glob("*.json"):
             payload = _try_read_json(path)
@@ -266,7 +267,7 @@ def _select_preferred_formal_training_batch(input_root: Path, latest_payload: di
     return None
 
 
-def _load_prompt_contract(prompt_path: Path) -> dict[str, Any]:
+def _load_prompt_contract(prompt_path: Path) -> JsonDict:
     payload = _try_read_json(prompt_path)
     if not isinstance(payload, dict):
         raise FileNotFoundError(f"cloud_review_prompt_missing:{prompt_path.as_posix()}")
@@ -277,14 +278,14 @@ def _is_number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _extract_metrics_compact(raw: object) -> dict[str, Any]:
+def _extract_metrics_compact(raw: object) -> JsonDict:
     if not isinstance(raw, dict):
         return {}
     metrics = raw.get("metrics") if isinstance(raw.get("metrics"), dict) else {}
     if not metrics:
         return {}
     success = bool(metrics.get("success"))
-    out: dict[str, Any] = {"success": success}
+    out: JsonDict = {"success": success}
     if not success:
         reason = str(metrics.get("reason") or raw.get("reason") or "").strip()
         if reason:
@@ -305,8 +306,8 @@ def _extract_metrics_compact(raw: object) -> dict[str, Any]:
     return out
 
 
-def _extract_delta_summary(*, left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
+def _extract_delta_summary(*, left: Mapping[str, object], right: Mapping[str, object]) -> JsonDict:
+    out: JsonDict = {}
     left_metrics = _safe_dict(left.get("metrics"))
     right_metrics = _safe_dict(right.get("metrics"))
     for key, name in (("total_return", "delta_total_return"), ("sharpe_ratio", "delta_sharpe_ratio")):
@@ -320,13 +321,13 @@ def _extract_delta_summary(*, left: dict[str, Any], right: dict[str, Any]) -> di
     return out
 
 
-def _build_offline_eval_compact(raw: object) -> dict[str, Any] | None:
+def _build_offline_eval_compact(raw: object) -> JsonDict | None:
     if not isinstance(raw, dict):
         return None
     results = raw.get("results") if isinstance(raw.get("results"), dict) else {}
     if not results:
         return None
-    grouped: dict[str, dict[int, dict[str, Any]]] = {}
+    grouped: dict[str, dict[int, JsonDict]] = {}
     for item in results.values():
         if not isinstance(item, dict):
             continue
@@ -338,7 +339,7 @@ def _build_offline_eval_compact(raw: object) -> dict[str, Any] | None:
     if not grouped:
         return None
     preferred_horizons = (60, 20, 5)
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     for trader_type, horizon_map in sorted(grouped.items()):
         selected_horizon = next((item for item in preferred_horizons if item in horizon_map), max(horizon_map))
         row = horizon_map.get(selected_horizon) or {}
@@ -346,7 +347,7 @@ def _build_offline_eval_compact(raw: object) -> dict[str, Any] | None:
         candidate = _safe_dict(row.get("candidate"))
         equal_weight = _safe_dict(baselines.get("equal_weight"))
         governed = _safe_dict(row.get("candidate_governed"))
-        compact_row: dict[str, Any] = {
+        compact_row: JsonDict = {
             "horizon_used": selected_horizon,
             "window_start": str(row.get("window_start") or ""),
             "window_end": str(row.get("window_end") or raw.get("window_end") or ""),
@@ -379,18 +380,18 @@ def _build_offline_eval_compact(raw: object) -> dict[str, Any] | None:
     }
 
 
-def _build_promotion_evidence_compact(raw: object) -> dict[str, Any] | None:
+def _build_promotion_evidence_compact(raw: object) -> JsonDict | None:
     if not isinstance(raw, dict):
         return None
     recommendation = _safe_dict(raw.get("recommendation"))
     profitability_gate = _safe_dict(raw.get("profitability_gate"))
     execution_sanity = _safe_dict(raw.get("execution_sanity"))
     rows = _safe_list(raw.get("rows"))
-    compact_rows: list[dict[str, Any]] = []
+    compact_rows: list[JsonDict] = []
     for item in rows:
         if not isinstance(item, dict):
             continue
-        compact_row: dict[str, Any] = {
+        compact_row: JsonDict = {
             "trader_type": str(item.get("trader_type") or ""),
             "horizon_used": item.get("horizon_used"),
             "reason": str(item.get("reason") or ""),
@@ -440,7 +441,7 @@ def _build_promotion_evidence_compact(raw: object) -> dict[str, Any] | None:
     }
 
 
-def _build_formal_evidence_summary(*, input_root: Path) -> tuple[dict[str, Any], dict[str, str | None]]:
+def _build_formal_evidence_summary(*, input_root: Path) -> tuple[JsonDict, dict[str, str | None]]:
     summary, sources = build_formal_evidence_summary(input_root=input_root)
     return _safe_dict(summary), {str(key): value for key, value in sources.items()}
 
@@ -648,14 +649,14 @@ def resolve_cloud_review_producer_task_type(scene: str) -> str:
     return normalized
 
 
-def _load_training_history_compact(path: Path) -> dict[str, Any] | None:
+def _load_training_history_compact(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, list):
             return None
-        latest_by_trader: dict[str, dict[str, Any]] = {}
+        latest_by_trader: dict[str, JsonDict] = {}
         for item in raw:
             if not isinstance(item, dict):
                 continue
@@ -693,7 +694,7 @@ def _load_training_history_compact(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _load_training_batch_compact(path: Path) -> dict[str, Any] | None:
+def _load_training_batch_compact(path: Path) -> JsonDict | None:
     payload = _select_preferred_formal_training_batch(path.parents[1], _try_read_json(path))
     if not isinstance(payload, dict):
         return None
@@ -828,7 +829,7 @@ def generate_cloud_review_payload(
     review_scene: str | None = None,
     producer_task_type: str | None = None,
     write: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     prompt_path_obj = Path(prompt_path)
@@ -838,10 +839,10 @@ def generate_cloud_review_payload(
     artifact_paths = _artifact_paths(input_root_path)
     scene_paths = _scene_artifact_paths(input_root_path)
     formal_evidence_summary, formal_input_sources = _build_formal_evidence_summary(input_root=input_root_path)
-    loaded: dict[str, dict[str, Any] | None] = {
+    loaded: dict[str, JsonDict | None] = {
         key: _try_read_json(path) for key, path in artifact_paths.items()
     }
-    scene_artifacts: dict[str, Any] = {
+    scene_artifacts: JsonDict = {
         "rl_high_budget_training_last": _try_read_json(scene_paths["rl_high_budget_training_last"]),
         "rl_manual_compat_training_last": _try_read_json(scene_paths["rl_manual_compat_training_last"]),
         "rl_training_batch_last": _load_training_batch_compact(scene_paths["rl_training_batch_last"]),
@@ -850,6 +851,7 @@ def generate_cloud_review_payload(
         "training_history_latest": _load_training_history_compact(scene_paths["training_history"]),
         "_paths": {key: path.as_posix() for key, path in scene_paths.items()},
     }
+    scene_artifact_paths = _safe_dict(scene_artifacts.get("_paths"))
     required_keys = ("review_case_pack", "review_memory", "strategy_quality")
     missing_required = [key for key in required_keys if not isinstance(loaded.get(key), dict)]
     optional_missing = [
@@ -939,7 +941,7 @@ def generate_cloud_review_payload(
         else "",
     }
 
-    payload = {
+    payload: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok" if not missing_required else "missing_required_inputs",
@@ -982,7 +984,7 @@ def generate_cloud_review_payload(
         },
         "scene_input_sources": {
             key: path
-            for key, path in (scene_artifacts.get("_paths") or {}).items()
+            for key, path in scene_artifact_paths.items()
         },
     }
     if write:

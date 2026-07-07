@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 # 默认 SSOT 路径（与 tools/diagnostics/raw_snapshot_coverage_audit.py 对齐）
 CALENDAR_SSOT_DEFAULT = Path("trad_data/unified/trading_calendar.csv")
@@ -33,6 +33,130 @@ class DatasetSpec:
     filename_regex: str
     required_each_open_day: bool
     note: str
+
+
+class DatasetCoverageAuditRow(TypedDict):
+    key: str
+    dir: str
+    required_each_open_day: bool
+    note: str
+    latest_expected_open_day: str | None
+    latest_present_day: str | None
+    missing_latest_expected_open_day: bool
+    trailing_expected_open_days: list[str]
+    missing_trailing_open_days: list[str]
+    open_days_in_window: int
+    present_in_window: int
+    missing_in_window: int
+    missing_sample: list[str]
+    missing_tail_sample: list[str]
+    missing_days_if_small: list[str]
+    missing_days_omitted: bool
+
+
+class MacroCoverageAudit(TypedDict):
+    key: str
+    dir: str
+    note: str
+    storage_layout: str
+    available_years: list[str]
+    current_year: str
+    current_year_present: bool
+    latest_year: str | None
+    latest_available_period: str | None
+    years_total: int
+    status: str
+
+
+class SectorGlobalSnapshotItem(TypedDict):
+    dir: str
+    versions_total: int
+    latest_version_day: str | None
+    lag_days_vs_end_day: int | None
+    status: str
+    note: str
+
+
+class SectorGlobalSnapshotsAudit(TypedDict):
+    status: str
+    missing: list[str]
+    items: dict[str, SectorGlobalSnapshotItem]
+
+
+class MarketBreadthHistoryAudit(TypedDict):
+    status: str
+    dir: str
+    last_path: str
+    latest_history_day: str | None
+    latest_last_as_of: str | None
+    lag_days_vs_end_day: int | None
+    open_days_in_window: int
+    present_in_window: int
+    missing_in_window: int
+    coverage_ratio: float
+    missing_sample: list[str]
+    missing_tail_sample: list[str]
+    note: str
+
+
+class RlRawEnvFactsReadiness(TypedDict):
+    status: str
+    blockers: list[str]
+    raw_breadth_history_status: str
+    sector_global_snapshot_status: str
+    sector_required_snapshot_missing_in_window: dict[str, int]
+    recommendation: str
+    facts_only: bool
+    no_training_or_trading_behavior_change: bool
+
+
+class AdjFactorDualStorageAudit(TypedDict, total=False):
+    status: str
+    end_day: str
+    snapshot_path: str
+    symbol_dir: str
+    symbol_files_count: int
+    sample_symbols: list[str]
+    missing_sample_symbols: list[str]
+    error: str
+
+
+class RawSnapshotCoverageInputs(TypedDict):
+    end_day: str
+    start_day: str
+    lookback_years: float
+    calendar_ssot: str
+    root_dir: str
+
+
+class RawSnapshotCoverageSummary(TypedDict):
+    missing_required_total: int
+    latest_expected_open_day: str | None
+    trailing_expected_open_days: list[str]
+    missing_required_latest_expected_total: int
+    missing_required_tail5_total: int
+    datasets_missing_latest_expected: list[str]
+    datasets_missing_tail5: list[str]
+    datasets_total: int
+
+
+class RawSnapshotDualStorageAudit(TypedDict):
+    adj_factor: AdjFactorDualStorageAudit
+
+
+class RawSnapshotCoveragePayload(TypedDict, total=False):
+    status: str
+    error: str
+    generated_at: str
+    facts_only: bool
+    inputs: RawSnapshotCoverageInputs
+    summary: RawSnapshotCoverageSummary
+    datasets: list[DatasetCoverageAuditRow]
+    macro: MacroCoverageAudit
+    market_breadth_history: MarketBreadthHistoryAudit
+    sector_global_snapshots: SectorGlobalSnapshotsAudit
+    rl_raw_env_facts_readiness: RlRawEnvFactsReadiness
+    dual_storage: RawSnapshotDualStorageAudit
 
 
 DATASETS_DEFAULT: list[DatasetSpec] = [
@@ -204,7 +328,7 @@ def _audit_one(
     start_day: str,
     latest_expected_open_day: str,
     trailing_expected_open_days: list[str],
-) -> dict[str, Any]:
+) -> DatasetCoverageAuditRow:
     present = _present_days_for_dataset(root_dir=root_dir, spec=spec)
     window = [d for d in open_days if d >= start_day]
     missing = [d for d in window if d not in present]
@@ -232,7 +356,7 @@ def _audit_one(
     }
 
 
-def _audit_macro(*, root_dir: Path, end_day: str) -> dict[str, Any]:
+def _audit_macro(*, root_dir: Path, end_day: str) -> MacroCoverageAudit:
     macro_dir = root_dir / "trad_data/unified/raw/macro/yearly"
     pat = re.compile(r"^(\d{4})_macro\.csv$")
     years: list[str] = []
@@ -290,8 +414,8 @@ def _present_version_days(*, root: Path, filename_regex: str) -> list[str]:
     return sorted(set(out))
 
 
-def _audit_global_versioned_sector_snapshots(*, root_dir: Path, end_day: str) -> dict[str, Any]:
-    items: dict[str, dict[str, Any]] = {}
+def _audit_global_versioned_sector_snapshots(*, root_dir: Path, end_day: str) -> SectorGlobalSnapshotsAudit:
+    items: dict[str, SectorGlobalSnapshotItem] = {}
     specs = {
         "ths_index": (
             root_dir / "trad_data" / "unified" / "raw" / "sector" / "ths_index",
@@ -344,7 +468,7 @@ def _audit_market_breadth_history(
     open_days: list[str],
     start_day: str,
     end_day: str,
-) -> dict[str, Any]:
+) -> MarketBreadthHistoryAudit:
     history_dir = root_dir / "runtime_data" / "market_breadth_daily_history"
     last_path = root_dir / "runtime_data" / "market_breadth_daily_last.json"
     present = _present_market_breadth_history_days(history_dir=history_dir)
@@ -380,32 +504,32 @@ def _audit_market_breadth_history(
 
 def _build_rl_raw_env_facts_readiness(
     *,
-    datasets: list[dict[str, Any]],
-    market_breadth_history: dict[str, Any],
-    sector_global_snapshots: dict[str, Any],
-) -> dict[str, Any]:
-    dataset_map = {str(r.get("key") or ""): r for r in datasets if isinstance(r, dict)}
+    datasets: list[DatasetCoverageAuditRow],
+    market_breadth_history: MarketBreadthHistoryAudit,
+    sector_global_snapshots: SectorGlobalSnapshotsAudit,
+) -> RlRawEnvFactsReadiness:
+    dataset_map = {row["key"]: row for row in datasets}
     required_sector_keys = [
         "ths_daily_snapshot",
         "ths_industry_moneyflow_snapshot",
         "ths_concept_moneyflow_snapshot",
     ]
     sector_missing = {
-        key: int((dataset_map.get(key) or {}).get("missing_in_window", 0) or 0)
+        key: int(row["missing_in_window"]) if (row := dataset_map.get(key)) else 0
         for key in required_sector_keys
     }
     blockers: list[str] = []
-    if str(market_breadth_history.get("status") or "") != "ready":
+    if market_breadth_history["status"] != "ready":
         blockers.append("raw_breadth_history_sparse")
-    if str(sector_global_snapshots.get("status") or "") != "ready":
+    if sector_global_snapshots["status"] != "ready":
         blockers.append("sector_global_snapshots_missing")
     if any(v > 0 for v in sector_missing.values()):
         blockers.append("sector_daily_or_moneyflow_snapshot_gaps")
     return {
         "status": "ready" if not blockers else "blocked",
         "blockers": blockers,
-        "raw_breadth_history_status": market_breadth_history.get("status"),
-        "sector_global_snapshot_status": sector_global_snapshots.get("status"),
+        "raw_breadth_history_status": market_breadth_history["status"],
+        "sector_global_snapshot_status": sector_global_snapshots["status"],
         "sector_required_snapshot_missing_in_window": sector_missing,
         "recommendation": (
             "raw_breadth_and_sector_raw_facts_can_be_considered_for_v10_1"
@@ -417,7 +541,7 @@ def _build_rl_raw_env_facts_readiness(
     }
 
 
-def _audit_adj_factor_dual_storage(*, root_dir: Path, end_day: str) -> dict[str, Any]:
+def _audit_adj_factor_dual_storage(*, root_dir: Path, end_day: str) -> AdjFactorDualStorageAudit:
     """检查 adj_factor 的"日快照 -> symbol 文件"双存储是否具备基本可用性（facts-only）。"""
     symbol_dir = root_dir / "trad_data" / "unified" / "raw" / "stock" / "adj_factor" / "symbol"
     snapshot_p = (
@@ -431,7 +555,7 @@ def _audit_adj_factor_dual_storage(*, root_dir: Path, end_day: str) -> dict[str,
         / f"{end_day}_adj_factor.csv"
     )
 
-    out: dict[str, Any] = {
+    out: AdjFactorDualStorageAudit = {
         "status": "unknown",
         "end_day": str(end_day),
         "snapshot_path": snapshot_p.as_posix(),
@@ -501,7 +625,7 @@ def generate_raw_snapshot_coverage_audit_report(
     out_last: str | Path = OUT_LAST_DEFAULT,
     datasets: list[DatasetSpec] | None = None,
     now_fn: Callable[[], datetime] | None = None,
-) -> dict[str, Any]:
+) -> RawSnapshotCoveragePayload:
     """Generate facts-only coverage audit report.
 
     - 默认 end_day=昨天：避免把"今天未收盘/未落盘"误判为缺口；
@@ -515,7 +639,7 @@ def generate_raw_snapshot_coverage_audit_report(
 
     open_days = _read_open_days_upto(calendar_ssot=cal, end_day=end_day_r)
     if not open_days:
-        payload: dict[str, Any] = {
+        error_payload: RawSnapshotCoveragePayload = {
             "status": "error",
             "error": f"calendar SSOT unavailable: {cal.as_posix()}",
             "generated_at": _utc_now_iso(now_fn=now_fn),
@@ -523,8 +647,8 @@ def generate_raw_snapshot_coverage_audit_report(
         }
         if write:
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            out_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        return payload
+            out_path.write_text(json.dumps(error_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return error_payload
 
     start_day = (
         datetime.strptime(end_day_r, "%Y%m%d") - timedelta(days=int(float(lookback_years) * 365.25))
@@ -559,17 +683,17 @@ def generate_raw_snapshot_coverage_audit_report(
     datasets_missing_latest_expected: list[str] = []
     datasets_missing_tail5: list[str] = []
     for r in results:
-        if bool(r.get("required_each_open_day")):
-            missing_required_total += int(r.get("missing_in_window", 0) or 0)
-            if bool(r.get("missing_latest_expected_open_day")):
+        if r["required_each_open_day"]:
+            missing_required_total += r["missing_in_window"]
+            if r["missing_latest_expected_open_day"]:
                 missing_required_latest_expected_total += 1
-                datasets_missing_latest_expected.append(str(r.get("key") or ""))
-            tail_missing_count = len(r.get("missing_trailing_open_days") or [])
+                datasets_missing_latest_expected.append(r["key"])
+            tail_missing_count = len(r["missing_trailing_open_days"])
             if tail_missing_count > 0:
-                missing_required_tail5_total += int(tail_missing_count)
-                datasets_missing_tail5.append(str(r.get("key") or ""))
+                missing_required_tail5_total += tail_missing_count
+                datasets_missing_tail5.append(r["key"])
 
-    payload = {
+    payload: RawSnapshotCoveragePayload = {
         "status": "success",
         "generated_at": _utc_now_iso(now_fn=now_fn),
         "facts_only": True,
@@ -613,7 +737,16 @@ def generate_raw_snapshot_coverage_audit_report(
 __all__ = [
     "CALENDAR_SSOT_DEFAULT",
     "OUT_LAST_DEFAULT",
+    "AdjFactorDualStorageAudit",
     "DatasetSpec",
     "DATASETS_DEFAULT",
+    "DatasetCoverageAuditRow",
+    "MacroCoverageAudit",
+    "MarketBreadthHistoryAudit",
+    "RawSnapshotCoveragePayload",
+    "RawSnapshotCoverageSummary",
+    "RlRawEnvFactsReadiness",
+    "SectorGlobalSnapshotsAudit",
+    "SectorGlobalSnapshotItem",
     "generate_raw_snapshot_coverage_audit_report",
 ]

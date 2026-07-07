@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any, Protocol
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
@@ -32,6 +32,9 @@ MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
     "trend_down",
     "neutral",
 )
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class _ValidationConfigLike(Protocol):
@@ -60,7 +63,7 @@ def _current_run_length(values: pd.Series) -> int:
     return int(count)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
@@ -76,7 +79,7 @@ def _float_at(series: pd.Series, index: object) -> float | None:
     return _safe_float(series.reindex([index]).iloc[0])
 
 
-def _probability_top1_label(value: Any) -> str:
+def _probability_top1_label(value: object) -> str:
     distribution = _parse_probability_distribution_for_label(value)
     if not distribution:
         return "unknown"
@@ -130,7 +133,7 @@ def _build_low_confidence_high_position_detail(
     turn_context: pd.Series,
     short_run_context: pd.Series,
     rsi_move: pd.Series,
-) -> dict[str, Any]:
+) -> JsonDict:
     sample_count = int(len(group))
     low_confidence_high_position_count = int(low_confidence_high_position.sum())
     if low_confidence_high_position_count <= 0:
@@ -237,7 +240,7 @@ def _build_low_confidence_neutral_boundary_detail(
     low_confidence: pd.Series,
     turn_context: pd.Series,
     short_run_context: pd.Series,
-) -> dict[str, Any]:
+) -> JsonDict:
     sample_count = int(len(group))
     low_confidence_count = int(low_confidence.sum())
     if low_confidence_count <= 0:
@@ -310,7 +313,7 @@ def _merge_low_confidence_high_position_detail(
     merged_read_counts: dict[str, int],
     low_confidence_high_position_count: int,
     sample_count: int,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if not merged_counts and low_confidence_high_position_count <= 0:
         return None
     sorted_counts = dict(sorted(merged_counts.items(), key=lambda item: (-int(item[1]), item[0])))
@@ -363,7 +366,7 @@ def _merge_low_confidence_neutral_boundary_detail(
     weighted_confidence_sum: float,
     weighted_confidence_weight: int,
     sample_count: int,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if not merged_counts and low_confidence_count <= 0:
         return None
     dominant_low_confidence_subreason = (
@@ -429,7 +432,7 @@ def _mean_probability_distribution(frame: pd.DataFrame) -> dict[str, float] | No
     return {label: float(value / count) for label, value in sums.items()}
 
 
-def _probability_distribution_summary(distribution: dict[str, float] | None) -> dict[str, Any]:
+def _probability_distribution_summary(distribution: dict[str, float] | None) -> JsonDict:
     if not distribution:
         return {
             "probability_distribution": {},
@@ -457,10 +460,10 @@ def _build_recent_probability_state_read(
     *,
     labels: pd.Series,
     guard_mask: pd.Series,
-    guard_summary: dict[str, Any],
+    guard_summary: JsonDict,
     latest_confidence: float | None,
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     latest_frame = merged.tail(1)
     recent_3 = merged.tail(3)
     recent_20 = merged.tail(20)
@@ -553,7 +556,7 @@ def _summarize_low_confidence(
     *,
     actual_turn_dates: list[pd.Timestamp],
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce")
     mask = conf < float(config.low_confidence_threshold)
     count = int(mask.sum())
@@ -580,7 +583,7 @@ def _summarize_low_confidence(
     }
 
 
-def _build_confidence_summary(frame: pd.DataFrame, config: _ValidationConfigLike) -> dict[str, Any]:
+def _build_confidence_summary(frame: pd.DataFrame, config: _ValidationConfigLike) -> JsonDict:
     conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce").dropna()
     if conf.empty:
         return {
@@ -610,7 +613,7 @@ def _build_confidence_calibration(
     *,
     actual_turn_dates: list[pd.Timestamp],
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce").clip(lower=0.0, upper=1.0)
     valid_mask = conf.notna()
     sample_size = int(valid_mask.sum())
@@ -639,7 +642,7 @@ def _build_confidence_calibration(
     valid_conf = conf.loc[valid_mask].astype(float)
     valid_correct = effective_correct.loc[valid_mask].astype(float)
     calibrated_conf = pd.Series(np.nan, index=valid_conf.index, dtype=float)
-    bins: list[dict[str, Any]] = []
+    bins: JsonRows = []
     total_abs_gap = 0.0
     edges = tuple(float(value) for value in config.calibration_bin_edges)
     for idx in range(len(edges) - 1):
@@ -696,7 +699,7 @@ def _build_confidence_bucket_rows(
     low_confidence: pd.Series,
     semantic_mismatch: pd.Series,
     turn_overlap: pd.Series,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     bucket_specs = [
         ("very_low", 0.0, 0.4),
         ("low", 0.4, 0.6),
@@ -704,7 +707,7 @@ def _build_confidence_bucket_rows(
         ("high", 0.8, 0.9),
         ("very_high", 0.9, 1.000001),
     ]
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for idx, (bucket, low, high) in enumerate(bucket_specs):
         if idx == len(bucket_specs) - 1:
             mask = conf.ge(low) & conf.le(high)
@@ -756,7 +759,7 @@ def _build_confidence_bucket_rows(
     return rows
 
 
-def _build_confidence_traceability_review(frame: pd.DataFrame) -> dict[str, Any]:
+def _build_confidence_traceability_review(frame: pd.DataFrame) -> JsonDict:
     source_candidates = [
         "market_env_prediction_source",
         "prediction_source",
@@ -815,7 +818,7 @@ def _build_confidence_traceability_review(frame: pd.DataFrame) -> dict[str, Any]
     }
 
 
-def _summarize_probability_shape_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _summarize_probability_shape_rows(rows: JsonRows) -> JsonDict:
     count = int(len(rows))
     if count <= 0:
         return {
@@ -831,10 +834,22 @@ def _summarize_probability_shape_rows(rows: list[dict[str, Any]]) -> dict[str, A
             "single_class_distribution_rate": None,
             "top_label_distribution": {},
         }
-    top_prob = pd.Series([float(row["top_probability"]) for row in rows], dtype=float)
-    margin = pd.Series([float(row["top2_margin"]) for row in rows], dtype=float)
-    entropy = pd.Series([float(row["normalized_entropy"]) for row in rows], dtype=float)
-    class_counts = pd.Series([int(row["class_count"]) for row in rows], dtype=int)
+    top_prob = pd.Series(
+        [float(_safe_float(row.get("top_probability")) or 0.0) for row in rows],
+        dtype=float,
+    )
+    margin = pd.Series(
+        [float(_safe_float(row.get("top2_margin")) or 0.0) for row in rows],
+        dtype=float,
+    )
+    entropy = pd.Series(
+        [float(_safe_float(row.get("normalized_entropy")) or 0.0) for row in rows],
+        dtype=float,
+    )
+    class_counts = pd.Series(
+        [int(_safe_float(row.get("class_count")) or 0) for row in rows],
+        dtype=int,
+    )
     return {
         "sample_count": count,
         "top_probability_mean": float(top_prob.mean()),
@@ -851,11 +866,11 @@ def _summarize_probability_shape_rows(rows: list[dict[str, Any]]) -> dict[str, A
 
 
 def _top_probability_boundary_rows(
-    rows: list[dict[str, Any]],
+    rows: JsonRows,
     *,
     group_fields: list[str],
     limit: int = 8,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     if not rows:
         return []
     frame = pd.DataFrame(rows)
@@ -876,9 +891,9 @@ def _top_probability_boundary_rows(
         .sort_values(["sample_count", "top2_margin_mean"], ascending=[False, True])
         .head(limit)
     )
-    output: list[dict[str, Any]] = []
+    output: JsonRows = []
     for _, row in grouped.iterrows():
-        item: dict[str, Any] = {field: str(row[field]) for field in required}
+        item: JsonDict = {field: str(row[field]) for field in required}
         item.update(
             {
                 "sample_count": int(row["sample_count"]),
@@ -893,8 +908,8 @@ def _top_probability_boundary_rows(
     return output
 
 
-def _build_flat_probability_label_boundary_review(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    flat_rows = [row for row in rows if float(row.get("top2_margin") or 0.0) < 0.10]
+def _build_flat_probability_label_boundary_review(rows: JsonRows) -> JsonDict:
+    flat_rows = [row for row in rows if float(_safe_float(row.get("top2_margin")) or 0.0) < 0.10]
     sample_count = int(len(flat_rows))
     return {
         "status": "candidate_observing" if sample_count else "no_flat_probability_rows",
@@ -933,12 +948,12 @@ def _build_flat_probability_label_boundary_review(rows: list[dict[str, Any]]) ->
     }
 
 
-def _axis_probability_distribution_rows(values: list[str], *, limit: int = 8) -> list[dict[str, Any]]:
+def _axis_probability_distribution_rows(values: list[str], *, limit: int = 8) -> JsonRows:
     if not values:
         return []
     counts = _distribution(pd.Series(values, dtype=object))
     total = int(sum(int(value) for value in counts.values()))
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for label, count in sorted(counts.items(), key=lambda item: int(item[1]), reverse=True)[:limit]:
         rows.append(
             {
@@ -950,7 +965,7 @@ def _axis_probability_distribution_rows(values: list[str], *, limit: int = 8) ->
     return rows
 
 
-def _axis_probability_margin_summary(margins: list[float]) -> dict[str, Any]:
+def _axis_probability_margin_summary(margins: list[float]) -> JsonDict:
     if not margins:
         return {
             "sample_count": 0,
@@ -971,7 +986,7 @@ def _build_axis_probability_combination_review(
     frame: pd.DataFrame,
     *,
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     probability_candidates = [
         "market_env_probability_distribution_json",
         "market_env_probability_distribution",
@@ -1030,7 +1045,7 @@ def _build_axis_probability_combination_review(
     low_confidence = confidence.lt(float(config.low_confidence_threshold)).fillna(False)
     direction_labels = ["trend_up", "trend_down", "neutral"]
     volatility_labels = ["high_volatility", "low_volatility"]
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     direction_margins: list[float] = []
     volatility_margins: list[float] = []
     legacy_margins: list[float] = []
@@ -1187,7 +1202,7 @@ def _build_axis_probability_formal_migration_precheck(
     frame: pd.DataFrame,
     *,
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     probability_candidates = [
         "market_env_probability_distribution_json",
         "market_env_probability_distribution",
@@ -1255,7 +1270,7 @@ def _build_axis_probability_formal_migration_precheck(
     )
     direction_labels = ["trend_up", "trend_down", "neutral"]
     volatility_labels = ["high_volatility", "low_volatility"]
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for idx, value in frame[probability_column].items():
         distribution = _parse_probability_distribution(value)
         if distribution is None:
@@ -1351,12 +1366,12 @@ def _build_axis_probability_formal_migration_precheck(
     legacy_allows_axis_blocks = legacy_gate_allows & ~two_axis_gate_allows
     legacy_blocks_axis_allows = ~legacy_gate_allows & two_axis_gate_allows
     direction_margins = [
-        float(row["direction_margin"])
+        float(_safe_float(row.get("direction_margin")) or 0.0)
         for row in rows
         if _safe_float(row.get("direction_margin")) is not None
     ]
     volatility_margins = [
-        float(row["volatility_margin"])
+        float(_safe_float(row.get("volatility_margin")) or 0.0)
         for row in rows
         if _safe_float(row.get("volatility_margin")) is not None
     ]
@@ -1412,7 +1427,7 @@ def _build_probability_distribution_shape_review(
     frame: pd.DataFrame,
     *,
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     source_candidates = [
         "market_env_prediction_source",
         "prediction_source",
@@ -1452,7 +1467,7 @@ def _build_probability_distribution_shape_review(
     low_confidence = conf.lt(float(config.low_confidence_threshold)).fillna(False)
     has_probability_top1_label = "probability_top1_label" in frame.columns
     has_semantic_proxy = "semantic_proxy_environment" in frame.columns
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for idx, value in frame[probability_column].items():
         distribution = _parse_probability_distribution(value)
         if distribution is None:
@@ -1511,7 +1526,7 @@ def _build_probability_distribution_shape_review(
     parsed_count = int(len(rows))
     empty_rate = float(1.0 - parsed_count / len(frame)) if len(frame) else None
     low_rows = [row for row in rows if bool(row["is_low_confidence"])]
-    by_source: list[dict[str, Any]] = []
+    by_source: JsonRows = []
     source_values = sorted({str(row["source"]) for row in rows})
     for source in source_values:
         source_rows = [row for row in rows if str(row["source"]) == source]
@@ -1566,9 +1581,9 @@ def _build_confidence_system_review(
     frame: pd.DataFrame,
     actual_turn_dates: list[pd.Timestamp],
     config: _ValidationConfigLike,
-    confidence_summary: dict[str, Any],
-    confidence_calibration: dict[str, Any],
-) -> dict[str, Any]:
+    confidence_summary: JsonDict,
+    confidence_calibration: JsonDict,
+) -> JsonDict:
     conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce").clip(lower=0.0, upper=1.0)
     valid = conf.notna()
     sample_size = int(valid.sum())
@@ -1743,8 +1758,8 @@ def _build_confidence_system_review(
     }
 
 
-def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]) -> dict[str, Any]:
-    rows: list[dict[str, Any]] = []
+def _build_multi_index_confidence_system_review(by_symbol_report: JsonDict) -> JsonDict:
+    rows: JsonRows = []
     driver_counts: dict[str, int] = {}
     p50_values: list[float] = []
     p90_values: list[float] = []
@@ -1793,28 +1808,35 @@ def _build_multi_index_confidence_system_review(by_symbol_report: dict[str, Any]
         driver_counts[driver] = int(driver_counts.get(driver, 0) + 1)
         probability_driver = str(probability_shape.get("compression_driver") or "unknown")
         probability_driver_counts[probability_driver] = int(probability_driver_counts.get(probability_driver, 0) + 1)
-        for pair in flat_boundary.get("top_probability_label_pairs") or []:
+        flat_label_pairs = flat_boundary.get("top_probability_label_pairs")
+        for pair in flat_label_pairs if isinstance(flat_label_pairs, list) else []:
             if not isinstance(pair, dict):
                 continue
             key = f"{pair.get('top_label')} -> {pair.get('second_label')}"
-            flat_label_pair_counts[key] = int(flat_label_pair_counts.get(key, 0) + int(pair.get("sample_count") or 0))
-        semantic_pair_rows = flat_boundary.get("probability_top1_semantic_proxy_pairs") or []
-        for pair in semantic_pair_rows:
+            flat_label_pair_counts[key] = int(
+                flat_label_pair_counts.get(key, 0) + int(_safe_float(pair.get("sample_count")) or 0)
+            )
+        semantic_pair_rows = flat_boundary.get("probability_top1_semantic_proxy_pairs")
+        semantic_pairs = semantic_pair_rows if isinstance(semantic_pair_rows, list) else []
+        for pair in semantic_pairs:
             if not isinstance(pair, dict):
                 continue
             key = (
                 f"{pair.get('probability_top1_label')} "
                 f"-> {pair.get('semantic_proxy_environment')}"
             )
-            flat_semantic_pair_counts[key] = int(flat_semantic_pair_counts.get(key, 0) + int(pair.get("sample_count") or 0))
-        for item in axis_review.get("top_combination_distribution") or []:
+            flat_semantic_pair_counts[key] = int(
+                flat_semantic_pair_counts.get(key, 0) + int(_safe_float(pair.get("sample_count")) or 0)
+            )
+        top_combinations = axis_review.get("top_combination_distribution")
+        for item in top_combinations if isinstance(top_combinations, list) else []:
             if not isinstance(item, dict):
                 continue
             key = str(item.get("label") or "")
             if not key:
                 continue
             axis_combination_counts[key] = int(
-                axis_combination_counts.get(key, 0) + int(item.get("sample_count") or 0)
+                axis_combination_counts.get(key, 0) + int(_safe_float(item.get("sample_count")) or 0)
             )
         for target, value in (
             (p50_values, distribution.get("p50")),

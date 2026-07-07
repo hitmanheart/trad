@@ -13,7 +13,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime
 from functools import cache
-from typing import Any
+from typing import TypedDict
 
 from share.types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
@@ -31,6 +31,32 @@ _ERROR_STATUS_RECOVERABLE_ERRORS = (
     AttributeError,
     KeyError,
 )
+
+
+JsonDict = dict[str, object]
+
+
+class ErrorRecord(TypedDict):
+    """ERROR 状态诊断行。"""
+
+    symbol: str
+    data_type: str
+    category: str
+    severity: str
+    message: str
+    file_path: str
+    auto_fixable: bool
+    suggestion: str
+    timestamp: str
+
+
+class RepairSuggestion(TypedDict):
+    """ERROR 状态修复建议。"""
+
+    type: str
+    priority: str
+    message: str
+    actions: list[str]
 
 
 @dataclass
@@ -65,7 +91,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
         symbols: list[str] | None = None,
         force_refresh: bool = False,
         trace_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """分析 ERROR 状态
 
         Args:
@@ -75,7 +101,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
             trace_id: 跟踪 ID
 
         Returns:
-            Dict[str, Any]: 错误分析结果
+            JsonDict: 错误分析结果
         """
         if trace_id is None:
             trace_id = generate_trace_id()
@@ -84,7 +110,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
             if data_types is None:
                 data_types = list(DataType)
             # 收集错误信息
-            all_errors = []
+            all_errors: list[ErrorRecord] = []
             for data_type in data_types:
                 errors = self._collect_errors_for_data_type(
                     data_type, symbols, force_refresh, trace_id
@@ -116,7 +142,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
                 "trace_id": trace_id,
             }
         except _ERROR_STATUS_RECOVERABLE_ERRORS as e:
-            self.logger.error(f"ERROR 状态分析失败: {e}")
+            self.logger.error("ERROR 状态分析失败: %s", e)
             audit_logger.log(
                 stage="error_status_analysis",
                 event="analysis_failed",
@@ -125,20 +151,22 @@ class ErrorStatusHandler(UnifiedBaseManager):
             )
             return {"status": "failed", "error": str(e), "trace_id": trace_id}
 
-    def get_error_summary(self, data_types: list[DataType] | None = None) -> dict[str, Any]:
+    def get_error_summary(self, data_types: list[DataType] | None = None) -> JsonDict:
         """ 获取错误摘要信息
 
         Args:
             data_types: 需要统计的数据类型列表
 
         Returns:
-            Dict[str, Any]: 错误摘要
+            JsonDict: 错误摘要
         """
         try:
             analysis_result = self.analyze_error_status(data_types=data_types)
             if analysis_result["status"] != "success":
                 return {"status": "failed", "error": analysis_result.get("error", "未知错误")}
             statistics = analysis_result["statistics"]
+            if not isinstance(statistics, ErrorStatistics):
+                return {"status": "failed", "error": "错误统计结果类型无效"}
             return {
                 "status": "success",
                 "total_errors": statistics.total_errors,
@@ -152,7 +180,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
                 "summary_timestamp": datetime.now().isoformat(),
             }
         except _ERROR_STATUS_RECOVERABLE_ERRORS as e:
-            self.logger.error(f"获取错误摘要失败: {e}")
+            self.logger.error("获取错误摘要失败: %s", e)
             return {"status": "failed", "error": str(e)}
 
     def _collect_errors_for_data_type(
@@ -161,7 +189,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
         symbols: list[str] | None,
         force_refresh: bool,
         trace_id: str,
-    ) -> list[dict[str, Any]]:
+    ) -> list[ErrorRecord]:
         """收集指定数据类型的错误信息
         Args:
             data_type: 数据类型
@@ -170,9 +198,9 @@ class ErrorStatusHandler(UnifiedBaseManager):
             trace_id: 跟踪 ID
 
         Returns:
-            List[Dict[str, Any]]: 错误信息列表
+            list[ErrorRecord]: 错误信息列表
         """
-        errors = []
+        errors: list[ErrorRecord] = []
         try:
             # SSOT-only：错误状态统计仅用于 UI/诊断；B2 后不再支持 legacy 扫描器。
             file_status = 0
@@ -184,7 +212,10 @@ class ErrorStatusHandler(UnifiedBaseManager):
                     raise FileNotFoundError(str(meta_path))
             except (FileNotFoundError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(
-                    f"[{trace_id}] SSOT 读取 file_count 失败: data_type={data_type.value}, error={e}"
+                    "[%s] SSOT 读取 file_count 失败: data_type=%s, error=%s",
+                    trace_id,
+                    data_type.value,
+                    e,
                 )
                 file_status = 0
 
@@ -203,7 +234,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
                     "timestamp": datetime.now().isoformat(),
                 })
         except _ERROR_STATUS_RECOVERABLE_ERRORS as e:
-            self.logger.error(f"收集 {data_type.value} 类型错误信息失败: {e}")
+            self.logger.error("收集 %s 类型错误信息失败: %s", data_type.value, e)
             errors.append({
                 "symbol": "N/A",
                 "data_type": data_type.value,
@@ -218,7 +249,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
 
         return errors
 
-    def _generate_error_statistics(self, errors: list[dict[str, Any]]) -> ErrorStatistics:
+    def _generate_error_statistics(self, errors: list[ErrorRecord]) -> ErrorStatistics:
         """ 生成错误统计信息
 
         Args:
@@ -255,16 +286,16 @@ class ErrorStatusHandler(UnifiedBaseManager):
 
         return stats
 
-    def _generate_repair_suggestions(self, errors: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _generate_repair_suggestions(self, errors: list[ErrorRecord]) -> list[RepairSuggestion]:
         """ 生成修复建议
 
         Args:
             errors: 错误信息列表
 
         Returns:
-            List[Dict[str, Any]]: 修复建议列表
+            list[RepairSuggestion]: 修复建议列表
         """
-        suggestions = []
+        suggestions: list[RepairSuggestion] = []
         critical_errors = [e for e in errors if e.get("severity") in [ErrorSeverity.CRITICAL.value, ErrorSeverity.HIGH.value]]
 
         if critical_errors:
@@ -280,7 +311,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
             })
 
         # 按类别生成建议
-        by_category = defaultdict(list)
+        by_category: defaultdict[str, list[ErrorRecord]] = defaultdict(list)
         for error in errors:
             category = error.get("category", ErrorCategory.OTHER.value)
             by_category[category].append(error)
@@ -322,7 +353,7 @@ class ErrorStatusHandler(UnifiedBaseManager):
 
         return suggestions
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """
         获取错误状态处理器的默认配置
         Returns:

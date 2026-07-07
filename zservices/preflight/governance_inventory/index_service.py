@@ -9,8 +9,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from zservices.preflight.cache_governance_inventory_service import (
     DEFAULT_SCAN_ROOTS as CACHE_DEFAULT_SCAN_ROOTS,
@@ -30,6 +30,8 @@ from zservices.preflight.raw_snapshot_coverage_audit_service import (
     generate_raw_snapshot_coverage_audit_report,
 )
 
+JsonObject = Mapping[str, object]
+
 
 def generate_governance_inventory(
     *,
@@ -41,7 +43,7 @@ def generate_governance_inventory(
     end_day: str | None = None,
     lookback_years: float = 3.0,
     include_paths: list[str] | None = None,
-) -> dict[str, Any]:
+) -> JsonObject:
     kind = str(inventory_kind or "").strip().lower()
     if kind == "cache_governance":
         roots = scan_roots or CACHE_DEFAULT_SCAN_ROOTS

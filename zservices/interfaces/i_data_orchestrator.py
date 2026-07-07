@@ -9,9 +9,11 @@
 - 其余零正式消费者协议已退役删除，避免形成第二套数据服务接口标准。
 """
 
-from typing import Any, Protocol
+from typing import Protocol
 
 from share.types import DataType
+
+JsonDict = dict[str, object]
 
 
 class IDataService(Protocol):
@@ -32,6 +34,6 @@ class IDataService(Protocol):
 class IDataValidationService(IDataService, Protocol):
     """数据验证服务协议"""
 
-    def validate_data(self, data_type: DataType, data_path: str, **kwargs: object) -> dict[str, Any]:
+    def validate_data(self, data_type: DataType, data_path: str, **kwargs: object) -> JsonDict:
         """验证数据"""
         ...

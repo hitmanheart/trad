@@ -10,7 +10,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from zservices.preflight.profit_path_diagnostics_service import (
     OUT_LAST_RELATIVE_PATH as PROFIT_PATH_OUT_LAST_RELATIVE_PATH,
@@ -24,6 +24,8 @@ DEFAULT_INPUT_ROOT = Path("runtime_data")
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
 DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
 BLOCKING_STATUSES = {"missing_required", "stale_vs_latest_plan", "stale_vs_registry", "window_unknown"}
+
+JsonObject = dict[str, object]
 
 
 class RegistryCurrent(TypedDict):
@@ -84,12 +86,12 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonObject) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonObject | None:
     try:
         if not path.exists():
             return None
@@ -100,7 +102,7 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonObject:
     return value if isinstance(value, dict) else {}
 
 
@@ -384,7 +386,7 @@ def generate_evidence_chain_freshness_report(
     output_root: str | Path = DEFAULT_OUTPUT_ROOT,
     reports_root: str | Path = DEFAULT_REPORTS_ROOT,
     write: bool = False,
-) -> dict[str, Any]:
+) -> JsonObject:
     input_root_path = Path(input_root)
     output_root_path = Path(output_root)
     reports_root_path = Path(reports_root)
@@ -490,7 +492,7 @@ def generate_evidence_chain_freshness_report(
     out_last = output_root_path / "evaluation" / "evidence_chain_freshness_last.json"
     out_hist = output_root_path / "evaluation" / "evidence_chain_freshness_history"
 
-    payload = {
+    payload: JsonObject = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": status,

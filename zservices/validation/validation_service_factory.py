@@ -4,12 +4,14 @@
 """
 
 from importlib import import_module
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 from share.interfaces import IUnifiedDataValidationService
 from share.interfaces.i_unified_data_validation_service import ValidationRule
 from zinfra.logging import get_logger
 from zservices.validation.validation_service import UnifiedDataValidationService
+
+JsonDict = dict[str, object]
 
 _RULE_IMPORT_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
@@ -36,7 +38,19 @@ _RULE_IMPORT_SPECS: tuple[tuple[str, tuple[str, ...]], ...] = (
 
 
 class _ValidationRuleClass(Protocol):
-    def __call__(self, *args: Any, **kwargs: Any) -> ValidationRule: ...
+    def __call__(self, *args: object, **kwargs: object) -> ValidationRule: ...
+
+
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value]
 
 
 class ValidationServiceFactory:
@@ -52,12 +66,12 @@ class ValidationServiceFactory:
     def __init__(self) -> None:
         self.logger = get_logger(__name__)
         self.optional_rule_classes_missing: dict[str, list[str]] = {}
-        self._rule_classes: dict[str, Any] = {}
+        self._rule_classes: dict[str, object] = {}
         self._load_rule_classes()
 
     def _load_rule_classes(self) -> None:
         """按需加载可选规则类，并区分模块缺失与真实导入错误。"""
-        loaded: dict[str, Any] = {}
+        loaded: dict[str, object] = {}
         self.optional_rule_classes_missing = {}
         for module_name, class_names in _RULE_IMPORT_SPECS:
             try:
@@ -98,7 +112,7 @@ class ValidationServiceFactory:
 
     def create_validation_service(
         self,
-        config: dict[str, Any] | None = None,
+        config: JsonDict | None = None,
     ) -> IUnifiedDataValidationService:
         """创建配置好的验证服务实例
 
@@ -123,7 +137,7 @@ class ValidationServiceFactory:
         self._register_fund_rules(service)
 
         # 根据配置注册自定义规则
-        rules_config = config.get("rules", {})
+        rules_config = _dict_value(config.get("rules", {}))
         self._register_rules_from_config(service, rules_config)
 
         self.logger.info("创建自定义验证服务实例")
@@ -286,17 +300,19 @@ class ValidationServiceFactory:
     def _register_rules_from_config(
         self,
         service: IUnifiedDataValidationService,
-        rules_config: dict[str, Any],
+        rules_config: JsonDict,
     ) -> None:
         """根据配置注册验证规则"""
-        for rule_name, rule_config in rules_config.items():
+        for rule_name, raw_rule_config in rules_config.items():
             try:
-                if not rule_config.get("enabled", True):
+                rule_config = _dict_value(raw_rule_config)
+                if not bool(rule_config.get("enabled", True)):
                     continue
 
-                data_types = rule_config.get("data_types", [])
-                priority = rule_config.get("priority", 100)
-                params = rule_config.get("params", {})
+                data_types = _string_list(rule_config.get("data_types", []))
+                raw_priority = rule_config.get("priority", 100)
+                priority = raw_priority if isinstance(raw_priority, int) else 100
+                params = _dict_value(rule_config.get("params", {}))
 
                 # 根据规则名称创建规则实例
                 rule_instance = self._create_rule_instance(rule_name, params)
@@ -308,7 +324,7 @@ class ValidationServiceFactory:
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.error("注册规则失败 %s: %s", rule_name, e)
 
-    def _create_rule_instance(self, rule_name: str, params: dict[str, Any]) -> ValidationRule | None:
+    def _create_rule_instance(self, rule_name: str, params: JsonDict) -> ValidationRule | None:
         """根据规则名称和参数创建规则实例"""
         rule_classes = {
             "required_fields": self._rule_class("RequiredFieldsRule"),

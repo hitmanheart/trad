@@ -1,5 +1,3 @@
-from typing import Any
-
 from zinfra.logging import get_logger
 
 try:
@@ -13,6 +11,8 @@ except ImportError as e:
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 
+JsonDict = dict[str, object]
+
 
 class UnifiedSettings(BaseModel):
     """统一配置模型（轻量 typed 包装层）
@@ -23,21 +23,21 @@ class UnifiedSettings(BaseModel):
 
     # 常用一级配置块（保持与现有结构一致）
     log_level: str = Field("INFO", description="日志级别")
-    data_sources: dict[str, Any] = Field(default_factory=dict, description="数据配置")
-    mongodb: dict[str, Any] = Field(default_factory=dict, description="MongoDB 配置")
-    redis: dict[str, Any] = Field(default_factory=dict, description="Redis 配置")
-    backtest: dict[str, Any] = Field(default_factory=dict, description="回测配置")
-    training: dict[str, Any] = Field(default_factory=dict, description="训练配置")
-    risk_management: dict[str, Any] = Field(default_factory=dict, description="风险管理配置")
-    system: dict[str, Any] = Field(default_factory=dict, description="系统配置")
-    cache: dict[str, Any] = Field(default_factory=dict, description="缓存配置")
+    data_sources: JsonDict = Field(default_factory=dict, description="数据配置")
+    mongodb: JsonDict = Field(default_factory=dict, description="MongoDB 配置")
+    redis: JsonDict = Field(default_factory=dict, description="Redis 配置")
+    backtest: JsonDict = Field(default_factory=dict, description="回测配置")
+    training: JsonDict = Field(default_factory=dict, description="训练配置")
+    risk_management: JsonDict = Field(default_factory=dict, description="风险管理配置")
+    system: JsonDict = Field(default_factory=dict, description="系统配置")
+    cache: JsonDict = Field(default_factory=dict, description="缓存配置")
 
     class Config:
         extra = "allow"
         validate_assignment = True
 
-    def as_dict(self) -> dict[str, Any]:
-        return self.dict()
+    def as_dict(self) -> JsonDict:
+        return _config_dict_or_empty(self.dict())
 
 
 _logger = get_logger(__name__)
@@ -50,8 +50,8 @@ class _SettingsHolder:
 _SETTINGS_HOLDER = _SettingsHolder()
 
 
-def _config_dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _config_dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
 def _load_settings() -> UnifiedSettings:
@@ -78,11 +78,11 @@ def _load_settings() -> UnifiedSettings:
         }
 
     try:
-        return UnifiedSettings(**cfg_dict)
+        return UnifiedSettings.parse_obj(cfg_dict)
     except (ValidationError, TypeError) as e:
         _logger.warning("配置校验失败, 将使用回退机制: %s", e)
         # 兜底: 将关键字段补齐后再尝试一次, 最大限度保证运行不中断
-        fallback_data = {
+        fallback_data: JsonDict = {
             "log_level": cfg_dict.get("log_level", "INFO") if cfg_dict else "INFO",
             "data_sources": cfg_dict.get("data_sources", {}) if cfg_dict else {},
             "mongodb": cfg_dict.get("mongodb", {}) if cfg_dict else {},
@@ -95,7 +95,7 @@ def _load_settings() -> UnifiedSettings:
         }
         if cfg_dict:
             fallback_data.update(cfg_dict)
-        return UnifiedSettings(**fallback_data)
+        return UnifiedSettings.parse_obj(fallback_data)
 
 
 def _reload_settings() -> None:
@@ -123,6 +123,6 @@ settings = get_settings()
 # - 现有代码大量调用 get_config()（来自 config.unified_config_v2）, 本模块不强行替换;
 # - 新代码可直接使用 `from zservices.settings import settings` 获取强类型配置;
 # - 若确需字典形式, 可使用 `settings.as_dict()`.
-def get_config() -> dict[str, Any]:
+def get_config() -> JsonDict:
     """获取配置字典的兼容性函数"""
     return settings.as_dict()

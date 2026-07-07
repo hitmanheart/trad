@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
@@ -15,6 +15,9 @@ from zservices.market_env.validation_report_utils import (
     _mean_if_present,
     _safe_float,
 )
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _dict_or_empty(value: object) -> dict[str, object]:
@@ -29,7 +32,7 @@ def _numeric_dropna(frame: pd.DataFrame, column: str) -> pd.Series:
     return pd.to_numeric(frame[column], errors="coerce").dropna()
 
 
-def _safe_float_values(rows: list[dict[str, Any]], column: str) -> list[float]:
+def _safe_float_values(rows: Sequence[Mapping[str, object]], column: str) -> list[float]:
     return [
         value
         for row in rows
@@ -94,7 +97,7 @@ def _summarize_location_axis_bucket_frame(
     *,
     bucket_id: str,
     index_symbol: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     if frame.empty:
         return {
             "bucket_id": str(bucket_id),
@@ -156,7 +159,7 @@ def _location_axis_target_vs_rest_row(
     target_bucket_id: str = "deep_drawdown",
     min_sample_count: int = 20,
     index_symbol: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     if frame.empty or "location_axis_bucket" not in frame.columns:
         return {
             "window_id": str(window_id),
@@ -219,7 +222,7 @@ def _build_location_axis_stability_read(
     stable_bucket_count: int,
     return_spread: float | None,
     drawdown_spread: float | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     target_bucket_id = "deep_drawdown"
     cross_index_rows = [
         _location_axis_target_vs_rest_row(
@@ -232,7 +235,7 @@ def _build_location_axis_stability_read(
         )
         for symbol, frame in sorted(by_index_frames.items())
     ]
-    calendar_year_rows: list[dict[str, Any]] = []
+    calendar_year_rows: JsonRows = []
     if not all_frame.empty and "trade_date" in all_frame.columns:
         years = pd.to_datetime(all_frame["trade_date"], errors="coerce").dt.year
         for year in sorted({int(value) for value in years.dropna().unique()}):
@@ -305,7 +308,7 @@ def _build_location_axis_stability_read(
 def _build_location_axis_standalone_validation_review(
     *,
     frames_by_symbol: dict[str, pd.DataFrame],
-) -> dict[str, Any]:
+) -> JsonDict:
     required_columns = {
         "trade_date",
         "drawdown_from_60d_high",
@@ -332,7 +335,7 @@ def _build_location_axis_standalone_validation_review(
 
     frames: list[pd.DataFrame] = []
     by_index_frames: dict[str, pd.DataFrame] = {}
-    by_index: list[dict[str, Any]] = []
+    by_index: JsonRows = []
     missing_by_index: dict[str, list[str]] = {}
     for symbol, source_frame in frames_by_symbol.items():
         missing = sorted(required_columns.difference({str(col) for col in source_frame.columns}))
@@ -368,7 +371,7 @@ def _build_location_axis_standalone_validation_review(
                 "bucket_rows": bucket_rows,
                 "dominant_bucket": max(
                     bucket_rows,
-                    key=lambda row: int(row.get("sample_count") or 0),
+                    key=lambda row: int(_safe_float(row.get("sample_count")) or 0),
                 ).get("bucket_id")
                 if bucket_rows
                 else "",
@@ -387,7 +390,7 @@ def _build_location_axis_standalone_validation_review(
     rows_with_return = [
         row
         for row in bucket_rows
-        if int(row.get("sample_count") or 0) >= 40
+        if int(_safe_float(row.get("sample_count")) or 0) >= 40
         and _safe_float(row.get("future_20d_return_validation_only_mean")) is not None
     ]
     return_values = _safe_float_values(rows_with_return, "future_20d_return_validation_only_mean")
@@ -454,7 +457,7 @@ def _build_location_axis_standalone_validation_review(
     }
 
 
-def _build_market_env_axis_accuracy_priority_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_market_env_axis_accuracy_priority_review(report: Mapping[str, object]) -> JsonDict:
     summary = _dict_or_empty(report.get("summary"))
     transition = _dict_or_empty(report.get("transition_axis_weak_label_review"))
     confidence = _dict_or_empty(report.get("confidence_system_review"))

@@ -8,9 +8,10 @@ from __future__ import annotations
 import csv
 import math
 from pathlib import Path
-from typing import Any
 
 SCHEMA_VERSION = "market_index_risk_facts_v1"
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 INDEX_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "index" / "daily"
 INDEX_MINUTE_30M_DIR = Path("trad_data") / "unified" / "raw" / "index" / "minute_30m"
 DEFAULT_INDEX_SYMBOLS: dict[str, str] = {
@@ -42,8 +43,8 @@ MULTI_INDEX_EXTREME_60D_THRESHOLD = -0.12
 MULTI_INDEX_STRONG_20D_THRESHOLD = 0.03
 MULTI_INDEX_STRONG_60D_THRESHOLD = 0.05
 
-_INDEX_DAILY_ROWS_CACHE: dict[tuple[str, str, int, int], tuple[list[dict[str, Any]], dict[str, Any]]] = {}
-_INDEX_MINUTE_30M_ROWS_CACHE: dict[tuple[str, str, int, int], tuple[list[dict[str, Any]], dict[str, Any]]] = {}
+_INDEX_DAILY_ROWS_CACHE: dict[tuple[str, str, int, int], tuple[JsonRows, JsonDict]] = {}
+_INDEX_MINUTE_30M_ROWS_CACHE: dict[tuple[str, str, int, int], tuple[JsonRows, JsonDict]] = {}
 
 
 def _date_key(value: object) -> str:
@@ -64,6 +65,44 @@ def _safe_float(value: object) -> float | None:
     return float(out)
 
 
+def _json_int(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float) and math.isfinite(value):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return 0
+    return 0
+
+
+def _increment_json_int(payload: JsonDict, key: str) -> None:
+    payload[key] = _json_int(payload.get(key)) + 1
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _float_dict_or_empty(value: object) -> dict[str, float | None]:
+    return {str(key): _safe_float(item) for key, item in _dict_or_empty(value).items()}
+
+
+def _nested_float(row: JsonDict, section: str, key: str) -> float | None:
+    return _safe_float(_dict_or_empty(row.get(section)).get(key))
+
+
+def _required_return_values(row: JsonDict) -> list[float | None]:
+    returns = _dict_or_empty(row.get("returns"))
+    return [_safe_float(returns.get(f"ret_{days}d")) for days in (3, 10, 20, 30, 60)]
+
+
 def _cacheable_file_signature(path: Path) -> tuple[str, int, int] | None:
     try:
         stat = path.stat()
@@ -73,8 +112,8 @@ def _cacheable_file_signature(path: Path) -> tuple[str, int, int] | None:
 
 
 def _clone_cached_rows(
-    cached: tuple[list[dict[str, Any]], dict[str, Any]],
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    cached: tuple[JsonRows, JsonDict],
+) -> tuple[JsonRows, JsonDict]:
     rows, diag = cached
     return [dict(row) for row in rows], dict(diag)
 
@@ -84,7 +123,7 @@ def _clear_market_index_risk_facts_caches() -> None:
     _INDEX_MINUTE_30M_ROWS_CACHE.clear()
 
 
-def _load_index_daily_rows(index_symbol: str, *, index_daily_dir: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+def _load_index_daily_rows(index_symbol: str, *, index_daily_dir: Path) -> tuple[JsonRows, JsonDict]:
     source_path = index_daily_dir / f"{index_symbol}_daily.csv"
     signature = _cacheable_file_signature(source_path)
     if signature is not None:
@@ -92,7 +131,7 @@ def _load_index_daily_rows(index_symbol: str, *, index_daily_dir: Path) -> tuple
         cached = _INDEX_DAILY_ROWS_CACHE.get(cache_key)
         if cached is not None:
             return _clone_cached_rows(cached)
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "source_path": str(source_path).replace("\\", "/"),
         "raw_rows": 0,
         "invalid_rows": 0,
@@ -104,25 +143,25 @@ def _load_index_daily_rows(index_symbol: str, *, index_daily_dir: Path) -> tuple
         diag["status"] = "missing"
         return [], diag
 
-    by_date: dict[str, dict[str, Any]] = {}
+    by_date: dict[str, JsonDict] = {}
     with source_path.open("r", encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
         for row in reader:
-            diag["raw_rows"] += 1
+            _increment_json_int(diag, "raw_rows")
             date_key = _date_key(row.get("date"))
             close = _safe_float(row.get("close"))
             amount = _safe_float(row.get("amount"))
             if not date_key or close is None:
-                diag["invalid_rows"] += 1
+                _increment_json_int(diag, "invalid_rows")
                 continue
             if close <= 1000.0:
-                diag["invalid_close_rows"] += 1
+                _increment_json_int(diag, "invalid_close_rows")
                 continue
             if amount is None or amount < 0.0:
-                diag["invalid_amount_rows"] += 1
+                _increment_json_int(diag, "invalid_amount_rows")
                 amount = None
             if date_key in by_date:
-                diag["duplicate_date_rows"] += 1
+                _increment_json_int(diag, "duplicate_date_rows")
             by_date[date_key] = {"date": date_key, "close": float(close), "amount": amount}
     rows = sorted(by_date.values(), key=lambda item: str(item.get("date") or ""))
     diag["status"] = "ready" if rows else "empty"
@@ -139,7 +178,7 @@ def _load_index_minute_30m_rows(
     index_symbol: str,
     *,
     index_minute_30m_dir: Path,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[JsonRows, JsonDict]:
     source_path = index_minute_30m_dir / f"{index_symbol}_minute_30m.csv"
     signature = _cacheable_file_signature(source_path)
     if signature is not None:
@@ -147,7 +186,7 @@ def _load_index_minute_30m_rows(
         cached = _INDEX_MINUTE_30M_ROWS_CACHE.get(cache_key)
         if cached is not None:
             return _clone_cached_rows(cached)
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "source_path": str(source_path).replace("\\", "/"),
         "raw_rows": 0,
         "invalid_rows": 0,
@@ -158,14 +197,14 @@ def _load_index_minute_30m_rows(
         diag["status"] = "missing"
         return [], diag
 
-    by_trade_time: dict[str, dict[str, Any]] = {}
+    by_trade_time: dict[str, JsonDict] = {}
     with source_path.open("r", encoding="utf-8-sig", newline="") as fh:
         reader = csv.DictReader(fh)
         for row in reader:
-            diag["raw_rows"] += 1
+            _increment_json_int(diag, "raw_rows")
             trade_time = str(row.get("trade_time") or "").strip()
             if not trade_time:
-                diag["invalid_rows"] += 1
+                _increment_json_int(diag, "invalid_rows")
                 continue
             close = _safe_float(row.get("close"))
             high = _safe_float(row.get("high"))
@@ -173,13 +212,13 @@ def _load_index_minute_30m_rows(
             open_price = _safe_float(row.get("open"))
             amount = _safe_float(row.get("amount"))
             if close is None or high is None or low is None or open_price is None:
-                diag["invalid_price_rows"] += 1
+                _increment_json_int(diag, "invalid_price_rows")
                 continue
             if close <= 0.0 or high <= 0.0 or low <= 0.0 or open_price <= 0.0:
-                diag["invalid_price_rows"] += 1
+                _increment_json_int(diag, "invalid_price_rows")
                 continue
             if trade_time in by_trade_time:
-                diag["duplicate_trade_time_rows"] += 1
+                _increment_json_int(diag, "duplicate_trade_time_rows")
             by_trade_time[trade_time] = {
                 "trade_time": trade_time,
                 "date": _date_key(trade_time),
@@ -200,23 +239,29 @@ def _load_index_minute_30m_rows(
     return rows, diag
 
 
-def _rows_before_asof(rows: list[dict[str, Any]], *, as_of_date: str) -> list[dict[str, Any]]:
+def _rows_before_asof(rows: JsonRows, *, as_of_date: str) -> JsonRows:
     return [row for row in rows if str(row.get("date") or "") < str(as_of_date)]
 
 
-def _return_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days: int) -> float | None:
+def _return_before_asof(rows: JsonRows, *, as_of_date: str, days: int) -> float | None:
     before = _rows_before_asof(rows, as_of_date=str(as_of_date))
     if len(before) < int(days):
         return None
-    latest_close = float(before[-1]["close"])
-    base_close = float(before[-int(days)]["close"])
+    latest_close = _safe_float(before[-1].get("close"))
+    base_close = _safe_float(before[-int(days)].get("close"))
+    if latest_close is None or base_close is None:
+        return None
     if base_close <= 0.0:
         return None
     return float(latest_close / base_close - 1.0)
 
 
-def _ma60_gap_before_asof(rows: list[dict[str, Any]], *, as_of_date: str) -> float | None:
-    before = [float(row["close"]) for row in _rows_before_asof(rows, as_of_date=str(as_of_date))]
+def _ma60_gap_before_asof(rows: JsonRows, *, as_of_date: str) -> float | None:
+    before = [
+        float(close)
+        for close in (_safe_float(row.get("close")) for row in _rows_before_asof(rows, as_of_date=str(as_of_date)))
+        if close is not None
+    ]
     if len(before) < 60:
         return None
     latest_close = float(before[-1])
@@ -226,8 +271,12 @@ def _ma60_gap_before_asof(rows: list[dict[str, Any]], *, as_of_date: str) -> flo
     return float(latest_close / ma60 - 1.0)
 
 
-def _drawdown_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days: int) -> float | None:
-    closes = [float(row["close"]) for row in _rows_before_asof(rows, as_of_date=str(as_of_date))]
+def _drawdown_before_asof(rows: JsonRows, *, as_of_date: str, days: int) -> float | None:
+    closes = [
+        float(close)
+        for close in (_safe_float(row.get("close")) for row in _rows_before_asof(rows, as_of_date=str(as_of_date)))
+        if close is not None
+    ]
     if len(closes) < int(days):
         return None
     window = closes[-int(days) :]
@@ -237,8 +286,12 @@ def _drawdown_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days: 
     return float(window[-1] / peak - 1.0)
 
 
-def _volatility_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days: int) -> float | None:
-    closes = [float(row["close"]) for row in _rows_before_asof(rows, as_of_date=str(as_of_date))]
+def _volatility_before_asof(rows: JsonRows, *, as_of_date: str, days: int) -> float | None:
+    closes = [
+        float(close)
+        for close in (_safe_float(row.get("close")) for row in _rows_before_asof(rows, as_of_date=str(as_of_date)))
+        if close is not None
+    ]
     if len(closes) < int(days) + 1:
         return None
     window = closes[-(int(days) + 1) :]
@@ -254,7 +307,7 @@ def _volatility_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days
     return float(math.sqrt(max(0.0, variance)))
 
 
-def _amount_percentile_before_asof(rows: list[dict[str, Any]], *, as_of_date: str, days: int) -> float | None:
+def _amount_percentile_before_asof(rows: JsonRows, *, as_of_date: str, days: int) -> float | None:
     amounts: list[float] = []
     for row in _rows_before_asof(rows, as_of_date=str(as_of_date)):
         amount = _safe_float(row.get("amount"))
@@ -269,7 +322,7 @@ def _amount_percentile_before_asof(rows: list[dict[str, Any]], *, as_of_date: st
     return float(sum(1 for value in window if value <= latest) / float(len(window)))
 
 
-def _latest_amount_before_asof(rows: list[dict[str, Any]], *, as_of_date: str) -> float | None:
+def _latest_amount_before_asof(rows: JsonRows, *, as_of_date: str) -> float | None:
     amounts: list[float] = []
     for row in _rows_before_asof(rows, as_of_date=str(as_of_date)):
         amount = _safe_float(row.get("amount"))
@@ -288,10 +341,10 @@ def _avg_optional(values: list[float | None]) -> float | None:
 
 
 def _minute_30m_latest_session_before_asof(
-    rows: list[dict[str, Any]],
+    rows: JsonRows,
     *,
     as_of_date: str,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     before = [row for row in rows if str(row.get("date") or "") < str(as_of_date)]
     if not before:
         return []
@@ -300,10 +353,10 @@ def _minute_30m_latest_session_before_asof(
 
 
 def _minute_30m_session_facts(
-    rows: list[dict[str, Any]],
+    rows: JsonRows,
     *,
     as_of_date: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     session = _minute_30m_latest_session_before_asof(rows, as_of_date=str(as_of_date))
     if len(session) < 2:
         return {
@@ -379,8 +432,8 @@ def _build_index_minute_30m_read(
     as_of_date: str,
     index_minute_30m_dir: Path,
     index_minute_symbols: dict[str, str],
-) -> dict[str, Any]:
-    index_facts: dict[str, dict[str, Any]] = {}
+) -> JsonDict:
+    index_facts: dict[str, JsonDict] = {}
     for symbol, label in index_minute_symbols.items():
         rows, diag = _load_index_minute_30m_rows(
             symbol,
@@ -435,9 +488,9 @@ def _formal_compat_bucket(returns: dict[str, float | None]) -> tuple[str, float,
     return "normal", float(FORMAL_DEFAULT_CAP), "default_30pct"
 
 
-def _multi_index_read(index_rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _multi_index_read(index_rows: dict[str, JsonDict]) -> JsonDict:
     ready = [row for row in index_rows.values() if str(row.get("status") or "") == "ready"]
-    required = [row for row in ready if all(row.get("returns", {}).get(f"ret_{days}d") is not None for days in (3, 10, 20, 30, 60))]
+    required = [row for row in ready if all(value is not None for value in _required_return_values(row))]
     if len(required) < len(DEFAULT_INDEX_SYMBOLS):
         return {
             "status": "degraded",
@@ -450,25 +503,48 @@ def _multi_index_read(index_rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
     avg_returns: dict[str, float] = {}
     for days in RETURNS_DAYS:
+        day_returns = [_nested_float(row, "returns", f"ret_{days}d") for row in required]
+        valid_day_returns = [float(value) for value in day_returns if value is not None]
+        if len(valid_day_returns) != len(required) or not valid_day_returns:
+            return {
+                "status": "degraded",
+                "bucket_4_state": "unknown",
+                "risk_floor_state": "unknown",
+                "reason": "insufficient_multi_index_history",
+                "facts_only": True,
+                "no_behavior_change": True,
+            }
         avg_returns[f"ret_{days}d"] = float(
-            sum(float(row["returns"][f"ret_{days}d"]) for row in required) / float(len(required))
+            sum(valid_day_returns) / float(len(valid_day_returns))
         )
     avg_drawdowns: dict[str, float | None] = {}
     avg_volatility: dict[str, float | None] = {}
     avg_amount_percentiles: dict[str, float | None] = {}
     for days in RISK_FACT_WINDOWS:
         avg_drawdowns[f"drawdown_{days}d"] = _avg_optional(
-            [row.get("drawdowns", {}).get(f"drawdown_{days}d") for row in required]
+            [_nested_float(row, "drawdowns", f"drawdown_{days}d") for row in required]
         )
         avg_volatility[f"volatility_{days}d"] = _avg_optional(
-            [row.get("volatility", {}).get(f"volatility_{days}d") for row in required]
+            [_nested_float(row, "volatility", f"volatility_{days}d") for row in required]
         )
         avg_amount_percentiles[f"amount_percentile_{days}d"] = _avg_optional(
-            [row.get("amount", {}).get(f"amount_percentile_{days}d") for row in required]
+            [_nested_float(row, "amount", f"amount_percentile_{days}d") for row in required]
         )
-    ma60_positive_count = sum(1 for row in required if float(row.get("ma60_gap") or 0.0) > 0.0)
-    ret20_strong_count = sum(1 for row in required if float(row["returns"]["ret_20d"]) > MULTI_INDEX_STRONG_20D_THRESHOLD)
-    ret60_strong_count = sum(1 for row in required if float(row["returns"]["ret_60d"]) > MULTI_INDEX_STRONG_60D_THRESHOLD)
+    ma60_positive_count = sum(
+        1
+        for row in required
+        if (_safe_float(row.get("ma60_gap")) or 0.0) > 0.0
+    )
+    ret20_strong_count = sum(
+        1
+        for row in required
+        if (_nested_float(row, "returns", "ret_20d") or 0.0) > MULTI_INDEX_STRONG_20D_THRESHOLD
+    )
+    ret60_strong_count = sum(
+        1
+        for row in required
+        if (_nested_float(row, "returns", "ret_60d") or 0.0) > MULTI_INDEX_STRONG_60D_THRESHOLD
+    )
 
     if (
         avg_returns["ret_30d"] <= MULTI_INDEX_EXTREME_30D_THRESHOLD
@@ -515,9 +591,9 @@ def _multi_index_read(index_rows: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 def _apply_position_sizing_compat_split_only_floor(
     *,
-    multi_index_read: dict[str, Any],
-    compat: dict[str, Any],
-) -> dict[str, Any]:
+    multi_index_read: JsonDict,
+    compat: JsonDict,
+) -> JsonDict:
     if str(multi_index_read.get("status") or "") != "ready":
         return dict(multi_index_read)
     compat_bucket = str(compat.get("bucket") or "unknown")
@@ -570,10 +646,10 @@ def build_market_index_risk_facts(
     index_minute_30m_dir: Path | str = INDEX_MINUTE_30M_DIR,
     index_symbols: dict[str, str] | None = None,
     index_minute_symbols: dict[str, str] | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     symbols = dict(index_symbols or DEFAULT_INDEX_SYMBOLS)
     root = Path(index_daily_dir)
-    index_rows: dict[str, dict[str, Any]] = {}
+    index_rows: dict[str, JsonDict] = {}
     for symbol, label in symbols.items():
         rows, diag = _load_index_daily_rows(symbol, index_daily_dir=root)
         returns = {f"ret_{days}d": _return_before_asof(rows, as_of_date=str(as_of_date), days=days) for days in RETURNS_DAYS}
@@ -612,16 +688,17 @@ def build_market_index_risk_facts(
             "amount": amount,
         }
 
-    compat_source = index_rows.get(FORMAL_COMPAT_INDEX_SYMBOL, {})
-    bucket, cap, reason = _formal_compat_bucket(dict(compat_source.get("returns") or {}))
-    risk_floor_read = {
+    compat_source = _dict_or_empty(index_rows.get(FORMAL_COMPAT_INDEX_SYMBOL))
+    compat_returns = _float_dict_or_empty(compat_source.get("returns"))
+    bucket, cap, reason = _formal_compat_bucket(compat_returns)
+    risk_floor_read: JsonDict = {
         "status": "success" if bucket != "unknown" else "degraded",
         "mode": "market_regime_position_overlay_v1_risk_floor_readonly",
         "index_symbol": FORMAL_COMPAT_INDEX_SYMBOL,
         "bucket": bucket,
         "cap": float(cap),
         "reason": reason,
-        "returns": dict(compat_source.get("returns") or {}),
+        "returns": compat_returns,
         "thresholds": {
             "short_risk_ret_3d_lte": float(FORMAL_SHORT_3D_THRESHOLD),
             "short_risk_ret_10d_lte": float(FORMAL_SHORT_10D_THRESHOLD),

@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zservices.preflight.distribution_phase5_gate_review_service import (
     build_distribution_phase5_gate_review_summary,
@@ -73,7 +73,9 @@ _CLOUD_REVIEW_FOCUS_ORDER: tuple[str, ...] = (
     "execution_constraints",
     "cognitive_review",
 )
-_RESPONSIBILITY_SPLIT_SUMMARY: tuple[dict[str, Any], ...] = (
+JsonDict = dict[str, object]
+
+_RESPONSIBILITY_SPLIT_SUMMARY: tuple[JsonDict, ...] = (
     {
         "responsibility_layer": "formal_evaluation",
         "summary": "先看离线评估与晋升证据，确认这轮到底有没有真实赚钱改善。",
@@ -270,26 +272,26 @@ def _default_output_root() -> Path:
     return _RUNTIME_ROOT
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return {str(key): value for key, value in obj.items()} if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
@@ -302,18 +304,32 @@ def _as_float(value: object, default: float = 0.0) -> float:
         return default
 
 
+def _json_int_or_raise(value: object, default: int = 0) -> int:
+    candidate = value or default
+    if not isinstance(candidate, (str, bytes, bytearray, int, float)):
+        raise TypeError(f"expected JSON scalar for int conversion, got {type(candidate).__name__}")
+    return int(candidate)
+
+
+def _json_float_or_raise(value: object, default: float = 0.0) -> float:
+    candidate = value or default
+    if not isinstance(candidate, (str, bytes, bytearray, int, float)):
+        raise TypeError(f"expected JSON scalar for float conversion, got {type(candidate).__name__}")
+    return float(candidate)
+
+
 def _build_focus_targets_from_formal_plan(
     *,
-    plan_payload: dict[str, Any] | None,
+    plan_payload: Mapping[str, object] | None,
     limit: int = 3,
-) -> list[dict[str, Any]]:
+) -> list[JsonDict]:
     if not isinstance(plan_payload, dict):
         return []
     signals = _as_list(plan_payload.get("signals"))
     trading_plan = _as_dict(plan_payload.get("trading_plan"))
     orders = _as_list(trading_plan.get("orders"))
 
-    order_by_symbol: dict[str, dict[str, Any]] = {}
+    order_by_symbol: dict[str, Mapping[str, object]] = {}
     for row in orders:
         if not isinstance(row, dict):
             continue
@@ -321,7 +337,7 @@ def _build_focus_targets_from_formal_plan(
         if symbol:
             order_by_symbol[symbol] = row
 
-    candidates: list[dict[str, Any]] = []
+    candidates: list[JsonDict] = []
     for row in signals:
         if not isinstance(row, dict):
             continue
@@ -353,17 +369,17 @@ def _build_focus_targets_from_formal_plan(
     ranked = sorted(
         candidates,
         key=lambda item: (
-            -float(item.get("target_position") or 0.0),
-            -int(item.get("consensus_count") or 0),
-            -float(item.get("team_score") or 0.0),
-            -float(item.get("confidence") or 0.0),
+            -_json_float_or_raise(item.get("target_position")),
+            -_json_int_or_raise(item.get("consensus_count")),
+            -_json_float_or_raise(item.get("team_score")),
+            -_json_float_or_raise(item.get("confidence")),
             str(item.get("symbol") or ""),
         ),
     )
     return ranked[: max(0, int(limit))]
 
 
-def _build_upstream_selection_repair_priority_summary(rootcause: dict[str, Any] | None) -> dict[str, Any]:
+def _build_upstream_selection_repair_priority_summary(rootcause: Mapping[str, object] | None) -> JsonDict:
     rootcause_payload = _as_dict(rootcause)
     quality_section = _as_dict(rootcause_payload.get("quality_section"))
     priority = _as_dict(quality_section.get("upstream_selection_repair_priority"))
@@ -377,7 +393,7 @@ def _build_upstream_selection_repair_priority_summary(rootcause: dict[str, Any] 
                 {
                     "trader_type": str(row.get("trader_type") or ""),
                     "priority_tier": str(row.get("priority_tier") or ""),
-                    "blocking_horizons": list(row.get("blocking_horizons") or []),
+                    "blocking_horizons": _as_list(row.get("blocking_horizons")),
                     "tail_negative_signal_count": int(row.get("tail_negative_signal_count") or 0),
                     "tail_negative_weeks": int(row.get("tail_negative_weeks") or 0),
                     "avg_tail_cand_minus_eq_ret": row.get("avg_tail_cand_minus_eq_ret"),
@@ -405,10 +421,10 @@ def _build_upstream_selection_repair_priority_summary(rootcause: dict[str, Any] 
 
 
 def _summarize_rl_step_c_system_review(
-    raw: dict[str, Any] | None,
+    raw: Mapping[str, object] | None,
     *,
     field: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     if isinstance(raw, dict):
         apply_path = str(raw.get("apply_path") or "")
         if not apply_path:
@@ -543,7 +559,7 @@ def _summarize_rl_step_c_system_review(
     }
 
 
-def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> dict[str, Any] | None:
+def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> JsonDict | None:
     candidates = [preferred_root / relative_path]
     runtime_root = _RUNTIME_ROOT
     fallback = runtime_root / relative_path
@@ -556,7 +572,7 @@ def _try_read_runtime_json(*, relative_path: Path, preferred_root: Path) -> dict
     return None
 
 
-def _extract_reference_as_of_date(payload: dict[str, Any] | None) -> str:
+def _extract_reference_as_of_date(payload: Mapping[str, object] | None) -> str:
     if not isinstance(payload, dict):
         return ""
     case_meta = payload.get("case_meta")
@@ -573,8 +589,8 @@ def _extract_reference_as_of_date(payload: dict[str, Any] | None) -> str:
     )
 
 
-def _build_analysis_appendix_references(*, preferred_root: Path) -> tuple[list[dict[str, Any]], list[str]]:
-    references: list[dict[str, Any]] = []
+def _build_analysis_appendix_references(*, preferred_root: Path) -> tuple[list[JsonDict], list[str]]:
+    references: list[JsonDict] = []
     missing: list[str] = []
     for spec in _ANALYSIS_APPENDIX_SPECS:
         relative_path = Path(str(spec["relative_path"]))
@@ -602,12 +618,12 @@ def build_cloud_review_focus_order() -> list[str]:
     return [str(item) for item in _CLOUD_REVIEW_FOCUS_ORDER]
 
 
-def build_responsibility_split_summary() -> list[dict[str, Any]]:
+def build_responsibility_split_summary() -> list[JsonDict]:
     return [
         {
             "responsibility_layer": str(item.get("responsibility_layer") or ""),
             "summary": str(item.get("summary") or ""),
-            "primary_sources": [str(source) for source in (item.get("primary_sources") or []) if str(source)],
+            "primary_sources": [str(source) for source in _as_list(item.get("primary_sources")) if str(source)],
         }
         for item in _RESPONSIBILITY_SPLIT_SUMMARY
     ]
@@ -649,9 +665,9 @@ def resolve_cognitive_evidence_mode(*, source_lanes: list[str] | None = None, do
 
 def _build_governance_market_env_summary(
     *,
-    weekly_governance: dict[str, Any] | None,
-    market_env_validation: dict[str, Any] | None,
-) -> dict[str, Any]:
+    weekly_governance: Mapping[str, object] | None,
+    market_env_validation: Mapping[str, object] | None,
+) -> JsonDict:
     weekly_payload = _as_dict(weekly_governance)
     market_env_payload = _as_dict(market_env_validation)
     weekly_results = _as_dict(weekly_payload.get("results"))
@@ -726,7 +742,7 @@ def _formal_plan_path(plan_root: Path, as_of_date: str) -> Path:
     return visible if visible is not None else plan_dir / "trading_plan_final.json"
 
 
-def _pick_preferred_horizon(results: dict[str, Any]) -> int:
+def _pick_preferred_horizon(results: Mapping[str, object]) -> int:
     available: set[int] = set()
     for key in results:
         try:
@@ -739,10 +755,10 @@ def _pick_preferred_horizon(results: dict[str, Any]) -> int:
     return min(available) if available else 0
 
 
-def _summarize_offline_eval(offline_eval: dict[str, Any]) -> dict[str, Any]:
+def _summarize_offline_eval(offline_eval: Mapping[str, object]) -> JsonDict:
     results = _as_dict(offline_eval.get("results"))
     preferred_horizon = _pick_preferred_horizon(results)
-    per_trader: dict[str, Any] = {}
+    per_trader: dict[str, JsonDict] = {}
     for key, value in results.items():
         if not isinstance(value, dict) or not str(key).endswith(f"__{preferred_horizon}"):
             continue
@@ -767,15 +783,15 @@ def _summarize_offline_eval(offline_eval: dict[str, Any]) -> dict[str, Any]:
 def _build_hypotheses(
     *,
     orders_count: int,
-    trade_gate: dict[str, Any],
-    diagnostics: dict[str, Any],
-    trader_evidence: dict[str, Any],
-    offline_eval_summary: dict[str, Any],
-    paper_feedback: dict[str, Any] | None,
-    regime_hint: dict[str, Any] | None,
-    held_action_score_report: dict[str, Any] | None,
-) -> list[dict[str, Any]]:
-    hypotheses: list[dict[str, Any]] = []
+    trade_gate: Mapping[str, object],
+    diagnostics: Mapping[str, object],
+    trader_evidence: Mapping[str, object],
+    offline_eval_summary: Mapping[str, object],
+    paper_feedback: Mapping[str, object] | None,
+    regime_hint: Mapping[str, object] | None,
+    held_action_score_report: Mapping[str, object] | None,
+) -> list[JsonDict]:
+    hypotheses: list[JsonDict] = []
     if not bool(trade_gate.get("trade_enabled", True)):
         hypotheses.append(
             {
@@ -826,7 +842,7 @@ def _build_hypotheses(
     negatives = [
         item
         for item in per_trader.values()
-        if isinstance(item, dict) and float(item.get("candidate_governed_total_return") or 0.0) < 0.0
+        if isinstance(item, dict) and _json_float_or_raise(item.get("candidate_governed_total_return")) < 0.0
     ]
     if negatives and len(negatives) >= max(1, len(per_trader) // 2):
         hypotheses.append(
@@ -861,7 +877,7 @@ def _build_hypotheses(
     held_report = held_action_score_report if isinstance(held_action_score_report, dict) else {}
     held_summary = _as_dict(held_report.get("summary"))
     held_per_trader = _as_dict(held_report.get("per_trader"))
-    held_action_count = int(held_summary.get("held_action_count") or 0)
+    held_action_count = _json_int_or_raise(held_summary.get("held_action_count"))
     reduce_exit_count = 0
     keep_add_count = 0
     pressured_traders: list[str] = []
@@ -869,10 +885,10 @@ def _build_hypotheses(
         if not isinstance(node, dict):
             continue
         action_counts = _as_dict(node.get("action_hint_counts"))
-        reduce_count = int(action_counts.get("reduce") or 0)
-        exit_count = int(action_counts.get("exit") or 0)
-        keep_count = int(action_counts.get("keep") or 0)
-        add_count = int(action_counts.get("add_candidate") or 0)
+        reduce_count = _json_int_or_raise(action_counts.get("reduce"))
+        exit_count = _json_int_or_raise(action_counts.get("exit"))
+        keep_count = _json_int_or_raise(action_counts.get("keep"))
+        add_count = _json_int_or_raise(action_counts.get("add_candidate"))
         trader_reduce_exit = reduce_count + exit_count
         reduce_exit_count += trader_reduce_exit
         keep_add_count += keep_count + add_count
@@ -901,7 +917,7 @@ def generate_review_case_pack_report(
     source_lane: str = "real",
     plan_root: str | Path = Path("reports") / "trader_plans",
     output_root: str | Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     plan_root = Path(plan_root)
     out_root = Path(output_root) if output_root is not None else _default_output_root()
     review_root = out_root / "review"
@@ -1124,7 +1140,7 @@ def generate_review_case_pack_report(
         rl_step_c_system_reviews=rl_step_c_system_reviews,
     )
 
-    out = {
+    out: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ok",

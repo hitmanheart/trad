@@ -6,31 +6,41 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import get_type_hints
 
 from zservices.preflight.context_hub_mongo.index_service import (
+    ContextHubMongoDocument,
+    ContextHubMongoMirrorPayload,
+    ContextHubMongoQueryRow,
+    IndexKeys,
     build_context_hub_mongo_documents,
     mirror_context_hub_manifest_to_mongo,
+    query_context_hub_mongo_index,
 )
 
 
 class _FakeCollection:
     def __init__(self) -> None:
-        self.indexes: list[Any] = []
-        self.docs: dict[str, dict[str, Any]] = {}
+        self.indexes: list[tuple[IndexKeys, dict[str, object]]] = []
+        self.docs: dict[str, dict[str, object]] = {}
 
-    def create_index(self, keys: Any, **kwargs: Any) -> None:
+    def create_index(self, keys: IndexKeys, **kwargs: object) -> None:
         self.indexes.append((keys, kwargs))
 
-    def replace_one(self, filter: dict[str, Any], replacement: dict[str, Any], *, upsert: bool = False) -> None:
+    def replace_one(
+        self, filter: Mapping[str, object], replacement: Mapping[str, object], *, upsert: bool = False
+    ) -> None:
         assert upsert is True
-        self.docs[str(filter["_id"])] = replacement
+        self.docs[str(filter["_id"])] = dict(replacement)
 
-    def find(self, filter: dict[str, Any], projection: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    def find(
+        self, filter: Mapping[str, object], projection: Mapping[str, object] | None = None
+    ) -> list[Mapping[str, object]]:
         return []
 
 
-def _manifest() -> dict[str, Any]:
+def _manifest() -> dict[str, object]:
     return {
         "generated_at": "2026-05-20T01:00:00+00:00",
         "status": "ok",
@@ -83,6 +93,12 @@ def test_build_context_hub_mongo_documents_keeps_metadata_only() -> None:
     assert asset_doc["formal_consumer_changed"] is False
     assert "payload" not in asset_doc
     assert "must_not_copy" not in str(asset_doc)
+
+
+def test_context_hub_mongo_public_functions_expose_typed_payload_contracts() -> None:
+    assert get_type_hints(build_context_hub_mongo_documents)["return"] == list[ContextHubMongoDocument]
+    assert get_type_hints(query_context_hub_mongo_index)["return"] == list[ContextHubMongoQueryRow]
+    assert get_type_hints(mirror_context_hub_manifest_to_mongo)["return"] is ContextHubMongoMirrorPayload
 
 
 def test_mirror_context_hub_manifest_to_mongo_supports_dry_run() -> None:

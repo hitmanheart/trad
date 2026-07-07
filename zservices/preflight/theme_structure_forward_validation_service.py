@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from statistics import median
-from typing import Any
+from typing import TypedDict, cast
 
 import pandas as pd
 
@@ -46,6 +47,114 @@ MUST_NOT_READ_AS = [
 ]
 
 
+class ForwardMetrics(TypedDict):
+    future_return: float
+    future_max_drawdown: float
+
+
+class ValidationRow(TypedDict):
+    as_of_date: str
+    theme_structure_status: str
+    member_window_segment: str
+    forward: dict[str, ForwardMetrics]
+
+
+class StatusHorizonSummary(TypedDict):
+    sample_count: int
+    avg_return: float | None
+    median_return: float | None
+    avg_max_drawdown: float | None
+    median_max_drawdown: float | None
+
+
+class StatusSummary(TypedDict):
+    status_sample_count: int
+    by_horizon: dict[str, StatusHorizonSummary]
+
+
+class BlockingPairRow(TypedDict, total=False):
+    pair: str
+    reason: str
+    return_diff_lhs_minus_rhs: float | None
+    drawdown_diff_lhs_minus_rhs: float | None
+    lhs_sample_count: int
+    rhs_sample_count: int
+    min_required_sample_count: int
+    recommended_action: str
+
+
+class BlockingPairSampleRow(TypedDict):
+    as_of_date: str
+    status: str
+    future_return: float
+    future_max_drawdown: float
+
+
+class BlockingPairSamplesPreview(TypedDict):
+    horizon: str
+    row_limit: int
+    rows: list[BlockingPairSampleRow]
+
+
+class FocusPairHorizonRow(TypedDict):
+    lhs_status: str
+    rhs_status: str
+    lhs_sample_count: int
+    rhs_sample_count: int
+    min_required_sample_count: int
+    eligible: bool
+    lhs_avg_return: float | None
+    rhs_avg_return: float | None
+    return_diff_lhs_minus_rhs: float | None
+    lhs_avg_max_drawdown: float | None
+    rhs_avg_max_drawdown: float | None
+    drawdown_diff_lhs_minus_rhs: float | None
+    direction_not_against: bool
+    evaluation_status: str
+    recommended_action: str
+
+
+class FocusPairSummary(TypedDict):
+    by_horizon: dict[str, FocusPairHorizonRow]
+
+
+class Acceptance5dSummary(TypedDict):
+    required_pair_passes: int
+    eligible_pairs: int
+    direction_not_against_pairs: int
+    insufficient_sample_pairs: int
+    direction_against_pairs: int
+    blocking_pairs: list[BlockingPairRow]
+    blocking_pair_samples_preview: dict[str, BlockingPairSamplesPreview]
+    passed: bool
+    reason: str
+    next_action: str
+
+
+class ThemeStructureForwardValidationPayload(TypedDict, total=False):
+    schema_version: str
+    generated_at: str
+    status: str
+    reason: str
+    research_only: bool
+    no_behavior_change: bool
+    formal_use_allowed: bool
+    usage_boundary: str
+    must_not_read_as: list[str]
+    member_window_segment: str
+    as_of_start: str | None
+    as_of_end: str | None
+    horizons: list[int]
+    status_counts: dict[str, int]
+    status_summary: dict[str, StatusSummary]
+    focus_pairs: dict[str, FocusPairSummary]
+    acceptance_5d: Acceptance5dSummary
+    degradation_summary: dict[str, object]
+    rules: dict[str, int]
+    input_sources: dict[str, str]
+    artifacts: dict[str, str]
+
+
 def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -77,13 +186,13 @@ def _safe_float(value: object) -> float | None:
         return None
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
+def _safe_dict(value: object) -> dict[str, object]:
     if isinstance(value, dict):
-        return value
+        return dict(cast(dict[str, object], value))
     return {}
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -121,7 +230,7 @@ def _read_index_daily(path: Path) -> pd.DataFrame:
     return out[["trade_date", "close", "low"]]
 
 
-def _forward_for_index(panel: pd.DataFrame, *, idx: int, horizon: int) -> dict[str, Any] | None:
+def _forward_for_index(panel: pd.DataFrame, *, idx: int, horizon: int) -> ForwardMetrics | None:
     if idx < 0 or idx >= len(panel):
         return None
     h = int(horizon)
@@ -154,18 +263,18 @@ def _median(values: list[float]) -> float | None:
 
 
 def _build_status_summary(
-    rows: list[dict[str, Any]],
+    rows: Sequence[ValidationRow],
     *,
     horizons: list[int],
-) -> tuple[dict[str, Any], dict[str, int]]:
-    by_status: dict[str, Any] = {}
+) -> tuple[dict[str, StatusSummary], dict[str, int]]:
+    by_status: dict[str, StatusSummary] = {}
     status_counts: dict[str, int] = {}
     for row in rows:
         status = str(row.get("theme_structure_status") or "unknown")
         status_counts[status] = int(status_counts.get(status, 0)) + 1
     for status, status_n in sorted(status_counts.items(), key=lambda item: item[0]):
         status_rows = [r for r in rows if str(r.get("theme_structure_status") or "unknown") == status]
-        by_horizon: dict[str, Any] = {}
+        by_horizon: dict[str, StatusHorizonSummary] = {}
         for horizon in horizons:
             hkey = str(int(horizon))
             returns: list[float] = []
@@ -193,13 +302,13 @@ def _build_status_summary(
 
 
 def _build_blocking_pair_samples_preview(
-    rows: list[dict[str, Any]],
+    rows: Sequence[ValidationRow],
     *,
     pair_values: list[tuple[str, str]],
-    blocking_pairs: list[dict[str, Any]],
+    blocking_pairs: Sequence[Mapping[str, object]],
     horizon_key: str,
     row_limit: int,
-) -> dict[str, Any]:
+) -> dict[str, BlockingPairSamplesPreview]:
     limit = int(max(0, row_limit))
     if limit <= 0:
         return {}
@@ -210,12 +319,12 @@ def _build_blocking_pair_samples_preview(
     }
     if not blocking_pair_keys:
         return {}
-    out: dict[str, Any] = {}
+    out: dict[str, BlockingPairSamplesPreview] = {}
     for lhs, rhs in pair_values:
         pair_key = f"{lhs}_vs_{rhs}"
         if pair_key not in blocking_pair_keys:
             continue
-        selected_rows = []
+        selected_rows: list[BlockingPairSampleRow] = []
         for row in rows:
             status = str(row.get("theme_structure_status") or "")
             if status not in {lhs, rhs}:
@@ -261,7 +370,7 @@ def generate_theme_structure_forward_validation(
     blocking_samples_preview_limit: int = 20,
     write: bool = False,
     history_keep: int = DEFAULT_HISTORY_KEEP,
-) -> dict[str, Any]:
+) -> ThemeStructureForwardValidationPayload:
     resolved_start = _normalize_iso(as_of_start)
     resolved_end = _normalize_iso(as_of_end)
     panel = _read_index_daily(index_daily_path)
@@ -280,7 +389,7 @@ def generate_theme_structure_forward_validation(
 
     horizon_values = sorted({int(x) for x in (horizons or list(DEFAULT_HORIZONS)) if int(x) > 0})
     pair_values = list(status_pairs or list(DEFAULT_STATUS_PAIRS))
-    row_pool: list[dict[str, Any]] = []
+    row_pool: list[ValidationRow] = []
     trade_dates = [str(x) for x in list(panel["trade_date"])]
     for idx, trade_date in enumerate(trade_dates):
         if resolved_start and trade_date < resolved_start:
@@ -298,7 +407,7 @@ def generate_theme_structure_forward_validation(
             continue
         if str(readout.get("member_window_segment") or "") != str(member_window_segment or ""):
             continue
-        forward: dict[str, Any] = {}
+        forward: dict[str, ForwardMetrics] = {}
         for horizon in horizon_values:
             one = _forward_for_index(panel, idx=idx, horizon=horizon)
             if one is not None:
@@ -329,31 +438,31 @@ def generate_theme_structure_forward_validation(
         }
 
     by_status, status_counts = _build_status_summary(row_pool, horizons=horizon_values)
-    focus_pairs: dict[str, Any] = {}
+    focus_pairs: dict[str, FocusPairSummary] = {}
     horizon_sample_min = {"5": int(min_samples_5d), "10": int(min_samples_10d), "20": int(min_samples_20d)}
     pass_pairs_5d = 0
     eligible_pairs_5d = 0
     insufficient_pairs_5d = 0
     direction_against_pairs_5d = 0
-    blocking_pairs_5d: list[dict[str, Any]] = []
+    blocking_pairs_5d: list[BlockingPairRow] = []
 
     for lhs, rhs in pair_values:
         pair_key = f"{lhs}_vs_{rhs}"
-        horizon_rows: dict[str, Any] = {}
+        horizon_rows: dict[str, FocusPairHorizonRow] = {}
         for horizon in horizon_values:
             hkey = str(int(horizon))
-            left_by_horizon = _safe_dict(_safe_dict(by_status.get(lhs)).get("by_horizon"))
-            right_by_horizon = _safe_dict(_safe_dict(by_status.get(rhs)).get("by_horizon"))
-            left = _safe_dict(left_by_horizon.get(hkey))
-            right = _safe_dict(right_by_horizon.get(hkey))
-            lhs_n = int(left.get("sample_count") or 0)
-            rhs_n = int(right.get("sample_count") or 0)
+            left_summary = by_status.get(lhs)
+            right_summary = by_status.get(rhs)
+            left = left_summary["by_horizon"].get(hkey) if left_summary else None
+            right = right_summary["by_horizon"].get(hkey) if right_summary else None
+            lhs_n = int(left["sample_count"]) if left else 0
+            rhs_n = int(right["sample_count"]) if right else 0
             min_required = int(horizon_sample_min.get(hkey, 0))
             eligible = lhs_n >= min_required and rhs_n >= min_required
-            ret_l = _safe_float(left.get("avg_return"))
-            ret_r = _safe_float(right.get("avg_return"))
-            dd_l = _safe_float(left.get("avg_max_drawdown"))
-            dd_r = _safe_float(right.get("avg_max_drawdown"))
+            ret_l = _safe_float(left["avg_return"]) if left else None
+            ret_r = _safe_float(right["avg_return"]) if right else None
+            dd_l = _safe_float(left["avg_max_drawdown"]) if left else None
+            dd_r = _safe_float(right["avg_max_drawdown"]) if right else None
             return_diff = None if ret_l is None or ret_r is None else float(ret_l - ret_r)
             drawdown_diff = None if dd_l is None or dd_r is None else float(dd_l - dd_r)
             direction_not_against = bool(
@@ -439,7 +548,7 @@ def generate_theme_structure_forward_validation(
         horizon_key="5",
         row_limit=int(blocking_samples_preview_limit),
     )
-    acceptance_5d = {
+    acceptance_5d: Acceptance5dSummary = {
         "required_pair_passes": int(required_5d_pair_passes),
         "eligible_pairs": int(eligible_pairs_5d),
         "direction_not_against_pairs": int(pass_pairs_5d),
@@ -456,7 +565,7 @@ def generate_theme_structure_forward_validation(
         "next_action": acceptance_next_action,
     }
 
-    payload: dict[str, Any] = {
+    payload: ThemeStructureForwardValidationPayload = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ready",

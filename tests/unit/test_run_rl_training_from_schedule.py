@@ -269,6 +269,42 @@ def test_build_trader_plan_context_single_repeat_with_explicit_reuse_marks_same_
     assert repeat_plan[0]["repeat_selection_mode"] == "same_pool"
 
 
+def test_build_trader_plan_context_marks_selection_artifact_path_as_reuse() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    selection_path = (
+        "/app/runtime_data/experiments/optuna/study/trial_runtime/trial_000/"
+        "training_runs/rl_trend_trial/selection_symbols.json"
+    )
+    cfg = {
+        "window_days": 365,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+        "selection_artifact_path": selection_path,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="batch_selection_artifact",
+        as_of_date="2026-07-03",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["selection_reuse_required"] is True
+    assert meta["selection_artifact_path"] == selection_path
+    assert "选股池=复用" in str(meta["selection_reuse_summary_line"])
+    assert selection_path in str(meta["selection_reuse_summary_line"])
+    assert planned["meta"]["selection_reuse_required"] is True
+    assert planned["repeat_plan"][0]["repeat_selection_mode"] == "same_pool"
+    assert repeat_plan[0]["repeat_selection_mode"] == "same_pool"
+
+
 def test_build_trader_plan_context_current_formal_baseline_align_forces_scratch_confirm_and_baseline_manifest(
     tmp_path, monkeypatch
 ) -> None:
@@ -354,6 +390,48 @@ def test_compare_baseline_current_window_preflight_blocks_stale_baseline(tmp_pat
     assert out["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
     assert out["current_as_of_date"] == "2026-06-22"
     assert out["mismatches"][0]["compare_baseline_as_of_date"] == "2026-06-20"
+
+
+def test_resolve_compare_baseline_manifest_metadata_reads_optuna_trial_run_id(
+    tmp_path, monkeypatch
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    baseline_manifest = (
+        tmp_path
+        / "runtime_data"
+        / "experiments"
+        / "optuna"
+        / "study_a"
+        / "trial_runtime"
+        / "trial_000"
+        / "training_runs"
+        / "rl_trend_trial"
+        / "manifest.json"
+    )
+    baseline_manifest.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_trend_trial",
+                "as_of_date": "2026-07-03",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    manifest_path, as_of_date = mod._resolve_compare_baseline_manifest_metadata_from_run_id(
+        "rl_trend_trial"
+    )
+
+    assert (
+        manifest_path
+        == "/app/runtime_data/experiments/optuna/study_a/trial_runtime/trial_000/training_runs/rl_trend_trial/manifest.json"
+    )
+    assert as_of_date == "2026-07-03"
 
 
 def test_build_training_preflight_or_blocked_short_circuits_on_stale_compare_baseline(

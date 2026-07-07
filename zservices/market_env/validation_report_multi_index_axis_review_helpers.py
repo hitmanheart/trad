@@ -6,31 +6,35 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
 
 from zservices.market_env.validation_report_utils import _safe_float
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _as_dict(value: object) -> dict[str, Any]:
+
+def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _build_market_env_five_axis_acceptance_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_market_env_five_axis_acceptance_review(report: Mapping[str, object]) -> JsonDict:
     priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
     trend_transition = _as_dict(report.get("market_env_trend_transition_mainline_review"))
     confidence_funnel = _as_dict(report.get("confidence_stability_axis_funnel_review"))
     location_review = _as_dict(report.get("location_axis_standalone_validation_review"))
     market_sector = _as_dict(report.get("market_sector_state_framework_review"))
     axis_rows = _as_list(priority.get("axis_rows"))
-    axis_by_id = {
-        str(row.get("axis_id") or ""): row
-        for row in axis_rows
-        if isinstance(row, dict) and str(row.get("axis_id") or "")
-    }
+    axis_by_id: dict[str, JsonDict] = {}
+    for row in axis_rows:
+        source_row = _as_dict(row)
+        axis_id_value = str(source_row.get("axis_id") or "")
+        if axis_id_value:
+            axis_by_id[axis_id_value] = source_row
     readiness_rank = {
         "candidate_observing": 0,
         "research_only_needs_rl_ablation_or_contract": 1,
@@ -68,7 +72,7 @@ def _build_market_env_five_axis_acceptance_review(report: dict[str, Any]) -> dic
             "next_decision": "先补只读验证；补不齐则放弃正式化。",
         },
     }
-    acceptance_rows: list[dict[str, Any]] = []
+    acceptance_rows: JsonRows = []
     blocker_counts: dict[str, int] = {}
     for axis_id, axis_name, human_read in axis_order:
         source = _as_dict(axis_by_id.get(axis_id))
@@ -132,8 +136,13 @@ def _build_market_env_five_axis_acceptance_review(report: dict[str, Any]) -> dic
                 "_rank_for_summary": rank,
             }
         )
-    worst_rank = max((int(row.get("_rank_for_summary") or 0) for row in acceptance_rows), default=3)
-    best_rank = min((int(row.get("_rank_for_summary") or 3) for row in acceptance_rows), default=3)
+    rank_values: list[int] = []
+    for row in acceptance_rows:
+        rank_value = _safe_float(row.get("_rank_for_summary"))
+        if rank_value is not None:
+            rank_values.append(int(rank_value))
+    worst_rank = max(rank_values, default=3)
+    best_rank = min(rank_values, default=3)
     axis_counts_by_status: dict[str, int] = {}
     for row in acceptance_rows:
         row.pop("_rank_for_summary", None)
@@ -215,17 +224,16 @@ def _build_market_env_five_axis_acceptance_review(report: dict[str, Any]) -> dic
     }
 
 
-def _build_four_weak_axis_evaluation_method_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_four_weak_axis_evaluation_method_review(report: Mapping[str, object]) -> JsonDict:
     priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
     acceptance = _as_dict(report.get("market_env_five_axis_acceptance_review"))
     flatness = _as_dict(report.get("confidence_probability_flatness_calibration_review"))
     transition_profile = _as_dict(report.get("transition_axis_miss_false_positive_profile_review"))
     boundary = _as_dict(report.get("market_env_four_axis_boundary_candidate_review"))
-    axis_rows = {
-        str(row.get("axis_id") or ""): row
-        for row in _as_list(priority.get("axis_rows"))
-        if isinstance(row, dict)
-    }
+    axis_rows: dict[str, JsonDict] = {}
+    for row in _as_list(priority.get("axis_rows")):
+        source_row = _as_dict(row)
+        axis_rows[str(source_row.get("axis_id") or "")] = source_row
     trend_axis = _as_dict(axis_rows.get("trend_axis"))
     volatility_axis = _as_dict(axis_rows.get("volatility_axis"))
     transition_axis = _as_dict(axis_rows.get("transition_axis"))
@@ -314,17 +322,16 @@ def _build_four_weak_axis_evaluation_method_review(report: dict[str, Any]) -> di
     }
 
 
-def _build_market_env_trend_transition_mainline_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_market_env_trend_transition_mainline_review(report: Mapping[str, object]) -> JsonDict:
     summary = _as_dict(report.get("summary"))
     priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
     transition = _as_dict(report.get("transition_axis_weak_label_review"))
     framework = _as_dict(report.get("market_sector_state_framework_review"))
     consensus = _as_dict(report.get("multi_index_axis_consensus_review"))
-    axis_rows_by_id = {
-        str(row.get("axis_id") or ""): row
-        for row in _as_list(priority.get("axis_rows"))
-        if isinstance(row, dict)
-    }
+    axis_rows_by_id: dict[str, JsonDict] = {}
+    for row in _as_list(priority.get("axis_rows")):
+        source_row = _as_dict(row)
+        axis_rows_by_id[str(source_row.get("axis_id") or "")] = source_row
     semantic_agreement = _safe_float(summary.get("semantic_agreement_rate_mean"))
     turn_capture = _safe_float(summary.get("turn_capture_rate_mean"))
     turn_false_positive = _safe_float(transition.get("turn_false_positive_rate_mean"))

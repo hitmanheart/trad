@@ -1,7 +1,10 @@
 import json
 from pathlib import Path
+from typing import get_type_hints
 
 from zservices.preflight.d1d2_evidence_chain_service import (
+    D1D2EvidenceChainIssueSummary,
+    D1D2EvidenceChainReport,
     generate_d1d2_evidence_chain_report,
     summarize_d1d2_evidence_chain_issues,
 )
@@ -39,6 +42,11 @@ def _write_final_only_plan(day: str) -> None:
             },
         },
     )
+
+
+def test_d1d2_evidence_chain_public_return_contracts_are_typed() -> None:
+    assert get_type_hints(generate_d1d2_evidence_chain_report)["return"] is D1D2EvidenceChainReport
+    assert get_type_hints(summarize_d1d2_evidence_chain_issues)["return"] is D1D2EvidenceChainIssueSummary
 
 
 def test_d1d2_evidence_chain_ok_but_offline_eval_missing_is_warning(tmp_path, monkeypatch):

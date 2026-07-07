@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import math
-from typing import Any, Protocol
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
@@ -28,18 +28,39 @@ MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
     "trend_down",
     "neutral",
 )
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class _ValidationConfigLike(Protocol):
     low_confidence_threshold: float
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
+
+
+def _json_int(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return int(value)
+    if isinstance(value, float) and math.isfinite(value):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return 0
+    return 0
+
+
+def _string_list(value: object) -> list[str]:
+    return [str(item) for item in _as_list(value)]
 
 
 def _compute_run_lengths(values: pd.Series) -> list[int]:
@@ -61,7 +82,7 @@ def _compute_run_lengths(values: pd.Series) -> list[int]:
     return runs
 
 
-def _summarize_run_lengths(values: pd.Series) -> dict[str, Any]:
+def _summarize_run_lengths(values: pd.Series) -> JsonDict:
     runs = _compute_run_lengths(values)
     if not runs:
         return {
@@ -94,7 +115,7 @@ def _label_vs_proxy_metrics(
     volatility: pd.Series,
     low_confidence_threshold: float,
     top2_margin: pd.Series | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     aligned = pd.DataFrame(
         {
             "label": labels.map(_normalize_env_label),
@@ -140,11 +161,11 @@ def _label_vs_proxy_metrics(
 def _metric_delta_row(
     *,
     metric_id: str,
-    baseline: dict[str, Any],
-    candidate: dict[str, Any],
+    baseline: JsonDict,
+    candidate: JsonDict,
     prefer: str,
     axis_id: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     left = _safe_float(baseline.get(metric_id))
     right = _safe_float(candidate.get(metric_id))
     delta = float(right - left) if left is not None and right is not None else None
@@ -169,13 +190,13 @@ def _metric_delta_row(
 
 
 def _build_recent_probability_state_no_write_evaluation_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     by_index_symbol = _as_dict(report.get("by_index_symbol"))
     summary = _as_dict(report.get("summary"))
     transition = _as_dict(report.get("transition_axis_weak_label_review"))
     confidence = _as_dict(report.get("confidence_system_review"))
-    index_rows: list[dict[str, Any]] = []
+    index_rows: JsonRows = []
     for symbol, payload in by_index_symbol.items():
         if not isinstance(payload, dict) or str(payload.get("status") or "") != "ok":
             continue
@@ -287,7 +308,7 @@ def _build_recent_probability_state_no_write_evaluation_review(
     }
 
 
-def _build_market_env_input_probability_consistency_review(report: dict[str, Any]) -> dict[str, Any]:
+def _build_market_env_input_probability_consistency_review(report: JsonDict) -> JsonDict:
     inputs = _as_dict(report.get("inputs"))
     trace = _as_dict(report.get("source_traceability_gap_review"))
     confidence = _as_dict(report.get("confidence_system_review"))
@@ -386,8 +407,8 @@ def _build_market_env_input_probability_consistency_review(report: dict[str, Any
 
 
 def _build_market_env_axis_probability_contract_design_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     consistency = _as_dict(report.get("market_env_input_probability_consistency_review"))
     priority = _as_dict(report.get("market_env_axis_accuracy_priority_review"))
     observation = _as_dict(report.get("axis_observation_candidate_spec_review"))
@@ -500,7 +521,7 @@ def _build_market_env_axis_probability_contract_design_review(
     }
 
 
-def _probability_observation_shape(distribution: dict[str, float]) -> dict[str, Any]:
+def _probability_observation_shape(distribution: dict[str, float]) -> JsonDict:
     sorted_items = sorted(
         [(str(label), float(prob)) for label, prob in distribution.items()],
         key=lambda item: item[1],
@@ -537,12 +558,12 @@ def _probability_observation_shape(distribution: dict[str, float]) -> dict[str, 
 def _build_market_env_probability_observation_candidate_rows_review(
     *,
     frames_by_symbol: dict[str, pd.DataFrame],
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     contract = _as_dict(report.get("market_env_axis_probability_contract_design_review"))
     observation_spec = _as_dict(report.get("axis_observation_candidate_spec_review"))
-    sample_rows: list[dict[str, Any]] = []
-    by_index: list[dict[str, Any]] = []
+    sample_rows: JsonRows = []
+    by_index: JsonRows = []
     total_rows = 0
     parsed_rows = 0
     required_fact_fields = [
@@ -568,7 +589,7 @@ def _build_market_env_probability_observation_candidate_rows_review(
         missing_fact_fields = [field for field in required_fact_fields if field not in frame.columns]
         index_total = int(len(frame))
         index_parsed = 0
-        rows_for_sampling: list[dict[str, Any]] = []
+        rows_for_sampling: JsonRows = []
         if probability_column is not None:
             for idx, raw_distribution in frame[probability_column].items():
                 distribution = _parse_probability_distribution(raw_distribution)
@@ -576,7 +597,7 @@ def _build_market_env_probability_observation_candidate_rows_review(
                     continue
                 index_parsed += 1
                 shape = _probability_observation_shape(distribution)
-                row = {
+                row: JsonDict = {
                     "index_symbol": str(symbol),
                     "trade_date": (
                         str(pd.Timestamp(str(frame.at[idx, "trade_date"])).date())
@@ -715,8 +736,8 @@ def _build_market_env_probability_observation_candidate_rows_review(
 
 
 def _build_market_env_probability_vs_label_offline_ablation_design_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     probability_rows = _as_dict(report.get("market_env_probability_observation_candidate_rows_review"))
     contract = _as_dict(report.get("market_env_axis_probability_contract_design_review"))
     method = _as_dict(report.get("four_weak_axis_evaluation_method_review"))
@@ -724,8 +745,8 @@ def _build_market_env_probability_vs_label_offline_ablation_design_review(
     observation_spec = _as_dict(report.get("axis_observation_candidate_spec_review"))
     coverage = _as_dict(probability_rows.get("coverage_read"))
     probability_coverage = _safe_float(coverage.get("probability_distribution_available_rate"))
-    row_count = int(coverage.get("row_count_total") or 0)
-    parsed_count = int(coverage.get("parsed_probability_count") or 0)
+    row_count = _json_int(coverage.get("row_count_total"))
+    parsed_count = _json_int(coverage.get("parsed_probability_count"))
     data_ready = bool(probability_coverage is not None and probability_coverage >= 0.95 and parsed_count > 0)
     status = "design_ready" if data_ready else "blocked_by_probability_candidate_data"
     return {
@@ -863,13 +884,13 @@ def _build_market_env_probability_vs_label_offline_ablation_design_review(
 def _build_market_env_probability_vs_label_offline_ablation_readout_review(
     *,
     frames_by_symbol: dict[str, pd.DataFrame],
-    report: dict[str, Any],
+    report: JsonDict,
     config: _ValidationConfigLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     design = _as_dict(report.get("market_env_probability_vs_label_offline_ablation_design_review"))
     baseline_frames: list[pd.DataFrame] = []
     candidate_frames: list[pd.DataFrame] = []
-    by_index: list[dict[str, Any]] = []
+    by_index: JsonRows = []
     for symbol, frame in frames_by_symbol.items():
         if not isinstance(frame, pd.DataFrame) or frame.empty:
             by_index.append({"index_symbol": str(symbol), "status": "no_data"})
@@ -893,7 +914,7 @@ def _build_market_env_probability_vs_label_offline_ablation_readout_review(
                 }
             )
             continue
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         for idx, raw_distribution in frame[probability_column].items():
             distribution = _parse_probability_distribution(raw_distribution)
             if not distribution:
@@ -1027,7 +1048,7 @@ def _build_market_env_probability_vs_label_offline_ablation_readout_review(
     ]
     improved_count = int(sum(1 for item in improvements if item is True))
     worsened_count = int(sum(1 for item in improvements if item is False))
-    status = "readout_ready" if int(candidate_metrics.get("sample_count") or 0) > 0 else "no_candidate_rows"
+    status = "readout_ready" if _json_int(candidate_metrics.get("sample_count")) > 0 else "no_candidate_rows"
     proceed = bool(status == "readout_ready" and improved_count > 0 and worsened_count <= 2)
     return {
         "review_version": "market_env_probability_vs_label_offline_ablation_readout_review_v1",
@@ -1074,7 +1095,7 @@ def _build_market_env_probability_vs_label_offline_ablation_readout_review(
     }
 
 
-def _build_rl_observation_probability_schema_precheck() -> dict[str, Any]:
+def _build_rl_observation_probability_schema_precheck() -> JsonDict:
     probability_fields = [
         f"market_env_prob_{label}" for label in MARKET_ENV_PROBABILITY_LABEL_ORDER
     ]
@@ -1185,17 +1206,15 @@ def _build_rl_observation_probability_schema_precheck() -> dict[str, Any]:
 
 
 def _build_rl_observation_probability_candidate_feature_row(
-    row: dict[str, Any],
+    row: JsonDict,
     *,
-    candidate_contract: dict[str, Any],
-) -> dict[str, Any]:
+    candidate_contract: JsonDict,
+) -> JsonDict:
     distribution = _as_dict(row.get("probability_distribution"))
     shape = _as_dict(row.get("probability_shape"))
     facts = _as_dict(row.get("five_axis_candidate_facts"))
-    probability_fields = [
-        str(name) for name in list(candidate_contract.get("probability_fields") or [])
-    ]
-    label_order = [str(label) for label in list(candidate_contract.get("probability_label_order") or [])]
+    probability_fields = _string_list(candidate_contract.get("probability_fields"))
+    label_order = _string_list(candidate_contract.get("probability_label_order"))
     values: dict[str, float] = {}
     missing_probability = False
     for field_name, label in zip(probability_fields, label_order, strict=False):
@@ -1243,7 +1262,7 @@ def _build_rl_observation_probability_candidate_feature_row(
             (confidence or 0.0) + (top2_margin or 0.0) - (entropy or 0.0)
         ),
     }
-    for field_name in list(candidate_contract.get("candidate_axis_fact_fields") or []):
+    for field_name in _string_list(candidate_contract.get("candidate_axis_fact_fields")):
         values[str(field_name)] = float(axis_values.get(str(field_name), 0.0))
     return {
         "index_symbol": row.get("index_symbol"),
@@ -1256,8 +1275,8 @@ def _build_rl_observation_probability_candidate_feature_row(
 
 
 def _build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     migration = _as_dict(report.get("probability_market_unification_migration_audit_review"))
     migration_design = _as_dict(migration.get("formal_consumer_migration_and_label_deletion_design"))
     precheck = _as_dict(migration_design.get("rl_observation_probability_schema_precheck"))
@@ -1267,13 +1286,11 @@ def _build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
     coverage = _as_dict(candidate_rows.get("coverage_read"))
     coverage_rate = _safe_float(coverage.get("probability_distribution_available_rate"))
     missing_rate = None if coverage_rate is None else round(max(0.0, 1.0 - coverage_rate), 6)
-    probability_label_order = [
-        str(label) for label in list(candidate_contract.get("probability_label_order") or [])
-    ]
+    probability_label_order = _string_list(candidate_contract.get("probability_label_order"))
     candidate_feature_count = (
-        len(list(candidate_contract.get("probability_fields") or []))
-        + len(list(candidate_contract.get("probability_diagnostic_fields") or []))
-        + len(list(candidate_contract.get("candidate_axis_fact_fields") or []))
+        len(_string_list(candidate_contract.get("probability_fields")))
+        + len(_string_list(candidate_contract.get("probability_diagnostic_fields")))
+        + len(_string_list(candidate_contract.get("candidate_axis_fact_fields")))
     )
     feature_count_delta = int(candidate_feature_count - REMOVED_LEGACY_MARKET_ENV_NUMERIC_FEATURE_COUNT)
     probability_label_order_ok = probability_label_order == list(MARKET_ENV_PROBABILITY_LABEL_ORDER)
@@ -1322,14 +1339,14 @@ def _build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
                 "candidate_observation_schema_version"
             ),
             "feature_names": [
-                *[str(name) for name in list(candidate_contract.get("probability_fields") or [])],
+                * _string_list(candidate_contract.get("probability_fields")),
                 *[
                     str(name)
-                    for name in list(candidate_contract.get("probability_diagnostic_fields") or [])
+                    for name in _string_list(candidate_contract.get("probability_diagnostic_fields"))
                 ],
                 *[
                     str(name)
-                    for name in list(candidate_contract.get("candidate_axis_fact_fields") or [])
+                    for name in _string_list(candidate_contract.get("candidate_axis_fact_fields"))
                 ],
             ],
             "feature_count": int(candidate_feature_count),
@@ -1392,8 +1409,8 @@ def _build_rl_observation_probability_vs_legacy_offline_ablation_design_review(
 
 
 def _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     design = _as_dict(report.get("rl_observation_probability_vs_legacy_offline_ablation_design_review"))
     generic_readout = _as_dict(report.get("market_env_probability_vs_label_offline_ablation_readout_review"))
     baseline_metrics = _as_dict(generic_readout.get("baseline_label_metrics"))
@@ -1512,14 +1529,14 @@ def _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review(
 
 
 def _build_probability_market_unification_migration_audit_review(
-    report: dict[str, Any],
-) -> dict[str, Any]:
+    report: JsonDict,
+) -> JsonDict:
     contract = _as_dict(report.get("market_env_axis_probability_contract_design_review"))
     candidate_rows = _as_dict(report.get("market_env_probability_observation_candidate_rows_review"))
     readout = _as_dict(report.get("market_env_probability_vs_label_offline_ablation_readout_review"))
     coverage = _as_dict(candidate_rows.get("coverage_read"))
     verdict = _as_dict(readout.get("verdict"))
-    formal_consumers: list[dict[str, Any]] = []
+    formal_consumers: JsonRows = []
     deletion_batches = [
         {
             "batch_id": "batch_0_wording_cleanup_only",

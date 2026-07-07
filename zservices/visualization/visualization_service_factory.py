@@ -5,13 +5,15 @@
 """
 
 import threading
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, cast, overload
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, ClassVar, Protocol, cast, overload
 
 from zinfra.base.factory_base import SingletonFactory
 
 if TYPE_CHECKING:
     from config.unified_config_v2 import UnifiedConfigManagerV2
+
+JsonDict = dict[str, object]
 
 
 class _ConfigManagerLike(Protocol):
@@ -22,6 +24,12 @@ class _VisualizationServiceLike(Protocol):
     def initialize(self) -> bool: ...
 
     def shutdown(self) -> None: ...
+
+
+def _dict_value(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 def get_config_manager() -> "UnifiedConfigManagerV2":
@@ -75,7 +83,7 @@ class _HybridGetInstance:
         # instance access: factory.get_instance()
         def _get_service_instance(
             self: object | None = None,
-            config: dict[str, Any] | None = None,
+            config: Mapping[str, object] | None = None,
             config_manager: _ConfigManagerLike | None = None,
             **kwargs: object,
         ) -> _VisualizationServiceLike:
@@ -126,7 +134,7 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
 
     def get_or_create_service(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: _ConfigManagerLike | None = None,
         **kwargs: object,
     ) -> _VisualizationServiceLike:
@@ -141,7 +149,7 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
 
     def _get_or_create_service(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: _ConfigManagerLike | None = None,
         **kwargs: object,
     ) -> _VisualizationServiceLike:
@@ -175,11 +183,11 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
             except (RuntimeError, TypeError, ValueError, AttributeError):
                 cfg_manager = None
 
-            cfg: dict[str, Any] | None = None
+            cfg: JsonDict | None = None
             if cfg_manager is not None and hasattr(cfg_manager, "get_config"):
                 try:
                     loaded = cfg_manager.get_config("visualization_service")
-                    cfg = loaded if isinstance(loaded, dict) else None
+                    cfg = _dict_value(loaded) if isinstance(loaded, dict) else None
                 except (RuntimeError, TypeError, ValueError, AttributeError):
                     cfg = None
 
@@ -188,11 +196,11 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
             self._service = service
             return service
 
-    def get_config(self) -> dict[str, Any]:
+    def get_config(self) -> JsonDict:
         """获取工厂配置
 
         Returns:
-            Dict[str, Any]: 工厂配置字典
+            JsonDict: 工厂配置字典
         """
         return {
             "service_class": "VisualizationService",
@@ -221,15 +229,15 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
         }
 
     # 契约别名（历史命名）
-    def get_service_config(self) -> dict[str, Any]:
+    def get_service_config(self) -> JsonDict:
         return self.get_config()
 
-    def validate_service_config(self, config: dict[str, Any]) -> bool:
+    def validate_service_config(self, config: Mapping[str, object]) -> bool:
         return self.validate_config(config)
 
     def _create_instance(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: _ConfigManagerLike | None = None,
         **kwargs: object,
     ) -> _VisualizationServiceLike:
@@ -266,7 +274,7 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
             self._logger.error("创建可视化服务实例失败: %s", e)
             raise
 
-    def _merge_config(self, user_config: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _merge_config(self, user_config: Mapping[str, object] | None = None) -> JsonDict:
         """合并配置
 
         Args:
@@ -276,7 +284,7 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
             合并后的配置字典
         """
         factory_config = self.get_config()
-        default_config = factory_config.get("default_config", {})
+        default_config = _dict_value(factory_config.get("default_config"))
 
         if user_config is None:
             return default_config
@@ -287,7 +295,7 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
 
         return merged_config
 
-    def _deep_merge(self, base: dict[str, Any], update: dict[str, Any]) -> None:
+    def _deep_merge(self, base: JsonDict, update: Mapping[str, object]) -> None:
         """深度合并字典
 
         Args:
@@ -295,12 +303,15 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
             update: 更新字典
         """
         for key, value in update.items():
-            if key in base and isinstance(base[key], dict) and isinstance(value, dict):
-                self._deep_merge(base[key], value)
+            base_value = base.get(key)
+            if isinstance(base_value, dict) and isinstance(value, dict):
+                nested = _dict_value(base_value)
+                self._deep_merge(nested, _dict_value(value))
+                base[str(key)] = nested
             else:
-                base[key] = value
+                base[str(key)] = value
 
-    def validate_config(self, config: dict[str, Any]) -> bool:
+    def validate_config(self, config: Mapping[str, object]) -> bool:
         """验证配置
 
         Args:
@@ -311,29 +322,29 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
         """
         try:
             # 先与默认配置合并，避免调用方仅提供增量时触发缺少必需项
-            config = self._merge_config(config)
+            merged_config = self._merge_config(config)
 
             # 验证必需的配置项
             required_keys = ["chart_types", "performance", "rendering"]
             for key in required_keys:
-                if key not in config:
+                if key not in merged_config:
                     self._logger.warning("配置验证失败: 缺少必需的配置项 %s", key)
                     return False
 
             # 验证图表类型配置
-            chart_types = config.get("chart_types", {})
+            chart_types = merged_config.get("chart_types", {})
             if not isinstance(chart_types, dict):
                 self._logger.warning("配置验证失败: chart_types 必须是字典")
                 return False
 
             # 验证性能配置
-            performance = config.get("performance", {})
+            performance = merged_config.get("performance", {})
             if not isinstance(performance, dict):
                 self._logger.warning("配置验证失败: performance 必须是字典")
                 return False
 
             # 验证渲染配置
-            rendering = config.get("rendering", {})
+            rendering = merged_config.get("rendering", {})
             if not isinstance(rendering, dict):
                 self._logger.warning("配置验证失败: rendering 必须是字典")
                 return False
@@ -344,7 +355,7 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
             self._logger.error("配置验证失败: %s", e)
             return False
 
-    def get_service_info(self) -> dict[str, Any]:
+    def get_service_info(self) -> JsonDict:
         """获取服务信息
 
         Returns:

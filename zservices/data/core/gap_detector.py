@@ -7,14 +7,14 @@
 
 from zinfra.logging import get_logger
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from enum import Enum
-from typing import Any, List, Optional
 
 from share.types.business.data_types import DataType
-from zservices.data.core.metadata_manager import MetadataManager
+from zservices.data.core.metadata_manager import MetadataIndex, MetadataManager
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
 
 
 # ========== 数据结构定义 ==========
@@ -62,7 +62,7 @@ class DataGap:
     reason: str  # 缺口原因
     suggestion: str  # 建议操作
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "data_type": self.data_type,
             "symbol": self.symbol,
@@ -85,7 +85,7 @@ class GapAnalysisResult:
     data_type: str  # 数据类型
     total_symbols: int  # 总标的数
     total_gaps: int  # 总缺口数
-    gaps: List[DataGap]  # 缺口列表
+    gaps: list[DataGap]  # 缺口列表
     estimated_volume_mb: float  # 预估总数据量
     estimated_time_minutes: float  # 预估总下载时间
     gate_decision: GateDecision  # Gate决策
@@ -110,7 +110,7 @@ class GapDetector:
     def detect_gaps(
         self,
         data_type: DataType,
-        symbols: List[str],
+        symbols: list[str],
         start_date: str,
         end_date: str,
     ) -> GapAnalysisResult:
@@ -144,11 +144,11 @@ class GapDetector:
             )
 
     def _detect_symbol_based_gaps(
-        self, data_type: DataType, symbols: List[str], start_date: str, end_date: str
+        self, data_type: DataType, symbols: list[str], start_date: str, end_date: str
     ) -> GapAnalysisResult:
         """检测Symbol-based数据缺口（策略A）"""
-        all_gaps = []
-        metadata_index: dict[str, dict[str, Any]] = {}
+        all_gaps: list[DataGap] = []
+        metadata_index: MetadataIndex = {}
         try:
             metadata_index = self.metadata_manager.get_index_mapping(data_type)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
@@ -194,10 +194,10 @@ class GapDetector:
         start_date: str,
         end_date: str,
         *,
-        metadata_index: dict[str, dict[str, Any]] | None = None,
-    ) -> List[DataGap]:
+        metadata_index: MetadataIndex | None = None,
+    ) -> list[DataGap]:
         """检测单个标的的缺口"""
-        gaps = []
+        gaps: list[DataGap] = []
 
         # 1. 获取元数据
         metadata = (
@@ -227,8 +227,8 @@ class GapDetector:
             return gaps
 
         # 2. 检查是否有缺口
-        meta_start_date = metadata.get("start_date")
-        meta_end_date = metadata.get("end_date")
+        meta_start_date = str(metadata.get("start_date") or "")
+        meta_end_date = str(metadata.get("end_date") or "")
 
         if not meta_start_date or not meta_end_date:
             # 元数据不完整

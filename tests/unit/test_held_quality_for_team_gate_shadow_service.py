@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, get_type_hints
 
+from zservices.preflight import held_quality_for_team_gate_shadow_service
 from zservices.preflight.held_quality_for_team_gate_shadow_service import (
     build_held_quality_for_team_gate_shadow_summary,
     generate_held_quality_for_team_gate_shadow,
@@ -19,6 +20,13 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
+def test_held_quality_shadow_keeps_typed_readout_boundaries() -> None:
+    generate_hints = get_type_hints(generate_held_quality_for_team_gate_shadow)
+    summary_hints = get_type_hints(build_held_quality_for_team_gate_shadow_summary)
+    assert generate_hints["return"] is held_quality_for_team_gate_shadow_service.HeldQualityShadowPayload
+    assert summary_hints["return"] is held_quality_for_team_gate_shadow_service.HeldQualityShadowCompactSummary
 
 
 def test_generate_held_quality_shadow_aggregates_trader_level_only(tmp_path: Path) -> None:

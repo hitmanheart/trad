@@ -79,7 +79,7 @@ def _display_day_token(day: str) -> str:
     return f"{token[:4]}-{token[4:6]}-{token[6:]}"
 
 
-def _is_empty_provider_failure(row: dict[str, Any]) -> bool:
+def _is_empty_provider_failure(row: JsonDict) -> bool:
     error = str(row.get("error") or "").strip().lower()
     return "empty provider result" in error or "returned empty" in error
 
@@ -122,7 +122,7 @@ def _build_focus_delay_alert(
     recent_open_days: list[str],
     missing_reason: str | None = None,
     readonly: bool = False,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     expected = _normalize_day_token(expected_day)
     latest = _normalize_day_token(latest_day)
     recent = [_normalize_day_token(day) for day in recent_open_days if _normalize_day_token(day)]
@@ -264,7 +264,7 @@ class DataDownloadWebService:
         if not isinstance(data_root, Path):
             data_root = Path("trad_data") / "unified" / "raw"
 
-        metadata_index: dict[str, Any] = {}
+        metadata_index: JsonDict = {}
         if mm is not None:
             try:
                 metadata_index = mm.get_index_mapping(DataType.CYQ_PERF)
@@ -320,9 +320,9 @@ class DataDownloadWebService:
         trade_date: str,
         symbols: list[str],
         force: bool = False,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """对基础池里本地尚未建档的 cyq 标的做一次历史补齐。"""
-        diag: dict[str, Any] = {
+        diag: JsonDict = {
             "status": "skipped",
             "trade_date": str(trade_date),
             "scope": "base_stock_pool_missing_local_files",
@@ -367,7 +367,7 @@ class DataDownloadWebService:
             diag["end_date"] = trade_dt.strftime("%Y-%m-%d")
             return diag
 
-    def get_today_status(self) -> dict[str, Any]:
+    def get_today_status(self) -> JsonDict:
         """获取今日更新状态
 
         Returns:
@@ -379,16 +379,16 @@ class DataDownloadWebService:
     def get_metadata_status_summary(
         self,
         data_types: list[DataType | str] | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         """为页面层提供 unified metadata 只读状态摘要；不触发下载。"""
         status_service = UnifiedDataStatusService()
         status_service.metadata_manager = self.metadata_manager
         return status_service.get_metadata_status_summary(data_types=data_types)
 
-    def get_focus_data_alerts(self) -> list[dict[str, Any]]:
+    def get_focus_data_alerts(self) -> JsonRows:
         """构建下载监控重点提醒：把 margin 的滞后单独抬出来。"""
         raw_cov_path = Path("runtime_data") / "raw_snapshot_coverage_last.json"
-        raw_cov: dict[str, Any] = {}
+        raw_cov: JsonDict = {}
         if raw_cov_path.exists():
             try:
                 raw_cov = json.loads(raw_cov_path.read_text(encoding="utf-8"))
@@ -412,7 +412,7 @@ class DataDownloadWebService:
             for row in rows
             if isinstance(row, dict)
         }
-        alerts: list[dict[str, Any]] = []
+        alerts: JsonRows = []
 
         margin_row = by_type.get(DataType.MARGIN.value)
         if isinstance(margin_row, dict):
@@ -439,7 +439,7 @@ class DataDownloadWebService:
 
         return alerts
 
-    def get_active_data_download_runtime_status(self) -> dict[str, Any]:
+    def get_active_data_download_runtime_status(self) -> JsonDict:
         """读取当前正式 scheduler 的活跃下载状态（供 UI 置灰/提示使用）。"""
         try:
             from zservices.jobs.data_update_scheduler.task_request_inbox import (
@@ -459,7 +459,7 @@ class DataDownloadWebService:
 
             modes: set[str] = set()
             data_types: set[str] = set()
-            task_rows: list[dict[str, Any]] = []
+            task_rows: JsonRows = []
             for task in active_tasks:
                 metadata = task.get("metadata")
                 if not isinstance(metadata, dict):
@@ -512,7 +512,7 @@ class DataDownloadWebService:
                 "error": str(e),
             }
 
-    def trigger_daily_update(self, data_types: list[DataType] | None = None) -> dict[str, Any]:
+    def trigger_daily_update(self, data_types: list[DataType] | None = None) -> JsonDict:
         """手动触发当日数据更新
 
         Args:
@@ -591,7 +591,7 @@ class DataDownloadWebService:
         years: float = 3.0,
         data_types: list[DataType] | None = None,
         progress_callback: Callable[[int, int, str], None] | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """下载初始数据（近N年）
 
         Args:
@@ -716,7 +716,7 @@ class DataDownloadWebService:
             )
 
             # 1) global_versioned：只需下载一次（避免按日循环重复请求/覆盖）
-            global_results: list[dict[str, Any]] = []
+            global_results: JsonRows = []
             global_types = [
                 dt for dt in data_types if STORAGE_MODE_CONFIG.get(dt) == "global_versioned"
             ]
@@ -743,7 +743,7 @@ class DataDownloadWebService:
                     _record_global_result(dt=dt, r={}, status="failed", error=str(e))
 
             # 2) period_based：按报告期下载（例如季报财务指标），不允许按交易日循环误用
-            period_results: list[dict[str, Any]] = []
+            period_results: JsonRows = []
             period_types = [dt for dt in data_types if STORAGE_MODE_CONFIG.get(dt) == "period_based"]
 
             def _quarter_periods_between(start_dt: datetime, end_dt: datetime) -> list[str]:
@@ -801,7 +801,7 @@ class DataDownloadWebService:
                             )
 
             # 2.5) symbol-based 范围补齐：当前用于 cyq_perf 的"基础股票池初始化下载"。
-            symbol_range_results: list[dict[str, Any]] = []
+            symbol_range_results: JsonRows = []
             symbol_range_types = [
                 dt
                 for dt in data_types
@@ -932,7 +932,7 @@ class DataDownloadWebService:
                     "symbol_range_results": symbol_range_results,
                 }
             total_days = len(trading_days)
-            results: list[dict[str, Any]] = []
+            results: JsonRows = []
             success_count = 0
 
             for i, date in enumerate(trading_days):
@@ -1032,7 +1032,7 @@ class DataDownloadWebService:
         self,
         years_past: float = 5.0,
         months_future: int = 2,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """刷新本地交易日历 SSOT 文件（稳定、可审计）。
 
         约束：
@@ -1040,7 +1040,7 @@ class DataDownloadWebService:
         - 在线模式优先通过 Tushare trade_cal 生成完整交易日历（含未来窗口）。
 
         Returns:
-            dict[str, Any]: 与 scheduler 约定的结果结构
+            JsonDict: 与 scheduler 约定的结果结构
         """
         file_path = "trad_data/unified/trading_calendar.csv"
         version_date = datetime.now().strftime("%Y-%m-%d")
@@ -1125,7 +1125,7 @@ class DataDownloadWebService:
         _helpers.write_trading_calendar_csv(file_path=file_path, trading_days=trading_days)
 
     @staticmethod
-    def _refresh_trad_data_asset_index_for_trade_date(*, date: str) -> dict[str, Any]:
+    def _refresh_trad_data_asset_index_for_trade_date(*, date: str) -> JsonDict:
         trade_date = str(date).replace("-", "")[:8]
         client = None
         try:
@@ -1163,7 +1163,7 @@ class DataDownloadWebService:
         sample_symbols: int = 50,
         seed: int = 7,
         write_alerts: bool = True,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """Run post-download raw/meta consistency diagnostics without blocking daily update."""
         try:
             from config.path_manager import get_path_manager
@@ -1192,7 +1192,7 @@ class DataDownloadWebService:
             )
 
             raw_summary = report.get("summary")
-            summary: dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
+            summary: JsonDict = raw_summary if isinstance(raw_summary, dict) else {}
             findings_total = int(summary.get("findings_total", 0) or 0)
             types_with_findings = int(summary.get("types_with_findings", 0) or 0)
             status = "findings" if findings_total > 0 or types_with_findings > 0 else "ok"
@@ -1211,7 +1211,7 @@ class DataDownloadWebService:
 
             if write_alerts and status == "findings":
                 raw_per_type = report.get("per_type")
-                per_type: dict[str, Any] = raw_per_type if isinstance(raw_per_type, dict) else {}
+                per_type: JsonDict = raw_per_type if isinstance(raw_per_type, dict) else {}
                 finding_types = [
                     key
                     for key, item in per_type.items()
@@ -1272,7 +1272,7 @@ class DataDownloadWebService:
         data_types: list[DataType] | None = None,
         force: bool = False,
         post_process_symbol: bool = True,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """下载单日数据
 
         Args:
@@ -1330,13 +1330,13 @@ class DataDownloadWebService:
             data_types=data_types
         )
 
-        results: list[dict[str, Any]] = []
+        results: JsonRows = []
         current_data_type: DataType | None = None
         daily_update_completed = False
         try:
             for data_type in data_types:
                 current_data_type = data_type
-                history_bootstrap_diag: dict[str, Any] | None = None
+                history_bootstrap_diag: JsonDict | None = None
                 try:
                     trade_date_yyyymmdd = date.replace("-", "")  # YYYY-MM-DD -> YYYYMMDD
                     if data_type == DataType.INDEX_MINUTE_30M:
@@ -1461,7 +1461,7 @@ class DataDownloadWebService:
                         records=record_count,
                     )
 
-                    row: dict[str, Any] = {"data_type": data_type.value, "status": "success"}
+                    row: JsonDict = {"data_type": data_type.value, "status": "success"}
                     if data_type == DataType.CYQ_PERF and isinstance(history_bootstrap_diag, dict):
                         row["history_bootstrap"] = history_bootstrap_diag
                     results.append(row)
@@ -1481,7 +1481,7 @@ class DataDownloadWebService:
                         error=str(e),
                     )
 
-                    fail_row: dict[str, Any] = {
+                    fail_row: JsonDict = {
                         "data_type": data_type.value,
                         "status": "failed",
                         "error": str(e),
@@ -1544,7 +1544,7 @@ class DataDownloadWebService:
 
         # Facts-only: raw snapshot coverage audit (daily, light lookback) for early detection of missing datasets.
         # Must not block the download flow.
-        raw_cov: dict[str, Any] = {"generated": False}
+        raw_cov: JsonDict = {"generated": False}
         try:
             from zservices.preflight.raw_snapshot_coverage_audit_service import (
                 OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST,
@@ -1557,7 +1557,7 @@ class DataDownloadWebService:
                 write=True,
             )
             raw_summ = rep.get("summary")
-            summ: dict[str, Any] = raw_summ if isinstance(raw_summ, dict) else {}
+            summ: JsonDict = raw_summ if isinstance(raw_summ, dict) else {}
             raw_cov = {
                 "generated": True,
                 "status": str(rep.get("status") or ""),
@@ -1567,7 +1567,7 @@ class DataDownloadWebService:
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
             raw_cov = {"generated": False, "error": str(exc)}
 
-        metadata_consistency: dict[str, Any] = {"generated": False, "skipped": True}
+        metadata_consistency: JsonDict = {"generated": False, "skipped": True}
         if post_process_symbol:
             metadata_consistency = self._run_unified_metadata_recent_consistency_check()
 
@@ -1597,7 +1597,7 @@ class DataDownloadWebService:
         force: bool = False,
         trace_id: str | None = None,
         write_alerts: bool = True,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """Best-effort: 补齐最近 N 个交易日缺失的 STOCK 日线 date snapshot（不改变落盘口径）。
 
         业务语义（不造假）：
@@ -1618,7 +1618,7 @@ class DataDownloadWebService:
 
         from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
-        diag: dict[str, Any] = {
+        diag: JsonDict = {
             "status": "skipped",
             "end_date": str(end_date),
             "lookback_trading_days": int(lookback_trading_days or 0),
@@ -1796,7 +1796,7 @@ class DataDownloadWebService:
         force: bool = False,
         trace_id: str | None = None,
         write_alerts: bool = True,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """Best-effort: 基于 raw_snapshot_coverage_audit 修复"required_each_open_day"数据集的近期缺口。
 
         业务语义（不造假、尽量不引入第二套口径）：
@@ -1816,7 +1816,7 @@ class DataDownloadWebService:
         from share.types import DataType
         from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
-        diag: dict[str, Any] = {
+        diag: JsonDict = {
             "status": "skipped",
             "end_date": str(end_date),
             "end_day": str(end_date).replace("-", "")[:8],
@@ -1866,18 +1866,18 @@ class DataDownloadWebService:
             "adj_factor_snapshot": DataType.ADJ_FACTOR,
         }
 
-        def _summarize_audit(a: dict[str, Any] | None) -> dict[str, Any] | None:
+        def _summarize_audit(a: JsonDict | None) -> JsonDict | None:
             if not isinstance(a, dict) or not a:
                 return None
             raw_summary = a.get("summary")
-            summ: dict[str, Any] = raw_summary if isinstance(raw_summary, dict) else {}
+            summ: JsonDict = raw_summary if isinstance(raw_summary, dict) else {}
             return {
                 "status": str(a.get("status") or ""),
                 "generated_at": a.get("generated_at"),
                 "missing_required_total": summ.get("missing_required_total"),
             }
 
-        def _extract_required_missing_tail_days(a: dict[str, Any]) -> dict[str, list[str]]:
+        def _extract_required_missing_tail_days(a: JsonDict) -> dict[str, list[str]]:
             """Return dataset_key -> missing_tail_sample (only for required_each_open_day)."""
             out: dict[str, list[str]] = {}
             ds = a.get("datasets")
@@ -1897,7 +1897,7 @@ class DataDownloadWebService:
             return out
 
         # Step-1: refresh audit (facts-only SSOT).
-        audit: dict[str, Any] | None = None
+        audit: JsonDict | None = None
         try:
             from zservices.preflight.raw_snapshot_coverage_audit_service import generate_raw_snapshot_coverage_audit_report
 
@@ -1977,7 +1977,7 @@ class DataDownloadWebService:
             try:
                 res = core.download_date_snapshot(dt, trade_date=str(d), force=bool(force))
                 meta = getattr(res, "metadata", None) or {}
-                attempt: dict[str, Any] = {
+                attempt: JsonDict = {
                     "dataset_key": str(key),
                     "day": str(d),
                     "data_type": dt.value,
@@ -2003,7 +2003,7 @@ class DataDownloadWebService:
                 diag["repair_errors"].append({"dataset_key": str(key), "day": str(d), "data_type": dt.value, "error": str(exc)})
 
         # Step-3: re-audit to determine if end_day is still missing (hard signal).
-        audit2: dict[str, Any] | None = None
+        audit2: JsonDict | None = None
         try:
             from zservices.preflight.raw_snapshot_coverage_audit_service import generate_raw_snapshot_coverage_audit_report
 
@@ -2087,7 +2087,7 @@ class DataDownloadWebService:
     # 新增的 repair_recent_stock_daily_snapshot_gaps 只针对 stock_daily 快照的"近期缺口"
     # 做 best-effort 修复，且始终复用核心下载器（同一路真相源）。
 
-    def get_download_history(self, days: int = 7) -> list[dict[str, Any]]:
+    def get_download_history(self, days: int = 7) -> JsonRows:
         """获取下载历史
 
         约束（fail-fast 但不破坏 UI）：
@@ -2124,7 +2124,7 @@ class DataDownloadWebService:
                 }
             ]
 
-    def check_need_initial_download(self) -> dict[str, Any]:
+    def check_need_initial_download(self) -> JsonDict:
         """检查是否需要初始数据下载
 
         通过检查每日数据类型是否有至少3年历史数据

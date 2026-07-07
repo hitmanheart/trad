@@ -1,7 +1,7 @@
 import json
 import time
+from collections.abc import Mapping
 from functools import cache
-from typing import Any
 
 from zinfra.logging import get_logger
 
@@ -82,7 +82,7 @@ class GPTAssistant:
 
     def stock_analysis(
         self,
-        stock_data: dict[str, Any],
+        stock_data: Mapping[str, object],
         analysis_type: str = "technical",
     ) -> str | None:
         if analysis_type not in ["technical", "fundamental", "sentiment"]:
@@ -220,7 +220,7 @@ class GPTAssistant:
     def strategy_optimization(
         self,
         strategy_code: str,
-        performance_data: dict[str, Any],
+        performance_data: Mapping[str, object],
     ) -> str | None:
         try:
             system_prompt = self._get_prompt("strategy_management", "optimization")
@@ -249,7 +249,7 @@ class GPTAssistant:
             logger.error("策略优化失败: %s", e)
             return None
 
-    def market_trend_analysis(self, market_data: dict[str, Any]) -> str | None:
+    def market_trend_analysis(self, market_data: Mapping[str, object]) -> str | None:
         try:
             system_prompt = self._get_prompt("market_analysis", "trend")
             if not system_prompt:

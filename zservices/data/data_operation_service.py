@@ -11,13 +11,13 @@
 - 性能决策（缓存）增强数据状态检查、Dry-run 模式
 """
 
-from zinfra.logging import get_logger
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager
+from zinfra.logging import get_logger
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 from zinfra.interfaces.i_data_operation_service import (
     IDataOperationService,
@@ -28,28 +28,41 @@ from zinfra.interfaces.i_data_operation_service import (
 # DataSourceManager已废弃，使用统一数据管理器
 # from trad_data.loader.data_source_manager import DataSourceManager
 from zinfra.persistence.unified_data_manager import (
-    UnifiedDataManager,
     get_unified_data_manager,
 )
-from zservices.monitoring.data_status_checker import DataStatusChecker
+from zservices.data.data_operation_service_orchestration_mixin import DataOperationServiceOrchestrationMixin
 from zservices.jobs.task_queue_manager import TaskQueueManager
+from zservices.monitoring.data_status_checker import DataStatusChecker
 
 if TYPE_CHECKING:
     from trad_data.loader.base_loader import BaseLoader as DataLoader
-
-    ServiceOrchestrator = Any
 else:
-    DataLoader = Any  # 运行时使用Any类型
-    ServiceOrchestrator = Any  # 运行时使用Any类型
+    DataLoader = object
 
-from zinfra.config.mongo_settings import (
-    DEFAULT_MONGO_URI,
-    mongo_db_name_from_env,
-    mongo_uri_from_env,
-)
+
+class ServiceOrchestrator(Protocol):
+    def stop(self) -> None: ...
+
 
 logger = get_logger(__name__)
-from zservices.data.data_operation_service_orchestration_mixin import DataOperationServiceOrchestrationMixin
+
+
+JsonDict = dict[str, object]
+
+
+def _json_dict(raw: object) -> JsonDict:
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): value for key, value in raw.items()}
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    try:
+        if isinstance(value, (str, bytes, bytearray, int, float)):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
 
 
 
@@ -63,23 +76,23 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: JsonDict | None = None,
         manager_name: str = "DataOperationService",
-        **kwargs,
+        **kwargs: object,
     ):
         """初始化数据操作服务"""
         # UnifiedManager需要name参数
         super().__init__(name=manager_name, config=config or {})
 
         # 任务管理
-        self._running_tasks: dict[str, dict[str, Any]] = {}
+        self._running_tasks: dict[str, JsonDict] = {}
         self._task_counter = 0
         self.task_manager: TaskQueueManager | None = None
 
         # 服务编排器（延迟初始化）
         self._service_orchestrator: ServiceOrchestrator | None = None
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """数据操作服务特定的初始化逻辑
 
         Args:
@@ -130,7 +143,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             raise RuntimeError("DataOperationService核心组件初始化失败")
         return self._dsm, self._spm, self._data_loader
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置
 
         Returns:
@@ -171,10 +184,10 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             self.task_manager = TaskQueueManager()
         return self.task_manager
 
-    def check_data_status(self) -> dict[str, Any]:
+    def check_data_status(self) -> JsonDict:
         """检查当前数据状态。"""
         try:
-            status = self.data_status_checker.check()
+            status = _json_dict(self.data_status_checker.check())
             logger.info(f"数据状态检查完成 {status.get('message', '未知状态')}")
             return status
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
@@ -186,7 +199,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
                 "error": str(exc),
             }
 
-    def download_data(self, dry_run: bool = False, trace_id: str | None = None) -> dict[str, Any]:
+    def download_data(self, dry_run: bool = False, trace_id: str | None = None) -> JsonDict:
         """兼容入口：统一触发数据下载（契约/迁移期别名）。
 
         约束：薄别名，仅委托到 `trigger_unified_download`，不发明新业务规则。
@@ -254,7 +267,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             logger.error(f"全量数据加载失败: {e}")
             return False
 
-    def trigger_incremental_update_async(self, data_status: dict[str, Any] | None = None) -> bool:
+    def trigger_incremental_update_async(self, data_status: JsonDict | None = None) -> bool:
         """触发异步增量数据更新
 
         Args:
@@ -269,13 +282,13 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             if not data_status:
                 data_status = self.check_data_status()
 
-            latest_date_str = data_status.get("latest_date")
-            if not latest_date_str:
+            latest_date_value = data_status.get("latest_date")
+            if not latest_date_value:
                 logger.error("无法确定最新数据日期，请考虑全量更新")
                 return False
 
             # 检查是否需要更新
-            latest_date = datetime.strptime(latest_date_str, "%Y-%m-%d")
+            latest_date = datetime.strptime(str(latest_date_value), "%Y-%m-%d")
             today = datetime.now()
 
             if latest_date.date() >= today.date():
@@ -312,31 +325,32 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             return False
 
 
-    def check_task_status(self, task_id: str | None = None) -> dict[str, Any]:
+    def check_task_status(self, task_id: str | None = None) -> JsonDict:
         """检查当前任务状态
 
         Returns:
-            Dict[str, Any]: 任务状态信息
+            任务状态信息
         """
         try:
             task_manager = self._ensure_task_manager()
-            counts = task_manager.get_task_counts()
+            counts = _json_dict(task_manager.get_task_counts())
 
             if task_id:
                 task = task_manager.get_task(task_id)
                 if not task:
                     return {"has_task": False, "message": "未找到指定任务", "task_id": task_id}
+                task_payload = _json_dict(task)
                 return {
                     "has_task": True,
                     "task_id": task_id,
-                    "status": task.get("status", "unknown"),
-                    "progress": task.get("progress", 0),
-                    "current_task": task.get("current_step", ""),
-                    "task": task,
+                    "status": task_payload.get("status", "unknown"),
+                    "progress": task_payload.get("progress", 0),
+                    "current_task": task_payload.get("current_step", ""),
+                    "task": task_payload,
                 }
 
-            running_tasks = counts.get("running", 0)
-            pending_tasks = counts.get("pending", 0)
+            running_tasks = _int_value(counts.get("running", 0))
+            pending_tasks = _int_value(counts.get("pending", 0))
             if running_tasks == 0 and pending_tasks == 0:
                 return {"has_task": False, "message": "当前无运行中的数据加载任务"}
 
@@ -376,7 +390,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
 
     # ========== IDataOperationService 接口实现 ==========
 
-    def check_data_status_interface(self) -> dict[str, Any]:
+    def check_data_status_interface(self) -> JsonDict:
         """IDataOperationService 接口实现：检查数据状态
 
         Returns:
@@ -389,7 +403,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
         operation_type: OperationType = OperationType.INCREMENTAL,
         dry_run: bool = False,
         trace_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """IDataOperationService 接口实现：触发统一下载
 
         Args:
@@ -410,7 +424,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
         """
         return self.get_stock_symbols()
 
-    def check_task_status_interface(self) -> dict[str, Any]:
+    def check_task_status_interface(self) -> JsonDict:
         """IDataOperationService 接口实现：检查任务状态
 
         Returns:
@@ -427,7 +441,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             "cancelled": TaskStatus.CANCELLED,
         }
 
-        current_status = task_status.get("status", "idle")
+        current_status = str(task_status.get("status", "idle"))
         mapped_status = status_mapping.get(current_status, TaskStatus.IDLE)
 
         return {
@@ -465,7 +479,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
         index_symbols: list[str] | None = None,
         enable_integrity_check: bool = True,
         use_cache: bool = False,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """IDataOperationService 接口实现：编排数据分析与下载
 
         Args:
@@ -518,8 +532,8 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             return False
 
     def validate_operation_parameters(
-        self, operation_type: OperationType, parameters: dict[str, Any]
-    ) -> dict[str, Any]:
+        self, operation_type: OperationType, parameters: JsonDict
+    ) -> JsonDict:
         """验证操作参数
 
         Args:
@@ -559,7 +573,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
         # 可以添加更多配置验证逻辑
         logger.debug("数据操作服务配置验证通过")
 
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+    def _on_config_updated(self, config_updates: JsonDict) -> None:
         """配置更新回调
 
         Args:
@@ -567,13 +581,13 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
         """
         logger.info(f"数据操作服务配置已更新: {list(config_updates.keys())}")
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         """执行健康检查
 
         Returns:
             健康检查结果字典
         """
-        health_info = {
+        health_info: JsonDict = {
             "data_status_checker": "ok"
             if hasattr(self, "data_status_checker") and self.data_status_checker
             else "error",
@@ -602,7 +616,7 @@ _DATA_OPERATION_SERVICE_HOLDER = _DataOperationServiceHolder()
 
 
 def get_data_operation_service(
-    config: dict[str, Any] | None = None,
+    config: JsonDict | None = None,
     config_manager=None,
 ) -> DataOperationService:
     """获取 DataOperationService 的单例实例。"""

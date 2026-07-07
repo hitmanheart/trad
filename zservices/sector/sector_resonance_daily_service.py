@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -21,6 +20,7 @@ OUT_LAST = RUNTIME_DIR / "sector_resonance_daily_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "sector_resonance_daily_history"
 OUT_MANIFEST_LAST = RUNTIME_DIR / "sector_resonance_daily_manifest_last.json"
 SCHEMA_VERSION = "sector_resonance_daily_v1"
+JsonDict = dict[str, object]
 
 
 def _utc_now_iso() -> str:
@@ -52,7 +52,7 @@ def _path_text(path: Path) -> str:
     return str(path).replace("\\", "/")
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -91,7 +91,7 @@ def _resolve_trade_date(as_of_date: str | None) -> tuple[str | None, pd.DataFram
     return eff, frame if isinstance(frame, pd.DataFrame) else pd.DataFrame()
 
 
-def generate_sector_resonance_daily_report(*, as_of_date: str | None = None, write: bool = False) -> dict[str, Any]:
+def generate_sector_resonance_daily_report(*, as_of_date: str | None = None, write: bool = False) -> JsonDict:
     source_trade_date, frame = _resolve_trade_date(as_of_date)
     if not source_trade_date or not isinstance(frame, pd.DataFrame) or frame.empty:
         return {
@@ -114,7 +114,8 @@ def generate_sector_resonance_daily_report(*, as_of_date: str | None = None, wri
         "start_date": str(frame.index.min().date()) if len(frame.index) else "",
         "end_date": str(frame.index.max().date()) if len(frame.index) else "",
     }
-    payload: dict[str, Any] = {
+    artifacts: JsonDict = {}
+    payload: JsonDict = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": _utc_now_iso(),
         "status": "ready",
@@ -144,28 +145,28 @@ def generate_sector_resonance_daily_report(*, as_of_date: str | None = None, wri
         },
         "coverage": coverage,
         "source_path": "zservices.sector.sector_feature_provider.SectorFeatureProvider.build_global_sector_summary_feature_frame",
-        "artifacts": {},
+        "artifacts": artifacts,
     }
     if write:
         hist_path = OUT_HIST_DIR / f"{source_trade_date}_sector_resonance_daily.json"
-        manifest = {
+        manifest_artifacts: JsonDict = {
+            "last_path": _path_text(OUT_LAST),
+            "history_path": _path_text(hist_path),
+            "manifest_last": _path_text(OUT_MANIFEST_LAST),
+        }
+        manifest: JsonDict = {
             "schema_version": "sector_resonance_daily_manifest_v1",
             "generated_at": payload["generated_at"],
             "research_only": True,
             "facts_only": True,
             "formal_use_allowed": False,
             "source_trade_date": str(source_trade_date),
-            "artifacts": {
-                "last_path": _path_text(OUT_LAST),
-                "history_path": _path_text(hist_path),
-                "manifest_last": _path_text(OUT_MANIFEST_LAST),
-            },
+            "artifacts": manifest_artifacts,
         }
         _safe_write_json(OUT_LAST, payload)
         _safe_write_json(hist_path, payload)
         _safe_write_json(OUT_MANIFEST_LAST, manifest)
-        artifacts = manifest.get("artifacts")
-        payload["artifacts"] = artifacts if isinstance(artifacts, dict) else {}
+        payload["artifacts"] = manifest_artifacts
     return payload
 
 

@@ -1,9 +1,11 @@
 """策略配置管理器模块"""
 
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 import yaml
+
+JsonDict = dict[str, object]
 
 
 class StrategyConfigManager:
@@ -18,19 +20,19 @@ class StrategyConfigManager:
         """
         self.config_path = config_path
 
-    def load_strategy_config(self) -> dict[str, Any]:
+    def load_strategy_config(self) -> JsonDict:
         """从YAML文件加载策略配置"""
         try:
             config_file = Path(self.config_path)
             with config_file.open(encoding="utf-8") as f:
                 payload = yaml.safe_load(f)
-                return dict(payload) if isinstance(payload, dict) else {}
+                return {str(key): value for key, value in payload.items()} if isinstance(payload, dict) else {}
         except FileNotFoundError:
             return {}
 
-    def update_strategy_config(self, config: dict[str, Any]) -> None:
+    def update_strategy_config(self, config: Mapping[str, object]) -> None:
         """更新策略配置到YAML文件"""
         config_file = Path(self.config_path)
         config_file.parent.mkdir(parents=True, exist_ok=True)
         with config_file.open("w", encoding="utf-8") as f:
-            yaml.dump(config, f, default_flow_style=False, allow_unicode=True)
+            yaml.dump(dict(config), f, default_flow_style=False, allow_unicode=True)

@@ -6,12 +6,17 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
 
 
-def _build_rl_mainline_io_deletion_feasibility_summary(*, context: dict[str, Any]) -> dict[str, Any]:
-    _LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS = context['_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS']
-    h3_owner_handoff_applied = context['h3_owner_handoff_applied']
+def _build_rl_mainline_io_deletion_feasibility_summary(*, context: Mapping[str, object]) -> dict[str, object]:
+    raw_downstream_fields = context.get("_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS", ())
+    layer4_team_gate_downstream_coordination_fields = (
+        [str(item) for item in raw_downstream_fields if str(item)]
+        if isinstance(raw_downstream_fields, (list, tuple))
+        else []
+    )
+    h3_owner_handoff_applied = bool(context["h3_owner_handoff_applied"])
     return {
         "status": "review_complete_no_behavior_change",
         "scope": "already_handed_off_owner_fields_only",
@@ -447,7 +452,7 @@ def _build_rl_mainline_io_deletion_feasibility_summary(*, context: dict[str, Any
                 "training_label": 0,
             },
             "downstream_only_fields": [
-                *_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS,
+                *layer4_team_gate_downstream_coordination_fields,
             ],
             "long_window_compare_required_before_behavior_release": False,
             "long_window_compare_required_before_unbounded_or_seat_release": True,

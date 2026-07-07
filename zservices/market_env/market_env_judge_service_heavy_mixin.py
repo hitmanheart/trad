@@ -121,6 +121,16 @@ class _MarketEnvPredictionResult(TypedDict):
     processing_time_ms: float
 
 
+class _MarketEnvDefaultOutput(TypedDict):
+    environment: ShareMarketEnvironment
+    confidence: float
+    probability_distribution: Mapping[Any, Any] | None
+    volatility_state: VolatilityState
+    trend_direction: TrendDirection
+    trend_strength: float
+    timestamp: datetime
+
+
 class MarketEnvJudgeServiceHeavyMixin:
     # Type-only contract for the composed service (avoid mypy attr-defined noise).
     config: _ServiceConfigLike
@@ -138,7 +148,7 @@ class MarketEnvJudgeServiceHeavyMixin:
             *,
             preferred_env: object | None = None,
         ) -> dict[ShareMarketEnvironment, float]: ...
-        def _get_default_output(self, timestamp: datetime) -> dict[str, object]: ...
+        def _get_default_output(self, timestamp: datetime) -> _MarketEnvDefaultOutput: ...
         def _calculate_performance_expectation(
             self,
             trader_type: MarketEnvTraderStyle,
@@ -162,7 +172,7 @@ class MarketEnvJudgeServiceHeavyMixin:
         fallback_reason: str,
     ) -> MarketEnvJudgeOutputContract:
         _record_market_env_fallback(counter_name=str(fallback_reason or "unknown"))
-        default_output = dict(self._get_default_output(timestamp))
+        default_output = self._get_default_output(timestamp)
         return MarketEnvJudgeOutputContract(
             environment=default_output["environment"],
             confidence=float(default_output["confidence"]),
@@ -219,7 +229,7 @@ class MarketEnvJudgeServiceHeavyMixin:
             )
         if "trade_date" not in index_data.columns and isinstance(index_data.index, pd.DatetimeIndex):
             index_data = index_data.copy()
-            index_data["trade_date"] = index_data.index.strftime("%Y%m%d")
+            index_data["trade_date"] = pd.DatetimeIndex(index_data.index).strftime("%Y%m%d")
         required_cols = {"trade_date", "close"}
         if not required_cols.issubset(set(index_data.columns)):
             return self._default_market_env_output(

@@ -10,13 +10,15 @@ import json
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 
 RUNTIME_DIR = Path("runtime_data")
 LOW_VOL_SHADOW_RESEARCH_LAST_NAME = "market_env_low_volatility_shadow_candidate_research_last.json"
 LOW_VOL_SHADOW_RESEARCH_HISTORY_DIR_NAME = "market_env_low_volatility_shadow_candidate_research_history"
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _safe_float(value: object) -> float | None:
@@ -47,11 +49,11 @@ def _safe_int(value: object, default: int = 0) -> int:
     return int(parsed)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _dict_list(value: object) -> list[dict[str, Any]]:
+def _dict_list(value: object) -> JsonRows:
     if not isinstance(value, list):
         return []
     return [dict(item) for item in value if isinstance(item, dict)]
@@ -97,7 +99,7 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -109,7 +111,7 @@ def _distribution(series: pd.Series) -> dict[str, int]:
     return {str(index): int(value) for index, value in counts.items()}
 
 
-def _shadow_candidate_rows_to_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
+def _shadow_candidate_rows_to_frame(rows: JsonRows) -> pd.DataFrame:
     if not rows:
         return pd.DataFrame()
     frame = pd.DataFrame(rows)
@@ -129,8 +131,8 @@ def _shadow_candidate_rows_to_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
     return frame.dropna(subset=["trade_date"]).sort_values("trade_date").reset_index(drop=True)
 
 
-def _representative_low_volatility_shadow_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    grouped: dict[str, list[dict[str, Any]]] = {}
+def _representative_low_volatility_shadow_rows(rows: JsonRows) -> JsonRows:
+    grouped: dict[str, JsonRows] = {}
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -138,7 +140,7 @@ def _representative_low_volatility_shadow_rows(rows: list[dict[str, Any]]) -> li
         if not label:
             continue
         grouped.setdefault(label, []).append(row)
-    representative: list[dict[str, Any]] = []
+    representative: JsonRows = []
     for label, label_rows in sorted(grouped.items()):
         sorted_rows = sorted(
             label_rows,
@@ -173,11 +175,11 @@ def _representative_low_volatility_shadow_rows(rows: list[dict[str, Any]]) -> li
 
 def _build_annual_stability_and_representative_case_review(
     *,
-    calendar_year_rows: list[dict[str, Any]],
-    representative_rows: list[dict[str, Any]],
-    validation_verdict: dict[str, Any],
-) -> dict[str, Any]:
-    annual_failure_scenarios: list[dict[str, Any]] = []
+    calendar_year_rows: JsonRows,
+    representative_rows: JsonRows,
+    validation_verdict: JsonDict,
+) -> JsonDict:
+    annual_failure_scenarios: JsonRows = []
     for year_row in calendar_year_rows:
         if not isinstance(year_row, dict):
             continue
@@ -191,8 +193,8 @@ def _build_annual_stability_and_representative_case_review(
             "low_volatility_boundary_uncertain_readonly_candidate",
             {},
         )
-        true_count = int(true_metric.get("sample_count") or 0)
-        boundary_count = int(boundary_metric.get("sample_count") or 0)
+        true_count = _safe_int(true_metric.get("sample_count"))
+        boundary_count = _safe_int(boundary_metric.get("sample_count"))
         true_ret = _safe_float(true_metric.get("future_20d_return_mean"))
         boundary_ret = _safe_float(boundary_metric.get("future_20d_return_mean"))
         true_dd = _safe_float(true_metric.get("future_20d_max_drawdown_mean"))
@@ -229,7 +231,7 @@ def _build_annual_stability_and_representative_case_review(
                     "human_read": "年度内真实低波样本缺失或收益/回撤没有优于边界不确定时，只能视为失效场景候选。",
                 }
             )
-    representative_case_review: list[dict[str, Any]] = []
+    representative_case_review: JsonRows = []
     for row in representative_rows:
         if not isinstance(row, dict):
             continue
@@ -316,7 +318,7 @@ def _reason_code_distribution(frame: pd.DataFrame) -> dict[str, int]:
     return dict(sorted(counts.items(), key=lambda item: (-int(item[1]), item[0]))[:8])
 
 
-def _summarize_failure_year_label_slice(frame: pd.DataFrame) -> dict[str, Any]:
+def _summarize_failure_year_label_slice(frame: pd.DataFrame) -> JsonDict:
     if frame.empty:
         return {
             "sample_count": 0,
@@ -362,13 +364,13 @@ def _summarize_failure_year_label_slice(frame: pd.DataFrame) -> dict[str, Any]:
     }
 
 
-def _sample_failure_rows(frame: pd.DataFrame, *, ascending_return: bool) -> list[dict[str, Any]]:
+def _sample_failure_rows(frame: pd.DataFrame, *, ascending_return: bool) -> JsonRows:
     if frame.empty:
         return []
     working = frame.copy()
     working["_sort_return"] = _numeric_series(working, "future_20d_return_validation_only")
     working = working.sort_values("_sort_return", ascending=ascending_return, na_position="last").head(5)
-    out: list[dict[str, Any]] = []
+    out: JsonRows = []
     for _, row in working.iterrows():
         out.append(
             {
@@ -391,9 +393,9 @@ def _sample_failure_rows(frame: pd.DataFrame, *, ascending_return: bool) -> list
 
 def _build_annual_failure_rootcause_review(
     *,
-    rows: list[dict[str, Any]],
-    annual_failure_scenarios: list[dict[str, Any]],
-) -> dict[str, Any]:
+    rows: JsonRows,
+    annual_failure_scenarios: JsonRows,
+) -> JsonDict:
     frame = _shadow_candidate_rows_to_frame([row for row in rows if isinstance(row, dict)])
     target_periods = [
         str(item.get("period") or "")
@@ -401,7 +403,7 @@ def _build_annual_failure_rootcause_review(
         if isinstance(item, dict) and str(item.get("period") or "")
     ]
     rootcause_counts: dict[str, int] = {}
-    rootcause_by_period: list[dict[str, Any]] = []
+    rootcause_by_period: JsonRows = []
     for period in target_periods:
         year_frame = frame.loc[frame["trade_date"].dt.year.astype(str) == str(period)].copy()
         true_frame = year_frame.loc[
@@ -419,18 +421,19 @@ def _build_annual_failure_rootcause_review(
         true_dd = _safe_float(true_summary.get("future_20d_max_drawdown_mean"))
         boundary_dd = _safe_float(boundary_summary.get("future_20d_max_drawdown_mean"))
         rootcauses: list[str] = []
-        if int(true_summary.get("sample_count") or 0) <= 0:
+        true_sample_count = _safe_int(true_summary.get("sample_count"))
+        if true_sample_count <= 0:
             rootcauses.append("true_low_sample_missing")
-        elif int(true_summary.get("sample_count") or 0) < 10:
+        elif true_sample_count < 10:
             rootcauses.append("true_low_sample_too_sparse")
         if true_ret is not None and boundary_ret is not None and true_ret < boundary_ret:
             rootcauses.append("boundary_uncertain_return_better_than_true_low")
         if true_dd is not None and boundary_dd is not None and true_dd < boundary_dd:
             rootcauses.append("boundary_uncertain_drawdown_shallower_than_true_low")
-        boundary_reasons = boundary_summary.get("reason_code_distribution") or {}
-        if int(boundary_reasons.get("semantic_mismatch") or 0) > 0:
+        boundary_reasons = _dict_or_empty(boundary_summary.get("reason_code_distribution"))
+        if _safe_int(boundary_reasons.get("semantic_mismatch")) > 0:
             rootcauses.append("boundary_uncertain_contains_semantic_mismatch_repair_samples")
-        if int(boundary_reasons.get("medium_volatility") or 0) > 0:
+        if _safe_int(boundary_reasons.get("medium_volatility")) > 0:
             rootcauses.append("boundary_uncertain_contains_medium_volatility_repair_samples")
         for rootcause in rootcauses:
             rootcause_counts[rootcause] = int(rootcause_counts.get(rootcause, 0) + 1)
@@ -497,7 +500,7 @@ def _has_reason_code(value: object, code: str) -> bool:
     return str(value or "") == str(code)
 
 
-def _build_boundary_uncertain_repair_context_review(rows: list[dict[str, Any]]) -> dict[str, Any]:
+def _build_boundary_uncertain_repair_context_review(rows: JsonRows) -> JsonDict:
     frame = _shadow_candidate_rows_to_frame([row for row in rows if isinstance(row, dict)])
     boundary = (
         frame.loc[
@@ -548,7 +551,7 @@ def _build_boundary_uncertain_repair_context_review(rows: list[dict[str, Any]]) 
     )
     repair = boundary.loc[repair_mask].copy()
     non_repair = boundary.loc[~repair_mask].copy()
-    by_period: list[dict[str, Any]] = []
+    by_period: JsonRows = []
     working = boundary.copy()
     working["_calendar_year"] = working["trade_date"].dt.year.astype("Int64")
     for year, group in working.dropna(subset=["_calendar_year"]).groupby("_calendar_year"):
@@ -663,7 +666,7 @@ def _build_boundary_uncertain_repair_context_review(rows: list[dict[str, Any]]) 
     }
 
 
-def build_low_volatility_shadow_candidate_research_payload(report: dict[str, Any]) -> dict[str, Any]:
+def build_low_volatility_shadow_candidate_research_payload(report: JsonDict) -> JsonDict:
     daily = _dict_or_empty(report.get("low_volatility_shadow_candidate_daily_rows_review"))
     history = _dict_or_empty(report.get("low_volatility_shadow_candidate_history_validation_review"))
     rows = _dict_list(daily.get("rows"))
@@ -738,10 +741,10 @@ def build_low_volatility_shadow_candidate_research_payload(report: dict[str, Any
 
 
 def write_low_volatility_shadow_candidate_research_artifact(
-    report: dict[str, Any],
+    report: JsonDict,
     *,
     output_root: Path | str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     root = Path(output_root) if output_root is not None else RUNTIME_DIR / "tmp"
     payload = build_low_volatility_shadow_candidate_research_payload(report)
     run_id = str(report.get("run_id") or uuid.uuid4().hex[:12])
