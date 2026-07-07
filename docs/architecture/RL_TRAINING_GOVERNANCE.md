@@ -364,7 +364,7 @@
     - batch 级目录固定按 `runtime_data/experiments/optuna_batch/<batch_id>/` 隔离；`batch_id` 必须继续作为目录名的一部分，避免不同批次研究互相污染。
     - `optuna/` 与 `optuna_batch/` 都属于 research-only 研究根；二者都不得写入正式 `training_runs/` 冠军链。
     - 每个 study / trial / batch 都必须继续带 `artifact_namespace`，最少说明 `scope / as_of_date / study_id 或 batch_id / trader_type 或 trial_number`。
-    - 每个 study / trial / batch 都必须继续带 `compare_contract`，把当前公平 compare 口径直接写进产物，而不是靠人回忆：至少包括 `alignment_mode=formal-current`、`fairness_window_days=25`、同账户快照要求、`plan_coverage_ratio_required=1.0`、主门 `rolling_20d_profitability_after_fee_p50`、辅门 `25d_total_return`。
+    - 每个 study / trial / batch 都必须继续带 `compare_contract`，把当前公平 compare 口径直接写进产物，而不是靠人回忆：至少包括 `alignment_mode=formal-current`、`fairness_window_days=25`、同账户快照要求、`plan_coverage_ratio_required=1.0`、`effective_25d_evidence_required=ok`、主门 `rolling_20d_profitability_after_fee_p50`、辅门 `25d_total_return`。
     - 每个 trial 至少要写 `failure_breakdown`；study / batch 至少要写聚合后的失败归因摘要，供 AI 直接基于现有 JSON 做“失败拆原因”分析，不再额外造一套长期 dashboard。
     - study / batch 汇总应直接给出 dominant failure primary reason / bucket，避免后续还要人工翻每条 trial 或 child study 才知道本批次最主要的失败类型。
   - 人话：
@@ -450,13 +450,15 @@
     - 最近连续交易日 `25d`
     - 同账户快照
     - `plan_coverage_ratio=1.0`
+    - `effective_25d_evidence.status=ok`，且 `days_with_any_signal >= 20`、有效信号天数比例 `>= 0.80`
     - replay 与 offline eval 成对可读，且能通过同一个 `plan_root` 对上
   - 该放行只改变“正式挑战时用哪份公平 compare 主证据”，不允许 research 结果直接覆盖正式 registry；formal challenger / model_gate / registry_write_gate 的正式登记与留痕步骤仍必须存在。
+  - Team Gate 仲裁权重也采用同一证据优先级：生产 fair25d 有效时优先用生产；生产 fair25d 样本不足或 `effective_25d_evidence.status != ok` 时，可用满足上述条件的 `research_current_incumbents_fair25d` 作为二级权重证据；生产与研究均不可用时才等权保底。该规则只影响团队资金/机会倾斜，不代表研究结果已晋级或覆盖正式 incumbent。
   - 若当前要回答“现任 incumbent 在最近连续交易日 `25d`、`formal-current` 同窗下到底多强”，默认优先读取成对出现的 current-incumbent fairness 产物：
     - replay：`runtime_data/production_aligned_replay_history__research_current_incumbents_fair25d_<window_end>/...json`
     - offline eval：`runtime_data/trading_plan_offline_eval_history/<window_end>_*_trading_plan_offline_eval.json`
     - 两者必须能通过同一个 `plan_root` 对上，且 `alignment_mode=formal-current`、`horizons=[25]` 明确可读；若只有其中之一，或 `plan_root` 对不上，只能按补证未完成处理。
-    - 若该次 `formal-current + latest_only + horizons=[25]` compare 的 `plan_coverage_ratio` 不是 `1.0`，只能读成 research / fairness 诊断结果，不能用于“当前是否可替换 incumbent”的正式公平结论。
+    - 若该次 `formal-current + latest_only + horizons=[25]` compare 的 `plan_coverage_ratio` 不是 `1.0`，或 `effective_25d_evidence.status != ok`，只能读成 research / fairness 诊断/数据不足告警，不能用于“当前是否可替换 incumbent”的正式公平结论。
   - 上述 current-incumbent `25d` fairness baseline 只用于当前公平 compare，不得包装成正式 adopt、正式晋级已通过，或未来永久基线。
   - 同窗公平 compare 不是只看“都叫 recent”就算成立；至少要同时对齐 3 个时间语义：
     - challenger 训练使用的 `as_of_date`
@@ -499,7 +501,7 @@
   - `sector_env_training`：`03:55`
   - `training_schedule_runner`：`04:00`
   - `trading_plan_offline_eval`：`04:10`
-  - `weekly_governance_review`：`05:40`
+  - `weekly_governance_review`：默认 cron 已停止；需要时人工/研究显式触发。
 
 ### 7.2 RL 训练时间建议
 

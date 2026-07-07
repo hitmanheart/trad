@@ -148,7 +148,7 @@
     - 人话：正式 current、workflow-visible、research-only 的边界统一只认这份矩阵；当前 `current formal` 只认 `trading_plan_final.json`，历史样本里若还看到 `trading_plan_default.json`，只能按已退役历史物理文件事实理解，不再是运行时可依赖 readback 能力；README 不再重复维护同一套文件读法。
   - 组合层证据（facts-only，便于"为什么敢加仓/为什么要收缩仓位"）
     - Score->Return 校准（把分数对齐到扣费后期望收益 + 不确定性）：`runtime_data/score_return_calibration_last.json`
-      - Horizon 成熟口径：Bayes/Kelly 只消费已经走完、样本达标、未过期的历史 horizon；`60d` 未成熟不得硬阻断 `5d/20d` 的 shadow/paper 验证，禁止偷看未来。
+      - Horizon 成熟口径：默认跟随 fair25d（25 个交易日）；Bayes/Kelly 显式研究只消费已经走完、样本达标、未过期的历史 horizon，旧 5/20/60 只作为手动传参研究窗口，禁止偷看未来。
     - PositionSizing 后验（把各 trader_type 的"超额收益/胜率"汇总成后验，供显式研究态 bayes_kelly 缩放用）：`runtime_data/position_sizing_posterior_last.json`
       - 验收（看哪些字段）：`diagnostics.ready_for_governed_enforce=true` + `governed.window_start/window_end_latest`（人话：用了多久数据）
     - Bayes / PositionSizing 默认自动维护已退役；需要重新研究 `auto/Bayes` 时，显式维护命令、容器选择、governed-safe replay 和验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md`；README 不再维护一次性生成命令。
@@ -299,7 +299,7 @@
       - UI 通知：
         - 默认周评审不再发送 Bayes/Kelly 自动复评告警
         - 显式研究若需要 UI 通知，必须单独设计并通过契约确认
-      - 常见卡点（人话）：Bayes/Kelly 研究若显式使用 60d，最近几周 window_end 可能因为未来价格尚未发生而无法计算；这不能反推 fair25d Team Gate 证据无效。
+      - 常见卡点（人话）：Bayes/Kelly 研究若显式使用 60d 等长窗口，最近几周 window_end 可能因为未来价格尚未发生而无法计算；这不能反推 fair25d Team Gate 证据无效。
       - 证据补样本必须走 governed-safe `replay_weekly` 纪律；具体命令与验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md` 和 `tools/readme-tools.md`。
 - Team/default 交易团队权重门控（fair25d-only）
   - 背景：MarketEnv policy producer 已删除，避免绕过 fair25d-only 主权重链。

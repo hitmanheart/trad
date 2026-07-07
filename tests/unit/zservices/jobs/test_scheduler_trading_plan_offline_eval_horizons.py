@@ -6,6 +6,22 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+
+def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok") -> dict[str, object]:
+    results: dict[str, object] = {}
+    for trader in ["stable", "trend", "opportunistic", "explorer"]:
+        results[f"{trader}__{int(horizon)}"] = {
+            "effective_25d_evidence": {"status": str(effective_status)},
+            "candidate": {"metrics": {"success": True, "total_return": 0.01}},
+        }
+    return results
+
 
 def test_resolve_offline_eval_horizons_includes_formal_weight_horizon(monkeypatch) -> None:
     monkeypatch.setattr(
@@ -38,3 +54,286 @@ def test_resolve_offline_eval_horizons_keeps_explicit_request_windows(monkeypatc
         10,
         25,
     ]
+
+
+def test_offline_eval_scheduler_no_longer_auto_refreshes_trading_policy_tuning() -> None:
+    src = Path(
+        "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/"
+        "scheduler_training_mixin_trading_plan_offline_eval.py"
+    ).read_text(encoding="utf-8")
+
+    assert "generate_trading_policy_tuning_report" not in src
+    assert "trading_policy_tuning_default_refresh_retired" in src
+
+
+def test_precheck_forces_regenerate_when_latest_lacks_fair25d_weight_evidence(
+    tmp_path,
+) -> None:
+    """Same window_end is not enough: latest must contain the formal fair25d weight keys."""
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_trading_plan_offline_eval as mod,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir()
+    last_path = runtime_dir / "trading_plan_offline_eval_last.json"
+    last_path.write_text(
+        json.dumps(
+            {
+                "window_end": "2026-07-03",
+                "results": {
+                    "stable__60": {"candidate": {"metrics": {"success": True}}},
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    precheck, required = mod._maybe_force_regenerate_for_required_weight_evidence(
+        precheck={
+            "facts_only": True,
+            "should_generate": False,
+            "reason": "window_end_already_evaluated",
+            "latest_plan_window_end": "2026-07-03",
+            "last_offline_eval_window_end": "2026-07-03",
+        },
+        offline_eval_last_path=last_path,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        horizons=[25],
+    )
+
+    assert required is not None
+    assert precheck["should_generate"] is True
+    assert precheck["reason"] == "offline_eval_last_missing_required_weight_evidence"
+    assert required["ok"] is False
+    assert "stable__25" in required["missing_keys"]
+
+
+def test_refresh_arbitration_weights_skips_when_latest_already_current(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Do not rewrite arbitration weight history when the latest SSOT is already current."""
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_trading_plan_offline_eval as mod,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    weights_path.parent.mkdir(parents=True)
+    weights_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-07-03",
+                "window_end": "2026-07-03",
+                "mode": "offline_eval_applied",
+                "weights": {
+                    "stable": 0.2,
+                    "trend": 0.2,
+                    "opportunistic": 0.3,
+                    "explorer": 0.3,
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class Cfg:
+        arbitration_weights_last_path_override = None
+        offline_eval_horizon = 25
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.try_build_trading_plan_generation_config_from_ssot",
+        lambda: Cfg(),
+    )
+
+    def _unexpected_load(**kwargs):
+        raise AssertionError("current arbitration weights should not be rewritten")
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.load_trader_weights_from_offline_eval",
+        _unexpected_load,
+    )
+
+    task = DataUpdateTask(
+        task_id="t2",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={},
+    )
+
+    out = mod._refresh_arbitration_weights_after_offline_eval(
+        task=task,
+        report={
+            "window_end": "2026-07-03",
+            "results": _required_weight_results(horizon=25, effective_status="ok"),
+        },
+        trace_id="trace-2",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+    )
+
+    assert out["generated"] is False
+    assert out["reason"] == "arbitration_weights_already_current"
+    assert task.metadata["trading_plan_arbitration_weights_refresh"]["reason"] == (
+        "arbitration_weights_already_current"
+    )
+
+
+def test_refresh_arbitration_weights_does_not_skip_current_but_invalid_25d_evidence(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Same-date old weights must not survive when the new 25d evidence is insufficient."""
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_trading_plan_offline_eval as mod,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    weights_path.parent.mkdir(parents=True)
+    weights_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-07-03",
+                "window_end": "2026-07-03",
+                "mode": "offline_eval_applied",
+                "weights": {"stable": 1.0},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class Cfg:
+        arbitration_weights_last_path_override = None
+        offline_eval_horizon = 25
+
+    calls: dict[str, object] = {}
+
+    def _fake_load(**kwargs):
+        calls["kwargs"] = dict(kwargs)
+        return (
+            {
+                "stable": 0.25,
+                "trend": 0.25,
+                "opportunistic": 0.25,
+                "explorer": 0.25,
+            },
+            {"mode": "equal_weight_fallback", "reason": "offline_eval_quality_insufficient"},
+        )
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.try_build_trading_plan_generation_config_from_ssot",
+        lambda: Cfg(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.load_trader_weights_from_offline_eval",
+        _fake_load,
+    )
+
+    task = DataUpdateTask(
+        task_id="t2b",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={},
+    )
+
+    out = mod._refresh_arbitration_weights_after_offline_eval(
+        task=task,
+        report={
+            "window_end": "2026-07-03",
+            "results": _required_weight_results(horizon=25, effective_status="insufficient"),
+        },
+        trace_id="trace-2b",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+    )
+
+    assert out["generated"] is False
+    assert out["mode"] == "equal_weight_fallback"
+    assert out["reason"] == "offline_eval_quality_insufficient"
+    assert calls["kwargs"]["as_of_date"] == "2026-07-03"
+
+
+def test_refresh_arbitration_weights_loads_when_latest_is_stale(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Stale arbitration weight latest must be refreshed from offline-eval evidence."""
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_trading_plan_offline_eval as mod,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    weights_path.parent.mkdir(parents=True)
+    weights_path.write_text(
+        json.dumps(
+            {
+                "as_of_date": "2026-06-26",
+                "window_end": "2026-06-22",
+                "mode": "offline_eval_applied",
+                "weights": {"stable": 1.0},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class Cfg:
+        arbitration_weights_last_path_override = None
+
+    calls: dict[str, object] = {}
+
+    def _fake_load(**kwargs):
+        calls["kwargs"] = dict(kwargs)
+        return (
+            {
+                "stable": 0.25,
+                "trend": 0.15,
+                "opportunistic": 0.2,
+                "explorer": 0.4,
+            },
+            {
+                "mode": "offline_eval_applied",
+                "artifacts": {
+                    "last": "runtime_data/trading_plan_arbitration_weights_last.json",
+                },
+            },
+        )
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.try_build_trading_plan_generation_config_from_ssot",
+        lambda: Cfg(),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.load_trader_weights_from_offline_eval",
+        _fake_load,
+    )
+
+    task = DataUpdateTask(
+        task_id="t3",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={},
+    )
+
+    out = mod._refresh_arbitration_weights_after_offline_eval(
+        task=task,
+        report={"window_end": "2026-07-06"},
+        trace_id="trace-3",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+    )
+
+    assert out["generated"] is True
+    assert out["mode"] == "offline_eval_applied"
+    assert out["weights"]["explorer"] == 0.4
+    assert calls["kwargs"]["as_of_date"] == "2026-07-06"
+    assert calls["kwargs"]["trader_types"] == [
+        "stable",
+        "trend",
+        "opportunistic",
+        "explorer",
+    ]
+    assert task.metadata["trading_plan_arbitration_weights_refresh"]["generated"] is True

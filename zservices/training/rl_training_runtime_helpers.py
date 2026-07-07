@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -84,7 +85,7 @@ def _resolve_optional_fundamental_analyzer(
     *,
     enable_requested: bool,
     fundamental_analyzer: Any | None = None,
-    fundamental_config: dict[str, Any] | None = None,
+    fundamental_config: Mapping[str, object] | None = None,
 ) -> tuple[bool, Any | None, str | None, str]:
     enabled = bool(enable_requested)
     analyzer = fundamental_analyzer

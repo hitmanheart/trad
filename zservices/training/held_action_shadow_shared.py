@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -114,6 +114,9 @@ _SAMPLE_WEIGHT_POLICY_BY_TRADER = {
 }
 _SCORE_CALIBRATION_QUANTILES = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0]
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 def _safe_float(value: object) -> float | None:
     if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
@@ -125,8 +128,23 @@ def _safe_float(value: object) -> float | None:
     return float(out) if np.isfinite(out) else None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _float_list_or_raise(value: object) -> list[float]:
+    out: list[float] = []
+    for item in _list_or_empty(value):
+        if not isinstance(item, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            raise TypeError
+        out.append(float(item))
+    return out
 
 
 def _integer_index_position(index: pd.Index, key: object) -> int | None:
@@ -181,7 +199,7 @@ def runtime_relative(path: Path, *, runtime_dir: Path) -> str:
     return (Path("runtime_data") / rel).as_posix()
 
 
-def safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -232,7 +250,7 @@ def prune_successful_shadow_artifacts_with_protection(
             continue
 
 
-def build_score_calibration(raw_scores: Iterable[object]) -> dict[str, Any]:
+def build_score_calibration(raw_scores: Iterable[object]) -> JsonDict:
     arr = np.asarray(list(raw_scores), dtype=float)
     arr = arr[np.isfinite(arr)]
     if arr.size == 0:
@@ -260,14 +278,14 @@ def build_score_calibration(raw_scores: Iterable[object]) -> dict[str, Any]:
 def normalise_shadow_score_with_calibration(
     raw_score: float | None,
     *,
-    score_calibration: dict[str, Any] | None = None,
-) -> dict[str, Any] | None:
+    score_calibration: JsonDict | None = None,
+) -> JsonDict | None:
     if raw_score is None or not np.isfinite(float(raw_score)):
         return None
     calibration = dict(score_calibration or {})
     try:
-        quantiles = [float(item) for item in list(calibration.get("quantiles") or [])]
-        raw_scores = [float(item) for item in list(calibration.get("raw_scores") or [])]
+        quantiles = _float_list_or_raise(calibration.get("quantiles"))
+        raw_scores = _float_list_or_raise(calibration.get("raw_scores"))
     except (TypeError, ValueError):
         quantiles = []
         raw_scores = []
@@ -318,7 +336,7 @@ def held_action_thresholds_for_trader(trader_type: str) -> dict[str, float]:
     }
 
 
-def default_feature_cols_for_trader(trader_type: str, feature_rows: list[dict[str, Any]] | None = None) -> list[str]:
+def default_feature_cols_for_trader(trader_type: str, feature_rows: JsonRows | None = None) -> list[str]:
     trader = str(trader_type or "").strip().lower()
     cols = list(_COMMON_FEATURE_COLS) + list(_EXTRA_FEATURE_COLS_BY_TRADER.get(trader, []))
     feature_rows = list(feature_rows or [])
@@ -341,7 +359,7 @@ def default_feature_cols_for_trader(trader_type: str, feature_rows: list[dict[st
     return list(dict.fromkeys(cols + dynamic_style_cols))
 
 
-def compute_held_action_sample_weight(*, trader_type: str, action_hint: str, label_score_0_1: float | None) -> tuple[float, dict[str, Any]]:
+def compute_held_action_sample_weight(*, trader_type: str, action_hint: str, label_score_0_1: float | None) -> tuple[float, JsonDict]:
     trader = str(trader_type or "").strip().lower()
     action = str(action_hint or "").strip().lower()
     policy = str(_SAMPLE_WEIGHT_POLICY_BY_TRADER.get(trader) or "uniform_v1")
@@ -376,7 +394,7 @@ def load_ohlcv_df_for_shadow(*, symbol: str, as_of_date: str, lookback_days: int
 
 def build_held_action_feature_row(
     *,
-    action_row: dict[str, Any],
+    action_row: JsonDict,
     trader_type: str,
     as_of_date: str,
     ohlcv_df: pd.DataFrame,
@@ -528,7 +546,7 @@ def build_held_action_shadow_label(
     trader_type: str,
     as_of_date: str,
     ohlcv_df: pd.DataFrame,
-) -> tuple[float, dict[str, Any]] | None:
+) -> tuple[float, JsonDict] | None:
     trader = str(trader_type or "").strip().lower()
     horizons = (3, 5, 10, 20)
     by_horizon: dict[str, dict[str, float]] = {}
@@ -605,12 +623,12 @@ def apply_formal_action_hint_target_shaping(
     trader_type: str,
     formal_action_hint: str,
     label_score_0_1: float,
-    label_meta: dict[str, Any] | None = None,
-) -> tuple[float, dict[str, Any]]:
+    label_meta: JsonDict | None = None,
+) -> tuple[float, JsonDict]:
     trader = str(trader_type or "").strip().lower()
     action = str(formal_action_hint or "").strip().lower()
     original_score = float(np.clip(label_score_0_1, 0.0, 1.0))
-    diag = {
+    diag: JsonDict = {
         "trader_type": trader,
         "formal_action_hint": action,
         "applied": False,
@@ -694,7 +712,7 @@ def apply_formal_action_hint_target_shaping(
     return shaped_score, diag
 
 
-def summarise_sample_weights(weights: list[float]) -> dict[str, Any]:
+def summarise_sample_weights(weights: list[float]) -> JsonDict:
     arr = np.asarray(list(weights or []), dtype=float)
     arr = arr[np.isfinite(arr)]
     if arr.size == 0:

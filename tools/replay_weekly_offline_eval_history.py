@@ -141,8 +141,8 @@ def _parse_args() -> argparse.Namespace:
     )
     ap.add_argument(
         "--horizons",
-        default="5,20,60",
-        help="Comma-separated horizons (trading days) for offline eval (default: 5,20,60)",
+        default="25",
+        help="Comma-separated horizons (trading days) for offline eval (default: 25)",
     )
     ap.add_argument("--retention-days", type=int, default=365, help="Retention window for cleanup (default: 365)")
     ap.add_argument("--dry-run", action="store_true", help="Only print planned window_ends; do not write")
@@ -158,8 +158,8 @@ def _parse_args() -> argparse.Namespace:
         "--refresh-derived",
         action="store_true",
         help=(
-            "After replay: refresh weekly_evidence_progress / market_env policy / "
-            "score_return_calibration / position_sizing_posterior / promotion_evidence (writes *_last.json)"
+            "After replay: refresh weekly_evidence_progress / score_return_calibration / "
+            "promotion_evidence (writes *_last.json)"
         ),
     )
     ap.add_argument(

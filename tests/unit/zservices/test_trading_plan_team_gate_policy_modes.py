@@ -25,9 +25,22 @@ def _write_json(path: Path, payload: dict) -> None:
 
 def _make_offline_eval_payload(*, window_end: str, results: dict) -> dict:
     return {
+        "schema_id": "unit_test_offline_eval_fixture_not_research_or_production",
         "run_id": "offline_eval_unit_test",
         "generated_at": "2026-02-15T00:00:00Z",
         "window_end": str(window_end),
+        "facts_only": False,
+        "test_fixture": {
+            "is_test_fixture": True,
+            "scope": "unit_test_only",
+            "not_research_evidence": True,
+            "not_production_evidence": True,
+            "cleanup_policy": "pytest_tmp_path_auto_removed_after_test",
+        },
+        "inputs": {
+            "evidence_mode": "unit_test_fixture",
+            "plan_root": "pytest_tmp_path_unit_test_only",
+        },
         "results": dict(results),
     }
 
@@ -52,6 +65,23 @@ def _make_policy_payload(*, env_key: str, multipliers: dict[str, float], sample_
             }
         },
     }
+
+
+def test_unit_offline_eval_fixture_is_marked_not_research_or_production(tmp_path: Path) -> None:
+    offline_path = tmp_path / "offline_eval.json"
+    offline = _make_offline_eval_payload(window_end="2026-02-14", results={})
+    _write_json(offline_path, offline)
+
+    persisted = json.loads(offline_path.read_text(encoding="utf-8"))
+    marker = persisted.get("test_fixture") or {}
+    assert persisted.get("schema_id") == "unit_test_offline_eval_fixture_not_research_or_production"
+    assert persisted.get("facts_only") is False
+    assert marker.get("is_test_fixture") is True
+    assert marker.get("not_research_evidence") is True
+    assert marker.get("not_production_evidence") is True
+    assert marker.get("cleanup_policy") == "pytest_tmp_path_auto_removed_after_test"
+    assert str(persisted.get("run_id")) == "offline_eval_unit_test"
+    assert str(offline_path).startswith(str(tmp_path))
 
 
 def test_offline_eval_reward_prefers_higher_return_and_lower_drawdown(tmp_path, monkeypatch) -> None:
@@ -124,12 +154,14 @@ def test_offline_eval_team_gate_weights_use_fair25d_only(tmp_path, monkeypatch) 
                 "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
                 "universe_drop_ratio": 0.0,
                 "plan_coverage_ratio": 1.0,
+                "effective_25d_evidence": {"status": "ok"},
             },
             "trend__25": {
                 "candidate": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)},
                 "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
                 "universe_drop_ratio": 0.0,
                 "plan_coverage_ratio": 1.0,
+                "effective_25d_evidence": {"status": "ok"},
             },
             "stable__60": {
                 "candidate": {"metrics": _make_ok_metrics(total_return=-0.20, max_drawdown=-0.30)},
@@ -370,6 +402,227 @@ def test_low_quality_offline_eval_uses_equal_weight_fallback(
     assert fallback.get("applied") is True
     assert fallback.get("type") == "equal_weight"
     assert "carry_forward" not in (diag or {})
+
+
+def test_fair25d_missing_effective_evidence_blocks_applied_weights(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """25d reports without effective evidence must not become money-facing weights."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+
+    offline_path = tmp_path / "offline_eval_missing_effective_25d.json"
+    results = {}
+    for trader in ["stable", "trend", "opportunistic", "explorer"]:
+        results[f"{trader}__25"] = {
+            "candidate": {"metrics": _make_ok_metrics(total_return=0.20, max_drawdown=-0.10)},
+            "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+            "universe_drop_ratio": 0.0,
+            "plan_coverage_ratio": 1.0,
+        }
+    _write_json(
+        offline_path,
+        _make_offline_eval_payload(window_end="2026-02-14", results=results),
+    )
+    weights_last_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    _write_json(
+        weights_last_path,
+        {
+            "generated_at": "2026-02-14T00:00:00Z",
+            "as_of_date": "2026-02-14",
+            "window_end": "2026-02-14",
+            "mode": "offline_eval_applied",
+            "weights": {"stable": 1.0},
+        },
+    )
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(offline_path),
+        arbitration_weights_last_path_override=str(weights_last_path),
+        offline_eval_horizon=25,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_carry_forward_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.90,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=0,
+        enable_local_market_data_preflight=False,
+    )
+
+    weights, diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions=None,
+    )
+
+    assert str((diag or {}).get("reason") or "") == "offline_eval_quality_insufficient"
+    assert str((diag or {}).get("mode") or "") == "equal_weight_fallback"
+    assert weights == {
+        "stable": 0.25,
+        "trend": 0.25,
+        "opportunistic": 0.25,
+        "explorer": 0.25,
+    }
+    persisted = json.loads(weights_last_path.read_text(encoding="utf-8"))
+    assert persisted["mode"] == "offline_eval_evidence_insufficient_equal_fallback"
+    assert persisted["weights"] == weights
+    assert persisted["meta"]["blocked"] is True
+
+
+def test_fair25d_production_insufficient_uses_research_current_incumbents_fallback(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Production fair25d is preferred, but insufficient evidence can use research fair25d."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+
+    production_path = tmp_path / "production_offline_eval_missing_effective_25d.json"
+    production_results = {}
+    for trader in ["stable", "trend", "opportunistic", "explorer"]:
+        production_results[f"{trader}__25"] = {
+            "candidate": {"metrics": _make_ok_metrics(total_return=0.20, max_drawdown=-0.10)},
+            "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.10)}},
+            "universe_drop_ratio": 0.0,
+            "plan_coverage_ratio": 1.0,
+        }
+    _write_json(
+        production_path,
+        _make_offline_eval_payload(window_end="2026-02-14", results=production_results),
+    )
+
+    research_results = {
+        "stable__25": {
+            "candidate": {"metrics": _make_ok_metrics(total_return=0.08, max_drawdown=-0.04)},
+            "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.04)}},
+            "universe_drop_ratio": 0.0,
+            "plan_coverage_ratio": 1.0,
+            "effective_25d_evidence": {"status": "ok"},
+        },
+        "trend__25": {
+            "candidate": {"metrics": _make_ok_metrics(total_return=0.05, max_drawdown=-0.04)},
+            "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.04)}},
+            "universe_drop_ratio": 0.0,
+            "plan_coverage_ratio": 1.0,
+            "effective_25d_evidence": {"status": "ok"},
+        },
+        "opportunistic__25": {
+            "candidate": {"metrics": _make_ok_metrics(total_return=0.30, max_drawdown=-0.04)},
+            "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.04)}},
+            "universe_drop_ratio": 0.0,
+            "plan_coverage_ratio": 1.0,
+            "effective_25d_evidence": {"status": "ok"},
+        },
+        "explorer__25": {
+            "candidate": {"metrics": _make_ok_metrics(total_return=0.22, max_drawdown=-0.04)},
+            "baselines": {"equal_weight": {"metrics": _make_ok_metrics(total_return=0.00, max_drawdown=-0.04)}},
+            "universe_drop_ratio": 0.0,
+            "plan_coverage_ratio": 1.0,
+            "effective_25d_evidence": {"status": "ok"},
+        },
+    }
+    for row in research_results.values():
+        row.pop("effective_25d_evidence", None)
+        row.update(
+            {
+                "plan_days_expected": 25,
+                "plan_days_present": 25,
+                "plan_missing_days_count": 0,
+                "plan_coverage_ratio": 1.0,
+            }
+        )
+    research_offline_path = (
+        tmp_path
+        / "runtime_data"
+        / "trading_plan_offline_eval_history"
+        / "2026-02-14_research_trading_plan_offline_eval.json"
+    )
+    _write_json(
+        research_offline_path,
+        _make_offline_eval_payload(window_end="2026-02-14", results=research_results),
+    )
+    replay_last_path = (
+        tmp_path
+        / "runtime_data"
+        / "production_aligned_replay_last__research_current_incumbents_fair25d_20260214_200kacct.json"
+    )
+    _write_json(
+        replay_last_path,
+        {
+            "status": "ok",
+            "results": {
+                "offline_eval_replay": {
+                    "items": [
+                        {
+                            "window_end": "2026-02-14",
+                            "status": "ok",
+                            "artifacts": {"history": str(research_offline_path.as_posix())},
+                        }
+                    ]
+                }
+            },
+        },
+    )
+    runtime_path = (
+        tmp_path
+        / "runtime_data"
+        / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260214_200kacct.json"
+    )
+    _write_json(
+        runtime_path,
+        {
+            "status": "ok",
+            "phase": "finished",
+            "alignment_mode": "formal-current",
+            "request": {
+                "end_date": "2026-02-14",
+                "horizons": [25],
+                "replay_mode": "rebuild_all_with_current_incumbents",
+                "window_sampling": "latest_only",
+                "alignment_mode": "formal-current",
+                "account_snapshot_root": "runtime_data/research_accounts/formal_current_fair25/cash_200000_test",
+            },
+            "report_last_path": str(replay_last_path.as_posix()),
+        },
+    )
+    weights_last_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(production_path),
+        arbitration_weights_last_path_override=str(weights_last_path),
+        offline_eval_horizon=25,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_carry_forward_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.90,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=0,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
+        enable_local_market_data_preflight=False,
+    )
+
+    weights, diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions=None,
+    )
+
+    assert str((diag or {}).get("mode") or "") == "offline_eval_applied"
+    assert str((diag or {}).get("evidence_source") or "") == "research_current_incumbents_fair25d"
+    assert str(((diag or {}).get("primary_production_fair25d") or {}).get("status") or "") == "insufficient"
+    assert float(weights["opportunistic"]) > float(weights["explorer"]) > float(weights["stable"]) > float(weights["trend"])
+    persisted = json.loads(weights_last_path.read_text(encoding="utf-8"))
+    assert persisted["mode"] == "offline_eval_applied"
+    assert persisted["meta"]["evidence_source"] == "research_current_incumbents_fair25d"
+    assert persisted["meta"]["source_meta"]["offline_eval_report_path"] == str(research_offline_path.as_posix())
 
 
 def test_market_env_weight_policy_shadow_does_not_change_generated_signals(tmp_path, monkeypatch) -> None:

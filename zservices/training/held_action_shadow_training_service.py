@@ -15,7 +15,7 @@ import pickle
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex, TypedDict
+from typing import SupportsFloat, SupportsIndex, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -53,6 +53,9 @@ DEFAULT_SAMPLE_WINDOW_MONTHS = 18
 DEFAULT_MIN_TRAIN_ROWS_PER_TRADER = 24
 DEFAULT_HISTORY_KEEP_SUCCESSFUL = 3
 DEFAULT_HISTORY_KEEP_RUNS = 10
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class HeldActionShadowMetadata(TypedDict):
@@ -117,7 +120,7 @@ class HeldActionTrainingSampleRow(TypedDict):
     reports_root: str
     as_of_date: str
     trader_type: str
-    action_row: dict[str, Any]
+    action_row: JsonDict
 
 
 class HeldActionTrainingSampleStats(TypedDict):
@@ -176,11 +179,11 @@ def load_previous_training_summary(runtime_dir: Path) -> dict[str, object]:
     return dict(payload) if isinstance(payload, dict) else {}
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
@@ -421,7 +424,7 @@ def _policy_name_for_trader(trader_type: str) -> str:
     return str(diag.get("policy") or "uniform_v1")
 
 
-def _write_training_summary(*, runtime_dir: Path, payload: dict[str, Any], history_keep_runs: int) -> None:
+def _write_training_summary(*, runtime_dir: Path, payload: JsonDict, history_keep_runs: int) -> None:
     last_path = runtime_dir / "tmp" / "held_action_shadow_training_last.json"
     history_dir = runtime_dir / "tmp" / "held_action_shadow_training_history"
     safe_write_json(last_path, payload)
@@ -468,7 +471,7 @@ def train_held_action_shadow_supervised(
     history_keep_successful: int = DEFAULT_HISTORY_KEEP_SUCCESSFUL,
     history_keep_runs: int = DEFAULT_HISTORY_KEEP_RUNS,
     previous_training_metadata: Mapping[str, object] | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     try:
         from sklearn.linear_model import Ridge
         from sklearn.pipeline import Pipeline
@@ -502,17 +505,17 @@ def train_held_action_shadow_supervised(
     artifact_dir.mkdir(parents=True, exist_ok=True)
     models_out_dir = model_dir / "held_action_shadow_supervised"
     models_out_dir.mkdir(parents=True, exist_ok=True)
-    trained_models: list[dict[str, Any]] = []
+    trained_models: JsonRows = []
     successful_traders: list[str] = []
     model_readiness_by_trader: dict[str, str] = {}
     fallback_reason_by_trader: dict[str, str] = {}
 
     for trader_type in resolved_traders:
         trader_rows = list(by_trader_rows.get(trader_type) or [])
-        feature_rows: list[dict[str, Any]] = []
+        feature_rows: JsonRows = []
         labels: list[float] = []
         weights: list[float] = []
-        label_spec: dict[str, Any] | None = None
+        label_spec: JsonDict | None = None
         action_distribution: dict[str, int] = {}
         target_shaping_summary = {
             "applied_count": 0,
@@ -521,7 +524,7 @@ def train_held_action_shadow_supervised(
             "max_weight_multiplier": 1.0,
         }
         for sample in trader_rows:
-            action_row = dict(sample.get("action_row") or {})
+            action_row = _dict_or_empty(sample.get("action_row"))
             symbol = str(action_row.get("symbol") or "").strip()
             as_of_date = str(sample.get("as_of_date") or "").strip()
             if not symbol or not as_of_date:
@@ -566,9 +569,10 @@ def train_held_action_shadow_supervised(
                 label_score_0_1=label_score,
             )
             if bool(target_shaping_diag.get("applied")):
+                weight_multiplier = _safe_value(target_shaping_diag.get("weight_multiplier")) or 1.0
                 sample_weight = float(
                     np.clip(
-                        float(sample_weight) * float(target_shaping_diag.get("weight_multiplier") or 1.0),
+                        float(sample_weight) * weight_multiplier,
                         0.25,
                         2.5,
                     )
@@ -580,8 +584,8 @@ def train_held_action_shadow_supervised(
                     target_shaping_summary["reduce_applied_count"] = int(target_shaping_summary.get("reduce_applied_count") or 0) + 1
                 target_shaping_summary["max_weight_multiplier"] = float(
                     max(
-                        float(target_shaping_summary.get("max_weight_multiplier") or 1.0),
-                        float(target_shaping_diag.get("weight_multiplier") or 1.0),
+                        _safe_value(target_shaping_summary.get("max_weight_multiplier")) or 1.0,
+                        weight_multiplier,
                     )
                 )
             feature_rows.append({**dict(feature_row), "symbol": symbol, "as_of_date": as_of_date})
@@ -688,7 +692,7 @@ def train_held_action_shadow_supervised(
 
     previous_shadow = _resolve_previous_shadow_metadata(previous_training_metadata)
     if not successful_traders:
-        out = {
+        out: JsonDict = {
             "success": False,
             "status": "stale_previous_version_kept" if previous_shadow else "supervised_shadow_train_failed_keep_current",
             "error": "no_held_action_shadow_models_trained",
@@ -714,7 +718,7 @@ def train_held_action_shadow_supervised(
     artifact_path = artifact_dir / f"{datetime.now().date().isoformat()}_held_action_shadow_manifest__{job_id}.json"
     artifact_rel = runtime_relative(artifact_path, runtime_dir=runtime_dir)
     shadow_metadata = _build_success_shadow_metadata(job_id=job_id, artifact_path=artifact_rel, trained_at=trained_at)
-    artifact_payload = {
+    artifact_payload: JsonDict = {
         "timestamp": trained_at,
         "job_id": str(job_id),
         "source_mode": DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED,
@@ -735,12 +739,12 @@ def train_held_action_shadow_supervised(
             for trader in resolved_traders
         },
         "feature_cols_by_trader": {
-            str(item.get("trader_type") or ""): list(item.get("feature_cols") or [])
+            str(item.get("trader_type") or ""): _list_or_empty(item.get("feature_cols"))
             for item in trained_models
             if isinstance(item, dict) and bool(item.get("success"))
         },
         "label_spec_by_trader": {
-            str(item.get("trader_type") or ""): dict(item.get("label_spec") or {})
+            str(item.get("trader_type") or ""): _dict_or_empty(item.get("label_spec"))
             for item in trained_models
             if isinstance(item, dict) and bool(item.get("success"))
         },
@@ -750,7 +754,7 @@ def train_held_action_shadow_supervised(
             if isinstance(item, dict) and bool(item.get("success"))
         },
         "sample_weight_summary_by_trader": {
-            str(item.get("trader_type") or ""): dict(item.get("sample_weight_summary") or {})
+            str(item.get("trader_type") or ""): _dict_or_empty(item.get("sample_weight_summary"))
             for item in trained_models
             if isinstance(item, dict) and bool(item.get("success"))
         },
@@ -765,7 +769,7 @@ def train_held_action_shadow_supervised(
         keep_successful=int(max(1, history_keep_successful)),
         protect_manifest_paths=[previous_artifact_path] if previous_artifact_path is not None else [],
     )
-    out = {
+    success_out: JsonDict = {
         "success": True,
         "status": "supervised_shadow_trained",
         "error": "",
@@ -785,7 +789,7 @@ def train_held_action_shadow_supervised(
     _write_training_summary(
         runtime_dir=runtime_dir,
         payload={
-            **out,
+            **success_out,
             "generated_at": trained_at,
             "job_id": str(job_id),
             "held_action_source_mode": shadow_metadata["held_action_source_mode"],
@@ -797,7 +801,7 @@ def train_held_action_shadow_supervised(
         },
         history_keep_runs=int(history_keep_runs),
     )
-    return out
+    return success_out
 
 
 __all__ = [

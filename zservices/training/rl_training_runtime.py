@@ -1024,11 +1024,12 @@ def run_scheduled_trader_rl_training_job(
         init_stock_behavior_feature_provider_fn=_init_stock_behavior_feature_provider,
     )
 
+    raw_observation_requested_switches = observation_profile_diag.get("requested_switches")
+    observation_requested_switches = (
+        dict(raw_observation_requested_switches) if isinstance(raw_observation_requested_switches, dict) else {}
+    )
     enable_distribution_risk_candidate_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get(
-            "enable_distribution_risk_candidate_features",
-            False,
-        )
+        observation_requested_switches.get("enable_distribution_risk_candidate_features", False)
     )
     (
         enable_distribution_risk_candidate_features,

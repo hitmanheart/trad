@@ -2,10 +2,14 @@
 文件路径：tools/update_position_sizing_posterior_once.py
 文件名：update_position_sizing_posterior_once.py
 文件职责：
-- 一次性生成/更新 position_sizing_posterior SSOT（Phase 1.5 的后验证据层）。
+- 一次性生成/更新 position_sizing_posterior SSOT（显式 research/compare 后验证据层）。
 
 用法示例：
   python tools/update_position_sizing_posterior_once.py --max-windows 52
+
+当前定位：
+- 不属于正式交易计划默认刷新链；
+- 默认窗口跟随当前公平对比口径：25 个交易日。
 """
 
 from __future__ import annotations
@@ -24,7 +28,7 @@ def main() -> None:
     ap.add_argument("--offline-eval-history-dir", default="runtime_data/trading_plan_offline_eval_history")
     ap.add_argument("--max-windows", type=int, default=52)
     ap.add_argument("--retention-days", type=int, default=400)
-    ap.add_argument("--horizons-days", default="5,20,60", help="Comma-separated, e.g. 20 or 5,20,60")
+    ap.add_argument("--horizons-days", default="25", help="Comma-separated trading days, e.g. 25")
     ap.add_argument("--trader-types", default="", help="Comma-separated; empty => infer from history")
     ap.add_argument("--min-windows-per-trader", type=int, default=12)
     ap.add_argument("--max-age-days", type=int, default=21)
@@ -41,7 +45,7 @@ def main() -> None:
     try:
         horizons = [int(x) for x in str(args.horizons_days).split(",") if str(x).strip()]
     except (TypeError, ValueError):
-        horizons = [5, 20, 60]
+        horizons = [25]
 
     trader_types = []
     if str(args.trader_types).strip():

@@ -663,26 +663,158 @@ def _humanize_arbitration_reason(value: object) -> str:
     return mapping.get(key, _display_text_or_dash(value))
 
 
+def _build_trader_weight_rows(
+    weights_raw: dict[str, Any],
+    *,
+    performance_by_trader: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    performance = performance_by_trader if isinstance(performance_by_trader, dict) else {}
+    rows: list[dict[str, Any]] = []
+    for trader in _EXPECTED_TRADER_TYPES:
+        weight = _to_float_or_none(weights_raw.get(trader))
+        row = {
+            "Trader": _humanize_trader_label(trader),
+            "权重": _format_ratio_metric(weight),
+            "原始值": round(float(weight), 6) if weight is not None else None,
+        }
+        perf = _as_dict(performance.get(trader))
+        if perf:
+            total_return = _to_float_or_none(perf.get("total_return"))
+            max_drawdown = _to_float_or_none(perf.get("max_drawdown"))
+            win_rate = _to_float_or_none(perf.get("win_rate"))
+            trade_count = _to_float_or_none(perf.get("trade_count"))
+            row.update(
+                {
+                    "25d收益": _format_ratio_metric(total_return),
+                    "25d回撤": _format_ratio_metric(max_drawdown),
+                    "25d胜率": _format_ratio_metric(win_rate),
+                    "25d交易数": int(trade_count) if trade_count is not None else None,
+                    "训练提醒": "收益<10%，建议训练/诊断" if total_return is not None and total_return < 0.10 else "",
+                }
+            )
+        rows.append(row)
+    return rows
+
+
+def _extract_plan_team_gate_weights(
+    *,
+    team_gate: dict[str, Any],
+    arbitration: dict[str, Any],
+) -> dict[str, Any]:
+    weights_raw = team_gate.get("weights_by_trader")
+    if isinstance(weights_raw, dict) and weights_raw:
+        return weights_raw
+    arbitration_weights = arbitration.get("weights")
+    if isinstance(arbitration_weights, dict) and arbitration_weights:
+        return arbitration_weights
+    return {}
+
+
+def _load_fair25d_performance_from_report(report_path: str) -> dict[str, Any]:
+    path_text = str(report_path or "").strip()
+    if not path_text:
+        return {}
+    payload = _try_read_json_dict(Path(path_text))
+    if not isinstance(payload, dict) or not payload:
+        return {}
+    results = _as_dict(payload.get("results"))
+    by_trader: dict[str, Any] = {}
+    window_start = ""
+    window_end = str(payload.get("window_end") or "")
+    for trader in _EXPECTED_TRADER_TYPES:
+        result = _as_dict(results.get(f"{trader}__25"))
+        candidate = _as_dict(result.get("candidate"))
+        metrics = _as_dict(candidate.get("metrics"))
+        if not metrics:
+            continue
+        if not window_start:
+            window_start = str(result.get("window_start") or "")
+        if not window_end:
+            window_end = str(result.get("window_end") or "")
+        by_trader[trader] = {
+            "total_return": metrics.get("total_return"),
+            "max_drawdown": metrics.get("max_drawdown"),
+            "win_rate": metrics.get("win_rate"),
+            "sharpe_ratio": metrics.get("sharpe_ratio"),
+            "trade_count": metrics.get("trade_count"),
+        }
+    alerts = [
+        trader
+        for trader, perf in by_trader.items()
+        if (value := _to_float_or_none(_as_dict(perf).get("total_return"))) is not None and value < 0.10
+    ]
+    return {
+        "status": "ok" if by_trader else "missing",
+        "window_start": window_start,
+        "window_end": window_end,
+        "generated_at": str(payload.get("generated_at") or ""),
+        "by_trader": by_trader,
+        "low_return_threshold": 0.10,
+        "low_return_traders": alerts,
+    }
+
+
+def _load_latest_arbitration_weight_snapshot() -> dict[str, Any]:
+    payload = _try_read_json_dict(Path("runtime_data") / "trading_plan_arbitration_weights_last.json")
+    if not isinstance(payload, dict) or not payload:
+        return {}
+    weights = payload.get("weights")
+    if not isinstance(weights, dict) or not weights:
+        return {}
+    meta = _as_dict(payload.get("meta"))
+    report_path = str(meta.get("report_path") or "")
+    fair25d = _load_fair25d_performance_from_report(report_path)
+    performance_by_trader = _as_dict(fair25d.get("by_trader"))
+    return {
+        "weights": weights,
+        "rows": _build_trader_weight_rows(weights, performance_by_trader=performance_by_trader),
+        "mode": str(payload.get("mode") or ""),
+        "mode_label": _humanize_team_weight_source_mode(payload.get("mode")),
+        "as_of_date": str(payload.get("as_of_date") or ""),
+        "window_end": str(payload.get("window_end") or ""),
+        "generated_at": str(payload.get("generated_at") or ""),
+        "evidence_source": str(meta.get("evidence_source") or ""),
+        "report_path": report_path,
+        "fair25d": fair25d,
+    }
+
+
+def _weights_differ(left: dict[str, Any], right: dict[str, Any]) -> bool:
+    for trader in _EXPECTED_TRADER_TYPES:
+        left_value = _to_float_or_none(left.get(trader))
+        right_value = _to_float_or_none(right.get(trader))
+        if left_value is None or right_value is None:
+            return True
+        if abs(left_value - right_value) > 0.0005:
+            return True
+    return False
+
+
 def _build_team_gate_weight_strategy_readout(full_plan: dict[str, Any]) -> dict[str, Any]:
     diagnostics = _as_dict(full_plan.get("diagnostics"))
     team_gate = _as_dict(diagnostics.get("team_gate"))
     arbitration = _as_dict(diagnostics.get("arbitration_weights"))
-    weights_raw = team_gate.get("weights_by_trader")
-    if not isinstance(weights_raw, dict) or not weights_raw:
-        weights_raw = arbitration.get("weights")
-    if not isinstance(weights_raw, dict) or not weights_raw:
-        return {"available": False, "rows": []}
-
-    rows: list[dict[str, Any]] = []
-    for trader in _EXPECTED_TRADER_TYPES:
-        weight = _to_float_or_none(weights_raw.get(trader))
-        rows.append(
-            {
-                "Trader": _humanize_trader_label(trader),
-                "权重": _format_ratio_metric(weight),
-                "原始值": round(float(weight), 6) if weight is not None else None,
-            }
-        )
+    weights_raw = _extract_plan_team_gate_weights(team_gate=team_gate, arbitration=arbitration)
+    if not weights_raw:
+        latest_snapshot = _load_latest_arbitration_weight_snapshot()
+        if not latest_snapshot:
+            return {"available": False, "rows": []}
+        return {
+            "available": True,
+            "mode": "",
+            "mode_label": "-",
+            "reason": "",
+            "reason_label": "-",
+            "regularized": False,
+            "regularized_to": "",
+            "original_top": "",
+            "rows": [],
+            "plan_rows": [],
+            "latest": latest_snapshot,
+            "latest_rows": latest_snapshot.get("rows", []),
+            "has_latest": True,
+            "is_stale_or_mismatch": False,
+        }
 
     mode = _first_present(team_gate.get("weights_source_mode"), arbitration.get("mode"))
     reason = _first_present(arbitration.get("reason"), team_gate.get("reason"))
@@ -701,6 +833,12 @@ def _build_team_gate_weight_strategy_readout(full_plan: dict[str, Any]) -> dict[
         except (TypeError, ValueError, OverflowError):
             original_top = ""
 
+    latest_snapshot = _load_latest_arbitration_weight_snapshot()
+    latest_weights = _as_dict(latest_snapshot.get("weights"))
+    has_latest = bool(latest_weights)
+    is_stale_or_mismatch = bool(has_latest and _weights_differ(weights_raw, latest_weights))
+    plan_metadata = _as_dict(full_plan.get("plan_metadata"))
+
     return {
         "available": True,
         "mode": str(mode or ""),
@@ -710,7 +848,13 @@ def _build_team_gate_weight_strategy_readout(full_plan: dict[str, Any]) -> dict[
         "regularized": regularized,
         "regularized_to": regularized_to,
         "original_top": original_top,
-        "rows": rows,
+        "rows": _build_trader_weight_rows(weights_raw),
+        "plan_rows": _build_trader_weight_rows(weights_raw),
+        "plan_generated_at": str(plan_metadata.get("generated_at") or ""),
+        "latest": latest_snapshot,
+        "latest_rows": latest_snapshot.get("rows", []) if has_latest else [],
+        "has_latest": has_latest,
+        "is_stale_or_mismatch": is_stale_or_mismatch,
     }
 
 
@@ -2305,11 +2449,12 @@ class TradingPlanPage(ZBasePage):
         if not bool(readout.get("available")):
             return
 
-        st.markdown("##### 当前权重策略")
+        st.markdown("##### 权重策略（计划生成时 / 最新SSOT）")
         mode_label = str(readout.get("mode_label") or "-")
         mode = str(readout.get("mode") or "").strip()
         reason_label = str(readout.get("reason_label") or "-")
         reason = str(readout.get("reason") or "").strip()
+        plan_generated_at = str(readout.get("plan_generated_at") or "").strip()
         if bool(readout.get("regularized")):
             original_top = str(readout.get("original_top") or "").strip()
             regularized_to = str(readout.get("regularized_to") or "").strip()
@@ -2321,9 +2466,50 @@ class TradingPlanPage(ZBasePage):
         else:
             st.caption(f"{mode_label}（{mode or '-'}）；原因：{reason_label}（{reason or '-'}）。")
 
-        rows = readout.get("rows") if isinstance(readout.get("rows"), list) else []
-        if rows:
-            st.dataframe(rows, use_container_width=True, hide_index=True)
+        if bool(readout.get("is_stale_or_mismatch")):
+            latest = _as_dict(readout.get("latest"))
+            latest_generated_at = str(latest.get("generated_at") or "").strip()
+            st.warning(
+                "本计划内嵌权重与最新 SSOT 不一致。"
+                f"计划生成时间：{plan_generated_at or '-'}；"
+                f"最新 SSOT 更新时间：{latest_generated_at or '-'}。"
+                "这里不改变已生成订单，只提醒页面读数口径。"
+            )
+
+        plan_rows = readout.get("plan_rows") if isinstance(readout.get("plan_rows"), list) else []
+        if plan_rows:
+            st.caption("本计划生成时采用的权重")
+            st.dataframe(plan_rows, use_container_width=True, hide_index=True)
+
+        latest_rows = readout.get("latest_rows") if isinstance(readout.get("latest_rows"), list) else []
+        if latest_rows:
+            latest = _as_dict(readout.get("latest"))
+            fair25d = _as_dict(latest.get("fair25d"))
+            fair25d_window_start = str(fair25d.get("window_start") or "").strip()
+            fair25d_window_end = str(fair25d.get("window_end") or latest.get("window_end") or "").strip()
+            fair25d_generated_at = str(fair25d.get("generated_at") or "").strip()
+            if fair25d_window_start or fair25d_window_end or fair25d_generated_at:
+                st.caption(
+                    "最新公平窗口25d："
+                    f"{fair25d_window_start or '-'} 至 {fair25d_window_end or '-'}；"
+                    f"生成：{fair25d_generated_at or '-'}。"
+                )
+            low_return_traders = fair25d.get("low_return_traders")
+            if isinstance(low_return_traders, list) and low_return_traders:
+                labels = "、".join(_humanize_trader_label(item) for item in low_return_traders)
+                st.markdown(
+                    "<span style='color:#dc2626;font-weight:700;'>"
+                    f"训练提醒：{labels} 最新公平窗口25d收益低于10%，建议进入训练/诊断关注。"
+                    "</span>",
+                    unsafe_allow_html=True,
+                )
+            latest_parts = [
+                f"来源：{_display_text_or_dash(latest.get('evidence_source'))}",
+                f"窗口：{_display_text_or_dash(latest.get('window_end'))}",
+                f"更新：{_display_text_or_dash(latest.get('generated_at'))}",
+            ]
+            st.caption("最新 SSOT 权重（" + "；".join(latest_parts) + "）")
+            st.dataframe(latest_rows, use_container_width=True, hide_index=True)
 
     def _render_funding_status_section(self, full_plan: dict[str, Any]) -> None:
         title_col, note_col = st.columns(2)

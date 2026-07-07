@@ -1241,7 +1241,7 @@ def build_production_aligned_replay_view_model() -> dict[str, Any]:
         "default_replay_mode": "rebuild_all_with_current_incumbents",
         "default_window_sampling": "latest_only",
         "default_trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
-        "default_horizons": [5, 20, 60],
+        "default_horizons": [25],
     }
 
 

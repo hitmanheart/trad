@@ -15,6 +15,10 @@
 - 工具能输出统一摘要；
 - `score_return_calibration_last.json`、`position_sizing_posterior_last.json`、`position_sizing_mode_policy_last.json`
   状态清楚且可直接定位原因。
+
+当前定位：
+- 该工具仅保留为显式 research/compare 入口，不属于正式交易计划默认刷新链；
+- 默认窗口跟随当前公平对比口径：25 个交易日。
 """
 
 from __future__ import annotations
@@ -119,7 +123,7 @@ def _run_calibration_step(args: argparse.Namespace) -> tuple[dict[str, Any], dic
             offline_eval_history_dir=str(args.offline_eval_history_dir),
             plan_root=str(args.plan_root),
             trader_types=_split_csv(str(args.calibration_trader_types)) or ["default"],
-            horizons_days=[int(x) for x in _split_csv(str(args.calibration_horizons)) if str(x).isdigit()] or [5, 20, 60],
+            horizons_days=[int(x) for x in _split_csv(str(args.calibration_horizons)) if str(x).isdigit()] or [25],
             as_of_date=str(args.calibration_as_of_date or "").strip() or None,
             retention_days=int(args.calibration_retention_days),
             max_windows=int(args.calibration_max_windows),
@@ -158,7 +162,7 @@ def _run_posterior_step(args: argparse.Namespace) -> tuple[dict[str, Any], dict[
             offline_eval_history_dir=str(args.offline_eval_history_dir),
             max_windows=int(args.posterior_max_windows),
             retention_days=int(args.posterior_retention_days),
-            horizons_days=[int(x) for x in _split_csv(str(args.posterior_horizons)) if str(x).isdigit()] or [5, 20, 60],
+            horizons_days=[int(x) for x in _split_csv(str(args.posterior_horizons)) if str(x).isdigit()] or [25],
             trader_types=_split_csv(str(args.posterior_trader_types)) or None,
             min_windows_per_trader=int(args.posterior_min_windows_per_trader),
             max_age_days=int(args.posterior_max_age_days),
@@ -250,13 +254,13 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--no-write", action="store_true", help="只读演练，不写任何 SSOT")
 
     ap.add_argument("--replay-trader-types", default="stable,trend,opportunistic,explorer")
-    ap.add_argument("--replay-horizons", default="5,20,60")
+    ap.add_argument("--replay-horizons", default="25")
     ap.add_argument("--replay-retention-days", type=int, default=365)
 
     ap.add_argument("--progress-min-weeks-target", type=int, default=12)
 
     ap.add_argument("--calibration-trader-types", default="default")
-    ap.add_argument("--calibration-horizons", default="5,20,60")
+    ap.add_argument("--calibration-horizons", default="25")
     ap.add_argument("--calibration-max-windows", type=int, default=52)
     ap.add_argument("--calibration-retention-days", type=int, default=400)
     ap.add_argument("--calibration-min-total-samples", type=int, default=200)
@@ -265,7 +269,7 @@ def _build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--calibration-max-age-days", type=int, default=21)
     ap.add_argument("--calibration-as-of-date", default="")
 
-    ap.add_argument("--posterior-horizons", default="5,20,60")
+    ap.add_argument("--posterior-horizons", default="25")
     ap.add_argument("--posterior-trader-types", default="", help="留空表示从 history 推断")
     ap.add_argument("--posterior-max-windows", type=int, default=52)
     ap.add_argument("--posterior-retention-days", type=int, default=400)

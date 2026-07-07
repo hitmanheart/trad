@@ -17,6 +17,12 @@ from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSche
 from zservices.jobs.data_update_scheduler.task_defs import TaskPriority
 
 
+def test_weekly_governance_review_is_not_in_default_cron_schedule() -> None:
+    from zservices.jobs.data_update_scheduler.defaults import DEFAULT_SCHEDULE_CONFIG
+
+    assert "weekly_governance_review" not in DEFAULT_SCHEDULE_CONFIG
+
+
 def test_create_scheduled_task_keeps_default_metadata_for_plain_job(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

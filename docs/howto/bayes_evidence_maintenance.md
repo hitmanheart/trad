@@ -6,6 +6,7 @@
 - Bayes/Kelly 不替代上游选股，不替代 RL 在 trader 内的局部动作决策，也不是第二套 trader 主脑。
 - 当前默认状态：Bayes/Kelly 自动维护已退役；`scheduled trading_plan_offline_eval`、`backfill_weekly_offline_eval_history.py --refresh-derived` 和 `replay_weekly_offline_eval_history.py --refresh-derived` 不再自动刷新 `position_sizing_posterior_last.json`。
 - 显式研究入口：`tools/refresh_bayes_evidence_closure.py`、`tools/update_position_sizing_posterior_once.py` 以及仓位模式 compare 工具仍可用于人工授权的研究/对照，不得被误读成正式默认仓位链路。
+- 默认研究窗口跟随当前公平对比口径：25 个交易日；如需 5/20/60 等旧诊断窗口，必须在显式研究命令中手动传参。
 - 正式闭环产物：
   - `runtime_data/weekly_evidence_progress_last.json`
   - `runtime_data/score_return_calibration_last.json`
@@ -18,7 +19,7 @@
 ## 2. 固定验收口径
 - 看 `runtime_data/score_return_calibration_last.json`
   - `diagnostics.ready_for_governed_enforce == true`
-  - `diagnostics.samples_by_horizon.60 > 0`（或至少不再长期为 0）
+  - `diagnostics.samples_by_horizon.25 > 0`（或至少不再长期为 0）
 - 看 `runtime_data/position_sizing_posterior_last.json`
   - `diagnostics.ready_for_governed_enforce == true`
   - `governed.window_end_latest` 足够新
@@ -40,9 +41,9 @@
 - **原因 2：governed-safe 周窗不够**
   - 只靠最近少量 `offline_eval_history`，很容易不够 `governed` 口径。
   - 人话：不是没有历史计划，而是"正式可用"的证据还没按统一标准补出来。
-- **原因 3：60 日窗口天然要等时间成熟**
-  - 如果 `window_end` 很新，`60d` 未来收益还没走完，就会出现 `samples_by_horizon.60 == 0`。
-  - 这不是 bug，而是时间边界（人话：60 天后的价格还没发生，系统不能假装知道）。
+- **原因 3：长窗口天然要等时间成熟**
+  - 如果显式研究传入 60d 等长窗口，而 `window_end` 很新，未来收益还没走完，就会出现对应 `samples_by_horizon` 为 0。
+  - 这不是 bug，而是时间边界（人话：未来价格还没发生，系统不能假装知道）。
 ## 5. governed-safe / backfill / real_weekly 的区别
 - **`real_weekly`**
   - 正常周末任务产生的真实周度证据。
@@ -61,6 +62,8 @@
   - 长跑统一用：`scheduler_iofast`
 - **研究命令**
   - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/refresh_bayes_evidence_closure.py --start-day <YYYY-MM-DD> --end-day <YYYY-MM-DD> --plan-root reports/trader_plans"`
+- **默认窗口**
+  - 默认使用 fair25d（25 个交易日）；旧 5/20/60 只保留为显式研究参数。
 - **这条命令实际会做 5 件事**
   - 用 `replay_weekly_offline_eval_history` 补 governed-safe 周度 history
   - 刷 `weekly_evidence_progress_last.json`
@@ -102,9 +105,9 @@
 - **场景 3：新人 / 新 AI 接手后不确定证据是否过期**
   - 先跑一次，再读 `*_last.json` 状态，比猜更可靠。
 ## 8. 什么时候不用急着修
-- **最近几周 `60d` 还是 0**
-  - 只要旧连续周证据足够，这不代表系统坏了。
-  - 人话：最新那几周本来就没法马上知道 60 天后的结果。
+- **显式长窗口最近几周还是 0**
+  - 只要 fair25d 证据足够，这不代表系统坏了。
+  - 人话：长窗口未来收益本来就要等时间发生；它不能反推 fair25d Team Gate 证据无效。
 - **`position_sizing_mode_policy_last.json` 仍未 ready**
   - 先检查 `runtime_data/position_sizing_mode_offline_compare_batch_last.json` 是否存在、是否足够新。
   - 如果原因是 `compare_batch_mode_mismatch`，人话是：这次 compare 的 A/B 模式口径对不上，当前自动选模证据无效；不能据此把正式默认从 `market_regime_position_overlay_v1` 切回 `auto` 或 `bayes_kelly`。
@@ -155,8 +158,8 @@
 ## 10. 未来是否还会再次出现
 - **governed 样本不足**
   - 未来仍可能出现，但现在有了正式闭环入口，属于"可机械修复"，不是再靠人临时拼命令。
-- **60d 时间边界**
-  - 未来在最新几周仍会自然出现。
+- **长窗口时间边界**
+  - 显式研究长窗口时，在最新几周仍会自然出现。
   - 这不是故障，也不应该被"硬修成假成熟"。
 - **机制上的改进结论**
   - 以后要做的是：

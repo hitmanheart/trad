@@ -828,7 +828,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
               - `bayes_kelly / bayes_kelly_sizing_overlay_v0` 只有在隔离 compare/诊断显式打开 `position_sizing_candidate_behavior_allowed_override=true` 时，才允许候选行为真正改动目标仓位；正式主链若显式请求，必须 fail-closed 回到 `kelly_cap_only` 并写清阻断原因。
               - 正式边界透明化（2026-06-04 起；2026-06-10 更新）：`diagnostics.position_sizing.formal_boundary` 至少应包含 `target_owner_effective / behavior_scope_effective / no_amplify_above_baseline / target_owner_handoff_retired / posterior_scale_up_retired / candidate_behavior_allowed / candidate_mode_blocked / candidate_mode_blocked_output_policy`；当显式请求 `learning_intent_successor_v1` 时，还应稳定写出 `successor_target_candidate_used_for_behavior=false`。人话：读板必须能直接确认"正式 target owner 还是上游安全目标，PositionSizing 只做 cap / shrink / fail-closed"，以及"Bayes 候选有没有被正式主链拦住；若未放行，就返回原信号，不用别的模式伪造业务结果"。
               - `bayes_kelly` 仍可显式落盘 `posterior_scale / posterior_shrink / reason`，但当 `posterior_scale>1` 时只允许保留为候选证据，不得直接形成正式加仓。
-              - Horizon 成熟口径（2026-05-11 起强约束）：`bayes_kelly` 只能消费已成熟、样本达标且未过期的 horizon；`60d` 证据缺失或未来收益未成熟不得阻断 `5d/20d` 的已成熟证据进入 shadow/paper 验证。若没有任何可用 horizon，必须 fail-closed 回落 `kelly_cap_only`。人话：不能偷看未来，但也不能因为 60 天结果今天还没有，就永远不让 5/20 天历史证据参与仓位缩放。
+              - Horizon 成熟口径（2026-05-11 起强约束，2026-07-07 收口）：`bayes_kelly` 显式研究默认消费 fair25d；其他 horizon 只有手动传参研究时才允许进入校准/后验诊断。任何 horizon 都只能在已成熟、样本达标且未过期时使用；若没有任何可用 horizon，必须 fail-closed 回落 `kelly_cap_only`。人话：不能偷看未来，也不能把旧 5/20/60 默认链路误读成当前正式仓位证据。
               - `bayes_kelly_sizing_overlay_v0` 只允许作为显式请求的仓位缩放候选模式：先复用 `bayes_kelly` 的后验/校准缩放，再用 `market_breadth_daily_history` 与 `stock_daily` 的当日及历史事实做 `scale_up / keep_or_cap / scale_down / cash_cap / watch_only` 解释和候选目标仓位。它不得输出买入、卖出、止盈、清仓等 Trader/RL 动作，不得进入 `auto` 默认选择；若市场宽度或个股价格事实缺失，必须回退到原 `bayes_kelly` 结果并写明 `sizing_overlay_skipped:*`。当前即使 overlay 或 posterior 给出 `scale_up` 候选，正式层也不得据此把 baseline target 往上放大。人话：它是资金分配官的候选增强，不是第 5 个交易员，也不是正式加仓开关。
               - 上限：总仓位仍受 `kelly_cap` 上限约束，禁止无限加仓。
               - schema：必须包含 `{apply_mode_requested, apply_mode_effective, status, reason, per_symbol}`（可扩展但不得改变既有字段含义）。
@@ -1845,7 +1845,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 强约束：允许读取本地 `stock_basic` / `ths_member` SSOT 做 facts-only 聚合；不得直接改写 canonical `signals/orders`
   - Phase B v1 团队席位预算快照（facts-only，强约束）：`runtime_data/team_seat_budget_last.json`（+ history）
     - 最小结构：`budget_version / mode / apply_mode_requested / apply_mode_effective / inputs / global_budget / performance_evidence / seats.{seat_id}`
-    - `performance_evidence` 语义：只读吸收 `runtime_data/trading_plan_offline_eval_last.json` 的 `5/20/60/120` 交易日表现摘要，供团队席位管理器读板/回放解释；不得直接改写 canonical `signals/orders`
+    - `performance_evidence` 语义：只读吸收 `runtime_data/trading_plan_offline_eval_last.json` 的 fair25d 表现摘要，供团队席位管理器读板/回放解释；不得直接改写 canonical `signals/orders`。旧 5/20/60/120 只能作为显式诊断历史窗口，不得改变资金分配或 trader 进入最终计划的机会。
     - `seats.{seat_id}` 最小建议包含：`status / nav_target_ratio / max_gross_exposure / max_new_risk_this_cycle / constraints_applied`
     - `max_new_risk_this_cycle` 当前只保证是治理读板字段（可为比例/预算提示），不保证直接等于现金金额；若消费者需要"今天还能买多少钱"，必须优先读取 `deployable_cash_limit_value` 或后续下游已换算好的 `approved_buying_power`
     - Phase B v1 口径写死：只允许 `equal_weight + hard_limits` 的 preview/facts-only 预算快照；不得直接改写 canonical `orders/signals`
@@ -1931,12 +1931,14 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 离线评估证据（输入）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - 仲裁权重（输出，供计划生成读取）：`runtime_data/trading_plan_arbitration_weights_last.json`（+ history）
     - history：`runtime_data/trading_plan_arbitration_weights_history/*.json`
-- 使用规则（强约束，赚钱语义优先）
+  - 使用规则（强约束，赚钱语义优先）
   - Team Gate 权重计算采用 fair25d-only：只读取 `trading_plan_generation.offline_eval_horizon` 指定的公平对比窗口；scheduled offline-eval 默认也只持续跟踪该窗口。5/20/60 等其他窗口只有在显式诊断任务中才允许临时产出，且不得改变资金分配、席位预算或 trader 进入最终计划的机会。
-  - 若离线评估证据满足新鲜度门槛（默认：`<= 10` 交易日滞后）且质量门槛满足：从离线评估计算权重并写入 weights SSOT；
-    - 质量门槛：evidence_quality / data_quality / plan_coverage；
+  - fair25d 有效证据门（强约束）：`plan_coverage_ratio=1.0` 只表示计划文件齐，不表示 25d 交易证据充分；正式/研究 fair25d 都必须写 `effective_25d_evidence`。当 `signals_window.days_total < 25`、`days_with_any_signal < 20`、有效信号天数比例 `< 0.80`，或 `effective_25d_evidence.status != ok` 时，该 25d 结果只能作为不足告警/诊断事实，不得用于 Team Gate 权重、席位预算、UI 强弱结论、RL compare baseline 或“是否达到目标”的赚钱结论。
+  - 权重证据读取优先级（强约束，避免生产样本不足误导）：先读生产链 `trading_plan_offline_eval_last/history` 的 fair25d；若生产 fair25d 因计划缺口、有效信号天数不足或 `effective_25d_evidence.status != ok` 不可用，则允许回退读取研究链 `research_current_incumbents_fair25d` 中 `formal-current + current incumbents + 20万账户 + latest_only + horizons=[25]` 的成对 replay/offline_eval；生产与研究均不可用时才等权保底。
+  - 若离线评估证据满足新鲜度门槛（默认：`<= 10` 交易日滞后）且质量门槛满足：从该证据源计算权重并写入 weights SSOT，`meta.evidence_source` 必须标明 `production_fair25d` 或 `research_current_incumbents_fair25d`；
+    - 质量门槛：effective_25d_evidence / evidence_quality / data_quality / plan_coverage；
     - 允许最多 `<= 1` 个 trader 质量不足不阻断更新（默认常见是 `explorer`），超过则视为质量不足。
-  - 若离线评估缺失/过旧/质量不足：直接使用四个正式 Trader 等权 fallback，并在 diagnostics 中显式标记 `equal_weight_fallback` 与具体原因；不得沿用上一期旧权重。
+  - 若生产与研究 fair25d 均缺失/过旧/质量不足：使用四个正式 Trader 等权 fallback，并在 diagnostics 中显式标记 `equal_weight_fallback` 与具体原因；不得沿用上一期旧权重。
 - 平滑与限幅（强约束，降低换手与成本）
   - EMA 平滑：`w = 0.2 * w_new + 0.8 * w_prev`（默认 alpha=0.2）
   - 单次更新限幅：每个 trader 权重变化绝对值 `<= 0.1`（默认 max_delta=0.1）
@@ -2483,11 +2485,11 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - `compare_score_weights.profitability` 当前正式只读 `rolling_20d_profitability_after_fee_p50`；缺失时应明确记为缺证，不得再回退 `rolling_20d_profitability_after_fee.mean`、`profitability_after_fee` 或 `profitability_mean` 冒充当前市场收益锚；可新增 `profitability_metric_used`。
     - 正式 `optimization_context` / manifest metadata 需同时记录 `compare_baseline_run_id` 与 `compare_baseline_as_of_date`；`registry_write_gate` 只允许“challenger 的 `as_of_date` 与 baseline summary 的 `as_of_date` 一致”的比较写入正式 `incumbent registry`，否则必须阻断并留痕 `compare_baseline_as_of_date_mismatch`。
     - 若 `optimization_context` / metadata 已显式提供 `compare_baseline_manifest_path`，则 compare incumbent 必须优先解析该 explicit baseline，不得静默回退成 registry current incumbent；但 warm-start / continue lineage 仍按 `incumbent_artifact_id_before_run` 记录真实父模型。人话：同一天公平对照时，“拿谁来比”和“从谁开始练”可以不是同一个对象，但 compare 那条线必须先尊重显式 baseline。
-    - 若正式链在最近 `30` 个交易日内无法凑齐连续 `25d` 的 `formal-current` 公平 compare，允许把研究链 `formal-current + 最近连续25d + 同账户快照 + plan_coverage_ratio=1.0`、且 replay/offline_eval 成对可读的 fairness result，登记为 formal challenger 的 `compare baseline` 主证据；但它只解决当前 compare baseline 的可比性问题，不得绕过 `promotion_evidence / model_gate / registry_write_gate`，也不得直接覆盖正式 `latest/history/manifest`。人话：正式链近期轨迹不完整时，可以借研究链重建的同窗公平成绩来回答“现在能不能挑战冠军”，但正式接班的登记和风控门还得保留。
+    - 若正式链在最近 `30` 个交易日内无法凑齐连续 `25d` 的 `formal-current` 公平 compare，允许把研究链 `formal-current + 最近连续25d + 同账户快照 + plan_coverage_ratio=1.0 + effective_25d_evidence.status=ok`、且 replay/offline_eval 成对可读的 fairness result，登记为 formal challenger 的 `compare baseline` 主证据；但它只解决当前 compare baseline 的可比性问题，不得绕过 `promotion_evidence / model_gate / registry_write_gate`，也不得直接覆盖正式 `latest/history/manifest`。人话：正式链近期轨迹不完整时，可以借研究链重建的同窗公平成绩来回答“现在能不能挑战冠军”；如果基础 25d 有效交易证据不足，只能告警补证，不能凑收益结论。
   - 离线评估报告：`runtime_data/trading_plan_offline_eval_last.json`（+ history）。
     - 正式回放固定 `official`，研究回放必须用独立 `runtime_channel`；`trace_id / parent_trace_id` 原样保留，避免研究任务和正式任务混串。
     - A4 / Phase B / Raw snapshot 只保留事实摘要和硬门禁用途：`inputs.team_arbitration_weight_policy_compare`、`inputs.plan_diagnostics_window_end.by_trader.default.diagnostics.team_account_exposure_summary`、`runtime_data/raw_snapshot_coverage_last.json` 等字段只做读板与门禁，不回写交易语义。
-  - TradingPolicy 调参报告：runtime_data/trading_policy_tuning_last.json（+ history，facts-only：综合评分网格扫描；不自动修改生产参数）。
+  - TradingPolicy 调参报告：runtime_data/trading_policy_tuning_last.json（+ history，facts-only：综合评分网格扫描；不自动修改生产参数）。默认派生刷新已停止；仅允许显式人工/研究入口刷新。
     - 目标（人话）：把"更敢买/更少留现金/更容易入场"的候选参数做事实对照，输出 best 候选与 baseline(0,1,0) 的对照证据，供 Gate/灰度链路消费。
     - 必含字段（v1；字段语义一旦发布不得改写；只允许新增字段）
       - 元信息：`run_id`、`generated_at`、`window_end`、`facts_only`
@@ -2508,7 +2510,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - 决策：`decision.recommended_next_action`、`decision.gate.*`（包含阈值与布尔判断）
       - 解释：`reason_human`、`reason_metrics.*`（数字化）
   - TradingPolicy 链路证据：`runtime_data/trading_policy_chain_last.json`（+ history，facts-only：串联 offline_eval/tuning/auto_evolution/paper_active，确保参数落地可追溯、可回放）。
-  - 周评审一键治理回执：`runtime_data/weekly_governance_review_last.json`（+ history，facts-only：聚合指向 MarketEnv 校准策略 / walk-forward 治理统计 / TradingPolicy tuning；不自动改写生产配置/权重）。
+  - 周评审一键治理回执：`runtime_data/weekly_governance_review_last.json`（+ history，facts-only：聚合指向 MarketEnv 校准策略 / walk-forward 治理统计 / TradingPolicy tuning；不自动改写生产配置/权重）。默认 cron 已停止；仅允许显式人工/研究入口刷新。
     - 市场广度三源交叉摘要（facts-only）：
       - `results.market_breadth_crosscheck`
       - source：`runtime_data/market_breadth_daily_last.json` 或同日 `runtime_data/market_breadth_daily_history/*.json`
@@ -2628,7 +2630,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - `default` 计划中的 `source_traders=["policy_hold_carry_forward"]` 且缺少任何稳定 score 字段（如 `policy_entry_score / team_score / score / confidence`）时，不得进入 score->return 校准样本。
           - 这类记录必须进入 `diagnostics.skipped.policy_carry_forward_without_score`，而不是混记到 `missing_score`。
           - 人话：这类记录表达的是"政策把原来没信号的仓位继续留着"，不是"模型给了一个入场分数"，硬塞进校准只会污染 Bayes 证据。
-      - 口径：`horizons_days`（建议至少 5/20/60）与 `label_definition`（扣费后净收益口径；是否应用 TradingPolicy 必须写清）
+      - 口径：`horizons_days` 默认跟随 fair25d（25 个交易日）；5/20/60 等旧窗口只保留为显式研究参数。`label_definition` 为扣费后净收益口径；是否应用 TradingPolicy 必须写清。
       - 成本假设：`cost_assumptions`（commission/slippage proxy 的数值与来源）
       - 输入指针：`inputs.offline_eval_history_dir`（+ 可选 input_files 摘要/哈希），禁止 lookahead
         - `inputs.plan_root_resolution_policy.mode=governed_safe_history_plan_root_only`：Score->Return governed 样本只能读取 offline-eval history 中绑定的 official-like 计划根（`reports/trader_plans` 或 `runtime_data/reset_archives/**/reports__trader_plans`）；显式输入 `plan_root` 只作为运行参数留痕，不得在缺 history 绑定时回退读取。人话：缺正式计划根证据就报缺样本，不能拿调用方随手传入的沙盒目录凑真钱级校准。
@@ -2641,7 +2643,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
           - `diagnostics.ready_for_governed_enforce`：是否允许生产级 governed/enforce（要求样本充分 + 不过期 + **仅基于 governed-safe 子集** 计算；不因存在 backfill 证据而误判可用/不可用）
             - governed-safe 定义：`real_weekly` + `replay_weekly`（严格历史重放，连续周、不可挑窗口）
           - `diagnostics.ready_for_paper_enforce`：是否允许 paper/研发对照（仅要求样本充分 + 不过期；不要求 real_weekly）
-          - `diagnostics.ready_horizons` / `diagnostics.samples_by_horizon`：必须显式标出哪些 horizon 的历史样本已成熟且达到当前样本门槛；全局 ready 可由任一成熟 horizon 达标触发，`60d` 未成熟只允许作为诊断原因，不得硬阻断 `5d/20d`。人话：今天做仓位决策只能用已经发生完的历史收益，不等于要求今天知道未来 60 天。
+          - `diagnostics.ready_horizons` / `diagnostics.samples_by_horizon`：必须显式标出哪些 horizon 的历史样本已成熟且达到当前样本门槛；默认看 fair25d，其他显式研究长窗口未成熟只允许作为诊断原因，不得反推 fair25d 证据无效。人话：今天做仓位决策只能用已经发生完的历史收益，不能要求系统知道还没发生的未来价格。
   - PositionSizing 后验报告：`runtime_data/position_sizing_posterior_last.json`（+ history，facts-only：基于 `trading_plan_offline_eval_history` 把"各 trader_type 的超额收益/胜率"汇总成后验；供 `position_sizing(bayes_kelly)` 消费；不自动修改生产配置）。
     - schema 摘要（v1，字段语义一旦发布不得改写；只允许新增字段）
       - 必含元信息：`schema_version`、`generated_at`、`inputs.*`、`governed.window_end_latest`、`governed.window_ends_used`、`inputs.evidence_mode_overall`

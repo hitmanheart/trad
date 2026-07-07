@@ -21,7 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, MutableMapping
 from datetime import date
 from pathlib import Path
 from typing import Any, Protocol, TypedDict
@@ -61,6 +61,7 @@ _TRAINING_RELEASE_CONTEXT_FIELDS = (
 READONLY_METADATA_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueError)
 _LEGACY_ENV_FAMILY_ID = "single_symbol_episode_v1"
 _RL_REWARD_MODE_NET_FEE = "log_return_net_fee"
+JsonDict = dict[str, object]
 
 
 class _OptionalFundamentalAnalyzerResolver(Protocol):
@@ -69,7 +70,7 @@ class _OptionalFundamentalAnalyzerResolver(Protocol):
         *,
         enable_requested: bool,
         fundamental_analyzer: object | None = None,
-        fundamental_config: dict[str, Any] | None,
+        fundamental_config: Mapping[str, object] | None,
     ) -> tuple[bool, object | None, str | None, str]: ...
 
 
@@ -160,6 +161,33 @@ class EvaluationAlignmentMetadata(TypedDict):
     production_reference_engine_family: str
     formal_reference_eval: dict[str, object]
     evaluation_alignment_review: dict[str, object]
+
+
+class TraderTrainingBasicParams(TypedDict):
+    tt: str
+    window: int
+    trigger: str
+    seed: int
+    as_of_date: str
+    max_broad: int
+    max_fine: int
+    stage1_steps: int
+    stage2_steps: int
+    window_size: int
+    min_rows_required: int
+    eval_episodes: int
+    initial_balance: float
+    device: str
+
+
+class FineSelectionPolicy(TypedDict):
+    mode: str
+    preserve_candidate_order: bool
+    priority_ratio: float
+    min_ordered_count: int
+    ordered_prefix_target: int
+    backfill_shuffle: bool
+    max_loaded: int
 
 
 # 设计提醒：下面各 pack 的多周期权重，只允许朝统一跨年目标窗口靠拢，
@@ -452,14 +480,20 @@ def _safe_str(v: object) -> str:
         return ""
 
 
-def _read_json_dict(path: Path | None) -> dict[str, Any] | None:
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _read_json_dict(path: Path | None) -> JsonDict | None:
     if not isinstance(path, Path):
         return None
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
     except READONLY_METADATA_EXCEPTIONS:
         return None
-    return obj if isinstance(obj, dict) else None
+    return _json_dict(obj) if isinstance(obj, dict) else None
 
 
 def _resolve_training_run_manifest_path_from_run_id(run_id: str) -> str:
@@ -476,14 +510,13 @@ def _resolve_training_run_manifest_path_from_run_id(run_id: str) -> str:
     return ""
 
 
-def _resolve_selection_reuse_manifest_path(meta: dict[str, Any], *, baseline_run_id: str) -> str:
+def _resolve_selection_reuse_manifest_path(meta: Mapping[str, object], *, baseline_run_id: str) -> str:
     selection_reuse_run_id = _safe_str(meta.get("selection_reuse_run_id"))
     if not selection_reuse_run_id or selection_reuse_run_id != _safe_str(baseline_run_id):
         return ""
     selection_reuse_artifact_path = _safe_str(meta.get("selection_reuse_artifact_path"))
     if not selection_reuse_artifact_path:
-        selection_control = meta.get("selection_control")
-        selection_control = selection_control if isinstance(selection_control, dict) else {}
+        selection_control = _json_dict(meta.get("selection_control"))
         selection_reuse_artifact_path = _safe_str(selection_control.get("selection_reuse_artifact_path"))
     if not selection_reuse_artifact_path:
         return ""
@@ -620,7 +653,7 @@ def _build_training_budget_effective_metadata(
     continue_lr_scale: float,
     shadow_reset_stage1_steps: int,
     shadow_reset_stage2_steps: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     """构建训练预算留痕字段；只写 metadata，不改变实际训练预算解析。"""
     return {
         "training_mode": str(training_mode),
@@ -667,6 +700,12 @@ def _safe_int(value: object, default: int) -> int:
         return int(default)
 
 
+def _str_list(value: object) -> list[str]:
+    if not isinstance(value, (list, tuple, set)):
+        return []
+    return [str(item) for item in value]
+
+
 def _build_env_cost_proxy_notes(*, reward_mode: str) -> str:
     if str(reward_mode or "") == _RL_REWARD_MODE_NET_FEE:
         return (
@@ -678,11 +717,11 @@ def _build_env_cost_proxy_notes(*, reward_mode: str) -> str:
 
 def _build_runtime_risk_metadata_view(
     *,
-    risk_params: dict[str, Any] | None,
+    risk_params: Mapping[str, object] | None,
     runtime_state_status: object = None,
     runtime_state_error: object = None,
-) -> dict[str, Any]:
-    risk_params = risk_params if isinstance(risk_params, dict) else {}
+) -> JsonDict:
+    risk_params = _json_dict(risk_params)
     return {
         "max_position_size": _clamp_unit_float(risk_params.get("max_position_size"), 0.8),
         "buy_step_ratio": _clamp_unit_float(risk_params.get("buy_step_ratio"), 0.1),
@@ -701,7 +740,7 @@ def _hash_symbols(symbols: list[str]) -> str:
 
 def _assert_formal_schedule_does_not_use_legacy_env_family(
     *,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     trigger: str,
     normalize_env_family_id_fn: Callable[[object], str],
     legacy_env_family_id: str,
@@ -732,10 +771,10 @@ def _assert_formal_schedule_does_not_use_legacy_env_family(
 
 
 def _initialize_training_runtime_contract_metadata(
-    meta: dict[str, Any],
-) -> dict[str, Any]:
-    observation_profile_diag = _resolve_observation_profile(meta)
-    env_family_diag = _resolve_env_family(meta)
+    meta: MutableMapping[str, object],
+) -> JsonDict:
+    observation_profile_diag = _json_dict(_resolve_observation_profile(dict(meta)))
+    env_family_diag = _json_dict(_resolve_env_family(dict(meta)))
     meta["observation_profile"] = str(
         observation_profile_diag.get("observation_profile") or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     )
@@ -744,16 +783,18 @@ def _initialize_training_runtime_contract_metadata(
         or meta.get("observation_profile")
         or RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     )
-    observation_schema_lifecycle = get_rl_observation_schema_lifecycle(meta.get("observation_schema_version"))
+    observation_schema_lifecycle = get_rl_observation_schema_lifecycle(
+        str(meta.get("observation_schema_version") or "")
+    )
     meta["observation_schema_lifecycle"] = str(observation_schema_lifecycle.get("lifecycle") or "unknown")
     meta["observation_schema_history_only"] = bool(observation_schema_lifecycle.get("history_only"))
     meta["observation_selector_source"] = str(observation_profile_diag.get("selector_source") or "observation_profile")
     meta["observation_profile_alias_status"] = str(observation_profile_diag.get("profile_alias_status") or "exact")
-    meta["observation_profile_expected_switches"] = dict(observation_profile_diag.get("expected_switches") or {})
+    meta["observation_profile_expected_switches"] = _json_dict(observation_profile_diag.get("expected_switches"))
     meta["env_family"] = str(env_family_diag.get("env_family") or _SEAT_ENV_FAMILY_ID)
-    meta["seat_symbol_count"] = int(env_family_diag.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
+    meta["seat_symbol_count"] = _safe_int(env_family_diag.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
     action_space_family_diag = _resolve_action_space_family(
-        meta,
+        dict(meta),
         env_family=str(meta.get("env_family") or _SEAT_ENV_FAMILY_ID),
     )
     meta["action_space_family"] = str(
@@ -762,7 +803,7 @@ def _initialize_training_runtime_contract_metadata(
     return observation_profile_diag
 
 
-def _resolve_trader_rl_training_runtime_paths(meta: dict[str, Any]) -> tuple[Path, Path, Path]:
+def _resolve_trader_rl_training_runtime_paths(meta: Mapping[str, object]) -> tuple[Path, Path, Path]:
     pm = get_path_manager()
     runtime_dir = Path(str(meta.get("runtime_dir") or pm.get_runtime_dir()))
     raw_root = pm.get_data_dir("raw")
@@ -771,7 +812,7 @@ def _resolve_trader_rl_training_runtime_paths(meta: dict[str, Any]) -> tuple[Pat
     return runtime_dir, raw_root, _resolve_symbol_daily_dir(raw_or_symbol_dir=data_root)
 
 
-def _resolve_default_training_as_of_date(meta: dict[str, Any]) -> str:
+def _resolve_default_training_as_of_date(meta: MutableMapping[str, object]) -> str:
     explicit = str(meta.get("as_of_date") or "").strip()
     if explicit:
         meta["as_of_date_source"] = "explicit"
@@ -798,15 +839,15 @@ def _resolve_default_training_as_of_date(meta: dict[str, Any]) -> str:
 
 def _initialize_fundamental_runtime(
     *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
+    meta: MutableMapping[str, object],
+    observation_profile_diag: Mapping[str, object],
     resolve_optional_fundamental_analyzer_fn: _OptionalFundamentalAnalyzerResolver,
-) -> tuple[bool, bool, object | None, dict[str, Any] | None, str | None, str]:
+) -> tuple[bool, bool, object | None, JsonDict | None, str | None, str]:
     enable_fundamental_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_fundamental", False)
+        _json_dict(observation_profile_diag.get("requested_switches")).get("enable_fundamental", False)
     )
     fundamental_config = meta.get("fundamental_config")
-    fundamental_config = fundamental_config if isinstance(fundamental_config, dict) else None
+    fundamental_config = _json_dict(fundamental_config) if isinstance(fundamental_config, Mapping) else None
     (
         enable_fundamental,
         fundamental_analyzer,
@@ -838,12 +879,12 @@ def _initialize_fundamental_runtime(
 
 def _initialize_cyq_feature_runtime(
     *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
+    meta: MutableMapping[str, object],
+    observation_profile_diag: Mapping[str, object],
     init_cyq_feature_provider_fn: _FeatureProviderInitializer,
 ) -> tuple[bool, bool, object | None, str | None]:
     enable_cyq_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_cyq_features", True)
+        _json_dict(observation_profile_diag.get("requested_switches")).get("enable_cyq_features", True)
     )
     enable_cyq_features, cyq_provider, cyq_disabled_reason = init_cyq_feature_provider_fn(
         enabled_requested=bool(enable_cyq_features_requested),
@@ -867,12 +908,12 @@ def _initialize_cyq_feature_runtime(
 
 def _initialize_stock_behavior_feature_runtime(
     *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
+    meta: MutableMapping[str, object],
+    observation_profile_diag: Mapping[str, object],
     init_stock_behavior_feature_provider_fn: _FeatureProviderInitializer,
 ) -> tuple[bool, bool, object | None, str | None]:
     enable_stock_behavior_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_stock_behavior_features", False)
+        _json_dict(observation_profile_diag.get("requested_switches")).get("enable_stock_behavior_features", False)
     )
     (
         enable_stock_behavior_features,
@@ -1054,9 +1095,9 @@ def _initialize_reward_and_state_effective_metadata(
 
 def _build_nonnull_coverage_payload(
     *,
-    symbol_map: dict[str, pd.DataFrame],
-    column_ratio_keys: dict[str, str],
-) -> dict[str, Any]:
+    symbol_map: Mapping[str, pd.DataFrame],
+    column_ratio_keys: Mapping[str, str],
+) -> JsonDict:
     total_rows = 0
     nonnull_counts = {str(column): 0 for column in column_ratio_keys}
     for df in list(symbol_map.values()):
@@ -1066,7 +1107,7 @@ def _build_nonnull_coverage_payload(
         for column in nonnull_counts:
             if column in df.columns:
                 nonnull_counts[column] += int(df[column].notna().sum())
-    payload: dict[str, Any] = {"rows_total": int(total_rows)}
+    payload: JsonDict = {"rows_total": int(total_rows)}
     for column, ratio_key in column_ratio_keys.items():
         payload[str(ratio_key)] = float(nonnull_counts[str(column)] / total_rows) if total_rows > 0 else 0.0
     return payload
@@ -1077,11 +1118,13 @@ def _attach_sector_features_to_fine_map(
     fine_map: dict[str, pd.DataFrame],
     sector_provider: _SectorFeatureProvider,
     as_of_date: str,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
 ) -> dict[str, pd.DataFrame]:
     end_s = str(as_of_date or "").replace("-", "")
     if not (len(end_s) == 8 and end_s.isdigit()):
-        end_s = str(meta.get("sector_features", {}).get("coverage", {}).get("range_end") or "")
+        sector_features = _json_dict(meta.get("sector_features"))
+        sector_coverage = _json_dict(sector_features.get("coverage"))
+        end_s = str(sector_coverage.get("range_end") or "")
     if not (len(end_s) == 8 and end_s.isdigit()):
         end_s = pd.Timestamp(max(df.index.max() for df in fine_map.values())).strftime("%Y%m%d")
     for sym, df in list(fine_map.items()):
@@ -1105,11 +1148,11 @@ def _attach_cyq_features_to_fine_map(
 
 def _resolve_trader_rl_training_basic_params(
     *,
-    meta: dict[str, Any],
+    meta: MutableMapping[str, object],
     trader_type: str,
     window_days: int | None,
     trigger_source: str | None,
-) -> dict[str, Any]:
+) -> TraderTrainingBasicParams:
     window_size = _safe_int(meta.get("window_size"), 20)
     return {
         "tt": str(normalize_trader_type(trader_type)),
@@ -1131,18 +1174,21 @@ def _resolve_trader_rl_training_basic_params(
 
 def _apply_observation_profile_effective_metadata(
     *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
-    effective_switches: dict[str, bool],
+    meta: MutableMapping[str, object],
+    observation_profile_diag: Mapping[str, object],
+    effective_switches: Mapping[str, bool],
     build_observation_profile_effective_id_fn: _BuildObservationProfileEffectiveIdFn,
     formal_observation_schema_version: str,
 ) -> None:
     observation_profile_status_parts: list[str] = []
-    explicit_override_keys = list(observation_profile_diag.get("explicit_override_keys") or [])
+    explicit_override_keys = _str_list(observation_profile_diag.get("explicit_override_keys"))
     if explicit_override_keys:
         observation_profile_status_parts.append("explicit_flag_override")
-    requested_switches = dict(observation_profile_diag.get("requested_switches") or {})
-    ignored_compat_only_keys = list(observation_profile_diag.get("ignored_compat_only_keys") or [])
+    requested_switches = {
+        str(key): bool(value)
+        for key, value in _json_dict(observation_profile_diag.get("requested_switches")).items()
+    }
+    ignored_compat_only_keys = _str_list(observation_profile_diag.get("ignored_compat_only_keys"))
     if ignored_compat_only_keys:
         observation_profile_status_parts.append("compat_only_override_ignored")
     if effective_switches != requested_switches:
@@ -1151,7 +1197,7 @@ def _apply_observation_profile_effective_metadata(
     meta["observation_profile_effective_switches"] = dict(effective_switches)
     meta["observation_profile_effective"] = build_observation_profile_effective_id_fn(
         base_profile=str(meta.get("observation_profile") or formal_observation_schema_version),
-        switches=effective_switches,
+        switches=dict(effective_switches),
     )
     meta["observation_profile_status"] = (
         "__and__".join(observation_profile_status_parts)
@@ -1321,18 +1367,18 @@ def _apply_algo_overrides(
 def _build_model_compatibility_signature(
     *,
     trader_type: str,
-    observation_contract: dict[str, Any],
-    action_space_identity: dict[str, Any],
+    observation_contract: Mapping[str, object],
+    action_space_identity: Mapping[str, object],
     algo_name: str,
     policy_arch: str = "MlpPolicy",
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "trader_type": str(trader_type),
         "observation_schema_version": str(observation_contract.get("schema_version") or ""),
         "feature_set_id": str(observation_contract.get("feature_set_id") or ""),
-        "observation_feature_count": int(observation_contract.get("feature_count") or 0),
+        "observation_feature_count": _safe_int(observation_contract.get("feature_count"), 0),
         "env_family": str(observation_contract.get("env_family") or ""),
-        "seat_symbol_count": int(observation_contract.get("seat_symbol_count") or 0),
+        "seat_symbol_count": _safe_int(observation_contract.get("seat_symbol_count"), 0),
         "action_space_family": str(action_space_identity.get("family") or ""),
         "action_space_version": str(action_space_identity.get("version") or ""),
         "action_space_projection_mode": str(action_space_identity.get("projection_mode") or ""),
@@ -1364,25 +1410,36 @@ def _build_vector_env_consistency_metadata(
 
 def _update_observation_and_vector_env_consistency(
     *,
-    meta: dict[str, Any],
-    env_consistency: dict[str, Any],
-    env_action_consistency: dict[str, Any],
+    meta: MutableMapping[str, object],
+    env_consistency: Mapping[str, object],
+    env_action_consistency: Mapping[str, object],
     env_family: str,
     action_space_family: str,
 ) -> None:
-    observation_runtime_consistency = meta.setdefault(
-        "observation_runtime_consistency",
-        {"status": "pending", "failure_reason": None, "entries": []},
-    )
-    observation_runtime_consistency.setdefault("entries", []).append(dict(env_consistency))
+    raw_observation_runtime_consistency = meta.get("observation_runtime_consistency")
+    observation_runtime_consistency: MutableMapping[str, object]
+    if isinstance(raw_observation_runtime_consistency, MutableMapping):
+        observation_runtime_consistency = raw_observation_runtime_consistency
+    else:
+        observation_runtime_consistency = {"status": "pending", "failure_reason": None, "entries": []}
+        meta["observation_runtime_consistency"] = observation_runtime_consistency
+    raw_entries = observation_runtime_consistency.get("entries")
+    entries = raw_entries if isinstance(raw_entries, list) else []
+    entries.append(dict(env_consistency))
+    observation_runtime_consistency["entries"] = entries
     observation_runtime_consistency["status"] = "ok"
-    vector_env_consistency = meta.setdefault(
-        "vector_env_consistency",
-        _build_vector_env_consistency_metadata(
-            env_family=env_family,
-            action_space_family=action_space_family,
-        ),
-    )
+    raw_vector_env_consistency = meta.get("vector_env_consistency")
+    vector_env_consistency: MutableMapping[str, object]
+    if isinstance(raw_vector_env_consistency, MutableMapping):
+        vector_env_consistency = raw_vector_env_consistency
+    else:
+        vector_env_consistency = dict(
+            _build_vector_env_consistency_metadata(
+                env_family=env_family,
+                action_space_family=action_space_family,
+            )
+        )
+        meta["vector_env_consistency"] = vector_env_consistency
     vector_env_consistency["observation_contract_check_passed"] = bool(
         vector_env_consistency.get("observation_contract_check_passed", True)
     ) and str(env_consistency.get("status") or "") == "ok"
@@ -1436,9 +1493,9 @@ def _default_fine_selection_min_ordered_count(trader_type: str, *, max_loaded: i
 def _resolve_fine_selection_policy(
     *,
     trader_type: str,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     max_loaded: int,
-) -> dict[str, Any]:
+) -> FineSelectionPolicy:
     raw_mode = str(meta.get("fine_selection_priority_mode") or "").strip().lower()
     allowed_modes = {
         "candidate_order_prefix_then_seeded_backfill",
@@ -1476,13 +1533,13 @@ def _build_trader_style_profile(
     *,
     trader_type: str,
     algo_cls: _AlgoLikeClass,
-    algo_cfg_effective: dict[str, Any],
+    algo_cfg_effective: Mapping[str, object],
     turnover_penalty_coef: float,
     continue_stage1_scale: float,
     continue_stage2_scale: float,
     buy_step_ratio: float,
-    fine_selection_policy: dict[str, Any],
-) -> dict[str, Any]:
+    fine_selection_policy: Mapping[str, object],
+) -> JsonDict:
     tt = normalize_trader_type(trader_type)
     style_goal = {
         "stable": "偏稳健，优先控制回撤与无效换手",
@@ -1495,7 +1552,7 @@ def _build_trader_style_profile(
         turnover_bias = "low"
     elif float(turnover_penalty_coef) <= 0.00012:
         turnover_bias = "medium"
-    ent_coef = float(algo_cfg_effective.get("ent_coef") or 0.0)
+    ent_coef = _safe_float_with_default(algo_cfg_effective.get("ent_coef"), 0.0)
     exploration_bias = "low"
     if ent_coef >= 0.03:
         exploration_bias = "high"
@@ -1516,8 +1573,8 @@ def _build_trader_style_profile(
         "stage1_pool_strategy": "broad_universe_shared",
         "stage2_pool_strategy": str(fine_selection_policy.get("mode") or ""),
         "stage2_preserve_candidate_order": bool(fine_selection_policy.get("preserve_candidate_order")),
-        "stage2_priority_ratio": float(fine_selection_policy.get("priority_ratio") or 0.0),
-        "stage2_min_ordered_count": int(fine_selection_policy.get("min_ordered_count") or 0),
+        "stage2_priority_ratio": _safe_float_with_default(fine_selection_policy.get("priority_ratio"), 0.0),
+        "stage2_min_ordered_count": _safe_int(fine_selection_policy.get("min_ordered_count"), 0),
         "stage2_backfill_shuffle": bool(fine_selection_policy.get("backfill_shuffle")),
     }
 
@@ -1557,12 +1614,12 @@ def _build_selection_reuse_summary_line(
 
 def _resolve_optimization_context(
     *,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     trader_type: str,
     as_of_date: str | None,
-    incumbent_candidate: dict[str, Any] | None,
+    incumbent_candidate: Mapping[str, object] | None,
     incumbent_source: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     lane = _normalize_optimization_lane(meta.get("optimization_lane"))
     pack_id = _safe_str(meta.get("optimization_pack_id")) or f"{lane}__{str(trader_type)}__{str(as_of_date or 'unknown')}"
     explicit_baseline_run_id = _safe_str(meta.get("compare_baseline_run_id"))
@@ -1594,7 +1651,7 @@ def _resolve_optimization_context(
             baseline_manifest = _read_json_dict(Path(baseline_manifest_path)) if baseline_manifest_path else None
             baseline_as_of_date = _safe_str((baseline_manifest or {}).get("as_of_date"))
     else:
-        incumbent = dict(incumbent_candidate or {}) if isinstance(incumbent_candidate, dict) else {}
+        incumbent = dict(incumbent_candidate) if isinstance(incumbent_candidate, Mapping) else {}
         baseline_artifact_id = _safe_str(incumbent.get("artifact_id"))
         baseline_manifest_path = _safe_str(incumbent.get("manifest_path"))
         incumbent_manifest = _read_json_dict(Path(baseline_manifest_path)) if baseline_manifest_path else None
@@ -1646,11 +1703,11 @@ def _resolve_optimization_context(
 
 
 def _remove_optimization_context_compare_baseline(
-    optimization_context: dict[str, Any],
+    optimization_context: Mapping[str, object],
     *,
     reason: str,
-) -> dict[str, Any]:
-    out = dict(optimization_context or {})
+) -> JsonDict:
+    out = dict(optimization_context)
     out["compare_baseline_run_id"] = None
     out["compare_baseline_artifact_id"] = None
     out["compare_baseline_manifest_path"] = None
@@ -1671,9 +1728,9 @@ def _remove_optimization_context_compare_baseline(
 
 
 def _apply_optimization_context_metadata(
-    target: dict[str, Any],
-    optimization_context: dict[str, Any],
-) -> dict[str, Any]:
+    target: MutableMapping[str, object],
+    optimization_context: Mapping[str, object],
+) -> MutableMapping[str, object]:
     target["optimization_context"] = dict(optimization_context)
     target["optimization_lane"] = str(optimization_context.get("optimization_lane") or "baseline")
     target["optimization_pack_id"] = str(optimization_context.get("optimization_pack_id") or "")
@@ -1717,27 +1774,27 @@ def _extract_evaluation_alignment_metadata(
 
 def _apply_completed_manifest_metadata(
     *,
-    manifest_metadata: dict[str, Any],
-    runtime_metadata: dict[str, Any],
+    manifest_metadata: MutableMapping[str, object],
+    runtime_metadata: MutableMapping[str, object],
     learned_fields_artifact_path: Path,
-    learning_fields_shadow_summary: dict[str, Any],
+    learning_fields_shadow_summary: Mapping[str, object],
     training_mode: str,
     parent_artifact_id: str | None,
     parent_trader_type: str | None,
     incumbent_artifact_id_before_run: str | None,
-    optimization_context: dict[str, Any],
-    compatibility_signature: dict[str, Any],
-    challenger_compare_summary: dict[str, Any],
+    optimization_context: Mapping[str, object],
+    compatibility_signature: Mapping[str, object],
+    challenger_compare_summary: Mapping[str, object],
     challenger_compare_score: float,
-    promotion_decision: dict[str, Any],
-    bootstrap_incumbent_decision: dict[str, Any],
+    promotion_decision: Mapping[str, object],
+    bootstrap_incumbent_decision: Mapping[str, object],
     disable_incumbent_resolution: bool,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[MutableMapping[str, object], MutableMapping[str, object]]:
     """集中应用完成态 manifest metadata 镜像字段；不改变字段名或训练语义。"""
     manifest_metadata["learned_fields_artifact_path"] = str(learned_fields_artifact_path.as_posix())
     manifest_metadata["learning_fields_shadow"] = dict(learning_fields_shadow_summary or {})
     observation_runtime_consistency = manifest_metadata.get("observation_runtime_consistency")
-    if isinstance(observation_runtime_consistency, dict):
+    if isinstance(observation_runtime_consistency, MutableMapping):
         observation_runtime_consistency["status"] = "ok"
         observation_runtime_consistency["failure_reason"] = None
     manifest_metadata["training_mode"] = str(training_mode)
@@ -1766,13 +1823,19 @@ def _apply_completed_manifest_metadata(
 
 def _apply_completed_vector_runtime_timing_metadata(
     *,
-    runtime_timing: dict[str, Any],
-    runtime_metadata: dict[str, Any],
+    runtime_timing: MutableMapping[str, object],
+    runtime_metadata: MutableMapping[str, object],
     stage1_actual_steps: int,
     stage2_actual_steps: int,
 ) -> None:
-    vector_timing = runtime_timing.setdefault("vector_env", {})
-    total_learn_sec = float(vector_timing.get("learn_wall_time_sec") or 0.0)
+    raw_vector_timing = runtime_timing.get("vector_env")
+    vector_timing: MutableMapping[str, object]
+    if isinstance(raw_vector_timing, MutableMapping):
+        vector_timing = raw_vector_timing
+    else:
+        vector_timing = {}
+        runtime_timing["vector_env"] = vector_timing
+    total_learn_sec = _safe_float_with_default(vector_timing.get("learn_wall_time_sec"), 0.0)
     total_learn_steps = int(stage1_actual_steps) + int(stage2_actual_steps)
     vector_timing["baseline_compare_run_id"] = str(runtime_metadata.get("compare_baseline_run_id") or "")
     vector_timing["steps_per_sec"] = float(total_learn_steps) / float(total_learn_sec) if total_learn_sec > 0.0 else None
@@ -1785,21 +1848,21 @@ def _build_completed_manifest_stages(
     stage2_steps: int,
     stage1_budget_steps: int | None = None,
     stage2_budget_steps: int | None = None,
-    broad_stats: dict[str, Any],
-    fine_stats: dict[str, Any],
+    broad_stats: Mapping[str, object],
+    fine_stats: Mapping[str, object],
     model_key: str,
     artifact_id: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "stage1": {
             "timesteps": int(stage1_steps),
             "timesteps_budget": int(stage1_budget_steps if stage1_budget_steps is not None else stage1_steps),
-            "broad_stats": broad_stats,
+            "broad_stats": dict(broad_stats),
         },
         "stage2": {
             "timesteps": int(stage2_steps),
             "timesteps_budget": int(stage2_budget_steps if stage2_budget_steps is not None else stage2_steps),
-            "fine_stats": fine_stats,
+            "fine_stats": dict(fine_stats),
         },
         "artifact": {"model_key": model_key, "artifact_id": str(artifact_id)},
     }
@@ -1807,24 +1870,24 @@ def _build_completed_manifest_stages(
 
 def _build_completed_manifest_metrics(
     *,
-    eval_metrics: dict[str, Any],
-    quality_gate_payload: dict[str, Any],
-    evidence_gate: dict[str, Any],
-    challenger_compare_summary: dict[str, Any],
+    eval_metrics: Mapping[str, object],
+    quality_gate_payload: Mapping[str, object],
+    evidence_gate: Mapping[str, object],
+    challenger_compare_summary: Mapping[str, object],
     challenger_compare_score: float,
-    incumbent_candidate: dict[str, Any] | None,
-    optimization_context: dict[str, Any],
-    promotion_decision: dict[str, Any],
-) -> dict[str, Any]:
+    incumbent_candidate: Mapping[str, object] | None,
+    optimization_context: Mapping[str, object],
+    promotion_decision: Mapping[str, object],
+) -> JsonDict:
     return {
-        "eval": eval_metrics,
+        "eval": dict(eval_metrics),
         "quality_gate": dict(quality_gate_payload),
         # Facts-only: used for promotion evidence / interpretation; does not affect training itself.
         "evidence_gate": dict(evidence_gate),
         "compare": {
             "challenger_summary": dict(challenger_compare_summary),
             "challenger_score": float(challenger_compare_score),
-            "incumbent_candidate": dict(incumbent_candidate or {}) if isinstance(incumbent_candidate, dict) else None,
+            "incumbent_candidate": dict(incumbent_candidate) if isinstance(incumbent_candidate, Mapping) else None,
             "optimization_context": dict(optimization_context),
             "promotion_decision": dict(promotion_decision),
         },
@@ -1841,11 +1904,11 @@ def _build_completed_training_history_entry(
     run_dir: Path,
     manifest_path: Path,
     artifact_id: str,
-    eval_metrics: dict[str, Any],
-    promotion_decision: dict[str, Any],
-    selection_fact: dict[str, Any],
-    metadata: dict[str, Any],
-) -> dict[str, Any]:
+    eval_metrics: Mapping[str, object],
+    promotion_decision: Mapping[str, object],
+    selection_fact: Mapping[str, object],
+    metadata: Mapping[str, object],
+) -> JsonDict:
     return {
         "timestamp": finished_at_utc,
         "status": "completed",
@@ -1857,9 +1920,9 @@ def _build_completed_training_history_entry(
         "run_dir": str(run_dir.as_posix()),
         "manifest_path": str(manifest_path.as_posix()),
         "artifact_id": str(artifact_id),
-        "metrics": {"eval": eval_metrics, "compare": {"promotion_decision": dict(promotion_decision)}},
-        "selection": selection_fact,
-        "metadata": metadata,
+        "metrics": {"eval": dict(eval_metrics), "compare": {"promotion_decision": dict(promotion_decision)}},
+        "selection": dict(selection_fact),
+        "metadata": dict(metadata),
     }
 
 
@@ -1870,11 +1933,11 @@ def _build_completed_training_result_payload(
     artifact_id: str,
     manifest_path: Path,
     history_path: Path,
-    eval_metrics: dict[str, Any],
-    evidence_gate: dict[str, Any],
-    promotion_decision: dict[str, Any],
-    bootstrap_incumbent_decision: dict[str, Any],
-) -> dict[str, Any]:
+    eval_metrics: Mapping[str, object],
+    evidence_gate: Mapping[str, object],
+    promotion_decision: Mapping[str, object],
+    bootstrap_incumbent_decision: Mapping[str, object],
+) -> JsonDict:
     return {
         "success": True,
         "run_id": run_id,
@@ -1882,7 +1945,7 @@ def _build_completed_training_result_payload(
         "artifact_id": str(artifact_id),
         "manifest_path": str(manifest_path.as_posix()),
         "history_path": str(history_path.as_posix()),
-        "metrics": {"eval": eval_metrics},
+        "metrics": {"eval": dict(eval_metrics)},
         "evidence_gate": dict(evidence_gate),
         "promotion_decision": dict(promotion_decision),
         "bootstrap_incumbent_decision": dict(bootstrap_incumbent_decision),
@@ -1899,28 +1962,28 @@ def _build_artifact_save_metadata_payload(
     seed: int,
     stage: str,
     algo: str,
-    algo_cfg: dict[str, Any],
-    broad_stats: dict[str, Any],
-    fine_stats: dict[str, Any],
+    algo_cfg: Mapping[str, object],
+    broad_stats: Mapping[str, object],
+    fine_stats: Mapping[str, object],
     manifest_path: Path,
     training_mode: str,
     parent_artifact_id: str | None,
     parent_trader_type: str | None,
     incumbent_artifact_id_before_run: str | None,
-    optimization_context: dict[str, Any],
-    compatibility_signature: dict[str, Any],
-    shadow_reset_policy: dict[str, Any],
-    training_budget_effective: dict[str, Any],
-    curriculum_window_plan: dict[str, Any],
-    challenger_compare_summary: dict[str, Any],
+    optimization_context: Mapping[str, object],
+    compatibility_signature: Mapping[str, object],
+    shadow_reset_policy: Mapping[str, object],
+    training_budget_effective: Mapping[str, object],
+    curriculum_window_plan: Mapping[str, object],
+    challenger_compare_summary: Mapping[str, object],
     challenger_compare_score: float,
-    compare_score_formula: dict[str, Any],
-    promotion_decision: dict[str, Any],
-    quality_gate: dict[str, Any],
-    evidence_gate: dict[str, Any],
-    warm_start: dict[str, Any],
+    compare_score_formula: Mapping[str, object],
+    promotion_decision: Mapping[str, object],
+    quality_gate: Mapping[str, object],
+    evidence_gate: Mapping[str, object],
+    warm_start: Mapping[str, object],
     disable_incumbent_resolution: bool,
-) -> dict[str, Any]:
+) -> JsonDict:
     evaluation_alignment = _extract_evaluation_alignment_metadata(challenger_compare_summary)
     payload = {
         "trainer": str(trainer),
@@ -1982,7 +2045,7 @@ def _build_run_receipt_start_payload(
     window_days: int,
     seed: int,
     device: str,
-    metadata: dict[str, Any],
+    metadata: Mapping[str, object],
     disable_dynamic_risk_scaling: bool,
     stage1_steps: int,
     stage2_steps: int,
@@ -1993,14 +2056,14 @@ def _build_run_receipt_start_payload(
     enable_market_env_features_effective: bool,
     enable_market_env_probe_features_requested: bool,
     enable_market_env_probe_features_effective: bool,
-    vector_env_config: dict[str, Any],
+    vector_env_config: Mapping[str, object],
     progress_path: Path,
     manifest_path: Path,
     enable_market_env_raw_facts_requested: bool = False,
     enable_market_env_raw_facts_effective: bool = False,
     enable_market_env_raw_breadth_requested: bool = False,
     enable_market_env_raw_breadth_effective: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "run_id": str(run_id),
         "trader_type": str(trader_type),
@@ -2039,7 +2102,7 @@ def _build_initial_progress_payload(
     stage1_steps: int,
     stage2_steps: int,
     eval_episodes: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "status": "running",
         "stage": "init",
@@ -2061,7 +2124,7 @@ def _build_training_progress_reset_payload(
     stage1_steps: int,
     stage2_steps: int,
     eval_episodes: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     overall_total = int(stage1_steps) + int(stage2_steps)
     return {
         "status": "running",
@@ -2091,12 +2154,12 @@ def _build_run_receipt_finish_payload(
     manifest_path: Path,
     artifact_id: str,
     quality_gate_passed: bool,
-    evidence_gate: dict[str, Any],
-    eval_metrics: dict[str, Any],
-    promotion_decision: dict[str, Any],
-    bootstrap_incumbent_decision: dict[str, Any],
+    evidence_gate: Mapping[str, object],
+    eval_metrics: Mapping[str, object],
+    promotion_decision: Mapping[str, object],
+    bootstrap_incumbent_decision: Mapping[str, object],
     progress_path: Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "run_id": str(run_id),
         "trader_type": str(trader_type),
@@ -2125,10 +2188,10 @@ def _build_training_progress_finish_payload(
     eval_episodes: int,
     artifact_id: str,
     quality_gate_passed: bool,
-    evidence_gate: dict[str, Any],
-    promotion_decision: dict[str, Any],
-    bootstrap_incumbent_decision: dict[str, Any],
-) -> dict[str, Any]:
+    evidence_gate: Mapping[str, object],
+    promotion_decision: Mapping[str, object],
+    bootstrap_incumbent_decision: Mapping[str, object],
+) -> JsonDict:
     overall_total = int(stage1_steps) + int(stage2_steps)
     return {
         "status": "finished",
@@ -2170,7 +2233,7 @@ def _build_run_receipt_exception_payload(
     error: str,
     manifest_path: Path,
     progress_path: Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "run_id": str(run_id),
         "trader_type": str(trader_type),
@@ -2192,7 +2255,7 @@ def _build_training_progress_exception_payload(
     stage1_steps: int,
     stage2_steps: int,
     error: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     overall_total = int(stage1_steps) + int(stage2_steps)
     return {
         "status": "failed",
@@ -2231,10 +2294,10 @@ def _build_serving_model_snapshots_metadata(
 
 def _apply_serving_model_snapshots_metadata(
     *,
-    manifest_metadata: dict[str, Any],
-    runtime_metadata: dict[str, Any],
-    snapshot_sync_result: ServingModelSnapshotsMetadata | dict[str, Any] | None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+    manifest_metadata: MutableMapping[str, object],
+    runtime_metadata: MutableMapping[str, object],
+    snapshot_sync_result: ServingModelSnapshotsMetadata | Mapping[str, object] | None,
+) -> tuple[MutableMapping[str, object], MutableMapping[str, object]]:
     if isinstance(snapshot_sync_result, dict) and snapshot_sync_result:
         manifest_metadata["serving_model_snapshots"] = dict(snapshot_sync_result)
         runtime_metadata["serving_model_snapshots"] = dict(snapshot_sync_result)
@@ -2251,9 +2314,9 @@ def _build_failed_training_history_entry(
     run_dir: Path,
     manifest_path: Path,
     error: str,
-    selection_fact: dict[str, Any],
-    metadata: dict[str, Any],
-) -> dict[str, Any]:
+    selection_fact: Mapping[str, object],
+    metadata: Mapping[str, object],
+) -> JsonDict:
     return {
         "timestamp": finished_at_utc,
         "status": "failed",
@@ -2265,8 +2328,8 @@ def _build_failed_training_history_entry(
         "run_dir": str(run_dir.as_posix()),
         "manifest_path": str(manifest_path.as_posix()),
         "error": str(error),
-        "selection": selection_fact,
-        "metadata": metadata,
+        "selection": dict(selection_fact),
+        "metadata": dict(metadata),
     }
 
 
@@ -2277,7 +2340,7 @@ def _build_failed_training_result_payload(
     trader_type: str,
     manifest_path: Path,
     history_path: Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "success": False,
         "error": str(error),
@@ -2294,12 +2357,12 @@ def _build_incumbent_registry_entry_payload(
     trader_type: str,
     as_of_date: str,
     manifest_path: Path,
-    signature: dict[str, Any],
-    summary: dict[str, Any],
+    signature: Mapping[str, object],
+    summary: Mapping[str, object],
     compare_score: float,
-    promotion_decision: dict[str, Any],
+    promotion_decision: Mapping[str, object],
     updated_at_utc: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "artifact_id": str(artifact_id),
         "trader_type": str(trader_type),

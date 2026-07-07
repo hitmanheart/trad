@@ -44,6 +44,8 @@ OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS = (
 )
 _PANDERA_WARNING_ONLY = "warning-only"
 _PANDERA_FAIL_FAST = "fail-fast"
+_FAIR25D_MIN_EFFECTIVE_SIGNAL_DAYS = 20
+_FAIR25D_MIN_EFFECTIVE_SIGNAL_RATIO = 0.80
 logger = get_logger(__name__)
 
 
@@ -67,6 +69,134 @@ def _normalize_pandera_strictness(strictness: str | None) -> str:
     if raw in {"fail-fast", "fail_fast", "error", "raise"}:
         return _PANDERA_FAIL_FAST
     return _PANDERA_WARNING_ONLY
+
+
+def _float_or_none(value: object) -> float | None:
+    try:
+        if value is None or value == "":
+            return None
+        if isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+            return float(value)
+        return None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _int_or_zero(value: object) -> int:
+    parsed = _float_or_none(value)
+    if parsed is None:
+        return 0
+    try:
+        return int(parsed)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _build_effective_fair25d_evidence_gate(
+    *,
+    horizon: int,
+    plan_coverage_ratio: object,
+    candidate: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Return whether a 25d result has enough effective plan evidence to be money-facing.
+
+    `plan_coverage_ratio` only proves plan files exist. A 25d profitability number can
+    still be misleading if most days carry no actionable trader signal. This gate keeps
+    such numbers available for diagnostics while preventing them from driving Team Gate
+    weights, UI strength claims, or formal-current compare conclusions.
+    """
+    if int(horizon) != 25:
+        return {
+            "status": "not_applicable",
+            "reason": "non_25d_horizon",
+            "facts_only": True,
+        }
+
+    cand = _dict_or_empty(candidate)
+    diag = _dict_or_empty(cand.get("execution_diagnostics"))
+    signals_window = _dict_or_empty(diag.get("signals_window"))
+    days_total = _int_or_zero(signals_window.get("days_total") or diag.get("portfolio_days"))
+    days_with_signal = _int_or_zero(signals_window.get("days_with_any_signal"))
+    min_days = min(int(_FAIR25D_MIN_EFFECTIVE_SIGNAL_DAYS), max(0, days_total))
+    ratio = float(days_with_signal) / float(days_total) if days_total > 0 else 0.0
+    coverage = _float_or_none(plan_coverage_ratio)
+    coverage_ok = coverage is not None and float(coverage) >= 0.999
+    signal_days_ok = days_total >= 25 and days_with_signal >= min_days
+    signal_ratio_ok = ratio >= float(_FAIR25D_MIN_EFFECTIVE_SIGNAL_RATIO)
+
+    status = "ok" if coverage_ok and signal_days_ok and signal_ratio_ok else "insufficient"
+    reasons: list[str] = []
+    if not coverage_ok:
+        reasons.append("plan_coverage_below_1")
+    if not signal_days_ok:
+        reasons.append("effective_signal_days_insufficient")
+    if not signal_ratio_ok:
+        reasons.append("effective_signal_ratio_insufficient")
+
+    return {
+        "status": status,
+        "reason": "ok" if status == "ok" else "insufficient_effective_25d_evidence",
+        "reasons": list(reasons),
+        "horizon": int(horizon),
+        "plan_coverage_ratio": coverage,
+        "days_total": int(days_total),
+        "days_with_any_signal": int(days_with_signal),
+        "effective_signal_ratio": float(ratio),
+        "min_effective_signal_days": int(min_days),
+        "min_effective_signal_ratio": float(_FAIR25D_MIN_EFFECTIVE_SIGNAL_RATIO),
+        "trade_days": diag.get("trade_days"),
+        "idle_days": diag.get("idle_days"),
+        "avg_sum_target_position": signals_window.get("avg_sum_target_position"),
+        "facts_only": True,
+    }
+
+
+def _apply_effective_fair25d_evidence_gate(
+    *,
+    per: dict[str, Any],
+    horizon: int,
+) -> None:
+    candidate = _dict_or_empty(per.get("candidate"))
+    gate = _build_effective_fair25d_evidence_gate(
+        horizon=int(horizon),
+        plan_coverage_ratio=per.get("plan_coverage_ratio"),
+        candidate=candidate,
+    )
+    per["effective_25d_evidence"] = dict(gate)
+    if str(gate.get("status") or "") != "insufficient":
+        return
+
+    metrics = _dict_or_empty(candidate.get("metrics"))
+    if metrics:
+        candidate["raw_metrics_before_effective_25d_gate"] = dict(metrics)
+        candidate["metrics"] = _build_insufficient_25d_metrics(gate=gate)
+        per["candidate"] = candidate
+
+
+def _build_insufficient_25d_metrics(*, gate: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "success": False,
+        "reason": "insufficient_effective_25d_evidence",
+        "effective_25d_evidence": dict(gate),
+        "facts_only": True,
+        "raw_metrics_stored_at": "raw_metrics_before_effective_25d_gate",
+    }
+
+
+def _block_25d_section_when_effective_evidence_insufficient(
+    *,
+    section: dict[str, Any],
+    gate: dict[str, Any],
+) -> dict[str, Any]:
+    if str(gate.get("status") or "") != "insufficient":
+        return dict(section)
+    out = dict(section)
+    metrics = _dict_or_empty(out.get("metrics"))
+    if not metrics:
+        return out
+    out["raw_metrics_before_effective_25d_gate"] = dict(metrics)
+    out["metrics"] = _build_insufficient_25d_metrics(gate=gate)
+    return out
 
 
 def _safe_float_for_snapshot_seed(value: object) -> float:
@@ -1609,12 +1739,18 @@ def generate_trading_plan_offline_evaluation_report(
                     candidate_metrics["rolling_20d_profitability_after_fee_p50"] = per["candidate"].get(
                         "rolling_20d_profitability_after_fee_p50"
                     )
+                _apply_effective_fair25d_evidence_gate(per=per, horizon=int(horizon))
 
             if int(per.get("governed_days_present") or 0) > 0:
                 per["candidate_governed"] = _run_safe(
                     "TradingPlanSignalsGoverned",
                     signals_by_date_governed,
                 )
+                if isinstance(per.get("candidate_governed"), dict):
+                    per["candidate_governed"] = _block_25d_section_when_effective_evidence_insufficient(
+                        section=per["candidate_governed"],
+                        gate=_dict_or_empty(per.get("effective_25d_evidence")),
+                    )
             else:
                 per["candidate_governed"] = {
                     "raw": {},
@@ -1632,6 +1768,11 @@ def generate_trading_plan_offline_evaluation_report(
                     held_add_name,
                     signals_by_date_held_add_experiment,
                 )
+                if isinstance(per.get("candidate_held_add_experiment"), dict):
+                    per["candidate_held_add_experiment"] = _block_25d_section_when_effective_evidence_insufficient(
+                        section=per["candidate_held_add_experiment"],
+                        gate=_dict_or_empty(per.get("effective_25d_evidence")),
+                    )
             else:
                 per["candidate_held_add_experiment"] = {
                     "raw": {},

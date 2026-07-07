@@ -7,6 +7,7 @@
 - 把默认/team 计划里的 policy_entry_score（0~1）映射到“未来 N 交易日的扣费后期望收益”，
   为后续自动切换/止盈止损策略提供数字化证据；
 - 只读本地 SSOT，不触网取数；输出落盘 runtime_data/score_return_calibration_last.json（+history）。
+- 默认窗口跟随当前公平对比口径：25 个交易日。
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--offline-eval-history-dir", default="runtime_data/trading_plan_offline_eval_history")
     ap.add_argument("--plan-root", default="reports/trader_plans")
     ap.add_argument("--trader-types", default="default", help="comma-separated (default only is recommended)")
-    ap.add_argument("--horizons", default="5,20,60", help="comma-separated trading days")
+    ap.add_argument("--horizons", default="25", help="comma-separated trading days")
     ap.add_argument("--max-windows", type=int, default=16)
     ap.add_argument("--retention-days", type=int, default=180)
     ap.add_argument("--min-total-samples", type=int, default=200)
@@ -52,7 +53,7 @@ def main() -> int:
         offline_eval_history_dir=str(args.offline_eval_history_dir),
         plan_root=str(args.plan_root),
         trader_types=_split_csv(args.trader_types) or ["default"],
-        horizons_days=[int(x) for x in _split_csv(args.horizons) if str(x).isdigit()] or [5, 20, 60],
+        horizons_days=[int(x) for x in _split_csv(args.horizons) if str(x).isdigit()] or [25],
         as_of_date=str(args.as_of_date).strip() or None,
         retention_days=int(args.retention_days),
         max_windows=int(args.max_windows),

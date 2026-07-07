@@ -73,7 +73,7 @@ def _as_dict(value: object) -> JsonDict:
 
 
 def _as_list(value: object) -> list[object]:
-    return list(value) if isinstance(value, list) else []
+    return list(value) if isinstance(value, list | tuple) else []
 
 
 def _int_or_zero(value: object) -> int:

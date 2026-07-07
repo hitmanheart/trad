@@ -8,7 +8,8 @@
 - 当前系统已经落地“公平竞争 + 投票权重 + team 决策”的主干闭环：不是从零重设计。
 - 最终决策口径（赚钱语义优先、且与现有实现一致）：
   - 决策模式：采用“混合融合（ensemble）+ 归一化投票份额（总和=1）”，不做“单一 Trader 接管”。
-  - 权重更新节奏：周更为主；周内不乱跳（证据缺失时 carry-forward，但有上限），避免频繁调仓吞噬收益。
+  - 权重证据优先级：先读生产 fair25d；生产样本不足时读研究链 current-incumbent fair25d；两边都不可用才等权保底，避免生产 25d 计划不足时展示误导性强弱结论。
+  - 权重更新节奏：证据驱动刷新；周内不乱跳（平滑 + 单次变化上限），避免频繁调仓吞噬收益。
 - “双重仲裁官”的现实对应：
   - 第一层：离线评估（offline_eval）产出/更新仲裁权重（投票权）。
   - 第二层：TradingPolicy（执行约束/换手抑制/风控）决定“能不能下单、怎么下单、是否需要减仓”，避免全仓乱换。
@@ -55,7 +56,10 @@
     - `diagnostics.trading_policy`：TradingPolicy 的证据、参数与执行结果（facts-only）
 - 离线评估证据（权重的主要证据源）
   - `runtime_data/trading_plan_offline_eval_last.json`（+ `runtime_data/trading_plan_offline_eval_history/*`）
-- 仲裁权重 SSOT（用于 carry-forward，避免周内证据缺失导致乱跳）
+- 研究链二级证据（生产 fair25d 不足时才允许读取）
+  - `runtime_data/production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json`
+  - 对应 replay last 与 `runtime_data/trading_plan_offline_eval_history/*_trading_plan_offline_eval.json`
+- 仲裁权重 SSOT（记录当前生效权重与 evidence_source，避免证据不足时误用旧收益）
   - `runtime_data/trading_plan_arbitration_weights_last.json`（+ history 目录）
 - MarketEnv→Trader 校准策略
   - producer 已删除；历史 `runtime_data/market_env_trader_weight_policy_last.json`（+ history）若仍存在，只是本地陈旧遗留，不再维护、不再作为当前证据输入。
@@ -82,10 +86,10 @@
 - 目标：每周用“历史证据（offline_eval_history）”复盘：
   - 谁在当前阶段表现更稳/更赚钱（C 为主 + 稳定性约束）
   - 权重是否需要调整（由证据驱动，而不是拍脑袋）
-  - 是否出现“证据缺失/数据质量差/覆盖不足”导致的 carry-forward
+  - 是否出现“证据缺失/数据质量差/覆盖不足”导致生产 fair25d 不可用、研究链 fallback 或等权保底
 - 推荐执行（容器内，若你按 README 的方式运行服务）：
-  - 一键生成本周治理产物（推荐）：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/weekly_governance_review.py"`
-  - 自动运行（调度器 cron，默认周日 05:40）：由 `DataUpdateScheduler` 定时任务 `weekly_governance_review` 触发（不改变生产交易语义）。
+  - 一键生成本周治理产物（人工/研究复核）：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/weekly_governance_review.py"`
+  - 自动运行：默认 cron 已停止；如需恢复，必须先确认仍有真实消费者和复核价值。
   - 产物（facts-only；MarketEnv policy 默认不再被生产链消费，其他治理产物不自动改生产语义）：
     - `runtime_data/governance/walk_forward_governance_report_last.json`（+ md + history）
     - MarketEnv→Trader policy：producer 已删除；不再生成/刷新。

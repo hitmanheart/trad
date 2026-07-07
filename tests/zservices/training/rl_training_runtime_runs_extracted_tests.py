@@ -11,15 +11,26 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pandas as pd
 import pytest
 
 # ruff: noqa: F403,F405,I001
 from tests.zservices.rl_training_runtime_test_support import *
 from zservices.training.rl_training_runtime_metadata import (
     _apply_completed_manifest_metadata,
+    _apply_completed_vector_runtime_timing_metadata,
     _apply_serving_model_snapshots_metadata,
     _build_artifact_save_metadata_payload,
+    _build_completed_manifest_metrics,
+    _build_completed_manifest_stages,
+    _build_completed_training_history_entry,
+    _build_completed_training_result_payload,
+    _build_failed_training_history_entry,
+    _build_failed_training_result_payload,
+    _build_incumbent_registry_entry_payload,
     _build_initial_progress_payload,
+    _build_model_compatibility_signature,
+    _build_nonnull_coverage_payload,
     _build_run_receipt_exception_payload,
     _build_run_receipt_finish_payload,
     _build_run_receipt_start_payload,
@@ -29,6 +40,15 @@ from zservices.training.rl_training_runtime_metadata import (
     _build_training_progress_finish_payload,
     _build_training_progress_reset_payload,
     _build_warm_start_metadata,
+    _build_trader_style_profile,
+    _initialize_cyq_feature_runtime,
+    _initialize_fundamental_runtime,
+    _initialize_stock_behavior_feature_runtime,
+    _initialize_training_runtime_contract_metadata,
+    _resolve_fine_selection_policy,
+    _resolve_optimization_context,
+    _resolve_trader_rl_training_basic_params,
+    _update_observation_and_vector_env_consistency,
 )
 from zservices.training.rl_training_runtime_incumbent_runtime_helpers import (
     _resolve_explicit_compare_baseline_candidate,
@@ -127,6 +147,27 @@ def test_training_budget_effective_metadata_preserves_contract_shape() -> None:
     }
 
 
+def test_nonnull_coverage_payload_preserves_ratio_contract() -> None:
+    payload = _build_nonnull_coverage_payload(
+        symbol_map={
+            "AAA.SZ": pd.DataFrame({"feature_a": [1.0, None], "feature_b": [None, 2.0]}),
+            "BBB.SZ": pd.DataFrame({"feature_a": [3.0], "feature_b": [4.0]}),
+        },
+        column_ratio_keys={
+            "feature_a": "feature_a_nonnull_ratio",
+            "feature_b": "feature_b_nonnull_ratio",
+            "missing_feature": "missing_feature_nonnull_ratio",
+        },
+    )
+
+    assert payload == {
+        "rows_total": 3,
+        "feature_a_nonnull_ratio": 2 / 3,
+        "feature_b_nonnull_ratio": 2 / 3,
+        "missing_feature_nonnull_ratio": 0.0,
+    }
+
+
 def test_warm_start_metadata_preserves_contract_shape() -> None:
     payload = _build_warm_start_metadata(
         disabled_reason="removed_from_mainline",
@@ -138,6 +179,102 @@ def test_warm_start_metadata_preserves_contract_shape() -> None:
         "source": "none",
         "disabled_reason": "removed_from_mainline",
         "obs_builder_id": "stable_trading_env_v6",
+    }
+
+
+def test_model_compatibility_signature_preserves_contract_shape() -> None:
+    payload = _build_model_compatibility_signature(
+        trader_type="stable",
+        observation_contract={
+            "schema_version": "rl_observation_v1",
+            "feature_set_id": "features_v1",
+            "feature_count": "42",
+            "env_family": "seat_portfolio_env_v1",
+            "seat_symbol_count": "3",
+        },
+        action_space_identity={
+            "family": "seat_bucket_action_v1",
+            "version": "1",
+            "projection_mode": "bucket",
+        },
+        algo_name="PPO",
+    )
+
+    assert payload == {
+        "trader_type": "stable",
+        "observation_schema_version": "rl_observation_v1",
+        "feature_set_id": "features_v1",
+        "observation_feature_count": 42,
+        "env_family": "seat_portfolio_env_v1",
+        "seat_symbol_count": 3,
+        "action_space_family": "seat_bucket_action_v1",
+        "action_space_version": "1",
+        "action_space_projection_mode": "bucket",
+        "policy_arch": "MlpPolicy",
+        "algo": "PPO",
+    }
+
+
+def test_training_runtime_contract_and_feature_metadata_initializers_preserve_shape() -> None:
+    meta: dict[str, Any] = {
+        "observation_profile": "d1_observation_v9_sector13",
+        "enable_fundamental": True,
+        "enable_cyq_features": False,
+        "enable_stock_behavior_features": True,
+        "fundamental_config": {"mode": "legacy"},
+    }
+
+    observation_profile_diag = _initialize_training_runtime_contract_metadata(meta)
+    fundamental_runtime = _initialize_fundamental_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
+        resolve_optional_fundamental_analyzer_fn=lambda **kwargs: (
+            bool(kwargs["enable_requested"]),
+            None,
+            None,
+            "legacy_runtime_auto_init_disabled",
+        ),
+    )
+    cyq_runtime = _initialize_cyq_feature_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
+        init_cyq_feature_provider_fn=lambda **kwargs: (bool(kwargs["enabled_requested"]), None, "disabled_for_test"),
+    )
+    stock_behavior_runtime = _initialize_stock_behavior_feature_runtime(
+        meta=meta,
+        observation_profile_diag=observation_profile_diag,
+        init_stock_behavior_feature_provider_fn=lambda **kwargs: (
+            bool(kwargs["enabled_requested"]),
+            None,
+            None,
+        ),
+    )
+
+    assert meta["observation_profile"] == observation_profile_diag["observation_profile"]
+    assert meta["observation_schema_version"] == observation_profile_diag["observation_schema_version"]
+    assert isinstance(meta["observation_profile_alias_status"], str)
+    assert isinstance(meta["observation_profile_expected_switches"], dict)
+    assert isinstance(meta["env_family"], str)
+    assert meta["env_family"]
+    assert isinstance(meta["seat_symbol_count"], int)
+    assert meta["seat_symbol_count"] > 0
+    assert isinstance(meta["action_space_family"], str)
+    assert meta["action_space_family"]
+    assert fundamental_runtime[:4] == (True, True, None, {"mode": "legacy"})
+    assert meta["fundamental"]["enabled_requested"] is True
+    assert cyq_runtime == (False, False, None, "disabled_for_test")
+    assert meta["cyq_features"] == {
+        "enabled_requested": False,
+        "enabled_effective": False,
+        "disabled_reason": "disabled_for_test",
+        "coverage": {},
+    }
+    assert stock_behavior_runtime == (True, True, None, None)
+    assert meta["stock_behavior_features"] == {
+        "enabled_requested": True,
+        "enabled_effective": True,
+        "disabled_reason": None,
+        "coverage": {},
     }
 
 
@@ -378,6 +515,242 @@ def test_completed_manifest_and_artifact_metadata_include_periodic_scratch_chall
     ).split():
         assert manifest_metadata[field] == artifact_metadata[field]
         assert runtime_metadata[field] == artifact_metadata[field]
+
+
+def test_completed_manifest_stage_and_metric_payloads_preserve_contract_shape() -> None:
+    stages = _build_completed_manifest_stages(
+        stage1_steps=64,
+        stage2_steps=32,
+        stage1_budget_steps=None,
+        stage2_budget_steps=40,
+        broad_stats={"symbols": 2, "mean_reward": 0.12},
+        fine_stats={"symbols": 1, "mean_reward": 0.2},
+        model_key="stable/run_1/model.zip",
+        artifact_id="artifact_1",
+    )
+    metrics = _build_completed_manifest_metrics(
+        eval_metrics={"mean_reward": 0.2, "episodes": 2},
+        quality_gate_payload={"passed": True},
+        evidence_gate={"passed": True, "reasons": []},
+        challenger_compare_summary={"quality_gate_passed": True},
+        challenger_compare_score=1.25,
+        incumbent_candidate={"artifact_id": "artifact_old"},
+        optimization_context={"optimization_lane": "baseline"},
+        promotion_decision={"decision": "promote", "promoted": True},
+    )
+
+    assert stages == {
+        "stage1": {
+            "timesteps": 64,
+            "timesteps_budget": 64,
+            "broad_stats": {"symbols": 2, "mean_reward": 0.12},
+        },
+        "stage2": {
+            "timesteps": 32,
+            "timesteps_budget": 40,
+            "fine_stats": {"symbols": 1, "mean_reward": 0.2},
+        },
+        "artifact": {"model_key": "stable/run_1/model.zip", "artifact_id": "artifact_1"},
+    }
+    assert metrics == {
+        "eval": {"mean_reward": 0.2, "episodes": 2},
+        "quality_gate": {"passed": True},
+        "evidence_gate": {"passed": True, "reasons": []},
+        "compare": {
+            "challenger_summary": {"quality_gate_passed": True},
+            "challenger_score": 1.25,
+            "incumbent_candidate": {"artifact_id": "artifact_old"},
+            "optimization_context": {"optimization_lane": "baseline"},
+            "promotion_decision": {"decision": "promote", "promoted": True},
+        },
+    }
+
+
+def test_completed_training_history_and_result_payloads_preserve_contract_shape(tmp_path: Path) -> None:
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "run_1"
+    manifest_path = run_dir / "manifest.json"
+    history_path = tmp_path / "runtime_data" / "training_history" / "stable.jsonl"
+    history_entry = _build_completed_training_history_entry(
+        finished_at_utc="2026-04-25T01:01:00Z",
+        trader_type="stable",
+        window_days=90,
+        as_of_date="2026-04-25",
+        run_id="run_1",
+        run_dir=run_dir,
+        manifest_path=manifest_path,
+        artifact_id="artifact_1",
+        eval_metrics={"mean_reward": 0.2},
+        promotion_decision={"decision": "promote"},
+        selection_fact={"symbols": ["AAA.SZ"], "selection_mode": "seeded"},
+        metadata={"trigger_source": "manual", "window_days": 90},
+    )
+    result_payload = _build_completed_training_result_payload(
+        run_id="run_1",
+        trader_type="stable",
+        artifact_id="artifact_1",
+        manifest_path=manifest_path,
+        history_path=history_path,
+        eval_metrics={"mean_reward": 0.2},
+        evidence_gate={"passed": True},
+        promotion_decision={"decision": "promote"},
+        bootstrap_incumbent_decision={"decision": "write_initial"},
+    )
+
+    assert list(history_entry.keys()) == (
+        "timestamp status trainer trader_type window_days as_of_date run_id run_dir manifest_path artifact_id "
+        "metrics selection metadata"
+    ).split()
+    assert history_entry["status"] == "completed"
+    assert history_entry["trainer"] == "trader_rl_runtime"
+    assert history_entry["metrics"] == {
+        "eval": {"mean_reward": 0.2},
+        "compare": {"promotion_decision": {"decision": "promote"}},
+    }
+    assert history_entry["selection"] == {"symbols": ["AAA.SZ"], "selection_mode": "seeded"}
+    assert history_entry["metadata"] == {"trigger_source": "manual", "window_days": 90}
+    assert result_payload == {
+        "success": True,
+        "run_id": "run_1",
+        "trader_type": "stable",
+        "artifact_id": "artifact_1",
+        "manifest_path": manifest_path.as_posix(),
+        "history_path": history_path.as_posix(),
+        "metrics": {"eval": {"mean_reward": 0.2}},
+        "evidence_gate": {"passed": True},
+        "promotion_decision": {"decision": "promote"},
+        "bootstrap_incumbent_decision": {"decision": "write_initial"},
+    }
+
+
+def test_completed_vector_runtime_timing_metadata_preserves_contract_shape() -> None:
+    runtime_timing: dict[str, Any] = {"vector_env": {"learn_wall_time_sec": 4.0}}
+    runtime_metadata: dict[str, Any] = {"compare_baseline_run_id": "baseline_run"}
+
+    _apply_completed_vector_runtime_timing_metadata(
+        runtime_timing=runtime_timing,
+        runtime_metadata=runtime_metadata,
+        stage1_actual_steps=64,
+        stage2_actual_steps=32,
+    )
+
+    assert runtime_timing["vector_env"] == {
+        "learn_wall_time_sec": 4.0,
+        "baseline_compare_run_id": "baseline_run",
+        "steps_per_sec": 24.0,
+    }
+    assert runtime_metadata["runtime_timing"] is runtime_timing
+
+
+def test_training_basic_params_and_policy_payloads_preserve_contract_shape(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    (runtime_dir / "stock_selection_history").mkdir(parents=True)
+    (runtime_dir / "stock_selection_history" / "2026-07-02_stock_selection_by_trader.json").write_text(
+        "{}\n",
+        encoding="utf-8",
+    )
+    meta: dict[str, Any] = {
+        "runtime_dir": str(runtime_dir),
+        "window_days": "90",
+        "seed": "123",
+        "fine_selection_priority_mode": "candidate_order_prefix_then_seeded_backfill",
+        "fine_selection_priority_ratio": "0.5",
+        "fine_selection_min_ordered_count": "3",
+        "fine_selection_backfill_shuffle": False,
+    }
+
+    basic_params = _resolve_trader_rl_training_basic_params(
+        meta=meta,
+        trader_type="stable",
+        window_days=None,
+        trigger_source=None,
+    )
+    fine_selection_policy = _resolve_fine_selection_policy(
+        trader_type="stable",
+        meta=meta,
+        max_loaded=10,
+    )
+    style_profile = _build_trader_style_profile(
+        trader_type="stable",
+        algo_cls=SimpleNamespace(__name__="PPO"),
+        algo_cfg_effective={"ent_coef": "0.02"},
+        turnover_penalty_coef=0.0001,
+        continue_stage1_scale=0.4,
+        continue_stage2_scale=0.25,
+        buy_step_ratio=0.1,
+        fine_selection_policy=fine_selection_policy,
+    )
+
+    assert basic_params == {
+        "tt": "stable",
+        "window": 90,
+        "trigger": "manual",
+        "seed": 123,
+        "as_of_date": "2026-07-02",
+        "max_broad": 200,
+        "max_fine": 300,
+        "stage1_steps": 50_000,
+        "stage2_steps": 20_000,
+        "window_size": 20,
+        "min_rows_required": 30,
+        "eval_episodes": 15,
+        "initial_balance": 200000.0,
+        "device": "cpu",
+    }
+    assert meta["as_of_date_source"] == "latest_stock_selection_history"
+    assert fine_selection_policy == {
+        "mode": "candidate_order_prefix_then_seeded_backfill",
+        "preserve_candidate_order": True,
+        "priority_ratio": 0.5,
+        "min_ordered_count": 3,
+        "ordered_prefix_target": 5,
+        "backfill_shuffle": False,
+        "max_loaded": 10,
+    }
+    assert style_profile["facts_only"] is True
+    assert style_profile["trader_type"] == "stable"
+    assert style_profile["algo_class"] == "PPO"
+    assert style_profile["exploration_bias"] == "medium"
+    assert style_profile["stage2_pool_strategy"] == "candidate_order_prefix_then_seeded_backfill"
+    assert style_profile["stage2_min_ordered_count"] == 3
+
+
+def test_optimization_context_and_vector_consistency_payloads_preserve_contract_shape(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "baseline" / "manifest.json"
+    manifest_path.parent.mkdir(parents=True)
+    manifest_path.write_text(json.dumps({"run_id": "baseline_run", "as_of_date": "2026-04-25"}), encoding="utf-8")
+
+    optimization_context = _resolve_optimization_context(
+        meta={
+            "optimization_lane": "algo_tune",
+            "optimization_pack_id": "pack_1",
+            "compare_baseline_manifest_path": manifest_path.as_posix(),
+            "selection_reuse_required": True,
+        },
+        trader_type="stable",
+        as_of_date="2026-05-01",
+        incumbent_candidate=None,
+        incumbent_source="none",
+    )
+    meta: dict[str, Any] = {}
+    _update_observation_and_vector_env_consistency(
+        meta=meta,
+        env_consistency={"status": "ok", "stage": "stage1_train_env"},
+        env_action_consistency={"status": "ok", "stage": "stage1_train_env"},
+        env_family="seat_portfolio_v1",
+        action_space_family="seat_bucket_action_v1",
+    )
+
+    assert optimization_context["optimization_lane"] == "algo_tune"
+    assert optimization_context["optimization_pack_id"] == "pack_1"
+    assert optimization_context["compare_baseline_run_id"] == "baseline_run"
+    assert optimization_context["compare_baseline_as_of_date"] == "2026-04-25"
+    assert optimization_context["selection_reuse_required"] is True
+    assert meta["observation_runtime_consistency"]["status"] == "ok"
+    assert meta["observation_runtime_consistency"]["entries"] == [
+        {"status": "ok", "stage": "stage1_train_env"}
+    ]
+    assert meta["vector_env_consistency"]["observation_contract_check_passed"] is True
+    assert meta["vector_env_consistency"]["action_space_contract_check_passed"] is True
 
 
 def test_run_receipt_payloads_preserve_contract_shape(tmp_path: Path) -> None:
@@ -719,6 +1092,86 @@ def test_training_progress_payloads_preserve_contract_shape(tmp_path: Path) -> N
         "eta_sec": None,
     }
     assert exception_payload["error"] == "boom"
+
+
+def test_failed_training_payloads_preserve_contract_shape(tmp_path: Path) -> None:
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "run_1"
+    manifest_path = run_dir / "manifest.json"
+    history_path = tmp_path / "runtime_data" / "training_history" / "stable.jsonl"
+    selection_fact = {"symbols": ["AAA.SZ"], "selection_mode": "seeded"}
+    metadata = {"trigger_source": "manual", "window_days": 90}
+
+    history_entry = _build_failed_training_history_entry(
+        finished_at_utc="2026-04-25T01:01:00Z",
+        trader_type="stable",
+        window_days=90,
+        as_of_date="2026-04-25",
+        run_id="run_1",
+        run_dir=run_dir,
+        manifest_path=manifest_path,
+        error="boom",
+        selection_fact=selection_fact,
+        metadata=metadata,
+    )
+    result_payload = _build_failed_training_result_payload(
+        error="boom",
+        run_id="run_1",
+        trader_type="stable",
+        manifest_path=manifest_path,
+        history_path=history_path,
+    )
+
+    assert list(history_entry.keys()) == (
+        "timestamp status trainer trader_type window_days as_of_date run_id run_dir manifest_path error "
+        "selection metadata"
+    ).split()
+    assert history_entry["timestamp"] == "2026-04-25T01:01:00Z"
+    assert history_entry["status"] == "failed"
+    assert history_entry["trainer"] == "trader_rl_runtime"
+    assert history_entry["window_days"] == 90
+    assert history_entry["run_dir"] == run_dir.as_posix()
+    assert history_entry["manifest_path"] == manifest_path.as_posix()
+    assert history_entry["selection"] == selection_fact
+    assert history_entry["metadata"] == metadata
+    assert result_payload == {
+        "success": False,
+        "error": "boom",
+        "run_id": "run_1",
+        "trader_type": "stable",
+        "manifest_path": manifest_path.as_posix(),
+        "history_path": history_path.as_posix(),
+    }
+
+
+def test_incumbent_registry_entry_payload_preserves_contract_shape(tmp_path: Path) -> None:
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "run_1" / "manifest.json"
+    payload = _build_incumbent_registry_entry_payload(
+        artifact_id="artifact_1",
+        trader_type="stable",
+        as_of_date="2026-04-25",
+        manifest_path=manifest_path,
+        signature={"algo": "PPO", "feature_count": 42},
+        summary={"status": "ready", "profitability_after_fee": 0.12},
+        compare_score=1.25,
+        promotion_decision={"decision": "promote", "promoted": True},
+        updated_at_utc="2026-04-25T01:01:00Z",
+    )
+
+    assert list(payload.keys()) == (
+        "artifact_id trader_type as_of_date manifest_path signature summary compare_score promotion_decision "
+        "updated_at_utc"
+    ).split()
+    assert payload == {
+        "artifact_id": "artifact_1",
+        "trader_type": "stable",
+        "as_of_date": "2026-04-25",
+        "manifest_path": manifest_path.as_posix(),
+        "signature": {"algo": "PPO", "feature_count": 42},
+        "summary": {"status": "ready", "profitability_after_fee": 0.12},
+        "compare_score": 1.25,
+        "promotion_decision": {"decision": "promote", "promoted": True},
+        "updated_at_utc": "2026-04-25T01:01:00Z",
+    }
 
 
 def test_training_repeat_summary_preserves_contract_shape() -> None:

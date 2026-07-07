@@ -233,7 +233,7 @@ class ProductionReplayPage(ZBasePage):
             )
             horizons = st.multiselect(
                 "持有窗口（交易日）",
-                options=[5, 20, 60],
+                options=[25, 5, 20, 60],
                 default=default_horizons,
             )
             dry_run = st.checkbox("只做试跑（dry-run，不写正式结果）", value=False)

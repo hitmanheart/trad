@@ -55,6 +55,10 @@ def _load_trader_weights_from_offline_eval(
     trader_types: list[str],
     as_of_date: str,
     market_env_trader_suggestions: dict[str, Any] | None = None,
+    _allow_research_fair25d_fallback: bool = True,
+    _evidence_source: str = "production_fair25d",
+    _source_meta: dict[str, Any] | None = None,
+    _persist_blocked_equal_fallback: bool = True,
 ) -> tuple[dict[str, float], dict[str, Any]]:
     """Phase B2: derive per-trader weights from offline evaluation SSOT (local only).
 
@@ -75,10 +79,18 @@ def _load_trader_weights_from_offline_eval(
         },
         "weights": {},
         "raw": {},
+        "evidence_source": str(_evidence_source or "production_fair25d"),
     }
+    if isinstance(_source_meta, dict) and _source_meta:
+        out_diag["evidence_source_meta"] = dict(_source_meta)
     if not cfg.enable_offline_eval_weights:
         out_diag["mode"] = "disabled"
         return {}, out_diag
+
+    try:
+        preferred_h = int(cfg.offline_eval_horizon)
+    except (TypeError, ValueError):
+        preferred_h = 25
 
     # ---- Arbitration weights SSOT (facts-only) ----
     #
@@ -230,6 +242,50 @@ def _load_trader_weights_from_offline_eval(
             }
 
     def _equal_weight_fallback(reason: str) -> tuple[dict[str, float], dict[str, Any]]:
+        if _allow_research_fair25d_fallback and int(preferred_h) == 25:
+            research_meta = _find_research_current_incumbents_fair25d_report(
+                primary_reason=str(reason or out_diag.get("reason") or "offline_eval_unusable"),
+            )
+            if research_meta:
+                research_cfg = _clone_cfg_with_offline_eval_report_path(
+                    cfg=cfg,
+                    offline_eval_report_path=str(research_meta["offline_eval_report_path"]),
+                )
+                research_weights, research_diag = _load_trader_weights_from_offline_eval(
+                    cfg=research_cfg,
+                    trader_types=list(trader_types),
+                    as_of_date=str(as_of_date),
+                    market_env_trader_suggestions=market_env_trader_suggestions,
+                    _allow_research_fair25d_fallback=False,
+                    _evidence_source="research_current_incumbents_fair25d",
+                    _source_meta=dict(research_meta),
+                    _persist_blocked_equal_fallback=False,
+                )
+                if str((research_diag or {}).get("mode") or "") == "offline_eval_applied":
+                    research_diag["primary_production_fair25d"] = {
+                        "status": "insufficient",
+                        "reason": str(reason or out_diag.get("reason") or "offline_eval_unusable"),
+                        "report_path": str(path).replace("\\", "/"),
+                        "window_end": out_diag.get("window_end"),
+                    }
+                    research_diag["fallback"] = {
+                        "applied": True,
+                        "type": "research_current_incumbents_fair25d",
+                        "reason": "production_fair25d_insufficient",
+                    }
+                    return research_weights, research_diag
+                out_diag["research_fair25d_fallback_attempt"] = {
+                    "status": "unusable",
+                    "reason": str((research_diag or {}).get("reason") or ""),
+                    "mode": str((research_diag or {}).get("mode") or ""),
+                    "source_meta": dict(research_meta),
+                }
+            else:
+                out_diag["research_fair25d_fallback_attempt"] = {
+                    "status": "missing",
+                    "reason": "research_current_incumbents_fair25d_missing",
+                }
+
         n = int(len(trader_types))
         weights = {str(tr): 1.0 / float(n) for tr in trader_types} if n > 0 else {}
         out_diag["mode"] = "equal_weight_fallback"
@@ -241,7 +297,138 @@ def _load_trader_weights_from_offline_eval(
             "reason": str(out_diag.get("reason") or ""),
             "trader_types": list(trader_types),
         }
+        if (
+            _persist_blocked_equal_fallback
+            and str(reason or "").strip() == "offline_eval_quality_insufficient"
+        ):
+            _persist_current_window_blocked_equal_weights("offline_eval_quality_insufficient")
         return weights, out_diag
+
+    def _clone_cfg_with_offline_eval_report_path(
+        *,
+        cfg: TradingPlanGenerationConfig,
+        offline_eval_report_path: str,
+    ) -> Any:
+        try:
+            from dataclasses import replace
+
+            return replace(cfg, offline_eval_report_path=str(offline_eval_report_path))
+        except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
+            pass
+
+        class _ConfigProxy:
+            pass
+
+        proxy = _ConfigProxy()
+        for name in dir(cfg):
+            if name.startswith("_"):
+                continue
+            try:
+                value = getattr(cfg, name)
+            except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
+                continue
+            if callable(value):
+                continue
+            try:
+                setattr(proxy, name, value)
+            except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
+                continue
+        proxy.offline_eval_report_path = str(offline_eval_report_path)
+        return proxy
+
+    def _find_research_current_incumbents_fair25d_report(*, primary_reason: str) -> dict[str, Any] | None:
+        runtime_root = Path("runtime_data")
+        if not runtime_root.exists():
+            return None
+
+        candidates: list[Path] = []
+        for pattern in (
+            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
+            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json",
+        ):
+            try:
+                for item in sorted(runtime_root.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True):
+                    if item not in candidates:
+                        candidates.append(item)
+            except (OSError, ValueError):
+                continue
+
+        as_of_ymd_local = _as_yyyymmdd(as_of_date)
+        for runtime_path in candidates:
+            runtime_payload = _safe_read_json_dict(runtime_path)
+            if not isinstance(runtime_payload, dict) or not runtime_payload:
+                continue
+            if str(runtime_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
+                continue
+            if str(runtime_payload.get("phase") or "").strip().lower() not in {"finished", "done", ""}:
+                continue
+            request = _dict_or_empty(runtime_payload.get("request"))
+            alignment_mode = str(runtime_payload.get("alignment_mode") or request.get("alignment_mode") or "").strip()
+            if alignment_mode != "formal-current":
+                continue
+            if str(request.get("replay_mode") or "").strip() != "rebuild_all_with_current_incumbents":
+                continue
+            horizons = request.get("horizons")
+            if isinstance(horizons, list) and 25 not in [int(x) for x in horizons if str(x).strip().isdigit()]:
+                continue
+            account_root = str(request.get("account_snapshot_root") or "").replace("\\", "/")
+            report_last_path = str(runtime_payload.get("report_last_path") or "").strip()
+            if not report_last_path:
+                continue
+            replay_payload = _safe_read_json_dict(Path(report_last_path))
+            if not isinstance(replay_payload, dict) or not replay_payload:
+                continue
+            if str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
+                continue
+            results = _dict_or_empty(replay_payload.get("results"))
+            offline_replay = _dict_or_empty(results.get("offline_eval_replay"))
+            items = offline_replay.get("items")
+            if not isinstance(items, list):
+                continue
+            for item in reversed(items):
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("status") or "").strip().lower() not in {"ok", "success"}:
+                    continue
+                window_end = str(item.get("window_end") or "").strip()
+                window_ymd = _as_yyyymmdd(window_end)
+                if as_of_ymd_local and window_ymd and window_ymd > as_of_ymd_local:
+                    continue
+                artifacts = _dict_or_empty(item.get("artifacts"))
+                history_path = str(artifacts.get("history") or "").strip()
+                if not history_path or not Path(history_path).exists():
+                    continue
+                return {
+                    "status": "ok",
+                    "primary_reason": str(primary_reason or ""),
+                    "runtime_path": str(runtime_path.as_posix()),
+                    "replay_last_path": str(Path(report_last_path).as_posix()),
+                    "offline_eval_report_path": str(Path(history_path).as_posix()),
+                    "window_end": str(window_end),
+                    "alignment_mode": str(alignment_mode),
+                    "account_snapshot_root": account_root,
+                    "account_hint": "200kacct" if "200000" in account_root or "200kacct" in runtime_path.name else "",
+                }
+        return None
+
+    def _persist_current_window_blocked_equal_weights(reason: str) -> None:
+        n = int(len(trader_types))
+        weights = {str(tr): 1.0 / float(n) for tr in trader_types} if n > 0 else {}
+        try:
+            artifacts = _persist_weights(
+                mode="offline_eval_evidence_insufficient_equal_fallback",
+                window_end=str(out_diag.get("window_end") or ""),
+                weights=weights,
+                meta={
+                    "report_path": str(path).replace("\\", "/"),
+                    "reason": str(reason or "offline_eval_evidence_insufficient"),
+                    "trader_types": list(trader_types),
+                    "blocked": True,
+                },
+            )
+            out_diag["artifacts"] = dict(artifacts)
+        except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
+            out_diag["weights_persist_error"] = str(exc)
 
     path = str(cfg.offline_eval_report_path or "").strip()
     if not path or not os.path.exists(path):
@@ -341,10 +528,6 @@ def _load_trader_weights_from_offline_eval(
     # - cfg.offline_eval_horizon is the money-impacting comparison window (currently fair25d).
     # - Other horizons may exist in offline-eval reports for diagnostics, but must not alter
     #   capital allocation or a trader's chance to enter the final team plan.
-    try:
-        preferred_h = int(cfg.offline_eval_horizon)
-    except (TypeError, ValueError):
-        preferred_h = 25
     horizon_weights: dict[int, float] = {int(preferred_h): 1.0}
     horizons_to_try: list[int] = [int(preferred_h)]
     out_diag["horizons_to_try"] = list(horizons_to_try)
@@ -364,6 +547,30 @@ def _load_trader_weights_from_offline_eval(
             return float(v)
         except (TypeError, ValueError):
             return None
+
+    def _effective_25d_status(per: object) -> str:
+        if not isinstance(per, dict):
+            return "missing_row"
+        gate = per.get("effective_25d_evidence")
+        if isinstance(gate, dict):
+            status = str(gate.get("status") or "").strip().lower()
+            return status or "missing_status"
+        if str(_evidence_source or "") != "research_current_incumbents_fair25d":
+            return "legacy_missing"
+        try:
+            expected = int(per.get("plan_days_expected") or 0)
+            present = int(per.get("plan_days_present") or 0)
+            coverage = float(per.get("plan_coverage_ratio") or 0.0)
+            missing_count = int(per.get("plan_missing_days_count") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return "legacy_research_coverage_invalid"
+        if expected >= 25 and present >= 20 and coverage >= 0.999 and missing_count == 0:
+            return "legacy_research_coverage_ok"
+        return "legacy_research_coverage_insufficient"
+
+    def _effective_25d_ok(per: object) -> bool:
+        status = _effective_25d_status(per)
+        return status == "ok" or status == "legacy_research_coverage_ok"
 
     # MarketEnv suggestions are still recorded for explainability.
     # NOTE: applying any MarketEnv->weight bias must be evidence-driven and gated.
@@ -451,6 +658,8 @@ def _load_trader_weights_from_offline_eval(
             )
             cand_ok = bool(isinstance(cand_metrics, dict) and cand_metrics.get("success") is True)
             eq_ok = bool(isinstance(eq_metrics, dict) and eq_metrics.get("success") is True)
+            if int(h) == 25 and not _effective_25d_ok(per):
+                cand_ok = False
 
             cand_ret = _safe_metric(cand_metrics, "total_return") if cand_ok else None
             eq_ret = _safe_metric(eq_metrics, "total_return") if eq_ok else None
@@ -470,6 +679,9 @@ def _load_trader_weights_from_offline_eval(
                     "equal_weight_success": bool(eq_ok),
                     "candidate_reason": cand_metrics.get("reason") if isinstance(cand_metrics, dict) else None,
                     "equal_weight_reason": eq_metrics.get("reason") if isinstance(eq_metrics, dict) else None,
+                    "effective_25d_evidence_status": _effective_25d_status(per)
+                    if int(h) == 25
+                    else "not_applicable",
                 }
                 continue
 
@@ -516,6 +728,9 @@ def _load_trader_weights_from_offline_eval(
                 "equal_weight_success": bool(eq_ok),
                 "universe_drop_ratio": float(drop_ratio),
                 "plan_coverage_ratio": float(cov),
+                "effective_25d_evidence_status": _effective_25d_status(per)
+                if int(h) == 25
+                else "not_applicable",
             }
 
         if weight_sum <= 0.0:
@@ -654,9 +869,14 @@ def _load_trader_weights_from_offline_eval(
         if last_payload is not None
         else None
     )
+    prev_mode = str((last_payload or {}).get("mode") or "").strip() if isinstance(last_payload, dict) else ""
+    prev_meta = _dict_or_empty((last_payload or {}).get("meta")) if isinstance(last_payload, dict) else {}
     prev_norm = (
         _normalize_weights_for_traders(prev_raw, traders=trader_types)
-        if isinstance(prev_raw, dict) and trader_types
+        if isinstance(prev_raw, dict)
+        and trader_types
+        and prev_mode == "offline_eval_applied"
+        and not bool(prev_meta.get("blocked"))
         else {}
     )
     if prev_norm:
@@ -714,6 +934,8 @@ def _load_trader_weights_from_offline_eval(
                 "report_path": str(path).replace("\\", "/"),
                 "staleness_trading_days": gap,
                 "trader_types": list(trader_types),
+                "evidence_source": str(_evidence_source or "production_fair25d"),
+                "source_meta": dict(_source_meta or {}),
             },
         )
         out_diag["artifacts"] = dict(artifacts)

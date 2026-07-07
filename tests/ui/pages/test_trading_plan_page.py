@@ -34,6 +34,7 @@ from zui.pages.trading_plan_page import (
     _humanize_sector_state_code,
     _load_account_snapshot_summary_readout,
     _load_current_holdings_readout,
+    _load_latest_arbitration_weight_snapshot,
     _resolve_next_trading_day_for_display,
     export_trading_plan_as_csv,
 )
@@ -313,25 +314,26 @@ def test_build_executable_order_summary_rows_excludes_signal_only_candidates() -
 
 
 def test_build_team_gate_weight_strategy_readout_exposes_equal_weight_fallback() -> None:
-    out = _build_team_gate_weight_strategy_readout(
-        {
-            "diagnostics": {
-                "team_gate": {
-                    "weights_by_trader": {
-                        "stable": 0.25,
-                        "trend": 0.25,
-                        "opportunistic": 0.25,
-                        "explorer": 0.25,
+    with patch("zui.pages.trading_plan_page._load_latest_arbitration_weight_snapshot", return_value={}):
+        out = _build_team_gate_weight_strategy_readout(
+            {
+                "diagnostics": {
+                    "team_gate": {
+                        "weights_by_trader": {
+                            "stable": 0.25,
+                            "trend": 0.25,
+                            "opportunistic": 0.25,
+                            "explorer": 0.25,
+                        },
+                        "weights_source_mode": "equal_weight_fallback",
                     },
-                    "weights_source_mode": "equal_weight_fallback",
-                },
-                "arbitration_weights": {
-                    "reason": "offline_eval_quality_insufficient",
-                    "fallback": {"applied": True, "type": "equal_weight"},
-                },
+                    "arbitration_weights": {
+                        "reason": "offline_eval_quality_insufficient",
+                        "fallback": {"applied": True, "type": "equal_weight"},
+                    },
+                }
             }
-        }
-    )
+        )
 
     assert out["available"] is True
     assert out["mode_label"] == "等权兜底"
@@ -343,6 +345,154 @@ def test_build_team_gate_weight_strategy_readout_exposes_equal_weight_fallback()
     assert rows["趋势席位"]["权重"] == "25.0%"
     assert rows["机会席位"]["权重"] == "25.0%"
     assert rows["探索席位"]["权重"] == "25.0%"
+
+
+def test_build_team_gate_weight_strategy_readout_flags_stale_plan_weights() -> None:
+    latest_snapshot = {
+        "weights": {
+            "stable": 0.2472307356,
+            "trend": 0.1803574031,
+            "opportunistic": 0.2603515077,
+            "explorer": 0.3120603536,
+        },
+        "rows": [
+            {"Trader": "稳健席位", "权重": "24.7%", "原始值": 0.247231},
+            {"Trader": "趋势席位", "权重": "18.0%", "原始值": 0.180357},
+            {"Trader": "机会席位", "权重": "26.0%", "原始值": 0.260352},
+            {"Trader": "探索席位", "权重": "31.2%", "原始值": 0.31206},
+        ],
+        "generated_at": "2026-07-07T07:35:56Z",
+        "window_end": "2026-07-03",
+        "evidence_source": "research_current_incumbents_fair25d",
+    }
+
+    with patch("zui.pages.trading_plan_page._load_latest_arbitration_weight_snapshot", return_value=latest_snapshot):
+        out = _build_team_gate_weight_strategy_readout(
+            {
+                "plan_metadata": {"generated_at": "2026-07-07T06:36:21+00:00"},
+                "diagnostics": {
+                    "team_gate": {
+                        "weights_by_trader": {
+                            "stable": 0.8600450037,
+                            "trend": 0.0280287933,
+                            "opportunistic": 0.0559631015,
+                            "explorer": 0.0559631015,
+                        },
+                        "weights_source_mode": "offline_eval_applied",
+                    },
+                    "arbitration_weights": {"reason": "offline_eval_quality_insufficient"},
+                },
+            }
+        )
+
+    assert out["available"] is True
+    assert out["is_stale_or_mismatch"] is True
+    assert out["plan_generated_at"] == "2026-07-07T06:36:21+00:00"
+    plan_rows = {str(row["Trader"]): row for row in out["plan_rows"]}
+    latest_rows = {str(row["Trader"]): row for row in out["latest_rows"]}
+    assert plan_rows["稳健席位"]["权重"] == "86.0%"
+    assert latest_rows["稳健席位"]["权重"] == "24.7%"
+    latest = out["latest"]
+    assert latest["evidence_source"] == "research_current_incumbents_fair25d"
+
+
+def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    report_path = tmp_path / "runtime_data" / "trading_plan_offline_eval_history" / "fair25d.json"
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(
+        report_path,
+        {
+            "generated_at": "2026-07-06T08:03:21+00:00",
+            "window_end": "2026-07-03",
+            "results": {
+                "stable__25": {
+                    "window_start": "2026-05-29",
+                    "window_end": "2026-07-03",
+                    "candidate": {
+                        "metrics": {
+                            "total_return": 0.084861648,
+                            "max_drawdown": -0.071412605,
+                            "win_rate": 0.541666667,
+                            "trade_count": 117,
+                        }
+                    },
+                },
+                "trend__25": {
+                    "window_start": "2026-05-29",
+                    "window_end": "2026-07-03",
+                    "candidate": {
+                        "metrics": {
+                            "total_return": 0.0517884085,
+                            "max_drawdown": -0.082125756,
+                            "win_rate": 0.5,
+                            "trade_count": 82,
+                        }
+                    },
+                },
+                "opportunistic__25": {
+                    "window_start": "2026-05-29",
+                    "window_end": "2026-07-03",
+                    "candidate": {
+                        "metrics": {
+                            "total_return": 0.30836062,
+                            "max_drawdown": -0.057481255,
+                            "win_rate": 0.583333333,
+                            "trade_count": 114,
+                        }
+                    },
+                },
+                "explorer__25": {
+                    "window_start": "2026-05-29",
+                    "window_end": "2026-07-03",
+                    "candidate": {
+                        "metrics": {
+                            "total_return": 0.235640896,
+                            "max_drawdown": -0.052830928,
+                            "win_rate": 0.583333333,
+                            "trade_count": 103,
+                        }
+                    },
+                },
+            },
+        },
+    )
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    write_json(
+        weights_path,
+        {
+            "generated_at": "2026-07-07T07:35:56Z",
+            "as_of_date": "2026-07-06",
+            "window_end": "2026-07-03",
+            "mode": "offline_eval_applied",
+            "weights": {
+                "stable": 0.2472307356,
+                "trend": 0.1803574031,
+                "opportunistic": 0.2603515077,
+                "explorer": 0.3120603536,
+            },
+            "meta": {
+                "evidence_source": "research_current_incumbents_fair25d",
+                "report_path": str(report_path),
+            },
+        },
+    )
+
+    out = _load_latest_arbitration_weight_snapshot()
+
+    fair25d = out["fair25d"]
+    assert fair25d["window_start"] == "2026-05-29"
+    assert fair25d["window_end"] == "2026-07-03"
+    assert fair25d["generated_at"] == "2026-07-06T08:03:21+00:00"
+    assert fair25d["low_return_traders"] == ["stable", "trend"]
+    rows = {str(row["Trader"]): row for row in out["rows"]}
+    assert rows["稳健席位"]["25d收益"] == "8.5%"
+    assert rows["趋势席位"]["训练提醒"] == "收益<10%，建议训练/诊断"
+    assert rows["机会席位"]["25d回撤"] == "-5.7%"
+    assert rows["探索席位"]["25d交易数"] == 103
 
 
 def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> None:
@@ -362,14 +512,72 @@ def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> N
         }
     }
 
-    with patch("zui.pages.trading_plan_page.st") as mock_st:
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page._load_latest_arbitration_weight_snapshot", return_value={}),
+    ):
         page._render_team_gate_weight_strategy(full_plan)
 
-    assert any("当前权重策略" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert any("权重策略（计划生成时 / 最新SSOT）" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
     mock_st.dataframe.assert_called_once()
     rows = mock_st.dataframe.call_args.args[0]
     assert [row["Trader"] for row in rows] == ["稳健席位", "趋势席位", "机会席位", "探索席位"]
     assert {row["权重"] for row in rows} == {"25.0%"}
+
+
+def test_trading_plan_page_renders_latest_fair25d_training_alert() -> None:
+    page = TradingPlanPage()
+    full_plan = {
+        "diagnostics": {
+            "team_gate": {
+                "weights_by_trader": {
+                    "stable": 0.86,
+                    "trend": 0.03,
+                    "opportunistic": 0.03,
+                    "explorer": 0.08,
+                },
+                "weights_source_mode": "offline_eval_applied",
+            },
+            "arbitration_weights": {"reason": "offline_eval_quality_insufficient"},
+        }
+    }
+    latest_snapshot = {
+        "weights": {
+            "stable": 0.2472307356,
+            "trend": 0.1803574031,
+            "opportunistic": 0.2603515077,
+            "explorer": 0.3120603536,
+        },
+        "rows": [
+            {
+                "Trader": "稳健席位",
+                "权重": "24.7%",
+                "原始值": 0.247231,
+                "25d收益": "8.5%",
+                "25d回撤": "-7.1%",
+                "训练提醒": "收益<10%，建议训练/诊断",
+            }
+        ],
+        "generated_at": "2026-07-07T07:35:56Z",
+        "window_end": "2026-07-03",
+        "evidence_source": "research_current_incumbents_fair25d",
+        "fair25d": {
+            "window_start": "2026-05-29",
+            "window_end": "2026-07-03",
+            "generated_at": "2026-07-06T08:03:21+00:00",
+            "low_return_traders": ["stable", "trend"],
+        },
+    }
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page._load_latest_arbitration_weight_snapshot", return_value=latest_snapshot),
+    ):
+        page._render_team_gate_weight_strategy(full_plan)
+
+    assert any("最新公平窗口25d" in str(call.args[0]) for call in mock_st.caption.call_args_list)
+    assert any("训练提醒" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert mock_st.dataframe.call_count == 2
 
 
 def test_trading_plan_page_group_orders_maps_buy_to_new() -> None:

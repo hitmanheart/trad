@@ -66,12 +66,10 @@ DEFAULT_SCHEDULE_CONFIG = {
     "sector_env_training": "55 3 * * sun",
     # LGBM 周度正式训练工作流：周六先补股性，再串行触发 LGBM；不设置硬截止时间。
     "stock_selection_lgbm_weekly_workflow": "30 1 * * sat",
-    # RL 训练计划执行器：每天 04:00 读取 config/training_schedule.json，按其中的
-    # enabled / frequency / day_of_week 创建当日需要执行的训练任务。
-    "training_schedule_runner": "0 4 * * *",
-    # 周期性 scratch challenger：cron 仅负责周二 01:30 唤醒，
-    # 真正"每 6 周一次"由 handler 基于 cadence_weeks/anchor_date 放行。
-    "periodic_scratch_challenger": "30 1 * * tue",
+    # RL 自动周训与周期性 scratch challenger 已停止默认 cron。
+    # 如需训练，走明确人工入口/任务请求，并继续由统一冠军替换门决定是否替换 incumbent。
+    # "training_schedule_runner": "0 4 * * *",
+    # "periodic_scratch_challenger": "30 1 * * tue",
     # CandidateGeneration shadow 治理：每周六运行一次（不影响生产选股）
     # 自动晋升通过门槛的 challenger
     "candidate_generation_governance": "0 6 * * sat",
@@ -85,6 +83,7 @@ DEFAULT_SCHEDULE_CONFIG = {
     # 交易计划缺口自愈：避免容器长时间不重启时，plan gap 永久悬挂。
     # 复用正式 stock_selection / trader_plan_export handler，只补最近窗口真实缺口。
     "trading_plan_gap_repair": "15,45 * * * *",
-    # 周评审一键治理产物：每周日 05:40 生成（facts-only, monitoring-only；不自动改生产配置/权重）
-    "weekly_governance_review": "40 5 * * sun",
+    # 周评审一键治理产物已停止默认 cron。
+    # 如需人工/研究复核，仍可通过 task_request_inbox 或 tools/diagnostics/weekly_governance_review.py 显式触发。
+    # "weekly_governance_review": "40 5 * * sun",
 }

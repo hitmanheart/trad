@@ -240,6 +240,82 @@ def test_trading_plan_offline_eval_report_includes_rolling20_payload(monkeypatch
     assert row["rolling_20d_profitability_after_fee_p50"] == pytest.approx(expected)
 
 
+def test_trading_plan_offline_eval_blocks_25d_result_when_effective_signal_days_insufficient(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    class _CalendarStub:
+        def is_trading_day(self, day: str) -> bool:
+            return True
+
+        def get_trading_days(self, start_date: str, end_date: str) -> SimpleNamespace:
+            start = datetime.fromisoformat(f"{start_date}T00:00:00").date()
+            end = datetime.fromisoformat(f"{end_date}T00:00:00").date()
+            out: list[str] = []
+            cur = start
+            while cur <= end:
+                out.append(cur.isoformat())
+                cur = cur.fromordinal(cur.toordinal() + 1)
+            return SimpleNamespace(
+                trading_days=out,
+                source=SimpleNamespace(value="stub"),
+                cache_hit=False,
+                error_message=None,
+            )
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _CalendarStub())
+
+    def _fake_run_backtest_via_unified(*_a, config, **_kw):  # noqa: ANN001
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        total_return = 0.42
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=float(total_return)),
+            portfolio_history=[
+                {"portfolio_value": 100_000.0},
+                {"portfolio_value": 100_000.0 * (1.0 + total_return)},
+            ],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [0.01] * 24, "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    for idx in range(25):
+        day = f"2026-01-{idx + 1:02d}"
+        signals = [{"symbol": "000001.SZ", "target_position": 0.5}] if idx < 10 else []
+        _write_json(plan_root / day / "trading_plan_explorer.json", {"signals": signals})
+
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["explorer"],
+        horizons=[25],
+        write=False,
+        index_symbol=None,
+    )
+
+    row = report["results"]["explorer__25"]
+    gate = row["effective_25d_evidence"]
+    assert gate["status"] == "insufficient"
+    assert gate["reason"] == "insufficient_effective_25d_evidence"
+    assert gate["days_with_any_signal"] == 10
+    assert row["plan_coverage_ratio"] == pytest.approx(1.0)
+    assert row["candidate"]["metrics"]["success"] is False
+    assert row["candidate"]["metrics"]["reason"] == "insufficient_effective_25d_evidence"
+    assert "total_return" not in row["candidate"]["metrics"]
+    assert row["candidate"]["raw_metrics_before_effective_25d_gate"]["total_return"] == pytest.approx(0.42)
+
+
 def test_trading_plan_offline_eval_keeps_h3_order_attribution_snapshot(monkeypatch, tmp_path: Path) -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
 

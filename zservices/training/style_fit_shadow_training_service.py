@@ -13,10 +13,10 @@ import json
 import pickle
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import Protocol, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -86,6 +86,20 @@ _STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER = {
 }
 _HORIZON_DAYS_PATTERN = re.compile(r"_h(\d+)(?:$|_)")
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+class _SelectionSampleLike(Protocol):
+    @property
+    def symbol(self) -> str: ...
+
+    @property
+    def as_of_date(self) -> str: ...
+
+    @property
+    def trader_type(self) -> str: ...
+
 
 def _runtime_relative(path: Path, *, runtime_dir: Path) -> str:
     try:
@@ -94,12 +108,18 @@ def _runtime_relative(path: Path, *, runtime_dir: Path) -> str:
         return path.as_posix()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _list_or_empty(value: object) -> list[object]:
     if isinstance(value, list):
         return list(value)
     if isinstance(value, tuple):
@@ -122,6 +142,15 @@ def _safe_float_value(value: object, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return float(default)
+
+
+def _safe_int_value(value: object, default: int = 0) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, SupportsIndex)):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 def _float_array(values: Iterable[object]) -> np.ndarray:
@@ -164,9 +193,9 @@ def _infer_horizon_days_from_label_version(*, label_version: object, trader_type
 
 def _resolve_style_fit_training_context(
     *,
-    selector_manifest: dict[str, Any],
-    previous_registry_metadata: dict[str, Any] | None,
-) -> dict[str, Any]:
+    selector_manifest: Mapping[str, object],
+    previous_registry_metadata: Mapping[str, object] | None,
+) -> JsonDict:
     manifest = dict(selector_manifest or {})
     previous_meta = dict(previous_registry_metadata or {})
     manifest_traders = _normalize_trader_types(
@@ -205,11 +234,11 @@ def _resolve_style_fit_training_context(
         selected_traders = list(STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES)
 
     raw_manifest_horizons = manifest.get("horizon_days_by_trader")
-    manifest_horizons = dict(raw_manifest_horizons) if isinstance(raw_manifest_horizons, dict) else {}
+    manifest_horizons = _dict_or_empty(raw_manifest_horizons)
     raw_registry_label_versions = previous_meta.get("label_version_by_trader")
-    registry_label_versions = dict(raw_registry_label_versions) if isinstance(raw_registry_label_versions, dict) else {}
+    registry_label_versions = _dict_or_empty(raw_registry_label_versions)
     raw_feature_scope_by_trader = previous_meta.get("feature_scope_by_trader")
-    feature_scope_by_trader = dict(raw_feature_scope_by_trader) if isinstance(raw_feature_scope_by_trader, dict) else {}
+    feature_scope_by_trader = _dict_or_empty(raw_feature_scope_by_trader)
     resolved_horizons: dict[str, int] = {}
     for trader_type in selected_traders:
         raw_horizon = manifest_horizons.get(trader_type)
@@ -253,7 +282,7 @@ def _resolve_style_fit_training_context(
     }
 
 
-def _build_score_calibration(raw_scores: object) -> dict[str, Any]:
+def _build_score_calibration(raw_scores: object) -> JsonDict:
     arr = _float_array(_iterable_to_list_or_empty(raw_scores))
     arr = arr[np.isfinite(arr)]
     if arr.size == 0:
@@ -295,7 +324,7 @@ def _finite_float(value: object) -> float | None:
     return float(out) if np.isfinite(out) else None
 
 
-def _summarise_sample_weights(weights: list[float]) -> dict[str, Any]:
+def _summarise_sample_weights(weights: list[float]) -> JsonDict:
     arr = _float_array(weights)
     arr = arr[np.isfinite(arr)]
     if arr.size == 0:
@@ -319,7 +348,7 @@ def _summarise_sample_weights(weights: list[float]) -> dict[str, Any]:
     }
 
 
-def _compute_style_fit_sample_weight(*, trader_type: str, features: dict[str, Any]) -> tuple[float, dict[str, Any]]:
+def _compute_style_fit_sample_weight(*, trader_type: str, features: Mapping[str, object]) -> tuple[float, JsonDict]:
     tt = str(trader_type or "").strip().lower()
     policy = str(_STYLE_FIT_SAMPLE_WEIGHT_POLICY_BY_TRADER.get(tt) or "uniform_v1")
     if policy != "explorer_repair_focus_v1":
@@ -364,7 +393,7 @@ def _compute_style_fit_sample_weight(*, trader_type: str, features: dict[str, An
     }
 
 
-def _read_json_dict(path: Path | None) -> dict[str, Any]:
+def _read_json_dict(path: Path | None) -> JsonDict:
     candidate = Path(path) if path is not None else None
     if candidate is None or not candidate.exists():
         return {}
@@ -372,7 +401,7 @@ def _read_json_dict(path: Path | None) -> dict[str, Any]:
         payload = json.loads(candidate.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return {}
-    return payload if isinstance(payload, dict) else {}
+    return _dict_or_empty(payload)
 
 
 def _build_style_fit_feature_row(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, float] | None:
@@ -484,7 +513,7 @@ def _build_style_fit_features_and_label(
     lookback_days: int,
     commission: float,
     slippage: float,
-) -> tuple[dict[str, float], float, dict[str, Any]] | None:
+) -> tuple[dict[str, float], float, JsonDict] | None:
     mgr = get_local_unified_data_manager()
     base_dt = datetime.strptime(as_of_date, "%Y-%m-%d").date()
     start = (base_dt - timedelta(days=lookback_days + 20)).isoformat()
@@ -522,10 +551,10 @@ def _build_style_fit_features_and_label(
     )
     if label_value is None:
         return None
-    return features, float(label_value), dict(label_spec)
+    return features, float(label_value), _dict_or_empty(label_spec)
 
 
-def _resolve_previous_shadow_metadata(previous_registry_metadata: dict[str, Any] | None) -> dict[str, str] | None:
+def _resolve_previous_shadow_metadata(previous_registry_metadata: Mapping[str, object] | None) -> dict[str, str] | None:
     meta = dict(previous_registry_metadata or {})
     source_mode = str(meta.get("style_fit_source_mode") or "").strip().lower()
     if source_mode != "supervised":
@@ -548,14 +577,18 @@ def _resolve_previous_shadow_metadata(previous_registry_metadata: dict[str, Any]
     }
 
 
-def _apply_style_fit_sample_cap(*, trader_type: str, samples: list[Any]) -> tuple[list[Any], dict[str, Any]]:
+def _apply_style_fit_sample_cap(
+    *,
+    trader_type: str,
+    samples: Sequence[_SelectionSampleLike],
+) -> tuple[list[_SelectionSampleLike], JsonDict]:
     cap = int(_STYLE_FIT_MAX_SAMPLES_PER_DAY_BY_TRADER.get(str(trader_type).strip().lower(), 0) or 0)
     if cap <= 0:
         return list(samples), {"cap_per_day": None, "days_trimmed": 0, "dropped_samples": 0}
-    grouped: dict[str, list[Any]] = defaultdict(list)
+    grouped: dict[str, list[_SelectionSampleLike]] = defaultdict(list)
     for sample in list(samples or []):
         grouped[str(getattr(sample, "as_of_date", ""))].append(sample)
-    trimmed: list[Any] = []
+    trimmed: list[_SelectionSampleLike] = []
     days_trimmed = 0
     dropped = 0
     for as_of_date in sorted(grouped.keys()):
@@ -585,8 +618,8 @@ def _build_success_shadow_metadata(*, selector_version_id: str, artifact_path: s
 def update_selector_manifest_style_fit_shadow_metadata(
     *,
     manifest_path: str | Path,
-    shadow_metadata: dict[str, Any],
-) -> dict[str, Any]:
+    shadow_metadata: Mapping[str, object],
+) -> JsonDict:
     path = Path(manifest_path)
     payload = _read_json_dict(path)
     if not payload:
@@ -619,13 +652,13 @@ def train_style_fit_shadow_supervised(
     *,
     runtime_dir: Path,
     model_dir: Path,
-    selector_manifest: dict[str, Any],
+    selector_manifest: Mapping[str, object],
     selector_version_id: str,
     job_id: str,
-    previous_registry_metadata: dict[str, Any] | None = None,
+    previous_registry_metadata: Mapping[str, object] | None = None,
     window_days: int = DEFAULT_WINDOW_DAYS,
     min_train_rows_per_trader: int = DEFAULT_MIN_TRAIN_ROWS_PER_TRADER,
-) -> dict[str, Any]:
+) -> JsonDict:
     try:
         from sklearn.linear_model import Ridge
         from sklearn.pipeline import Pipeline
@@ -645,20 +678,21 @@ def train_style_fit_shadow_supervised(
             },
         }
 
-    samples, sample_stats = _load_selection_samples(runtime_dir=runtime_dir, window_days=int(window_days))
+    samples, raw_sample_stats = _load_selection_samples(runtime_dir=runtime_dir, window_days=int(window_days))
+    sample_stats = _dict_or_empty(raw_sample_stats)
     training_context = _resolve_style_fit_training_context(
         selector_manifest=dict(selector_manifest or {}),
         previous_registry_metadata=previous_registry_metadata,
     )
-    selected_traders = list(training_context.get("trader_types") or [])
-    horizon_days_by_trader = dict(training_context.get("horizon_days_by_trader") or {})
+    selected_traders = _normalize_trader_types(training_context.get("trader_types") or [])
+    horizon_days_by_trader = _dict_or_empty(training_context.get("horizon_days_by_trader"))
 
-    per_trader_rows: dict[str, list[Any]] = {trader: [] for trader in selected_traders}
-    for sample in samples:
-        if sample.trader_type in per_trader_rows:
-            per_trader_rows[sample.trader_type].append(sample)
+    per_trader_rows: dict[str, list[_SelectionSampleLike]] = {trader: [] for trader in selected_traders}
+    for raw_sample in samples:
+        if raw_sample.trader_type in per_trader_rows:
+            per_trader_rows[raw_sample.trader_type].append(raw_sample)
 
-    trained_models: list[dict[str, Any]] = []
+    trained_models: JsonRows = []
     successful_traders: list[str] = []
     total_rows = 0
     trained_at = datetime.now().isoformat()
@@ -678,25 +712,26 @@ def train_style_fit_shadow_supervised(
             trader_type=trader_type,
             samples=trader_samples_raw,
         )
-        horizon_days = int(
-            horizon_days_by_trader.get(trader_type)
-            or _DEFAULT_HORIZON_DAYS_BY_TRADER.get(trader_type)
-            or 5
+        horizon_days = _safe_int_value(
+            horizon_days_by_trader.get(trader_type),
+            int(_DEFAULT_HORIZON_DAYS_BY_TRADER.get(trader_type) or 5),
         )
         feature_cols = list(_BASE_STYLE_FIT_FEATURE_COLS) + list(_STYLE_FIT_EXTRA_FEATURE_COLS_BY_TRADER.get(trader_type, []))
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         labels: list[float] = []
         sample_weights: list[float] = []
         drop_reasons: dict[str, int] = {}
-        label_spec: dict[str, Any] = get_default_lgbm_ranker_label_spec(
-            trader_type=trader_type,
-            horizon_days=horizon_days,
+        label_spec: JsonDict = _dict_or_empty(
+            get_default_lgbm_ranker_label_spec(
+                trader_type=trader_type,
+                horizon_days=horizon_days,
+            )
         )
 
-        for sample in trader_samples:
+        for trader_sample in trader_samples:
             built = _build_style_fit_features_and_label(
-                symbol=sample.symbol,
-                as_of_date=sample.as_of_date,
+                symbol=trader_sample.symbol,
+                as_of_date=trader_sample.as_of_date,
                 trader_type=trader_type,
                 horizon_days=horizon_days,
                 lookback_days=90,
@@ -723,8 +758,8 @@ def train_style_fit_shadow_supervised(
             rows.append(
                 {
                     **dict(feats),
-                    "as_of_date": str(sample.as_of_date),
-                    "symbol": str(sample.symbol),
+                    "as_of_date": str(trader_sample.as_of_date),
+                    "symbol": str(trader_sample.symbol),
                 }
             )
             labels.append(float(label_value))
@@ -853,7 +888,7 @@ def train_style_fit_shadow_supervised(
                 "formal_use_allowed": False,
                 "error": "no_style_fit_shadow_models_trained",
                 "window_days": int(window_days),
-                "selection_record_count": int(sample_stats.get("selection_record_count") or 0),
+                "selection_record_count": _safe_int_value(sample_stats.get("selection_record_count")),
                 "successful_traders": [],
                 "failed_traders": [
                     str(item.get("trader_type") or "")
@@ -883,18 +918,18 @@ def train_style_fit_shadow_supervised(
         "feature_set_version": STYLE_FIT_SHADOW_SUPERVISED_FEATURE_SET_VERSION,
         "label_version": STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
         "label_spec_by_trader": {
-            str(item.get("trader_type") or ""): dict(item.get("label_spec") or {})
+            str(item.get("trader_type") or ""): _dict_or_empty(item.get("label_spec"))
             for item in trained_models
             if isinstance(item, dict) and item.get("trader_type")
         },
         "training_context": dict(training_context),
         "feature_cols_by_trader": {
-            str(item.get("trader_type") or ""): list(item.get("feature_cols") or [])
+            str(item.get("trader_type") or ""): _list_or_empty(item.get("feature_cols"))
             for item in trained_models
             if isinstance(item, dict) and item.get("trader_type")
         },
         "score_calibration_by_trader": {
-            str(item.get("trader_type") or ""): dict(item.get("score_calibration") or {})
+            str(item.get("trader_type") or ""): _dict_or_empty(item.get("score_calibration"))
             for item in trained_models
             if isinstance(item, dict) and item.get("trader_type")
         },
@@ -904,7 +939,7 @@ def train_style_fit_shadow_supervised(
             if isinstance(item, dict) and item.get("trader_type")
         },
         "sample_weight_summary_by_trader": {
-            str(item.get("trader_type") or ""): dict(item.get("sample_weight_summary") or {})
+            str(item.get("trader_type") or ""): _dict_or_empty(item.get("sample_weight_summary"))
             for item in trained_models
             if isinstance(item, dict) and item.get("trader_type")
         },
@@ -938,7 +973,7 @@ def train_style_fit_shadow_supervised(
             "training_context_source": str(training_context.get("context_source") or ""),
             "training_trader_types": list(selected_traders),
             "window_days": int(window_days),
-            "selection_record_count": int(sample_stats.get("selection_record_count") or 0),
+            "selection_record_count": _safe_int_value(sample_stats.get("selection_record_count")),
             "successful_traders": list(successful_traders),
             "failed_traders": [
                 str(item.get("trader_type") or "")

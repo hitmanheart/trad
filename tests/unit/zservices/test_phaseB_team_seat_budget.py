@@ -1366,6 +1366,109 @@ def test_team_seat_budget_uses_arbitration_weights_by_default(tmp_path: Path) ->
     assert str(arb.get("weights_source")) == "trading_plan_arbitration_weights_last"
 
 
+def test_team_seat_budget_performance_evidence_follows_research_arbitration_source(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    research_report = tmp_path / "runtime_data" / "trading_plan_offline_eval_history" / "research_eval.json"
+    research_report.parent.mkdir(parents=True, exist_ok=True)
+    results = {}
+    for trader, total_return in {
+        "stable": 0.08,
+        "trend": 0.05,
+        "opportunistic": 0.30,
+        "explorer": 0.22,
+    }.items():
+        results[f"{trader}__25"] = {
+            "candidate": {
+                "metrics": {
+                    "success": True,
+                    "total_return": total_return,
+                    "max_drawdown": -0.04,
+                    "sharpe_ratio": 1.0,
+                    "trade_count": 4,
+                }
+            },
+            "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.0}}},
+            "plan_days_expected": 25,
+            "plan_days_present": 25,
+            "plan_missing_days_count": 0,
+            "plan_coverage_ratio": 1.0,
+        }
+    research_report.write_text(
+        json.dumps(
+            {
+                "window_end": "2026-07-03",
+                "generated_at": "2026-07-06T08:03:21Z",
+                "results": results,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    weights_path.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-07-07T07:35:56Z",
+                "as_of_date": "2026-07-06",
+                "window_end": "2026-07-03",
+                "mode": "offline_eval_applied",
+                "weights": {
+                    "stable": 0.24,
+                    "trend": 0.18,
+                    "opportunistic": 0.26,
+                    "explorer": 0.32,
+                },
+                "meta": {
+                    "evidence_source": "research_current_incumbents_fair25d",
+                    "source_meta": {
+                        "offline_eval_report_path": str(research_report.as_posix()),
+                    },
+                },
+                "facts_only": True,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    cfg = SimpleNamespace(
+        target_gross_exposure=1.0,
+        exposure_cap=0.9,
+        max_position_size=0.3,
+        max_orders_per_trader=3,
+        arbitration_weights_last_path_override=str(weights_path.as_posix()),
+    )
+
+    out = build_team_seat_budget_snapshot(
+        as_of_date="2026-07-06",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        signals_list=[
+            {"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable"},
+            {"symbol": "000002.SZ", "owner_trader": "trend", "seat_id": "trend"},
+            {"symbol": "000003.SZ", "owner_trader": "opportunistic", "seat_id": "opportunistic"},
+            {"symbol": "000004.SZ", "owner_trader": "explorer", "seat_id": "explorer"},
+        ],
+        account_config={"source": "research", "total_value": 200000.0, "available_cash": 200000.0},
+        cfg=cfg,
+        account_exposure={},
+        offline_eval_report_path=str((tmp_path / "runtime_data" / "trading_plan_offline_eval_last.json").as_posix()),
+    )
+
+    perf = _as_dict(out.get("performance_evidence"))
+    assert perf.get("window_end") == "2026-07-03"
+    assert perf.get("allow_legacy_research_coverage") is True
+    stable_perf = _as_dict(_as_dict(perf.get("by_trader")).get("stable"))
+    assert stable_perf.get("status") == "ok"
+    stable_h25 = _as_dict(_as_dict(stable_perf.get("horizons")).get("25"))
+    assert stable_h25.get("effective_25d_evidence_status") == "legacy_research_coverage_ok"
+    assert _as_dict(out.get("evidence_source_summary")).get("performance_evidence", {}).get("report_path") == str(
+        research_report.as_posix()
+    )
+
+
 def test_team_seat_budget_apply_uses_same_arbitration_weights_for_budget(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
 
@@ -1422,3 +1525,60 @@ def test_team_seat_budget_apply_uses_same_arbitration_weights_for_budget(tmp_pat
     arb = _as_dict(out.get("arbitration_weights"))
     assert str(arb.get("mode_effective")) == "apply"
     assert str(arb.get("weights_source")) == "trading_plan_arbitration_weights_last"
+
+
+def test_team_seat_budget_treats_blocked_arbitration_weights_as_equal_fallback(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
+    weights_path.parent.mkdir(parents=True, exist_ok=True)
+    weights_path.write_text(
+        json.dumps(
+            {
+                "generated_at": "2026-07-03T00:00:00Z",
+                "as_of_date": "2026-07-03",
+                "window_end": "2026-07-03",
+                "mode": "offline_eval_evidence_insufficient_equal_fallback",
+                "weights": {
+                    "stable": 0.25,
+                    "trend": 0.25,
+                    "opportunistic": 0.25,
+                    "explorer": 0.25,
+                },
+                "meta": {"blocked": True},
+                "facts_only": True,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    cfg = SimpleNamespace(
+        target_gross_exposure=1.0,
+        exposure_cap=0.9,
+        max_position_size=0.3,
+        max_orders_per_trader=3,
+        arbitration_weights_last_path_override=str(weights_path.as_posix()),
+    )
+
+    out = build_team_seat_budget_snapshot(
+        as_of_date="2026-07-03",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        signals_list=[
+            {"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable"},
+            {"symbol": "000002.SZ", "owner_trader": "trend", "seat_id": "trend"},
+            {"symbol": "000003.SZ", "owner_trader": "opportunistic", "seat_id": "opportunistic"},
+            {"symbol": "000004.SZ", "owner_trader": "explorer", "seat_id": "explorer"},
+        ],
+        account_config={"source": "research", "total_value": 200000.0, "available_cash": 200000.0},
+        cfg=cfg,
+        account_exposure={},
+    )
+
+    arb = _as_dict(out.get("arbitration_weights"))
+    assert str(arb.get("mode_effective")) == "equal"
+    assert str(arb.get("status")) == "evidence_insufficient"
+    assert str(arb.get("reason")) == "arbitration_weights_evidence_insufficient_equal_fallback"
+    seats = _as_dict(out.get("seats"))
+    assert round(_as_float(_as_dict(seats.get("stable")).get("nav_target_ratio")), 3) == 0.225
+    assert round(_as_float(_as_dict(seats.get("explorer")).get("nav_target_ratio")), 3) == 0.225

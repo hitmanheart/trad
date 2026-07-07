@@ -377,7 +377,7 @@ def generate_score_return_calibration_report(
     """
     inp = inputs or ScoreReturnCalibrationInputs()
     trader_types = inp.trader_types or ["default"]
-    horizons = inp.horizons_days or [5, 20, 60]
+    horizons = inp.horizons_days or [25]
     bucket_edges = inp.bucket_edges or [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
     bucket_edges = [float(x) for x in bucket_edges if isinstance(x, (int, float))]
     bucket_edges = sorted(list(dict.fromkeys(bucket_edges)))

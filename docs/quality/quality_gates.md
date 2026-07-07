@@ -114,7 +114,7 @@
 - 背景：用户心智常把系统理解成“交易团队投票/仲裁官”。为避免误以为在重设计，我们把“当前已落地的代码事实 → 产物字段 → SSOT”对齐固化。
 - 入口：`docs/quality/fair_competition_team_arbitration.md`
 - 要点：混合融合（ensemble）+ 归一化投票份额（总和=1）+ 权重平滑 + TradingPolicy 抑制换手（赚钱语义优先）。
-- 周评审一键产物（facts-only，monitoring-only，不自动改生产）：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/weekly_governance_review.py"`
+- 周评审一键产物（facts-only，monitoring-only，不自动改生产）：默认 cron 已停止；需要人工/研究复核时显式运行 `docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/weekly_governance_review.py"`
 - 新人/新 AI 入口（避免再造回测工具）：`docs/howto/team_gate_replay.md`
 - 评估/回测/治理入口索引（防脑裂 SSOT）：`docs/howto/evaluation_entrypoints.md`
 

@@ -3246,6 +3246,425 @@
 - 未治理项及原因
   - 该文件剩余 `Any` 是 request/cfg 动态协议；后续如果治理，应先抽最小 Protocol 表达 `cfg` 与 `encode_relevance()`，并确认不会破坏 runtime 中现有 `_SharedDatasetRequestLike` 兼容面。
 
+### `lgbm_training_runtime_shared_dataset_helpers.py` shared dataset request/cfg Protocol 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 shared dataset cache key、request signature、feature projection、dummy cfg 兼容或正式 `SSOTRankerDatasetConfig` 字段语义的前提下，清理 shared dataset helper 最后残留的 request/cfg 动态协议 `Any`。
+- 治理内容
+  - 新增本地 `_SharedDatasetRequestLike` Protocol，表达 `trader_type`、`cfg`、`encode_relevance`、`include_splits` 的只读调用契约，避免从 runtime 反向导入造成循环。
+  - 将 request 列表参数从 `list[Any]` 收窄为只读 `Sequence[_SharedDatasetRequestLike]`，适配实际 `list[SharedTraderDatasetRequest]` 调用。
+  - 将 cache request signature 的 cfg payload 恢复为“dataclass 有哪些字段就签哪些字段”的旧语义，并保持 `feature_cols` 对 list/tuple 都转 list，避免破坏 dummy cfg、wide/narrow feature projection 与 cache reuse。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`lgbm_training_runtime_shared_dataset_helpers.py` + `lgbm_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：LGBM runtime shared dataset/cache 与 quality gate targeted `pytest` 通过，45 passed。
+- 影响面确认
+  - 不改变 cache schema、cache key 必需字段、request signature hash、feature projection、reencoded hit、capacity recovery 或 shared dataset reuse 行为。
+  - 不改变训练样本内容、multi-horizon label 重算、模型 latest/history/manifest、reward/observation/action、正式 scheduler 或 auto-promotion 语义；本批只治理 request/cfg 协议类型边界。
+- 当前效果
+  - `lgbm_training_runtime_shared_dataset_helpers.py` 已无显式 `Any` / `dict[str, Any]` / `list[Any]`。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数保持 2763；本批收益体现在清理剩余 `Any` 协议逃逸。
+- 未治理项及原因
+  - LGBM 训练主 runtime 和 ranker config 仍有较多动态类型，涉及模型对象、训练参数和质量诊断；后续继续按 output/report/config 小块治理，不应一次性重塑训练主链。
+
+### `held_action_shadow_training_service.py` held-action shadow training 输出边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 held-action supervised shadow 训练、标签、样本权重、target shaping、旧 artifact 保留或消费者只读语义的前提下，收窄 shadow training service 的 JSON-like 输出边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `HeldActionTrainingSampleRow.action_row`、`_dict_or_empty()`、`_list_or_empty()`、`_write_training_summary()` 和 `train_held_action_shadow_supervised()` 返回值从显式 `Any` / `dict[str, Any]` 收窄为 JSON-like payload。
+  - 将 `trained_models`、`feature_rows`、`label_spec`、artifact payload、训练 summary payload 和成功/失败 result 明确标注为 JSON-like 边界。
+  - 对 `feature_cols`、`label_spec`、`sample_weight_summary` 等从 trained model payload 读取的字段先显式收窄再写入 manifest。
+- 验证结果
+  - Docker/app：targeted `ruff`、`mypy` 通过。
+  - Docker/app：held-action shadow training service、CLI 与 quality gate targeted `pytest` 通过，30 passed。
+- 影响面确认
+  - 不改变 `Ridge` 训练、`StandardScaler`、标签构造、formal action hint target shaping、sample weight policy、模型 pkl 写入、manifest 字段、history 保留或 stale previous artifact 语义。
+  - 不改变正式持仓裁决、订单、仓位、资金、RL reward/observation/action 或正式 scheduler 消费语义；该模型仍是 supervised shadow / readout-only。
+- 当前效果
+  - `held_action_shadow_training_service.py` 已无显式 `Any` / `dict[str, Any]` / `list[Any]`。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2763 -> 2756。
+- 未治理项及原因
+  - `held_action_shadow_shared.py` 仍有共享标签、特征、样本权重和 calibration 动态边界；它影响 training service 与 scoring/report 共享契约，后续应按 feature row / label meta / sample weight 三个子块治理。
+
+### `held_action_shadow_shared.py` held-action shadow shared helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 held-action supervised shadow 的特征公式、标签公式、样本权重策略、score calibration 算法、artifact 写入路径或读板消费语义的前提下，收窄共享 helper 的 JSON-like 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 `safe_write_json()`、`build_score_calibration()`、`normalise_shadow_score_with_calibration()`、`default_feature_cols_for_trader()`、`compute_held_action_sample_weight()`、`build_held_action_feature_row()`、`build_held_action_shadow_label()`、`apply_formal_action_hint_target_shaping()`、`summarise_sample_weights()` 从显式 `Any` / `dict[str, Any]` 收窄为 JSON-like payload。
+  - 将 `_dict_or_empty()` 明确为字符串 key 的 JSON-like 字典读取；新增 `_float_list_or_raise()`，保持 calibration 中 quantiles/raw_scores 任一非法值即整体降级的旧语义。
+  - 在 `held_action_shadow_training_service.py` 中对 target shaping 诊断里的 `weight_multiplier` 使用既有 `_safe_value()` 先收窄再参与样本权重计算，避免从共享 helper 返回的 `JsonDict` 继续外溢为动态数值。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`held_action_shadow_shared.py`、`held_action_shadow_training_service.py` 与 `held_action_score_report_service.py` targeted `mypy` 通过。
+  - Docker/app：held-action shadow training service、CLI、held-action score report 与 quality gate targeted `pytest` 通过，43 passed。
+- 影响面确认
+  - 不改变 `Ridge` 训练、特征列选择、未来收益/回撤标签、formal action hint target shaping 阈值、sample weight policy、score calibration quantiles、模型 pkl、manifest 字段、history 保留或 stale previous artifact 语义。
+  - 不改变正式持仓裁决、订单、仓位、资金、RL reward/observation/action 或正式 scheduler 消费语义；该链路仍是 supervised shadow / readout-only。
+- 当前效果
+  - `held_action_shadow_shared.py` 与 `held_action_shadow_training_service.py` 已无显式 `Any` / `dict[str, Any]` / `list[Any]`。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2756 -> 2744。
+- 未治理项及原因
+  - held-action shadow 当前低风险 JSON 外壳已收口；剩余 `zservices` 类型债主要分散在其他 training/preflight/report 文件，后续应继续按真实消费者与边界职责分批治理，避免一次性重塑训练或正式交易主链。
+
+### `style_fit_shadow_training_service.py` style-fit shadow training 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 style-fit supervised shadow 训练、标签构造、样本截断、样本权重、模型 pickle、selector manifest 更新字段或周训调度调用顺序的前提下，收窄该 shadow 训练服务的 JSON-like 与样本对象类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows` 与 `_SelectionSampleLike` Protocol，将 `_safe_write_json()`、`_resolve_style_fit_training_context()`、`_build_score_calibration()`、`_summarise_sample_weights()`、`_compute_style_fit_sample_weight()`、`_read_json_dict()`、`_build_style_fit_features_and_label()`、`_resolve_previous_shadow_metadata()`、`_apply_style_fit_sample_cap()`、`update_selector_manifest_style_fit_shadow_metadata()`、`train_style_fit_shadow_supervised()` 从显式 `Any` / `dict[str, Any]` / `list[Any]` 收窄为 JSON-like payload 或只读样本协议。
+  - 新增 `_dict_or_empty()` / `_safe_int_value()`，对 manifest、training context、sample stats、artifact payload 中的动态读取先收窄再使用。
+  - 将 trained model rows、feature rows、label spec、sample cap meta、score calibration 与 sample weight summary 的外壳统一为 JSON-like 边界。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`style_fit_shadow_training_service.py` 与周训调度 mixin targeted `mypy` 通过。
+  - Docker/app：style-fit shadow training service、scheduler LGBM weekly training 与 quality gate targeted `pytest` 通过，21 passed。
+- 影响面确认
+  - 不改变 `Ridge` 训练、`StandardScaler`、`build_ranker_label_from_window()`、feature cols、horizon 推断、explorer daily cap、sample weight policy、score calibration quantiles、模型 pkl 内容、artifact 路径或 selector manifest 字段名。
+  - 不改变正式交易裁决、订单、仓位、资金、RL reward/observation/action 或正式 scheduler 消费语义；该链路仍是 LGBM 周训后的 supervised shadow 维护与只读 style-fit 解释支撑。
+- 当前效果
+  - `style_fit_shadow_training_service.py` 已无显式 `Any` / `dict[str, Any]` / `list[Any]`。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2744 -> 2725。
+- 未治理项及原因
+  - style-fit shadow training 当前低风险 JSON 外壳已收口；剩余高频类型债仍集中在 RL runtime、正式 trading plan generation、promotion evidence、LGBM dataset/config 等更靠近正式主链或训练主链的文件，后续应继续先挑 readout/helper/metadata 边界，避免直接重塑正式交易或训练语义。
+
+### `rl_training_runtime_diagnostics_helpers.py` RL diagnostics helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 SeatPortfolioEnv reward、observation、action space、交易执行、风险响应或 episode metrics 字段语义的前提下，收窄 RL 训练环境诊断 helper 的 summary payload 与注入函数类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonList`、`BuildEmptySummaryFn` / `BuildEmptyBucketSummaryFn`，将 buy/sell/risk/cash/bucket diagnostics helper 从显式 `Any` / `dict[str, Any]` / `list[Any]` 收窄为 JSON-like payload 与明确 callable。
+  - 新增 `_safe_int()` / `_safe_float()`，对诊断字典中的动态累计字段先收窄再累加，避免继续依赖 `Any` 掩盖 `int(object)` / `float(object)`。
+  - `_as_dict()` 改为返回字符串 key 的 JSON-like 拷贝；对 `bucket_action_counts` 等嵌套统计在修改后显式写回，保持原有 info/episode_metrics 输出行为。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_diagnostics_helpers.py` 与 `rl_training_runtime_seat_env.py` targeted `mypy` 通过。
+  - Docker/app：RL SeatPortfolioEnv diagnostics、runtime summary 与 quality gate targeted `pytest` 通过，65 passed。
+- 影响面确认
+  - 不改变 bucket action counts/rates、buy request rows、sell execution counters、risk response counters、cash reserve summary 的字段名、累计公式或展示口径。
+  - 不改变正式交易裁决、订单、仓位、资金、RL reward/observation/action 或正式 scheduler 消费语义；本批只治理训练环境诊断信息的类型边界。
+- 当前效果
+  - `rl_training_runtime_diagnostics_helpers.py` 已无显式 `Any` / `dict[str, Any]` / `list[Any]`。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2725 -> 2714。
+- 未治理项及原因
+  - RL runtime 主文件、seat env 主链、eval/promotion/serving 仍有较多动态类型，涉及训练状态、模型推理和运行时契约；后续应继续优先治理 diagnostics/readout/metadata helper，不应直接改 reward、observation、action、模型产物或正式调度语义。
+
+### `rl_training_runtime_seat_env_support.py` RL seat env summary payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `_SeatPortfolioEnv` 状态推进、reward、observation、action space、交易执行或 episode metrics 字段语义的前提下，收窄 RL seat env 周边 summary payload 构造 helper 的 JSON-like 类型边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonList`，将 empty summary、risk response、cash reserve、buy/sell execution、bucket action、live risk pressure、holding style summary payload 从显式 `Any` / `dict[str, Any]` / `list[Any]` 收窄为 JSON-like payload。
+  - 新增 `_safe_int()` / `_safe_float()`，对 summary 输入中的动态数值先收窄再计算均值、rate、count 与 ratio。
+  - 将 symbol view 输入收窄为 `Sequence[Mapping[str, object]]`，并对 `per_symbol` 嵌套 payload 显式写回，避免因 `_json_object()` 返回拷贝造成字段丢失。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_seat_env_support.py`、`rl_training_runtime_seat_env.py` 与 `rl_training_runtime_diagnostics_helpers.py` targeted `mypy` 通过。
+  - Docker/app：RL SeatPortfolioEnv diagnostics、runtime summary 与 quality gate targeted `pytest` 通过，65 passed。
+- 影响面确认
+  - 不改变 buy/sell/risk/cash/bucket/live risk/holding style summary 的字段名、累计公式、rate/mean 口径或 episode metrics 暴露口径。
+  - 不改变正式交易裁决、订单、仓位、资金、RL reward/observation/action 或正式 scheduler 消费语义；本批只治理训练环境 summary 构造层类型边界。
+- 当前效果
+  - `rl_training_runtime_seat_env_support.py` 已无显式 `Any` / `dict[str, Any]` / `list[Any]`。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2714 -> 2697。
+- 未治理项及原因
+  - RL seat env 主类、reset/shadow helpers、metadata/eval/promotion/serving 仍有动态类型；后续仍应优先拆治理 diagnostics/readout/metadata/helper 边界，避免直接改 reward、observation、action 或模型产物契约。
+
+### `rl_training_runtime_reset_helpers.py` RL reset helper Protocol 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 `_SeatPortfolioEnv.reset()` 的状态重置、runtime observation cache 清理、episode diagnostics 初始化或 RL reward/observation/action 语义的前提下，清理 reset helper 的 `Any` 逃逸。
+- 治理内容
+  - 新增 `ClearableCache` Protocol，表达 cache 参数真实只依赖 `.clear()`，替代 `dict[Any, Any]`。
+  - 新增 `ResettableSeatEnv` Protocol，显式列出 reset helper 会写入的 `_SeatPortfolioEnv` 私有状态字段，替代 `env: Any`。
+  - 新增 `BuildEmptySummaryFn`，将 buy/bucket/sell/risk/cash summary 初始化函数从 `Any` 收窄为返回 JSON-like payload 的 callable。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_reset_helpers.py` 与 `rl_training_runtime_seat_env.py` targeted `mypy` 通过。
+  - Docker/app：RL SeatPortfolioEnv diagnostics、runtime summary 与 quality gate targeted `pytest` 通过，65 passed。
+- 影响面确认
+  - 不改变 reset 中 `_balance`、`_positions`、`_avg_costs`、`_purchase_dates`、episode diagnostics、last summary 或 reward adjustment 字段的赋值内容。
+  - 不改变正式交易裁决、订单、仓位、资金、RL reward/observation/action 或正式 scheduler 消费语义；本批只治理 reset helper 的类型契约。
+- 当前效果
+  - `rl_training_runtime_reset_helpers.py` 已无显式 `Any` / `dict[Any, Any]`。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数为 2699；本批不影响该计数，收益体现在清理 `Any` / `dict[Any, Any]` 和明确 reset helper Protocol 边界。
+- 未治理项及原因
+  - RL shadow helpers、metadata/eval/promotion/serving 和 seat env 主类仍有动态类型；后续继续优先治理 helper/metadata/readout 层，不应直接改 reward、observation、action 或模型产物契约。
+
+### `rl_training_runtime_shadow_helpers.py` RL shadow helper callable/JSON 边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 seat shadow observation 构建、learning-fields shadow artifact 字段、模型预测、observation contract 或 RL reward/observation/action 语义的前提下，收窄 shadow helper 的 callable 与 JSON-like 类型边界。
+- 治理内容
+  - 新增 `JsonDict`、`SeatShadowEnv` Protocol 与 `SeatShadowEnvFactory`，将 seat env 构造与 `build_latest_observation_sample()` 的最小依赖从 `type[Any]` / `Any` 收窄为明确协议。
+  - 新增 `BuildLearningFieldsShadowArtifactFn`、normalize/predict/assert/utc callable 类型别名，将 learning-fields shadow artifact wrapper 的注入函数从 `Any` 收窄为明确 callable。
+  - 将 `risk_params_override`、`fundamental_config` 与 wrapper 返回值从显式 `dict[str, Any]` 收窄为 JSON-like payload；最终返回时统一字符串 key。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_shadow_helpers.py`、`rl_training_runtime.py` 与 `rl_training_runtime_eval_diagnostics.py` targeted `mypy` 通过。
+  - Docker/app：learning-fields shadow artifact、fundamental shadow 与 quality gate targeted `pytest` 通过，24 passed。
+- 影响面确认
+  - 不改变 `_build_latest_seat_shadow_observation()` 的 env 初始化参数、fixed active symbols、runtime meta、active symbols 或异常降级行为。
+  - 不改变 `_build_learning_fields_shadow_artifact()` 的委托参数、artifact 字段、模型预测函数、observation contract 校验或落盘语义。
+  - 不改变正式交易裁决、订单、仓位、资金、RL reward/observation/action 或正式 scheduler 消费语义；本批只治理 shadow wrapper 的类型契约。
+- 当前效果
+  - `rl_training_runtime_shadow_helpers.py` 已无显式 `Any` / `dict[str, Any]` / `type[Any]`。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2699 -> 2694。
+- 未治理项及原因
+  - RL metadata/eval/promotion/serving 与 seat env 主类仍有较多动态类型，涉及模型状态、评估流和运行时契约；后续继续优先治理 helper/metadata/readout 层，不应直接改 reward、observation、action 或模型产物契约。
+
+### `rl_training_runtime_eval_diagnostics.py` post-eval 低风险 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 RL post-eval quality gate 阈值、sector evidence 判定、promotion compare window 字段、learning-fields shadow readiness 或 compare score/reward/manifest 语义的前提下，收窄 eval diagnostics helper 的低风险 JSON-like 类型边界。
+- 治理内容
+  - 新增 `JsonDict`、`_json_dict()`、`_json_list()`，对动态 JSON-like 输入先做局部类型收窄，再读取字段。
+  - 将 `_resolve_window_profitability_proxy()`、`_resolve_band_profitability_proxy()`、`_build_quality_gate_payload()`、`_build_sector_evidence_gate_payload()`、`_log_post_eval_gate_warnings()`、`_build_promotion_compare_window_payload()`、`_resolve_learning_fields_shadow_readiness()`、`_build_learning_fields_shadow_error_summary()` 的低风险外壳从显式 `dict[str, Any]` 收窄为 `Mapping[str, object]` / `JsonDict`。
+  - 日志数值读取改为复用 `_float_or_default()`；evidence reasons 读取改为显式 list/tuple 收窄，避免类型检查继续依赖 `Any`。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_eval_diagnostics.py`、`rl_training_runtime_feature_runtime_helpers.py` 与 `rl_training_runtime_eval_flow_helpers.py` targeted `mypy` 通过。
+  - Docker/app：quality gate、eval alignment bridge 与 quality governance gate targeted `pytest` 通过。
+- 影响面确认
+  - 不改变 `profitability_mean` / `win_rate_mean` 门禁阈值、positive day rate fallback、sector member snapshot evidence reasons、promotion compare window 字段或 learning-fields shadow error summary 字段。
+  - 不改变 `_build_post_eval_gate_and_compare_payloads()` 的 compare summary/score 主体，不改变 reward diagnostic payload、manifest metadata 写入、正式交易裁决、订单、仓位、资金、RL reward/observation/action 或正式 scheduler 消费语义。
+- 当前效果
+  - 本批低风险函数已不再暴露显式 `dict[str, Any]` 返回/输入边界。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2694 -> 2684。
+- 未治理项及原因
+  - `_build_post_eval_gate_and_compare_payloads()` 主体仍有动态类型，但该函数同时拼装 compare summary、近 20D 盈利代理、rolling payload、position holding payload 与 compare score 输入；后续应单独小步治理，不能把类型治理扩展成 compare 语义重写。
+  - `_build_learning_fields_shadow_artifact()`、reward diagnostics、manifest metadata 相关函数仍保留动态类型；这些区域涉及 artifact 写入、reward 解释口径和 manifest metadata，应继续按专项治理，不在本批混改。
+
+### `rl_training_runtime_eval_diagnostics.py` learning-fields shadow helper/artifact 外壳类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 learning-fields shadow artifact 写入、模型预测、observation contract 校验、ready/error 字段或 manifest 主流程语义的前提下，继续收窄 eval diagnostics 中 learning-fields shadow helper 与 artifact 外壳的 JSON-like 类型边界。
+- 治理内容
+  - 将 `_ManifestWithMetadata.metadata` Protocol 从 `dict[str, Any]` 收窄为 `JsonDict`，表达本 helper 只写入 JSON-like metadata。
+  - 将 `_raise_if_learning_fields_shadow_failed()` 的 `meta` / `learning_fields_shadow_summary` 边界收窄为 `JsonDict` / `Mapping[str, object]`，并通过 `_json_dict()` 显式收窄后再判断 `status` 与写回错误摘要。
+  - 将 `_build_learning_fields_shadow_symbol_payload()` 的 `risk_meta`、`observation_contract` 与返回 payload 从显式 `dict[str, Any]` 收窄为 `Mapping[str, object]` / `JsonDict`，并复用 `_float_or_default()` 读取风险参数。
+  - 将 `_build_learning_fields_shadow_artifact()` 的 `symbol_to_df`、`risk_params_override`、`fundamental_config`、observation contract builder、seat shadow observation builder、action id normalizer 与返回 payload 外壳收窄为 `Mapping[str, object]` / `JsonDict` / `object` callable 边界。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_eval_diagnostics.py`、`rl_training_runtime.py`、`rl_training_runtime_eval_flow_helpers.py` 与 `rl_training_runtime_shadow_helpers.py` targeted `mypy` 通过。
+  - Docker/app：quality gate、eval alignment bridge、learning-fields shadow runtime risk metadata 与 v10.2 sector raw profile targeted `pytest` 通过，20 passed。
+- 影响面确认
+  - 不改变 learning-fields shadow summary 的 `status`、`path`、`symbol_count`、`ready_for_learned_fields`、`error` 字段。
+  - 不改变 symbol payload 的 intended target、urgency、action name、action probs、bucket probs、observation contract 字段或 shadow context symbols 口径。
+  - 不改变 artifact JSON 的 `schema_version`、`facts_only`、`mode`、`generated_at_utc`、`trader_type`、`run_id`、`as_of_date`、`manifest_path`、`model_artifact_id`、`ready_for_learned_fields`、`blocked_reasons`、`observation_contract`、`symbols` 字段。
+  - 不改变正式交易裁决、订单、仓位、资金、RL reward/observation/action、模型产物 latest/history/manifest 或正式 scheduler 消费语义；本批只治理 helper 类型契约。
+- 当前效果
+  - learning-fields shadow 失败处理、单 symbol payload helper 与 artifact 外壳已不再暴露本批治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2677；相对上一条治理记录的 2684 继续下降。
+- 未治理项及原因
+  - `_build_learning_fields_shadow_artifact()` 主体内部仍有模型预测、observation contract 与 artifact 写入编排；本批只治理外壳类型，不重塑写盘链路或拆函数。
+  - reward diagnostics、post-eval compare 主体和 manifest metadata 仍有动态类型；这些区域靠近 reward 解释、compare 分数和产物元数据，应继续分专项小步治理。
+
+### `rl_training_runtime_metadata.py` metadata helper JSON 边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变训练预算留痕、fundamental runtime 兼容口径、selection reuse 路径解析、runtime risk view 或 nonnull coverage 计算口径的前提下，收窄 metadata helper 的 JSON-like 类型边界。
+- 治理内容
+  - 新增 `JsonDict` 与 `_json_dict()`，将 `_read_json_dict()` 返回值收窄为字符串 key 的 JSON-like payload。
+  - 将 `_resolve_selection_reuse_manifest_path()`、`_build_runtime_risk_metadata_view()`、`_build_nonnull_coverage_payload()` 的只读输入从显式 `dict[str, Any]` 收窄为 `Mapping[str, object]` / `Mapping[str, pd.DataFrame]`。
+  - 将 `_build_training_budget_effective_metadata()`、`_build_runtime_risk_metadata_view()`、`_build_nonnull_coverage_payload()` 返回值收窄为 `JsonDict`。
+  - 将 `_OptionalFundamentalAnalyzerResolver` 与 `_resolve_optional_fundamental_analyzer()` 的 `fundamental_config` 契约统一为只读 `Mapping[str, object] | None`；该配置仍只作为历史兼容边界传递，不触发 runtime auto-init。
+  - 新增 `test_nonnull_coverage_payload_preserves_ratio_contract()`，补齐 nonnull coverage helper 的最小行为验收。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime_helpers.py` 与 `rl_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：training budget metadata、nonnull coverage、fundamental resolver、runtime risk metadata targeted `pytest` 通过，6 passed。
+- 影响面确认
+  - 不改变 training budget metadata 的 `training_mode`、`scratch`、`self_bootstrap_continue`、`shadow_reset_candidate` 字段。
+  - 不改变 runtime risk view 的 `max_position_size`、`buy_step_ratio`、`runtime_state_status`、`runtime_state_error` 字段。
+  - 不改变 nonnull coverage 的 `rows_total` 与非空率计算公式。
+  - 不改变 fundamental analyzer 的默认关闭策略、legacy injected analyzer 兼容、runtime auto-init disabled 口径。
+  - 不改变正式交易裁决、订单、仓位、资金、RL reward/observation/action、模型产物 latest/history/manifest 或正式 scheduler 消费语义；本批只治理 metadata/readout helper 类型契约。
+- 当前效果
+  - 本批 metadata helper 已不再暴露所治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2668；相对上一条治理记录的 2677 继续下降。
+- 未治理项及原因
+  - `rl_training_runtime_metadata.py` 中 reward candidate overrides、algo overrides、completed manifest metadata、artifact save metadata、registry entry payload 等仍有动态类型；这些区域更靠近 reward/训练参数、manifest metadata 与 registry 写入，应继续按专项小步治理，不在本批混改。
+
+### `rl_training_runtime_metadata.py` readout/receipt/progress payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 model compatibility、vector env consistency、warm start、run receipt、training progress payload 字段和 key 顺序的前提下，继续收窄 `rl_training_runtime_metadata.py` 中纯 readout/payload helper 的 JSON-like 类型边界。
+- 治理内容
+  - 将 `_build_model_compatibility_signature()` 的 `observation_contract` / `action_space_identity` 输入收窄为 `Mapping[str, object]`，返回值收窄为 `JsonDict`；`feature_count` 与 `seat_symbol_count` 读取改为既有 `_safe_int()`。
+  - 将 `_update_observation_and_vector_env_consistency()` 的一致性输入收窄为只读 `Mapping[str, object]`。
+  - 将 `_build_run_receipt_start_payload()`、`_build_run_receipt_finish_payload()`、`_build_run_receipt_exception_payload()`、`_build_initial_progress_payload()`、`_build_training_progress_reset_payload()`、`_build_training_progress_finish_payload()`、`_build_training_progress_exception_payload()` 的返回值收窄为 `JsonDict`，并将 evidence/eval/promotion/vector env 等只读输入收窄为 `Mapping[str, object]`。
+  - 新增 `test_model_compatibility_signature_preserves_contract_shape()`，验证字符串数值输入仍按原合同转为整数。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py` 与 `rl_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：warm start、model compatibility、run receipt、training progress targeted `pytest` 通过，4 passed。
+- 影响面确认
+  - 不改变 model compatibility signature 的字段名、默认 policy arch、algo 留痕或整数转换口径。
+  - 不改变 run receipt / training progress payload 的字段名、key 顺序、状态值、path 格式、stage/overall/stage_progress 结构。
+  - 不改变 warm start 的默认 disabled 兼容留痕。
+  - 不改变 completed manifest metadata、artifact save metadata、registry entry payload、正式交易裁决、订单、仓位、资金、RL reward/observation/action、模型产物 latest/history/manifest 或正式 scheduler 消费语义；本批只治理 readout/receipt/progress payload 外壳。
+- 当前效果
+  - 本批 readout/receipt/progress payload helper 已不再暴露所治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2647；相对上一条治理记录的 2668 继续下降。
+- 未治理项及原因
+  - `rl_training_runtime_metadata.py` 中 completed manifest metadata、artifact save metadata、failed history/result、registry entry payload 仍有动态类型；这些区域涉及 manifest/registry/history 写入或失败产物记录，应继续按专项小步治理，不在本批混改。
+
+### `rl_training_runtime_metadata.py` failed readout payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变失败训练 history entry、失败 result payload 字段和路径格式的前提下，收窄失败产物 readout helper 的 JSON-like 类型边界。
+- 治理内容
+  - 将 `_build_failed_training_history_entry()` 的 `selection_fact`、`metadata` 输入从显式 `dict[str, Any]` 收窄为只读 `Mapping[str, object]`，返回值收窄为 `JsonDict`。
+  - 将 `_build_failed_training_result_payload()` 返回值收窄为 `JsonDict`。
+  - 新增 `test_failed_training_payloads_preserve_contract_shape()`，验证失败 history/result payload 字段、key 顺序、路径格式与 selection/metadata 拷贝行为。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime.py` 与 `rl_training_runtime_finalization.py` targeted `mypy` 通过。
+  - Docker/app：failed training payload targeted `pytest` 通过，1 passed。
+- 影响面确认
+  - 不改变失败 history entry 的 `timestamp`、`status`、`trainer`、`trader_type`、`window_days`、`as_of_date`、`run_id`、`run_dir`、`manifest_path`、`error`、`selection`、`metadata` 字段。
+  - 不改变失败 result payload 的 `success`、`error`、`run_id`、`trader_type`、`manifest_path`、`history_path` 字段。
+  - 不改变 completed manifest metadata、artifact save metadata、registry entry payload、正式交易裁决、订单、仓位、资金、RL reward/observation/action、模型产物 latest/history/manifest 或正式 scheduler 消费语义；本批只治理失败 readout 外壳。
+- 当前效果
+  - failed history/result payload helper 已不再暴露本批治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2644；相对上一条治理记录的 2647 继续下降。
+- 未治理项及原因
+  - `rl_training_runtime_metadata.py` 中 registry entry payload、completed manifest metadata、artifact save metadata 仍有动态类型；registry entry 会进入 incumbent registry 写入链路，后续应单独评估消费者与回滚方式后再治理。
+
+### `rl_training_runtime_metadata.py` incumbent registry entry payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 incumbent registry 写入 gate、锁、load/write、字段名或消费者读取口径的前提下，收窄 registry entry payload helper 的 JSON-like 类型边界。
+- 治理内容
+  - no-write 复查确认 `_build_incumbent_registry_entry_payload()` 由 `_publish_completed_incumbent_and_serving_snapshots()` 调用，产物写入 `incumbents[trader_type]`，下游读取依赖 `artifact_id`、`trader_type`、`as_of_date`、`manifest_path`、`signature`、`summary`、`compare_score`、`promotion_decision`、`updated_at_utc`。
+  - 将 `_build_incumbent_registry_entry_payload()` 的 `signature`、`summary`、`promotion_decision` 输入从显式 `dict[str, Any]` 收窄为只读 `Mapping[str, object]`，返回值收窄为 `JsonDict`。
+  - 新增 `test_incumbent_registry_entry_payload_preserves_contract_shape()`，验证 registry entry 字段、key 顺序、path 格式和嵌套 payload 拷贝行为。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime_registry.py` 与 `rl_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：incumbent registry entry payload 合同测试与实际 registry 写入 targeted `pytest` 通过，2 passed。
+- 影响面确认
+  - 不改变 registry write gate、process lock、load/write registry、bootstrap incumbent 清理、serving snapshot 同步或 registry skip 行为。
+  - 不改变 incumbent registry entry 的字段名、key 顺序、compare_score float 转换、manifest path 格式或 promotion_decision 嵌套 payload。
+  - 不改变正式交易裁决、订单、仓位、资金、RL reward/observation/action、模型产物 latest/history/manifest 或正式 scheduler 消费语义；本批只治理 registry entry payload 外壳。
+- 当前效果
+  - incumbent registry entry payload helper 已不再暴露本批治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2640；相对上一条治理记录的 2644 继续下降。
+- 未治理项及原因
+  - `rl_training_runtime_metadata.py` 中 completed manifest metadata、artifact save metadata、serving snapshot metadata apply 等仍有动态类型；这些区域涉及 manifest metadata 与 artifact save metadata 写入，应继续单独评估消费者后再治理。
+
+### `rl_training_runtime_metadata.py` serving snapshot metadata apply 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 serving snapshot 同步动作、registry write gate、manifest/runtime metadata 字段或空 payload 跳过行为的前提下，收窄 serving snapshot metadata apply helper 的可变映射类型边界。
+- 治理内容
+  - no-write 复查确认 `_apply_serving_model_snapshots_metadata()` 只负责把 snapshot 同步结果镜像到 `manifest_metadata["serving_model_snapshots"]` 与 `runtime_metadata["serving_model_snapshots"]`，不触发同步动作或 registry 写入。
+  - 将 `manifest_metadata`、`runtime_metadata` 从显式 `dict[str, Any]` 收窄为 `MutableMapping[str, object]`。
+  - 将 `snapshot_sync_result` 从 `ServingModelSnapshotsMetadata | dict[str, Any] | None` 收窄为 `ServingModelSnapshotsMetadata | Mapping[str, object] | None`，返回值同步收窄为可变映射 tuple。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime_registry.py` 与 `rl_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：serving model snapshots metadata 合同测试 targeted `pytest` 通过，3 passed。
+- 影响面确认
+  - 不改变 `_build_serving_model_snapshots_metadata()` 的 `status`、`reason`、`trader_type` 字段。
+  - 不改变 `_apply_serving_model_snapshots_metadata()` 对非空 snapshot payload 的双写行为，也不改变空 payload 不写入的行为。
+  - 不改变 serving snapshot 同步动作、registry write gate、process lock、load/write registry、正式交易裁决、订单、仓位、资金、RL reward/observation/action、模型产物 latest/history/manifest 或正式 scheduler 消费语义；本批只治理 metadata apply 外壳。
+- 当前效果
+  - serving snapshot metadata apply helper 已不再暴露本批治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2636；相对上一条治理记录的 2640 继续下降。
+- 未治理项及原因
+  - `rl_training_runtime_metadata.py` 中 completed manifest metadata、artifact save metadata、reward/algo override 等仍有动态类型；这些区域涉及 manifest metadata、artifact metadata 或训练参数，应继续单独评估消费者后再治理。
+
+### `rl_training_runtime_metadata.py` artifact save metadata payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 artifact_store.save_model 的调用、artifact metadata 字段、evaluation alignment 留痕或 training release context 字段的前提下，收窄 artifact save metadata payload helper 的 JSON-like 类型边界。
+- 治理内容
+  - no-write 复查确认 `_build_artifact_save_metadata_payload()` 由训练后 artifact 保存链路调用，现有测试覆盖字段 key 顺序、compare/evaluation alignment 字段与 training release context 镜像。
+  - 将 `algo_cfg`、`broad_stats`、`fine_stats`、`optimization_context`、`compatibility_signature`、`shadow_reset_policy`、`training_budget_effective`、`curriculum_window_plan`、`challenger_compare_summary`、`compare_score_formula`、`promotion_decision`、`quality_gate`、`evidence_gate`、`warm_start` 输入从显式 `dict[str, Any]` 收窄为只读 `Mapping[str, object]`。
+  - 将 `_build_artifact_save_metadata_payload()` 返回值收窄为 `JsonDict`；内部字段拷贝、evaluation alignment 提取与 training release context 追加逻辑保持原样。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime_eval_flow_helpers.py` 与 `rl_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：artifact save metadata contract 与 evaluation alignment targeted `pytest` 通过，2 passed。
+- 影响面确认
+  - 不改变 artifact metadata 的 key 顺序、字段名、path 格式、compare summary/score、quality/evidence gate、warm start 或 training release context 镜像字段。
+  - 不改变 artifact_store.save_model 调用、模型对象、artifact 路径、latest/history/manifest、registry 写入、正式交易裁决、订单、仓位、资金、RL reward/observation/action 或正式 scheduler 消费语义；本批只治理 artifact metadata payload 外壳。
+- 当前效果
+  - artifact save metadata payload helper 已不再暴露本批治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2623；相对上一条治理记录的 2636 继续下降。
+- 未治理项及原因
+  - `rl_training_runtime_metadata.py` 中 completed manifest metadata、completed manifest metrics/history entry、reward/algo override 等仍有动态类型；这些区域涉及 manifest metadata 或训练参数，应继续单独评估消费者后再治理。
+
+### `rl_training_runtime_metadata.py` completed manifest stages/metrics/history/result payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 completed run manifest、training history entry、training result payload 字段语义的前提下，继续收窄训练完成后 JSON-like payload helper 的类型边界。
+- 治理内容
+  - no-write 复查确认 `_build_completed_manifest_stages()`、`_build_completed_manifest_metrics()`、`_build_completed_training_history_entry()`、`_build_completed_training_result_payload()` 只负责训练完成后的 manifest/history/result payload 组装，不决定 reward、observation、action、训练预算或晋级策略。
+  - 将 stages 的 `broad_stats` / `fine_stats`、metrics 的 `eval_metrics` / `quality_gate_payload` / `evidence_gate` / `challenger_compare_summary` / `incumbent_candidate` / `optimization_context` / `promotion_decision`、history/result 的 `selection_fact` / `metadata` 等输入从显式 `dict[str, Any]` 收窄为只读 `Mapping[str, object]`。
+  - 将四个 completed payload helper 返回值收窄为 `JsonDict`；对外部 mapping 输入做浅拷贝，避免 helper 返回 payload 持有外部可变引用。
+  - 补充 completed manifest stages/metrics 与 completed history/result 的合同测试，锁住字段顺序、路径字符串、metrics/selection/metadata/promotion/evidence payload 形状。
+- 验证结果
+  - Docker/app：`rl_training_runtime_metadata.py` 与 `rl_training_runtime_runs_extracted_tests.py` targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime_finalize_helpers.py`、`rl_training_runtime_eval_flow_helpers.py` 与 `rl_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：completed manifest metadata/artifact/stages/metrics/history/result targeted `pytest` 通过，5 passed。
+- 影响面确认
+  - 不改变 completed manifest/history/result 的字段名、key 顺序、path 格式、metrics/evidence/promotion/bootstrap payload 或 artifact_id/run_id 口径。
+  - 不改变模型 latest/history/manifest 指针、不改 artifact_store 写入策略、不改 registry 晋级、不改正式 scheduler/交易消费者、不改订单、仓位、资金、RL reward/observation/action。
+- 当前效果
+  - completed manifest stages/metrics/history/result payload helper 已不再暴露本批治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2602；`rl_training_runtime_metadata.py` 当前复查计数：52。
+- 未治理项及原因
+  - `_apply_completed_manifest_metadata()`、reward candidate overrides、algo overrides、训练 meta 入参等仍有显式动态类型；这些区域更靠近 manifest metadata 原地写入或训练参数覆盖，应继续按独立专项评估消费者与回滚方式后再治理。
+
+### `rl_training_runtime_metadata.py` completed manifest metadata apply 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 completed manifest/runtime metadata 双写字段、evaluation alignment 镜像、training release context 镜像或 observation runtime consistency 修正语义的前提下，收窄 completed metadata apply helper 的类型边界。
+- 治理内容
+  - no-write 复查确认 `_apply_completed_manifest_metadata()` 只负责把训练完成态 metadata 写入 manifest/runtime 两个 payload，不触发 artifact 保存、registry 晋级、latest 指针切换、scheduler 消费或交易动作。
+  - 将 `_apply_optimization_context_metadata()` 的 `target` 从 `dict[str, Any]` 收窄为 `MutableMapping[str, object]`，`optimization_context` 收窄为 `Mapping[str, object]`。
+  - 将 `_apply_completed_manifest_metadata()` 的 `manifest_metadata` / `runtime_metadata` 收窄为 `MutableMapping[str, object]`，将 learning-fields、optimization、compatibility、compare、promotion、bootstrap decision 等输入收窄为只读 `Mapping[str, object]`。
+  - 保持原有字段写入、浅拷贝、字符串化、bool/float 归一与返回同一 mapping 对象的行为。
+- 验证结果
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime_runs_extracted_tests.py` 与 eval alignment bridge targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime_eval_flow_helpers.py`、`rl_training_runtime_finalize_helpers.py` 与 `rl_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：completed metadata 镜像、artifact 共享字段、periodic scratch challenger、eval alignment bridge、trader/window eval summary targeted `pytest` 通过，5 passed。
+- 影响面确认
+  - 不改变 `learned_fields_artifact_path`、`learning_fields_shadow`、`training_mode`、parent/incumbent artifact、optimization context、compatibility signature、compare summary/score、evaluation alignment、promotion/bootstrap decision 或 disable incumbent resolution 字段。
+  - 不改变模型 latest/history/manifest 指针、不改 artifact_store 写入策略、不改 registry 晋级、不改正式 scheduler/交易消费者、不改订单、仓位、资金、RL reward/observation/action。
+- 当前效果
+  - completed manifest metadata apply helper 已不再暴露本批治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2590；`rl_training_runtime_metadata.py` 当前复查计数：40。
+- 未治理项及原因
+  - reward candidate overrides、algo overrides、训练 `meta` 入参、observation profile diag、fine selection policy 等仍有显式动态类型；其中 reward/algo override 靠近训练参数解析，后续应按独立专项治理，避免把类型收窄误变成参数语义变更。
+
+### `rl_training_runtime_metadata.py` runtime contract / feature metadata / vector timing 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 observation profile 解析、env/action family 选择、fundamental/CYQ/stock behavior 开关、as_of_date fallback 或 completed vector timing 字段语义的前提下，继续收窄训练 runtime metadata 初始化边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `_initialize_training_runtime_contract_metadata()`、`_resolve_trader_rl_training_runtime_paths()`、`_resolve_default_training_as_of_date()`、`_initialize_fundamental_runtime()`、`_initialize_cyq_feature_runtime()`、`_initialize_stock_behavior_feature_runtime()`、`_apply_observation_profile_effective_metadata()`、`_apply_completed_vector_runtime_timing_metadata()` 等 metadata/path/timing 外壳，不触碰 reward/algo 参数解析。
+  - 将只读 `meta` / observation profile diag 输入收窄为 `Mapping[str, object]`，将会原地写入的 `meta` / `runtime_timing` / `runtime_metadata` 收窄为 `MutableMapping[str, object]`。
+  - 对 nested `requested_switches`、`expected_switches`、override key list 做显式 JSON-like / string-list 收窄，避免 `.get()` 后直接链式读取。
+  - 在 `rl_training_runtime.py` 的 distribution-risk requested switch 调用点补局部字典收窄，保持 runtime 调用语义不变。
+  - 补充 runtime contract / feature metadata initializer 与 completed vector timing 合同测试；既有 as_of_date basic params 测试复用验证日期 fallback/explicit 语义。
+- 验证结果
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime.py`、`rl_training_runtime_runs_extracted_tests.py` targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime.py`、`rl_training_runtime_finalize_helpers.py` targeted `mypy` 通过。
+  - Docker/app：runtime contract/feature metadata、completed vector timing、run receipt、as_of_date fallback/explicit targeted `pytest` 通过，5 passed。
+- 影响面确认
+  - 不改变 observation profile 规范化结果、env/action family 解析、fundamental/CYQ/stock behavior enable/disable 留痕、as_of_date source、runtime path、vector timing `baseline_compare_run_id` / `steps_per_sec` 字段。
+  - 不改变模型 latest/history/manifest 指针、不改 artifact_store 写入策略、不改 registry 晋级、不改正式 scheduler/交易消费者、不改订单、仓位、资金、RL reward/observation/action。
+- 当前效果
+  - 本批 metadata/path/feature runtime/timing helper 已不再暴露本批治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2574；`rl_training_runtime_metadata.py` 当前复查计数：24。
+- 未治理项及原因
+  - 剩余 `rl_training_runtime_metadata.py` 动态类型主要集中在 reward candidate pack、reward/algo overrides、训练 basic params、fine selection policy、trader style profile、optimization context 等更靠近训练参数/风格/优化语义的区域；后续需要继续按独立专项治理，先看消费者和合同测试，不能为了计数直接改参数语义。
+
 ## 历史归档索引
 
 - 完整快照：`docs/tech_debt/archive/tech_debt_governance_full_2026_06_21.md`

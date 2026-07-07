@@ -43,7 +43,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--horizons",
-        default="5,20,60",
+        default="25",
         help="逗号分隔的离线评估窗口（交易日）",
     )
     parser.add_argument(

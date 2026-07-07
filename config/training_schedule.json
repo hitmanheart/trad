@@ -1,6 +1,6 @@
 {
   "stable": {
-    "enabled": true,
+    "enabled": false,
     "frequency": "weekly",
     "day_of_week": "SUN",
     "optimization_lane": "reward_candidate",
@@ -91,7 +91,7 @@
     }
   },
   "trend": {
-    "enabled": true,
+    "enabled": false,
     "frequency": "weekly",
     "day_of_week": "SUN",
     "optimization_lane": "reward_candidate",
@@ -177,7 +177,7 @@
     }
   },
   "opportunistic": {
-    "enabled": true,
+    "enabled": false,
     "frequency": "weekly",
     "day_of_week": "SUN",
     "optimization_lane": "reward_candidate",
@@ -266,7 +266,7 @@
     }
   },
   "explorer": {
-    "enabled": true,
+    "enabled": false,
     "frequency": "weekly",
     "day_of_week": "SUN",
     "optimization_lane": "reward_candidate",

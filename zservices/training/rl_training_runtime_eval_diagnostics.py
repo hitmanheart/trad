@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -22,13 +22,15 @@ from zservices.training.rl_training_runtime_eval import (
     _normalize_rolling_20d_profitability_after_fee_summary,
 )
 
+JsonDict = dict[str, object]
+
 
 class _WarningLogger(Protocol):
     def warning(self, msg: str, *args: object) -> None: ...
 
 
 class _ManifestWithMetadata(Protocol):
-    metadata: dict[str, Any]
+    metadata: JsonDict
 
 
 class _PredictModel(Protocol):
@@ -46,6 +48,18 @@ def _float_or_default(value: object, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return float(default)
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _json_list(value: object) -> list[object]:
+    if isinstance(value, list | tuple):
+        return list(value)
+    return []
 
 
 def _compute_equivalent_return_for_trading_days(
@@ -71,11 +85,11 @@ def _compute_equivalent_return_for_trading_days(
 
 
 def _resolve_window_profitability_proxy(
-    window_summary: dict[str, Any] | None,
+    window_summary: Mapping[str, object] | None,
     *,
     window_key: str,
 ) -> tuple[float | None, str]:
-    node = dict(window_summary or {})
+    node = _json_dict(window_summary)
     profitability_after_fee = node.get("profitability_after_fee")
     if isinstance(profitability_after_fee, (int, float)):
         return float(profitability_after_fee), f"trader_window_eval_summaries.{window_key}.profitability_after_fee"
@@ -83,11 +97,11 @@ def _resolve_window_profitability_proxy(
 
 
 def _resolve_band_profitability_proxy(
-    band_summary: dict[str, Any] | None,
+    band_summary: Mapping[str, object] | None,
     *,
     band_key: str,
 ) -> tuple[float | None, str]:
-    node = dict(band_summary or {})
+    node = _json_dict(band_summary)
     profitability_after_fee = node.get("profitability_after_fee")
     if isinstance(profitability_after_fee, (int, float)):
         return float(profitability_after_fee), f"trader_window_band_eval_summaries.{band_key}.profitability_after_fee"
@@ -96,10 +110,10 @@ def _resolve_band_profitability_proxy(
 
 def _build_quality_gate_payload(
     *,
-    eval_metrics: dict[str, Any],
+    eval_metrics: Mapping[str, object],
     min_profitability: float,
     min_win_rate: float,
-) -> tuple[bool, list[str], dict[str, Any]]:
+) -> tuple[bool, list[str], JsonDict]:
     profitability_mean = _float_or_default(eval_metrics.get("profitability_mean"))
     win_rate_mean = _float_or_default(eval_metrics.get("win_rate_mean"))
     quality_reasons: list[str] = []
@@ -130,9 +144,9 @@ def _build_quality_gate_payload(
     }
 
 
-def _build_sector_evidence_gate_payload(*, meta: dict[str, Any]) -> tuple[dict[str, Any], bool, bool]:
-    sector_cov = (meta.get("sector_features") or {}).get("coverage") if isinstance(meta.get("sector_features"), dict) else {}
-    sector_cov = sector_cov if isinstance(sector_cov, dict) else {}
+def _build_sector_evidence_gate_payload(*, meta: Mapping[str, object]) -> tuple[JsonDict, bool, bool]:
+    sector_features = _json_dict(meta.get("sector_features"))
+    sector_cov = _json_dict(sector_features.get("coverage"))
     member_snapshot_fallback_used = bool(sector_cov.get("member_snapshot_fallback_used", False))
     member_snapshot_earliest_anchor_used = bool(sector_cov.get("member_snapshot_earliest_anchor_used", False))
     evidence_reasons: list[str] = []
@@ -329,7 +343,7 @@ def _log_post_eval_gate_warnings(
     member_snapshot_fallback_used: bool,
     member_snapshot_earliest_anchor_used: bool,
     quality_passed: bool,
-    quality_gate_payload: dict[str, Any],
+    quality_gate_payload: Mapping[str, object],
 ) -> None:
     if member_snapshot_fallback_used:
         logger.warning(
@@ -347,8 +361,8 @@ def _log_post_eval_gate_warnings(
         logger.warning(
             "模型质量门禁未通过 (profitability=%.6f, win_rate=%.6f)，"
             "模型仍保存但标记为 staging，不会被 Expert 加载",
-            float(quality_gate_payload.get("profitability_mean") or 0.0),
-            float(quality_gate_payload.get("win_rate_mean") or 0.0),
+            _float_or_default(quality_gate_payload.get("profitability_mean")),
+            _float_or_default(quality_gate_payload.get("win_rate_mean")),
         )
 
 
@@ -357,8 +371,8 @@ def _build_promotion_compare_window_payload(
     as_of_date: str,
     window_days: int,
     selection_mode: str,
-    curriculum_plan: dict[str, Any],
-) -> dict[str, Any]:
+    curriculum_plan: Mapping[str, object],
+) -> JsonDict:
     return {
         "as_of_date": str(as_of_date),
         "window_days": int(window_days),
@@ -370,14 +384,14 @@ def _build_promotion_compare_window_payload(
 def _resolve_learning_fields_shadow_readiness(
     *,
     quality_passed: bool,
-    evidence_gate: dict[str, Any],
+    evidence_gate: Mapping[str, object],
 ) -> tuple[bool, list[str]]:
     ready_for_learned_fields = bool(quality_passed and bool(evidence_gate.get("passed")))
     blocked_reasons: list[str] = []
     if not bool(quality_passed):
         blocked_reasons.append("quality_gate_failed")
     if not bool(evidence_gate.get("passed")):
-        blocked_reasons.extend([str(x) for x in list(evidence_gate.get("reasons") or []) if str(x)])
+        blocked_reasons.extend([str(x) for x in _json_list(evidence_gate.get("reasons")) if str(x)])
         if not blocked_reasons:
             blocked_reasons.append("evidence_gate_failed")
     return bool(ready_for_learned_fields), list(blocked_reasons)
@@ -387,7 +401,7 @@ def _build_learning_fields_shadow_error_summary(
     *,
     out_path: Path,
     error: BaseException,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "status": "error",
         "path": str(out_path.as_posix()),
@@ -399,17 +413,18 @@ def _build_learning_fields_shadow_error_summary(
 
 def _raise_if_learning_fields_shadow_failed(
     *,
-    meta: dict[str, Any],
+    meta: JsonDict,
     manifest: _ManifestWithMetadata,
-    learning_fields_shadow_summary: dict[str, Any],
+    learning_fields_shadow_summary: Mapping[str, object],
 ) -> None:
-    if str((learning_fields_shadow_summary or {}).get("status") or "") != "error":
+    summary = _json_dict(learning_fields_shadow_summary)
+    if str(summary.get("status") or "") != "error":
         return
-    meta["learning_fields_shadow"] = dict(learning_fields_shadow_summary or {})
+    meta["learning_fields_shadow"] = dict(summary)
     manifest.metadata = dict(meta)
     raise RuntimeError(
         "learning_fields_shadow_build_failed:"
-        f"{str((learning_fields_shadow_summary or {}).get('error') or 'unknown_error')}"
+        f"{str(summary.get('error') or 'unknown_error')}"
     )
 
 
@@ -418,8 +433,8 @@ def _build_learning_fields_shadow_symbol_payload(
     action_id: int | None,
     probs: list[float] | None,
     target_position_ratio_raw: float | None,
-    risk_meta: dict[str, Any],
-    observation_contract: dict[str, Any],
+    risk_meta: Mapping[str, object],
+    observation_contract: Mapping[str, object],
     env_family_effective: str,
     action_space_family_effective: str,
     seat_env_family_id: str,
@@ -427,9 +442,9 @@ def _build_learning_fields_shadow_symbol_payload(
     target_buckets: tuple[float, ...],
     active_symbols: list[str],
     obs_builder_id: str,
-) -> dict[str, Any]:
-    max_pos = float(risk_meta.get("max_position_size") or 0.8)
-    buy_step = float(risk_meta.get("buy_step_ratio") or 0.1)
+) -> JsonDict:
+    max_pos = _float_or_default(risk_meta.get("max_position_size"), default=0.8)
+    buy_step = _float_or_default(risk_meta.get("buy_step_ratio"), default=0.1)
     action_probs_payload: dict[str, float] | None = None
     bucket_probs: dict[str, float] | None = None
 
@@ -487,7 +502,7 @@ def _build_learning_fields_shadow_symbol_payload(
             action_name = "hold"
         action_probs_payload = {"hold": float(p_hold), "buy": float(p_buy), "sell": float(p_sell)}
 
-    payload: dict[str, Any] = {
+    payload: JsonDict = {
         "local_intended_target_position_before_position_sizing": float(max(0.0, min(1.0, intended_target))),
         "local_urgency_before_rebalance_scheduler": float(max(0.0, min(1.0, urgency))),
         "action_name": str(action_name),
@@ -518,7 +533,7 @@ def _build_learning_fields_shadow_symbol_payload(
 def _build_learning_fields_shadow_artifact(
     *,
     model: _PredictModel,
-    symbol_to_df: dict[str, Any],
+    symbol_to_df: Mapping[str, object],
     trader_type: str,
     run_id: str,
     as_of_date: str | None,
@@ -527,7 +542,7 @@ def _build_learning_fields_shadow_artifact(
     artifact_id: str,
     initial_balance: float,
     window_size: int,
-    risk_params_override: dict[str, Any] | None,
+    risk_params_override: Mapping[str, object] | None,
     disable_dynamic_risk_scaling: bool,
     enable_fundamental: bool,
     enable_sector_features: bool,
@@ -541,7 +556,7 @@ def _build_learning_fields_shadow_artifact(
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: _FundamentalAnalyzer | None,
-    fundamental_config: dict[str, Any] | None,
+    fundamental_config: Mapping[str, object] | None,
     state_standardization_mode: str,
     ready_for_learned_fields: bool,
     blocked_reasons: list[str],
@@ -550,21 +565,21 @@ def _build_learning_fields_shadow_artifact(
     action_space_family: str | None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None,
     normalize_seat_target_position_buckets_fn: Callable[[object], tuple[float, ...]],
-    build_runtime_observation_contract_fn: Callable[..., dict[str, Any]],
+    build_runtime_observation_contract_fn: Callable[..., Mapping[str, object]],
     normalize_env_family_id_fn: Callable[[object], str],
     normalize_action_space_family_id_fn: Callable[..., str],
-    build_latest_seat_shadow_observation_fn: Callable[..., tuple[Any | None, dict[str, float], list[str]]],
+    build_latest_seat_shadow_observation_fn: Callable[..., tuple[object | None, dict[str, float], list[str]]],
     assert_observation_vector_matches_contract_fn: Callable[..., None],
     normalize_predicted_target_position_ratio_for_slot_fn: Callable[..., float],
     normalize_predicted_action_id_for_slot_fn: Callable[..., int],
-    normalize_predicted_action_id_fn: Callable[[Any], int],
+    normalize_predicted_action_id_fn: Callable[[object], int],
     try_predict_action_probs_for_slot_fn: Callable[..., list[float] | None],
     try_predict_action_probs_fn: Callable[..., list[float] | None],
     utc_now_iso_fn: Callable[[], str],
     obs_builder_id: str,
     seat_env_family_id: str,
     seat_continuous_action_space_family_id: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     target_buckets = normalize_seat_target_position_buckets_fn(seat_target_position_buckets)
     observation_contract = build_runtime_observation_contract_fn(
         enable_fundamental=bool(enable_fundamental),
@@ -582,7 +597,7 @@ def _build_learning_fields_shadow_artifact(
         seat_symbol_count=int(seat_symbol_count),
         seat_target_position_buckets=list(target_buckets),
     )
-    symbols_payload: dict[str, Any] = {}
+    symbols_payload: JsonDict = {}
     env_family_effective = normalize_env_family_id_fn(env_family)
     action_space_family_effective = normalize_action_space_family_id_fn(
         action_space_family,

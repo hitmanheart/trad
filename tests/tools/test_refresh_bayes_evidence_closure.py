@@ -17,6 +17,22 @@ from typing import Any
 from tools import refresh_bayes_evidence_closure as m
 
 
+def test_refresh_bayes_evidence_closure_defaults_use_fair25d() -> None:
+    args = m._build_parser().parse_args(
+        [
+            "--start-day",
+            "2025-05-01",
+            "--end-day",
+            "2026-04-03",
+            "--no-write",
+        ]
+    )
+
+    assert args.replay_horizons == "25"
+    assert args.calibration_horizons == "25"
+    assert args.posterior_horizons == "25"
+
+
 def test_refresh_bayes_evidence_closure_main_runs_steps_in_order(monkeypatch: Any, capsys: Any) -> None:
     calls: list[str] = []
 

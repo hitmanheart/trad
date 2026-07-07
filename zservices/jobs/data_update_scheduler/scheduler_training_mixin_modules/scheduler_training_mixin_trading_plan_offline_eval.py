@@ -17,6 +17,8 @@ from ..task_defs import DataUpdateTaskType, TaskPriority
 
 logger = get_logger(__name__)
 
+_FORMAL_TEAM_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
+
 BEST_EFFORT_EVIDENCE_EXCEPTIONS = (
     ImportError,
     RuntimeError,
@@ -98,6 +100,174 @@ def _resolve_offline_eval_horizons(*, task_metadata: dict[str, Any]) -> list[int
             if xx > 0:
                 horizons_set.add(xx)
     return sorted(horizons_set)
+
+
+def _offline_eval_has_required_weight_evidence(
+    *,
+    payload: dict[str, Any] | None,
+    trader_types: list[str],
+    horizons: list[int],
+) -> dict[str, Any]:
+    """Check whether offline_eval latest can feed the formal fair-window weight chain."""
+    results = _dict_or_empty((payload or {}).get("results"))
+    missing_keys: list[str] = []
+    invalid_keys: list[str] = []
+    for trader_type in trader_types:
+        for horizon in horizons:
+            key = f"{trader_type}__{int(horizon)}"
+            row = results.get(key)
+            if not isinstance(row, dict):
+                missing_keys.append(key)
+                continue
+            candidate = _dict_or_empty(row.get("candidate"))
+            metrics = _dict_or_empty(candidate.get("metrics"))
+            if not bool(metrics.get("success")):
+                invalid_keys.append(key)
+                continue
+            if int(horizon) == 25:
+                effective_gate = _dict_or_empty(row.get("effective_25d_evidence"))
+                if str(effective_gate.get("status") or "").strip().lower() != "ok":
+                    invalid_keys.append(key)
+    return {
+        "ok": not missing_keys and not invalid_keys,
+        "required_trader_types": list(trader_types),
+        "required_horizons": [int(x) for x in horizons],
+        "missing_keys": list(missing_keys),
+        "invalid_keys": list(invalid_keys),
+        "facts_only": True,
+    }
+
+
+def _try_read_json_dict(path: object) -> dict[str, Any]:
+    try:
+        import json
+        from pathlib import Path
+
+        p = Path(str(path))
+        if not p.exists():
+            return {}
+        obj = json.loads(p.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else {}
+    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS:
+        return {}
+
+
+def _maybe_force_regenerate_for_required_weight_evidence(
+    *,
+    precheck: dict[str, Any],
+    offline_eval_last_path: object,
+    trader_types: list[str],
+    horizons: list[int],
+) -> tuple[dict[str, Any], dict[str, Any] | None]:
+    if bool(precheck.get("should_generate")):
+        return dict(precheck), None
+    required_weight_evidence = _offline_eval_has_required_weight_evidence(
+        payload=_try_read_json_dict(offline_eval_last_path),
+        trader_types=list(trader_types),
+        horizons=list(horizons),
+    )
+    if bool(required_weight_evidence.get("ok")):
+        return dict(precheck), dict(required_weight_evidence)
+    return (
+        {
+            **dict(precheck),
+            "should_generate": True,
+            "reason": "offline_eval_last_missing_required_weight_evidence",
+            "required_weight_evidence": dict(required_weight_evidence),
+        },
+        dict(required_weight_evidence),
+    )
+
+
+def _refresh_arbitration_weights_after_offline_eval(
+    *,
+    task: DataUpdateTask,
+    report: dict[str, Any],
+    trace_id: str,
+    trader_types: list[str],
+) -> dict[str, Any]:
+    """Refresh the formal arbitration-weights latest from the freshly written offline_eval SSOT."""
+    diag: dict[str, Any] = {
+        "generated": False,
+        "facts_only": True,
+        "trader_types": list(trader_types),
+    }
+    try:
+        from zservices.trading.trading_plan_generation_service import (
+            load_trader_weights_from_offline_eval,
+            try_build_trading_plan_generation_config_from_ssot,
+        )
+
+        cfg = try_build_trading_plan_generation_config_from_ssot()
+        window_end = str(report.get("window_end") or "").strip()
+        if not window_end:
+            diag["reason"] = "offline_eval_missing_window_end"
+            return diag
+        weights_last_override = str(
+            getattr(cfg, "arbitration_weights_last_path_override", "") or ""
+        ).strip()
+        weights_last_path = (
+            weights_last_override
+            if weights_last_override
+            else "runtime_data/trading_plan_arbitration_weights_last.json"
+        )
+        current_weights_payload = _try_read_json_dict(weights_last_path)
+        current_weights = _dict_or_empty(current_weights_payload.get("weights"))
+        current_weight_keys = {str(k) for k in current_weights.keys()}
+        required_weight_keys = {str(k) for k in trader_types}
+        required_weight_evidence = _offline_eval_has_required_weight_evidence(
+            payload=report if isinstance(report, dict) else {},
+            trader_types=list(trader_types),
+            horizons=[
+                int(getattr(cfg, "offline_eval_horizon", 25) or 25),
+            ],
+        )
+        if (
+            str(current_weights_payload.get("window_end") or "").strip() == window_end
+            and str(current_weights_payload.get("as_of_date") or "").strip() == window_end
+            and str(current_weights_payload.get("mode") or "").strip() == "offline_eval_applied"
+            and required_weight_keys.issubset(current_weight_keys)
+            and bool(required_weight_evidence.get("ok"))
+        ):
+            diag.update(
+                {
+                    "generated": False,
+                    "window_end": window_end,
+                    "mode": str(current_weights_payload.get("mode") or ""),
+                    "reason": "arbitration_weights_already_current",
+                    "path": weights_last_path,
+                }
+            )
+            task.metadata["trading_plan_arbitration_weights_refresh"] = dict(diag)
+            return diag
+        weights, weights_diag = load_trader_weights_from_offline_eval(
+            cfg=cfg,
+            trader_types=list(trader_types),
+            as_of_date=window_end,
+            market_env_trader_suggestions=None,
+        )
+        diag.update(
+            {
+                "generated": bool(str((weights_diag or {}).get("mode") or "") == "offline_eval_applied"),
+                "window_end": window_end,
+                "weights": dict(weights or {}),
+                "mode": str((weights_diag or {}).get("mode") or ""),
+                "reason": str((weights_diag or {}).get("reason") or ""),
+                "artifacts": dict((weights_diag or {}).get("artifacts") or {}),
+            }
+        )
+        task.metadata["trading_plan_arbitration_weights_refresh"] = dict(diag)
+        return diag
+    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:
+        diag.update(
+            {
+                "generated": False,
+                "reason": f"error:{exc}",
+                "trace_id": str(trace_id or ""),
+            }
+        )
+        task.metadata["trading_plan_arbitration_weights_refresh"] = dict(diag)
+        return diag
 
 
 def _maybe_backfill_recent_trader_plans_for_offline_eval(
@@ -289,15 +459,26 @@ def _execute_trading_plan_offline_eval(
             should_generate_new_offline_eval,
         )
 
-        force_rerun = bool(task.metadata.get("force_rerun"))
-        precheck = should_generate_new_offline_eval(force_rerun=force_rerun)
-        task.metadata["trading_plan_offline_eval_precheck"] = dict(precheck)
-
         # 强约束：默认只持续跟踪正式权重主窗口。
         # 其他 horizon 仅在任务 metadata 显式要求时作为临时诊断窗口加入。
         horizons = _resolve_offline_eval_horizons(task_metadata=dict(task.metadata))
         task.metadata["trading_plan_offline_eval_horizons"] = list(horizons)
         trader_types = task.metadata.get("trader_types")
+        weight_trader_types = list(_FORMAL_TEAM_TRADER_TYPES)
+
+        force_rerun = bool(task.metadata.get("force_rerun"))
+        precheck = should_generate_new_offline_eval(force_rerun=force_rerun)
+        precheck, required_weight_evidence = _maybe_force_regenerate_for_required_weight_evidence(
+            precheck=dict(precheck),
+            offline_eval_last_path=OUT_LAST,
+            trader_types=list(weight_trader_types),
+            horizons=list(horizons),
+        )
+        if required_weight_evidence is not None:
+            task.metadata["trading_plan_offline_eval_required_weight_evidence"] = dict(
+                required_weight_evidence
+            )
+        task.metadata["trading_plan_offline_eval_precheck"] = dict(precheck)
 
         if not bool(precheck.get("should_generate")):
             # Weekly evidence discipline: do not re-generate the same window_end by default.
@@ -309,6 +490,13 @@ def _execute_trading_plan_offline_eval(
                 "last_offline_eval_window_end": precheck.get("last_offline_eval_window_end"),
                 "force_rerun": force_rerun,
             }
+            _refresh_arbitration_weights_after_offline_eval(
+                task=task,
+                report=_try_read_json_dict(OUT_LAST),
+                trace_id=trace_id,
+                trader_types=list(weight_trader_types),
+            )
+
             # Still update progress SSOT for Web visibility.
             try:
                 from zservices.preflight.weekly_evidence_progress_service import (
@@ -406,6 +594,12 @@ def _execute_trading_plan_offline_eval(
             horizons=[int(x) for x in horizons],
             trader_types=[str(x) for x in trader_types] if isinstance(trader_types, list) else None,
             write=True,
+        )
+        _refresh_arbitration_weights_after_offline_eval(
+            task=task,
+            report=dict(report),
+            trace_id=trace_id,
+            trader_types=list(weight_trader_types),
         )
 
         # 本地数据覆盖率预检（facts-only，不触发下载）：用于识别"回测结果不稳定
@@ -575,31 +769,15 @@ def _execute_trading_plan_offline_eval(
             "evolution_monitor": evo_diag,
         }
 
-        # TradingPolicy 调参报告（facts-only）：综合评分网格扫描；不自动修改生产参数。
-        # 目的：用同一套回放引擎（T+1 open）评估"现金/换手/入场阈值"等参数的收益-风险-成本权衡。
-        try:
-            from zservices.trading.trading_plan_offline_evaluation_service import (
-                POLICY_TUNING_OUT_LAST,
-                generate_trading_policy_tuning_report,
-            )
-
-            max_h = max(horizons) if horizons else 60
-            rep = generate_trading_policy_tuning_report(
-                horizon_trading_days=int(max_h),
-                write=True,
-            )
-            task.metadata["trading_policy_tuning"] = {
-                "generated": True,
-                "output_path": str(POLICY_TUNING_OUT_LAST).replace("\\", "/"),
-                "window_end": rep.get("window_end"),
-                "summary": str(rep.get("summary") or ""),
-                "best": rep.get("best"),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
-            task.metadata["trading_policy_tuning"] = {
-                "generated": False,
-                "error": str(exc),
-            }
+        task.metadata["trading_policy_tuning"] = {
+            "generated": False,
+            "status": "skipped",
+            "reason": "trading_policy_tuning_default_refresh_retired",
+            "explicit_refresh_entrypoints": [
+                "tools/submit_trading_policy_tuning_batch_request.py",
+                "tools/diagnostics/weekly_governance_review.py",
+            ],
+        }
 
         # Score->Return 校准报告（facts-only）：把"可解释分数（policy_entry_score）"校准为
         # "扣费后期望收益 + 不确定性"，为后续 switch_value_gate / exit_policy / learned_urgency 铺路。
