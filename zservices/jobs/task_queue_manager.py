@@ -3,9 +3,10 @@
 提供简单的任务持久化和查询功能，供Web界面和定时任务使用。
 """
 
+from collections.abc import Iterator, Mapping
 from datetime import datetime
 from functools import cache
-from typing import Any
+from typing import Protocol, cast
 from urllib.parse import quote_plus
 
 from pymongo import MongoClient
@@ -21,15 +22,88 @@ from zinfra.logging import get_logger
 logger = get_logger(__name__)
 
 
-def _build_mongo_uri_from_config(mongodb_config: dict[str, Any]) -> tuple[str | None, str | None]:
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+class _MongoInsertResult(Protocol):
+    inserted_id: object
+
+
+class _MongoUpdateResult(Protocol):
+    modified_count: int
+
+
+class _MongoDeleteResult(Protocol):
+    deleted_count: int
+
+
+class _MongoCursor(Protocol):
+    def sort(self, *args: object) -> "_MongoCursor": ...
+
+    def limit(self, limit: int) -> "_MongoCursor": ...
+
+    def __iter__(self) -> Iterator[object]: ...
+
+
+class _MongoCollection(Protocol):
+    def create_index(self, keys: object) -> object: ...
+
+    def count_documents(self, query: Mapping[str, object]) -> int: ...
+
+    def insert_one(self, document: Mapping[str, object]) -> _MongoInsertResult: ...
+
+    def find_one(
+        self,
+        query: Mapping[str, object],
+        sort: list[tuple[str, int]] | None = None,
+    ) -> object | None: ...
+
+    def update_one(
+        self,
+        query: Mapping[str, object],
+        update: Mapping[str, object],
+    ) -> _MongoUpdateResult: ...
+
+    def find(self, query: Mapping[str, object] | None = None) -> _MongoCursor: ...
+
+    def delete_many(self, query: Mapping[str, object]) -> _MongoDeleteResult: ...
+
+
+class _MongoDatabase(Protocol):
+    def __getitem__(self, name: str) -> _MongoCollection: ...
+
+
+class _MongoClientLike(Protocol):
+    def __getitem__(self, name: str) -> _MongoDatabase: ...
+
+    def close(self) -> None: ...
+
+
+def _json_dict(raw: object) -> JsonDict:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): value for key, value in raw.items()}
+
+
+def _task_payload(raw: object) -> JsonDict | None:
+    row = _json_dict(raw)
+    if not row:
+        return None
+    row["_id"] = str(row.get("_id", ""))
+    return row
+
+
+def _build_mongo_uri_from_config(mongodb_config: Mapping[str, object]) -> tuple[str | None, str | None]:
     host = mongodb_config.get("host")
     port = mongodb_config.get("port")
     database = mongodb_config.get("database")
     username = mongodb_config.get("username")
     password = mongodb_config.get("password")
 
+    database_text = str(database) if database else None
     if not host or not port:
-        return None, database
+        return None, database_text
 
     auth = ""
     if username:
@@ -38,7 +112,7 @@ def _build_mongo_uri_from_config(mongodb_config: dict[str, Any]) -> tuple[str | 
         auth = f"{user}:{pwd}@"
 
     uri = f"mongodb://{auth}{host}:{port}"
-    return uri, database
+    return uri, database_text
 
 
 def _resolve_task_queue_mongo_settings(
@@ -108,9 +182,9 @@ class TaskQueueManager:
             db_name=db_name,
         )
 
-        self.client: Any = MongoClient(resolved_mongo_uri)
-        self.db: Any = self.client[resolved_db_name]
-        self.tasks: Any = self.db["download_tasks"]
+        self.client: _MongoClientLike = cast(_MongoClientLike, MongoClient(resolved_mongo_uri))
+        self.db: _MongoDatabase = self.client[resolved_db_name]
+        self.tasks: _MongoCollection = self.db["download_tasks"]
 
         # 创建索引
         self.tasks.create_index("status")
@@ -142,7 +216,7 @@ class TaskQueueManager:
         }
 
     def create_task(
-        self, task_type: str = "data_download", metadata: dict[str, Any] | None = None
+        self, task_type: str = "data_download", metadata: JsonDict | None = None
     ) -> str:
         """创建新任务
 
@@ -153,7 +227,7 @@ class TaskQueueManager:
         Returns:
             任务ID
         """
-        task = {
+        task: JsonDict = {
             "task_type": task_type,
             "status": "pending",
             "progress": 0,
@@ -172,7 +246,7 @@ class TaskQueueManager:
         logger.info("创建任务: %s, 类型: %s", task_id, task_type)
         return task_id
 
-    def get_pending_task(self) -> dict[str, Any] | None:
+    def get_pending_task(self) -> JsonDict | None:
         """获取一个待处理的任务
 
         Returns:
@@ -180,10 +254,7 @@ class TaskQueueManager:
         """
         task = self.tasks.find_one({"status": "pending"}, sort=[("created_at", 1)])
 
-        if task:
-            task["_id"] = str(task["_id"])
-
-        return task
+        return _task_payload(task)
 
     def update_task_status(
         self,
@@ -207,7 +278,7 @@ class TaskQueueManager:
         """
         from bson import ObjectId
 
-        update_data: dict[str, Any] = {"status": status}
+        update_data: JsonDict = {"status": status}
 
         if status == "running" and progress is not None:
             update_data["progress"] = progress
@@ -231,7 +302,7 @@ class TaskQueueManager:
 
         return result.modified_count > 0
 
-    def update_task_result(self, task_id: str, result: dict[str, Any]) -> bool:
+    def update_task_result(self, task_id: str, result: JsonDict) -> bool:
         """更新任务结果
 
         Args:
@@ -249,7 +320,7 @@ class TaskQueueManager:
 
         return update_result.modified_count > 0
 
-    def get_task(self, task_id: str) -> dict[str, Any] | None:
+    def get_task(self, task_id: str) -> JsonDict | None:
         """获取任务详情
 
         Args:
@@ -262,12 +333,9 @@ class TaskQueueManager:
 
         task = self.tasks.find_one({"_id": ObjectId(task_id)})
 
-        if task:
-            task["_id"] = str(task["_id"])
+        return _task_payload(task)
 
-        return task
-
-    def get_recent_tasks(self, limit: int = 10) -> list[dict[str, Any]]:
+    def get_recent_tasks(self, limit: int = 10) -> JsonRows:
         """获取最近的任务列表
 
         Args:
@@ -278,14 +346,15 @@ class TaskQueueManager:
         """
         tasks = self.tasks.find().sort("created_at", -1).limit(limit)
 
-        result = []
+        result: JsonRows = []
         for task in tasks:
-            task["_id"] = str(task["_id"])
-            result.append(task)
+            payload = _task_payload(task)
+            if payload is not None:
+                result.append(payload)
 
         return result
 
-    def get_running_tasks(self) -> list[dict[str, Any]]:
+    def get_running_tasks(self) -> JsonRows:
         """获取运行中的任务列表
 
         Returns:
@@ -293,10 +362,11 @@ class TaskQueueManager:
         """
         tasks = self.tasks.find({"status": "running"}).sort("started_at", 1)
 
-        result = []
+        result: JsonRows = []
         for task in tasks:
-            task["_id"] = str(task["_id"])
-            result.append(task)
+            payload = _task_payload(task)
+            if payload is not None:
+                result.append(payload)
 
         return result
 

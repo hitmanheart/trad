@@ -2562,6 +2562,120 @@
 - 未治理项及原因
   - `zservices/data` 当前显式 `dict[str, Any]` 只剩 `data_download_web_service.py`；该文件直接承载 data web、daily update、missing tail repair、asset index refresh 等动作入口，后续必须拆 readout/diagnostic 小批治理，不能一次性全文件硬改。
 
+### `data_download_web_service.py` data web/status/repair payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 DataDownloadWebService 作为 data web 主入口、daily update、single-day/range download、missing tail repair、asset index refresh 或 scheduler hook 消费语义的前提下，收窄 data web 的 JSON-like payload。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`、`_json_dict()`、`_json_rows()`、`_int_value()`、`_float_value()`，将 status/readout/diagnostic/repair/history 等边界从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为 JSON-like payload。
+  - 将 `_build_focus_delay_alert()`、`get_today_status()`、`get_metadata_status_summary()`、`get_focus_data_alerts()`、`get_active_data_download_runtime_status()`、`get_download_history()`、`check_need_initial_download()` 等 UI/readout 返回口径收窄。
+  - 将 `_refresh_trad_data_asset_index_for_trade_date()` client 收窄为最小 `_Closable` 协议，只表达 best-effort `close()` 行为。
+  - 将 raw snapshot coverage / unified metadata consistency / required open-day repair 的 audit summary、per_type、attempted repairs、repair errors、warnings、ssot_write 改为局部 typed list/dict 承载，避免直接在动态 dict 字段上 append/index。
+  - 保留所有下载动作调用参数、force 语义、post_process_symbol、alert 写入、SSOT 文件路径和 scheduler hook 字段不变。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/data/data_download_web_service.py` passed。
+  - Docker/app：`mypy zservices/data/data_download_web_service.py` passed。
+  - Docker/app：`pytest -q tests/zservices/data/test_data_download_web_service_symbol_universe_contract.py tests/zservices/data/test_data_download_web_service_failfast_contract.py tests/unit/zservices/data/test_required_open_day_gap_repair_recent.py tests/unit/zservices/data/test_stock_daily_gap_repair_recent.py tests/zservices/jobs/test_scheduler_stock_price_daily_integrity.py tests/unit/zservices/jobs/test_scheduler_snapshot_sync_hooks.py tests/tools/test_quality_governance_gate.py --no-cov` passed，53 passed。
+- 影响面确认
+  - 不改变 `download_single_day()`、`download_period_data()`、`download_initial_data()`、`trigger_daily_update()` 的正式返回字段、下载 data_types、force、日期范围、asset index refresh 或 metadata consistency best-effort 调用顺序。
+  - 不改变 raw snapshot coverage audit、required open-day repair、stock daily recent repair 的 SSOT 写盘路径和 alert 事实字段。
+  - 测试使用 fake facade、fake scheduler task、patched audit/core 路径，不触发真实下载、真实 MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `data_download_web_service.py` 显式 `dict[str, Any]` / `Any` 粗略计数：44 -> 0。
+  - `zservices/data` 显式 `dict[str, Any]` 粗略计数：44 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3437 -> 3393。
+- 未治理项及原因
+  - `zservices/data` 仍有少量显式 `Any`，但不是本批 JSON payload：lazy import `__getattr__`、core `get_config_value()` 动态配置兼容面、data web helper callable seam、gap analysis mixin 外部 manager 协议等。继续治理需要单独判断真实协议，不应为了清零数字把动态插件/配置入口伪装成静态结构。
+
+### `task_queue_manager.py` Mongo 任务 payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 MongoDB 任务队列集合、索引、任务状态、DataOperationService 消费方式或 Mongo 配置解析优先级的前提下，收窄任务队列 JSON-like payload。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，将 Mongo 配置、任务 metadata、任务结果、pending/task/recent/running task 返回行从 `dict[str, Any]` / `list[dict[str, Any]]` 收窄为 JSON-like payload。
+  - 新增 `_MongoClientLike` / `_MongoDatabase` / `_MongoCollection` / `_MongoCursor` 最小协议，只描述本文件实际使用的 pymongo 方法，避免 `client/db/tasks: Any` 扩散。
+  - 新增 `_json_dict()`、`_task_payload()`，对 Mongo 返回文档做字符串 key 归一，并统一把 `_id` 转成字符串。
+  - 保留 `create_task()`、`update_task_status()`、`update_task_result()`、`cleanup_old_tasks()` 的 query/update 字段与状态值不变。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/jobs/task_queue_manager.py` passed。
+  - Docker/app：`mypy zservices/jobs/task_queue_manager.py` passed。
+  - Docker/app：`pytest -q tests/zservices/jobs/test_task_queue_manager_config.py tests/integration/test_data_operation_service_unified.py tests/zservices/governance/test_data_operation_service_adapter.py tests/unit/zservices/governance/test_data_operation_service_adapter_contract.py tests/tools/test_quality_governance_gate.py --no-cov` passed，26 passed。
+- 影响面确认
+  - 不改变 Mongo URI / DB 解析优先级，不改变 `download_tasks` collection，不改变任务状态集合 `pending/running/completed/failed`。
+  - 不改变 DataOperationService 对 `add_task()`、`get_task_counts()`、`get_running_tasks()`、`update_task_status()` 的调用语义。
+  - 测试使用 fake MongoClient / fake config，不触发真实下载、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `task_queue_manager.py` 显式 `dict[str, Any]` / `Any` 粗略计数：8 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3393 -> 3385。
+- 未治理项及原因
+  - `zservices/jobs` 仍有 scheduler training / trader plan export 等热点，但它们靠近训练、计划导出或正式调度元数据；后续需按单模块 no-write 拆分，优先治理只读 report/diagnostic payload，不直接碰训练参数、计划产物、request/receipt 或 latest/history/manifest。
+
+### `candidate_generation_config/index_service.py` 候选生成配置 registry 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 candidate generation registry 文件路径、bootstrap 默认值、current/challenger 字段或 per-trader merge 语义的前提下，收窄候选生成配置 JSON-like payload。
+- 治理内容
+  - 新增 `JsonDict` 与 `_json_dict()`，将 registry load/save、`CandidateGenerationConfigVersion.config`、`get_current()`、`get_challenger()`、`load_effective_candidate_generation_config()`、`resolve_candidate_generation_config_for_trader()` 从 `dict[str, Any]` 收窄为 `Mapping[str, object]` / `dict[str, object]`。
+  - 对 registry JSON 读取和 per-trader default/trader override 做字符串 key 归一，避免动态 JSON 字段继续向外扩散为 `Any`。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/trading/candidate_generation_config/index_service.py` passed。
+  - Docker/app：`mypy zservices/trading/candidate_generation_config/index_service.py zservices/trading/candidate_generation_governance_service.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/test_candidate_generation_config_per_trader.py tests/zservices/trading/test_candidate_generation_governance_service.py tests/tools/test_quality_governance_gate.py --no-cov` passed，16 passed。
+- 影响面确认
+  - 不改变 candidate generation config registry 的 env_tag 文件命名、默认 version id、current/challenger 初始化内容或配置合并顺序。
+  - 不改变正式 scheduler stock selection 消费语义；本批未顺手治理 `scheduler_stock_selection.py`，其现有 mypy 问题需单独 no-write。
+  - 测试只覆盖配置解析和治理服务契约，不触发真实下载、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `candidate_generation_config/index_service.py` 显式 `dict[str, Any]` / `Any` 粗略计数：7 -> 0。
+  - `zservices/trading/candidate_generation_config` 显式 `dict[str, Any]` 粗略计数：7 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3385 -> 3376。
+- 未治理项及原因
+  - `scheduler_stock_selection.py` 仍存在 LocalHistoryClassifierDiag 与 StyleFitShadowRefreshSummary 相关类型问题，但它靠近正式 stock selection 编排，应单独 no-write 梳理，不能混入配置 registry 小批治理。
+
+### `unified_data_download_job.py` 统一下载 job wrapper payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变每日数据更新入口、近 3 年窗口、缺口分析参数、核心下载调用、Mongo 状态字段或 metadata SSOT noop 审计语义的前提下，收窄统一下载 job 的外层 JSON-like payload。
+- 治理内容
+  - 新增 `JsonDict`、`_json_dict()`、`_int_value()`、`_float_value()` 和最小 `_GapResultLike` 协议，将 Mongo 状态更新、gap analysis 返回、download details、`execute_daily_data_update()` 返回边界从 `dict[str, Any]` 收窄。
+  - 将 `analysis_result["summary"]` / `analysis_result["analysis_results"]` 的裸索引改为先做 JSON-like 收窄，再读取 `total_gaps` / `total_estimated_time_minutes` 等稳定字段。
+  - 将 Mongo `update_task_status()` 从动态 `**payload` 改成强签名命名参数调用，避免 JSON payload 类型污染强契约函数。
+  - 对非 dict 错误结果和非 gap result 对象增加跳过记录，不改变正常 gap result 下载路径。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/jobs/unified_data_download_job.py` passed。
+  - Docker/app：`mypy zservices/jobs/unified_data_download_job.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/jobs/test_unified_data_download_job_contract.py tests/unit/zservices/test_training_jobs_direct_consumer_guard.py tests/tools/test_quality_governance_gate.py --no-cov` passed，12 passed。
+- 影响面确认
+  - 不改变 `DataOperationService.orchestrate_multi_type_data_download()` 调用参数，不改变 `UnifiedDataDownloadCore.download_data()` 的 data_type、symbols、date_range 参数。
+  - 不改变 MongoDB 任务状态字段 `running/completed/failed`、progress、current_step、error。
+  - 不改变 audit resource、event、download_details、metadata SSOT-only noop 说明。
+  - 新增单测只模拟 no-gap 返回路径，不触发真实下载、真实 MongoDB、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `unified_data_download_job.py` 显式 `dict[str, Any]` / `Any` 粗略计数：4 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3376 -> 3372。
+- 未治理项及原因
+  - `zservices/jobs/data_update_scheduler/*`、training mixin、trader plan export、task request inbox 仍是 `dict[str, Any]` 热点，但多数贴近正式调度、训练、计划产物或 request/receipt 契约，后续必须按专项 no-write，优先找只读 report/diagnostic 或明确 JSON helper，不做机械清零。
+
+### `offline_eval_history_source_policy.py` offline eval 历史来源策略 helper 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 official/test/replay/reset archive 历史来源分类规则、formal_like 过滤语义或下游 promotion/posterior 消费字段的前提下，收窄 offline eval history source policy 的只读 JSON-like 边界。
+- 治理内容
+  - 新增 `JsonDict` 与 `_json_dict()`，将 `get_offline_eval_plan_root()`、`classify_offline_eval_history_source()`、`summarize_offline_eval_history_sources()`、`filter_official_like_offline_eval_reports()` 的输入从可变 `dict[str, Any]` 收窄为只读 `Mapping[str, object]` / `Sequence[Mapping[str, object]]`。
+  - 将输出 summary、classification、ignored samples、official-like 过滤结果收敛为 `dict[str, object]` / `list[dict[str, object]]`，保留 `plan_root`、`source_lane`、`formal_like`、`reason`、counts 和 policy 字段。
+- 验证结果
+  - Docker/app：`ruff check --isolated zservices/trading/offline_eval_history_source_policy.py` passed。
+  - Docker/app：`mypy zservices/trading/offline_eval_history_source_policy.py` passed。
+  - Docker/app：`pytest -q tests/unit/zservices/test_promotion_evidence_service.py tests/unit/zservices/trading/test_position_sizing_posterior_stale_guard.py tests/tools/test_quality_governance_gate.py --no-cov` passed，53 passed。
+- 影响面确认
+  - 不改变 promotion evidence 对 official-like 历史报告的过滤，不改变 position sizing posterior 的 source policy 标记，不改变 RL Step D 诊断脚本的报告来源摘要。
+  - 本批不触发真实下载、正式 scheduler request、订单、仓位、资金、训练 reward/observation/action 或模型产物。
+- 当前效果
+  - `offline_eval_history_source_policy.py` 显式 `dict[str, Any]` / `Any` 粗略计数：6 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 粗略计数：3372 -> 3366。
+- 未治理项及原因
+  - `promotion_evidence_service.py`、`position_sizing_posterior_service.py` 自身仍是高频热点，但它们包含正式晋级证据、posterior SSOT、历史选择和产物写入契约，后续要按文件内职责拆分专项，不能在来源策略 helper 批次中顺手清理。
+
 ## 历史归档索引
 
 - 完整快照：`docs/tech_debt/archive/tech_debt_governance_full_2026_06_21.md`

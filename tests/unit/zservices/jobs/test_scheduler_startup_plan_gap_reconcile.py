@@ -145,6 +145,42 @@ def test_scheduler_startup_repairs_recent_plan_chain_gaps_and_refreshes_evidence
     assert (tmp_path / "reports" / "trader_plans" / "2026-04-08" / "trading_plan_final.json").exists()
 
 
+def test_scheduler_startup_gap_scan_detects_existing_snapshot_with_missing_plan(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
+
+    monkeypatch.chdir(tmp_path)
+
+    class _Calendar:
+        def get_trading_days(self, *, start_date: str, end_date: str) -> _CalendarResult:
+            _ = (start_date, end_date)
+            return _CalendarResult(["2026-07-02", "2026-07-03", "2026-07-06"])
+
+    monkeypatch.setattr(
+        "zservices.trading.calendar_service.get_calendar_service",
+        lambda: _Calendar(),
+    )
+
+    snapshot_path = tmp_path / "runtime_data" / "stock_selection_history" / "2026-07-06_stock_selection_by_trader.json"
+    snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+    snapshot_path.write_text(
+        json.dumps({"as_of_date": "2026-07-06", "stock_selection_by_trader": {}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    host = object.__new__(m.DataUpdateSchedulerCoreMixin)
+    gaps = host._collect_recent_formal_plan_gap_days_on_startup(
+        latest_common_trade_date="20260706",
+    )
+
+    gap = next(item for item in gaps if item["as_of_date"] == "2026-07-06")
+    assert gap["missing_snapshot"] is False
+    assert gap["snapshot_path"] == "runtime_data/stock_selection_history/2026-07-06_stock_selection_by_trader.json"
+    assert "reports/trader_plans/2026-07-06/trading_plan_final.json" in gap["missing_plan_paths"]
+
+
 def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -246,3 +282,40 @@ def test_create_scheduled_task_runs_periodic_trading_plan_gap_repair(monkeypatch
     host._create_scheduled_task("trading_plan_gap_repair")
 
     assert called == ["cron"]
+
+
+def test_trading_plan_gap_repair_cycle_returns_error_when_repair_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_core_mixin as m
+
+    class _Host(m.DataUpdateSchedulerCoreMixin):
+        def _reconcile_trad_data_snapshot_on_startup(self) -> dict[str, Any]:
+            return {"status": "ready"}
+
+        def _repair_recent_trading_plan_chain_gaps_on_startup(
+            self,
+            *,
+            snapshot_reconcile: dict[str, Any] | None = None,
+        ) -> dict[str, Any]:
+            _ = snapshot_reconcile
+            raise ImportError("broken context helper")
+
+    logged: list[tuple[str, tuple[object, ...]]] = []
+
+    class _Logger:
+        def error(self, msg: str, *args: object) -> None:
+            logged.append((msg, args))
+
+        def info(self, msg: str, *args: object) -> None:
+            logged.append((msg, args))
+
+    monkeypatch.setattr(m, "logger", _Logger())
+
+    host = object.__new__(_Host)
+    result = host._run_trading_plan_gap_repair_cycle(trigger_source="cron")
+
+    assert result["status"] == "error"
+    assert result["reason"] == "repair_exception"
+    assert result["repaired_days"] == []
+    assert any("trading_plan_gap_repair 完成" in item[0] for item in logged)

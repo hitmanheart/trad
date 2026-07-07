@@ -10,14 +10,17 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
 if TYPE_CHECKING:
     from zservices.trading.candidate_generation_config.index_service import CandidateGenerationConfigRegistry
+
+JsonDict = dict[str, object]
 
 
 @dataclass
@@ -28,10 +31,10 @@ class CandidateGenerationGovernanceDecision:
     challenger_version_id: str | None
     promoted: bool
     policy_version_id: str
-    metrics: dict[str, Any]
-    evidence: dict[str, Any]
+    metrics: JsonDict
+    evidence: JsonDict
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "action": self.action,
             "reason": self.reason,
@@ -53,12 +56,27 @@ def _parse_iso_date(value: str) -> date:
         raise ValueError(f"invalid as_of_date: {value!r}") from exc
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _float_or_none(value: object) -> float | None:
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return None
+    return None
 
 
 def _extract_candidate_symbols_by_trader(payload: object) -> dict[str, list[str]]:
-    data = _safe_dict(payload)
+    data = _json_dict(payload)
     by_trader = data.get("candidate_symbols_by_trader")
     if not isinstance(by_trader, dict):
         return {}
@@ -116,7 +134,7 @@ def _evaluate_candidate_returns(
     horizon_days: int,
     top_k: int,
     cache: dict[str, pd.DataFrame],
-) -> dict[str, Any]:
+) -> JsonDict:
     """对候选集合计算真实 forward return 指标（无行情则丢弃并计数）。"""
     sym_list = [str(s).strip() for s in (symbols or []) if str(s).strip()][: int(top_k)]
     if not sym_list:
@@ -240,13 +258,13 @@ def _list_candidate_history_dates(
     return sorted(set(dates))
 
 
-def _load_history_payload(history_dir: str, filename: str) -> dict[str, Any] | None:
+def _load_history_payload(history_dir: str, filename: str) -> JsonDict | None:
     path = os.path.join(history_dir, filename)
     if not os.path.exists(path):
         return None
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
-    return data if isinstance(data, dict) else {}
+    return _json_dict(data)
 
 
 def evaluate_and_maybe_promote_candidate_generation(
@@ -333,7 +351,7 @@ def evaluate_and_maybe_promote_candidate_generation(
     )
     window_dates = [d for d in available_dates if start <= d <= as_of]
 
-    per_day: list[dict[str, Any]] = []
+    per_day: list[JsonDict] = []
     missing_pairs: list[str] = []
     return_eval_errors: list[str] = []
 
@@ -350,11 +368,11 @@ def evaluate_and_maybe_promote_candidate_generation(
         cur_by_trader = _extract_candidate_symbols_by_trader(cur_payload)
         sh_by_trader = _extract_candidate_symbols_by_trader(sh_payload)
         traders = sorted(set(cur_by_trader.keys()) | set(sh_by_trader.keys()))
-        by_trader_metrics: dict[str, Any] = {}
+        by_trader_metrics: JsonDict = {}
         for t in traders:
             a = cur_by_trader.get(t) or []
             b = sh_by_trader.get(t) or []
-            item: dict[str, Any] = {
+            item: JsonDict = {
                 "current_count": len(a),
                 "challenger_count": len(b),
                 "jaccard": _jaccard(a, b),
@@ -394,25 +412,22 @@ def evaluate_and_maybe_promote_candidate_generation(
     if per_day:
         vals: list[float] = []
         for item in per_day:
-            for m in _safe_dict(item.get("by_trader")).values():
-                j = _safe_dict(m).get("jaccard")
-                if j is None:
-                    continue
-                try:
-                    vals.append(float(j))
-                except (TypeError, ValueError, OverflowError):
-                    continue
+            for m in _json_dict(item.get("by_trader")).values():
+                j = _json_dict(m).get("jaccard")
+                j_float = _float_or_none(j)
+                if j_float is not None:
+                    vals.append(j_float)
         if vals:
             avg_jaccard = sum(vals) / len(vals)
 
-    metrics: dict[str, Any] = {
+    metrics: JsonDict = {
         "sample_count": sample_count,
         "avg_jaccard": avg_jaccard,
         "window_start": start.isoformat(),
         "window_end": as_of.isoformat(),
         "per_day": per_day,
     }
-    evidence: dict[str, Any] = {
+    evidence: JsonDict = {
         "env_tag": str(env_tag),
         "as_of_date": str(as_of_date),
         "history_dir": history_dir,

@@ -1,18 +1,75 @@
 #!/usr/bin/env python3
 """
-统一数据下载任务 - 供工作流和手工按钮共同调用
+文件路径：zservices/jobs/unified_data_download_job.py
+文件名：unified_data_download_job.py
+文件职责：统一数据下载任务入口，供工作流和手工按钮共同调用。
 
 这个模块只是对已有功能的简单包装，让定时任务和手工按钮使用同一套代码。
 """
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any
+from typing import Protocol, TypeGuard
 
 from share.types import AuditLevel
 from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+
+
+class _GapInfoLike(Protocol):
+    symbol: str
+
+
+class _GapResultLike(Protocol):
+    gaps: Sequence[_GapInfoLike]
+    total_gaps: int
+    total_symbols: int
+
+
+def _json_dict(raw: object) -> JsonDict:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): value for key, value in raw.items()}
+
+
+def _int_value(raw: object, default: int = 0) -> int:
+    if isinstance(raw, bool):
+        return int(raw)
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, float):
+        return int(raw)
+    if isinstance(raw, str):
+        try:
+            return int(float(raw))
+        except ValueError:
+            return default
+    return default
+
+
+def _float_value(raw: object, default: float = 0.0) -> float:
+    if isinstance(raw, bool):
+        return float(raw)
+    if isinstance(raw, int | float):
+        return float(raw)
+    if isinstance(raw, str):
+        try:
+            return float(raw)
+        except ValueError:
+            return default
+    return default
+
+
+def _is_gap_result_like(raw: object) -> TypeGuard[_GapResultLike]:
+    return (
+        hasattr(raw, "gaps")
+        and isinstance(getattr(raw, "gaps"), Sequence)
+        and hasattr(raw, "total_gaps")
+        and hasattr(raw, "total_symbols")
+    )
 
 RECOVERABLE_JOB_EXCEPTIONS = (
     RuntimeError,
@@ -48,14 +105,13 @@ def _update_mongodb_task_status(
         from zservices.jobs.task_queue_manager import get_task_queue_manager
 
         task_manager = get_task_queue_manager()
-        payload: dict[str, Any] = {"task_id": mongodb_task_id, "status": status}
-        if progress is not None:
-            payload["progress"] = int(progress)
-        if current_step is not None:
-            payload["current_step"] = current_step
-        if error is not None:
-            payload["error"] = error
-        task_manager.update_task_status(**payload)
+        task_manager.update_task_status(
+            task_id=mongodb_task_id,
+            status=status,
+            progress=int(progress) if progress is not None else None,
+            current_step=current_step,
+            error=error,
+        )
     except RECOVERABLE_JOB_EXCEPTIONS as exc:  # pragma: no cover - 观测兜底
         logger.warning("更新MongoDB任务状态失败: %s", exc)
 
@@ -106,30 +162,33 @@ def _run_gap_analysis(
     start_date_str: str,
     end_date_str: str,
     trace_id: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     from zservices.data.data_operation_service import DataOperationService
 
     data_operation_service = DataOperationService(manager_name="unified_job_service")
-    return data_operation_service.orchestrate_multi_type_data_download(
-        stock_symbols=stock_symbols,
-        index_symbols=index_symbols,
-        data_types=data_types,
-        enable_integrity_check=True,
-        use_cache=not force_refresh,
-        start_date=start_date_str,
-        end_date=end_date_str,
+    return _json_dict(
+        data_operation_service.orchestrate_multi_type_data_download(
+            stock_symbols=stock_symbols,
+            index_symbols=index_symbols,
+            data_types=data_types,
+            enable_integrity_check=True,
+            use_cache=not force_refresh,
+            start_date=start_date_str,
+            end_date=end_date_str,
+        )
     )
 
 
 def _refresh_metadata_for_downloaded_types(
     *,
-    download_details: dict[str, Any],
+    download_details: Mapping[str, object],
     trace_id: str,
 ) -> None:
     downloaded_types = [
         dt
         for dt, details in download_details.items()
-        if not details.get("skipped") and details.get("completed", 0) > 0
+        if not _json_dict(details).get("skipped")
+        and _int_value(_json_dict(details).get("completed")) > 0
     ]
     if not downloaded_types:
         logger.info("[%s] 无成功下载的数据，跳过元数据刷新", trace_id)
@@ -162,7 +221,7 @@ def execute_daily_data_update(
     force_refresh: bool = False,
     trace_id: str | None = None,
     mongodb_task_id: str | None = None,  # ✅ 添加MongoDB任务ID参数
-) -> dict[str, Any]:
+) -> JsonDict:
     """执行每日数据更新（增量更新10种数据类型）
 
     这是统一的入口函数，可被以下方式调用：
@@ -238,16 +297,16 @@ def execute_daily_data_update(
                 "timestamp": datetime.now().isoformat(),
             }
 
-        summary = analysis_result["summary"]
+        summary = _json_dict(analysis_result.get("summary"))
         logger.info(
             "[%s] 缺口分析完成 - 总缺口数:%s, 预估时间:%.1f分钟",
             trace_id,
-            summary["total_gaps"],
-            summary["total_estimated_time_minutes"],
+            summary.get("total_gaps"),
+            _float_value(summary.get("total_estimated_time_minutes")),
         )
 
         # 如果没有缺口，直接返回
-        if summary["total_gaps"] == 0:
+        if _int_value(summary.get("total_gaps")) == 0:
             logger.info("[%s] 所有数据完整，无需下载", trace_id)
             audit_logger.log(
                 action=AuditAction.EXECUTE,
@@ -279,14 +338,15 @@ def execute_daily_data_update(
 
         total_downloaded = 0
         total_failed = 0
-        download_details = {}
+        download_details: dict[str, JsonDict] = {}
 
         # ✅ 初始化进度跟踪
-        total_data_types = len(analysis_result["analysis_results"])
+        analysis_results = _json_dict(analysis_result.get("analysis_results"))
+        total_data_types = len(analysis_results)
         completed_data_types = 0
 
         # 遍历每个数据类型的缺口分析结果，执行下载
-        for data_type_str, gap_result in analysis_result["analysis_results"].items():
+        for data_type_str, gap_result in analysis_results.items():
             completed_data_types += 1
             # ✅ 更新MongoDB进度（数据类型切换）
             progress = int((completed_data_types / max(1, total_data_types)) * 100)
@@ -300,9 +360,17 @@ def execute_daily_data_update(
             )
 
             # 跳过错误或无缺口的数据类型
-            if isinstance(gap_result, dict) and gap_result.get("error"):
+            if _json_dict(gap_result).get("error"):
                 logger.warning("[%s] 跳过%s：分析失败", trace_id, data_type_str)
                 download_details[data_type_str] = {"skipped": True, "reason": "analysis_failed"}
+                continue
+
+            if not _is_gap_result_like(gap_result):
+                logger.warning("[%s] 跳过%s：分析结果格式无效", trace_id, data_type_str)
+                download_details[data_type_str] = {
+                    "skipped": True,
+                    "reason": "invalid_gap_result",
+                }
                 continue
 
             if gap_result.total_gaps == 0:
@@ -390,7 +458,7 @@ def execute_daily_data_update(
             level=AuditLevel.INFO,
             details={
                 "event": "download_completed",
-                "total_gaps": summary["total_gaps"],
+                "total_gaps": _int_value(summary.get("total_gaps")),
                 "total_downloaded": total_downloaded,
                 "total_failed": total_failed,
                 "duration_minutes": duration,
@@ -402,7 +470,7 @@ def execute_daily_data_update(
         logger.info(
             "[%s] 数据更新任务完成 - 缺口数:%s, 成功:%d, 失败:%d, 耗时:%.1f分钟",
             trace_id,
-            summary["total_gaps"],
+            summary.get("total_gaps"),
             total_downloaded,
             total_failed,
             duration,

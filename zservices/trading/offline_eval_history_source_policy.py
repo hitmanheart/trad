@@ -6,7 +6,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping, Sequence
+
+JsonDict = dict[str, object]
+
+
+def _json_dict(raw: object) -> JsonDict:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): value for key, value in raw.items()}
 
 
 def _norm_path(value: object) -> str:
@@ -16,12 +24,12 @@ def _norm_path(value: object) -> str:
     return raw.rstrip("/")
 
 
-def get_offline_eval_plan_root(report: dict[str, Any]) -> str:
-    inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
-    return _norm_path(inputs.get("plan_root") if isinstance(inputs, dict) else "")
+def get_offline_eval_plan_root(report: Mapping[str, object]) -> str:
+    inputs = _json_dict(report.get("inputs"))
+    return _norm_path(inputs.get("plan_root"))
 
 
-def classify_offline_eval_history_source(report: dict[str, Any]) -> dict[str, Any]:
+def classify_offline_eval_history_source(report: Mapping[str, object]) -> JsonDict:
     plan_root = get_offline_eval_plan_root(report)
     normalized = plan_root
     lower = normalized.lower()
@@ -49,8 +57,8 @@ def classify_offline_eval_history_source(report: dict[str, Any]) -> dict[str, An
         formal_like = False
         reason = "test_or_smoke_sandbox"
     elif not normalized:
-        inputs = report.get("inputs") if isinstance(report.get("inputs"), dict) else {}
-        mode = str(inputs.get("evidence_mode") or "").strip().lower() if isinstance(inputs, dict) else ""
+        inputs = _json_dict(report.get("inputs"))
+        mode = str(inputs.get("evidence_mode") or "").strip().lower()
         if mode in {"", "real_weekly"}:
             lane = "legacy_official_assumed"
             formal_like = True
@@ -68,9 +76,9 @@ def classify_offline_eval_history_source(report: dict[str, Any]) -> dict[str, An
     }
 
 
-def summarize_offline_eval_history_sources(reports: list[dict[str, Any]]) -> dict[str, Any]:
+def summarize_offline_eval_history_sources(reports: Sequence[Mapping[str, object]]) -> JsonDict:
     counts: dict[str, int] = {}
-    ignored_samples: list[dict[str, Any]] = []
+    ignored_samples: list[JsonDict] = []
     formal_like_total = 0
     research_only_total = 0
     for rep in reports or []:
@@ -104,13 +112,16 @@ def summarize_offline_eval_history_sources(reports: list[dict[str, Any]]) -> dic
     }
 
 
-def filter_official_like_offline_eval_reports(reports: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+def filter_official_like_offline_eval_reports(
+    reports: Sequence[Mapping[str, object]],
+) -> list[JsonDict]:
+    out: list[JsonDict] = []
     for rep in reports or []:
-        if not isinstance(rep, dict):
+        row = _json_dict(rep)
+        if not row:
             continue
-        if bool(classify_offline_eval_history_source(rep).get("formal_like")):
-            out.append(rep)
+        if bool(classify_offline_eval_history_source(row).get("formal_like")):
+            out.append(row)
     return out
 
 

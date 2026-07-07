@@ -357,9 +357,19 @@ class DataUpdateSchedulerCoreMixin:
             snapshot_reconcile = self._reconcile_trad_data_snapshot_on_startup()
         except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
             logger.error("trading_plan_gap_repair 对账失败 [source=%s]: %s", trigger_source, e)
-        repair_result = self._repair_recent_trading_plan_chain_gaps_on_startup(
-            snapshot_reconcile=snapshot_reconcile,
-        )
+        try:
+            repair_result = self._repair_recent_trading_plan_chain_gaps_on_startup(
+                snapshot_reconcile=snapshot_reconcile,
+            )
+        except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
+            logger.error("trading_plan_gap_repair 修复阶段失败 [source=%s]: %s", trigger_source, e)
+            repair_result = {
+                "status": "error",
+                "reason": "repair_exception",
+                "error": str(e),
+                "repaired_days": [],
+                "failed_days": [],
+            }
         logger.info(
             "trading_plan_gap_repair 完成 [source=%s status=%s repaired_days=%s failed_days=%s]",
             trigger_source,

@@ -13,15 +13,22 @@ import json
 import os
 from dataclasses import dataclass
 from functools import cache
-from typing import Any
+from collections.abc import Mapping
 
 DEFAULT_CANDIDATE_GENERATION_VERSION_ID = "cg_fix_fengge1_v1"
+JsonDict = dict[str, object]
+
+
+def _json_dict(raw: object) -> JsonDict:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): value for key, value in raw.items()}
 
 
 @dataclass(frozen=True)
 class CandidateGenerationConfigVersion:
     version_id: str
-    config: dict[str, Any]
+    config: JsonDict
 
 
 class CandidateGenerationConfigRegistry:
@@ -33,15 +40,15 @@ class CandidateGenerationConfigRegistry:
         safe = (env_tag or "global").replace("/", "_")
         return os.path.join(self.base_dir, f"candidate_generation_registry__{safe}.json")
 
-    def _load(self, env_tag: str) -> dict[str, Any]:
+    def _load(self, env_tag: str) -> JsonDict:
         path = self._get_registry_path(env_tag)
         if not os.path.exists(path):
             return {}
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
-        return data if isinstance(data, dict) else {}
+        return _json_dict(data)
 
-    def _save(self, env_tag: str, data: dict[str, Any]) -> None:
+    def _save(self, env_tag: str, data: JsonDict) -> None:
         path = self._get_registry_path(env_tag)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
@@ -55,15 +62,15 @@ class CandidateGenerationConfigRegistry:
             data["challenger"] = {"version_id": "challenger", "config": {}}
         self._save(env_tag, data)
 
-    def get_current(self, env_tag: str) -> dict[str, Any] | None:
+    def get_current(self, env_tag: str) -> JsonDict | None:
         data = self._load(env_tag)
-        current = data.get("current")
-        return current if isinstance(current, dict) else None
+        current = _json_dict(data.get("current"))
+        return current or None
 
-    def get_challenger(self, env_tag: str) -> dict[str, Any] | None:
+    def get_challenger(self, env_tag: str) -> JsonDict | None:
         data = self._load(env_tag)
-        challenger = data.get("challenger")
-        return challenger if isinstance(challenger, dict) else None
+        challenger = _json_dict(data.get("challenger"))
+        return challenger or None
 
 
 @cache
@@ -79,37 +86,34 @@ def get_candidate_generation_config_registry(*, bootstrap: bool = False) -> Cand
 
 
 def load_effective_candidate_generation_config(
-    base_config: dict[str, Any], *, env_tag: str
-) -> tuple[dict[str, Any], str | None]:
+    base_config: Mapping[str, object], *, env_tag: str
+) -> tuple[JsonDict, str | None]:
     reg = get_candidate_generation_config_registry(bootstrap=True)
     reg.ensure_bootstrap_defaults(env_tag=str(env_tag))
     current = reg.get_current(str(env_tag)) or {}
     version_id = current.get("version_id")
-    cfg = dict(base_config) if isinstance(base_config, dict) else {}
+    cfg = _json_dict(base_config)
     current_cfg = current.get("config")
-    if isinstance(current_cfg, dict):
-        cfg.update(current_cfg)
+    cfg.update(_json_dict(current_cfg))
     return cfg, (str(version_id) if version_id else None)
 
 
 def resolve_candidate_generation_config_for_trader(
-    config: dict[str, Any], *, trader_type: str
-) -> dict[str, Any]:
+    config: Mapping[str, object], *, trader_type: str
+) -> JsonDict:
     """把 CandidateGeneration 的全局 config 解析为某个 trader_type 的有效配置。"""
-    base = dict(config) if isinstance(config, dict) else {}
+    base = _json_dict(config)
     per_trader = base.get("per_trader")
     if not isinstance(per_trader, dict):
         return base
 
     merged = dict(base)
     default_cfg = per_trader.get("default")
-    if isinstance(default_cfg, dict):
-        merged.update(default_cfg)
+    merged.update(_json_dict(default_cfg))
 
     tt = str(trader_type).lower()
     tt_cfg = per_trader.get(tt)
-    if isinstance(tt_cfg, dict):
-        merged.update(tt_cfg)
+    merged.update(_json_dict(tt_cfg))
 
     return merged
 

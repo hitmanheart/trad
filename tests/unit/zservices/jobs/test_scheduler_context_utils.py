@@ -8,13 +8,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from zservices.jobs.data_update_scheduler.context_utils import find_completed_task_metadata
+from zservices.jobs.data_update_scheduler.context_utils import (
+    CompletedTaskLike,
+    find_completed_task_metadata,
+)
 
 
 @dataclass
 class _Task:
     task_type: object
     metadata: dict[str, object]
+
+
+def test_scheduler_trader_plan_export_imports_context_helpers() -> None:
+    from zservices.jobs.data_update_scheduler import scheduler_trader_plan_export
+
+    assert CompletedTaskLike is not None
+    assert scheduler_trader_plan_export.CompletedTaskLike is CompletedTaskLike
 
 
 def test_find_completed_task_metadata_matches_workflow_and_task_type() -> None:

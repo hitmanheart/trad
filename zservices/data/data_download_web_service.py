@@ -9,13 +9,13 @@ from zinfra.logging import get_logger
 import os
 import math
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import cache
 from json import JSONDecodeError
 from pathlib import Path
-from typing import Any
+from typing import Protocol, cast
 
 try:
     from pymongo.errors import PyMongoError as _PyMongoError
@@ -59,8 +59,45 @@ DOWNLOAD_SINGLE_TYPE_EXCEPTIONS = DOWNLOAD_STATUS_REPORT_EXCEPTIONS + (Exception
 DOWNLOAD_BEST_EFFORT_EXCEPTIONS = DOWNLOAD_STATUS_REPORT_EXCEPTIONS + (ImportError,)
 DOWNLOAD_ASSET_INDEX_REFRESH_EXCEPTIONS = DOWNLOAD_BEST_EFFORT_EXCEPTIONS + _PYMONGO_REFRESH_EXCEPTIONS
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _normalize_day_token(value: Any) -> str:
+
+class _Closable(Protocol):
+    def close(self) -> None: ...
+
+
+def _json_dict(raw: object) -> JsonDict:
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): value for key, value in raw.items()}
+
+
+def _json_rows(raw: object) -> JsonRows:
+    if not isinstance(raw, list):
+        return []
+    return [_json_dict(item) for item in raw if isinstance(item, Mapping)]
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    try:
+        if isinstance(value, (str, bytes, bytearray, int, float)):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    try:
+        if isinstance(value, (str, bytes, bytearray, int, float)):
+            return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
+
+
+def _normalize_day_token(value: object) -> str:
     text = str(value or "").strip()
     if not text:
         return ""
@@ -342,7 +379,7 @@ class DataDownloadWebService:
             return diag
 
         trade_dt = datetime.strptime(str(trade_date), "%Y-%m-%d")
-        lookback_days = max(30, int(math.ceil(365 * float(diag["bootstrap_years"]))))
+        lookback_days = max(30, int(math.ceil(365 * _float_value(diag["bootstrap_years"]))))
         start_dt = trade_dt - timedelta(days=lookback_days)
 
         try:
@@ -391,14 +428,15 @@ class DataDownloadWebService:
         raw_cov: JsonDict = {}
         if raw_cov_path.exists():
             try:
-                raw_cov = json.loads(raw_cov_path.read_text(encoding="utf-8"))
+                raw_cov = _json_dict(json.loads(raw_cov_path.read_text(encoding="utf-8")))
             except (OSError, UnicodeDecodeError, JSONDecodeError, TypeError, ValueError):
                 raw_cov = {}
-        summary = raw_cov.get("summary") if isinstance(raw_cov, dict) else {}
-        expected_day = _normalize_day_token((summary or {}).get("latest_expected_open_day"))
+        summary = _json_dict(raw_cov.get("summary"))
+        expected_day = _normalize_day_token(summary.get("latest_expected_open_day"))
+        raw_recent_open_days = summary.get("trailing_expected_open_days")
         recent_open_days = (
-            [str(day) for day in ((summary or {}).get("trailing_expected_open_days") or []) if str(day).strip()]
-            if isinstance(summary, dict)
+            [str(day) for day in raw_recent_open_days if str(day).strip()]
+            if isinstance(raw_recent_open_days, list)
             else []
         )
         if not recent_open_days:
@@ -546,9 +584,8 @@ class DataDownloadWebService:
             # Plan B: write a facts-only alert SSOT record when daily download has failures.
             # Best-effort only; must not affect the download path.
             try:
-                failed_items = [
-                    r for r in result.get("results", []) if isinstance(r, dict) and r.get("status") == "failed"
-                ]
+                result_rows = _json_rows(result.get("results"))
+                failed_items = [r for r in result_rows if r.get("status") == "failed"]
                 if failed_items:
                     failed_types = sorted(
                         {
@@ -570,13 +607,14 @@ class DataDownloadWebService:
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
                 logger.debug("emit_alert_daily_update_failed", exc_info=True)
 
+            result_rows = _json_rows(result.get("results"))
             return {
                 "status": "success" if result['status'] == 'completed' else "error",
                 "date": today,
-                "success": len([r for r in result['results'] if r['status'] == 'success']),
-                "failed": len([r for r in result['results'] if r['status'] == 'failed']),
+                "success": len([r for r in result_rows if r.get("status") == "success"]),
+                "failed": len([r for r in result_rows if r.get("status") == "failed"]),
                 "total": len(data_types),
-                "details": result['results']
+                "details": result_rows
             }
 
         except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as e:
@@ -945,10 +983,10 @@ class DataDownloadWebService:
                     force=True,  # 覆盖日期快照（SSOT）
                     post_process_symbol=False,  # 范围完成后统一派生 symbol
                 )
-                results.append(result)
+                results.append(_json_dict(result))
 
                 day_ok = all(
-                    r.get("status") == "success" for r in result.get("results", [])
+                    r.get("status") == "success" for r in _json_rows(result.get("results"))
                 )
                 if day_ok:
                     success_count += 1
@@ -1127,14 +1165,15 @@ class DataDownloadWebService:
     @staticmethod
     def _refresh_trad_data_asset_index_for_trade_date(*, date: str) -> JsonDict:
         trade_date = str(date).replace("-", "")[:8]
-        client = None
+        client: _Closable | None = None
         try:
             from zservices.data.trad_data_asset_index.index_service import (
                 get_trad_data_asset_index_collection,
                 upsert_trad_data_asset_index_for_trade_date,
             )
 
-            client, collection = get_trad_data_asset_index_collection(server_selection_timeout_ms=1000)
+            raw_client, collection = get_trad_data_asset_index_collection(server_selection_timeout_ms=1000)
+            client = cast(_Closable, raw_client)
             result = upsert_trad_data_asset_index_for_trade_date(
                 collection=collection,
                 trade_date=trade_date,
@@ -1192,9 +1231,9 @@ class DataDownloadWebService:
             )
 
             raw_summary = report.get("summary")
-            summary: JsonDict = raw_summary if isinstance(raw_summary, dict) else {}
-            findings_total = int(summary.get("findings_total", 0) or 0)
-            types_with_findings = int(summary.get("types_with_findings", 0) or 0)
+            summary = _json_dict(raw_summary)
+            findings_total = _int_value(summary.get("findings_total", 0))
+            types_with_findings = _int_value(summary.get("types_with_findings", 0))
             status = "findings" if findings_total > 0 or types_with_findings > 0 else "ok"
             diag = {
                 "generated": True,
@@ -1202,7 +1241,7 @@ class DataDownloadWebService:
                 "run_id": str(report.get("run_id") or ""),
                 "output_path": str(consistency.OUT_LAST).replace("\\", "/"),
                 "summary": {
-                    "types_ok": int(summary.get("types_ok", 0) or 0),
+                    "types_ok": _int_value(summary.get("types_ok", 0)),
                     "types_with_findings": types_with_findings,
                     "findings_total": findings_total,
                 },
@@ -1211,7 +1250,7 @@ class DataDownloadWebService:
 
             if write_alerts and status == "findings":
                 raw_per_type = report.get("per_type")
-                per_type: JsonDict = raw_per_type if isinstance(raw_per_type, dict) else {}
+                per_type = _json_dict(raw_per_type)
                 finding_types = [
                     key
                     for key, item in per_type.items()
@@ -1557,12 +1596,12 @@ class DataDownloadWebService:
                 write=True,
             )
             raw_summ = rep.get("summary")
-            summ: JsonDict = raw_summ if isinstance(raw_summ, dict) else {}
+            summ = _json_dict(raw_summ)
             raw_cov = {
                 "generated": True,
                 "status": str(rep.get("status") or ""),
                 "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
-                "missing_required_total": int(summ.get("missing_required_total", 0) or 0),
+                "missing_required_total": _int_value(summ.get("missing_required_total", 0)),
             }
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
             raw_cov = {"generated": False, "error": str(exc)}
@@ -1745,8 +1784,9 @@ class DataDownloadWebService:
                     repaired.append(d)
             except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as exc:
                 # Best-effort: record and continue; do not hide failures.
-                diag.setdefault("repair_errors", [])
-                diag["repair_errors"].append({"date": d, "error": str(exc)})
+                repair_errors_raw = diag.setdefault("repair_errors", [])
+                if isinstance(repair_errors_raw, list):
+                    repair_errors_raw.append({"date": d, "error": str(exc)})
 
         diag["repaired_days"] = list(repaired)
 
@@ -1770,6 +1810,7 @@ class DataDownloadWebService:
 
         if write_alerts and still_missing:
             try:
+                repair_errors_for_alert = diag.get("repair_errors")
                 write_alert_fact(
                     level="error",
                     source="data_gap_repair.stock_daily_snapshot",
@@ -1779,7 +1820,9 @@ class DataDownloadWebService:
                     evidence={
                         "still_missing_days": still_missing[:10],
                         "still_missing_days_count": len(still_missing),
-                        "repair_errors": diag.get("repair_errors", [])[:5],
+                        "repair_errors": repair_errors_for_alert[:5]
+                        if isinstance(repair_errors_for_alert, list)
+                        else [],
                     },
                 )
             except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):  # pragma: no cover - best effort
@@ -1836,6 +1879,15 @@ class DataDownloadWebService:
             "attempted_repairs": [],
             "repair_errors": [],
         }
+        missing_required_end_day_keys: list[str] = []
+        planned_repairs: JsonRows = []
+        attempted_repairs: JsonRows = []
+        repair_errors: JsonRows = []
+        warnings: list[str] = []
+        diag["missing_required_end_day_keys"] = missing_required_end_day_keys
+        diag["planned_repairs"] = planned_repairs
+        diag["attempted_repairs"] = attempted_repairs
+        diag["repair_errors"] = repair_errors
 
         # Guardrails: avoid huge loops.
         mr = int(max_repair_days or 0)
@@ -1901,10 +1953,12 @@ class DataDownloadWebService:
         try:
             from zservices.preflight.raw_snapshot_coverage_audit_service import generate_raw_snapshot_coverage_audit_report
 
-            audit = generate_raw_snapshot_coverage_audit_report(
-                end_day=end_day,
-                lookback_years=float(lookback_years or 0.2),
-                write=True,
+            audit = _json_dict(
+                generate_raw_snapshot_coverage_audit_report(
+                    end_day=end_day,
+                    lookback_years=float(lookback_years or 0.2),
+                    write=True,
+                )
             )
         except DOWNLOAD_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover - best effort
             diag["status"] = "failed"
@@ -1913,8 +1967,8 @@ class DataDownloadWebService:
 
         diag["audit_before"] = _summarize_audit(audit)
         try:
-            diag["missing_required_total_before"] = int(
-                ((audit or {}).get("summary") or {}).get("missing_required_total", 0) or 0
+            diag["missing_required_total_before"] = _int_value(
+                _json_dict((audit or {}).get("summary")).get("missing_required_total", 0)
             )
         except (TypeError, ValueError):
             diag["missing_required_total_before"] = None
@@ -1960,7 +2014,9 @@ class DataDownloadWebService:
             planned2 = sorted(planned2, key=lambda kv: (str(kv[1]), _prio(str(kv[0]))))
         except (TypeError, ValueError):
             pass
-        diag["planned_repairs"] = [{"dataset_key": k, "day": d, "data_type": key_to_dt[k].value} for k, d in planned2]
+        planned_repairs[:] = [
+            {"dataset_key": k, "day": d, "data_type": key_to_dt[k].value} for k, d in planned2
+        ]
 
         if is_offline_mode():
             diag["status"] = "skipped"
@@ -1994,33 +2050,37 @@ class DataDownloadWebService:
                 except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
                     attempt["symbol_store_update"] = {"status": "failed", "error": str(exc)}
 
-                diag["attempted_repairs"].append(
+                attempted_repairs.append(
                     {
                         **attempt,
                     }
                 )
             except DOWNLOAD_STATUS_REPORT_EXCEPTIONS as exc:
-                diag["repair_errors"].append({"dataset_key": str(key), "day": str(d), "data_type": dt.value, "error": str(exc)})
+                repair_errors.append(
+                    {"dataset_key": str(key), "day": str(d), "data_type": dt.value, "error": str(exc)}
+                )
 
         # Step-3: re-audit to determine if end_day is still missing (hard signal).
         audit2: JsonDict | None = None
         try:
             from zservices.preflight.raw_snapshot_coverage_audit_service import generate_raw_snapshot_coverage_audit_report
 
-            audit2 = generate_raw_snapshot_coverage_audit_report(
-                end_day=end_day,
-                lookback_years=float(lookback_years or 0.2),
-                write=True,
+            audit2 = _json_dict(
+                generate_raw_snapshot_coverage_audit_report(
+                    end_day=end_day,
+                    lookback_years=float(lookback_years or 0.2),
+                    write=True,
+                )
             )
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover - best effort
             audit2 = None
-            diag.setdefault("warnings", [])
-            diag["warnings"].append(f"audit_after_failed:{exc}")
+            warnings.append(f"audit_after_failed:{exc}")
+            diag["warnings"] = warnings
 
         diag["audit_after"] = _summarize_audit(audit2) if isinstance(audit2, dict) else None
         try:
-            diag["missing_required_total_after"] = int(
-                ((audit2 or {}).get("summary") or {}).get("missing_required_total", 0) or 0
+            diag["missing_required_total_after"] = _int_value(
+                _json_dict((audit2 or {}).get("summary")).get("missing_required_total", 0)
             )
         except (TypeError, ValueError):
             diag["missing_required_total_after"] = None
@@ -2031,18 +2091,19 @@ class DataDownloadWebService:
             for key, days in missing2.items():
                 if str(end_day) in set(str(x) for x in (days or [])):
                     missing_end_keys.append(str(key))
-        diag["missing_required_end_day_keys"] = sorted(list({k for k in missing_end_keys if k}))
+        missing_required_end_day_keys[:] = sorted(list({k for k in missing_end_keys if k}))
 
         # Best-effort SSOT for audit/debug (not a dependency for business logic).
-        diag.setdefault("ssot_write", {})
+        ssot_write: JsonDict = {}
+        diag["ssot_write"] = ssot_write
         try:
             out = Path("runtime_data") / "required_open_day_snapshot_gap_repair_last.json"
-            diag["ssot_write"] = {
+            ssot_write.update({
                 "attempted": True,
                 "path": str(out).replace("\\", "/"),
                 "ok": False,
                 "error": None,
-            }
+            })
             out.parent.mkdir(parents=True, exist_ok=True)
             # Diagnostics SSOT must never fail to write due to non-JSON-serializable values
             # (e.g. numpy scalars inside audit payload). Use default=str as a last-resort.
@@ -2056,23 +2117,23 @@ class DataDownloadWebService:
                 )
             except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
                 out.write_text(payload, encoding="utf-8")
-            diag["ssot_write"]["ok"] = bool(out.exists() and out.stat().st_size > 0)
+            ssot_write["ok"] = bool(out.exists() and out.stat().st_size > 0)
         except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:  # pragma: no cover
             try:
-                diag["ssot_write"]["error"] = str(exc)
+                ssot_write["error"] = str(exc)
             except (RuntimeError, TypeError, ValueError, KeyError):
                 pass
 
-        if write_alerts and diag["missing_required_end_day_keys"]:
+        if write_alerts and missing_required_end_day_keys:
             try:
                 write_alert_fact(
                     level="error",
                     source="data_gap_repair.required_open_day",
                     title="required open-day 快照缺口仍存在（尾端）",
-                    message=f"end_day={end_day} missing_keys={len(diag['missing_required_end_day_keys'])}",
+                    message=f"end_day={end_day} missing_keys={len(missing_required_end_day_keys)}",
                     dedupe_key=f"required_open_day_missing_{end_day}",
                     evidence={
-                        "missing_required_end_day_keys": diag["missing_required_end_day_keys"],
+                        "missing_required_end_day_keys": missing_required_end_day_keys,
                         "missing_required_total_after": diag.get("missing_required_total_after"),
                     },
                 )
