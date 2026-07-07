@@ -723,6 +723,7 @@ def test_optimization_context_and_vector_consistency_payloads_preserve_contract_
         meta={
             "optimization_lane": "algo_tune",
             "optimization_pack_id": "pack_1",
+            "compare_baseline_run_id": "baseline_run",
             "compare_baseline_manifest_path": manifest_path.as_posix(),
             "selection_reuse_required": True,
         },

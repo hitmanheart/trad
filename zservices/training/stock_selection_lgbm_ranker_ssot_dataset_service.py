@@ -18,11 +18,11 @@ import json
 import math
 import time
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import FunctionType
-from typing import Any, SupportsFloat, SupportsIndex, cast
+from typing import Any, SupportsFloat, SupportsIndex, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -115,15 +115,41 @@ READONLY_DATASET_EXCEPTIONS = (
 )
 
 _FloatLike = str | bytes | bytearray | SupportsFloat | SupportsIndex
+JsonDict = dict[str, object]
 
 
-def _dict_str_any(value: object) -> dict[str, Any]:
+class SkippedNewFeaturePayload(TypedDict):
+    feature: str
+    status: str
+    readiness_status: str
+    coverage_gate_required: bool
+
+
+class FailingNewFeaturePayload(TypedDict):
+    feature: str
+    non_nan_ratio: float
+    min_non_nan_ratio: float
+
+
+class FeatureCoverageGateResult(TypedDict):
+    passed: bool
+    min_non_nan_ratio: float
+    base_feature_cols: list[str]
+    new_feature_cols: list[str]
+    gated_new_feature_cols: list[str]
+    skipped_new_features: list[SkippedNewFeaturePayload]
+    unregistered_new_features: list[str]
+    non_nan_ratio_by_feature: dict[str, float]
+    failing_new_features: list[FailingNewFeaturePayload]
+
+
+def _dict_str_any(value: object) -> JsonDict:
     if not isinstance(value, dict):
         return {}
     return {str(k): v for k, v in value.items()}
 
 
-def _list_any(value: object) -> list[Any]:
+def _list_any(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 FACTS_ONLY_LABEL_NEUTRALIZATION_EXCEPTIONS = (
     RuntimeError,
@@ -3000,8 +3026,8 @@ def evaluate_new_feature_coverage_gate(
     feature_cols: tuple[str, ...],
     base_feature_cols: tuple[str, ...],
     min_non_nan_ratio: float = 0.5,
-    feature_supply_registry: dict[str, dict[str, Any]] | None = None,
-) -> dict[str, Any]:
+    feature_supply_registry: Mapping[str, Mapping[str, object]] | None = None,
+) -> FeatureCoverageGateResult:
     """Data quality gate: newly introduced features must be sufficiently non-missing.
 
     This is a *facts-only* gate: it does not impute or fabricate. It only measures coverage.
@@ -3016,12 +3042,12 @@ def evaluate_new_feature_coverage_gate(
     base = {str(c) for c in base_feature_cols}
     new_cols = [str(c) for c in feature_cols if str(c) not in base]
     gated_new_cols: list[str] = []
-    skipped_new_features: list[dict[str, Any]] = []
+    skipped_new_features: list[SkippedNewFeaturePayload] = []
     unregistered_new_features: list[str] = []
-    if isinstance(feature_supply_registry, dict) and feature_supply_registry:
+    if isinstance(feature_supply_registry, Mapping) and feature_supply_registry:
         for c in new_cols:
             spec = feature_supply_registry.get(str(c))
-            if not isinstance(spec, dict):
+            if not isinstance(spec, Mapping):
                 gated_new_cols.append(str(c))
                 unregistered_new_features.append(str(c))
                 continue
@@ -3039,7 +3065,7 @@ def evaluate_new_feature_coverage_gate(
     else:
         gated_new_cols = list(new_cols)
 
-    failing: list[dict[str, Any]] = []
+    failing: list[FailingNewFeaturePayload] = []
     for c in gated_new_cols:
         r = float(ratios.get(str(c), 0.0))
         if not (r >= min_ratio):

@@ -64,7 +64,8 @@ def _load_trader_weights_from_offline_eval(
 
     Minimal rule:
     - Prefer horizon=cfg.offline_eval_horizon if available.
-    - Use relative performance vs equal_weight baseline as the main signal.
+    - Use each trader's own recent fair-window return/drawdown as the main cross-trader signal.
+    - Treat equal_weight as manual diagnostic only; it must not drive money-facing weights.
     - Always return deterministic, normalized weights (no silent "equal-weight orders" fallback).
     """
     out_diag: dict[str, Any] = {
@@ -670,13 +671,14 @@ def _load_trader_weights_from_offline_eval(
 
             # Do NOT synthesize "neutral" evidence when metrics are missing. Missing evidence
             # must not silently boost a trader weight.
-            if cand_ret is None or eq_ret is None:
+            if cand_ret is None:
                 per_horizon[str(int(h))] = {
                     "used_key": k,
                     "included_in_weighting": False,
                     "reason": "missing_metrics",
                     "candidate_success": bool(cand_ok),
                     "equal_weight_success": bool(eq_ok),
+                    "equal_weight_diagnostic_only": True,
                     "candidate_reason": cand_metrics.get("reason") if isinstance(cand_metrics, dict) else None,
                     "equal_weight_reason": eq_metrics.get("reason") if isinstance(eq_metrics, dict) else None,
                     "effective_25d_evidence_status": _effective_25d_status(per)
@@ -685,16 +687,17 @@ def _load_trader_weights_from_offline_eval(
                 }
                 continue
 
-            delta_ret = float(cand_ret - eq_ret)
-            raw = 0.5 + max(-0.5, min(0.5, delta_ret))
+            candidate_return = float(cand_ret)
+            candidate_drawdown_abs = abs(float(cand_dd)) if cand_dd is not None else 0.0
+            raw = 1.0 + 2.0 * max(-0.35, min(0.35, candidate_return))
+            raw = float(raw) - 0.75 * max(0.0, min(0.50, candidate_drawdown_abs))
 
             if cand_dd is not None and eq_dd is not None:
                 delta_dd = abs(float(cand_dd)) - abs(float(eq_dd))
-                raw = float(raw) - 0.25 * max(-0.5, min(0.5, float(delta_dd)))
             else:
                 delta_dd = None
 
-            raw = float(max(0.05, min(1.0, raw)))
+            raw = float(max(0.05, min(1.75, raw)))
             score_sum += float(raw) * w_h
             weight_sum += w_h
             success_weight_sum += w_h
@@ -719,11 +722,16 @@ def _load_trader_weights_from_offline_eval(
             cov = float(max(0.0, min(1.0, cov)))
             coverage_quality_sum += cov * w_h
             coverage_quality_weight_sum += w_h
+            delta_ret = float(cand_ret - eq_ret) if eq_ret is not None else None
             per_horizon[str(int(h))] = {
                 "used_key": k,
                 "included_in_weighting": True,
+                "score_formula": "absolute_candidate_return_drawdown_v1",
+                "candidate_total_return": candidate_return,
+                "candidate_max_drawdown_abs": float(candidate_drawdown_abs),
                 "delta_return_vs_equal_weight": delta_ret,
                 "delta_drawdown_vs_equal_weight": delta_dd,
+                "equal_weight_diagnostic_only": True,
                 "candidate_success": bool(cand_ok),
                 "equal_weight_success": bool(eq_ok),
                 "universe_drop_ratio": float(drop_ratio),
@@ -879,9 +887,9 @@ def _load_trader_weights_from_offline_eval(
         and not bool(prev_meta.get("blocked"))
         else {}
     )
-    if prev_norm:
-        alpha = float(cfg.offline_eval_weight_ema_alpha)
-        alpha = float(max(0.0, min(1.0, alpha)))
+    alpha = float(cfg.offline_eval_weight_ema_alpha)
+    alpha = float(max(0.0, min(1.0, alpha)))
+    if prev_norm and alpha < 1.0:
         new_norm = _normalize_weights_for_traders(weights_new, traders=trader_types)
         blended = {
             tr: float(alpha * new_norm.get(tr, 0.0) + (1.0 - alpha) * prev_norm.get(tr, 0.0))

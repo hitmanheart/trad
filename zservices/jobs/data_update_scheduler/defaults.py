@@ -76,6 +76,9 @@ DEFAULT_SCHEDULE_CONFIG = {
     # TradeGate 离线对照证据：每月 1 日 04:30 生成上一个自然月的对照报告（不改变交易行为）
     # TradingPlan 离线评估证据：每周日 04:10 生成 A/B 基线对照报告（不改变交易行为）
     "trading_plan_offline_eval": "10 4 * * sun",
+    # fair25d 研究链基线补洞：03:00 后轻量检查；仅当生产/研究 current-incumbents fair25d
+    # 有效窗口落后最新完成交易日超过阈值时，补 20 万账户隔离研究基线，不训练 RL、不重算所有模型。
+    "trading_plan_fair25d_baseline_refresh": "5 3 * * tue-sat",
     "trade_gate_offline_compare": "30 4 1 * *",
     # 出货风险 T轨 盘前修订：09:00 复用既有 default 计划做正式化前修订。
     # 固定不重跑全链；若当日 default 计划不存在则直接跳过；执行端仍会 fail-closed。

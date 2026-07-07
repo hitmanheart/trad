@@ -23,6 +23,19 @@ def test_weekly_governance_review_is_not_in_default_cron_schedule() -> None:
     assert "weekly_governance_review" not in DEFAULT_SCHEDULE_CONFIG
 
 
+def test_automatic_rl_training_jobs_are_not_in_default_cron_schedule() -> None:
+    from zservices.jobs.data_update_scheduler.defaults import DEFAULT_SCHEDULE_CONFIG
+
+    assert "training_schedule_runner" not in DEFAULT_SCHEDULE_CONFIG
+    assert "periodic_scratch_challenger" not in DEFAULT_SCHEDULE_CONFIG
+
+
+def test_fair25d_baseline_refresh_is_in_default_cron_schedule() -> None:
+    from zservices.jobs.data_update_scheduler.defaults import DEFAULT_SCHEDULE_CONFIG
+
+    assert DEFAULT_SCHEDULE_CONFIG["trading_plan_fair25d_baseline_refresh"] == "5 3 * * tue-sat"
+
+
 def test_create_scheduled_task_keeps_default_metadata_for_plain_job(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -86,6 +99,28 @@ def test_create_scheduled_task_monthly_macro_snapshot_uses_global_snapshot(
     assert task.metadata["download_mode"] == "global_snapshot"
     assert task.metadata["data_types"] == ["macro"]
     assert task.metadata["schedule_job_id"] == "monthly_macro_snapshot_update"
+
+
+def test_create_scheduled_task_fair25d_baseline_refresh_uses_offline_eval_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.jobs.data_update_scheduler import scheduler_core_mixin as core_mixin
+
+    monkeypatch.setattr(core_mixin, "is_daily_scheduler_enabled", lambda: True)
+    scheduler = DataUpdateScheduler(
+        config=DataUpdateSchedulerConfig(history_dir=str(tmp_path / "history")),
+    )
+
+    scheduler._create_scheduled_task("trading_plan_fair25d_baseline_refresh")
+
+    queue = cast(Any, scheduler).task_queues[TaskPriority.NORMAL]
+    assert len(queue) == 1
+    task = queue[0]
+    assert task.task_type.value == "trading_plan_offline_eval"
+    assert task.metadata["schedule_job_id"] == "trading_plan_fair25d_baseline_refresh"
+    assert task.metadata["horizons"] == [25]
+    assert task.metadata["research_initial_cash"] == 200000.0
 
 
 def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues_formal_active_export(

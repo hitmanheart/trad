@@ -135,6 +135,7 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
         plan_root=str(plan_root),
         trader_types=["stable"],
         horizons=[2],
+        equal_weight=svc.EqualWeightConfig(enabled=True),
         write=False,
         index_symbol=None,
     )
@@ -167,6 +168,69 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     eq = row["baselines"]["equal_weight"]["metrics"]
     assert eq["success"] is True
     assert eq["total_return"] == pytest.approx(0.1)
+
+
+def test_trading_plan_offline_eval_disables_equal_weight_by_default(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    class _CalendarStub:
+        def is_trading_day(self, day: str) -> bool:
+            return True
+
+        def get_trading_days(self, start_date: str, end_date: str) -> SimpleNamespace:
+            del start_date
+            return SimpleNamespace(
+                trading_days=["2026-01-02"],
+                start_date="2026-01-02",
+                end_date=end_date,
+                source=SimpleNamespace(value="unit_test"),
+                cache_hit=False,
+                error_message=None,
+            )
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: _CalendarStub())
+    monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **kwargs: (kwargs["universe"], []))
+    def _fake_run_backtest_via_unified(_ue: Any, *, config: Any, strategy_instance: Any):
+        from share.contracts.unified_evaluator_schema import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+        del strategy_instance
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=0.2),
+            portfolio_history=[{"portfolio_value": 100_000.0}, {"portfolio_value": 120_000.0}],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [0.2], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+
+    plan_root = tmp_path / "plans"
+    _write_json(
+        plan_root / "2026-01-02" / "trading_plan_stable.json",
+        {"signals": [{"symbol": "000001.SZ", "target_position": 0.5}]},
+    )
+
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["stable"],
+        horizons=[1],
+        write=False,
+        index_symbol=None,
+    )
+
+    row = report["results"]["stable__1"]
+    eq = row["baselines"]["equal_weight"]
+    assert eq["diagnostic_only"] is True
+    assert eq["metrics"]["success"] is False
+    assert eq["metrics"]["reason"] == "equal_weight_diagnostic_disabled"
 
 
 def test_trading_plan_offline_eval_report_includes_rolling20_payload(monkeypatch, tmp_path: Path) -> None:

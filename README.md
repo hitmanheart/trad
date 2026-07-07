@@ -303,7 +303,7 @@
       - 证据补样本必须走 governed-safe `replay_weekly` 纪律；具体命令与验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md` 和 `tools/readme-tools.md`。
 - Team/default 交易团队权重门控（fair25d-only）
   - 背景：MarketEnv policy producer 已删除，避免绕过 fair25d-only 主权重链。
-    - 正式语义：不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重；Team Gate/trader 机会分配以 fair25d offline_eval 权重为准。
+    - 正式语义：不读取 `market_env_trader_weight_policy_last.json` 来改变 default/team 信号融合权重；Team Gate/trader 机会分配以 fair25d offline_eval 中各 trader 自身收益/回撤证据为准，不再用 `candidate - equal_weight` 作为默认主信号。
     - 不再提供 `off|shadow|apply` 正式配置开关；旧 `market_env_weight_policy_mode=apply|shadow` 请求统一 no-op。
     - Team Gate 长窗研究固定按 fair25d/current no-op 口径。
   - UI（只读面板）：可在 Web UI 的"交易开关"页面查看当前状态与其影响（避免靠人记开关）。
@@ -338,7 +338,8 @@
     - 本地行情预检：`runtime_data/local_market_data_preflight_last.json`（计划生成过程中写入）
     - 页面/人工读板口径补充：交易计划正式 current / workflow-visible / research-only 文件边界统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`；`data_cache/data_update_history/*trader_plan_export*.json` 只回答“当日日工作流/补跑任务是否成功”。两者必须分开读；若出现“正式 current 计划已存在，但当日日工作流主任务失败”，页面必须明确标成“后补恢复”或“任务失败待核对”，不得直接当成“今日正式计划缺失”。
   - 周末证据链（scheduled-only；未运行时可能不存在）：
-    - 离线评估（sun 04:10）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
+    - 离线评估（sun 04:10）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）；只回放已有正式交易计划并刷新 fair25d 权重证据，不训练 RL，也不重算所有模型；同 universe `equal_weight` 默认不跑，仅人工显式诊断时启用
+    - fair25d 研究基线补洞（tue-sat 03:05）：仅轻量检查生产/研究 current-incumbents fair25d 是否落后最新完成交易日超过 3 个交易日；触发时只补 `research_current_incumbents_fair25d_<YYYYMMDD>_200kacct` 隔离研究链，不训练 RL、不覆盖正式 `trading_plan_offline_eval_last.json`
     - TradeGate 对照（每月 1 日 04:30）：`runtime_data/trade_gate_offline_compare_last.json`（+ history）
     - 晋升证据（通常由离线评估链路派生）：`runtime_data/promotion_evidence_last.json`（+ history）
     - 周评审一键治理产物（sun 05:40）：`runtime_data/weekly_governance_review_last.json`（+ history）
@@ -367,7 +368,7 @@
     - 手工正式训练兼容汇总：`runtime_data/tmp/rl_manual_compat_training_last.json`（新 run 只刷新这一路径；`rl_high_budget_training_last.json` 仅作旧读链兼容）
     - 奖励回归最新报告：`runtime_data/tmp/rl_reward_regression_last.json`
   - 正式训练入口：
-    - 真正训练主链始终是 `zservices/training/rl_training_runtime.py`；周期训练由 `tools/run_rl_training_from_schedule.py` 读取 `config/training_schedule.json`，手工正式训练兼容入口是 `tools/run_rl_manual_compat_training.py`。
+    - 真正训练主链始终是 `zservices/training/rl_training_runtime.py`；默认自动 RL 周训已暂停，`config/training_schedule.json` 的 4 个正式 trader 默认 `enabled=false`，手工正式训练兼容入口是 `tools/run_rl_manual_compat_training.py`。
     - 旧 CLI `tools/run_rl_high_budget_training.py` 仅保留为薄兼容壳；`shadow_reset`、`vector_env_*`、续训、PPO-only、reward_candidate 白名单和容器路由细节统一看 `docs/architecture/RL_TRAINING_GOVERNANCE.md`、`docs/howto/rl_training_workspace.md` 与 `docs/architecture/RL_MAINLINE_GUIDE.md`。
   - 训练进度与读板：
     - 运行中看 `runtime_data/tmp/active_training_tasks.json`；`runtime_data/tmp/rl_training_progress/<run_id>.json` 只是可重建进度快照，不能单独证明后台还在训练。

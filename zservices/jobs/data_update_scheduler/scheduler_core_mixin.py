@@ -749,6 +749,7 @@ class DataUpdateSchedulerCoreMixin:
             "monthly_trading_calendar_update": DataUpdateTaskType.TRADING_CALENDAR,
             "candidate_generation_governance": DataUpdateTaskType.CANDIDATE_GENERATION_GOVERNANCE,
             "trading_plan_offline_eval": DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+            "trading_plan_fair25d_baseline_refresh": DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
             "trade_gate_offline_compare": DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE,
             "team_gate_long_window_compare": DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
             "position_sizing_mode_offline_compare": DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE,
@@ -826,6 +827,17 @@ class DataUpdateSchedulerCoreMixin:
                 self.create_task(
                     task_type,
                     metadata={"schedule_job_id": str(job_id)},
+                )
+            elif job_id == "trading_plan_fair25d_baseline_refresh":
+                self.create_task(
+                    task_type,
+                    metadata={
+                        "schedule_job_id": str(job_id),
+                        "horizons": [25],
+                        "max_stale_trading_days": 3,
+                        "research_initial_cash": 200000.0,
+                        "runtime_channel_prefix": "research_current_incumbents_fair25d",
+                    },
                 )
             elif job_id == "weekly_governance_review":
                 # 仅标注为 scheduled job，方便 handler 记录/审计；不影响产物语义。

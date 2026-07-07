@@ -269,7 +269,7 @@
     - 人话：先判断"训练成绩单"是否像样，尤其要看手续费后收益和回撤，别只看表面收益。
   - **第 2 看：正式赚钱证据**
     - 文件：`runtime_data/trading_plan_offline_eval_last.json`
-    - 回答什么：当前交易计划相对 `equal_weight`（等权基线）是否真的更赚钱，回撤和换手是不是也更值钱。
+    - 回答什么：当前 4 个 trader / team 计划在最新 fair25d 窗口里的自身收益、回撤、换手和有效证据是否足够；`equal_weight` 只在人工显式诊断时作为参照，不是默认主锚点。
     - 人话：这是离"真实赚钱"最近的一层，正式业务结论优先看这里，不要先看训练 episode。
   - **第 3 看：是否允许晋级**
     - 文件：`runtime_data/promotion_evidence_last.json`
@@ -630,6 +630,7 @@
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
   - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（常见文件名固定优先读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，见 `docs/howto/team_gate_replay.md`）
   - 正式赚钱结论只认：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。
+  - 同 universe `equal_weight` 默认不再自动生成；需要诊断时必须人工显式启用，产物中的 `baselines.equal_weight.diagnostic_only=true` 不得读成资金权重主证据。
   - `weekly_s1_s3_readonly_probe` 已降级为临时诊断：默认继续看 `trading_plan_brief_last.json` 的 `market_breadth_crosscheck / stable_env_shadow_summary`；只有排查"brief 已新但 weekly 仍旧"时才使用该探针。禁止把它当成正式 weekly 刷新、review_case_pack 上游、UI 长期入口、调参、仓位或模型接线证据。
   - 自 `2026-03-21` 起，若统一评估主链已提供 `profitability_after_fee / turnover_cost_ratio / profitable_month_ratio_20d` 等补充指标，可以作为"更贴真钱的人话读板"参考；但它们仍是对 `offline_eval + promotion_evidence + phase25` 的补强，不替代正式放行结论。
   - 自 `2026-05-28` 起，训练 compare/model gate 的正式主收益锚优先改为 `rolling_20d_profitability_after_fee`：

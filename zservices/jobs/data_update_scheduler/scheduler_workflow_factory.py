@@ -457,32 +457,13 @@ class SchedulerWorkflowFactory:
             dependent_tasks=[],
         )
 
-        task_training_runner = DataUpdateTask(
-            task_id=f"{workflow_id}_training_schedule_runner",
-            task_type=DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER,
-            priority=TaskPriority.NORMAL,
-            max_retries=1,
-            metadata={
-                "workflow_id": workflow_id,
-                "step": 3,
-                "step_name": "训练计划执行器",
-                "estimated_duration_minutes": 1,
-                "as_of_date": as_of_date,
-                "training_chain_source": "weekly_env_training_workflow",
-                "require_sector_env_calibration_ready": True,
-            },
-            depends_on=[task_sector_env.task_id],
-            dependent_tasks=[],
-        )
-
         task_market_env.dependent_tasks = [task_sector_env.task_id]
-        task_sector_env.dependent_tasks = [task_training_runner.task_id]
+        task_sector_env.dependent_tasks = []
 
         self._queue_task(task_market_env)
         pending = self._ensure_pending_workflow_tasks()
         with self._host.lock:
             pending[task_sector_env.task_id] = task_sector_env
-            pending[task_training_runner.task_id] = task_training_runner
 
     def create_weekly_lgbm_training_workflow(self) -> None:
         logger.info("=" * 60)

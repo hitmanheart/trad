@@ -41,6 +41,11 @@ def main() -> int:
         default="ack by operator (weekend offline eval manual run)",
         help="写入 manual_review_ack.json 的备注（facts-only 审计信息）。",
     )
+    ap.add_argument(
+        "--include-equal-weight-diagnostic",
+        action="store_true",
+        help="人工显式启用同 universe 等权诊断参照；默认不跑等权基线。",
+    )
     args = ap.parse_args()
 
     from share.types.business.data_types import DataUpdateTaskType
@@ -58,6 +63,7 @@ def main() -> int:
             "force_rerun": True,
             # Tag as scheduled so weekly-only auto-apply paths run.
             "schedule_job_id": "trading_plan_offline_eval",
+            "include_equal_weight_diagnostic": bool(args.include_equal_weight_diagnostic),
         },
     )
 

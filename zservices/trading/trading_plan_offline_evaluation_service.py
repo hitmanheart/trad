@@ -1,7 +1,7 @@
 """
 文件路径：zservices/trading/trading_plan_offline_evaluation_service.py
 文件名：trading_plan_offline_evaluation_service.py
-主要功能/职责：基于本地落盘的 trading_plan 信号（SSOT），生成可回放的离线评估报告（A: 现金基线；B: 同 universe 等权；C: 指数可选）。
+主要功能/职责：基于本地落盘的 trading_plan 信号（SSOT），生成可回放的离线评估报告；默认刷新 fair25d 当前 trader 表现，等权仅作人工显式诊断。
 """
 
 from __future__ import annotations
@@ -528,6 +528,7 @@ def _build_window_end_plan_input_consistency_snapshot(
 
 @dataclass(frozen=True)
 class EqualWeightConfig:
+    enabled: bool = False
     target_gross_exposure: float = 1.0
     max_position_size: float = 0.1
 

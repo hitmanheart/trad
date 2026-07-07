@@ -36,6 +36,15 @@ def test_regular_schedule_does_not_carry_shadow_reset_switches() -> None:
         assert retired_keys.isdisjoint(node), f"{trader} regular schedule must not carry shadow reset switches"
 
 
+def test_regular_schedule_disables_automatic_rl_training_by_default() -> None:
+    schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
+
+    for trader in ("stable", "trend", "opportunistic", "explorer"):
+        node = schedule.get(trader) if isinstance(schedule, dict) else {}
+        assert isinstance(node, dict)
+        assert node.get("enabled") is False, f"{trader} automatic RL training must stay disabled by default"
+
+
 def test_regular_schedule_does_not_carry_vector_env_switches() -> None:
     schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
 

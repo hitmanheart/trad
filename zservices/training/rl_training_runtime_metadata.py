@@ -24,7 +24,7 @@ import math
 from collections.abc import Callable, Mapping, MutableMapping
 from datetime import date
 from pathlib import Path
-from typing import Any, Protocol, TypedDict
+from typing import Protocol, TypedDict
 
 import pandas as pd
 
@@ -62,6 +62,54 @@ READONLY_METADATA_EXCEPTIONS = (OSError, json.JSONDecodeError, TypeError, ValueE
 _LEGACY_ENV_FAMILY_ID = "single_symbol_episode_v1"
 _RL_REWARD_MODE_NET_FEE = "log_return_net_fee"
 JsonDict = dict[str, object]
+
+
+class RewardCandidatePack(TypedDict, total=False):
+    target_trader: str
+    algo_overrides: JsonDict
+    reward_shaping_config: JsonDict
+
+
+class RewardCandidatePackApplication(TypedDict, total=False):
+    status: str
+    pack_id: str
+    lane: str
+    target_trader: str
+    trader_type: str
+    applied_algo_override_keys: list[str]
+    applied_reward_shaping_keys: list[str]
+
+
+class RewardStateEffectiveMetadata(TypedDict):
+    reward_mode_eff: str
+    turnover_penalty_coef_eff: float
+    invalid_action_penalty_eff: float
+    preferred_holding_count_min_eff: int | None
+    preferred_holding_count_max_eff: int | None
+    holding_count_penalty_coef_eff: float
+    risk_pressure_reward_scale_eff: float
+    risk_pressure_semantics_eff: str
+    state_std_eff: str
+
+
+class AlgoOverrideRejection(TypedDict):
+    requested_value: object
+    reason: str
+
+
+class AlgoOverrideContractBase(TypedDict):
+    trader_type: str
+    algo_name: str
+    allowed_keys: list[str]
+    requested_keys: list[str]
+    accepted_keys: list[str]
+    accepted_overrides: JsonDict
+    rejected_overrides: dict[str, AlgoOverrideRejection]
+    status: str
+
+
+class AlgoOverrideContract(AlgoOverrideContractBase, total=False):
+    summary_line: str
 
 
 class _OptionalFundamentalAnalyzerResolver(Protocol):
@@ -192,7 +240,7 @@ class FineSelectionPolicy(TypedDict):
 
 # 设计提醒：下面各 pack 的多周期权重，只允许朝统一跨年目标窗口靠拢，
 # 不允许因为当前 RL 本体 run 偏短，就反过来把 trader 风格写窄。
-_REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, dict[str, Any]] = {
+_REWARD_CANDIDATE_PACK_OVERRIDES: dict[str, RewardCandidatePack] = {
     "opportunistic_reward_regression_v1": {
         "target_trader": "opportunistic",
         "algo_overrides": {
@@ -557,9 +605,9 @@ def _normalize_optimization_lane(raw: object) -> str:
 
 def _apply_reward_candidate_pack_overrides(
     *,
-    meta: dict[str, Any],
+    meta: MutableMapping[str, object],
     trader_type: str,
-) -> dict[str, Any]:
+) -> RewardCandidatePackApplication:
     lane = _normalize_optimization_lane(meta.get("optimization_lane"))
     pack_id = _safe_str(meta.get("optimization_pack_id"))
     if lane != "reward_candidate" or not pack_id:
@@ -568,7 +616,7 @@ def _apply_reward_candidate_pack_overrides(
             "pack_id": pack_id,
             "lane": lane,
         }
-    preset = dict(_REWARD_CANDIDATE_PACK_OVERRIDES.get(pack_id) or {})
+    preset = _REWARD_CANDIDATE_PACK_OVERRIDES.get(pack_id)
     if not preset:
         return {
             "status": "unregistered_pack",
@@ -585,14 +633,14 @@ def _apply_reward_candidate_pack_overrides(
             "target_trader": target_trader,
             "trader_type": tt,
         }
-    algo_overrides = dict(meta.get("algo_overrides") or {}) if isinstance(meta.get("algo_overrides"), dict) else {}
-    reward_shaping_config = (
-        dict(meta.get("reward_shaping_config") or {})
-        if isinstance(meta.get("reward_shaping_config"), dict)
-        else {}
+    raw_algo_overrides = meta.get("algo_overrides")
+    algo_overrides: JsonDict = dict(raw_algo_overrides) if isinstance(raw_algo_overrides, Mapping) else {}
+    raw_reward_shaping_config = meta.get("reward_shaping_config")
+    reward_shaping_config: JsonDict = (
+        dict(raw_reward_shaping_config) if isinstance(raw_reward_shaping_config, Mapping) else {}
     )
-    preset_algo_overrides = dict(preset.get("algo_overrides") or {})
-    preset_reward_shaping = dict(preset.get("reward_shaping_config") or {})
+    preset_algo_overrides: JsonDict = dict(preset.get("algo_overrides") or {})
+    preset_reward_shaping: JsonDict = dict(preset.get("reward_shaping_config") or {})
     for key, value in preset_algo_overrides.items():
         algo_overrides[str(key)] = value
     for key, value in preset_reward_shaping.items():
@@ -941,7 +989,7 @@ def _initialize_stock_behavior_feature_runtime(
 
 def _initialize_reward_and_state_effective_metadata(
     *,
-    meta: dict[str, Any],
+    meta: MutableMapping[str, object],
     seat_symbol_count: int,
     seat_target_position_buckets_eff: list[float],
     normalize_reward_mode_fn: _NormalizeRewardModeFn,
@@ -950,7 +998,7 @@ def _initialize_reward_and_state_effective_metadata(
     reward_mode_uses_rate_only_fee_reward_fn: _RewardModeUsesRateOnlyFeeRewardFn,
     formal_risk_pressure_reward_scale_cap: float,
     formal_holding_count_penalty_coef_cap: float,
-) -> dict[str, Any]:
+) -> RewardStateEffectiveMetadata:
     reward_mode_req = str(meta.get("reward_mode") or "").strip()
     reward_mode_eff = normalize_reward_mode_fn(reward_mode_req)
     turnover_penalty_coef_eff = max(0.0, safe_float_fn(meta.get("turnover_penalty_coef"), 0.0))
@@ -1061,6 +1109,7 @@ def _initialize_reward_and_state_effective_metadata(
     meta["state_standardization_mode"] = state_std_eff
 
     meta["reward_mode_effective"] = str(reward_mode_eff)
+    raw_reward_shaping_config = meta.get("reward_shaping_config")
     meta["reward_params_effective"] = {
         "turnover_penalty_coef": float(turnover_penalty_coef_eff),
         "invalid_action_penalty": float(invalid_action_penalty_eff),
@@ -1074,8 +1123,8 @@ def _initialize_reward_and_state_effective_metadata(
         ),
         "seat_target_position_buckets": [float(x) for x in seat_target_position_buckets_eff],
         "reward_shaping_config": (
-            dict(meta.get("reward_shaping_config") or {})
-            if isinstance(meta.get("reward_shaping_config"), dict)
+            dict(raw_reward_shaping_config)
+            if isinstance(raw_reward_shaping_config, Mapping)
             else {}
         ),
     }
@@ -1218,9 +1267,9 @@ def _build_algo_override_contract(
     *,
     trader_type: str,
     algo_name: str,
-    overrides: dict[str, Any] | None,
+    overrides: Mapping[str, object] | None,
     allowed_keys: tuple[str, ...],
-) -> dict[str, Any]:
+) -> AlgoOverrideContract:
     requested = dict(overrides or {})
     return {
         "trader_type": str(normalize_trader_type(trader_type)),
@@ -1238,13 +1287,13 @@ def _apply_algo_overrides(
     *,
     trader_type: str,
     algo_name: str,
-    algo_cfg: dict[str, Any],
-    algo_overrides: dict[str, Any] | None,
+    algo_cfg: Mapping[str, object],
+    algo_overrides: Mapping[str, object] | None,
     algo_family_override: str,
     allowed_keys: tuple[str, ...],
     opportunistic_locked: bool = False,
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    overrides = algo_overrides if isinstance(algo_overrides, dict) else {}
+) -> tuple[JsonDict, AlgoOverrideContract]:
+    overrides: Mapping[str, object] = algo_overrides or {}
     out = dict(algo_cfg)
     override_contract = _build_algo_override_contract(
         trader_type=trader_type,
@@ -1283,6 +1332,9 @@ def _apply_algo_overrides(
             return
         if key not in allowed_keys:
             return
+        if not isinstance(raw, str | int | float):
+            _reject_override(key, reason="not_a_float", requested_value=raw)
+            return
         try:
             val = float(raw)
         except (TypeError, ValueError, OverflowError):
@@ -1314,6 +1366,9 @@ def _apply_algo_overrides(
         if raw is None:
             return
         if key not in allowed_keys:
+            return
+        if not isinstance(raw, str | int | float):
+            _reject_override(key, reason="not_an_int", requested_value=raw)
             return
         try:
             val = int(raw)

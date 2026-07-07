@@ -337,3 +337,135 @@ def test_refresh_arbitration_weights_loads_when_latest_is_stale(
         "explorer",
     ]
     assert task.metadata["trading_plan_arbitration_weights_refresh"]["generated"] is True
+
+
+def test_fair25d_baseline_refresh_skips_when_production_fair25d_is_current(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_trading_plan_offline_eval as mod,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir()
+    (runtime_dir / "trading_plan_offline_eval_last.json").write_text(
+        json.dumps(
+            {
+                "window_end": "2026-07-06",
+                "results": _required_weight_results(horizon=25, effective_status="ok"),
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            del start_date, end_date
+            return [f"2026-06-{day:02d}" for day in range(1, 31)] + [
+                "2026-07-01",
+                "2026-07-02",
+                "2026-07-03",
+                "2026-07-06",
+            ]
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    task = DataUpdateTask(
+        task_id="fair25d-skip",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={"as_of_date": "2026-07-06"},
+    )
+
+    plan = mod._build_fair25d_baseline_refresh_plan(task=task)
+
+    assert plan["should_generate"] is False
+    assert plan["reason"] == "production_fair25d_current_enough"
+    assert plan["production_lag_trading_days"] == 0
+
+
+def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_stale(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_trading_plan_offline_eval as mod,
+    )
+
+    monkeypatch.chdir(tmp_path)
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            del start_date, end_date
+            return [f"2026-06-{day:02d}" for day in range(1, 31)] + [
+                "2026-07-01",
+                "2026-07-02",
+                "2026-07-03",
+                "2026-07-06",
+            ]
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+
+    account_calls: dict[str, object] = {}
+
+    def _fake_build_research_account_snapshots(**kwargs):
+        account_calls["kwargs"] = dict(kwargs)
+        return {
+            "account_snapshot_root": "runtime_data/research_accounts/cash_200000_f25d20260706",
+            "snapshot_count": 25,
+        }
+
+    replay_calls: dict[str, object] = {}
+
+    def _fake_replay(**kwargs):
+        replay_calls["kwargs"] = dict(kwargs)
+        return {
+            "status": "ok",
+            "summary": "ok",
+            "artifacts": {"last": "runtime_data/production_aligned_replay_last__demo.json"},
+        }
+
+    monkeypatch.setattr(
+        "zservices.trading.max_position_size_offline_compare_service.build_research_account_snapshots",
+        _fake_build_research_account_snapshots,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.replay.index_service.generate_production_aligned_replay_report",
+        _fake_replay,
+    )
+    monkeypatch.setattr(
+        mod,
+        "_refresh_arbitration_weights_after_offline_eval",
+        lambda **kwargs: {"generated": True},
+    )
+
+    task = DataUpdateTask(
+        task_id="fair25d-generate",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "as_of_date": "2026-07-06",
+            "max_stale_trading_days": 3,
+            "research_initial_cash": 200000.0,
+        },
+    )
+
+    out = mod._execute_trading_plan_fair25d_baseline_refresh(
+        task=task,
+        trace_id="trace-fair25d",
+    )
+
+    assert out["generated"] is True
+    assert out["window_end"] == "2026-07-06"
+    assert account_calls["kwargs"]["initial_cash"] == 200000.0
+    assert len(account_calls["kwargs"]["days"]) == 25
+    replay_kwargs = replay_calls["kwargs"]
+    assert replay_kwargs["replay_mode"] == "rebuild_all_with_current_incumbents"
+    assert replay_kwargs["alignment_mode"] == "formal-current"
+    assert replay_kwargs["window_sampling"] == "latest_only"
+    assert replay_kwargs["horizons"] == [25]
+    assert replay_kwargs["write_last"] is False
+    assert replay_kwargs["runtime_channel"] == "research_current_incumbents_fair25d_20260706_200kacct"
+    assert task.metadata["trading_plan_fair25d_baseline_refresh"]["generated"] is True

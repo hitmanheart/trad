@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Any, Protocol, cast
 
 from zinfra.logging import get_logger
@@ -177,6 +178,330 @@ def _maybe_force_regenerate_for_required_weight_evidence(
         },
         dict(required_weight_evidence),
     )
+
+
+def _parse_iso_date(value: object) -> date | None:
+    try:
+        text = str(value or "").strip()
+        if not text:
+            return None
+        return date.fromisoformat(text[:10])
+    except (TypeError, ValueError):
+        return None
+
+
+def _evidence_window_lag_trading_days(
+    *,
+    trading_days: list[str],
+    latest_completed_day: str,
+    window_end: str | None,
+) -> int | None:
+    if not window_end:
+        return None
+    ordered = [str(x) for x in trading_days if str(x)]
+    if latest_completed_day not in ordered:
+        return None
+    latest_idx = ordered.index(latest_completed_day)
+    evidence_idx: int | None = None
+    for idx, day in enumerate(ordered):
+        if day <= str(window_end):
+            evidence_idx = idx
+    if evidence_idx is None:
+        return None
+    return int(max(0, latest_idx - evidence_idx))
+
+
+def _research_fair25d_payload_has_effective_evidence(payload: dict[str, Any]) -> bool:
+    results = _dict_or_empty(payload.get("results"))
+    if not results:
+        return False
+    for trader_type in _FORMAL_TEAM_TRADER_TYPES:
+        row = _dict_or_empty(results.get(f"{trader_type}__25"))
+        if not row:
+            return False
+        candidate = _dict_or_empty(row.get("candidate"))
+        candidate_metrics = _dict_or_empty(candidate.get("metrics"))
+        if not bool(candidate_metrics.get("success")):
+            return False
+        gate = _dict_or_empty(row.get("effective_25d_evidence"))
+        if str(gate.get("status") or "").strip().lower() == "ok":
+            continue
+        try:
+            expected = int(row.get("plan_days_expected") or 0)
+            present = int(row.get("plan_days_present") or 0)
+            coverage = float(row.get("plan_coverage_ratio") or 0.0)
+            missing_count = int(row.get("plan_missing_days_count") or 0)
+        except (TypeError, ValueError, OverflowError):
+            return False
+        if expected < 25 or present < 20 or coverage < 0.999 or missing_count != 0:
+            return False
+    return True
+
+
+def _find_latest_research_current_incumbents_fair25d() -> dict[str, Any]:
+    try:
+        from pathlib import Path
+
+        runtime_root = Path("runtime_data")
+        candidates: list[Path] = []
+        for pattern in (
+            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
+            "production_aligned_replay_runtime__research_current_incumbents_fair25d_*.json",
+        ):
+            for item in sorted(runtime_root.glob(pattern), key=lambda p: p.stat().st_mtime, reverse=True):
+                if item not in candidates:
+                    candidates.append(item)
+        for runtime_path in candidates:
+            runtime_payload = _try_read_json_dict(runtime_path)
+            request = _dict_or_empty(runtime_payload.get("request"))
+            if str(runtime_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
+                continue
+            if str(runtime_payload.get("phase") or "").strip().lower() not in {"finished", "done", ""}:
+                continue
+            if str(runtime_payload.get("alignment_mode") or request.get("alignment_mode") or "").strip() != "formal-current":
+                continue
+            if str(request.get("replay_mode") or "").strip() != "rebuild_all_with_current_incumbents":
+                continue
+            if str(request.get("window_sampling") or "").strip() != "latest_only":
+                continue
+            horizons = request.get("horizons")
+            if isinstance(horizons, list) and 25 not in [int(x) for x in horizons if str(x).strip().isdigit()]:
+                continue
+            report_last_path = str(runtime_payload.get("report_last_path") or "").strip()
+            if not report_last_path:
+                continue
+            replay_payload = _try_read_json_dict(report_last_path)
+            if str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
+                continue
+            offline_replay = _dict_or_empty(_dict_or_empty(replay_payload.get("results")).get("offline_eval_replay"))
+            items = offline_replay.get("items")
+            if not isinstance(items, list):
+                continue
+            for item in reversed(items):
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("status") or "").strip().lower() not in {"ok", "success"}:
+                    continue
+                artifacts = _dict_or_empty(item.get("artifacts"))
+                history_path = str(artifacts.get("history") or "").strip()
+                if not history_path:
+                    continue
+                offline_payload = _try_read_json_dict(history_path)
+                if not _research_fair25d_payload_has_effective_evidence(offline_payload):
+                    continue
+                return {
+                    "status": "ok",
+                    "window_end": str(item.get("window_end") or offline_payload.get("window_end") or ""),
+                    "runtime_path": str(runtime_path).replace("\\", "/"),
+                    "replay_last_path": str(Path(report_last_path)).replace("\\", "/"),
+                    "offline_eval_report_path": str(Path(history_path)).replace("\\", "/"),
+                    "account_snapshot_root": str(request.get("account_snapshot_root") or ""),
+                }
+    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS:
+        return {}
+    return {}
+
+
+def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> dict[str, Any]:
+    try:
+        from zservices.trading.calendar_service import get_calendar_service
+        from zservices.trading.trading_plan_offline_evaluation_service import OUT_LAST
+
+        explicit_as_of = _parse_iso_date(task.metadata.get("as_of_date"))
+        reference_day = explicit_as_of or date.today()
+        upper_day = reference_day if explicit_as_of is not None else reference_day - timedelta(days=1)
+        start_day = upper_day - timedelta(days=160)
+        trading_days = get_calendar_service().get_trading_dates(
+            start_day.isoformat(),
+            upper_day.isoformat(),
+        )
+        if len(trading_days) < 25:
+            return {
+                "should_generate": False,
+                "reason": "trading_calendar_insufficient_for_25d",
+                "trading_days_count": int(len(trading_days)),
+                "facts_only": True,
+            }
+        latest_completed_day = str(trading_days[-1])
+        selected_days = list(trading_days[-25:])
+        max_stale = int(task.metadata.get("max_stale_trading_days", 3) or 3)
+
+        production_payload = _try_read_json_dict(OUT_LAST)
+        production_required = _offline_eval_has_required_weight_evidence(
+            payload=production_payload,
+            trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
+            horizons=[25],
+        )
+        production_window_end = str(production_payload.get("window_end") or "")
+        production_lag = _evidence_window_lag_trading_days(
+            trading_days=trading_days,
+            latest_completed_day=latest_completed_day,
+            window_end=production_window_end,
+        )
+        if bool(production_required.get("ok")) and production_lag is not None and production_lag <= max_stale:
+            return {
+                "should_generate": False,
+                "reason": "production_fair25d_current_enough",
+                "latest_completed_trading_day": latest_completed_day,
+                "production_window_end": production_window_end,
+                "production_lag_trading_days": int(production_lag),
+                "max_stale_trading_days": int(max_stale),
+                "facts_only": True,
+            }
+
+        research = _find_latest_research_current_incumbents_fair25d()
+        research_window_end = str(research.get("window_end") or "")
+        research_lag = _evidence_window_lag_trading_days(
+            trading_days=trading_days,
+            latest_completed_day=latest_completed_day,
+            window_end=research_window_end,
+        )
+        if research and research_lag is not None and research_lag <= max_stale:
+            return {
+                "should_generate": False,
+                "reason": "research_current_incumbents_fair25d_current_enough",
+                "latest_completed_trading_day": latest_completed_day,
+                "research_window_end": research_window_end,
+                "research_lag_trading_days": int(research_lag),
+                "max_stale_trading_days": int(max_stale),
+                "research": dict(research),
+                "primary_production_fair25d": {
+                    "status": "insufficient_or_stale",
+                    "window_end": production_window_end,
+                    "lag_trading_days": production_lag,
+                    "required_weight_evidence": dict(production_required),
+                },
+                "facts_only": True,
+            }
+
+        runtime_channel = str(
+            task.metadata.get("runtime_channel")
+            or f"{task.metadata.get('runtime_channel_prefix') or 'research_current_incumbents_fair25d'}_"
+            f"{latest_completed_day.replace('-', '')}_200kacct"
+        )
+        return {
+            "should_generate": True,
+            "reason": "fair25d_baseline_stale_or_missing",
+            "latest_completed_trading_day": latest_completed_day,
+            "window_start": selected_days[0],
+            "window_end": selected_days[-1],
+            "selected_days": list(selected_days),
+            "horizons": [25],
+            "runtime_channel": runtime_channel,
+            "research_initial_cash": float(task.metadata.get("research_initial_cash", 200000.0) or 200000.0),
+            "max_stale_trading_days": int(max_stale),
+            "primary_production_fair25d": {
+                "status": "insufficient_or_stale",
+                "window_end": production_window_end,
+                "lag_trading_days": production_lag,
+                "required_weight_evidence": dict(production_required),
+            },
+            "latest_research_current_incumbents_fair25d": dict(research),
+            "latest_research_lag_trading_days": research_lag,
+            "facts_only": True,
+        }
+    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:
+        return {
+            "should_generate": False,
+            "reason": f"fair25d_baseline_refresh_precheck_error:{type(exc).__name__}",
+            "error": str(exc),
+            "facts_only": True,
+        }
+
+
+def _execute_trading_plan_fair25d_baseline_refresh(
+    *, task: DataUpdateTask, trace_id: str
+) -> dict[str, Any]:
+    plan = _build_fair25d_baseline_refresh_plan(task=task)
+    out: dict[str, Any] = {
+        "generated": False,
+        "precheck": dict(plan),
+        "facts_only": True,
+    }
+    if not bool(plan.get("should_generate")):
+        out["skipped"] = True
+        out["reason"] = str(plan.get("reason") or "")
+        task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
+        return out
+
+    try:
+        from zservices.trading.max_position_size_offline_compare_service import (
+            build_research_account_snapshots,
+        )
+        from zservices.trading.replay.index_service import generate_production_aligned_replay_report
+        from zservices.trading.trading_plan_offline_evaluation_service import OUT_LAST
+
+        selected_days = [str(x) for x in _list_or_empty(plan.get("selected_days"))]
+        if len(selected_days) < 25:
+            out["reason"] = "selected_days_insufficient_for_25d"
+            task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
+            return out
+        window_end = str(plan.get("window_end") or selected_days[-1])
+        account_snapshots = build_research_account_snapshots(
+            days=list(selected_days),
+            initial_cash=float(plan.get("research_initial_cash") or 200000.0),
+            fp_sha12=f"f25d{window_end.replace('-', '')}",
+            base_dir="runtime_data/research_accounts",
+        )
+        account_snapshot_root = str(account_snapshots.get("account_snapshot_root") or "")
+        if not account_snapshot_root:
+            out["reason"] = "research_account_snapshot_root_missing"
+            out["account_snapshots"] = dict(account_snapshots)
+            task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
+            return out
+
+        replay = generate_production_aligned_replay_report(
+            start_date=str(plan.get("window_start") or selected_days[0]),
+            end_date=window_end,
+            trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
+            horizons=[25],
+            replay_mode="rebuild_all_with_current_incumbents",
+            window_sampling="latest_only",
+            account_snapshot_root=account_snapshot_root,
+            write_reports=True,
+            write_last=False,
+            write_history=True,
+            cleanup_history=False,
+            refresh_derived=False,
+            dry_run=False,
+            prepare_only=False,
+            use_resume=True,
+            request_source="scheduler.trading_plan_fair25d_baseline_refresh",
+            runtime_channel=str(plan.get("runtime_channel") or ""),
+            alignment_mode="formal-current",
+            trace_id=str(trace_id),
+        )
+        status = str(replay.get("status") or "").strip().lower()
+        out.update(
+            {
+                "generated": status not in {"error"},
+                "status": str(replay.get("status") or ""),
+                "reason": str(replay.get("reason") or ""),
+                "window_end": window_end,
+                "runtime_channel": str(plan.get("runtime_channel") or ""),
+                "account_snapshots": dict(account_snapshots),
+                "replay_report_path": str(_dict_or_empty(replay.get("artifacts")).get("last") or ""),
+                "replay_summary": str(replay.get("summary") or ""),
+            }
+        )
+        _refresh_arbitration_weights_after_offline_eval(
+            task=task,
+            report=_try_read_json_dict(OUT_LAST),
+            trace_id=trace_id,
+            trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
+        )
+        task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
+        return out
+    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:
+        out.update(
+            {
+                "generated": False,
+                "reason": f"fair25d_baseline_refresh_error:{type(exc).__name__}",
+                "error": str(exc),
+            }
+        )
+        task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
+        return out
 
 
 def _refresh_arbitration_weights_after_offline_eval(
@@ -448,13 +773,18 @@ def _execute_trading_plan_offline_eval(
     """TradingPlan 离线评估证据任务（周末定时跑；不改变交易行为）。
 
     目标：
-    - 基于 reports/trader_plans 的落盘计划信号（signals）回放，生成 A/B 基线对照报告；
-    - A: 现金基线（全程空仓）；B: 同 universe 等权；C: 指数基线可选（无成本口径）；
+    - 基于 reports/trader_plans 的落盘计划信号（signals）回放，刷新当前 4 trader fair25d 表现证据；
+    - 现金/指数可作为只读参照；同 universe 等权仅在人工显式诊断时启用，不作为默认自动证据；
     - 产物落盘为 SSOT：runtime_data/trading_plan_offline_eval_last.json（+history）；
     """
     try:
+        if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_fair25d_baseline_refresh":
+            _execute_trading_plan_fair25d_baseline_refresh(task=task, trace_id=trace_id)
+            return True
+
         from zservices.trading.trading_plan_offline_evaluation_service import (
             OUT_LAST,
+            EqualWeightConfig,
             generate_trading_plan_offline_evaluation_report,
             should_generate_new_offline_eval,
         )
@@ -593,6 +923,9 @@ def _execute_trading_plan_offline_eval(
         report = generate_trading_plan_offline_evaluation_report(
             horizons=[int(x) for x in horizons],
             trader_types=[str(x) for x in trader_types] if isinstance(trader_types, list) else None,
+            equal_weight=EqualWeightConfig(
+                enabled=bool(task.metadata.get("include_equal_weight_diagnostic"))
+            ),
             write=True,
         )
         _refresh_arbitration_weights_after_offline_eval(

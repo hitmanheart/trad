@@ -1284,6 +1284,8 @@ def generate_trading_plan_offline_evaluation_report(
                 slippage=float(cost.slippage),
             ),
             "equal_weight": {
+                "enabled": bool(ew_cfg.enabled),
+                "diagnostic_only": True,
                 "target_gross_exposure": float(ew_cfg.target_gross_exposure),
                 "max_position_size": float(ew_cfg.max_position_size),
             },
@@ -1632,10 +1634,17 @@ def generate_trading_plan_offline_evaluation_report(
             per["universe_size"] = int(len(universe))
 
             if not universe:
-                per["baselines"] = {
-                    "cash": {"metrics": {"success": False, "reason": "empty_universe"}},
-                    "equal_weight": {"metrics": {"success": False, "reason": "empty_universe"}},
-                }
+                per["baselines"] = {"cash": {"metrics": {"success": False, "reason": "empty_universe"}}}
+                if bool(ew_cfg.enabled):
+                    per["baselines"]["equal_weight"] = {
+                        "diagnostic_only": True,
+                        "metrics": {"success": False, "reason": "empty_universe"},
+                    }
+                else:
+                    per["baselines"]["equal_weight"] = {
+                        "diagnostic_only": True,
+                        "metrics": {"success": False, "reason": "equal_weight_diagnostic_disabled"},
+                    }
                 per["candidate"] = {"metrics": {"success": False, "reason": "empty_universe"}}
                 out["results"][key] = per
                 continue
@@ -1659,8 +1668,10 @@ def generate_trading_plan_offline_evaluation_report(
             )
 
             cash_by_date: dict[str, list[dict[str, Any]]] = {d: [] for d in days2}
-            eq_one_day = _svc_helper("_build_equal_weight_signals")(universe=universe, cfg=ew_cfg)
-            eq_by_date = {d: list(eq_one_day) for d in days2}
+            eq_by_date: dict[str, list[dict[str, Any]]] = {}
+            if bool(ew_cfg.enabled):
+                eq_one_day = _svc_helper("_build_equal_weight_signals")(universe=universe, cfg=ew_cfg)
+                eq_by_date = {d: list(eq_one_day) for d in days2}
 
             def _run_safe(
                 name: str,
@@ -1728,7 +1739,19 @@ def generate_trading_plan_offline_evaluation_report(
                     }
 
             per["baselines"]["cash"] = _run_safe("CashBaseline", cash_by_date)
-            per["baselines"]["equal_weight"] = _run_safe("EqualWeightBaseline", eq_by_date)
+            if bool(ew_cfg.enabled):
+                per["baselines"]["equal_weight"] = {
+                    **_run_safe("EqualWeightBaseline", eq_by_date),
+                    "diagnostic_only": True,
+                }
+            else:
+                per["baselines"]["equal_weight"] = {
+                    "diagnostic_only": True,
+                    "metrics": {
+                        "success": False,
+                        "reason": "equal_weight_diagnostic_disabled",
+                    },
+                }
             per["candidate"] = _run_safe("TradingPlanSignals", signals_by_date)
             if isinstance(per.get("candidate"), dict):
                 candidate_metrics = per["candidate"].get("metrics")

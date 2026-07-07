@@ -126,19 +126,14 @@ def test_workflow_factory_builds_weekly_env_workflow_serial_chain() -> None:
     root_task = host.queued[0]
     assert root_task.task_type == DataUpdateTaskType.MARKET_ENV_TRAINING
     assert root_task.metadata["model_scope"] == "market"
-    assert len(host.pending_workflow_tasks) == 2
+    assert len(host.pending_workflow_tasks) == 1
     sector_task = next(
         task
         for task in host.pending_workflow_tasks.values()
         if str(task.metadata.get("model_scope") or "") == "sector"
     )
-    runner_task = next(
-        task
-        for task in host.pending_workflow_tasks.values()
-        if task.task_type == DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER
-    )
     assert sector_task.depends_on == [root_task.task_id]
-    assert runner_task.depends_on == [sector_task.task_id]
+    assert sector_task.dependent_tasks == []
 
 
 def test_workflow_factory_trigger_dependent_tasks_checks_completion() -> None:

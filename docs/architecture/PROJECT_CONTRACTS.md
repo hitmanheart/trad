@@ -591,7 +591,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 正式选股主链固定为当前 `stock_selector_registry` 指向的 LGBM ranker；若 `lgbm_ranker_enabled=True` 但模型、registry、as_of_date、data_manager 或 stock pool 不可用，必须 fail-fast，禁止回旧规则继续产正式选股。旧规则选股 fallback 入口已退役，旧 `allow_legacy_traditional_fallback` 口径不得恢复或接入 scheduler 正式 `STOCK_SELECTION`。
   - 验收锚点：周训任务 metadata 包含 `auto_promotion`；`runtime_data/stock_selector_registry__global.json` 指向最新正式 manifest；`runtime_data/stock_selector_auto_promotion_last.json` 留下"已生效、待人工知悉"的通知快照。
 - 业务语义
-  - 只要是覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的正式周训，并且四个 trader 都成功产出模型，就允许自动晋级。
+  - 只要是覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的正式 LGBM 周训，并且四个 trader 都成功产出模型，就允许自动晋级；RL 自动周训默认已暂停，RL 候选仍必须走统一冠军替换门。
   - 跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须在 UI 给出"已知悉"通知。
   - UI 的 ack 仅表示"人已看到"，不阻塞已生效版本，也不回退已生效版本。
   - `style_fit shadow` 当前只保留监督式路线；当前版本、训练、metadata、失败回退和读板纪律的人读总表统一看 `docs/architecture/MODEL_VERSION_REGISTRY.md`，动态实验结论统一看 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。
@@ -704,7 +704,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 验收边界：Docker 测试只证明读板和训练服务未破坏，不表示正式交易主裁决已放权。
 - 主门禁
   - 正式自动晋级主门禁优先看最近 `8` 周上下文。
-  - MoE weekly compare、MoE training/canary 枚举与 `MoESelector` 调度条目均只按历史退役事实理解；禁止恢复为 `12` 个月正式晋级门禁、默认研究入口或训练入口。当前正式周训只认 4 个 trader 的 RL/LGBM 主链。
+  - MoE weekly compare、MoE training/canary 枚举与 `MoESelector` 调度条目均只按历史退役事实理解；禁止恢复为 `12` 个月正式晋级门禁、默认研究入口或训练入口。当前自动周训只保留 4 个 trader 的 LGBM 主链；RL 自动周训默认暂停，需人工明确启动。
 - 信号生成（Signals）
   - canonical：`zservices/trading/signal_generation_service.py`
   - 输出契约（最小稳定口径）：CSV/DF 至少包含 `symbol` 与 `position_size`（供治理与下游
@@ -943,15 +943,16 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
             - 以上两个 root latest 只允许"覆盖 stable/trend/opportunistic/explorer 全量 trader 的正式任务"刷新。
             - 单 trader / 部分 trader 的 smoke、排障、定向验证任务，只允许写对应 `*_history/` 的 partial 后缀历史快照，不得覆盖 root latest，也不得覆盖同日期 canonical history。
           - optional facts-only field: `universe_exclusions`（选股阶段"停牌/不可交易"过滤摘要；生产快照通常是全局摘要，replay/backfill 可能是按 trader 分桶；仅用于诊断/解释，不得改变交易语义；计划生成会在 `diagnostics.universe_exclusions` 中透传）
-          - Weight evidence SSOT: `runtime_data/trading_plan_offline_eval_last.json` (+ history)
+        - Weight evidence SSOT: `runtime_data/trading_plan_offline_eval_last.json` (+ history)
         - Weighting rule (minimal, stable):
-          - Prefer horizon=60 metrics when available.
-          - Use relative performance vs equal_weight baseline as the primary signal for trader weights.
+          - Prefer configured fair window (`trading_plan_generation.offline_eval_horizon`，当前默认 fair25d) metrics when available.
+          - Use each trader's own fair-window `candidate.total_return` and `candidate.max_drawdown` as the primary cross-trader signal for money-facing weights.
+          - `equal_weight` is manual diagnostic only; it must not drive trader capital weights or final-plan entry priority.
           - Missing/invalid evaluation evidence MUST NOT silently trigger "candidate => equal-weight orders"; fallback is deterministic neutral trader weights + diagnostics (scores invalid => `no_signals`).
           - Staleness gate（强约束，facts-only safeguard）：若 `runtime_data/trading_plan_offline_eval_last.json.window_end`
             距离当前 `as_of_date` 超过 **10 个交易日**，必须忽略该权重证据（`arbitration_weights.reason=offline_eval_stale`），避免"过期评估"静默污染当日计划。
         - Long-only constraint (A股规则): generated signals MUST NOT contain negative `target_position`.
-    - 离线评估证据（强约束，A+B 基线）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
+    - 离线评估证据（强约束，默认 current-trader fair25d；等权仅人工诊断）：`runtime_data/trading_plan_offline_eval_last.json`（+ history）
       - 正式业务评估字段口径固定为：`offline_eval.candidate.metrics.total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor` + `execution_diagnostics.cost.turnover`；缺失字段允许为 `None`，但禁止在 UI/证据层私自再重算第二套。
       - 历史 UI 指标工具已退出现役发布口径；任何发布级结论不得再依赖这类辅助脚本产物。
     - governed artifacts（版本演进规则，强约束）
@@ -1933,6 +1934,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - history：`runtime_data/trading_plan_arbitration_weights_history/*.json`
   - 使用规则（强约束，赚钱语义优先）
   - Team Gate 权重计算采用 fair25d-only：只读取 `trading_plan_generation.offline_eval_horizon` 指定的公平对比窗口；scheduled offline-eval 默认也只持续跟踪该窗口。5/20/60 等其他窗口只有在显式诊断任务中才允许临时产出，且不得改变资金分配、席位预算或 trader 进入最终计划的机会。
+  - Team Gate 资金/席位权重默认不再要求或消费同 universe `equal_weight` 结果；`equal_weight` 只允许人工显式诊断时生成，并作为 `diagnostic_only` 参照保存。
   - fair25d 有效证据门（强约束）：`plan_coverage_ratio=1.0` 只表示计划文件齐，不表示 25d 交易证据充分；正式/研究 fair25d 都必须写 `effective_25d_evidence`。当 `signals_window.days_total < 25`、`days_with_any_signal < 20`、有效信号天数比例 `< 0.80`，或 `effective_25d_evidence.status != ok` 时，该 25d 结果只能作为不足告警/诊断事实，不得用于 Team Gate 权重、席位预算、UI 强弱结论、RL compare baseline 或“是否达到目标”的赚钱结论。
   - 权重证据读取优先级（强约束，避免生产样本不足误导）：先读生产链 `trading_plan_offline_eval_last/history` 的 fair25d；若生产 fair25d 因计划缺口、有效信号天数不足或 `effective_25d_evidence.status != ok` 不可用，则允许回退读取研究链 `research_current_incumbents_fair25d` 中 `formal-current + current incumbents + 20万账户 + latest_only + horizons=[25]` 的成对 replay/offline_eval；生产与研究均不可用时才等权保底。
   - 若离线评估证据满足新鲜度门槛（默认：`<= 10` 交易日滞后）且质量门槛满足：从该证据源计算权重并写入 weights SSOT，`meta.evidence_source` 必须标明 `production_fair25d` 或 `research_current_incumbents_fair25d`；
@@ -2648,7 +2650,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - schema 摘要（v1，字段语义一旦发布不得改写；只允许新增字段）
       - 必含元信息：`schema_version`、`generated_at`、`inputs.*`、`governed.window_end_latest`、`governed.window_ends_used`、`inputs.evidence_mode_overall`
         - `evidence_mode` 缺省规则（防脑裂）：离线评估 history 若未写 `inputs.evidence_mode`，默认视为 `real_weekly`；混合则为 `mixed`。
-      - 口径（必须唯一，贴近赚钱）：`edge = candidate.total_return - baseline.equal_weight.total_return`（扣费后；来自 offline_eval_history 的事实结果）
+      - 口径（explicit research-only）：默认维护已退役；若人工显式研究仍要计算 `edge = candidate.total_return - baseline.equal_weight.total_return`，必须先用显式诊断任务生成 `equal_weight`，且不得把该 edge 当作 Team Gate 资金权重主信号。
       - governed/paper 双通道（与校准层一致）
         - governed：只使用 governed-safe 子集（`real_weekly` + `replay_weekly`）计算，才允许驱动生产 enforce
         - paper：允许包含 backfill，用于研发对照/阈值校准
@@ -2669,7 +2671,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
   - 晋升证据：`runtime_data/promotion_evidence_last.json`（+ history），并记录人工 ack（例如 `runtime_data/promotion_ack_history.jsonl`）。
     - `profitability_gate` 当前正式语义（2026-04-23 起强约束）
       - 当前正式语义
-        - `profitability_gate` 保留"候选/主链是否比等权基线更赚钱"的收益健康信号，但只作为软提醒。
+        - `profitability_gate` 若存在显式等权诊断，保留"候选/主链是否比等权基线更赚钱"的收益健康软提醒；默认未生成等权诊断时必须读作 `insufficient_data / diagnostic_disabled`，不得反推主链失败。
         - 新人或 AI 看到 `runtime_data/promotion_evidence_last.json::profitability_gate.status=fail` 时，必须继续读取 `advisory_level / release_mode_guidance / attribution_status`；它只能指导发布方式和人工复核强度，不得单独写入 `recommendation.blockers / recommendation.capital_action_blockers`。
         - 最终收益会同时受候选池、模型、仓位、风控、执行约束、真实成交敞口影响；不得用单次或短窗 `profitability_gate_failed` 一票否决研发、诊断、H2 只读辅助或正式资金行为。
       - 稳定字段

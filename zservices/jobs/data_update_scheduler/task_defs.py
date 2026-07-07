@@ -122,7 +122,7 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, TaskParams] = {
     DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL: {
         "data_type": "governance",
         "use_full_market": False,
-        "description": "TradingPlan 离线评估证据生成（cash/equal_weight baseline）",
+        "description": "TradingPlan 离线评估证据生成（fair25d current trader evidence）",
     },
     DataUpdateTaskType.TRADE_GATE_OFFLINE_COMPARE: {
         "data_type": "governance",

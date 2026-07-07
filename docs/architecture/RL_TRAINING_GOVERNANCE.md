@@ -72,22 +72,22 @@
 
 ### 6.1 正式业务训练（长期保留）
 
-- 1）正式周训 `baseline`
+- 1）正式 schedule 训练 `baseline`（默认自动周训已暂停）
   - 入口：`tools/run_rl_training_from_schedule.py`
-  - 周期：每周；由 `training_schedule_runner` 每天检查，但当前 `config/training_schedule.json` 的 4 个正式 trader 固定 `day_of_week=SUN`
+  - 周期：默认不自动跑；当前 `config/training_schedule.json` 的 4 个正式 trader 保留参数配方但固定 `enabled=false`
   - 正式身份：是
   - 是否允许写正式冠军链：允许
   - 推荐容器：`scheduler_iofast`
   - 当前业务意义：
-    - 当前正式 RL 主脑默认来源；
-    - 负责持续刷新 incumbent（当前正式冠军）链。
+    - 保留可复用的正式训练参数基线；
+    - 需要人工明确发起时，仍按统一冠军替换门决定是否刷新 incumbent（当前正式冠军）链。
   - 当前默认优化口径：
     - `stable`：`optimization_lane=reward_candidate`，`optimization_pack_id=stable_reward_regression_v2`
     - `trend`：`optimization_lane=reward_candidate`，`optimization_pack_id=trend_reward_regression_v1_1`
     - `opportunistic`：`optimization_lane=reward_candidate`，`optimization_pack_id=opportunistic_reward_regression_v2a1`
     - `explorer`：`optimization_lane=reward_candidate`，`optimization_pack_id=explorer_reward_regression_v1_2`
   - 人话：
-    - 正式周训仍只有一条主线，但 4 个 trader 当前都已经读取批准后的 reward pack 默认配方，不再存在 `2` 个 baseline、`2` 个 reward_candidate 的过渡态。
+    - 正式训练仍只有一条主线，但默认不再每周自动训练；4 个 trader 当前都保留批准后的 reward pack 默认配方，不再存在 `2` 个 baseline、`2` 个 reward_candidate 的过渡态。
   - 当前窗口口径：
     - `window_days=80`
     - `recent_adaptation_window_days=30`
@@ -104,7 +104,7 @@
     - `stage2_timesteps=160000`
     - `formal_repeat_runs=2`
   - 人话：
-    - 这是每周给正式 RL 冠军续训/重训的主线，不能删，也不能和诊断入口混用。
+    - 这是正式 schedule 参数基线，不再是每周自动给冠军续训/重训的固定任务；需要训练时必须明确启动，且不能和诊断入口混用。
 
 - 2）手工正式训练兼容外壳（兼容旧称呼/旧文件名仍为 `high_budget`）
   - 入口：`tools/run_rl_manual_compat_training.py`
@@ -134,15 +134,15 @@
   - 人话：
     - 这是"给 RL 一次更大训练量"的手工兼容壳，不是新的训练主链。脚本名和部分汇总文件仍保留 `high_budget` 只是兼容旧读板，不代表系统里还有第二套正式训练方法。
 
-- 3）周期性 scratch challenger
-  - 入口：已接入正式调度与现有训练主链；继续复用正式训练内核，不另造第二条训练内核
-  - 周期：推荐起步 `每 6 周一次`
+- 3）scratch challenger（默认周期自动入口已退休）
+  - 入口：保留训练内核能力与历史产物识别；默认调度不再唤醒
+  - 周期：无默认周期；如需从零训练 challenger，必须人工明确发起
   - 正式身份：是（正式发布挑战者车道）
   - 是否允许写正式冠军链：允许参与正式冠军竞争，但必须先过统一冠军替换门
   - 推荐容器：`scheduler_iofast`
   - 当前业务意义：
-    - 周期性从零训练，专门防止冠军高原；
-    - 给当前 incumbent 一个"定期独立挑战者"。
+    - 作为人工专项训练方案，用于冠军长期高原后的明确挑战；
+    - 不再作为后台定期任务占用训练资源。
   - 当前窗口口径：
     - 首版推荐继续复用正式主线窗口，先确保和 incumbent 主线可比。
     - `periodic_scratch_challenger` 当前不得通过 research overrides 改写 `window_days / recent_adaptation_window_days / current_market_window_days`；formal challenger 必须继承 formal base schedule 的课程窗口，避免把 research long-cycle 课程混进正式挑战口径。
@@ -152,7 +152,7 @@
     - 默认沿用 base schedule 的 `formal_repeat_runs`（当前正式 schedule 为 `2`；只有 base schedule 未配时，脚本才兜底为 `1`）
     - 默认从零训练，不走 incumbent continue
   - 人话：
-    - 这是"定期从零开始练一个挑战者"，不是直接取消冠军制度。
+    - 这是"人工从零开始练一个挑战者"的能力，不是后台每 6 周自动跑；冠军制度仍由统一替换门保护。
 
 ### 6.1.1 统一冠军替换门（当前正式口径）
 
@@ -498,25 +498,27 @@
 
 - 周日固定链路
   - `market_env_training`：`03:40`
-  - `sector_env_training`：`03:55`
-  - `training_schedule_runner`：`04:00`
-  - `trading_plan_offline_eval`：`04:10`
+  - `sector_env_training`：`03:55`（若 `market_env_training` 已创建 weekly env workflow，独立入口会跳过）
+  - `trading_plan_offline_eval`：`04:10`（只回放已有计划并刷新 fair25d/offline-eval 证据）
   - `weekly_governance_review`：默认 cron 已停止；需要时人工/研究显式触发。
+
+- 交易日后凌晨轻量检查
+  - `trading_plan_fair25d_baseline_refresh`：`03:05 tue-sat`
+  - 只在生产 fair25d 与研究链 current-incumbents fair25d 都落后最新完成交易日超过阈值时，补一份 `20万账户 + formal-current + latest_only + horizons=[25]` 的隔离研究基线；不训练 RL、不覆盖正式 offline_eval latest、不重算所有模型。
 
 ### 7.2 RL 训练时间建议
 
-- 正式周训 `baseline`
-  - 跟随周日正式链，保持现状
+- 正式 schedule 训练 `baseline`
+  - 默认自动周训已暂停；需要训练时人工明确启动
 
 - 手工正式训练兼容外壳（兼容旧称呼 `高预算训练`）
   - 人话：这里说的是旧称呼兼容，不代表系统里仍存在名为“高预算训练”的独立正式方法。
   - 手动执行
   - 不建议与周日正式链同天抢资源
 
-- 周期性 scratch challenger
-  - 推荐 `每 6 周的周二 01:30`
-  - 当前已落地为：总调度 cron 周二 01:30 唤醒 + handler 按 `cadence_weeks=6` 放行
-  - 与周日正式周训至少错开 `24` 小时，推荐 `36` 小时以上
+- scratch challenger
+  - 默认周期自动入口已退休；需要从零 challenger 时人工明确启动
+  - 不建议与周日证据链或其他 RL 长任务同天抢资源
 
 - reward regression / shadow reset diagnostic / smoke
   - 继续手动按需
@@ -525,7 +527,7 @@
 ### 7.3 容器纪律
 
 - `scheduler_iofast`
-  - 负责 RL 长任务：正式周训、手工正式训练兼容外壳、scratch challenger、reward regression、shadow reset、smoke
+  - 负责 RL 长任务：手工正式训练兼容外壳、人工 schedule 训练、scratch challenger、reward regression、shadow reset、smoke
 
 - `scheduler`
   - 继续负责正式下载与常规写盘型调度
@@ -717,7 +719,7 @@
 - `RL训练总览`
   - 主看训练证据与训练家族状态；
   - 适合展示：
-    - 正式周训
+    - 正式 schedule 训练（默认自动周训已暂停）
     - 手工正式训练兼容外壳（兼容文件名仍为 `high_budget`）
     - reward regression 最近一次状态
     - 研究/诊断入口最近一次摘要
@@ -725,9 +727,9 @@
 - `周期工作台`
   - 主看"有没有按计划跑"；
   - 适合展示：
-    - 正式周训
+    - 正式 schedule 训练（仅人工/显式任务）
     - 手工正式训练兼容外壳（兼容文件名仍为 `high_budget`）
-    - 周期性 scratch challenger
+    - scratch challenger（默认周期自动入口已退休）
 
 - 当前结论：
   - 不需要新开 UI 页面；

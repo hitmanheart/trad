@@ -3665,6 +3665,75 @@
 - 未治理项及原因
   - 剩余 `rl_training_runtime_metadata.py` 动态类型主要集中在 reward candidate pack、reward/algo overrides、训练 basic params、fine selection policy、trader style profile、optimization context 等更靠近训练参数/风格/优化语义的区域；后续需要继续按独立专项治理，先看消费者和合同测试，不能为了计数直接改参数语义。
 
+### `rl_training_runtime_metadata.py` basic params / fine selection / optimization payload 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 basic training params、fine selection policy、trader style profile、optimization context、vector consistency 字段语义的前提下，继续收窄非 reward/algo 的训练 metadata payload 边界。
+- 治理内容
+  - no-write 复查确认本批覆盖 `_resolve_trader_rl_training_basic_params()`、`_resolve_fine_selection_policy()`、`_build_trader_style_profile()`、`_resolve_optimization_context()`、`_remove_optimization_context_compare_baseline()`、`_update_observation_and_vector_env_consistency()` 等 payload/helper，不修改 reward candidate pack 或 algo override 校验逻辑。
+  - 新增 `TraderTrainingBasicParams` 与 `FineSelectionPolicy` 两个 `TypedDict`，表达稳定字段结构。
+  - 将 fine selection、style profile、optimization context 等只读输入收窄为 `Mapping[str, object]`，返回值收窄为 `TypedDict` 或 `JsonDict`。
+  - 将 sector feature fallback 日期读取改为显式 JSON-like nested dict 收窄，避免 `.get()` 后直接链式读取。
+  - 将 vector consistency metadata 默认 payload 转为普通 mutable dict 后写入，保持原地更新行为。
+  - 补充 basic params/fine selection/style profile、optimization context/vector consistency 合同测试，并复用既有 optimization context 与 training schedule fine-selection 测试。
+- 验证结果
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime.py`、`rl_training_runtime_training_flow_helpers.py`、相关测试 targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime.py`、`rl_training_runtime_training_flow_helpers.py` targeted `mypy` 通过。
+  - Docker/app：basic params/fine selection/style profile、optimization context/vector consistency、remove baseline、baseline date backfill、training schedule fine-selection targeted `pytest` 通过，5 passed。
+- 影响面确认
+  - 不改变 window/seed/as_of_date/min_rows/device 默认值，不改变 fine selection ordered prefix 计算，不改变 style profile 字段口径，不改变 optimization context baseline 读取条件，不改变 vector consistency pass/fail 累积逻辑。
+  - 不改变模型 latest/history/manifest 指针、不改 artifact_store 写入策略、不改 registry 晋级、不改正式 scheduler/交易消费者、不改订单、仓位、资金、RL reward/observation/action。
+- 当前效果
+  - 本批 basic params / fine selection / style profile / optimization context / vector consistency helper 已不再暴露本批治理范围内的显式 `dict[str, Any]` 边界。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2560；`rl_training_runtime_metadata.py` 当前复查计数：10。
+- 未治理项及原因
+  - `rl_training_runtime_metadata.py` 剩余动态类型集中在 `_REWARD_CANDIDATE_PACK_OVERRIDES`、`_apply_reward_candidate_pack_overrides()`、`_build_algo_override_contract()`、`_apply_algo_overrides()`；这些直接解释 reward/algo 参数，后续应单独专项治理，先补参数合同测试，再考虑收窄类型。
+
+### `rl_training_runtime_metadata.py` reward/algo override 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 reward candidate pack 注入规则、reward effective 参数计算、algo override 白名单、接受/拒绝原因或正式训练默认值的前提下，收窄剩余 reward/algo 参数解释区的类型边界。
+- 治理内容
+  - no-write 复查确认本批只覆盖 `_REWARD_CANDIDATE_PACK_OVERRIDES`、`_apply_reward_candidate_pack_overrides()`、`_initialize_reward_and_state_effective_metadata()`、`_build_algo_override_contract()`、`_apply_algo_overrides()` 的 payload/type 外壳。
+  - 新增 `RewardCandidatePack`、`RewardCandidatePackApplication`、`RewardStateEffectiveMetadata`、`AlgoOverrideContract` 等 `TypedDict`，表达 pack、应用结果、reward effective state 和 override 留痕结构。
+  - 将原地写入的 `meta` 收窄为 `MutableMapping[str, object]`，只读 algo/reward 输入收窄为 `Mapping[str, object]`，返回值收窄为 `TypedDict` 或 `JsonDict`。
+  - 对 `reward_shaping_config`、float/int override 读取补显式类型判断，避免 `.get()` 后直接用动态对象转换，同时保持原有数值边界、白名单和拒绝原因不变。
+- 验证结果
+  - Docker/app：`rl_training_runtime_metadata.py` 与相关 reward/algo 测试 targeted `ruff` 通过。
+  - Docker/app：`rl_training_runtime_metadata.py`、`rl_training_runtime.py` targeted `mypy` 通过。
+  - Docker/app：reward candidate pack、baseline reward shaping disabled、minimal algo overrides、forced-continue/algo override 合同 targeted `pytest` 通过。
+  - `git diff --check` 通过。
+- 影响面确认
+  - 不改变 `optimization_lane`、`optimization_pack_id`、`target_trader` mismatch、`reward_shaping_config` 注入、`algo_overrides` 白名单、`accepted_overrides`、`rejected_overrides`、`summary_line` 或 reward effective 参数字段。
+  - 不改变模型 latest/history/manifest 指针、不改 artifact_store 写入策略、不改 registry 晋级、不改正式 scheduler/交易消费者、不改订单、仓位、资金、RL reward/observation/action。
+- 当前效果
+  - `rl_training_runtime_metadata.py` 显式 `dict[str, Any]` 已降为 0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2556。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`；`zservices` 其他文件仍有大量动态边界，后续应继续按正式交易关键链路优先、消费者清楚、测试可验证的专项节奏治理。
+
+### `stock_selection_lgbm_ranker_ssot_dataset_service.py` feature coverage gate 类型边界专项（2026-07-07，北京时间）
+
+- 我们想做什么
+  - 在不改变 SSOT ranker 样本生成、特征计算、label、split 或 LGBM 训练语义的前提下，收窄新增特征覆盖率门禁的报告 payload 类型边界。
+- 治理内容
+  - no-write 复查确认 `evaluate_new_feature_coverage_gate()` 只负责统计新增特征 non-NaN 覆盖率、区分 gated/skipped/unregistered/failing 特征，并把结果写入训练数据质量报告。
+  - 新增 `FeatureCoverageGateResult`、`SkippedNewFeaturePayload`、`FailingNewFeaturePayload` 等 `TypedDict`，表达门禁报告结构。
+  - 将 `feature_supply_registry` 从嵌套 `dict[str, Any]` 收窄为只读 `Mapping[str, Mapping[str, object]]`。
+  - 将 `_dict_str_any()` 收窄为 `JsonDict`，将未消费的动态 list helper 返回收窄为 `list[object]`。
+- 验证结果
+  - Docker/app：`stock_selection_lgbm_ranker_ssot_dataset_service.py` 与 feature coverage gate 测试 targeted `ruff` 通过。
+  - Docker/app：`stock_selection_lgbm_ranker_ssot_dataset_service.py`、`lgbm_training_runtime_ranker_config.py` targeted `mypy` 通过。
+  - Docker/app：`tests/unit/zservices/training/test_feature_coverage_gate.py` targeted `pytest` 通过，3 passed。
+- 影响面确认
+  - 不改变 `calc_feature_non_nan_ratio_by_col()` 计算方式、不改变 `min_non_nan_ratio` 边界、不改变 active/candidate feature skip 规则、不改变 failing feature 输出字段。
+  - 不改变模型 latest/history/manifest 指针、不改 LGBM 训练参数、不改样本构造主循环、不改正式 scheduler/交易消费者、不改订单、仓位、资金。
+- 当前效果
+  - `stock_selection_lgbm_ranker_ssot_dataset_service.py` 显式 `dict[str, Any]` 当前复查计数：103。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2551。
+- 未治理项及原因
+  - 本文件剩余动态类型主要集中在 SSOT 样本扫描主循环、feature row、stats 累积与多版本特征构造函数；这些直接影响训练样本形状，后续应继续按更小的 payload/helper 专项推进，不为计数直接重写主循环。
+
 ## 历史归档索引
 
 - 完整快照：`docs/tech_debt/archive/tech_debt_governance_full_2026_06_21.md`
