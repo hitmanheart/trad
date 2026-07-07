@@ -5,9 +5,54 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any
+from typing import Any, TypedDict
 
 from zservices.trading.trading_plan_generation_shared import effective_limits_module
+
+JsonDict = dict[str, object]
+
+
+class _PairwiseJaccardRow(TypedDict):
+    a: str
+    b: str
+    intersection: int
+    union: int
+    jaccard: float | None
+
+
+class _ConsensusCountStats(TypedDict):
+    scope: str
+    count: int
+    min: int | None
+    max: int | None
+    avg: float | None
+
+
+class _TeamSignalHomogeneityDiagnostic(TypedDict):
+    facts_only: bool
+    trader_count: int
+    symbol_count_by_trader: dict[str, int]
+    pairwise_jaccard: list[_PairwiseJaccardRow]
+    avg_pairwise_jaccard: float | None
+    max_pairwise_jaccard: _PairwiseJaccardRow | None
+    consensus_count_stats: _ConsensusCountStats
+
+
+class _TeamContributionRow(TypedDict):
+    trader: str
+    weight_used: float
+    contribution_score: float
+    contribution_pct: float
+    symbol_count: int
+
+
+class _TeamContributionSummary(TypedDict):
+    facts_only: bool
+    scope: str
+    chosen_symbol_count: int
+    method: str
+    total_weighted_score: float
+    by_trader: list[_TeamContributionRow]
 
 _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS = (
     AttributeError,
@@ -20,15 +65,24 @@ _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS = (
 )
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _dict_payload_or_raise(value: object) -> dict[str, Any]:
+def _float_or_zero(value: object) -> float:
+    try:
+        if isinstance(value, (str, bytes, bytearray, int, float)):
+            return float(value or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return 0.0
+
+
+def _dict_payload_or_raise(value: object) -> JsonDict:
     if isinstance(value, dict):
         return dict(value)
     if isinstance(value, Mapping):
@@ -38,18 +92,18 @@ def _dict_payload_or_raise(value: object) -> dict[str, Any]:
     raise TypeError("invalid_dict_payload")
 
 
-def _risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str, Any]:
+def _risk_trade_permissions(risk_hard_limits: Mapping[str, object] | None) -> JsonDict:
     helper = effective_limits_module()._risk_trade_permissions
-    result = helper(risk_hard_limits)
+    result = helper(dict(risk_hard_limits) if isinstance(risk_hard_limits, Mapping) else None)
     return _dict_or_empty(result)
 
 
-def _risk_blocks_all_order_building(risk_hard_limits: dict[str, Any] | None) -> bool:
+def _risk_blocks_all_order_building(risk_hard_limits: Mapping[str, object] | None) -> bool:
     helper = effective_limits_module()._risk_blocks_all_order_building
-    return bool(helper(risk_hard_limits))
+    return bool(helper(dict(risk_hard_limits) if isinstance(risk_hard_limits, Mapping) else None))
 
 
-def _build_team_account_exposure_error_diagnostic(exc: object) -> dict[str, Any]:
+def _build_team_account_exposure_error_diagnostic(exc: object) -> JsonDict:
     return {
         "facts_only": True,
         "status": "error",
@@ -63,7 +117,7 @@ def _build_team_account_exposure_error_diagnostic(exc: object) -> dict[str, Any]
     }
 
 
-def _build_team_seat_budget_error_diagnostic(exc: object) -> dict[str, Any]:
+def _build_team_seat_budget_error_diagnostic(exc: object) -> JsonDict:
     return {
         "facts_only": True,
         "status": "error",
@@ -79,7 +133,7 @@ def _build_team_seat_budget_error_diagnostic(exc: object) -> dict[str, Any]:
 
 def _resolve_team_seat_budget_trader_types(
     *,
-    plan_diagnostics: dict[str, Any],
+    plan_diagnostics: Mapping[str, object],
     trader_types: object,
 ) -> list[str]:
     budget_trader_types: list[str] = []
@@ -99,7 +153,7 @@ def _attach_team_account_exposure_and_seat_budget_diagnostics(
     account_config: object,
     trader_type: object,
     as_of_date: str,
-    signals_list: list[dict[str, Any]],
+    signals_list: list[JsonDict],
     trader_types: object,
     cfg: object,
     risk_hard_limits: object,
@@ -111,17 +165,18 @@ def _attach_team_account_exposure_and_seat_budget_diagnostics(
     ):
         return
 
-    account_exposure_snapshot: dict[str, Any] | None = None
+    account_exposure_snapshot: JsonDict | None = None
     try:
         from zservices.trading.team_account_exposure_service import (
             build_and_persist_team_account_exposure_snapshot,
         )
 
-        account_exposure_snapshot = build_and_persist_team_account_exposure_snapshot(
+        account_exposure_result = build_and_persist_team_account_exposure_snapshot(
             as_of_date=str(as_of_date),
             account_config=account_config,
             signals_list=list(signals_list),
         )
+        account_exposure_snapshot = _dict_or_empty(account_exposure_result)
         plan_diagnostics["team_account_exposure"] = dict(account_exposure_snapshot)
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
         plan_diagnostics["team_account_exposure"] = _build_team_account_exposure_error_diagnostic(exc)
@@ -156,7 +211,7 @@ def _attach_team_account_exposure_and_seat_budget_diagnostics(
         plan_diagnostics["team_seat_budget"] = _build_team_seat_budget_error_diagnostic(exc)
 
 
-def _build_market_env_error_diagnostics(*, exc: object, as_of_date: str) -> dict[str, dict[str, Any]]:
+def _build_market_env_error_diagnostics(*, exc: object, as_of_date: str) -> dict[str, JsonDict]:
     return {
         "market_env": {
             "status": "skipped",
@@ -181,7 +236,7 @@ def _build_data_freshness_error_diagnostic(
     exc: object,
     as_of_date: str,
     symbol_count: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "status": "skipped",
         "reason": f"data_freshness_error: {exc}",
@@ -238,7 +293,7 @@ def _resolve_data_freshness_symbol_sets(
 
 def _attach_data_freshness_diagnostic(
     *,
-    plan_diagnostics: dict[str, Any] | None,
+    plan_diagnostics: Mapping[str, object] | None,
     trading_plan: object,
     signals: object,
     shares_by_symbol: object,
@@ -248,7 +303,7 @@ def _attach_data_freshness_diagnostic(
     lookback_days: int,
     dedup_keep_order_func: Callable[[list[str]], list[str]],
     compute_local_ohlcv_freshness: Callable[..., Any],
-) -> dict[str, Any]:
+) -> JsonDict:
     out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
     freshness_symbol_sets = _resolve_data_freshness_symbol_sets(
         trading_plan=trading_plan,
@@ -284,7 +339,7 @@ def _attach_data_freshness_diagnostic(
     return out
 
 
-def _build_position_sizing_preview_error_diagnostic(*, exc: object, as_of_date: str) -> dict[str, Any]:
+def _build_position_sizing_preview_error_diagnostic(*, exc: object, as_of_date: str) -> JsonDict:
     return {
         "status": "skipped",
         "reason": f"position_sizing_preview_error: {exc}",
@@ -294,13 +349,13 @@ def _build_position_sizing_preview_error_diagnostic(*, exc: object, as_of_date: 
 
 def _attach_position_sizing_preview_diagnostic(
     *,
-    plan_diagnostics: dict[str, Any] | None,
+    plan_diagnostics: Mapping[str, object] | None,
     data_manager: object,
     signals: object,
     as_of_date: str,
     lookback_days: int,
     compute_local_volatility_evidence: Callable[..., Any],
-) -> dict[str, Any]:
+) -> JsonDict:
     out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
     try:
         if "position_sizing_preview" not in out:
@@ -351,9 +406,9 @@ def _build_per_trader_fail_fast_diagnostics(
     trader_diag: object = None,
     excluded_info: object = None,
     snapshot_universe_exclusions: object = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     if bool(has_snapshot):
-        out: dict[str, Any] = {
+        out: JsonDict = {
             "data_manager": {"reason": dm_reason},
             "trader": trader_diag,
         }
@@ -398,34 +453,33 @@ def _attach_trade_gate_diagnostic(
     return plan_diagnostics
 
 
-def _ensure_plan_diagnostics_dict(plan_diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+def _ensure_plan_diagnostics_dict(plan_diagnostics: JsonDict | None) -> JsonDict:
     return plan_diagnostics if isinstance(plan_diagnostics, dict) else {}
 
 
 def _attach_apply_mode_diagnostics(
     *,
-    plan_diagnostics: dict[str, Any] | None,
+    plan_diagnostics: JsonDict | None,
     bucket: str,
-    diag: dict[str, Any] | None,
+    diag: Mapping[str, object] | None,
     degradation_prefix: str,
     active_source_path: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     out = _ensure_plan_diagnostics_dict(plan_diagnostics)
-    out[bucket] = dict(diag or {})
+    diag_payload = dict(diag or {})
+    out[bucket] = diag_payload
     if active_source_path:
         out[f"{bucket}_active_source"] = {
             "status": "success",
             "path": str(active_source_path),
         }
     try:
-        req = str((diag or {}).get("apply_mode_requested") or "")
-        eff = str((diag or {}).get("apply_mode_effective") or "")
+        req = str(diag_payload.get("apply_mode_requested") or "")
+        eff = str(diag_payload.get("apply_mode_effective") or "")
         if req == "enforce" and eff != "enforce":
-            out.setdefault("degradation_events", [])
-            if isinstance(out.get("degradation_events"), list):
-                out["degradation_events"].append(
-                    f"{degradation_prefix}:{(diag or {}).get('reason') or 'degraded'}"
-                )
+            degradation_events = out.setdefault("degradation_events", [])
+            if isinstance(degradation_events, list):
+                degradation_events.append(f"{degradation_prefix}:{diag_payload.get('reason') or 'degraded'}")
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         pass
     return out
@@ -433,10 +487,10 @@ def _attach_apply_mode_diagnostics(
 
 def _attach_risk_context_to_plan_diagnostics(
     *,
-    plan_diagnostics: dict[str, Any] | None,
-    risk_hard_limits: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    if not isinstance(plan_diagnostics, dict) or not isinstance(risk_hard_limits, dict):
+    plan_diagnostics: JsonDict | None,
+    risk_hard_limits: Mapping[str, object] | None,
+) -> JsonDict | None:
+    if not isinstance(plan_diagnostics, dict) or not isinstance(risk_hard_limits, Mapping):
         return plan_diagnostics
     plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
     plan_diagnostics["risk_trade_permissions"] = _risk_trade_permissions(risk_hard_limits)
@@ -449,14 +503,14 @@ def _build_risk_recommendations_diagnostic(
     *,
     risk_hard_limits: object,
     market_env_cap_factor: float,
-) -> dict[str, Any]:
+) -> JsonDict:
     rh = risk_hard_limits if isinstance(risk_hard_limits, dict) else None
     ev = _dict_or_empty(_dict_or_empty(rh).get("evidence"))
     th = _dict_or_empty(ev.get("thresholds"))
 
     base_thresholds = dict(th) if th else {}
     base_src = "risk_hard_limits" if th else "missing"
-    base_max_pos = float(base_thresholds.get("max_position_size", 0.0) or 0.0)
+    base_max_pos = _float_or_zero(base_thresholds.get("max_position_size", 0.0))
     eff_max_pos = float(base_max_pos) * float(market_env_cap_factor)
 
     return {
@@ -477,14 +531,14 @@ def _build_risk_recommendations_diagnostic(
 
 def _attach_generation_context_diagnostics(
     *,
-    plan_diagnostics: dict[str, Any] | None,
+    plan_diagnostics: Mapping[str, object] | None,
     generation_limits_diag: object,
     market_env_evidence: object,
     market_env_trader_suggestions: object,
     risk_hard_limits: object,
     market_env_cap_factor: float,
     as_of_date: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     try:
         out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
         out["generation_limits"] = _dict_payload_or_raise(generation_limits_diag)
@@ -505,7 +559,7 @@ def _build_executable_orders_diagnostic(
     *,
     exec_diag: object,
     build_executable_orders_summary: Callable[..., Any],
-) -> dict[str, Any]:
+) -> JsonDict:
     try:
         if not isinstance(exec_diag, dict):
             raise TypeError("invalid_exec_diag")
@@ -524,14 +578,14 @@ def _build_executable_orders_diagnostic(
 
 def _attach_base_plan_diagnostics(
     *,
-    plan_diagnostics: dict[str, Any] | None,
+    plan_diagnostics: Mapping[str, object] | None,
     snapshot_universe_exclusions: object,
     portfolio_diag: object,
     risk_hard_limits: object,
     exec_diag: object,
     attach_snapshot_universe_exclusions_to_plan_diagnostics: Callable[..., Any],
     build_executable_orders_summary: Callable[..., Any],
-) -> dict[str, Any]:
+) -> JsonDict:
     out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
     out = attach_snapshot_universe_exclusions_to_plan_diagnostics(
         plan_diagnostics=dict(out),
@@ -572,7 +626,7 @@ def _attach_held_action_summary_diagnostics(
 def _attach_seat_ownership_summary_diagnostic(
     *,
     plan_diagnostics: object,
-    signals_list: list[dict[str, Any]],
+    signals_list: list[JsonDict],
     build_seat_ownership_summary_from_signals_list: Callable[..., Any],
 ) -> None:
     if isinstance(plan_diagnostics, dict) and "seat_ownership_summary" not in plan_diagnostics:
@@ -583,9 +637,9 @@ def _attach_seat_ownership_summary_diagnostic(
 
 def _attach_post_plan_facts_only_diagnostics(
     *,
-    plan_diagnostics: dict[str, Any] | None,
-    signals: dict[str, dict[str, Any]],
-    trading_plan: dict[str, Any],
+    plan_diagnostics: JsonDict | None,
+    signals: Mapping[str, Mapping[str, object]],
+    trading_plan: Mapping[str, object],
     account_config: object,
     trader_type: object,
     as_of_date: str,
@@ -609,7 +663,7 @@ def _attach_post_plan_facts_only_diagnostics(
     dedup_keep_order_func: Callable[[list[str]], list[str]],
     compute_local_ohlcv_freshness: Callable[..., Any],
     compute_local_volatility_evidence: Callable[..., Any],
-) -> dict[str, Any]:
+) -> JsonDict:
     signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
     signals_list, held_action_same_direction_assist_summary = attach_held_action_same_direction_assist_to_signals(
         signals_list=list(signals_list),
@@ -693,17 +747,17 @@ def _attach_post_plan_facts_only_diagnostics(
 
 def _attach_governed_artifact_facts_only_diagnostics(
     *,
-    plan_diagnostics: dict[str, Any] | None,
-    gov_signals: dict[str, dict[str, Any]],
+    plan_diagnostics: Mapping[str, object] | None,
+    gov_signals: Mapping[str, Mapping[str, object]],
     gov_exec_diag: object,
     trader_type: object,
     cfg: object,
     attach_held_action_same_direction_assist_to_signals: Callable[..., Any],
     attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., Any],
     build_seat_ownership_summary_from_signals_list: Callable[..., Any],
-) -> dict[str, Any]:
+) -> JsonDict:
     gov_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()]
-    gov_plan_diagnostics: dict[str, Any] = dict(plan_diagnostics or {})
+    gov_plan_diagnostics: JsonDict = dict(plan_diagnostics or {})
     gov_signals_list, gov_held_action_same_direction_assist_summary = (
         attach_held_action_same_direction_assist_to_signals(
             signals_list=list(gov_signals_list),
@@ -739,22 +793,20 @@ def _attach_governed_artifact_facts_only_diagnostics(
 
 def _surface_rebalance_scheduler_diagnostics(
     *,
-    plan_diagnostics: dict[str, Any] | None,
-    exec_diag: dict[str, Any] | None,
-) -> dict[str, Any]:
-    out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
+    plan_diagnostics: Mapping[str, object] | None,
+    exec_diag: Mapping[str, object] | None,
+) -> JsonDict:
+    out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, Mapping) else {}
     try:
-        rs = (exec_diag or {}).get("rebalance_scheduler") if isinstance(exec_diag, dict) else None
-        if isinstance(rs, dict):
+        rs = exec_diag.get("rebalance_scheduler") if isinstance(exec_diag, Mapping) else None
+        if isinstance(rs, Mapping):
             out["rebalance_scheduler"] = dict(rs)
             req = str(rs.get("apply_mode_requested") or "")
             eff = str(rs.get("apply_mode_effective") or "")
             if req == "enforce" and eff != "enforce":
-                out.setdefault("degradation_events", [])
-                if isinstance(out.get("degradation_events"), list):
-                    out["degradation_events"].append(
-                        f"rebalance_scheduler:{rs.get('reason') or 'degraded'}"
-                    )
+                degradation_events = out.setdefault("degradation_events", [])
+                if isinstance(degradation_events, list):
+                    degradation_events.append(f"rebalance_scheduler:{rs.get('reason') or 'degraded'}")
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
         pass
     return out
@@ -762,13 +814,13 @@ def _surface_rebalance_scheduler_diagnostics(
 
 def _attach_mainline_execution_diagnostics(
     *,
-    plan_diagnostics: dict[str, Any] | None,
-    seat_state_snapshot: dict[str, Any] | None,
+    plan_diagnostics: Mapping[str, object] | None,
+    seat_state_snapshot: Mapping[str, object] | None,
     enable_rebalance: bool,
-) -> dict[str, Any]:
-    out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
-    seats = seat_state_snapshot.get("seats") if isinstance(seat_state_snapshot, dict) else {}
-    seat_count = len(seats) if isinstance(seats, dict) else 0
+) -> JsonDict:
+    out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, Mapping) else {}
+    seats = seat_state_snapshot.get("seats") if isinstance(seat_state_snapshot, Mapping) else {}
+    seat_count = len(seats) if isinstance(seats, Mapping) else 0
     behavior_layers = [
         "team_gate",
         "trading_policy",
@@ -782,7 +834,7 @@ def _attach_mainline_execution_diagnostics(
         "status": "active",
         "formal_plan_context": "default_team_canonical",
         "order_affecting_layers": behavior_layers,
-        "seat_state_snapshot_consumed": bool(isinstance(seat_state_snapshot, dict)),
+        "seat_state_snapshot_consumed": bool(isinstance(seat_state_snapshot, Mapping)),
         "rebalance_scheduler_enabled": bool(enable_rebalance),
     }
     out["execution_constraint_layer"] = {
@@ -799,10 +851,10 @@ def _attach_mainline_execution_diagnostics(
 
 def _compute_team_signal_homogeneity(
     *,
-    per_trader_signals: dict[str, dict[str, dict[str, Any]]],
+    per_trader_signals: Mapping[str, Mapping[str, object]],
     ranked: list[tuple[str, float, int, float]],
     chosen: list[str],
-) -> dict[str, Any]:
+) -> _TeamSignalHomogeneityDiagnostic:
     """Compute lightweight homogeneity metrics for team signals (facts-only).
 
     Design:
@@ -816,9 +868,9 @@ def _compute_team_signal_homogeneity(
         for tr in traders
     }
 
-    pairs: list[dict[str, Any]] = []
+    pairs: list[_PairwiseJaccardRow] = []
     j_vals: list[float] = []
-    max_pair: dict[str, Any] | None = None
+    max_pair: _PairwiseJaccardRow | None = None
     for i, a in enumerate(traders):
         for b in traders[i + 1 :]:
             sa = sym_sets.get(a) or set()
@@ -826,7 +878,7 @@ def _compute_team_signal_homogeneity(
             inter = len(sa & sb)
             uni = len(sa | sb)
             j = float(inter) / float(uni) if uni > 0 else None
-            row = {
+            row: _PairwiseJaccardRow = {
                 "a": str(a),
                 "b": str(b),
                 "intersection": int(inter),
@@ -836,8 +888,9 @@ def _compute_team_signal_homogeneity(
             pairs.append(row)
             if j is not None:
                 j_vals.append(float(j))
-                if max_pair is None or float(j) > float(max_pair.get("jaccard") or 0.0):
-                    max_pair = dict(row)
+                max_pair_jaccard = max_pair["jaccard"] if max_pair is not None else None
+                if max_pair is None or float(j) > float(max_pair_jaccard or 0.0):
+                    max_pair = row
 
     # Consensus stats from ranked list (how many traders agree on each candidate).
     chosen_set = {str(s) for s in chosen if str(s)}
@@ -870,7 +923,7 @@ def _compute_team_contribution_summary(
     contribs: dict[str, list[tuple[str, float, float]]],
     chosen: list[str],
     weights_by_trader: dict[str, float],
-) -> dict[str, Any]:
+) -> _TeamContributionSummary | JsonDict:
     """Summarize which trader contributes how much to today's chosen symbols (facts-only)."""
     chosen_set = {str(s) for s in chosen if str(s)}
     if not chosen_set:
@@ -892,7 +945,7 @@ def _compute_team_contribution_summary(
             symbols_by_trader.setdefault(t, set()).add(str(sym))
             total += float(sc)
 
-    rows: list[dict[str, Any]] = []
+    rows: list[_TeamContributionRow] = []
     for tr in sorted({str(k) for k in weights_by_trader.keys()} | {str(k) for k in score_by_trader.keys()}):
         sc = float(score_by_trader.get(tr, 0.0))
         pct = float(sc) / float(total) if total > 0 else 0.0
@@ -906,7 +959,7 @@ def _compute_team_contribution_summary(
             }
         )
     rows.sort(
-        key=lambda x: (float(x.get("contribution_pct") or 0.0), float(x.get("contribution_score") or 0.0)),
+        key=lambda x: (float(x["contribution_pct"]), float(x["contribution_score"])),
         reverse=True,
     )
     return {

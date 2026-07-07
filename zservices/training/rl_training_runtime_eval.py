@@ -1117,8 +1117,8 @@ def _build_empty_eval_result_payload_from_state(
     )
 
 
-def _build_eval_risk_response_diagnostics(metrics_list: list[dict[str, Any]]) -> dict[str, Any]:
-    by_signal: dict[str, Any] = {}
+def _build_eval_risk_response_diagnostics(metrics_list: Sequence[Mapping[str, object]]) -> JsonDict:
+    by_signal: JsonDict = {}
     for signal in ("stop_loss", "take_profit"):
         seen_total = 0
         de_risking_total = 0
@@ -1128,26 +1128,22 @@ def _build_eval_risk_response_diagnostics(metrics_list: list[dict[str, Any]]) ->
         avg_ratio_weighted_count = 0
         for m in metrics_list:
             raw_payload = m.get("risk_response_summary")
-            payload = dict(raw_payload) if isinstance(raw_payload, dict) else {}
+            payload = dict(raw_payload) if isinstance(raw_payload, Mapping) else {}
             raw_nodes = payload.get("by_signal")
-            nodes = dict(raw_nodes) if isinstance(raw_nodes, dict) else {}
+            nodes = dict(raw_nodes) if isinstance(raw_nodes, Mapping) else {}
             raw_row = nodes.get(signal)
-            row = dict(raw_row) if isinstance(raw_row, dict) else {}
+            row = dict(raw_row) if isinstance(raw_row, Mapping) else {}
             if not row:
                 continue
-            seen = int(row.get("seen_count") or 0)
-            de_risking = int(row.get("de_risking_count") or 0)
-            holding = int(row.get("holding_risk_count") or 0)
-            adding = int(row.get("adding_risk_count") or 0)
+            seen = _int_or_default(row.get("seen_count"))
+            de_risking = _int_or_default(row.get("de_risking_count"))
+            holding = _int_or_default(row.get("holding_risk_count"))
+            adding = _int_or_default(row.get("adding_risk_count"))
             seen_total += int(seen)
             de_risking_total += int(de_risking)
             holding_total += int(holding)
             adding_total += int(adding)
-            avg_ratio = row.get("avg_de_risk_ratio")
-            try:
-                avg_ratio0 = float(avg_ratio) if avg_ratio is not None else None
-            except (TypeError, ValueError, OverflowError):
-                avg_ratio0 = None
+            avg_ratio0 = _float_or_none(row.get("avg_de_risk_ratio"))
             if avg_ratio0 is not None and seen > 0:
                 avg_ratio_weighted_sum += float(avg_ratio0) * float(seen)
                 avg_ratio_weighted_count += int(seen)
@@ -1184,15 +1180,15 @@ def _build_bucket_action_usage_summary(
     seat_env_family_id: str,
     bucket_action_space_family_id: str,
     seat_target_position_buckets: list[float],
-    bucket_action_counts: dict[str, Any],
+    bucket_action_counts: Mapping[str, object],
     bucket_action_total: int,
     bucket_target_bucket_id_sum: float,
     bucket_target_position_ratio_sum: float,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if str(env_family) != str(seat_env_family_id) or str(action_space_family) != str(bucket_action_space_family_id):
         return None
     counts = {
-        f"bucket_{idx}": int(bucket_action_counts.get(f"bucket_{idx}", 0) or 0)
+        f"bucket_{idx}": _int_or_default(bucket_action_counts.get(f"bucket_{idx}"))
         for idx in range(int(len(seat_target_position_buckets)))
     }
     total = int(bucket_action_total or 0)
@@ -1254,7 +1250,7 @@ def _build_continuous_action_usage_summary(
     continuous_upper_boundary_hit_count: int,
     continuous_target_position_ratio_sum: float,
     continuous_target_position_delta_abs_sum: float,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if str(env_family) != str(seat_env_family_id) or str(action_space_family) != str(continuous_action_space_family_id):
         return None
     total = int(continuous_action_count or 0)

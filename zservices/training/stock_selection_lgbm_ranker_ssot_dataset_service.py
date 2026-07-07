@@ -253,8 +253,8 @@ def _normalize_pandera_strictness(strictness: str | None) -> str:
     return _PANDERA_WARNING_ONLY
 
 
-def _sector_feature_to_ranker_row(sector_feature: object, *, include_rates: bool = False) -> dict[str, Any]:
-    row = {
+def _sector_feature_to_ranker_row(sector_feature: object, *, include_rates: bool = False) -> JsonDict:
+    row: JsonDict = {
         "sector_pct_change": getattr(sector_feature, "sector_pct_change", None),
         "sector_turnover_rate": getattr(sector_feature, "sector_turnover_rate", None),
         "sector_count": getattr(sector_feature, "sector_count", 0),
@@ -276,14 +276,14 @@ def _sector_feature_to_ranker_row(sector_feature: object, *, include_rates: bool
 
 
 def _merge_sector_summary_row(
-    sector_row: dict[str, Any] | None,
-    sector_summary_row: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    if isinstance(sector_summary_row, dict) and sector_summary_row:
+    sector_row: Mapping[str, object] | None,
+    sector_summary_row: Mapping[str, object] | None,
+) -> JsonDict | None:
+    if isinstance(sector_summary_row, Mapping) and sector_summary_row:
         out = dict(sector_row or {})
         out.update(sector_summary_row)
         return out
-    return sector_row
+    return dict(sector_row) if isinstance(sector_row, Mapping) else None
 
 
 def _iso_to_yyyymmdd(iso: str) -> str:
@@ -325,7 +325,7 @@ def _iter_stock_daily_snapshot_paths(
     return out
 
 
-def _read_daily_snapshot_csv_with_retry(path: Path) -> tuple[pd.DataFrame | None, dict[str, Any] | None]:
+def _read_daily_snapshot_csv_with_retry(path: Path) -> tuple[pd.DataFrame | None, JsonDict | None]:
     last_error: Exception | None = None
     for attempt in range(1, int(_DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS) + 1):
         try:
@@ -349,12 +349,31 @@ def _read_daily_snapshot_csv_with_retry(path: Path) -> tuple[pd.DataFrame | None
     }
 
 
-def _record_snapshot_read_success(stats: dict[str, Any]) -> None:
-    stats["snapshot_read_success_days"] = int(stats.get("snapshot_read_success_days") or 0) + 1
+def _int_or_zero(value: object) -> int:
+    if not isinstance(value, _FloatLike):
+        return 0
+    try:
+        return int(float(value or 0))
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
-def _record_snapshot_read_failure(*, stats: dict[str, Any], failure: dict[str, Any]) -> None:
-    stats["snapshot_read_failed_days"] = int(stats.get("snapshot_read_failed_days") or 0) + 1
+def _float_or_zero(value: object) -> float:
+    if not isinstance(value, _FloatLike):
+        return 0.0
+    try:
+        out = float(value or 0.0)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return float(out) if math.isfinite(out) else 0.0
+
+
+def _record_snapshot_read_success(stats: JsonDict) -> None:
+    stats["snapshot_read_success_days"] = _int_or_zero(stats.get("snapshot_read_success_days")) + 1
+
+
+def _record_snapshot_read_failure(*, stats: JsonDict, failure: Mapping[str, object]) -> None:
+    stats["snapshot_read_failed_days"] = _int_or_zero(stats.get("snapshot_read_failed_days")) + 1
     samples = stats.get("snapshot_read_failure_samples")
     if not isinstance(samples, list):
         samples = []
@@ -365,7 +384,7 @@ def _record_snapshot_read_failure(*, stats: dict[str, Any], failure: dict[str, A
                 "snapshot_file": str(failure.get("snapshot_file") or ""),
                 "error_type": str(failure.get("error_type") or ""),
                 "error_message": str(failure.get("error_message") or ""),
-                "attempts": int(failure.get("attempts") or 0),
+                "attempts": _int_or_zero(failure.get("attempts")),
             }
         )
     stats["snapshot_read_failure_samples"] = samples
@@ -401,10 +420,10 @@ def _resolve_stock_basic_dir() -> Path:
     return raw_root / "stock" / "basic"
 
 
-def _load_latest_stock_basic_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFrame, dict[str, Any]]:
+def _load_latest_stock_basic_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFrame, JsonDict]:
     """Load the latest stock_basic snapshot <= as_of_yyyymmdd (global_versioned)."""
     d = _resolve_stock_basic_dir()
-    diag: dict[str, Any] = {"dir": str(d).replace("\\", "/"), "path": "", "status": "missing"}
+    diag: JsonDict = {"dir": str(d).replace("\\", "/"), "path": "", "status": "missing"}
     if not d.exists():
         return pd.DataFrame(), diag
 
@@ -736,7 +755,7 @@ def _calc_features_from_state_v4(
     return feats
 
 
-def _resolve_market_env_feature_row(market_env_row: dict[str, Any] | None) -> dict[str, float]:
+def _resolve_market_env_feature_row(market_env_row: Mapping[str, object] | None) -> dict[str, float]:
     from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
         build_market_env_probability_observation_features,
@@ -750,9 +769,9 @@ def _resolve_market_env_feature_row(market_env_row: dict[str, Any] | None) -> di
             for name, value in zip(D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES, direct, strict=True)
         }
     probability_distribution = payload.get("probability_distribution")
-    if not isinstance(probability_distribution, dict):
+    if not isinstance(probability_distribution, Mapping):
         probability_distribution = payload.get("market_env_probability_distribution")
-    if not isinstance(probability_distribution, dict):
+    if not isinstance(probability_distribution, Mapping):
         raw_json = payload.get("market_env_probability_distribution_json")
         if isinstance(raw_json, str):
             try:
@@ -760,7 +779,7 @@ def _resolve_market_env_feature_row(market_env_row: dict[str, Any] | None) -> di
             except json.JSONDecodeError:
                 probability_distribution = None
     values = build_market_env_probability_observation_features(
-        probability_distribution=probability_distribution if isinstance(probability_distribution, dict) else None,
+        probability_distribution=dict(probability_distribution) if isinstance(probability_distribution, Mapping) else None,
         market_env_confidence=_safe_float(payload.get("market_env_confidence")),
         market_trend_direction=str(payload.get("market_trend_direction") or ""),
         market_volatility_state=str(payload.get("market_volatility_state") or ""),
@@ -928,7 +947,7 @@ def _calc_features_from_state_v7_sector_resonance_candidate(
     return feats
 
 
-def _resolve_large_order_flow_features(fund_flow_row: dict[str, Any] | None) -> dict[str, float]:
+def _resolve_large_order_flow_features(fund_flow_row: Mapping[str, object] | None) -> dict[str, float]:
     row = dict(fund_flow_row or {})
     buy_lg = _safe_float(row.get("buy_lg_amount"))
     buy_elg = _safe_float(row.get("buy_elg_amount"))
@@ -986,10 +1005,10 @@ def _calc_features_from_state_v8_large_order_flow_candidate(
     return feats
 
 
-def _resolve_structure_intent_features(structure_intent_row: dict[str, Any] | None) -> dict[str, float]:
+def _resolve_structure_intent_features(structure_intent_row: Mapping[str, object] | None) -> dict[str, float]:
     row = dict(structure_intent_row or {})
     raw_scores = row.get("structure_scores")
-    scores = _dict_str_any(raw_scores) if isinstance(raw_scores, dict) else row
+    scores = _dict_str_any(raw_scores) if isinstance(raw_scores, Mapping) else row
     return {
         "structure_pullback_quality": _safe_float(scores.get("pullback_quality")),
         "structure_distribution_risk_score": _safe_float(scores.get("distribution_risk_score")),
@@ -1323,13 +1342,13 @@ def _calc_r1_future_max_drawdowns_from_window(
 
 def _update_future_return_diag_acc(
     *,
-    stats: dict[str, Any],
+    stats: JsonDict,
     split: str,
     future_returns_by_horizon: dict[int, list[float]],
 ) -> None:
-    root = stats.get("_future_return_diag_acc") if isinstance(stats, dict) else None
-    split_node = root.get(str(split)) if isinstance(root, dict) else None
-    if not isinstance(split_node, dict):
+    root = stats.get("_future_return_diag_acc")
+    split_node = root.get(str(split)) if isinstance(root, Mapping) else None
+    if not isinstance(split_node, Mapping):
         return
     for horizon in _R1_FUTURE_RETURN_HORIZONS:
         values = future_returns_by_horizon.get(int(horizon)) or []
@@ -1339,19 +1358,19 @@ def _update_future_return_diag_acc(
         node = split_node.get(f"{int(horizon)}d")
         if not isinstance(node, dict):
             continue
-        node["future_return_sum"] = float(node.get("future_return_sum") or 0.0) + float(sum(valid))
-        node["future_return_count"] = int(node.get("future_return_count") or 0) + int(len(valid))
+        node["future_return_sum"] = _float_or_zero(node.get("future_return_sum")) + float(sum(valid))
+        node["future_return_count"] = _int_or_zero(node.get("future_return_count")) + int(len(valid))
 
 
 def _update_label_distribution_acc(
     *,
-    stats: dict[str, Any],
+    stats: JsonDict,
     split: str,
     label_values: list[float],
     pre_neutral_values: list[float] | None = None,
 ) -> None:
-    root = stats.get("_label_distribution_acc") if isinstance(stats, dict) else None
-    split_node = root.get(str(split)) if isinstance(root, dict) else None
+    root = stats.get("_label_distribution_acc")
+    split_node = root.get(str(split)) if isinstance(root, Mapping) else None
     if not isinstance(split_node, dict):
         return
     valid = [float(v) for v in list(label_values or []) if math.isfinite(float(v))]
@@ -1362,38 +1381,38 @@ def _update_label_distribution_acc(
     if pre_vals:
         pre_var = float(np.var(np.asarray(pre_vals, dtype=float)))
         post_var = float(np.var(np.asarray(valid, dtype=float)))
-        split_node["pre_neutral_variance_sum"] = float(split_node.get("pre_neutral_variance_sum") or 0.0) + float(pre_var)
-        split_node["post_neutral_variance_sum"] = float(split_node.get("post_neutral_variance_sum") or 0.0) + float(post_var)
-        split_node["variance_group_count"] = int(split_node.get("variance_group_count") or 0) + 1
+        split_node["pre_neutral_variance_sum"] = _float_or_zero(split_node.get("pre_neutral_variance_sum")) + float(pre_var)
+        split_node["post_neutral_variance_sum"] = _float_or_zero(split_node.get("post_neutral_variance_sum")) + float(post_var)
+        split_node["variance_group_count"] = _int_or_zero(split_node.get("variance_group_count")) + 1
 
 
-def _finalize_future_return_diag_stats(stats: dict[str, Any]) -> dict[str, Any]:
-    root = stats.pop("_future_return_diag_acc", None) if isinstance(stats, dict) else None
-    label_root = stats.pop("_label_distribution_acc", None) if isinstance(stats, dict) else None
-    out: dict[str, Any] = {}
-    if not isinstance(root, dict):
+def _finalize_future_return_diag_stats(stats: JsonDict) -> JsonDict:
+    root = stats.pop("_future_return_diag_acc", None)
+    label_root = stats.pop("_label_distribution_acc", None)
+    out: JsonDict = {}
+    if not isinstance(root, Mapping):
         stats["future_return_diagnostics"] = out
         stats["label_distribution_by_split"] = {}
         return stats
     for split, split_node in root.items():
-        if not isinstance(split_node, dict):
+        if not isinstance(split_node, Mapping):
             continue
-        split_out: dict[str, Any] = {}
+        split_out: JsonDict = {}
         for horizon_key, node in split_node.items():
-            if not isinstance(node, dict):
+            if not isinstance(node, Mapping):
                 continue
-            count = int(node.get("future_return_count") or 0)
-            total = float(node.get("future_return_sum") or 0.0)
+            count = _int_or_zero(node.get("future_return_count"))
+            total = _float_or_zero(node.get("future_return_sum"))
             split_out[str(horizon_key)] = {
                 "future_return_mean": (float(total / count) if count > 0 else None),
                 "future_return_count": int(count),
             }
         out[str(split)] = split_out
     stats["future_return_diagnostics"] = out
-    label_out: dict[str, Any] = {}
-    if isinstance(label_root, dict):
+    label_out: JsonDict = {}
+    if isinstance(label_root, Mapping):
         for split, split_node in label_root.items():
-            if not isinstance(split_node, dict):
+            if not isinstance(split_node, Mapping):
                 continue
             values = np.asarray(split_node.get("values") or [], dtype=float)
             values = values[np.isfinite(values)]
@@ -1416,10 +1435,10 @@ def _finalize_future_return_diag_stats(stats: dict[str, Any]) -> dict[str, Any]:
             pre_var_mean = None
             post_var_mean = None
             var_ratio = None
-            variance_group_count = int(split_node.get("variance_group_count") or 0)
+            variance_group_count = _int_or_zero(split_node.get("variance_group_count"))
             if variance_group_count > 0:
-                pre_var_mean = float(float(split_node.get("pre_neutral_variance_sum") or 0.0) / float(variance_group_count))
-                post_var_mean = float(float(split_node.get("post_neutral_variance_sum") or 0.0) / float(variance_group_count))
+                pre_var_mean = float(_float_or_zero(split_node.get("pre_neutral_variance_sum")) / float(variance_group_count))
+                post_var_mean = float(_float_or_zero(split_node.get("post_neutral_variance_sum")) / float(variance_group_count))
                 if pre_var_mean > 1e-12:
                     var_ratio = float(post_var_mean / pre_var_mean)
             label_out[str(split)] = {
@@ -1460,8 +1479,8 @@ def _build_feature_matrix_from_rows(group_rows: list[dict[str, Any]], feature_co
     return np.asarray(matrix, dtype=float)
 
 
-def _finalize_build_profile(profile: dict[str, dict[str, float]], *, total_seconds: float) -> dict[str, Any]:
-    phase_rows: list[dict[str, Any]] = []
+def _finalize_build_profile(profile: dict[str, dict[str, float]], *, total_seconds: float) -> JsonDict:
+    phase_rows: list[JsonDict] = []
     for phase, node in profile.items():
         if not isinstance(node, dict):
             continue
@@ -1475,7 +1494,7 @@ def _finalize_build_profile(profile: dict[str, dict[str, float]], *, total_secon
                 "avg_seconds": (float(seconds / calls) if calls > 0 else None),
             }
         )
-    phase_rows.sort(key=lambda item: float(item.get("seconds") or 0.0), reverse=True)
+    phase_rows.sort(key=lambda item: _float_or_zero(item.get("seconds")), reverse=True)
     return {
         "total_seconds": float(max(0.0, total_seconds)),
         "top_hotspots": phase_rows[:8],
@@ -2226,9 +2245,9 @@ def build_ssot_ranker_datasets_shared_scan(
     for tt, stats in list(stats_by_trader.items()):
         if isinstance(stats, dict):
             stats["shared_dataset_build_profile"] = {
-                "total_seconds": float(shared_build_profile.get("total_seconds") or 0.0),
-                "top_hotspots": [dict(item) for item in list(shared_build_profile.get("top_hotspots") or [])],
-                "phase_rows": [dict(item) for item in list(shared_build_profile.get("phase_rows") or [])],
+                "total_seconds": _float_or_zero(shared_build_profile.get("total_seconds")),
+                "top_hotspots": [dict(item) for item in _list_any(shared_build_profile.get("top_hotspots")) if isinstance(item, Mapping)],
+                "phase_rows": [dict(item) for item in _list_any(shared_build_profile.get("phase_rows")) if isinstance(item, Mapping)],
             }
             stats_by_trader[tt] = _finalize_future_return_diag_stats(stats)
     return parts_by_trader, stats_by_trader

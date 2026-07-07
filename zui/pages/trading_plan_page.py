@@ -716,6 +716,36 @@ def _style_training_alert_rows(rows: list[dict[str, Any]]) -> Any:
     return styler.applymap(_style_alert, subset=["训练提醒"])
 
 
+def _trader_type_sort_index(value: object) -> tuple[int, str]:
+    key = str(value or "").strip().lower()
+    try:
+        return (_EXPECTED_TRADER_TYPES.index(key), key)
+    except ValueError:
+        return (len(_EXPECTED_TRADER_TYPES), key)
+
+
+def _sort_rows_by_trader_type(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(rows, key=lambda row: _trader_type_sort_index(row.get("owner_trader")))
+
+
+def _style_action_order_rows(rows: list[dict[str, Any]]) -> Any:
+    df = pd.DataFrame(rows)
+    if df.empty or "动作" not in df.columns:
+        return df
+
+    def _row_style(row: pd.Series) -> list[str]:
+        action = str(row.get("动作") or "").strip().upper()
+        if any(marker in action for marker in ("买", "增", "NEW", "ADD", "BUY")):
+            style = "color: #dc2626; font-weight: 700;"
+        elif any(marker in action for marker in ("卖", "减", "清仓", "退出", "REDUCE", "CLEAR", "SELL")):
+            style = "color: #16a34a; font-weight: 700;"
+        else:
+            style = ""
+        return [style for _ in row]
+
+    return df.style.apply(_row_style, axis=1)
+
+
 def _humanize_fair25d_evidence_source(value: object) -> str:
     key = str(value or "").strip().lower()
     if not key:
@@ -2429,7 +2459,7 @@ class TradingPlanPage(ZBasePage):
     def _render_current_holdings_vs_plan_section(self, full_plan: dict[str, Any]) -> None:
         holdings = _load_current_holdings_readout()
         order_rows = _build_executable_order_summary_rows(full_plan)
-        holdings_rows = _as_dict_rows(holdings.get("rows"))
+        holdings_rows = _sort_rows_by_trader_type(_as_dict_rows(holdings.get("rows")))
         holdings_count = _int_or_default(holdings.get("row_count"), len(holdings_rows))
         plan_date_label = _format_cn_date_label(full_plan.get("display_date") or full_plan.get("date"))
         st.markdown("### 🧩 当前持仓和今日交易计划")
@@ -2469,35 +2499,38 @@ class TradingPlanPage(ZBasePage):
             st.markdown(f"#### 今日最终订单 {plan_date_label}")
             st.caption("这张表只显示今天真正会执行的订单；候选信号、RL 意图和目标仓位不在这里。")
             if order_rows:
+                display_rows = [
+                    {
+                        "动作": str(row.get("action") or "待定"),
+                        "股票": (
+                            (str(row.get("name") or "").strip() + " ")
+                            if str(row.get("name") or "").strip()
+                            else ""
+                        ) + str(row.get("symbol") or ""),
+                        "股数": int(float(row.get("quantity") or 0.0)) if row.get("quantity") not in {None, ""} else 0,
+                        "计划金额": _format_money_metric(row.get("value")),
+                        "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
+                    }
+                    for row in order_rows
+                    if isinstance(row, dict)
+                ]
                 st.dataframe(
-                    [
-                        {
-                            "动作": str(row.get("action") or "待定"),
-                            "股票": (
-                                (str(row.get("name") or "").strip() + " ")
-                                if str(row.get("name") or "").strip()
-                                else ""
-                            ) + str(row.get("symbol") or ""),
-                            "股数": int(float(row.get("quantity") or 0.0)) if row.get("quantity") not in {None, ""} else 0,
-                            "计划金额": _format_money_metric(row.get("value")),
-                            "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
-                        }
-                        for row in order_rows
-                        if isinstance(row, dict)
-                    ],
+                    _style_action_order_rows(display_rows),
                     use_container_width=True,
                     hide_index=True,
                 )
             else:
                 st.info("今天最终订单为空：不买、不卖、不调仓。")
-            self._render_team_gate_weight_strategy(full_plan)
+
+        self._render_team_gate_weight_strategy(full_plan)
 
     def _render_team_gate_weight_strategy(self, full_plan: dict[str, Any]) -> None:
         readout = _build_team_gate_weight_strategy_readout(full_plan)
         if not bool(readout.get("available")):
             return
 
-        st.markdown("##### 当前权重策略（最新公平窗口证据）")
+        st.markdown("#### 当前权重策略")
+        st.caption("最新公平窗口证据会影响资金权重、席位预算和 trader 进入最终计划的机会。")
         plan_generated_at = str(readout.get("plan_generated_at") or "").strip()
         if bool(readout.get("regularized")):
             original_top = str(readout.get("original_top") or "").strip()
@@ -2700,14 +2733,17 @@ class TradingPlanPage(ZBasePage):
             div[data-testid="stCaptionContainer"],
             div[data-testid="stMarkdownContainer"] p,
             div[data-testid="stDataFrame"] div,
+            div[data-testid="stDataFrame"] *,
             div[data-testid="stTable"] table,
             div[data-testid="stTable"] th,
             div[data-testid="stTable"] td {
-                font-size: 18px;
+                font-size: 18px !important;
+                line-height: 1.5;
             }
             div[data-testid="stDataFrame"] [role="gridcell"],
             div[data-testid="stDataFrame"] [role="columnheader"] {
-                font-size: 16px;
+                font-size: 18px !important;
+                line-height: 1.5;
             }
             </style>
             <div class="trading-plan-detail-font-tuning"></div>
@@ -2727,6 +2763,17 @@ class TradingPlanPage(ZBasePage):
 
         self._render_current_holdings_vs_plan_section(full_plan)
         st.markdown("---")
+        show_low_priority_sections = st.checkbox(
+            "显示开盘前总览和低频诊断",
+            value=False,
+            key=f"trading_plan_show_low_priority_sections_{self._plan_section_key_suffix(full_plan)}",
+            help="默认先显示当前持仓、今日最终订单和最新权重；勾选后再渲染候选摘要、开盘前总览、长期记忆、仓位原因和只读证据。",
+        )
+        if show_low_priority_sections is True:
+            self._render_low_priority_plan_sections(full_plan)
+
+    def _render_low_priority_plan_sections(self, full_plan: dict[str, Any]) -> None:
+        """渲染低频详情区；默认延后，避免拖慢交易计划首屏。"""
         self._render_trader_top3_candidates_summary(as_of_date=str(full_plan.get("date") or ""))
         st.markdown("---")
         market_breadth_crosscheck = _load_market_breadth_crosscheck_for_display()

@@ -12,6 +12,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 _GENERATE_TOP_LEVEL_FUNCTIONS = [
     "_apply_reentry_governance_to_risk_hard_limits",
     "_get_shared_risk_manager",
@@ -1317,6 +1319,93 @@ def test_attach_trade_gate_diagnostic_keeps_copy_contract() -> None:
     assert diagnostics == {"status": "ready"}
     assert gen._attach_trade_gate_diagnostic(plan_diagnostics=diagnostics, trade_gate=None) == diagnostics
     assert gen._attach_trade_gate_diagnostic(plan_diagnostics=None, trade_gate=trade_gate) is None
+
+
+def test_team_signal_homogeneity_and_contribution_summary_keep_readout_contract() -> None:
+    from zservices.trading import trading_plan_generation_service as svc
+
+    homogeneity = svc.compute_team_signal_homogeneity(
+        per_trader_signals={
+            "stable": {
+                "000001.SZ": {"raw_strength": 0.8},
+                "000002.SZ": {"raw_strength": 0.5},
+            },
+            "trend": {
+                "000001.SZ": {"raw_strength": 0.7},
+                "000003.SZ": {"raw_strength": 0.6},
+            },
+        },
+        ranked=[
+            ("000001.SZ", 0.8, 2, 1.5),
+            ("000002.SZ", 0.5, 1, 0.5),
+            ("000003.SZ", 0.6, 1, 0.6),
+        ],
+        chosen=["000001.SZ", "000002.SZ"],
+    )
+
+    assert homogeneity["facts_only"] is True
+    assert homogeneity["trader_count"] == 2
+    assert homogeneity["symbol_count_by_trader"] == {"stable": 2, "trend": 2}
+    assert homogeneity["pairwise_jaccard"] == [
+        {
+            "a": "stable",
+            "b": "trend",
+            "intersection": 1,
+            "union": 3,
+            "jaccard": 1.0 / 3.0,
+        }
+    ]
+    assert homogeneity["max_pairwise_jaccard"] == homogeneity["pairwise_jaccard"][0]
+    assert homogeneity["consensus_count_stats"] == {
+        "scope": "chosen",
+        "count": 2,
+        "min": 1,
+        "max": 2,
+        "avg": 1.5,
+    }
+
+    contribution = svc.compute_team_contribution_summary(
+        contribs={
+            "000001.SZ": [("stable", 0.8, 0.6), ("trend", 0.7, 0.4)],
+            "000002.SZ": [("stable", 0.5, 0.6)],
+        },
+        chosen=["000001.SZ", "000002.SZ"],
+        weights_by_trader={"stable": 0.6, "trend": 0.4, "explorer": 0.0},
+    )
+
+    assert contribution["facts_only"] is True
+    assert contribution["scope"] == "chosen_symbols"
+    assert contribution["chosen_symbol_count"] == 2
+    assert contribution["total_weighted_score"] == pytest.approx(1.06)
+    contribution_rows = contribution["by_trader"]
+    assert isinstance(contribution_rows, list)
+    assert contribution_rows[0] == {
+        "trader": "stable",
+        "weight_used": 0.6,
+        "contribution_score": pytest.approx(0.78),
+        "contribution_pct": pytest.approx(0.7358490566037735),
+        "symbol_count": 2,
+    }
+    assert contribution_rows[1] == {
+        "trader": "trend",
+        "weight_used": 0.4,
+        "contribution_score": pytest.approx(0.28),
+        "contribution_pct": pytest.approx(0.2641509433962264),
+        "symbol_count": 1,
+    }
+    assert contribution_rows[2] == {
+        "trader": "explorer",
+        "weight_used": 0.0,
+        "contribution_score": 0.0,
+        "contribution_pct": 0.0,
+        "symbol_count": 0,
+    }
+
+    assert svc.compute_team_contribution_summary(
+        contribs={},
+        chosen=[],
+        weights_by_trader={"stable": 0.6},
+    ) == {"facts_only": True, "reason": "no_chosen_symbols"}
 
 
 def test_attach_post_plan_facts_only_diagnostics_keeps_shell_contract() -> None:

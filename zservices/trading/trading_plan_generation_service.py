@@ -22,6 +22,7 @@ from __future__ import annotations
 # - Team diagnostics：trading_plan_generation_service_modules/trading_plan_generation_service_team_diagnostics.py
 # - Orders 构建：trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py
 import weakref
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, TypedDict
@@ -346,7 +347,7 @@ def _get_trading_plan_bool_config(
 def resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
     get_config_value: Any,
     cfg: TradingPlanGenerationConfig,
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[str, dict[str, object]]:
     explicit_value = get_config_value(
         "trading_plan_generation.rl_serving_readonly_candidate_shadow_field",
         None,
@@ -570,23 +571,24 @@ def normalize_iso_ymd(date_str: str) -> str | None:
 
 def compute_auto_exclusions_for_snapshot(
     *,
-    snapshot: dict[str, Any],
+    snapshot: Mapping[str, object],
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
     data_manager: Any | None,
-) -> tuple[set[str], dict[str, Any]]:
+) -> tuple[set[str], dict[str, object]]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_auto_exclusions as _m,
     )
 
     compute_auto_exclusions = _m._compute_auto_exclusions_for_snapshot
-    return compute_auto_exclusions(
+    excluded, diag = compute_auto_exclusions(
         snapshot=dict(snapshot or {}),
         as_of_date=str(as_of_date),
         cfg=cfg,
         data_manager=data_manager,
     )
+    return {str(symbol) for symbol in excluded if str(symbol)}, dict(diag) if isinstance(diag, Mapping) else {}
 
 
 def select_eval_candidates(
@@ -694,14 +696,15 @@ def redistribute_target_positions(
     return alloc, diag
 
 
-def try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
+def try_load_paper_active_trading_policy_override() -> tuple[dict[str, object] | None, str | None]:
     # Thin wrapper: keep monkeypatch surface stable in this canonical module.
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_effective_limits as _m,
     )
 
     load_override = _m._try_load_paper_active_trading_policy_override
-    return load_override()
+    override, source = load_override()
+    return dict(override) if isinstance(override, Mapping) else None, source
 
 
 def predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
@@ -715,27 +718,28 @@ def build_trader_evidence_snapshot(
     *,
     as_of_date: str,
     trader_type: str,
-    plan_inputs: dict[str, Any] | None,
-    diagnostics: dict[str, Any] | None,
-    signals_list: list[dict[str, Any]],
-    trading_plan: dict[str, Any] | None,
-    governance: dict[str, Any] | None,
-) -> dict[str, Any]:
+    plan_inputs: Mapping[str, object] | None,
+    diagnostics: Mapping[str, object] | None,
+    signals_list: Sequence[Mapping[str, object]],
+    trading_plan: Mapping[str, object] | None,
+    governance: Mapping[str, object] | None,
+) -> dict[str, object]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_trader_evidence_snapshot as _m,
     )
 
     build_snapshot = _m._build_trader_evidence_snapshot
-    return build_snapshot(
+    result = build_snapshot(
         as_of_date=str(as_of_date),
         trader_type=str(trader_type),
-        plan_inputs=dict(plan_inputs) if isinstance(plan_inputs, dict) else None,
-        diagnostics=dict(diagnostics) if isinstance(diagnostics, dict) else None,
+        plan_inputs=dict(plan_inputs) if isinstance(plan_inputs, Mapping) else None,
+        diagnostics=dict(diagnostics) if isinstance(diagnostics, Mapping) else None,
         signals_list=list(signals_list or []),
-        trading_plan=dict(trading_plan) if isinstance(trading_plan, dict) else None,
-        governance=dict(governance) if isinstance(governance, dict) else None,
+        trading_plan=dict(trading_plan) if isinstance(trading_plan, Mapping) else None,
+        governance=dict(governance) if isinstance(governance, Mapping) else None,
     )
+    return dict(result) if isinstance(result, Mapping) else {}
 
 
 def build_trade_gate_fact(
@@ -1366,17 +1370,29 @@ def _build_trader_signals_from_stock_selection_snapshot(
 
 def compute_team_signal_homogeneity(
     *,
-    per_trader_signals: dict[str, dict[str, dict[str, Any]]],
+    per_trader_signals: Mapping[str, Mapping[str, Mapping[str, object]]],
     ranked: list[tuple[str, float, int, float]],
     chosen: list[str],
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_team_diagnostics as _m,
     )
 
     compute_homogeneity = _m._compute_team_signal_homogeneity
-    return compute_homogeneity(per_trader_signals=dict(per_trader_signals or {}), ranked=list(ranked or []), chosen=list(chosen or []))
+    per_trader_payload: dict[str, dict[str, dict[str, object]]] = {
+        str(trader): {
+            str(symbol): dict(row)
+            for symbol, row in signals.items()
+        }
+        for trader, signals in per_trader_signals.items()
+    }
+    result = compute_homogeneity(
+        per_trader_signals=per_trader_payload,
+        ranked=list(ranked or []),
+        chosen=list(chosen or []),
+    )
+    return dict(result) if isinstance(result, Mapping) else {}
 
 
 
@@ -1385,14 +1401,15 @@ def compute_team_contribution_summary(
     contribs: dict[str, list[tuple[str, float, float]]],
     chosen: list[str],
     weights_by_trader: dict[str, float],
-) -> dict[str, Any]:
+) -> dict[str, object]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_team_diagnostics as _m,
     )
 
     compute_summary = _m._compute_team_contribution_summary
-    return compute_summary(contribs=dict(contribs or {}), chosen=list(chosen or []), weights_by_trader=dict(weights_by_trader or {}))
+    result = compute_summary(contribs=dict(contribs or {}), chosen=list(chosen or []), weights_by_trader=dict(weights_by_trader or {}))
+    return dict(result) if isinstance(result, Mapping) else {}
 
 
 def _build_team_signals_from_trader_models(
@@ -1424,43 +1441,45 @@ def _build_team_signals_from_trader_models(
 def load_team_offline_eval_verify_summary(
     *,
     cfg: TradingPlanGenerationConfig,
-    per_trader_diag: dict[str, Any],
-) -> dict[str, Any]:
+    per_trader_diag: Mapping[str, object],
+) -> dict[str, object]:
     """Thin wrapper: keep production callers on the canonical import surface."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_team_signals as _m,
     )
 
     load_summary = _m._load_team_offline_eval_verify_summary
-    return load_summary(
+    result = load_summary(
         cfg=cfg,
         per_trader_diag=dict(per_trader_diag or {}),
     )
+    return dict(result) if isinstance(result, Mapping) else {}
 
 
-def load_team_promotion_verify_summary() -> dict[str, Any]:
+def load_team_promotion_verify_summary() -> dict[str, object]:
     """Thin wrapper: keep production callers on the canonical import surface."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_team_signals as _m,
     )
 
     load_summary = _m._load_team_promotion_verify_summary
-    return load_summary()
+    result = load_summary()
+    return dict(result) if isinstance(result, Mapping) else {}
 
 
 def extract_candidate_symbols_from_stock_selection_snapshot(
-    snapshot: dict[str, Any],
+    snapshot: Mapping[str, object],
     *,
     trader_type: str,
 ) -> list[str]:
     by_trader = snapshot.get("stock_selection_by_trader") or {}
-    if not isinstance(by_trader, dict):
+    if not isinstance(by_trader, Mapping):
         return []
 
     if trader_type == "default":
         merged: list[str] = []
         for payload in by_trader.values():
-            if not isinstance(payload, dict):
+            if not isinstance(payload, Mapping):
                 continue
             syms = payload.get("selected_symbols") or []
             if isinstance(syms, list) and syms:
@@ -1468,7 +1487,7 @@ def extract_candidate_symbols_from_stock_selection_snapshot(
         return dedup_keep_order(merged)
 
     payload = by_trader.get(trader_type) or {}
-    if not isinstance(payload, dict):
+    if not isinstance(payload, Mapping):
         return []
     syms = payload.get("selected_symbols") or []
     if not isinstance(syms, list):
@@ -1477,15 +1496,15 @@ def extract_candidate_symbols_from_stock_selection_snapshot(
 
 
 def extract_scores_from_stock_selection_snapshot(
-    snapshot: dict[str, Any],
+    snapshot: Mapping[str, object],
     *,
     trader_type: str,
 ) -> dict[str, float]:
     by_trader = snapshot.get("stock_selection_by_trader") or {}
-    if not isinstance(by_trader, dict):
+    if not isinstance(by_trader, Mapping):
         return {}
 
-    def _scores_from_payload(payload: dict[str, Any]) -> dict[str, float]:
+    def _scores_from_payload(payload: Mapping[str, object]) -> dict[str, float]:
         """Extract {symbol: score} from the v2 snapshot schema only.
 
         Contract (v2):
@@ -1516,7 +1535,7 @@ def extract_scores_from_stock_selection_snapshot(
         # Merge scores across traders by taking the max score per symbol.
         merged: dict[str, float] = {}
         for payload in by_trader.values():
-            if not isinstance(payload, dict):
+            if not isinstance(payload, Mapping):
                 continue
             scores_map = _scores_from_payload(payload)
             for sym, sc in scores_map.items():
@@ -1525,7 +1544,7 @@ def extract_scores_from_stock_selection_snapshot(
         return merged
 
     payload = by_trader.get(trader_type) or {}
-    if not isinstance(payload, dict):
+    if not isinstance(payload, Mapping):
         return {}
 
     return _scores_from_payload(payload)

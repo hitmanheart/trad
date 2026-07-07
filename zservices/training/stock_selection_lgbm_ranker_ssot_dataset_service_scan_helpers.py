@@ -8,8 +8,9 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol, TypedDict
 
 import pandas as pd
 
@@ -39,18 +40,90 @@ READONLY_DATASET_EXCEPTIONS = (
     pd.errors.ParserError,
     pd.errors.EmptyDataError,
 )
+JsonDict = dict[str, object]
+JsonRowMap = dict[str, JsonDict]
+StructureIntentReadoutMap = dict[str, dict[str, JsonDict]]
 
 
 class _FinaProviderLike(Protocol):
     def build_snapshot_frame(self, *, as_of_date: str) -> pd.DataFrame: ...
 
 
+class _SectorFeatureLike(Protocol):
+    @property
+    def sector_pct_change(self) -> object: ...
+
+    @property
+    def sector_turnover_rate(self) -> object: ...
+
+    @property
+    def sector_count(self) -> object: ...
+
+    @property
+    def industry_net_amount(self) -> object: ...
+
+    @property
+    def industry_net_amount_rate(self) -> object: ...
+
+    @property
+    def industry_flow_balance_ratio(self) -> object: ...
+
+    @property
+    def industry_net_amount_per_company(self) -> object: ...
+
+    @property
+    def concept_net_amount(self) -> object: ...
+
+    @property
+    def concept_net_amount_rate(self) -> object: ...
+
+    @property
+    def concept_flow_balance_ratio(self) -> object: ...
+
+    @property
+    def concept_net_amount_per_company(self) -> object: ...
+
+
 class _SectorProviderLike(Protocol):
     def warmup_day(self, trade_date: str) -> None: ...
+
+    def build_global_sector_summary_feature_frame(
+        self,
+        *,
+        start_date: str,
+        end_date: str,
+        member_date: str,
+    ) -> pd.DataFrame: ...
+
+    def get_stock_sector_features(self, *, con_code: str, trade_date: str) -> _SectorFeatureLike: ...
 
 
 class _StockBehaviorProviderLike(Protocol):
     def _load_day(self, trade_date: str) -> pd.DataFrame: ...
+
+
+class _DatasetSupportContext(TypedDict):
+    sector_provider: _SectorProviderLike | None
+    stock_behavior_provider: _StockBehaviorProviderLike | None
+    fina_provider: _FinaProviderLike | None
+    market_env_frame: pd.DataFrame
+    market_env_row_by_date: JsonRowMap
+    sector_summary_frame: pd.DataFrame
+    sector_summary_row_by_date: JsonRowMap
+    structure_intent_by_date: StructureIntentReadoutMap
+
+
+class _DailyAuxiliaryContext(TypedDict):
+    fund_map: JsonRowMap
+    margin_map: JsonRowMap
+    fund_flow_map: JsonRowMap
+    fina_map: JsonRowMap
+    stock_behavior_map: JsonRowMap
+    sector_summary_row: JsonDict | None
+    market_snapshot: pd.DataFrame
+    universe: list[str]
+    sector_feature_map: dict[str, _SectorFeatureLike]
+    kept_set: set[str]
 
 
 def _resolve_structure_intent_tmp_dir() -> Path:
@@ -68,15 +141,15 @@ def _structure_intent_lgbm_roots(tmp_dir: Path | None = None) -> list[Path]:
     return [_resolve_structure_intent_tmp_dir() / "structure_intent_fullscope"]
 
 
-def _read_structure_intent_report(path: Path) -> dict[str, Any] | None:
+def _read_structure_intent_report(path: Path) -> JsonDict | None:
     try:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
         return None
-    return payload if isinstance(payload, dict) else None
+    return dict(payload) if isinstance(payload, Mapping) else None
 
 
-def _load_structure_intent_symbol_readout_by_date(tmp_dir: Path | None = None) -> dict[str, dict[str, dict[str, Any]]]:
+def _load_structure_intent_symbol_readout_by_date(tmp_dir: Path | None = None) -> StructureIntentReadoutMap:
     candidates: list[Path] = []
     for root in _structure_intent_lgbm_roots(tmp_dir=tmp_dir):
         history_dir = root / "structure_intent_report_history"
@@ -86,27 +159,28 @@ def _load_structure_intent_symbol_readout_by_date(tmp_dir: Path | None = None) -
         if last_path.exists():
             candidates.append(last_path)
 
-    out: dict[str, dict[str, dict[str, Any]]] = {}
+    out: StructureIntentReadoutMap = {}
     for path in candidates:
         payload = _read_structure_intent_report(path)
-        if not isinstance(payload, dict):
+        if not isinstance(payload, Mapping):
             continue
         if not bool(payload.get("research_only", True)) or bool(payload.get("formal_use_allowed", False)):
             continue
         results_value = payload.get("results")
-        results: dict[str, Any] = results_value if isinstance(results_value, dict) else {}
+        results = dict(results_value) if isinstance(results_value, Mapping) else {}
         windows_value = results.get("windows")
-        windows: list[Any] = windows_value if isinstance(windows_value, list) else []
+        windows = list(windows_value) if isinstance(windows_value, list) else []
         for window in windows:
-            if not isinstance(window, dict):
+            if not isinstance(window, Mapping):
                 continue
             trade_date = str(window.get("trade_date") or "").strip()
-            symbol_map = window.get("symbol_readout_map") if isinstance(window.get("symbol_readout_map"), dict) else {}
+            raw_symbol_map = window.get("symbol_readout_map")
+            symbol_map = dict(raw_symbol_map) if isinstance(raw_symbol_map, Mapping) else {}
             if not trade_date or not symbol_map:
                 continue
             day_out = out.setdefault(trade_date, {})
             for symbol, row in symbol_map.items():
-                if not isinstance(row, dict):
+                if not isinstance(row, Mapping):
                     continue
                 symbol_text = str(symbol or "").strip()
                 if not symbol_text:
@@ -131,14 +205,14 @@ def _add_build_profile_elapsed(profile: dict[str, dict[str, float]], phase: str,
     node["calls"] = float(node.get("calls") or 0.0) + 1.0
 
 
-def _series_to_str_key_dict(row: pd.Series) -> dict[str, Any]:
+def _series_to_str_key_dict(row: pd.Series) -> JsonDict:
     return {str(k): v for k, v in row.to_dict().items()}
 
 
-def _frame_row_map_by_date(frame: pd.DataFrame) -> dict[str, dict[str, Any]]:
+def _frame_row_map_by_date(frame: pd.DataFrame) -> JsonRowMap:
     if not isinstance(frame, pd.DataFrame) or frame.empty:
         return {}
-    out: dict[str, dict[str, Any]] = {}
+    out: JsonRowMap = {}
     try:
         normalized_index = pd.to_datetime(frame.index, errors="coerce").normalize()
         for idx_value, (_, row) in zip(normalized_index, frame.iterrows(), strict=False):
@@ -150,14 +224,14 @@ def _frame_row_map_by_date(frame: pd.DataFrame) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _dataframe_index_map(frame: pd.DataFrame, *, key_column: str) -> dict[str, dict[str, Any]]:
+def _dataframe_index_map(frame: pd.DataFrame, *, key_column: str) -> JsonRowMap:
     if not isinstance(frame, pd.DataFrame) or frame.empty or key_column not in frame.columns:
         return {}
     raw_map = frame.set_index(key_column, drop=True).to_dict(orient="index")
-    out: dict[str, dict[str, Any]] = {}
+    out: JsonRowMap = {}
     for raw_key, raw_row in raw_map.items():
         key = str(raw_key or "").strip()
-        if not key or not isinstance(raw_row, dict):
+        if not key or not isinstance(raw_row, Mapping):
             continue
         out[key] = {str(k): v for k, v in raw_row.items()}
     return out
@@ -225,15 +299,15 @@ def _load_dataset_support_context(
     want_v11: bool,
     want_v11_1: bool,
     load_row_maps: bool,
-) -> dict[str, Any]:
+) -> _DatasetSupportContext:
     sector_provider = None
     stock_behavior_provider = None
     fina_provider = None
     market_env_frame = pd.DataFrame()
-    market_env_row_by_date: dict[str, dict[str, Any]] = {}
+    market_env_row_by_date: JsonRowMap = {}
     sector_summary_frame = pd.DataFrame()
-    sector_summary_row_by_date: dict[str, dict[str, Any]] = {}
-    structure_intent_by_date: dict[str, dict[str, dict[str, Any]]] = (
+    sector_summary_row_by_date: JsonRowMap = {}
+    structure_intent_by_date: StructureIntentReadoutMap = (
         _load_structure_intent_symbol_readout_by_date()
         if (want_v9 or want_v10_1 or want_v10_2b or want_v11 or want_v11_1)
         else {}
@@ -335,11 +409,11 @@ def _load_daily_auxiliary_context(
     sector_provider: _SectorProviderLike | None,
     stock_behavior_provider: _StockBehaviorProviderLike | None,
     sector_summary_frame: pd.DataFrame,
-    sector_summary_row_by_date: dict[str, dict[str, Any]] | None = None,
+    sector_summary_row_by_date: Mapping[str, Mapping[str, object]] | None = None,
     max_symbols_per_day: int | None = None,
     build_profile: dict[str, dict[str, float]] | None = None,
-) -> dict[str, Any]:
-    fund_map: dict[str, dict[str, Any]] = {}
+) -> _DailyAuxiliaryContext:
+    fund_map: JsonRowMap = {}
     if want_v3:
         stage_started_at = time.perf_counter()
         try:
@@ -371,7 +445,7 @@ def _load_daily_auxiliary_context(
                 time.perf_counter() - stage_started_at,
             )
 
-    margin_map: dict[str, dict[str, Any]] = {}
+    margin_map: JsonRowMap = {}
     if want_v3:
         stage_started_at = time.perf_counter()
         try:
@@ -391,7 +465,7 @@ def _load_daily_auxiliary_context(
                 time.perf_counter() - stage_started_at,
             )
 
-    fund_flow_map: dict[str, dict[str, Any]] = {}
+    fund_flow_map: JsonRowMap = {}
     if want_v8:
         stage_started_at = time.perf_counter()
         try:
@@ -411,7 +485,7 @@ def _load_daily_auxiliary_context(
                 time.perf_counter() - stage_started_at,
             )
 
-    fina_map: dict[str, dict[str, Any]] = {}
+    fina_map: JsonRowMap = {}
     if want_v4:
         stage_started_at = time.perf_counter()
         try:
@@ -434,12 +508,14 @@ def _load_daily_auxiliary_context(
                 time.perf_counter() - stage_started_at,
             )
 
-    stock_behavior_map: dict[str, dict[str, Any]] = {}
-    sector_summary_row: dict[str, Any] | None = (
-        sector_summary_row_by_date.get(str(as_of_date))
-        if isinstance(sector_summary_row_by_date, dict)
+    stock_behavior_map: JsonRowMap = {}
+    sector_summary_row = (
+        dict(sector_summary_row_by_date.get(str(as_of_date)) or {})
+        if isinstance(sector_summary_row_by_date, Mapping)
         else None
     )
+    if sector_summary_row == {}:
+        sector_summary_row = None
     auxiliary_feature_enabled = any(
         (
             want_v5,
@@ -494,7 +570,7 @@ def _load_daily_auxiliary_context(
         universe = universe[: int(max_symbols_per_day)]
         market_snapshot = market_snapshot.loc[universe]
 
-    sector_feature_map: dict[str, Any] = {}
+    sector_feature_map: dict[str, _SectorFeatureLike] = {}
     if auxiliary_feature_enabled and sector_provider is not None and universe:
         stage_started_at = time.perf_counter()
         try:

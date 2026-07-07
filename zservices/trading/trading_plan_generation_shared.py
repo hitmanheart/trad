@@ -1019,13 +1019,13 @@ def build_plan_metadata(
     cfg: _CostModelConfigLike,
     plan_type: str,
     generated_at: str,
-    market_env_metadata: dict[str, Any],
-    stock_selection_metadata: dict[str, Any],
-    rl_runtime_metadata: dict[str, Any],
+    market_env_metadata: Mapping[str, object],
+    stock_selection_metadata: Mapping[str, object],
+    rl_runtime_metadata: Mapping[str, object],
     governed: bool = False,
     held_add_experiment: bool = False,
-) -> dict[str, Any]:
-    out: dict[str, Any] = {
+) -> JsonDict:
+    out: JsonDict = {
         "as_of_date": str(as_of_date),
         "trader_type": str(trader_type),
         "generated_at": str(generated_at),
@@ -1045,23 +1045,31 @@ def build_plan_metadata(
 
 def load_plan_artifact_metadata(
     *,
-    market_env_evidence: dict[str, Any] | None,
-    snapshot: dict[str, Any] | None,
+    market_env_evidence: Mapping[str, object] | None,
+    snapshot: Mapping[str, object] | None,
     snapshot_path: str,
     trader_type_label: str,
-    load_market_env_plan_metadata: Callable[..., dict[str, Any]],
-    load_stock_selection_plan_metadata: Callable[..., dict[str, Any]],
-    load_rl_runtime_plan_metadata: Callable[..., dict[str, Any]],
-) -> dict[str, dict[str, Any]]:
+    load_market_env_plan_metadata: Callable[..., Mapping[str, object]],
+    load_stock_selection_plan_metadata: Callable[..., Mapping[str, object]],
+    load_rl_runtime_plan_metadata: Callable[..., Mapping[str, object]],
+) -> dict[str, JsonDict]:
     return {
-        "market_env_metadata": load_market_env_plan_metadata(
-            market_env_evidence=market_env_evidence,
+        "market_env_metadata": dict(
+            load_market_env_plan_metadata(
+                market_env_evidence=market_env_evidence,
+            )
         ),
-        "stock_selection_metadata": load_stock_selection_plan_metadata(
-            snapshot=snapshot if isinstance(snapshot, dict) else None,
-            snapshot_path=str(snapshot_path or ""),
+        "stock_selection_metadata": dict(
+            load_stock_selection_plan_metadata(
+                snapshot=dict(snapshot) if isinstance(snapshot, Mapping) else None,
+                snapshot_path=str(snapshot_path or ""),
+            )
         ),
-        "rl_runtime_metadata": load_rl_runtime_plan_metadata(trader_type=str(trader_type_label or "default")),
+        "rl_runtime_metadata": dict(
+            load_rl_runtime_plan_metadata(
+                trader_type=str(trader_type_label or "default")
+            )
+        ),
     }
 
 
@@ -1331,7 +1339,7 @@ def build_plan_artifact_context(
     output_dir: str,
     trader_type: str | None,
     utc_now_func: Callable[[], str],
-) -> dict[str, Any]:
+) -> JsonDict:
     plan_output_paths = resolve_plan_output_paths(output_dir, trader_type)
     return {
         "generated_at": str(utc_now_func()),
@@ -1348,13 +1356,13 @@ def build_plan_artifact_runtime_context(
     output_dir: str,
     trader_type: str | None,
     utc_now_func: Callable[[], str],
-    market_env_evidence: dict[str, Any] | None,
-    snapshot: dict[str, Any] | None,
+    market_env_evidence: Mapping[str, object] | None,
+    snapshot: Mapping[str, object] | None,
     snapshot_path: str,
-    load_market_env_plan_metadata: Callable[..., dict[str, Any]],
-    load_stock_selection_plan_metadata: Callable[..., dict[str, Any]],
-    load_rl_runtime_plan_metadata: Callable[..., dict[str, Any]],
-) -> dict[str, Any]:
+    load_market_env_plan_metadata: Callable[..., Mapping[str, object]],
+    load_stock_selection_plan_metadata: Callable[..., Mapping[str, object]],
+    load_rl_runtime_plan_metadata: Callable[..., Mapping[str, object]],
+) -> JsonDict:
     artifact_context = build_plan_artifact_context(
         output_dir=output_dir,
         trader_type=trader_type,
@@ -1363,7 +1371,7 @@ def build_plan_artifact_runtime_context(
     trader_type_label = str(artifact_context["trader_type_label"])
     artifact_metadata = load_plan_artifact_metadata(
         market_env_evidence=market_env_evidence,
-        snapshot=snapshot if isinstance(snapshot, dict) else None,
+        snapshot=snapshot if isinstance(snapshot, Mapping) else None,
         snapshot_path=snapshot_path,
         trader_type_label=trader_type_label,
         load_market_env_plan_metadata=load_market_env_plan_metadata,
@@ -1378,13 +1386,13 @@ def build_plan_artifact_runtime_context(
     }
 
 
-def unpack_plan_artifact_runtime_context(context: dict[str, Any]) -> dict[str, Any]:
+def unpack_plan_artifact_runtime_context(context: Mapping[str, object]) -> JsonDict:
     return {
         "generated_at": str(context["generated_at"]),
         "trader_type_label": str(context["trader_type_label"]),
-        "market_env_metadata": dict(context.get("market_env_metadata") or {}),
-        "stock_selection_metadata": dict(context.get("stock_selection_metadata") or {}),
-        "rl_runtime_metadata": dict(context.get("rl_runtime_metadata") or {}),
+        "market_env_metadata": dict_or_empty(context.get("market_env_metadata")),
+        "stock_selection_metadata": dict_or_empty(context.get("stock_selection_metadata")),
+        "rl_runtime_metadata": dict_or_empty(context.get("rl_runtime_metadata")),
         "canonical_path": str(context["canonical_path"]),
         "governed_path": str(context["governed_path"]),
         "formal_baseline_path": str(context["formal_baseline_path"]),
@@ -1396,13 +1404,13 @@ def build_plan_artifact_runtime_fields(
     output_dir: str,
     trader_type: str | None,
     utc_now_func: Callable[[], str],
-    market_env_evidence: dict[str, Any] | None,
-    snapshot: dict[str, Any] | None,
+    market_env_evidence: Mapping[str, object] | None,
+    snapshot: Mapping[str, object] | None,
     snapshot_path: str,
-    load_market_env_plan_metadata: Callable[..., dict[str, Any]],
-    load_stock_selection_plan_metadata: Callable[..., dict[str, Any]],
-    load_rl_runtime_plan_metadata: Callable[..., dict[str, Any]],
-) -> dict[str, Any]:
+    load_market_env_plan_metadata: Callable[..., Mapping[str, object]],
+    load_stock_selection_plan_metadata: Callable[..., Mapping[str, object]],
+    load_rl_runtime_plan_metadata: Callable[..., Mapping[str, object]],
+) -> JsonDict:
     return unpack_plan_artifact_runtime_context(
         build_plan_artifact_runtime_context(
             output_dir=output_dir,
@@ -1673,7 +1681,7 @@ def load_stock_selection_plan_metadata(
     }
 
 
-def load_rl_runtime_plan_metadata(*, trader_type: str | None) -> dict[str, Any]:
+def load_rl_runtime_plan_metadata(*, trader_type: str | None) -> JsonDict:
     registry_path = Path("runtime_data") / "trader_rl_incumbent_registry.json"
     registry_payload = try_read_json_dict(registry_path) or {}
     incumbents = dict_or_empty(registry_payload.get("incumbents"))
@@ -1865,21 +1873,21 @@ def attach_snapshot_universe_exclusions_to_plan_diagnostics(
 
 
 def filter_stock_selection_snapshot_excluding_symbols(
-    snapshot: dict[str, Any],
+    snapshot: Mapping[str, object],
     *,
     excluded_symbols: set[str],
-) -> dict[str, Any]:
+) -> JsonDict:
     """Return an in-memory filtered snapshot, preserving v2 list alignment."""
     if not excluded_symbols:
-        return snapshot
+        return dict(snapshot)
     by_trader = snapshot.get("stock_selection_by_trader") or {}
-    if not isinstance(by_trader, dict) or not by_trader:
-        return snapshot
+    if not isinstance(by_trader, Mapping) or not by_trader:
+        return dict(snapshot)
 
     new_snapshot = dict(snapshot)
-    new_by_trader: dict[str, Any] = {}
+    new_by_trader: JsonDict = {}
     for tr, payload in by_trader.items():
-        if not isinstance(payload, dict):
+        if not isinstance(payload, Mapping):
             continue
         p2 = dict(payload)
         syms = p2.get("selected_symbols")

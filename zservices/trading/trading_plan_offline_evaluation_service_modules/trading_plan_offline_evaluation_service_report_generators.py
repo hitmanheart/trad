@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Any, SupportsFloat, SupportsIndex, cast
@@ -47,6 +47,8 @@ _PANDERA_FAIL_FAST = "fail-fast"
 _FAIR25D_MIN_EFFECTIVE_SIGNAL_DAYS = 20
 _FAIR25D_MIN_EFFECTIVE_SIGNAL_RATIO = 0.80
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _svc_helper(name: str) -> Callable[..., Any]:
@@ -56,7 +58,7 @@ def _svc_helper(name: str) -> Callable[..., Any]:
     return cast(Callable[..., Any], helper)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
@@ -96,8 +98,8 @@ def _build_effective_fair25d_evidence_gate(
     *,
     horizon: int,
     plan_coverage_ratio: object,
-    candidate: dict[str, Any] | None,
-) -> dict[str, Any]:
+    candidate: Mapping[str, object] | None,
+) -> JsonDict:
     """Return whether a 25d result has enough effective plan evidence to be money-facing.
 
     `plan_coverage_ratio` only proves plan files exist. A 25d profitability number can
@@ -153,7 +155,7 @@ def _build_effective_fair25d_evidence_gate(
 
 def _apply_effective_fair25d_evidence_gate(
     *,
-    per: dict[str, Any],
+    per: JsonDict,
     horizon: int,
 ) -> None:
     candidate = _dict_or_empty(per.get("candidate"))
@@ -173,7 +175,7 @@ def _apply_effective_fair25d_evidence_gate(
         per["candidate"] = candidate
 
 
-def _build_insufficient_25d_metrics(*, gate: dict[str, Any]) -> dict[str, Any]:
+def _build_insufficient_25d_metrics(*, gate: Mapping[str, object]) -> JsonDict:
     return {
         "success": False,
         "reason": "insufficient_effective_25d_evidence",
@@ -185,9 +187,9 @@ def _build_insufficient_25d_metrics(*, gate: dict[str, Any]) -> dict[str, Any]:
 
 def _block_25d_section_when_effective_evidence_insufficient(
     *,
-    section: dict[str, Any],
-    gate: dict[str, Any],
-) -> dict[str, Any]:
+    section: Mapping[str, object],
+    gate: Mapping[str, object],
+) -> JsonDict:
     if str(gate.get("status") or "") != "insufficient":
         return dict(section)
     out = dict(section)
@@ -210,7 +212,7 @@ def _safe_float_for_snapshot_seed(value: object) -> float:
         return 0.0
 
 
-def _snapshot_has_positive_positions(snapshot: dict[str, Any]) -> bool:
+def _snapshot_has_positive_positions(snapshot: Mapping[str, object]) -> bool:
     positions = _dict_or_empty(snapshot.get("positions"))
     for row in positions.values():
         if isinstance(row, dict):
@@ -227,8 +229,8 @@ def _snapshot_has_positive_positions(snapshot: dict[str, Any]) -> bool:
 
 def _resolve_initial_snapshot_ignore_reason(
     *,
-    snapshot: dict[str, Any] | None,
-    epoch: dict[str, Any] | None,
+    snapshot: Mapping[str, object] | None,
+    epoch: Mapping[str, object] | None,
 ) -> str | None:
     if not isinstance(snapshot, dict) or not snapshot:
         return None
@@ -267,32 +269,33 @@ def _is_official_team_paper_replay(*, plan_root: Path, trader_type: str) -> bool
     return normalized_plan_root == official_plan_root
 
 
-def _build_offline_eval_result_rows(results: dict[str, Any]) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+def _build_offline_eval_result_rows(results: Mapping[str, object]) -> JsonRows:
+    rows: JsonRows = []
     for result_key, payload in results.items():
-        if not isinstance(payload, dict):
+        if not isinstance(payload, Mapping):
             continue
+        held_add_coverage_ratio = (
+            _safe_float_for_snapshot_seed(payload.get("held_add_experiment_coverage_ratio"))
+            if payload.get("held_add_experiment_coverage_ratio") is not None
+            else None
+        )
         rows.append(
             {
                 "result_key": str(result_key),
                 "trader_type": str(payload.get("trader_type") or ""),
-                "horizon": int(payload.get("horizon") or 0),
+                "horizon": _int_or_zero(payload.get("horizon")),
                 "window_start": str(payload.get("window_start") or ""),
                 "window_end": str(payload.get("window_end") or ""),
-                "plan_days_expected": int(payload.get("plan_days_expected") or 0),
-                "plan_days_present": int(payload.get("plan_days_present") or 0),
-                "plan_missing_days_count": int(payload.get("plan_missing_days_count") or 0),
-                "plan_coverage_ratio": float(payload.get("plan_coverage_ratio") or 0.0),
-                "universe_size": int(payload.get("universe_size") or 0),
-                "universe_dropped_count": int(payload.get("universe_dropped_count") or 0),
-                "universe_drop_ratio": float(payload.get("universe_drop_ratio") or 0.0),
-                "governed_days_present": int(payload.get("governed_days_present") or 0),
-                "held_add_experiment_days_present": int(payload.get("held_add_experiment_days_present") or 0),
-                "held_add_experiment_coverage_ratio": (
-                    _safe_float_for_snapshot_seed(payload.get("held_add_experiment_coverage_ratio"))
-                    if payload.get("held_add_experiment_coverage_ratio") is not None
-                    else None
-                ),
+                "plan_days_expected": _int_or_zero(payload.get("plan_days_expected")),
+                "plan_days_present": _int_or_zero(payload.get("plan_days_present")),
+                "plan_missing_days_count": _int_or_zero(payload.get("plan_missing_days_count")),
+                "plan_coverage_ratio": _safe_float_for_snapshot_seed(payload.get("plan_coverage_ratio")),
+                "universe_size": _int_or_zero(payload.get("universe_size")),
+                "universe_dropped_count": _int_or_zero(payload.get("universe_dropped_count")),
+                "universe_drop_ratio": _safe_float_for_snapshot_seed(payload.get("universe_drop_ratio")),
+                "governed_days_present": _int_or_zero(payload.get("governed_days_present")),
+                "held_add_experiment_days_present": _int_or_zero(payload.get("held_add_experiment_days_present")),
+                "held_add_experiment_coverage_ratio": held_add_coverage_ratio,
             }
         )
     return rows
@@ -301,7 +304,7 @@ def _build_offline_eval_result_rows(results: dict[str, Any]) -> list[dict[str, A
 def _emit_offline_eval_pandera_alert(
     *,
     window_end: str,
-    results: dict[str, Any],
+    results: Mapping[str, object],
     enabled: bool | None = None,
     strictness: str = _PANDERA_WARNING_ONLY,
 ) -> str | None:
@@ -1102,7 +1105,7 @@ def generate_paper_trading_last_report(
                     fsd = pc2.get("fs_diagnostics") if isinstance(pc2, dict) else None
                     if isinstance(fsd, dict):
                         counts = _dict_or_empty(fsd.get("counts"))
-                        missing_file = int(counts.get("missing_plan_file") or 0)
+                        missing_file = _int_or_zero(counts.get("missing_plan_file"))
                         if missing_file > 0:
                             samples = _dict_or_empty(fsd.get("samples"))
                             s = _list_or_empty(samples.get("missing_plan_file"))
@@ -1322,7 +1325,7 @@ def generate_trading_plan_offline_evaluation_report(
         if weights_base and weights_shadow:
             for tr, w0 in weights_base.items():
                 try:
-                    d = float(weights_shadow.get(tr, 0.0)) - float(w0 or 0.0)
+                    d = _safe_float_for_snapshot_seed(weights_shadow.get(tr)) - _safe_float_for_snapshot_seed(w0)
                 except (TypeError, ValueError, OverflowError):
                     d = 0.0
                 delta[str(tr)] = float(d)
@@ -2117,7 +2120,7 @@ def generate_trading_policy_tuning_report(
         turnover = 0.0
         try:
             cost_obj = exec_diag.get("cost") if isinstance(exec_diag.get("cost"), dict) else {}
-            turnover = float(cost_obj.get("turnover") or 0.0)
+            turnover = _safe_float_for_snapshot_seed(cost_obj.get("turnover"))
         except (AttributeError, TypeError, ValueError, OverflowError):
             turnover = 0.0
         turnover_ratio = float(turnover / avg_nav) if avg_nav > 0.0 else None
@@ -2125,8 +2128,8 @@ def generate_trading_policy_tuning_report(
         score: float | None = None
         if bool(metrics.get("success")):
             try:
-                total_return = float(metrics.get("total_return") or 0.0)
-                max_dd = float(metrics.get("max_drawdown") or 0.0)
+                total_return = _safe_float_for_snapshot_seed(metrics.get("total_return"))
+                max_dd = _safe_float_for_snapshot_seed(metrics.get("max_drawdown"))
                 dd_pen = float(cfg_t.drawdown_penalty)
                 to_pen = float(cfg_t.turnover_penalty)
                 tr = float(turnover_ratio) if turnover_ratio is not None else 0.0

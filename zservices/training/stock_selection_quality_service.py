@@ -16,7 +16,7 @@ import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import Any, SupportsFloat, SupportsIndex, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -31,6 +31,19 @@ from share.contracts.stock_selection_quality_contracts import (
     TopKQualitySummary,
     TraderQualitySnapshot,
 )
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+class _CandidateHistoryTraderPayload(TypedDict):
+    feature_cols: list[str]
+    parts_X: dict[str, list[np.ndarray]]
+    group_sizes: dict[str, list[int]]
+    group_as_of_dates: dict[str, list[str]]
+    future_return_parts: dict[str, dict[str, list[np.ndarray]]]
+    score_parts: dict[str, list[np.ndarray]]
+
 
 _QUALITY_DESIGN_VERSION = "stock_selection_quality_service_v1"
 _CANONICAL_HORIZONS = (5, 10, 20, 60)
@@ -77,11 +90,21 @@ def _safe_float(value: object) -> float | None:
     return float(x)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _safe_int(value: object, default: int = 0) -> int:
+    parsed = _safe_float(value)
+    if parsed is None:
+        return int(default)
+    try:
+        return int(parsed)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
@@ -331,14 +354,17 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
         raise ValueError("no_stock_daily_snapshots")
     day_to_index = {str(day): idx for idx, day in enumerate(trading_days)}
 
-    candidate_rows: list[tuple[dict[str, Any], str, int]] = []
+    candidate_rows: list[tuple[JsonDict, str, int]] = []
     required_days: set[str] = set()
     for path in candidate_files:
         iso_date = str(path.name[:10])
         idx = day_to_index.get(iso_date.replace("-", ""))
         if idx is None:
             continue
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        raw_payload = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(raw_payload, Mapping):
+            raise ValueError(f"invalid_candidate_history_payload:{path.as_posix()}")
+        payload = dict(raw_payload)
         candidate_rows.append((payload, iso_date, idx))
         for horizon in _CANONICAL_HORIZONS:
             entry_idx = int(idx + 1)
@@ -351,7 +377,7 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
         raise ValueError("candidate_history_has_no_rows_on_trading_calendar")
 
     open_by_day = _load_open_price_map_by_day(raw_daily_dir=raw_daily_dir, required_days=required_days)
-    trader_payloads: dict[str, dict[str, Any]] = {}
+    trader_payloads: dict[str, _CandidateHistoryTraderPayload] = {}
     latest_stock_selector_version = ""
     latest_candidate_generation_version = ""
 
@@ -374,17 +400,17 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
             if len(parsed_rows) <= 1:
                 continue
             trader_key = str(trader_type or "")
-            state = trader_payloads.setdefault(
-                trader_key,
-                {
+            state = trader_payloads.get(trader_key)
+            if state is None:
+                state = {
                     "feature_cols": [],
                     "parts_X": {"val": []},
                     "group_sizes": {"val": []},
                     "group_as_of_dates": {"val": []},
                     "future_return_parts": {"val": {f"{int(h)}d": [] for h in _CANONICAL_HORIZONS}},
                     "score_parts": {"val": []},
-                },
-            )
+                }
+                trader_payloads[trader_key] = state
             symbols = [symbol for symbol, _score in parsed_rows]
             scores = np.asarray([score for _symbol, score in parsed_rows], dtype=float)
             group_size = int(scores.size)
@@ -451,7 +477,7 @@ def _resolve_latest_lgbm_manifest_path(*, runtime_dir: Path, as_of_date: str | N
     raise FileNotFoundError("no_lgbm_manifest_found")
 
 
-def _ensure_unified_ready_for_end_date(*, unified_root: Path, required_end_ymd: str) -> dict[str, Any]:
+def _ensure_unified_ready_for_end_date(*, unified_root: Path, required_end_ymd: str) -> JsonDict:
     from zservices.data.trad_data_snapshot_runtime import collect_unified_data_latest_dates
 
     diag = collect_unified_data_latest_dates(unified_root=unified_root)
@@ -460,10 +486,10 @@ def _ensure_unified_ready_for_end_date(*, unified_root: Path, required_end_ymd: 
         raise ValueError(
             f"unified_snapshot_not_ready:required_end_ymd={required_end_ymd}:latest_common_trade_date={latest_common or 'missing'}"
         )
-    return diag
+    return dict(diag)
 
 
-def _ensure_stock_behavior_read_ready(*, feature_cols: list[str], start_yyyymmdd: str, end_yyyymmdd: str) -> dict[str, Any]:
+def _ensure_stock_behavior_read_ready(*, feature_cols: list[str], start_yyyymmdd: str, end_yyyymmdd: str) -> JsonDict:
     from zservices.data.stock_behavior_runtime import STOCK_BEHAVIOR_FEATURE_COLUMNS, ensure_stock_behavior_range_ready
 
     if not any(str(col) in set(STOCK_BEHAVIOR_FEATURE_COLUMNS) for col in feature_cols):
@@ -477,22 +503,22 @@ def _ensure_stock_behavior_read_ready(*, feature_cols: list[str], start_yyyymmdd
     if not bool(out.get("success")):
         raise ValueError(
             "stock_behavior_not_ready_in_current_container:"
-            f"start={start_yyyymmdd}:end={end_yyyymmdd}:missing_days={int(out.get('missing_days') or 0)}"
+            f"start={start_yyyymmdd}:end={end_yyyymmdd}:missing_days={_safe_int(out.get('missing_days'))}"
         )
     return dict(out)
 
 
 def _build_shared_requests_from_manifest(
     *,
-    manifest: dict[str, Any],
+    manifest: Mapping[str, object],
     trader_filter: set[str] | None,
-) -> tuple[list[Any], dict[str, dict[str, Any]], list[str]]:
+) -> tuple[list[Any], dict[str, JsonDict], list[str]]:
     from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
         SharedTraderDatasetRequest,
         SSOTRankerDatasetConfig,
     )
 
-    feature_cols = [str(col) for col in list(manifest.get("feature_cols") or []) if str(col)]
+    feature_cols = [str(col) for col in _list_or_empty(manifest.get("feature_cols")) if str(col)]
     if not feature_cols:
         raise ValueError("manifest_missing_feature_cols")
     bounds = _dict_or_empty(manifest.get("train_window_bounds"))
@@ -505,40 +531,40 @@ def _build_shared_requests_from_manifest(
     feature_set_version = str(manifest.get("feature_set_version") or "")
 
     requests: list[Any] = []
-    model_entry_by_trader: dict[str, dict[str, Any]] = {}
+    model_entry_by_trader: dict[str, JsonDict] = {}
     trader_keys: list[str] = []
     for model_entry in models:
-        if not isinstance(model_entry, dict) or not bool(model_entry.get("success")):
+        if not isinstance(model_entry, Mapping) or not bool(model_entry.get("success")):
             continue
         trader_type = str(model_entry.get("trader_type") or "").strip().lower()
         if not trader_type:
             continue
         if trader_filter and trader_type not in trader_filter:
             continue
-        entry_delay_days = int(model_entry.get("entry_delay_days") or 1)
-        horizon_days = int(horizon_days_by_trader.get(trader_type) or model_entry.get("horizon_days") or 5)
+        entry_delay_days = _safe_int(model_entry.get("entry_delay_days"), default=1)
+        horizon_days = _safe_int(horizon_days_by_trader.get(trader_type) or model_entry.get("horizon_days"), default=5)
         cfg = SSOTRankerDatasetConfig(
             label_version=str(label_version_by_trader.get(trader_type) or model_entry.get("label_version") or ""),
             label_family=str(label_family_by_trader.get(trader_type) or model_entry.get("label_family") or "raw_return_v1"),
             entry_delay_days=int(entry_delay_days),
             horizon_days=int(horizon_days),
-            commission=float(model_entry.get("commission") or 0.0),
-            slippage=float(model_entry.get("slippage") or 0.0),
+            commission=float(_safe_float(model_entry.get("commission")) or 0.0),
+            slippage=float(_safe_float(model_entry.get("slippage")) or 0.0),
             risk_adjusted_label=bool(model_entry.get("risk_adjusted_label")),
-            risk_adjusted_epsilon=float(model_entry.get("risk_adjusted_epsilon") or 0.005),
+            risk_adjusted_epsilon=float(_safe_float(model_entry.get("risk_adjusted_epsilon")) or 0.005),
             industry_neutral_label=bool(model_entry.get("industry_neutral_label")),
-            tail_risk_threshold=float(model_entry.get("tail_risk_threshold") or 0.08),
+            tail_risk_threshold=float(_safe_float(model_entry.get("tail_risk_threshold")) or 0.08),
             feature_set_version=str(feature_set_version or ""),
             feature_cols=tuple(feature_cols),
-            train_month_start=int(bounds.get("train_month_start") or 0),
-            train_month_end=int(bounds.get("train_month_end") or 0),
-            val_month_start=int(bounds.get("val_month_start") or 0),
-            val_month_end=int(bounds.get("val_month_end") or 0),
-            test_month_start=int(bounds.get("test_month_start") or 0),
-            test_month_end=int(bounds.get("test_month_end") or 0),
-            train_window_months=int(manifest.get("train_window_months") or bounds.get("train_window_months") or 0) or None,
-            val_window_months=int(manifest.get("val_window_months") or bounds.get("val_window_months") or 0) or None,
-            test_window_months=int(manifest.get("test_window_months") or bounds.get("test_window_months") or 0) or None,
+            train_month_start=_safe_int(bounds.get("train_month_start")),
+            train_month_end=_safe_int(bounds.get("train_month_end")),
+            val_month_start=_safe_int(bounds.get("val_month_start")),
+            val_month_end=_safe_int(bounds.get("val_month_end")),
+            test_month_start=_safe_int(bounds.get("test_month_start")),
+            test_month_end=_safe_int(bounds.get("test_month_end")),
+            train_window_months=_safe_int(manifest.get("train_window_months") or bounds.get("train_window_months")) or None,
+            val_window_months=_safe_int(manifest.get("val_window_months") or bounds.get("val_window_months")) or None,
+            test_window_months=_safe_int(manifest.get("test_window_months") or bounds.get("test_window_months")) or None,
             embargo_trading_days=int(entry_delay_days + horizon_days),
             start_yyyymmdd=str(bounds.get("start_yyyymmdd") or ""),
             end_yyyymmdd=str(bounds.get("end_yyyymmdd") or ""),
@@ -591,7 +617,7 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
         end_yyyymmdd=str(end_yyyymmdd),
     )
     shared_parts_by_trader, _shared_stats_by_trader = build_ssot_ranker_datasets_shared_scan(requests=requests, progress_callback=None)
-    trader_payloads: dict[str, dict[str, Any]] = {}
+    trader_payloads: dict[str, JsonDict] = {}
     for trader_type, model_entry in model_entry_by_trader.items():
         shared_parts = dict(shared_parts_by_trader.get(str(trader_type)) or {})
         if not shared_parts:
@@ -644,15 +670,15 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
 
 
 def build_trader_quality_manifest_summary(
-    snapshot: StockSelectionQualitySnapshot | dict[str, Any] | None,
+    snapshot: StockSelectionQualitySnapshot | Mapping[str, object] | None,
     *,
     trader_type: str,
     source_path: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     parsed = (
         snapshot
         if isinstance(snapshot, StockSelectionQualitySnapshot)
-        else StockSelectionQualitySnapshot.from_dict(snapshot if isinstance(snapshot, dict) else {})
+        else StockSelectionQualitySnapshot.from_dict(dict(snapshot) if isinstance(snapshot, Mapping) else {})
     )
     trader_key = str(trader_type or "")
     trader_snapshot = parsed.by_trader.get(trader_key)
@@ -711,7 +737,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
     *,
     quality_run_id: str,
     as_of_date: str,
-    trader_payloads: dict[str, dict[str, Any]],
+    trader_payloads: Mapping[str, Mapping[str, object]],
     design_version: str = _QUALITY_DESIGN_VERSION,
     feature_set_version: str,
     label_family_version: str,
@@ -719,7 +745,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
     execution_mode: str = "manual",
     source: str = "ssot_cross_section_ranker_groups",
     include_splits: tuple[str, ...] = _DEFAULT_INCLUDE_SPLITS,
-    metadata: dict[str, Any] | None = None,
+    metadata: Mapping[str, object] | None = None,
     topk: int = 10,
 ) -> StockSelectionQualitySnapshot:
     chosen_splits = tuple(str(x) for x in (include_splits or _DEFAULT_INCLUDE_SPLITS) if str(x))
@@ -764,7 +790,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
         for split in chosen_splits:
             split_key = str(split)
             split_dates = [str(x) for x in _list_or_empty(group_as_of_dates.get(split_key))]
-            split_sizes = [int(x) for x in _list_or_empty(group_sizes.get(split_key))]
+            split_sizes = [_safe_int(x) for x in _list_or_empty(group_sizes.get(split_key))]
             split_X_groups = _list_or_empty(parts_X.get(split_key))
             split_score_groups = _list_or_empty(score_parts.get(split_key))
             split_future_parts = _dict_or_empty(future_return_parts.get(split_key))
@@ -934,7 +960,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
     return snapshot
 
 
-def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
+def _write_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -944,13 +970,13 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
 def persist_stock_selection_quality_snapshot(
     *,
     runtime_dir: Path,
-    snapshot: StockSelectionQualitySnapshot | dict[str, Any],
+    snapshot: StockSelectionQualitySnapshot | Mapping[str, object],
     update_last: bool = True,
 ) -> dict[str, str]:
     parsed = (
         snapshot
         if isinstance(snapshot, StockSelectionQualitySnapshot)
-        else StockSelectionQualitySnapshot.from_dict(snapshot if isinstance(snapshot, dict) else {})
+        else StockSelectionQualitySnapshot.from_dict(dict(snapshot) if isinstance(snapshot, Mapping) else {})
     )
     payload = parsed.to_dict()
     base_dir = Path(runtime_dir)
@@ -972,7 +998,7 @@ def load_latest_trader_quality_manifest_summary(
     runtime_dir: Path,
     trader_type: str,
     as_of_date: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     last_path = Path(runtime_dir) / "stock_selection_quality_last.json"
     if not last_path.exists():
         return {

@@ -36,6 +36,8 @@ from zui.pages.trading_plan_page import (
     _load_current_holdings_readout,
     _load_latest_arbitration_weight_snapshot,
     _resolve_next_trading_day_for_display,
+    _sort_rows_by_trader_type,
+    _style_action_order_rows,
     export_trading_plan_as_csv,
 )
 
@@ -196,13 +198,14 @@ def test_trading_plan_page_workflow_history_loads_full_detail_with_basic_info(
         mock_st.columns.side_effect = lambda spec: [nullcontext() for _ in range(spec if isinstance(spec, int) else len(spec))]
         mock_st.session_state = FakeSessionState()
         mock_st.selectbox.side_effect = ["2026-07-06", "trading_plan_final.json"]
+        mock_st.checkbox.return_value = False
         page._render_workflow_history_section()
 
     metric_calls = [tuple(call.args) for call in mock_st.metric.call_args_list]
     assert ("计划日期", "2026-07-06") in metric_calls
     assert ("计划文件", "trading_plan_final.json｜final｜当前正式计划") in metric_calls
     mock_load.assert_called_once()
-    mock_st.checkbox.assert_not_called()
+    assert not any("加载完整计划详情" in str(call.args[0]) for call in mock_st.checkbox.call_args_list)
 
 
 def test_trading_plan_page_workflow_plan_loader_uses_file_stat_cache(tmp_path: Path) -> None:
@@ -217,6 +220,39 @@ def test_trading_plan_page_workflow_plan_loader_uses_file_stat_cache(tmp_path: P
 
     assert first == second
     mock_json_loads.assert_not_called()
+
+
+def test_sort_rows_by_trader_type_uses_formal_trader_order() -> None:
+    rows = [
+        {"symbol": "000001.SZ", "owner_trader": "explorer"},
+        {"symbol": "000002.SZ", "owner_trader": "trend"},
+        {"symbol": "000003.SZ", "owner_trader": "stable"},
+        {"symbol": "000004.SZ", "owner_trader": "opportunistic"},
+        {"symbol": "000005.SZ", "owner_trader": "unknown"},
+    ]
+
+    sorted_rows = _sort_rows_by_trader_type(rows)
+
+    assert [row["owner_trader"] for row in sorted_rows] == [
+        "stable",
+        "trend",
+        "opportunistic",
+        "explorer",
+        "unknown",
+    ]
+
+
+def test_style_action_order_rows_keeps_buy_sell_rows_for_colored_display() -> None:
+    styled = _style_action_order_rows(
+        [
+            {"动作": "买入", "股票": "000001.SZ"},
+            {"动作": "卖出", "股票": "000002.SZ"},
+        ]
+    )
+
+    rendered_data = getattr(styled, "data", None)
+    assert rendered_data is not None
+    assert list(rendered_data["动作"]) == ["买入", "卖出"]
 
 
 def test_load_current_holdings_readout_reads_snapshot_rows_and_mtime(
@@ -590,7 +626,7 @@ def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> N
     ):
         page._render_team_gate_weight_strategy(full_plan)
 
-    assert any("当前权重策略（最新公平窗口证据）" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert any("当前权重策略" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
     mock_st.dataframe.assert_called_once()
     rows = mock_st.dataframe.call_args.args[0]
     assert [row["Trader"] for row in rows] == ["稳健席位", "趋势席位", "机会席位", "探索席位"]
@@ -1821,7 +1857,7 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
     assert "sector_heat_trend_phase_code" not in (out["sector_env"] or {})
 
 
-def test_trading_plan_page_render_plan_shows_opening_overview() -> None:
+def test_trading_plan_page_render_plan_defers_low_priority_sections_by_default() -> None:
     page = TradingPlanPage()
     full_plan = {
         "date": "2026-05-05",
@@ -1844,6 +1880,42 @@ def test_trading_plan_page_render_plan_shows_opening_overview() -> None:
         patch.object(page, "_render_plan_detail_sections") as mock_detail,
     ):
         mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
+        mock_st.checkbox.return_value = False
+        page._render_plan(full_plan)
+
+    mock_holdings_plan.assert_called_once_with(full_plan)
+    mock_overview.assert_not_called()
+    mock_adjustment.assert_not_called()
+    mock_pending_research.assert_not_called()
+    mock_detail.assert_not_called()
+    assert any("trading-plan-detail-font-tuning" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert any("font-size: 18px" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+
+
+def test_trading_plan_page_render_plan_shows_low_priority_sections_on_demand() -> None:
+    page = TradingPlanPage()
+    full_plan = {
+        "date": "2026-05-05",
+        "generated_at": "2026-05-05T09:00:00",
+        "market_env": {},
+        "portfolio": {},
+        "trading_plan": {"orders": [], "status": "no_signals"},
+        "diagnostics": {},
+    }
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page._load_market_breadth_crosscheck_for_display", return_value={}),
+        patch("zui.pages.trading_plan_page._load_stable_env_shadow_summary_for_display", return_value={}),
+        patch("zui.pages.trading_plan_page._load_sector_env_validation_for_display", return_value={}),
+        patch.object(page, "_render_current_holdings_vs_plan_section") as mock_holdings_plan,
+        patch.object(page, "_render_opening_overview") as mock_overview,
+        patch.object(page, "_render_distribution_plan_adjustment_summary") as mock_adjustment,
+        patch.object(page, "_render_pending_research_sections") as mock_pending_research,
+        patch.object(page, "_render_plan_detail_sections") as mock_detail,
+    ):
+        mock_st.columns.side_effect = lambda n: [nullcontext() for _ in range(n)]
+        mock_st.checkbox.return_value = True
         page._render_plan(full_plan)
 
     mock_holdings_plan.assert_called_once_with(full_plan)
@@ -1851,8 +1923,6 @@ def test_trading_plan_page_render_plan_shows_opening_overview() -> None:
     mock_adjustment.assert_called_once_with(plan_date="2026-05-05")
     mock_pending_research.assert_called_once()
     mock_detail.assert_called_once_with(full_plan)
-    assert any("trading-plan-detail-font-tuning" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
-    assert any("font-size: 18px" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
 
 
 def test_trading_plan_page_render_content_only_renders_selected_root_section() -> None:

@@ -8,11 +8,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
+JsonDict = dict[str, object]
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _clean_string_list(value: object, *, limit: int = 10) -> list[str]:
@@ -37,33 +40,43 @@ def _try_float(x: object) -> float | None:
         return None
 
 
-def _as_list(value: object) -> list[Any]:
+def _int_or_zero(value: object) -> int:
+    parsed = _try_float(value)
+    if parsed is None:
+        return 0
+    try:
+        return int(parsed)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _as_list(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
-def shrink_candidate_pool_exclusions(v: object) -> dict[str, Any] | None:
+def shrink_candidate_pool_exclusions(v: object) -> JsonDict | None:
     """Reduce candidate_pool_exclusions to a small facts-only payload for reports."""
-    if not isinstance(v, dict) or not v:
+    if not isinstance(v, Mapping) or not v:
         return None
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for k in ("count", "preview", "reason"):
         if k in v:
             out[k] = v.get(k)
 
     auto = v.get("auto_exclusions")
-    if isinstance(auto, dict) and auto:
-        auto_out: dict[str, Any] = {}
+    if isinstance(auto, Mapping) and auto:
+        auto_out: JsonDict = {}
         for k in ("count", "preview"):
             if k in auto:
                 auto_out[k] = auto.get(k)
         diag = auto.get("diagnostics")
-        if isinstance(diag, dict) and diag:
-            d2: dict[str, Any] = {}
+        if isinstance(diag, Mapping) and diag:
+            d2: JsonDict = {}
             for k in ("status", "reason", "excluded_total", "kept", "universe_size"):
                 if k in diag:
                     d2[k] = diag.get(k)
             by_reason = diag.get("excluded_by_reason")
-            if isinstance(by_reason, dict) and by_reason:
+            if isinstance(by_reason, Mapping) and by_reason:
                 d2["excluded_by_reason"] = dict(by_reason)
             if d2:
                 auto_out["diagnostics"] = d2
@@ -73,13 +86,13 @@ def shrink_candidate_pool_exclusions(v: object) -> dict[str, Any] | None:
     return out if out else None
 
 
-def shrink_executable_orders(v: object) -> dict[str, Any] | None:
+def shrink_executable_orders(v: object) -> JsonDict | None:
     """Reduce executable_orders diagnostics to a compact facts-only payload."""
-    if not isinstance(v, dict) or not v:
+    if not isinstance(v, Mapping) or not v:
         return None
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     summ = v.get("summary")
-    if isinstance(summ, dict) and summ:
+    if isinstance(summ, Mapping) and summ:
         out["summary"] = dict(summ)
     for k in (
         "missing_price_count",
@@ -99,11 +112,11 @@ def shrink_executable_orders(v: object) -> dict[str, Any] | None:
     return out if out else None
 
 
-def shrink_position_sizing_preview(v: object) -> dict[str, Any] | None:
+def shrink_position_sizing_preview(v: object) -> JsonDict | None:
     """Reduce position_sizing_preview diagnostics to a compact facts-only payload."""
-    if not isinstance(v, dict) or not v:
+    if not isinstance(v, Mapping) or not v:
         return None
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for k in (
         "status",
         "reason",
@@ -120,8 +133,8 @@ def shrink_position_sizing_preview(v: object) -> dict[str, Any] | None:
         if k in v:
             out[k] = v.get(k)
     annualization = v.get("annualization")
-    if isinstance(annualization, dict) and annualization:
-        ann_out: dict[str, Any] = {}
+    if isinstance(annualization, Mapping) and annualization:
+        ann_out: JsonDict = {}
         for k in ("status", "count", "source", "fallback_trading_days_per_year", "reason"):
             if k in annualization:
                 ann_out[k] = annualization.get(k)
@@ -130,22 +143,22 @@ def shrink_position_sizing_preview(v: object) -> dict[str, Any] | None:
     return out if out else None
 
 
-def shrink_trade_gate_fact(v: object) -> dict[str, Any] | None:
+def shrink_trade_gate_fact(v: object) -> JsonDict | None:
     """Reduce trade_gate facts to a compact replayable payload."""
-    if not isinstance(v, dict) or not v:
+    if not isinstance(v, Mapping) or not v:
         return None
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for k in ("trade_enabled", "decision", "reason", "gate_version_id"):
         if k in v:
             out[k] = v.get(k)
     evidence = v.get("evidence")
-    if isinstance(evidence, dict) and evidence:
-        ev_out: dict[str, Any] = {}
+    if isinstance(evidence, Mapping) and evidence:
+        ev_out: JsonDict = {}
         for k in ("as_of_date", "trader_type", "selected_count", "trace_id", "workflow_id"):
             if k in evidence:
                 ev_out[k] = evidence.get(k)
         recommendation = evidence.get("recommendation")
-        if isinstance(recommendation, dict) and recommendation:
+        if isinstance(recommendation, Mapping) and recommendation:
             ev_out["recommendation"] = dict(recommendation)
         if ev_out:
             out["evidence"] = ev_out
@@ -204,9 +217,9 @@ def humanize_reduce_execution_reason(
     return f"执行摘要={code}" if code else None
 
 
-def build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+def build_reduce_summary_from_plan_payload(payload: Mapping[str, object] | None) -> JsonDict | None:
     """Extract a compact reduce execution summary from a plan artifact."""
-    obj = payload if isinstance(payload, dict) else {}
+    obj = _as_dict(payload)
     signals = _as_list(obj.get("signals"))
     plan = _as_dict(obj.get("trading_plan"))
     orders = _as_list(plan.get("orders"))
@@ -219,14 +232,14 @@ def build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> di
     reduce_signals = [
         row
         for row in signals
-        if isinstance(row, dict) and str(row.get("signal_action") or "").strip().lower() == "reduce"
+        if isinstance(row, Mapping) and str(row.get("signal_action") or "").strip().lower() == "reduce"
     ]
     if not reduce_signals:
         return None
 
     reduce_signal_symbols = []
     owner_preview = []
-    target_positions_preview: list[dict[str, Any]] = []
+    target_positions_preview: list[JsonDict] = []
     for row in reduce_signals:
         sym = str(row.get("symbol") or "").strip()
         owner = str(row.get("owner_trader") or row.get("seat_id") or "").strip()
@@ -243,7 +256,7 @@ def build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> di
             owner_preview.append(owner)
 
     sell_order_rows = [
-        row for row in orders if isinstance(row, dict) and str(row.get("action") or "").strip().lower() == "sell"
+        row for row in orders if isinstance(row, Mapping) and str(row.get("action") or "").strip().lower() == "sell"
     ]
     sell_order_symbols = [
         str(row.get("symbol") or "").strip() for row in sell_order_rows if str(row.get("symbol") or "").strip()
@@ -273,9 +286,9 @@ def build_reduce_summary_from_plan_payload(payload: dict[str, Any] | None) -> di
     }
 
 
-def build_explicit_sell_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
+def build_explicit_sell_summary_from_plan_payload(payload: Mapping[str, object] | None) -> JsonDict | None:
     """Extract a compact explicit-sell execution summary from a plan artifact."""
-    obj = payload if isinstance(payload, dict) else {}
+    obj = _as_dict(payload)
     signals = _as_list(obj.get("signals"))
     plan = _as_dict(obj.get("trading_plan"))
     orders = _as_list(plan.get("orders"))
@@ -286,7 +299,7 @@ def build_explicit_sell_summary_from_plan_payload(payload: dict[str, Any] | None
     sched_per_symbol = _as_dict(sched.get("per_symbol"))
 
     sell_signals = [
-        row for row in signals if isinstance(row, dict) and str(row.get("signal_action") or "").strip().lower() == "sell"
+        row for row in signals if isinstance(row, Mapping) and str(row.get("signal_action") or "").strip().lower() == "sell"
     ]
     if not sell_signals:
         return None
@@ -306,7 +319,7 @@ def build_explicit_sell_summary_from_plan_payload(payload: dict[str, Any] | None
             owner_preview.append(owner)
 
     sell_order_rows = [
-        row for row in orders if isinstance(row, dict) and str(row.get("action") or "").strip().lower() == "sell"
+        row for row in orders if isinstance(row, Mapping) and str(row.get("action") or "").strip().lower() == "sell"
     ]
     sell_order_symbols = [
         str(row.get("symbol") or "").strip() for row in sell_order_rows if str(row.get("symbol") or "").strip()
@@ -336,37 +349,37 @@ def build_explicit_sell_summary_from_plan_payload(payload: dict[str, Any] | None
     }
 
 
-def build_h3_order_attribution_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    obj = payload if isinstance(payload, dict) else {}
+def build_h3_order_attribution_summary_from_plan_payload(payload: Mapping[str, object] | None) -> JsonDict | None:
+    obj = _as_dict(payload)
     signals = _as_list(obj.get("signals"))
     plan = _as_dict(obj.get("trading_plan"))
     orders = _as_list(plan.get("orders"))
     if not signals and not orders:
         return None
 
-    h3_signal_by_symbol: dict[str, dict[str, Any]] = {}
+    h3_signal_by_symbol: dict[str, JsonDict] = {}
     for row in signals:
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             continue
         contract = row.get("h3_formal_apply_contract")
-        if not isinstance(contract, dict) or not contract:
+        if not isinstance(contract, Mapping) or not contract:
             continue
         sym = str(row.get("symbol") or "").strip()
         if sym:
-            h3_signal_by_symbol[sym] = contract
+            h3_signal_by_symbol[sym] = dict(contract)
 
-    attributed_orders: list[dict[str, Any]] = []
+    attributed_orders: list[JsonDict] = []
     for row in orders:
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             continue
         sym = str(row.get("symbol") or "").strip()
         if not sym:
             continue
         order_contract = row.get("h3_formal_apply_contract")
         signal_contract = h3_signal_by_symbol.get(sym)
-        if not isinstance(order_contract, dict) and not isinstance(signal_contract, dict):
+        if not isinstance(order_contract, Mapping) and not isinstance(signal_contract, Mapping):
             continue
-        contract = order_contract if isinstance(order_contract, dict) else signal_contract
+        contract = order_contract if isinstance(order_contract, Mapping) else signal_contract
         contract_dict = _as_dict(contract)
         attributed_orders.append(
             {
@@ -392,9 +405,9 @@ def build_h3_order_attribution_summary_from_plan_payload(payload: dict[str, Any]
     }
 
 
-def shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
+def shrink_team_seat_budget(v: object) -> JsonDict | None:
     """Reduce team_seat_budget diagnostics to a compact report summary."""
-    if not isinstance(v, dict) or not v:
+    if not isinstance(v, Mapping) or not v:
         return None
 
     seats = _as_dict(v.get("seats"))
@@ -413,7 +426,7 @@ def shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
     positive_delta_20_count = 0
     positive_delta_60_count = 0
     for seat_id, row in seats.items():
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             continue
         seat_name = str(seat_id)
         status = str(row.get("status") or "")
@@ -434,20 +447,20 @@ def shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
             seat_perf = _as_dict(perf_by_trader.get(seat_name))
         if str(seat_perf.get("status") or "") == "ok":
             perf_ready_seats.append(seat_name)
-        available = [int(x) for x in _as_list(seat_perf.get("available_horizons")) if str(x)]
+        available = [_int_or_zero(x) for x in _as_list(seat_perf.get("available_horizons")) if str(x)]
         for h in available:
             if int(h) not in perf_horizon_union:
                 perf_horizon_union.append(int(h))
         horizons_map = _as_dict(seat_perf.get("horizons"))
         try:
             d20 = _as_dict(horizons_map.get("20")).get("delta_vs_equal_weight")
-            if d20 is not None and float(d20) > 0:
+            if d20 is not None and float(_try_float(d20) or 0.0) > 0:
                 positive_delta_20_count += 1
         except (TypeError, ValueError):
             pass
         try:
             d60 = _as_dict(horizons_map.get("60")).get("delta_vs_equal_weight")
-            if d60 is not None and float(d60) > 0:
+            if d60 is not None and float(_try_float(d60) or 0.0) > 0:
                 positive_delta_60_count += 1
         except (TypeError, ValueError):
             pass
@@ -472,11 +485,11 @@ def shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
         "limited_seats_preview": limited_seats[:5],
         "frozen_seats_preview": frozen_seats[:5],
         "top_constraints": top_constraints,
-        "shared_symbol_count": int(global_budget.get("shared_symbol_count") or 0),
-        "legacy_unassigned_symbol_count": int(global_budget.get("legacy_unassigned_symbol_count") or 0),
-        "same_symbol_multi_seat_count": int(global_budget.get("same_symbol_multi_seat_count") or 0),
-        "crowded_industry_symbol_count": int(global_budget.get("crowded_industry_symbol_count") or 0),
-        "crowded_theme_symbol_count": int(global_budget.get("crowded_theme_symbol_count") or 0),
+        "shared_symbol_count": _int_or_zero(global_budget.get("shared_symbol_count")),
+        "legacy_unassigned_symbol_count": _int_or_zero(global_budget.get("legacy_unassigned_symbol_count")),
+        "same_symbol_multi_seat_count": _int_or_zero(global_budget.get("same_symbol_multi_seat_count")),
+        "crowded_industry_symbol_count": _int_or_zero(global_budget.get("crowded_industry_symbol_count")),
+        "crowded_theme_symbol_count": _int_or_zero(global_budget.get("crowded_theme_symbol_count")),
         "performance_evidence_status": str(perf.get("status") or ""),
         "performance_evidence_window_end": perf.get("window_end"),
         "performance_ready_seat_count": int(len(perf_ready_seats)),
@@ -498,8 +511,8 @@ def shrink_team_seat_budget(v: object) -> dict[str, Any] | None:
     }
 
 
-def build_order_change_attribution_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    obj = payload if isinstance(payload, dict) else {}
+def build_order_change_attribution_summary_from_plan_payload(payload: Mapping[str, object] | None) -> JsonDict | None:
+    obj = _as_dict(payload)
     diag = _as_dict(obj.get("diagnostics"))
     h3_summary = build_h3_order_attribution_summary_from_plan_payload(payload)
     position_sizing_preview = shrink_position_sizing_preview(diag.get("position_sizing_preview"))
@@ -507,7 +520,7 @@ def build_order_change_attribution_summary_from_plan_payload(payload: dict[str, 
     trade_gate_summary = shrink_trade_gate_fact(obj.get("trade_gate"))
     if not any((h3_summary, position_sizing_preview, team_seat_budget_summary, trade_gate_summary)):
         return None
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "facts_only": True,
         "source": "orders_and_diagnostics_facts_only",
     }
@@ -522,11 +535,11 @@ def build_order_change_attribution_summary_from_plan_payload(payload: dict[str, 
     return out
 
 
-def shrink_seat_state_action_summary(payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    src = payload if isinstance(payload, dict) else {}
+def shrink_seat_state_action_summary(payload: Mapping[str, object] | None) -> JsonDict | None:
+    src = _as_dict(payload)
     if not src:
         return None
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     for key in (
         "action_counts",
         "seat_action_mode_counts",
@@ -536,7 +549,7 @@ def shrink_seat_state_action_summary(payload: dict[str, Any] | None) -> dict[str
         "held_reasoning_snapshot_examples",
     ):
         value = src.get(key)
-        if isinstance(value, dict) and value:
+        if isinstance(value, Mapping) and value:
             out[key] = dict(value)
         elif isinstance(value, list) and value:
             out[key] = list(value[:5])
@@ -556,10 +569,11 @@ def shrink_seat_state_action_summary(payload: dict[str, Any] | None) -> dict[str
     return out or None
 
 
-def build_order_policy_scope_summary_from_plan_payload(payload: dict[str, Any] | None) -> dict[str, Any] | None:
-    src = payload if isinstance(payload, dict) else {}
-    orders = ((src.get("trading_plan") or {}).get("orders") if isinstance(src.get("trading_plan"), dict) else []) or []
-    rows = [dict(x) for x in orders if isinstance(x, dict)]
+def build_order_policy_scope_summary_from_plan_payload(payload: Mapping[str, object] | None) -> JsonDict | None:
+    src = _as_dict(payload)
+    trading_plan = _as_dict(src.get("trading_plan"))
+    orders = _as_list(trading_plan.get("orders"))
+    rows = [dict(x) for x in orders if isinstance(x, Mapping)]
     if not rows:
         return None
     seat_count = 0
@@ -585,9 +599,9 @@ def build_order_policy_scope_summary_from_plan_payload(payload: dict[str, Any] |
     }
 
 
-def shrink_team_account_exposure(v: object) -> dict[str, Any] | None:
+def shrink_team_account_exposure(v: object) -> JsonDict | None:
     """Reduce team_account_exposure diagnostics to a compact report summary."""
-    if not isinstance(v, dict) or not v:
+    if not isinstance(v, Mapping) or not v:
         return None
 
     summary = _as_dict(v.get("summary"))
@@ -600,35 +614,39 @@ def shrink_team_account_exposure(v: object) -> dict[str, Any] | None:
         "status": str(v.get("status") or ""),
         "reason": v.get("reason"),
         "exposure_version": v.get("exposure_version"),
-        "same_symbol_multi_seat_count": int(
-            summary.get("same_symbol_multi_seat_count") or same_symbol.get("multi_seat_symbol_count") or 0
+        "same_symbol_multi_seat_count": _int_or_zero(
+            summary.get("same_symbol_multi_seat_count") or same_symbol.get("multi_seat_symbol_count")
         ),
         "same_symbol_multi_seat_preview": [
             str(x) for x in _as_list(same_symbol.get("multi_seat_symbols"))[:5] if str(x)
         ],
-        "same_symbol_shared_signal_count": int(
-            summary.get("same_symbol_shared_signal_count") or same_symbol.get("shared_signal_symbol_count") or 0
+        "same_symbol_shared_signal_count": _int_or_zero(
+            summary.get("same_symbol_shared_signal_count") or same_symbol.get("shared_signal_symbol_count")
         ),
         "same_symbol_shared_signal_preview": [
             str(x) for x in _as_list(same_symbol.get("shared_signal_symbols"))[:5] if str(x)
         ],
-        "crowded_industry_count": int(summary.get("crowded_industry_count") or len(_as_list(industry.get("crowded")))),
+        "crowded_industry_count": _int_or_zero(
+            summary.get("crowded_industry_count") or len(_as_list(industry.get("crowded")))
+        ),
         "crowded_industry_preview": [str(x) for x in _as_list(industry.get("crowded"))[:5] if str(x)],
-        "crowded_theme_count": int(summary.get("crowded_theme_count") or len(_as_list(theme.get("crowded")))),
+        "crowded_theme_count": _int_or_zero(
+            summary.get("crowded_theme_count") or len(_as_list(theme.get("crowded")))
+        ),
         "crowded_theme_preview": [str(x) for x in _as_list(theme.get("crowded"))[:5] if str(x)],
         "industry_status": str(industry.get("status") or ""),
         "theme_status": str(theme.get("status") or ""),
     }
 
 
-def _compute_cash_utilization(portfolio_history: object) -> dict[str, Any]:
+def _compute_cash_utilization(portfolio_history: object) -> JsonDict:
     """从 portfolio_history 计算现金占比/投入占比（facts-only）。"""
     if not isinstance(portfolio_history, list) or not portfolio_history:
         return {"facts_only": True, "n": 0}
 
     points: list[tuple[str, float]] = []
     for row in portfolio_history:
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             continue
         # portfolio_history 的 key 在不同引擎/导出版本里可能略有差异；这里做兼容读取。
         day = str(row.get("date") or row.get("trade_date") or "")
@@ -647,7 +665,7 @@ def _compute_cash_utilization(portfolio_history: object) -> dict[str, Any]:
     last_cash = float(ratios[-1])
 
     # 只保留小样本用于 UI/排错（避免返回大数组导致结果膨胀）。
-    sample: list[dict[str, Any]] = []
+    sample: list[JsonDict] = []
     for d, r in points[-10:]:
         sample.append({"date": str(d), "cash_ratio": float(r), "invested_ratio": float(1.0 - float(r))})
 
@@ -664,26 +682,26 @@ def _compute_cash_utilization(portfolio_history: object) -> dict[str, Any]:
     }
 
 
-def _build_backtest_validity(*, data_quality: dict[str, Any]) -> dict[str, Any]:
+def _build_backtest_validity(*, data_quality: Mapping[str, object]) -> JsonDict:
     delisting = _as_dict(data_quality.get("delisting"))
     delisting_valuation = _as_dict(data_quality.get("delisting_valuation"))
     adjustment = _as_dict(data_quality.get("adjustment"))
 
     reasons: list[str] = []
     try:
-        delisting_affected = int(delisting.get("affected_count") or 0)
+        delisting_affected = _int_or_zero(delisting.get("affected_count"))
     except (TypeError, ValueError, OverflowError):
         delisting_affected = 0
     try:
-        adj_missing = int(adjustment.get("missing_count") or 0)
-        adj_invalid = int(adjustment.get("invalid_count") or 0)
+        adj_missing = _int_or_zero(adjustment.get("missing_count"))
+        adj_invalid = _int_or_zero(adjustment.get("invalid_count"))
     except (TypeError, ValueError, OverflowError):
         adj_missing, adj_invalid = 0, 0
 
     if delisting_affected > 0:
         reasons.append("delisting_or_inactive_symbol_present")
     try:
-        delisting_valuation_events = int(delisting_valuation.get("event_count") or 0)
+        delisting_valuation_events = _int_or_zero(delisting_valuation.get("event_count"))
     except (TypeError, ValueError, OverflowError):
         delisting_valuation_events = 0
     if delisting_valuation_events > 0:
@@ -716,11 +734,11 @@ def _build_backtest_validity(*, data_quality: dict[str, Any]) -> dict[str, Any]:
 
 def _build_hints(
     *,
-    cash_utilization: dict[str, Any],
-    signals_window: dict[str, Any],
+    cash_utilization: Mapping[str, object],
+    signals_window: Mapping[str, object],
     orders_rejected: int,
     rejection_reason_counts: dict[str, int],
-    data_quality: dict[str, Any],
+    data_quality: Mapping[str, object],
 ) -> list[str]:
     """基于 facts-only 指标给出可解释提示（不做任何数据虚构）。"""
     hints: list[str] = []
@@ -732,8 +750,8 @@ def _build_hints(
 
     avg_sum_target = _try_float(signals_window.get("avg_sum_target_position"))
     try:
-        days_total = int(signals_window.get("days_total") or 0)
-        days_with_any = int(signals_window.get("days_with_any_signal") or 0)
+        days_total = _int_or_zero(signals_window.get("days_total"))
+        days_with_any = _int_or_zero(signals_window.get("days_with_any_signal"))
     except (TypeError, ValueError, OverflowError):
         days_total, days_with_any = 0, 0
 
@@ -753,27 +771,27 @@ def _build_hints(
 
     delisting = _as_dict(data_quality.get("delisting"))
     try:
-        delisting_affected = int(delisting.get("affected_count") or 0)
+        delisting_affected = _int_or_zero(delisting.get("affected_count"))
     except (TypeError, ValueError, OverflowError):
         delisting_affected = 0
     if delisting_affected > 0:
-        sample = ", ".join(str(x) for x in (delisting.get("affected_symbols_sample") or [])[:5])
+        sample = ", ".join(str(x) for x in _as_list(delisting.get("affected_symbols_sample"))[:5])
         tail = f"；样本：{sample}" if sample else ""
         hints.append(f"退市/非上市状态风险：回测标的中命中 {delisting_affected} 只{tail}。")
     delisting_valuation = _as_dict(data_quality.get("delisting_valuation"))
     try:
-        delisting_valuation_events = int(delisting_valuation.get("event_count") or 0)
+        delisting_valuation_events = _int_or_zero(delisting_valuation.get("event_count"))
     except (TypeError, ValueError, OverflowError):
         delisting_valuation_events = 0
     if delisting_valuation_events > 0:
-        sample = ", ".join(str(x) for x in (delisting_valuation.get("affected_symbols_sample") or [])[:5])
+        sample = ", ".join(str(x) for x in _as_list(delisting_valuation.get("affected_symbols_sample"))[:5])
         tail = f"；样本：{sample}" if sample else ""
         hints.append(f"退市持仓保守估值：已对 {delisting_valuation_events} 条持仓估值事件按 0 计价{tail}。")
 
     adjustment = _as_dict(data_quality.get("adjustment"))
     try:
-        adj_missing = int(adjustment.get("missing_count") or 0)
-        adj_invalid = int(adjustment.get("invalid_count") or 0)
+        adj_missing = _int_or_zero(adjustment.get("missing_count"))
+        adj_invalid = _int_or_zero(adjustment.get("invalid_count"))
     except (TypeError, ValueError, OverflowError):
         adj_missing, adj_invalid = 0, 0
     if adj_missing > 0 or adj_invalid > 0:

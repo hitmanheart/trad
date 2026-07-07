@@ -261,7 +261,7 @@ def _load_cash_events_by_date(
     *,
     start_date: str,
     end_date: str,
-) -> dict[str, list[dict[str, Any]]]:
+) -> dict[str, JsonRows]:
     """Load deposit/withdraw events and bucket them by trading date (YYYY-MM-DD).
 
     Note:
@@ -284,7 +284,7 @@ def _load_cash_events_by_date(
     except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
         return {}
 
-    out: dict[str, list[dict[str, Any]]] = {}
+    out: dict[str, JsonRows] = {}
     for ev in events:
         try:
             typ = str(ev.get("type") or "").strip().lower()
@@ -324,13 +324,13 @@ def _build_window_end_plan_diagnostics_snapshot(
     *,
     plan_root: Path,
     window_end_day: date,
-    trader_types: list[str],
-) -> dict[str, Any]:
+    trader_types: Sequence[str],
+) -> JsonDict:
     """Read window_end day's plan files and extract compact diagnostics evidence (facts-only).
 
     This is intentionally filesystem-only: it does not run any backtest nor download data.
     """
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     missing: list[str] = []
 
     for tr in [str(x) for x in list(trader_types or []) if str(x).strip()]:
@@ -343,7 +343,7 @@ def _build_window_end_plan_diagnostics_snapshot(
         md = _dict_or_empty(payload.get("plan_metadata"))
         diag = _dict_or_empty(payload.get("diagnostics"))
 
-        kept_diag: dict[str, Any] = {}
+        kept_diag: JsonDict = {}
         # Keep a minimal set that directly explains: "why empty/under-exposed" and "what was excluded".
         universe_exclusions = _dict_or_empty(diag.get("universe_exclusions"))
         if universe_exclusions:
@@ -357,10 +357,12 @@ def _build_window_end_plan_diagnostics_snapshot(
         h3_order_attribution_summary = _build_h3_order_attribution_summary_from_plan_payload(payload)
         if h3_order_attribution_summary is not None:
             kept_diag["h3_order_attribution_summary"] = h3_order_attribution_summary
-            if isinstance(kept_diag.get("executable_orders"), dict) and "h3_formal_apply_contract_order_count" not in kept_diag["executable_orders"]:
-                kept_diag["executable_orders"]["h3_formal_apply_contract_order_count"] = int(
+            executable_orders = _dict_or_empty(kept_diag.get("executable_orders"))
+            if executable_orders and "h3_formal_apply_contract_order_count" not in executable_orders:
+                executable_orders["h3_formal_apply_contract_order_count"] = int(
                     h3_order_attribution_summary.get("h3_order_attributed_count") or 0
                 )
+                kept_diag["executable_orders"] = executable_orders
         order_change_attribution_summary = _build_order_change_attribution_summary_from_plan_payload(payload)
         if order_change_attribution_summary is not None:
             kept_diag["order_change_attribution_summary"] = order_change_attribution_summary
@@ -418,8 +420,8 @@ def _build_window_end_plan_input_consistency_snapshot(
     *,
     plan_root: Path,
     window_end_day: date,
-    trader_types: list[str],
-) -> dict[str, Any]:
+    trader_types: Sequence[str],
+) -> JsonDict:
     """Compare window_end plans against current active mainline pointers.
 
     人话：
@@ -436,7 +438,7 @@ def _build_window_end_plan_input_consistency_snapshot(
     active_market_env_model_version = str(market_env_pointer.get("model_version_id") or "").strip()
     active_stock_selector_version = str(selector_current.get("version_id") or "").strip()
 
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     stale_traders: list[str] = []
     missing_metadata_traders: list[str] = []
     any_missing_plan = False
@@ -595,7 +597,7 @@ def get_latest_plan_window_end(*, plan_root: str = "reports/trader_plans") -> st
         return None
 
 
-def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, dict[str, Any]]:
+def _resolve_window_end_day_from_plan_dirs(*, days: Sequence[date]) -> tuple[date, JsonDict]:
     """Resolve a sensible window_end day from plan day directories.
 
     Goal: keep weekly evidence windows aligned to confirmed trading days.
@@ -603,7 +605,7 @@ def _resolve_window_end_day_from_plan_dirs(*, days: list[date]) -> tuple[date, d
     if not days:
         raise ValueError("days is empty")
     requested = days[-1]
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "facts_only": True,
         "requested_latest_dir_day": requested.isoformat(),
         "resolved_window_end_day": requested.isoformat(),
@@ -766,10 +768,10 @@ def _try_read_json_dict(path: Path) -> JsonDict | None:
 def _build_plan_fs_diagnostics(
     *,
     plan_root: Path,
-    expected_days: list[str],
+    expected_days: Sequence[str],
     trader_type: str,
     max_samples_per_bucket: int = 10,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Diagnose plan coverage from filesystem only (facts-only).
 
     Buckets are intentionally "operator actionable":
@@ -845,9 +847,9 @@ def _build_plan_fs_diagnostics(
 def _build_trader_plan_export_history_diagnostics(
     *,
     history_dir: Path,
-    expected_days: list[str],
+    expected_days: Sequence[str],
     max_samples: int = 10,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Diagnose whether TRADER_PLAN_EXPORT ran for expected days (facts-only).
 
     This reads scheduler history JSON files and correlates by metadata.as_of_date.
@@ -857,9 +859,9 @@ def _build_trader_plan_export_history_diagnostics(
     """
 
     wanted = {str(d) for d in expected_days if str(d)}
-    by_day: dict[str, dict[str, Any]] = {}
+    by_day: dict[str, JsonDict] = {}
 
-    def _ts_key(task: dict[str, Any]) -> str:
+    def _ts_key(task: Mapping[str, object]) -> str:
         # Prefer completed_at, then started_at, then created_at.
         for k in ("completed_at", "started_at", "created_at"):
             v = task.get(k)
@@ -940,25 +942,25 @@ class ResolvedCostModel:
     source: str
 
 
-def _extract_cost_model_from_plan_payload(plan_payload: dict[str, Any]) -> ResolvedCostModel | None:
+def _extract_cost_model_from_plan_payload(plan_payload: Mapping[str, object]) -> ResolvedCostModel | None:
     """Extract cost model from trading plan payload (plan_metadata.cost_model).
 
     This is used to ensure offline evaluation/backtest uses the same cost model as plan generation.
     """
     try:
-        pm = plan_payload.get("plan_metadata")
-        if not isinstance(pm, dict):
+        pm = _dict_or_empty(plan_payload.get("plan_metadata"))
+        if not pm:
             return None
-        cm = pm.get("cost_model")
-        if not isinstance(cm, dict):
+        cm = _dict_or_empty(pm.get("cost_model"))
+        if not cm:
             return None
-        c = cm.get("commission")
-        s = cm.get("slippage")
-        if c is None or s is None:
+        commission = _float_or_none(cm.get("commission"))
+        slippage = _float_or_none(cm.get("slippage"))
+        if commission is None or slippage is None:
             return None
         return ResolvedCostModel(
-            commission=float(c),
-            slippage=float(s),
+            commission=float(commission),
+            slippage=float(slippage),
             source="plan_metadata.cost_model",
         )
     except (AttributeError, TypeError, ValueError, OverflowError):
@@ -1198,20 +1200,20 @@ def _extract_orders_list(plan_payload: Mapping[str, object]) -> JsonRows:
 
 def _build_execution_day_owner_snapshots(
     *,
-    execution_meta_by_date: dict[str, dict[str, Any]],
-) -> dict[str, dict[str, dict[str, Any]]]:
-    state: dict[str, dict[str, Any]] = {}
-    out: dict[str, dict[str, dict[str, Any]]] = {}
+    execution_meta_by_date: Mapping[str, Mapping[str, object]],
+) -> dict[str, dict[str, JsonDict]]:
+    state: dict[str, JsonDict] = {}
+    out: dict[str, dict[str, JsonDict]] = {}
     for day in sorted(str(k) for k in (execution_meta_by_date or {}).keys() if str(k)):
         payload = _dict_or_empty(execution_meta_by_date.get(day))
         signals_rows = _list_or_empty(payload.get("signals"))
         orders_rows = _list_or_empty(payload.get("orders"))
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         for row in signals_rows:
-            if isinstance(row, dict):
+            if isinstance(row, Mapping):
                 rows.append(dict(row))
         for row in orders_rows:
-            if isinstance(row, dict):
+            if isinstance(row, Mapping):
                 rows.append(dict(row))
         for row in rows:
             sym = str(row.get("symbol") or row.get("asset_id") or "").strip()
@@ -1221,7 +1223,7 @@ def _build_execution_day_owner_snapshots(
             seat_id = str(row.get("seat_id") or owner_trader or "").strip()
             if not owner_trader and not seat_id:
                 continue
-            meta: dict[str, Any] = {
+            meta: JsonDict = {
                 "owner_trader": str(owner_trader or seat_id),
                 "seat_id": str(seat_id or owner_trader),
             }
@@ -1520,24 +1522,24 @@ def _build_official_order_based_paper_replay(
     }
 
 
-def _extract_trader_evidence(plan_payload: dict[str, Any]) -> dict[str, Any] | None:
+def _extract_trader_evidence(plan_payload: Mapping[str, object]) -> JsonDict | None:
     """Extract stable per-trader evidence snapshot from a plan payload (facts-only)."""
     te = plan_payload.get("trader_evidence")
-    if isinstance(te, dict) and te:
+    if isinstance(te, Mapping) and te:
         return dict(te)
 
     # Backward compatible fallback (best-effort): evidence might be embedded in diagnostics.
-    diag = plan_payload.get("diagnostics")
-    if isinstance(diag, dict) and diag:
-        out: dict[str, Any] = {"facts_only": True, "version": "fallback_v0"}
-        pm = plan_payload.get("plan_metadata")
-        if isinstance(pm, dict):
+    diag = _dict_or_empty(plan_payload.get("diagnostics"))
+    if diag:
+        out: JsonDict = {"facts_only": True, "version": "fallback_v0"}
+        pm = _dict_or_empty(plan_payload.get("plan_metadata"))
+        if pm:
             out["as_of_date"] = str(pm.get("as_of_date") or "")
             out["trader_type"] = str(pm.get("trader_type") or "")
-        trader_diag = diag.get("trader")
-        if isinstance(trader_diag, dict) and trader_diag:
+        trader_diag = _dict_or_empty(diag.get("trader"))
+        if trader_diag:
             out["diagnostics"] = {"trader": dict(trader_diag)}
-        reason = str((trader_diag or {}).get("reason") or diag.get("reason") or "")
+        reason = str(trader_diag.get("reason") or diag.get("reason") or "")
         if reason:
             out["reason"] = reason
         return out if out else None
@@ -1545,16 +1547,13 @@ def _extract_trader_evidence(plan_payload: dict[str, Any]) -> dict[str, Any] | N
     return None
 
 
-def _signals_to_engine_format(signals_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+def _signals_to_engine_format(signals_list: Sequence[Mapping[str, object]]) -> JsonRows:
+    out: JsonRows = []
     for row in signals_list:
         sym = str(row.get("symbol") or "").strip()
         if not sym:
             continue
-        try:
-            w = float(row.get("target_position") or 0.0)
-        except (TypeError, ValueError):
-            w = 0.0
+        w = _float_or_none(row.get("target_position")) or 0.0
         if w <= 0.0:
             continue
         out.append({"symbol": sym, "target_position": w})
@@ -1563,14 +1562,14 @@ def _signals_to_engine_format(signals_list: list[dict[str, Any]]) -> list[dict[s
 
 def _build_signal_owner_snapshots(
     *,
-    raw_signals_by_date: dict[str, list[dict[str, Any]]],
-) -> dict[str, dict[str, dict[str, Any]]]:
-    state: dict[str, dict[str, Any]] = {}
-    out: dict[str, dict[str, dict[str, Any]]] = {}
+    raw_signals_by_date: Mapping[str, Sequence[Mapping[str, object]]],
+) -> dict[str, dict[str, JsonDict]]:
+    state: dict[str, JsonDict] = {}
+    out: dict[str, dict[str, JsonDict]] = {}
     for day in sorted(str(k) for k in (raw_signals_by_date or {}).keys() if str(k)):
         rows = _list_or_empty(raw_signals_by_date.get(day))
         for row in rows:
-            if not isinstance(row, dict):
+            if not isinstance(row, Mapping):
                 continue
             sym = str(row.get("symbol") or "").strip()
             if not sym:
@@ -1579,7 +1578,7 @@ def _build_signal_owner_snapshots(
             seat_id = str(row.get("seat_id") or owner_trader or "").strip()
             if not owner_trader and not seat_id:
                 continue
-            meta: dict[str, Any] = {
+            meta: JsonDict = {
                 "owner_trader": str(owner_trader or seat_id),
                 "seat_id": str(seat_id or owner_trader),
             }
@@ -1607,7 +1606,7 @@ def _build_paper_fill_source_context(
     trader_type: str,
     window_end: str | None = None,
     allow_account_ledger_write: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     trader = str(trader_type or "").strip().lower() or "default"
     normalized_plan_root = _normalize_identity_path(plan_root)
     official_plan_root = _normalize_identity_path(Path("reports") / "trader_plans")
@@ -1621,7 +1620,7 @@ def _build_paper_fill_source_context(
             str(window_end or "latest"),
         ]
     )
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "facts_only": True,
         "source_scope": source_scope,
         "source_plan_root": normalized_plan_root,
