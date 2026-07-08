@@ -229,11 +229,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
         return self._default_configs.get(name, {}).copy()
 
 
-class _DataLoaderFactoryHolder:
-    factory: DataLoaderFactory | None = None
-
-
-_DATA_LOADER_FACTORY_HOLDER = _DataLoaderFactoryHolder()
+_data_loader_factory: DataLoaderFactory | None = None
 _factory_lock = RLock()
 
 
@@ -242,11 +238,12 @@ def get_data_loader_factory() -> DataLoaderFactory:
     Returns:
         DataLoaderFactory实例
     """
-    if _DATA_LOADER_FACTORY_HOLDER.factory is None:
+    global _data_loader_factory
+    if _data_loader_factory is None:
         with _factory_lock:
-            if _DATA_LOADER_FACTORY_HOLDER.factory is None:
-                _DATA_LOADER_FACTORY_HOLDER.factory = DataLoaderFactory()
-    return _DATA_LOADER_FACTORY_HOLDER.factory
+            if _data_loader_factory is None:
+                _data_loader_factory = DataLoaderFactory()
+    return _data_loader_factory
 
 
 def get_loader(

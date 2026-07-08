@@ -12,19 +12,20 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, cast
 
 from share.contracts.model_version_contracts import get_rl_observation_schema_lifecycle
 from zservices.training.training_activity_runtime import list_active_training_tasks
 
 _STALE_RUNNING_GRACE_SECONDS = 15 * 60
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -38,7 +39,16 @@ def _safe_float(value: object) -> float | None:
     return parsed
 
 
-def _read_json_dict(path: Path) -> dict[str, Any] | None:
+def _safe_int(value: object, default: int = 0) -> int:
+    if not isinstance(value, int | float | str):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -46,17 +56,17 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
         if not raw:
             return None
         obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
+        return dict(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _read_json_list(path: Path) -> list[dict[str, Any]]:
+def _read_json_list(path: Path) -> JsonRows:
     try:
         if not path.exists():
             return []
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return [item for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+        return [dict(item) for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return []
 
@@ -128,8 +138,8 @@ def _path_age_seconds(path: Path) -> float | None:
 
 def _derive_manual_training_status(
     *,
-    latest_batch: dict[str, Any],
-    active_training_tasks: list[dict[str, Any]],
+    latest_batch: JsonDict,
+    active_training_tasks: JsonRows,
     report_path: Path,
 ) -> tuple[str, str]:
     raw_status = str(latest_batch.get("status") or "missing").strip() or "missing"
@@ -151,17 +161,18 @@ def _derive_manual_training_status(
     return raw_status, ""
 
 
-def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, dict[str, Any]]:
+def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, JsonDict]:
     path = runtime_root / "training_history.json"
     items = [item for item in _read_json_list(path) if str(item.get("trainer") or "") == "trader_rl_runtime"]
-    latest: dict[str, dict[str, Any]] = {}
+    latest: dict[str, JsonDict] = {}
     for item in items:
         trader_type = str(item.get("trader_type") or "").strip().lower()
         if not trader_type:
             continue
         enriched = dict(item)
         metadata = _as_dict(enriched.get("metadata"))
-        lifecycle = get_rl_observation_schema_lifecycle(metadata.get("observation_schema_version"))
+        schema_version = str(metadata.get("observation_schema_version") or "").strip() or None
+        lifecycle = get_rl_observation_schema_lifecycle(schema_version)
         metadata = dict(metadata)
         metadata.setdefault("observation_schema_lifecycle", str(lifecycle.get("lifecycle") or "unknown"))
         metadata.setdefault("observation_schema_history_only", bool(lifecycle.get("history_only")))
@@ -172,7 +183,7 @@ def _load_latest_trader_rl_training_entries(runtime_root: Path) -> dict[str, dic
     return latest
 
 
-def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
+def _batch_request_purposes(batch_obj: JsonDict | None) -> set[str]:
     results = _as_dict(batch_obj.get("results_by_trader_type")) if isinstance(batch_obj, dict) else {}
     purposes: set[str] = set()
     for node in results.values():
@@ -186,7 +197,7 @@ def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
     return purposes
 
 
-def _formal_batch_priority(batch_obj: dict[str, Any] | None) -> int:
+def _formal_batch_priority(batch_obj: JsonDict | None) -> int:
     purposes = _batch_request_purposes(batch_obj)
     if "periodic_scratch_challenger" in purposes:
         return 0
@@ -199,11 +210,11 @@ def _formal_batch_priority(batch_obj: dict[str, Any] | None) -> int:
     return 1
 
 
-def _load_preferred_formal_training_batch(runtime_root: Path) -> dict[str, Any] | None:
+def _load_preferred_formal_training_batch(runtime_root: Path) -> JsonDict | None:
     latest_path = runtime_root / "tmp" / "rl_training_batch_last.json"
     latest_payload = _read_json_dict(latest_path)
     batch_dir = runtime_root / "tmp" / "rl_training_batch"
-    candidates: list[tuple[int, float, Path, dict[str, Any]]] = []
+    candidates: list[tuple[int, float, Path, JsonDict]] = []
     if batch_dir.exists():
         for path in batch_dir.glob("*.json"):
             payload = _read_json_dict(path)
@@ -237,13 +248,13 @@ def _load_preferred_formal_training_batch(runtime_root: Path) -> dict[str, Any] 
     return None
 
 
-def _load_latest_rl_training_batch(runtime_root: Path) -> dict[str, Any] | None:
+def _load_latest_rl_training_batch(runtime_root: Path) -> JsonDict | None:
     return _load_preferred_formal_training_batch(runtime_root)
 
 
-def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _build_incumbent_rows(registry_payload: JsonDict | None) -> JsonRows:
     incumbents = _as_dict(registry_payload.get("incumbents")) if isinstance(registry_payload, dict) else {}
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         node = incumbents.get(trader_type)
         if not isinstance(node, dict):
@@ -274,7 +285,7 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
                 "观察版本": str(signature.get("observation_schema_version") or "-"),
                 "收益均值": _format_pct(summary.get("profitability_mean")),
                 "滚动20日真钱能力（中位）": _format_pct(summary.get("rolling_20d_profitability_after_fee_p50")),
-                "滚动20日样本数": int(rolling_after_fee.get("sample_count") or 0) if rolling_after_fee else "-",
+                "滚动20日样本数": _safe_int(rolling_after_fee.get("sample_count")) if rolling_after_fee else "-",
                 "实际持仓中位数": _format_days(position_holding.get("p50")),
                 "实际持仓均值": _format_days(position_holding.get("mean")),
                 "最大回撤均值": _format_pct(summary.get("max_drawdown_mean")),
@@ -287,8 +298,8 @@ def _build_incumbent_rows(registry_payload: dict[str, Any] | None) -> list[dict[
     return rows
 
 
-def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+def _build_latest_training_rows(entries: dict[str, JsonDict]) -> JsonRows:
+    rows: JsonRows = []
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         node = entries.get(trader_type)
         node_payload = _as_dict(node)
@@ -311,7 +322,7 @@ def _build_latest_training_rows(entries: dict[str, dict[str, Any]]) -> list[dict
     return rows
 
 
-def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -> dict[str, Any]:
+def _extract_compare_summary_from_training_entry(entry: JsonDict | None) -> JsonDict:
     if not isinstance(entry, dict):
         return {}
     metrics = _as_dict(entry.get("metrics"))
@@ -353,18 +364,18 @@ def _extract_compare_summary_from_training_entry(entry: dict[str, Any] | None) -
     }
 
 
-def _pick_offline_eval_item(results: dict[str, Any], trader_type: str) -> tuple[int | None, dict[str, Any] | None]:
+def _pick_offline_eval_item(results: JsonDict, trader_type: str) -> tuple[int | None, JsonDict | None]:
     for horizon in (60, 20, 5):
         key = f"{trader_type}__{horizon}"
-        node = results.get(key) if isinstance(results.get(key), dict) else None
+        node = _as_dict(results.get(key))
         if node:
             return horizon, node
     return None, None
 
 
-def _build_offline_eval_rows(offline_eval_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _build_offline_eval_rows(offline_eval_payload: JsonDict | None) -> JsonRows:
     results = _as_dict(offline_eval_payload.get("results")) if isinstance(offline_eval_payload, dict) else {}
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         horizon, node = _pick_offline_eval_item(results, trader_type)
         node_payload = _as_dict(node)
@@ -386,7 +397,7 @@ def _build_offline_eval_rows(offline_eval_payload: dict[str, Any] | None) -> lis
                 "夏普": _format_float(cand_metrics.get("sharpe_ratio"), digits=3),
                 "最大回撤": _format_pct(cand_metrics.get("max_drawdown")),
                 "交易次数": (
-                    int(cand_metrics.get("trade_count") or 0)
+                    _safe_int(cand_metrics.get("trade_count"))
                     if cand_metrics.get("success")
                     else "未评估"
                 ),
@@ -395,8 +406,8 @@ def _build_offline_eval_rows(offline_eval_payload: dict[str, Any] | None) -> lis
     return rows
 
 
-def _build_rl_root_cause_rows(rl_attribution_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+def _build_rl_root_cause_rows(rl_attribution_payload: JsonDict | None) -> JsonRows:
+    rows: JsonRows = []
     attribution = _as_dict(rl_attribution_payload)
     for item in _as_list(attribution.get("root_cause_priority")):
         if not isinstance(item, dict):
@@ -411,9 +422,9 @@ def _build_rl_root_cause_rows(rl_attribution_payload: dict[str, Any] | None) -> 
     return rows
 
 
-def _build_rl_trader_hint_rows(rl_attribution_payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _build_rl_trader_hint_rows(rl_attribution_payload: JsonDict | None) -> JsonRows:
     by_trader = _as_dict(rl_attribution_payload.get("by_trader")) if isinstance(rl_attribution_payload, dict) else {}
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for trader_type in ("stable", "trend", "opportunistic", "explorer"):
         node = _as_dict(by_trader.get(trader_type))
         rows.append(
@@ -427,8 +438,8 @@ def _build_rl_trader_hint_rows(rl_attribution_payload: dict[str, Any] | None) ->
     return rows
 
 
-def _build_active_training_rows(active_tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+def _build_active_training_rows(active_tasks: JsonRows) -> JsonRows:
+    rows: JsonRows = []
     for node in active_tasks:
         if not isinstance(node, dict):
             continue
@@ -448,7 +459,7 @@ def _build_active_training_rows(active_tasks: list[dict[str, Any]]) -> list[dict
     return rows
 
 
-def _extract_training_post_eval_summary(payload: dict[str, Any] | None) -> dict[str, Any]:
+def _extract_training_post_eval_summary(payload: JsonDict | None) -> JsonDict:
     if not isinstance(payload, dict):
         return {
             "status": "missing",
@@ -495,9 +506,9 @@ def _extract_training_post_eval_summary(payload: dict[str, Any] | None) -> dict[
 def _build_workspace_status(
     *,
     runtime_root_path: Path,
-    incumbent_registry: dict[str, Any] | None,
-    latest_training_entries: dict[str, dict[str, Any]],
-    offline_eval_payload: dict[str, Any] | None,
+    incumbent_registry: JsonDict | None,
+    latest_training_entries: dict[str, JsonDict],
+    offline_eval_payload: JsonDict | None,
 ) -> str:
     registry_path = runtime_root_path / "trader_rl_incumbent_registry.json"
     history_path = runtime_root_path / "training_history.json"
@@ -512,7 +523,7 @@ def _build_workspace_status(
     return "missing"
 
 
-def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_data") -> dict[str, Any]:
+def build_rl_training_workspace_view_model(runtime_root: str | Path = "runtime_data") -> JsonDict:
     runtime_root_path = Path(runtime_root)
     review_root = runtime_root_path / "review"
     incumbent_registry = _read_json_dict(runtime_root_path / "trader_rl_incumbent_registry.json")

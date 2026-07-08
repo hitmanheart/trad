@@ -13,6 +13,7 @@ from zservices.visualization.visualization_manager_factory import (
     VisualizationManagerFactory,
     get_visualization_manager,
     get_visualization_manager_factory,
+    reset_visualization_manager_factory_for_tests,
 )
 
 
@@ -23,9 +24,7 @@ class TestVisualizationManagerFactory(BaseTestCase):
         """测试前设置"""
         super().setup_method(method)
 
-        # 重置工厂实例
-        if hasattr(VisualizationManagerFactory, "_instance"):
-            VisualizationManagerFactory._instance = None
+        reset_visualization_manager_factory_for_tests()
 
         # 创建测试配置
         self.test_config = {
@@ -312,9 +311,7 @@ class TestVisualizationManagerFactoryConvenience(BaseTestCase):
         """测试前设置"""
         super().setup_method(method)
 
-        # 重置工厂实例
-        if hasattr(VisualizationManagerFactory, "_instance"):
-            VisualizationManagerFactory._instance = None
+        reset_visualization_manager_factory_for_tests()
 
     def test_get_visualization_manager_factory(self):
         """测试获取可视化管理器工厂函数"""
@@ -387,9 +384,7 @@ class TestVisualizationManagerFactoryIntegration(BaseTestCase):
         """测试前设置"""
         super().setup_method(method)
 
-        # 重置工厂实例
-        if hasattr(VisualizationManagerFactory, "_instance"):
-            VisualizationManagerFactory._instance = None
+        reset_visualization_manager_factory_for_tests()
 
     def test_factory_manager_integration(self):
         """测试工厂与管理器的集成"""

@@ -982,9 +982,9 @@ _UNIFIED_OPTIMIZATION_ENGINE_KEY = "zinfra.web_performance.UnifiedOptimizationEn
 
 def get_unified_optimization_engine() -> UnifiedOptimizationEngine:
     """获取统一优化引擎的单例实例"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _UNIFIED_OPTIMIZATION_ENGINE_KEY,
         UnifiedOptimizationEngine,
     )

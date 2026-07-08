@@ -762,9 +762,9 @@ _UNIFIED_PERFORMANCE_ENGINE_KEY = "zinfra.web_performance.UnifiedPerformanceEngi
 
 def get_unified_performance_engine(config_path: str | None = None) -> UnifiedPerformanceEngine:
     """获取统一性能管理引擎单例实例"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _UNIFIED_PERFORMANCE_ENGINE_KEY,
         lambda: UnifiedPerformanceEngine(config_path),
     )

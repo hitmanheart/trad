@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 import streamlit as st
@@ -21,6 +21,18 @@ SCORE_NAME_MAP = {
 MODE_NAME_MAP = {
     "phase1b_scores": "Phase 1B 分数验证",
 }
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
 
 
 def _text(value: object, *, default: str = "N/A") -> str:
@@ -55,10 +67,23 @@ def _humanize_mode(value: object) -> str:
     return str(MODE_NAME_MAP.get(text) or text)
 
 
-def build_structure_score_rows(summary: dict[str, Any]) -> list[dict[str, Any]]:
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if not isinstance(value, (float, str, bytes, bytearray)):
+        return 0
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def build_structure_score_rows(summary: JsonDict) -> JsonRows:
     score_rows_raw = summary.get("score_rows")
-    score_rows: dict[str, Any] = score_rows_raw if isinstance(score_rows_raw, dict) else {}
-    rows: list[dict[str, Any]] = []
+    score_rows = _dict_or_empty(score_rows_raw)
+    rows: JsonRows = []
     for score_key in (
         "pullback_quality",
         "distribution_risk_score",
@@ -66,13 +91,13 @@ def build_structure_score_rows(summary: dict[str, Any]) -> list[dict[str, Any]]:
         "breakdown_risk_score",
     ):
         row_raw = score_rows.get(score_key)
-        row: dict[str, Any] = row_raw if isinstance(row_raw, dict) else {}
+        row = _dict_or_empty(row_raw)
         rows.append(
             {
                 "中文名": str(SCORE_NAME_MAP.get(score_key) or score_key),
                 "英文键名": score_key,
-                "高分样本数": int(row.get("high_bucket_sample_count") or 0),
-                "低分样本数": int(row.get("very_low_bucket_sample_count") or 0),
+                "高分样本数": _int_or_zero(row.get("high_bucket_sample_count")),
+                "低分样本数": _int_or_zero(row.get("very_low_bucket_sample_count")),
                 "5日收益差(高分-低分)": _float_text(row.get("mean_return_spread_5d_pct")),
                 "可信度": _float_text(row.get("path_stat_confidence")),
                 "可信度档位": str(row.get("path_stat_confidence_bucket") or "unknown"),
@@ -82,7 +107,7 @@ def build_structure_score_rows(summary: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def render_structure_intent_summary(
-    summary: dict[str, Any],
+    summary: JsonDict,
     *,
     source_label: str,
     source_path_key: str = "path",
@@ -90,8 +115,8 @@ def render_structure_intent_summary(
 ) -> None:
     status = _text(summary.get("status"))
     mode = _humanize_mode(summary.get("mode"))
-    ready = int(summary.get("window_count_ready") or 0)
-    requested = int(summary.get("window_count_requested") or 0)
+    ready = _int_or_zero(summary.get("window_count_ready"))
+    requested = _int_or_zero(summary.get("window_count_requested"))
     quality = _text(summary.get("quality_status"))
     acceptance = _text(summary.get("score_acceptance_status"))
     phase1c = _yes_no_text(summary.get("phase1c_allowed"))
@@ -109,7 +134,7 @@ def render_structure_intent_summary(
         "人话：这块只解释候选股票结构是否像高质量回踩、启动转强或派发风险；"
         "它不直接改正式排序、仓位或订单。"
     )
-    missing = list(summary.get("missing_required_features") or [])
+    missing = _list_or_empty(summary.get("missing_required_features"))
     if missing:
         st.warning("结构意图缺失字段：" + "、".join(str(x) for x in missing))
 

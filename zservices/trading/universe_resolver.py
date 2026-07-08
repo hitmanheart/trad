@@ -6,9 +6,9 @@ UniverseResolver - 统一全市场标的解析服务
 借鉴333项目的设计思想，但使用当前项目的依赖和架构。
 """
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
-from collections.abc import Iterable
 from typing import Protocol, cast
 
 from zinfra.logging import get_logger
@@ -35,6 +35,10 @@ class _StockPoolFullProvider(Protocol):
 
 class _StockPoolProvider(Protocol):
     def get_stock_pool(self) -> _StockPoolFrameLike: ...
+
+
+class _StockPoolManagerFactoryLike(Protocol):
+    def get_stock_pool_manager(self) -> object: ...
 
 
 class AssetType(Enum):
@@ -77,15 +81,23 @@ class UniverseResolver:
         "000016.SH": {"name": "SSE 50", "exchange": "SSE"},
     }
 
-    def __init__(self, config_manager: object | None = None) -> None:
+    def __init__(
+        self,
+        config_manager: object | None = None,
+        *,
+        stock_pool_manager: object | None = None,
+        stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+    ) -> None:
         """初始化 Universe Resolver
 
         Args:
             config_manager: 配置管理器（可选）
         """
         self.config_manager = config_manager
-        self.stock_pool_manager: object | None = None
-        self._init_stock_pool_manager()
+        self._stock_pool_factory = stock_pool_factory
+        self.stock_pool_manager: object | None = stock_pool_manager
+        if self.stock_pool_manager is None:
+            self._init_stock_pool_manager()
         logger.info("UniverseResolver初始化完成（简化版）")
 
     def _format_date(self, date_value: object | None) -> str | None:
@@ -286,9 +298,7 @@ class UniverseResolver:
     def _init_stock_pool_manager(self) -> None:
         """初始化股票池管理器"""
         try:
-            from trad_data.stock_pool_factory import StockPoolManagerFactory
-
-            factory = StockPoolManagerFactory.get_instance()
+            factory = self._get_stock_pool_factory()
             self.stock_pool_manager = factory.get_stock_pool_manager()
             logger.info("股票池管理器初始化成功")
 
@@ -296,16 +306,15 @@ class UniverseResolver:
             logger.error("初始化股票池管理器失败: %s", e, exc_info=True)
             self.stock_pool_manager = None
 
+    def _get_stock_pool_factory(self) -> _StockPoolManagerFactoryLike:
+        if self._stock_pool_factory is not None:
+            return self._stock_pool_factory
 
-class _UniverseResolverHolder:
-    resolver: UniverseResolver | None = None
+        from trad_data.stock_pool_factory import get_stock_pool_manager_factory
 
-
-_UNIVERSE_RESOLVER_HOLDER = _UniverseResolverHolder()
+        return get_stock_pool_manager_factory()
 
 
 def get_universe_resolver(config_manager: object | None = None) -> UniverseResolver:
-    """获取Universe Resolver单例"""
-    if _UNIVERSE_RESOLVER_HOLDER.resolver is None:
-        _UNIVERSE_RESOLVER_HOLDER.resolver = UniverseResolver(config_manager)
-    return _UNIVERSE_RESOLVER_HOLDER.resolver
+    """Compatibility factory for callers that still import the legacy helper."""
+    return UniverseResolver(config_manager)

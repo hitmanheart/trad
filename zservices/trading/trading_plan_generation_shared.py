@@ -26,6 +26,7 @@ from zservices.trading.trading_plan_generation_runtime import RuntimeDependencyC
 
 FORMAL_DEFAULT_PLAN_FILE = "trading_plan_default.json"
 JsonDict = dict[str, object]
+SignalsBySymbol = dict[str, JsonDict]
 AttachContractValidation = Callable[[JsonDict], object]
 
 # 当前正式语义：只保留 baseline -> final 两层。
@@ -84,6 +85,40 @@ def dict_or_empty(value: object) -> JsonDict:
 
 def list_or_empty(value: object) -> list[object]:
     return value if isinstance(value, list) else []
+
+
+def json_dict_or_none(value: object) -> JsonDict | None:
+    return dict(value) if isinstance(value, dict) else None
+
+
+def signals_by_symbol(value: object) -> SignalsBySymbol:
+    if not isinstance(value, dict):
+        return {}
+    return {
+        str(symbol): dict(row)
+        for symbol, row in value.items()
+        if isinstance(row, dict)
+    }
+
+
+def string_list(value: object) -> list[str]:
+    return [str(item) for item in list_or_empty(value) if str(item)]
+
+
+def json_rows(value: object) -> list[JsonDict]:
+    return [dict(item) for item in list_or_empty(value) if isinstance(item, dict)]
+
+
+def orders_result(value: object) -> tuple[list[JsonDict], JsonDict]:
+    return cast(tuple[list[JsonDict], JsonDict], value)
+
+
+def trading_plan_from_result(value: object) -> JsonDict:
+    return dict_or_empty(dict_or_empty(value).get("trading_plan"))
+
+
+def exec_diag_from_result(value: object) -> JsonDict:
+    return dict_or_empty(dict_or_empty(value).get("exec_diag"))
 
 
 def safe_int(value: object, default: int = 0) -> int:

@@ -3,7 +3,7 @@
 """
 
 from contextlib import AbstractContextManager, nullcontext
-from typing import Any, cast
+from typing import cast
 
 import pandas as pd
 import streamlit as st
@@ -12,13 +12,18 @@ from share.types.ui_types import ComponentMetadata, RenderContext
 from zui.base.ui_base import BaseUIComponent
 from zui.services.catalog_cache import get_catalog_ui_model
 
+JsonDict = dict[str, object]
+JsonList = list[object]
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
-def _list_or_empty(value: object) -> list[Any]:
-    return value if isinstance(value, list) else []
+def _list_or_empty(value: object) -> JsonList:
+    return list(value) if isinstance(value, list) else []
 
 
 def _number_or_zero(value: object) -> float:
@@ -28,6 +33,11 @@ def _number_or_zero(value: object) -> float:
         return float(str(value))
     except (TypeError, ValueError, OverflowError):
         return 0.0
+
+
+def _metric_text(value: object, *, default: str = "0") -> str:
+    text = str(value or "").strip()
+    return text or default
 
 
 class DataStatisticsComponent(BaseUIComponent):
@@ -77,7 +87,7 @@ class DataStatisticsComponent(BaseUIComponent):
                 normalized.append(nullcontext())
         return normalized
 
-    def _get_default_config(self) -> dict:
+    def _get_default_config(self) -> dict[str, str]:
         """获取默认配置"""
         return {
             "component_name": "data_statistics",
@@ -86,16 +96,16 @@ class DataStatisticsComponent(BaseUIComponent):
             "version": "1.0.0",
         }
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """执行子类特定的初始化"""
 
     def _validate_config_impl(self) -> None:
         """配置验证的具体实现"""
 
-    def _on_config_updated(self, config_updates: dict) -> None:
+    def _on_config_updated(self, config_updates: JsonDict) -> None:
         """配置更新回调"""
 
-    def _perform_health_check(self) -> dict:
+    def _perform_health_check(self) -> dict[str, str]:
         """执行子类特定的健康检查"""
         return {"component_health": "ok"}
 
@@ -142,21 +152,21 @@ class DataStatisticsComponent(BaseUIComponent):
         st.subheader("📈 数据统计分析")
 
         # 获取数据模型（优先使用注入服务，避免依赖容器）
-        data_model: dict[str, Any] | None = None
+        data_model: JsonDict | None = None
         try:
             catalog_service = self.get_service("catalog_ui_service")
             if hasattr(catalog_service, "get_ui_data_model"):
                 raw_model = catalog_service.get_ui_data_model(include_detailed_coverage=True)
-                data_model = raw_model if isinstance(raw_model, dict) else None
+                data_model = _dict_or_empty(raw_model) if isinstance(raw_model, dict) else None
             elif hasattr(catalog_service, "get_catalog_data"):
                 raw_model = catalog_service.get_catalog_data()
-                data_model = raw_model if isinstance(raw_model, dict) else None
+                data_model = _dict_or_empty(raw_model) if isinstance(raw_model, dict) else None
         except (KeyError, RuntimeError, TypeError, ValueError, AttributeError):
             data_model = None
 
         if data_model is None:
             raw_model = get_catalog_ui_model(include_detailed=True)
-            data_model = raw_model if isinstance(raw_model, dict) else None
+            data_model = _dict_or_empty(raw_model) if isinstance(raw_model, dict) else None
 
         if not data_model:
             st.warning("暂无数据统计信息")
@@ -177,7 +187,7 @@ class DataStatisticsComponent(BaseUIComponent):
         with tab4:
             self._render_time_range_analysis(data_model)
 
-    def _render_data_coverage_stats(self, data_model: dict[str, Any]):
+    def _render_data_coverage_stats(self, data_model: JsonDict) -> None:
         """渲染数据覆盖统计"""
         st.subheader("数据覆盖情况")
 
@@ -193,19 +203,19 @@ class DataStatisticsComponent(BaseUIComponent):
 
             with col1:
                 total_funds = coverage_info.get("total_funds", 0)
-                st.metric("基金总数", total_funds)
+                st.metric("基金总数", _metric_text(total_funds))
 
             with col2:
                 covered_funds = coverage_info.get("covered_funds", 0)
-                st.metric("已覆盖基金", covered_funds)
+                st.metric("已覆盖基金", _metric_text(covered_funds))
 
             with col3:
-                coverage_rate = coverage_info.get("coverage_rate", 0.0)
+                coverage_rate = _number_or_zero(coverage_info.get("coverage_rate"))
                 st.metric("覆盖率", f"{coverage_rate:.2%}")
 
             with col4:
                 last_update = coverage_info.get("last_update", "未知")
-                st.metric("最后更新", last_update)
+                st.metric("最后更新", _metric_text(last_update, default="未知"))
 
             # 显示详细覆盖信息
             if "details" in coverage_info:
@@ -216,7 +226,7 @@ class DataStatisticsComponent(BaseUIComponent):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染数据覆盖统计失败: {e}")
 
-    def _render_data_type_distribution(self, data_model: dict[str, Any]):
+    def _render_data_type_distribution(self, data_model: JsonDict) -> None:
         """渲染数据类型分布"""
         st.subheader("数据类型分布")
 
@@ -257,7 +267,7 @@ class DataStatisticsComponent(BaseUIComponent):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError, ZeroDivisionError) as e:
             st.error(f"渲染数据类型分布失败: {e}")
 
-    def _render_fund_type_statistics(self, data_model: dict[str, Any]):
+    def _render_fund_type_statistics(self, data_model: JsonDict) -> None:
         """渲染基金类型统计"""
         st.subheader("基金类型统计")
 
@@ -293,7 +303,7 @@ class DataStatisticsComponent(BaseUIComponent):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             st.error(f"渲染基金类型统计失败: {e}")
 
-    def _render_time_range_analysis(self, data_model: dict[str, Any]):
+    def _render_time_range_analysis(self, data_model: JsonDict) -> None:
         """渲染时间范围分析"""
         st.subheader("时间范围分析")
 
@@ -309,15 +319,15 @@ class DataStatisticsComponent(BaseUIComponent):
 
             with col1:
                 start_date = time_range_info.get("start_date", "未知")
-                st.metric("数据开始时间", start_date)
+                st.metric("数据开始时间", _metric_text(start_date, default="未知"))
 
             with col2:
                 end_date = time_range_info.get("end_date", "未知")
-                st.metric("数据结束时间", end_date)
+                st.metric("数据结束时间", _metric_text(end_date, default="未知"))
 
             with col3:
                 total_days = time_range_info.get("total_days", 0)
-                st.metric("总天数", total_days)
+                st.metric("总天数", _metric_text(total_days))
 
             # 显示数据完整性分析
             if "completeness" in time_range_info:

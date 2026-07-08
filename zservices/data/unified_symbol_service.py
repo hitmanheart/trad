@@ -7,6 +7,7 @@ from zinfra.logging import get_logger
 import os
 import re
 from functools import cache
+from typing import Protocol
 
 import pandas as pd
 
@@ -18,12 +19,16 @@ from share.contracts.symbol_service_contracts import (
     SymbolServiceConfig,
     SymbolType,
 )
-from trad_data.stock_pool_factory import StockPoolManagerFactory
+from trad_data.stock_pool_factory import get_stock_pool_manager_factory
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
+
+
+class _StockPoolManagerFactoryLike(Protocol):
+    def get_stock_pool_manager(self, config_manager: object | None = None) -> StockPoolManager: ...
 
 
 class SymbolServiceError(Exception):
@@ -40,6 +45,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         manager_name: str = "unified_symbol_service",
         config: JsonDict | None = None,
         config_manager: object | None = None,
+        stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
         auto_initialize: bool = True,
     ) -> None:
         # UnifiedManager requires `name`; keep this service instantiable in tests/E2E.
@@ -51,6 +57,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         )
         # Optional config manager used by StockPoolManagerFactory.
         self.config_manager = config_manager
+        self._stock_pool_factory = stock_pool_factory
 
     def _initialize(self, **kwargs: object) -> None:
         """初始化服务"""
@@ -58,6 +65,11 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         self._universe_resolver: UniverseResolver | None = None
         self._symbol_pattern = re.compile(r"^\d{6}\.[A-Z]{2}$")  # 默认的格式为XXXXXX.XX
         self._has_stock_cache = False  # 首次调用不视为缓存
+
+    def _get_stock_pool_factory(self) -> _StockPoolManagerFactoryLike:
+        if self._stock_pool_factory is not None:
+            return self._stock_pool_factory
+        return get_stock_pool_manager_factory()
 
     def _build_stock_symbol_error_result(
         self,
@@ -83,7 +95,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
     ) -> StockPoolManager:
         """获得StockPoolManager实例"""
         if self._stock_pool_manager is None or (config and config.config_manager):
-            factory = StockPoolManagerFactory.get_instance()
+            factory = self._get_stock_pool_factory()
             config_manager = config.config_manager if config else self.config_manager
             self._stock_pool_manager = factory.get_stock_pool_manager(config_manager)
         return self._stock_pool_manager
@@ -331,7 +343,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
     def health_check(self) -> JsonDict:
         """健康检查，兼容旧接口，返回服务状态摘要。"""
         try:
-            factory = StockPoolManagerFactory.get_instance()
+            factory = self._get_stock_pool_factory()
             # 仅验证依赖可实例化，无需真实数据
             factory.get_stock_pool_manager(self.config_manager)
             return {"status": "healthy", "service_name": "UnifiedSymbolService"}

@@ -36,6 +36,13 @@ _WEB_SERVICE_INIT_STATE: dict[str, Any] = {
 }
 
 
+def get_unified_queue_processor() -> object | None:
+    """获取已注册的统一队列处理器；保持 Web 初始化可测试注入。"""
+    from zservices.events import get_unified_queue_processor as _get_unified_queue_processor
+
+    return _get_unified_queue_processor()
+
+
 def _get_web_service_init_state() -> dict[str, Any]:
     """返回 Web 后台初始化的进程级状态快照。"""
     with _WEB_SERVICE_INIT_LOCK:
@@ -105,9 +112,7 @@ def initialize_services() -> bool:
             """异步启动后台服务"""
             try:
                 # 启动事件系统
-                from zservices.events import UnifiedQueueProcessor
-
-                processor = UnifiedQueueProcessor.get_instance()
+                processor = get_unified_queue_processor()
                 if processor and not processor.is_running():
                     processor.start()
                     logger.info("统一事件处理器已启动")

@@ -15,7 +15,7 @@
 import json
 import time
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import streamlit as st
 
@@ -57,6 +57,8 @@ SIMPLIFIED_DOWNLOAD_UI_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 _RETIRED_DOWNLOAD_UI_DATA_TYPES = {"index_minute_30m"}
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class _DownloadSummaryRow(TypedDict):
@@ -65,6 +67,37 @@ class _DownloadSummaryRow(TypedDict):
     failed: int
     partial: int
     total: int
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _dict_or_none(value: object) -> JsonDict | None:
+    if not isinstance(value, dict):
+        return None
+    return _dict_or_empty(value)
+
+
+def _json_rows(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [_dict_or_empty(row) for row in value if isinstance(row, dict)]
+
+
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if not isinstance(value, (float, str, bytes, bytearray)):
+        return 0
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -113,10 +146,10 @@ def _data_type_value(data_type: object) -> str:
     return str(value)
 
 
-def _format_active_download_hint(status: dict[str, Any]) -> str:
+def _format_active_download_hint(status: JsonDict) -> str:
     modes = _format_list(status.get("modes") or [], limit=4)
     data_types = _format_list(status.get("data_types") or [], limit=6)
-    task_count = int(status.get("task_count") or 0)
+    task_count = _int_or_zero(status.get("task_count"))
     return f"后台有 {task_count} 个正式下载任务在跑；模式：{modes}；数据类型：{data_types}"
 
 
@@ -124,13 +157,9 @@ def _is_retired_download_ui_data_type(value: object) -> bool:
     return str(value or "").strip().lower() in _RETIRED_DOWNLOAD_UI_DATA_TYPES
 
 
-def _filter_retired_download_detail_rows(details: object) -> list[dict[str, Any]]:
-    if not isinstance(details, list):
-        return []
-    rows: list[dict[str, Any]] = []
-    for detail in details:
-        if not isinstance(detail, dict):
-            continue
+def _filter_retired_download_detail_rows(details: object) -> JsonRows:
+    rows: JsonRows = []
+    for detail in _json_rows(details):
         data_type = detail.get("type", detail.get("data_type"))
         if _is_retired_download_ui_data_type(data_type):
             continue
@@ -138,8 +167,8 @@ def _filter_retired_download_detail_rows(details: object) -> list[dict[str, Any]
     return rows
 
 
-def _filter_retired_download_summary(summary: dict[str, Any]) -> dict[str, Any]:
-    out = dict(summary if isinstance(summary, dict) else {})
+def _filter_retired_download_summary(summary: object) -> JsonDict:
+    out = _dict_or_empty(summary)
     data_types = out.get("data_types") or []
     if isinstance(data_types, list):
         out["data_types"] = [dt for dt in data_types if not _is_retired_download_ui_data_type(dt)]
@@ -147,14 +176,14 @@ def _filter_retired_download_summary(summary: dict[str, Any]) -> dict[str, Any]:
     raw_by_type = out.get("by_type")
     by_type = raw_by_type if isinstance(raw_by_type, dict) else {}
     filtered_by_type = {
-        str(data_type): dict(counts)
+        str(data_type): _dict_or_empty(counts)
         for data_type, counts in by_type.items()
         if isinstance(counts, dict) and not _is_retired_download_ui_data_type(data_type)
     }
     if filtered_by_type:
         out["by_type"] = filtered_by_type
-        out["total_rows"] = sum(int(counts.get("total") or 0) for counts in filtered_by_type.values())
-        out["failed_rows"] = sum(int(counts.get("failed") or 0) for counts in filtered_by_type.values())
+        out["total_rows"] = sum(_int_or_zero(counts.get("total")) for counts in filtered_by_type.values())
+        out["failed_rows"] = sum(_int_or_zero(counts.get("failed")) for counts in filtered_by_type.values())
     elif by_type:
         out["by_type"] = {}
         out["total_rows"] = 0
@@ -162,8 +191,8 @@ def _filter_retired_download_summary(summary: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def _render_focus_data_alerts(alerts: list[dict[str, Any]]) -> None:
-    rows = [row for row in alerts if isinstance(row, dict)]
+def _render_focus_data_alerts(alerts: object) -> None:
+    rows = _json_rows(alerts)
     if not rows:
         return
 
@@ -182,13 +211,13 @@ def _render_focus_data_alerts(alerts: list[dict[str, Any]]) -> None:
 
 
 def _compute_initial_download_submit_state(
-    runtime_status: dict[str, Any] | None,
+    runtime_status: JsonDict | None,
     *,
     pending_submit: bool,
-    receipt: dict[str, Any] | None,
+    receipt: JsonDict | None,
     now_ts: float | None = None,
     disable_until_ts: float | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """计算初始化下载按钮状态。
 
     业务语义：
@@ -251,7 +280,7 @@ def _compute_initial_download_submit_state(
     }
 
 
-def _read_initial_download_receipt() -> dict[str, Any] | None:
+def _read_initial_download_receipt() -> JsonDict | None:
     rid = str(st.session_state.get("initial_download_request_id") or "").strip()
     if not rid:
         return None
@@ -260,28 +289,29 @@ def _read_initial_download_receipt() -> dict[str, Any] | None:
             try_read_task_request_receipt,
         )
 
-        return try_read_task_request_receipt(request_id=rid)
+        return _dict_or_none(try_read_task_request_receipt(request_id=rid))
     except (ImportError, OSError, ValueError):
         logger.debug("read initial download receipt failed", exc_info=True)
         return None
 
 
-def _render_download_batch_summary(*, title: str, summary: dict, show_window_anchor: bool = False) -> None:
+def _render_download_batch_summary(*, title: str, summary: object, show_window_anchor: bool = False) -> None:
     """渲染"批量下载完成态摘要"（只做可读性展示，不输出原始 dict/json）。"""
     summary = _filter_retired_download_summary(summary)
-    total_rows = int(summary.get("total_rows") or 0)
+    total_rows = _int_or_zero(summary.get("total_rows"))
     if total_rows <= 0:
         return
 
-    failed_rows = int(summary.get("failed_rows") or 0)
-    date_count = int(summary.get("date_count") or 0)
+    failed_rows = _int_or_zero(summary.get("failed_rows"))
+    date_count = _int_or_zero(summary.get("date_count"))
     date_range = _format_date_range(summary.get("date_range"))
-    data_types = summary.get("data_types") or []
+    raw_data_types = summary.get("data_types") or []
+    data_types = raw_data_types if isinstance(raw_data_types, list) else []
 
     st.markdown(f"#### 📦 {title}")
     if show_window_anchor is True:
         anchor = summary.get("anchor_timestamp")
-        window_minutes = int(summary.get("window_minutes") or 0)
+        window_minutes = _int_or_zero(summary.get("window_minutes"))
         if anchor and window_minutes > 0:
             st.caption(f"窗口：最近 {window_minutes} 分钟（锚点：{anchor}）")
 
@@ -301,10 +331,10 @@ def _render_download_batch_summary(*, title: str, summary: dict, show_window_anc
             rows.append(
                 {
                     "data_type": str(data_type),
-                    "success": int(counts.get("success") or 0),
-                    "failed": int(counts.get("failed") or 0),
-                    "partial": int(counts.get("partial") or 0),
-                    "total": int(counts.get("total") or 0),
+                    "success": _int_or_zero(counts.get("success")),
+                    "failed": _int_or_zero(counts.get("failed")),
+                    "partial": _int_or_zero(counts.get("partial")),
+                    "total": _int_or_zero(counts.get("total")),
                 }
             )
         rows.sort(key=lambda r: (r["failed"], r["partial"], -r["success"]), reverse=True)
@@ -436,7 +466,7 @@ def _render_initial_download_submit_controls(
     years: float,
     selected_type_values: list[str] | None,
 ) -> None:
-    runtime_status = web_service.get_active_data_download_runtime_status()
+    runtime_status = _dict_or_empty(web_service.get_active_data_download_runtime_status())
     receipt = _read_initial_download_receipt()
     now_ts = time.time()
     pending_submit = bool(st.session_state.get(_INITIAL_DOWNLOAD_PENDING_KEY))
@@ -510,7 +540,7 @@ def _render_initial_download_submit_controls(
         try:
             from zui.services.data_management_operations import submit_task_request
 
-            payload: dict = {"download_mode": "initial_download", "years": float(years)}
+            payload: JsonDict = {"download_mode": "initial_download", "years": float(years)}
             if selected_type_values is not None:
                 payload["data_types"] = selected_type_values
 
@@ -543,12 +573,12 @@ def render_simplified_download_tab() -> None:
             st.markdown("### 自动/手动触发当日数据更新")
 
             # 获取今日状态
-            today_status = web_service.get_today_status()
+            today_status = _dict_or_empty(web_service.get_today_status())
 
             col1, col2, col3, col4 = st.columns(4)
 
             with col1:
-                status = today_status.get("status", "pending")
+                status = str(today_status.get("status") or "pending")
                 today_status_text = {
                     "pending": "待更新",
                     "running": "更新中",
@@ -575,12 +605,12 @@ def render_simplified_download_tab() -> None:
 
             with col3:
                 raw_complete_day = today_status.get("raw_audit_complete_day")
-                raw_cov = today_status.get("raw_snapshot_coverage") or {}
+                raw_cov = _dict_or_empty(today_status.get("raw_snapshot_coverage"))
                 latest_expected = raw_cov.get("latest_expected_open_date") or "-"
                 if raw_complete_day:
                     st.metric("raw审计完整日", str(raw_complete_day))
                 elif raw_cov.get("checked"):
-                    missing_latest = int(raw_cov.get("missing_required_latest_expected_total") or 0)
+                    missing_latest = _int_or_zero(raw_cov.get("missing_required_latest_expected_total"))
                     st.metric("raw审计完整日", "-", delta=f"{latest_expected} 缺 {missing_latest} 类")
                 else:
                     st.metric("raw审计完整日", "-")
@@ -588,8 +618,9 @@ def render_simplified_download_tab() -> None:
             with col4:
                 update_time = today_status.get("update_time")
                 if update_time:
+                    update_time_text = str(update_time)
                     st.metric(
-                        "更新时间", update_time[:10] if len(update_time) > 10 else update_time
+                        "更新时间", update_time_text[:10] if len(update_time_text) > 10 else update_time_text
                     )
                 else:
                     st.metric("更新时间", "-")

@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import SupportsFloat
 
 from tools.diagnostics.show_capability_status import build_capability_status
 from tools.diagnostics.show_pandera_alert_summary import summarize_pandera_alerts
 
-JsonDict = dict[str, Any]
-JsonList = list[Any]
+JsonDict = dict[str, object]
+JsonList = list[object]
+JsonRows = list[JsonDict]
 
 _RL_SIGNATURE_KEYS = (
     "observation_schema_version",
@@ -45,20 +46,34 @@ def _runtime_root(repo_root: Path) -> Path:
     return repo_root / "runtime_data"
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
+def _read_json_dict(path: Path) -> JsonDict:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return {}
-    return payload if isinstance(payload, dict) else {}
+    return _dict_or_empty(payload)
 
 
 def _dict_or_empty(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, dict) else {}
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 def _list_or_empty(value: object) -> JsonList:
     return list(value) if isinstance(value, list) else []
+
+
+def _safe_int(value: object, *, default: int = 0) -> int:
+    try:
+        if isinstance(value, str):
+            text = value.strip()
+            return int(float(text)) if text else default
+        if isinstance(value, SupportsFloat):
+            return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
 
 
 def _normalize_path(path: Path) -> str:
@@ -84,7 +99,7 @@ def _compact_bool(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
-def _read_training_manifest(path_str: str, *, repo_root: Path) -> dict[str, Any]:
+def _read_training_manifest(path_str: str, *, repo_root: Path) -> JsonDict:
     resolved = _resolve_repo_local_path(path_str, repo_root=repo_root)
     if resolved is None:
         return {}
@@ -94,13 +109,13 @@ def _read_training_manifest(path_str: str, *, repo_root: Path) -> dict[str, Any]
         return {}
 
 
-def _load_rl_incumbent_registry(runtime_root: Path) -> dict[str, Any]:
+def _load_rl_incumbent_registry(runtime_root: Path) -> JsonDict:
     registry_path = runtime_root / "trader_rl_incumbent_registry.json"
     payload = _read_json_dict(registry_path)
     return _dict_or_empty(payload.get("incumbents"))
 
 
-def _extract_rl_signature_from_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
+def _extract_rl_signature_from_manifest(manifest: JsonDict) -> JsonDict:
     meta = _dict_or_empty(manifest.get("metadata"))
     return _dict_or_empty(meta.get("model_compatibility_signature"))
 
@@ -111,7 +126,7 @@ def _build_rl_optuna_incumbent_alignment(
     trader_type: str,
     training_manifest_path: str,
     repo_root: Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     raw_trader = str(trader_type or "").strip()
     manifest = _read_training_manifest(training_manifest_path, repo_root=repo_root)
     if not manifest:
@@ -195,7 +210,7 @@ def _build_rl_optuna_incumbent_alignment(
     }
 
 
-def _build_capability_rows(summary: dict[str, Any]) -> list[dict[str, str]]:
+def _build_capability_rows(summary: JsonDict) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     for item in _list_or_empty(summary.get("capabilities")):
         if not isinstance(item, dict):
@@ -214,7 +229,7 @@ def _build_capability_rows(summary: dict[str, Any]) -> list[dict[str, str]]:
     return rows
 
 
-def _build_legacy_hpo_view(summary: dict[str, Any]) -> dict[str, Any]:
+def _build_legacy_hpo_view(summary: JsonDict) -> JsonDict:
     audit = _dict_or_empty(summary.get("legacy_hpo_audit"))
     facts = _dict_or_empty(audit.get("facts"))
     classification = _dict_or_empty(audit.get("classification"))
@@ -249,7 +264,7 @@ def _build_legacy_hpo_view(summary: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> dict[str, Any]:
+def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> JsonDict:
     last_path = runtime_root / "experiments" / "optuna" / "optuna_research_last.json"
     payload = _read_json_dict(last_path)
     if not payload:
@@ -274,8 +289,8 @@ def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> dict
         "trader_type": str(payload.get("trader_type") or ""),
         "direction": str(payload.get("direction") or ""),
         "param_section": str(payload.get("param_section") or ""),
-        "completed_trial_count": int(payload.get("completed_trial_count") or 0),
-        "failed_trial_count": int(payload.get("failed_trial_count") or 0),
+        "completed_trial_count": _safe_int(payload.get("completed_trial_count")),
+        "failed_trial_count": _safe_int(payload.get("failed_trial_count")),
         "best_value": payload.get("best_value"),
         "best_params": _dict_or_empty(payload.get("best_params")),
         "generated_at_utc": str(payload.get("generated_at_utc") or ""),
@@ -290,11 +305,11 @@ def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> dict
             "study_tag": str(payload.get("study_tag") or ""),
             "write_last_pointer": bool(payload.get("write_last_pointer")),
             "schedule_mode": str(payload.get("schedule_mode") or ""),
-            "window_days": int(payload.get("window_days") or 0),
-            "stage1_timesteps": int(payload.get("stage1_timesteps") or 0),
-            "stage2_timesteps": int(payload.get("stage2_timesteps") or 0),
-            "eval_episodes": int(payload.get("eval_episodes") or 0),
-            "symbol_count": int(len(_list_or_empty(payload.get("symbols")))),
+            "window_days": _safe_int(payload.get("window_days")),
+            "stage1_timesteps": _safe_int(payload.get("stage1_timesteps")),
+            "stage2_timesteps": _safe_int(payload.get("stage2_timesteps")),
+            "eval_episodes": _safe_int(payload.get("eval_episodes")),
+            "symbol_count": len(_list_or_empty(payload.get("symbols"))),
             "objective_source": str(best_trial.get("objective_source") or ""),
             "quality_gate_passed": best_trial.get("quality_gate_passed"),
             "evidence_gate_passed": best_trial.get("evidence_gate_passed"),
@@ -313,7 +328,7 @@ def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> dict
         },
         "headline": (
             f"最近一次 Optuna 研究：{str(payload.get('study_id') or '-')}"
-            f"｜completed={int(payload.get('completed_trial_count') or 0)}"
+            f"｜completed={_safe_int(payload.get('completed_trial_count'))}"
             f"｜best_value={payload.get('best_value')}"
         ),
         "best_trial_status": str(best_trial.get("status") or ""),
@@ -326,7 +341,7 @@ def _build_latest_optuna_batch_summary(
     repo_root: Path,
     pointer_name: str = "optuna_batch_last.json",
     pointer_kind: str = "last_batch",
-) -> dict[str, Any]:
+) -> JsonDict:
     last_path = runtime_root / "experiments" / "optuna_batch" / pointer_name
     payload = _read_json_dict(last_path)
     if not payload:
@@ -342,13 +357,13 @@ def _build_latest_optuna_batch_summary(
         }
     artifacts = _dict_or_empty(payload.get("artifacts"))
     aggregate = _dict_or_empty(payload.get("aggregate"))
-    trader_runs = [item for item in _list_or_empty(payload.get("trader_runs")) if isinstance(item, dict)]
+    trader_runs: JsonRows = [_dict_or_empty(item) for item in _list_or_empty(payload.get("trader_runs")) if isinstance(item, dict)]
     failed_traders = [
         str(item.get("trader_type") or "")
         for item in trader_runs
-        if int(item.get("returncode") or 0) != 0 and str(item.get("trader_type") or "")
+        if _safe_int(item.get("returncode")) != 0 and str(item.get("trader_type") or "")
     ]
-    trader_alignment_rows: list[dict[str, Any]] = []
+    trader_alignment_rows: JsonRows = []
     for item in trader_runs:
         child_summary_path = str(item.get("summary_path") or "")
         child_summary_resolved = _resolve_repo_local_path(child_summary_path, repo_root=repo_root)
@@ -376,8 +391,8 @@ def _build_latest_optuna_batch_summary(
         "request_fingerprint": str(payload.get("request_fingerprint") or ""),
         "study_tag": str(payload.get("study_tag") or ""),
         "trader_types": _list_or_empty(payload.get("trader_types")),
-        "completed_trader_count": int(payload.get("completed_trader_count") or 0),
-        "failed_trader_count": int(payload.get("failed_trader_count") or 0),
+        "completed_trader_count": _safe_int(payload.get("completed_trader_count")),
+        "failed_trader_count": _safe_int(payload.get("failed_trader_count")),
         "generated_at_utc": str(payload.get("generated_at_utc") or ""),
         "summary_path": str(artifacts.get("summary_path") or ""),
         "manifest_path": str(artifacts.get("manifest_path") or ""),
@@ -388,31 +403,31 @@ def _build_latest_optuna_batch_summary(
             "objective_mode": str(payload.get("objective_mode") or ""),
             "secondary_acceptance_mode": str(payload.get("secondary_acceptance_mode") or ""),
             "schedule_mode": str(payload.get("schedule_mode") or ""),
-            "n_trials_requested": int(payload.get("n_trials_requested") or 0),
-            "window_days": int(payload.get("window_days") or 0),
-            "stage1_timesteps": int(payload.get("stage1_timesteps") or 0),
-            "stage2_timesteps": int(payload.get("stage2_timesteps") or 0),
-            "eval_episodes": int(payload.get("eval_episodes") or 0),
-            "requested_max_parallel_traders": int(payload.get("requested_max_parallel_traders") or 0),
-            "effective_max_parallel_traders": int(payload.get("effective_max_parallel_traders") or 0),
-            "aligned_best_trial_count": int(aggregate.get("aligned_best_trial_count") or 0),
-            "registry_aligned_trader_count": int(registry_aligned_trader_count),
-            "signature_aligned_trader_count": int(signature_aligned_trader_count),
-            "quality_gate_passed_count": int(aggregate.get("quality_gate_passed_count") or 0),
+            "n_trials_requested": _safe_int(payload.get("n_trials_requested")),
+            "window_days": _safe_int(payload.get("window_days")),
+            "stage1_timesteps": _safe_int(payload.get("stage1_timesteps")),
+            "stage2_timesteps": _safe_int(payload.get("stage2_timesteps")),
+            "eval_episodes": _safe_int(payload.get("eval_episodes")),
+            "requested_max_parallel_traders": _safe_int(payload.get("requested_max_parallel_traders")),
+            "effective_max_parallel_traders": _safe_int(payload.get("effective_max_parallel_traders")),
+            "aligned_best_trial_count": _safe_int(aggregate.get("aligned_best_trial_count")),
+            "registry_aligned_trader_count": registry_aligned_trader_count,
+            "signature_aligned_trader_count": signature_aligned_trader_count,
+            "quality_gate_passed_count": _safe_int(aggregate.get("quality_gate_passed_count")),
             "failed_traders": failed_traders,
             "incumbent_alignment_rows": trader_alignment_rows,
         },
         "headline": (
             f"{'最近一次 RL Optuna 批量研究' if pointer_kind == 'last_batch' else '最近一次成功完成的 RL Optuna 批量研究'}：{str(payload.get('batch_id') or '-')}"
-            f"｜completed={int(payload.get('completed_trader_count') or 0)}"
-            f"｜signature_aligned={int(signature_aligned_trader_count)}"
-            f"｜registry_aligned={int(registry_aligned_trader_count)}"
-            f"｜best_trial_aligned={int(aggregate.get('aligned_best_trial_count') or 0)}"
+            f"｜completed={_safe_int(payload.get('completed_trader_count'))}"
+            f"｜signature_aligned={signature_aligned_trader_count}"
+            f"｜registry_aligned={registry_aligned_trader_count}"
+            f"｜best_trial_aligned={_safe_int(aggregate.get('aligned_best_trial_count'))}"
         ),
     }
 
 
-def _build_latest_optuna_lgbm_summary(runtime_root: Path, *, repo_root: Path) -> dict[str, Any]:
+def _build_latest_optuna_lgbm_summary(runtime_root: Path, *, repo_root: Path) -> JsonDict:
     last_path = runtime_root / "experiments" / "optuna_lgbm" / "optuna_lgbm_research_last.json"
     payload = _read_json_dict(last_path)
     if not payload:
@@ -424,7 +439,7 @@ def _build_latest_optuna_lgbm_summary(runtime_root: Path, *, repo_root: Path) ->
     artifacts = _dict_or_empty(payload.get("artifacts"))
     best_trial = _dict_or_empty(payload.get("best_trial"))
     training_manifest = _read_training_manifest(str(best_trial.get("manifest_path") or ""), repo_root=repo_root)
-    models = [item for item in _list_or_empty(training_manifest.get("models")) if isinstance(item, dict)]
+    models: JsonRows = [_dict_or_empty(item) for item in _list_or_empty(training_manifest.get("models")) if isinstance(item, dict)]
     best_model = dict(models[0]) if models else {}
     trader_key = str(best_model.get("trader_type") or "")
     stats_by_trader = _dict_or_empty(training_manifest.get("dataset_stats_by_trader"))
@@ -438,8 +453,8 @@ def _build_latest_optuna_lgbm_summary(runtime_root: Path, *, repo_root: Path) ->
         "trader_types": _list_or_empty(payload.get("trader_types")),
         "as_of_date": str(payload.get("as_of_date") or ""),
         "param_section": str(payload.get("param_section") or ""),
-        "completed_trial_count": int(payload.get("completed_trial_count") or 0),
-        "failed_trial_count": int(payload.get("failed_trial_count") or 0),
+        "completed_trial_count": _safe_int(payload.get("completed_trial_count")),
+        "failed_trial_count": _safe_int(payload.get("failed_trial_count")),
         "best_value": payload.get("best_value"),
         "best_params": _dict_or_empty(payload.get("best_params")),
         "generated_at_utc": str(payload.get("generated_at_utc") or ""),
@@ -455,40 +470,40 @@ def _build_latest_optuna_lgbm_summary(runtime_root: Path, *, repo_root: Path) ->
             "write_last_pointer": bool(payload.get("write_last_pointer")),
             "smoke_profile": str(payload.get("smoke_profile") or ""),
             "window_signature": (
-                f"{int(payload.get('train_window_months') or 0)}/"
-                f"{int(payload.get('val_window_months') or 0)}/"
-                f"{int(payload.get('test_window_months') or 0)}"
+                f"{_safe_int(payload.get('train_window_months'))}/"
+                f"{_safe_int(payload.get('val_window_months'))}/"
+                f"{_safe_int(payload.get('test_window_months'))}"
             ),
-            "train_window_months": int(payload.get("train_window_months") or 0),
-            "val_window_months": int(payload.get("val_window_months") or 0),
-            "test_window_months": int(payload.get("test_window_months") or 0),
+            "train_window_months": _safe_int(payload.get("train_window_months")),
+            "val_window_months": _safe_int(payload.get("val_window_months")),
+            "test_window_months": _safe_int(payload.get("test_window_months")),
             "caught_error": str(payload.get("caught_error") or ""),
             "objective_source": str(best_trial.get("objective_source") or ""),
             "secondary_acceptance_status": str(secondary_acceptance.get("status") or ""),
             "secondary_acceptance_primary_mean": secondary_acceptance.get("overall_primary_anchor_mean"),
-            "secondary_acceptance_support_positive_count": int(secondary_acceptance.get("support_positive_count") or 0),
-            "secondary_acceptance_support_available_count": int(secondary_acceptance.get("support_available_count") or 0),
+            "secondary_acceptance_support_positive_count": _safe_int(secondary_acceptance.get("support_positive_count")),
+            "secondary_acceptance_support_available_count": _safe_int(secondary_acceptance.get("support_available_count")),
             "best_trial_manifest_path": str(best_trial.get("manifest_path") or ""),
             "best_trial_runtime_dir": str(best_trial.get("runtime_dir") or ""),
-            "train_group_count": int(best_model.get("train_group_count") or 0),
-            "val_group_count": int(best_model.get("val_group_count") or 0),
-            "test_group_count": int(best_model.get("test_group_count") or 0),
-            "dataset_split_train": int(trader_splits.get("train") or 0),
-            "dataset_split_val": int(trader_splits.get("val") or 0),
-            "dataset_split_test": int(trader_splits.get("test") or 0),
-            "dropped_group_purged": int(dropped_groups.get("purged") or 0),
-            "dropped_group_too_small": int(dropped_groups.get("too_small") or 0),
+            "train_group_count": _safe_int(best_model.get("train_group_count")),
+            "val_group_count": _safe_int(best_model.get("val_group_count")),
+            "test_group_count": _safe_int(best_model.get("test_group_count")),
+            "dataset_split_train": _safe_int(trader_splits.get("train")),
+            "dataset_split_val": _safe_int(trader_splits.get("val")),
+            "dataset_split_test": _safe_int(trader_splits.get("test")),
+            "dropped_group_purged": _safe_int(dropped_groups.get("purged")),
+            "dropped_group_too_small": _safe_int(dropped_groups.get("too_small")),
         },
         "headline": (
             f"最近一次 LGBM Optuna 研究：{str(payload.get('study_id') or '-')}"
-            f"｜completed={int(payload.get('completed_trial_count') or 0)}"
+            f"｜completed={_safe_int(payload.get('completed_trial_count'))}"
             f"｜best_value={payload.get('best_value')}"
         ),
         "best_trial_status": str(best_trial.get("status") or ""),
     }
 
 
-def _build_latest_quantstats_summary(runtime_root: Path) -> dict[str, Any]:
+def _build_latest_quantstats_summary(runtime_root: Path) -> JsonDict:
     last_path = runtime_root / "experiments" / "quantstats" / "quantstats_readonly_last.json"
     payload = _read_json_dict(last_path)
     if not payload:
@@ -505,7 +520,7 @@ def _build_latest_quantstats_summary(runtime_root: Path) -> dict[str, Any]:
         "result_key": str(payload.get("result_key") or ""),
         "section": str(payload.get("section") or ""),
         "returns_source": str(payload.get("returns_source") or ""),
-        "returns_count": int(payload.get("returns_count") or 0),
+        "returns_count": _safe_int(payload.get("returns_count")),
         "start_date": str(payload.get("start_date") or ""),
         "end_date": str(payload.get("end_date") or ""),
         "generated_at_utc": str(payload.get("generated_at_utc") or ""),
@@ -517,12 +532,12 @@ def _build_latest_quantstats_summary(runtime_root: Path) -> dict[str, Any]:
         "headline": (
             f"最近一次 QuantStats 报告：{str(payload.get('report_id') or '-')}"
             f"｜source={str(payload.get('returns_source') or '-')}"
-            f"｜rows={int(payload.get('returns_count') or 0)}"
+            f"｜rows={_safe_int(payload.get('returns_count'))}"
         ),
     }
 
 
-def _build_rl_optuna_batch_readiness(runtime_root: Path) -> dict[str, Any]:
+def _build_rl_optuna_batch_readiness(runtime_root: Path) -> JsonDict:
     last_path = runtime_root / "tmp" / "rl_optuna_batch_readiness.json"
     payload = _read_json_dict(last_path)
     if not payload:
@@ -558,12 +573,16 @@ def build_optional_capabilities_view_model(
     *,
     repo_root: Path | None = None,
     runtime_root: Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     resolved_repo_root = Path(repo_root) if repo_root is not None else _repo_root()
     resolved_runtime_root = Path(runtime_root) if runtime_root is not None else _runtime_root(resolved_repo_root)
 
-    capability_status = build_capability_status(repo_root=resolved_repo_root, runtime_root=resolved_runtime_root)
-    pandera_summary = summarize_pandera_alerts(path=resolved_runtime_root / "tmp" / "pandera_readonly_alerts.jsonl")
+    capability_status = _dict_or_empty(
+        build_capability_status(repo_root=resolved_repo_root, runtime_root=resolved_runtime_root)
+    )
+    pandera_summary = _dict_or_empty(
+        summarize_pandera_alerts(path=resolved_runtime_root / "tmp" / "pandera_readonly_alerts.jsonl")
+    )
     optuna_batch_summary = _build_latest_optuna_batch_summary(
         resolved_runtime_root,
         repo_root=resolved_repo_root,

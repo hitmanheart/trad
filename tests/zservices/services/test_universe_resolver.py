@@ -117,6 +117,19 @@ class TestUniverseResolver(unittest.TestCase):
         self.assertIsNotNone(resolver)
         mock_init.assert_called_once()
 
+    def test_injected_stock_pool_manager_skips_global_factory_lookup(self):
+        """Injected stock pool manager avoids the legacy global factory path."""
+        mock_stock_pool = Mock()
+        mock_stock_pool.get_all_stocks_full.return_value = self.mock_stock_data
+
+        with patch("trad_data.stock_pool_factory.get_stock_pool_manager_factory") as global_getter:
+            resolver = UniverseResolver(stock_pool_manager=mock_stock_pool)
+
+        stocks = resolver.get_all_stocks()
+
+        global_getter.assert_not_called()
+        self.assertEqual([stock.symbol for stock in stocks], ["000001.SZ", "000002.SZ", "600000.SH"])
+
     def test_get_major_indices(self):
         """Test getting major indices"""
         indices = self.resolver.get_major_indices()

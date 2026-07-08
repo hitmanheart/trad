@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -36,6 +37,8 @@ _TRADER_LABELS: dict[str, str] = {
 }
 _TRADER_DISPLAY_ORDER = ("stable", "trend", "opportunistic", "explorer")
 _NON_TRADER_DIAGNOSTIC_KEYS = {"data_manager"}
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 _STATUS_LABELS: dict[str, str] = {
     "active": "正常",
@@ -88,7 +91,7 @@ _STEP_C_SHADOW_ATTRIBUTION_HINT_LABELS: dict[str, str] = {
     "ranked_symbols_shadow_difference_requires_projection_review": "候选顺序替代后投影异常，需要继续复核",
 }
 
-_STEP_C_FALLBACK_PATH_GUARDRAILS: dict[str, dict[str, Any]] = {
+_STEP_C_FALLBACK_PATH_GUARDRAILS: dict[str, JsonDict] = {
     "selection_scores_raw": {
         "path_human_read": "selection_scores_raw 只允许零行为 runtime 入参瘦身，正式 signal 留痕保留",
         "must_not_read_as": [
@@ -136,72 +139,76 @@ def _call_seat_state_readout(name: str, /, *args: object, **kwargs: object) -> o
     return getattr(canonical, name)(*args, **kwargs)
 
 
-def _build_signal_held_snapshot_brief(row: dict[str, Any] | None) -> str:
+def _build_signal_held_snapshot_brief(row: Mapping[str, object] | None) -> str:
     result = _call_seat_state_readout("_build_signal_held_snapshot_brief", row)
     return result if isinstance(result, str) else str(result or "")
 
 
 def _build_single_trader_seat_state_action_readout(
     trader_name: str,
-    summary: dict[str, Any] | None,
-) -> dict[str, Any] | None:
+    summary: Mapping[str, object] | None,
+) -> JsonDict | None:
     result = _call_seat_state_readout("_build_single_trader_seat_state_action_readout", trader_name, summary)
-    return result if isinstance(result, dict) else None
+    return dict(result) if isinstance(result, dict) else None
 
 
 def _build_team_trader_seat_state_action_rows(
-    window_by_trader: dict[str, Any] | None,
-) -> list[dict[str, Any]]:
+    window_by_trader: Mapping[str, object] | None,
+) -> JsonRows:
     result = _call_seat_state_readout("_build_team_trader_seat_state_action_rows", window_by_trader)
-    return [row for row in _as_list(result) if isinstance(row, dict)]
+    return [dict(row) for row in _as_list(result) if isinstance(row, dict)]
 
 
 def _build_team_trader_seat_state_action_evidence_rows(
-    action_rows: list[dict[str, Any]] | None,
+    action_rows: Sequence[Mapping[str, object]] | None,
 ) -> list[dict[str, str]]:
     result = _call_seat_state_readout("_build_team_trader_seat_state_action_evidence_rows", action_rows)
     return [{str(k): str(v) for k, v in row.items()} for row in _as_list(result) if isinstance(row, dict)]
 
 
 def _build_team_trader_held_reasoning_comparison_rows(
-    action_rows: list[dict[str, Any]] | None,
+    action_rows: Sequence[Mapping[str, object]] | None,
 ) -> list[dict[str, str]]:
     result = _call_seat_state_readout("_build_team_trader_held_reasoning_comparison_rows", action_rows)
     return [{str(k): str(v) for k, v in row.items()} for row in _as_list(result) if isinstance(row, dict)]
 
 
 def _build_team_trader_held_reasoning_comparison_summary_line(
-    rows: list[dict[str, Any]] | None,
+    rows: Sequence[Mapping[str, object]] | None,
 ) -> str:
     result = _call_seat_state_readout("_build_team_trader_held_reasoning_comparison_summary_line", rows)
     return result if isinstance(result, str) else str(result or "")
 
 
 def _build_team_trader_held_reasoning_alert_summary_line(
-    rows: list[dict[str, Any]] | None,
+    rows: Sequence[Mapping[str, object]] | None,
 ) -> str:
     result = _call_seat_state_readout("_build_team_trader_held_reasoning_alert_summary_line", rows)
     return result if isinstance(result, str) else str(result or "")
 
 
-def _build_team_trader_held_add_summary_line(action_rows: list[dict[str, Any]] | None) -> str:
+def _build_team_trader_held_add_summary_line(action_rows: Sequence[Mapping[str, object]] | None) -> str:
     result = _call_seat_state_readout("_build_team_trader_held_add_summary_line", action_rows)
     return result if isinstance(result, str) else str(result or "")
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _dict_child_value(payload: object, key: str) -> dict[str, Any]:
+def _json_rows(value: object) -> JsonRows:
+    return [dict(row) for row in _as_list(value) if isinstance(row, dict)]
+
+
+def _dict_child_value(payload: object, key: str) -> JsonDict:
     return _as_dict(_as_dict(payload).get(key))
 
 
-def _list_child_value(payload: object, key: str) -> list[Any]:
+def _list_child_value(payload: object, key: str) -> list[object]:
     return _as_list(_as_dict(payload).get(key))
 
 
@@ -234,16 +241,16 @@ def _int_or_default(value: object, default: int = 0) -> int:
         return default
 
 
-def _dict_child(payload: dict[str, Any] | None, key: str) -> dict[str, Any]:
+def _dict_child(payload: Mapping[str, object] | None, key: str) -> JsonDict:
     raw = payload.get(key) if isinstance(payload, dict) else None
-    return raw if isinstance(raw, dict) else {}
+    return dict(raw) if isinstance(raw, dict) else {}
 
 
 def _nonempty_str_list(values: object) -> list[str]:
     return [str(item).strip() for item in _as_list(values) if str(item).strip()]
 
 
-def _ordered_trader_keys(per_trader: dict[str, Any]) -> list[str]:
+def _ordered_trader_keys(per_trader: Mapping[str, object]) -> list[str]:
     return [
         key for key in _TRADER_DISPLAY_ORDER if key in per_trader
     ] + [
@@ -282,7 +289,7 @@ def _humanize_market_regime_position_bucket(bucket: object) -> str:
     return _MARKET_REGIME_POSITION_BUCKET_LABELS.get(key, key or "未知")
 
 
-def _build_market_regime_position_overlay_rows(ps: dict[str, Any] | None) -> list[dict[str, str]]:
+def _build_market_regime_position_overlay_rows(ps: Mapping[str, object] | None) -> list[dict[str, str]]:
     payload = ps if isinstance(ps, dict) else {}
     overlay = payload.get("market_regime_position_overlay_v1")
     if not isinstance(overlay, dict) or not overlay:
@@ -314,7 +321,7 @@ def _build_market_regime_position_overlay_rows(ps: dict[str, Any] | None) -> lis
     ]
 
 
-def _humanize_override_reason_counts(reason_counts: dict[str, Any] | None) -> tuple[dict[str, int], str]:
+def _humanize_override_reason_counts(reason_counts: Mapping[str, object] | None) -> tuple[dict[str, int], str]:
     raw = reason_counts if isinstance(reason_counts, dict) else {}
     human_counts: dict[str, int] = {}
     for key, value in raw.items():
@@ -334,7 +341,7 @@ def _label_evidence_status(status: object) -> str:
     return _EVIDENCE_STATUS_LABELS.get(key, key or "未知")
 
 
-def _build_bucket_contract_brief(training_evidence: dict[str, Any] | None) -> str:
+def _build_bucket_contract_brief(training_evidence: Mapping[str, object] | None) -> str:
     payload = training_evidence if isinstance(training_evidence, dict) else {}
     bucket_count = _int_or_default(payload.get("seat_target_bucket_count_effective"))
     label = str(payload.get("bucket_experiment_label") or "").strip()
@@ -345,7 +352,7 @@ def _build_bucket_contract_brief(training_evidence: dict[str, Any] | None) -> st
     return f"动作档位={bucket_count}档"
 
 
-def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_d1_observation_contract_brief(diagnostics: Mapping[str, object] | None) -> JsonDict | None:
     diag = diagnostics if isinstance(diagnostics, dict) else {}
     summary = _dict_child_value(diag, "learned_fields_team_summary")
     if not summary:
@@ -399,7 +406,7 @@ def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> 
         note_bits.append(f"实验标签出现 {bucket_label_variant_count} 套，需确认是否混跑不同 profile")
     if ready_count <= 0:
         note_bits.append("今天虽然留了 observation 身份证，但还没形成完整 ready observation 证据")
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     by_trader = _dict_child_value(summary, "by_trader")
     ordered = [x for x in ["stable", "trend", "opportunistic", "explorer"] if x in by_trader] + [x for x in by_trader.keys() if x not in {"stable", "trend", "opportunistic", "explorer"}]
     for trader_name in ordered:
@@ -437,7 +444,7 @@ def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> 
     }
 
 
-def _build_budget_evidence_status_line(budget: dict[str, Any] | None) -> str:
+def _build_budget_evidence_status_line(budget: Mapping[str, object] | None) -> str:
     payload = budget if isinstance(budget, dict) else {}
     evidence = _dict_child_value(payload, "evidence_source_summary")
     if not evidence:
@@ -458,7 +465,7 @@ def _build_budget_evidence_status_line(budget: dict[str, Any] | None) -> str:
     return "；".join(rows)
 
 
-def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _build_trader_team_seat_feedback_rows(diagnostics: Mapping[str, object] | None) -> JsonRows:
     payload = diagnostics if isinstance(diagnostics, dict) else {}
     team_budget = _dict_child_value(payload, "team_seat_budget")
     if not team_budget:
@@ -469,7 +476,7 @@ def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) ->
         ["stable", "trend", "opportunistic", "explorer"]
         + [str(x) for x in seats.keys() if str(x)]
     ))
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for trader_key in merged_keys:
         trader_name = str(trader_key or "").strip()
         if not trader_name or trader_name == "data_manager":
@@ -526,7 +533,7 @@ def _fmt_money_readout(value: object) -> str:
     return f"{number:,.2f}" if number is not None else str(value or "未知")
 
 
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _try_read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -539,7 +546,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def _load_structure_intent_research_summary_for_display() -> dict[str, Any]:
+def _load_structure_intent_research_summary_for_display() -> JsonDict:
     path = Path("runtime_data") / "trading_plan_brief_last.json"
     payload = _try_read_json_dict(path)
     if not isinstance(payload, dict):
@@ -597,7 +604,7 @@ def _humanize_position_sizing_target_owner(value: object) -> str:
     return mapping.get(key, key or "未知")
 
 
-def _humanize_position_sizing_mode(value: object, *, formal_boundary: dict[str, Any] | None = None) -> str:
+def _humanize_position_sizing_mode(value: object, *, formal_boundary: Mapping[str, object] | None = None) -> str:
     key = str(value or "").strip()
     boundary = formal_boundary if isinstance(formal_boundary, dict) else {}
     if key == "learning_intent_successor_v1" and boundary.get("target_owner_effective") == "upstream_target_position":
@@ -642,7 +649,7 @@ def _humanize_budget_block_reason(reason: object) -> str:
     return "；".join(parts) if parts else raw
 
 
-def _is_rl_mainline_signal_row(row: dict[str, Any] | None) -> bool:
+def _is_rl_mainline_signal_row(row: Mapping[str, object] | None) -> bool:
     payload = row if isinstance(row, dict) else {}
     if str(payload.get("decision_source") or "").strip() == "trader_rl_incumbent_serving":
         return True
@@ -653,7 +660,7 @@ def _is_rl_mainline_signal_row(row: dict[str, Any] | None) -> bool:
     return isinstance(payload.get("rl_signature_summary"), dict)
 
 
-def _learning_intent_source_label(row: dict[str, Any] | None) -> str:
+def _learning_intent_source_label(row: Mapping[str, object] | None) -> str:
     payload = row if isinstance(row, dict) else {}
     source = (
         payload.get("learning_intent_behavior_source")
@@ -666,10 +673,10 @@ def _learning_intent_source_label(row: dict[str, Any] | None) -> str:
     return _LEARNING_INTENT_SOURCE_LABELS.get(key, key)
 
 
-def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[list[dict[str, Any]], str]:
+def _build_rl_position_reason_rows(full_plan: Mapping[str, object] | None) -> tuple[JsonRows, str]:
     payload = full_plan if isinstance(full_plan, dict) else {}
     signal_rows = _list_child_value(payload, "signals")
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     blocked_count = 0
     for row in signal_rows[:30]:
         if not isinstance(row, dict) or not _is_rl_mainline_signal_row(row):
@@ -722,14 +729,14 @@ def _build_rl_position_reason_rows(full_plan: dict[str, Any] | None) -> tuple[li
     return rows, summary
 
 
-def _build_portfolio_context_guard_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_portfolio_context_guard_readout(full_plan: Mapping[str, object] | None) -> JsonDict | None:
     payload = full_plan if isinstance(full_plan, dict) else {}
     diagnostics = _dict_child(payload, "diagnostics")
     per_trader = _dict_child(diagnostics, "per_trader")
     if not per_trader:
         return None
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     dropped_terminal_total = 0
 
     for trader_name in _ordered_trader_keys(per_trader):
@@ -790,15 +797,15 @@ def _humanize_step_c_shadow_attribution_hint(value: object) -> str:
     return _STEP_C_SHADOW_ATTRIBUTION_HINT_LABELS.get(key, key or "未记录")
 
 
-def _fallback_step_c_path_guardrail(field_name: str) -> dict[str, Any]:
+def _fallback_step_c_path_guardrail(field_name: str) -> JsonDict:
     return dict(_STEP_C_FALLBACK_PATH_GUARDRAILS.get(field_name, {}))
 
 
 def _build_step_c_path_guardrail(
     *,
-    payload: dict[str, Any],
+    payload: Mapping[str, object],
     field_name: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     next_candidate = _dict_child(payload, "rl_step_c_next_apply_candidate")
     if str(next_candidate.get("field") or "").strip() == field_name:
         return {
@@ -818,14 +825,14 @@ def _build_step_c_path_guardrail(
     return _fallback_step_c_path_guardrail(field_name)
 
 
-def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_step_c_shadow_readout(full_plan: Mapping[str, object] | None) -> JsonDict | None:
     payload = full_plan if isinstance(full_plan, dict) else {}
     diagnostics = _dict_child(payload, "diagnostics")
     per_trader = _dict_child(diagnostics, "per_trader")
     if not per_trader:
         return None
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     field_names: set[str] = set()
     passed_count = 0
 
@@ -843,9 +850,9 @@ def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, 
         local_shadow_passed = bool(shadow.get("local_shadow_passed"))
         if local_shadow_passed:
             passed_count += 1
-        difference_symbol_count = int(shadow.get("difference_symbol_count") or 0)
-        allowed_difference_symbol_count = int(shadow.get("allowed_difference_symbol_count") or 0)
-        unexpected_difference_symbol_count = int(shadow.get("unexpected_difference_symbol_count") or 0)
+        difference_symbol_count = _int_or_default(shadow.get("difference_symbol_count"))
+        allowed_difference_symbol_count = _int_or_default(shadow.get("allowed_difference_symbol_count"))
+        unexpected_difference_symbol_count = _int_or_default(shadow.get("unexpected_difference_symbol_count"))
         diff_summary_parts: list[str] = [f"差异标的={difference_symbol_count}"]
         if allowed_difference_symbol_count > 0:
             diff_summary_parts.append(f"允许差异={allowed_difference_symbol_count}")
@@ -891,7 +898,7 @@ def _build_step_c_shadow_readout(full_plan: dict[str, Any] | None) -> dict[str, 
     }
 
 
-def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dict[str, Any]:
+def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) -> JsonDict:
     payload = full_plan if isinstance(full_plan, dict) else {}
     diagnostics = _dict_child_value(payload, "diagnostics")
     ps = _dict_child_value(diagnostics, "position_sizing")
@@ -902,11 +909,7 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
 
     weekly_review = _try_read_json_dict(Path("runtime_data") / "weekly_governance_review_last.json") or {}
     weekly_results = _dict_child_value(weekly_review, "results")
-    auto_review = (
-        weekly_results.get("position_sizing_auto_review")
-        if isinstance(weekly_results.get("position_sizing_auto_review"), dict)
-        else {}
-    )
+    auto_review = _dict_child_value(weekly_results, "position_sizing_auto_review")
     compare_refresh = _dict_child_value(auto_review, "compare_refresh")
     compare_batch_summary = _dict_child_value(compare_refresh, "batch_summary")
     auto_policy = _dict_child_value(auto_review, "policy")
@@ -1065,7 +1068,7 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
             },
         ]
 
-    per_symbol_rows: list[dict[str, Any]] = []
+    per_symbol_rows: JsonRows = []
     per_symbol = _dict_child_value(ps, "per_symbol")
     for sym, row in per_symbol.items():
         if not isinstance(row, dict):
@@ -1110,7 +1113,7 @@ def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dic
     }
 
 
-def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
+def render_position_sizing_reason_sheet(*, full_plan: Mapping[str, object]) -> None:
     def _rows_to_map(rows: object) -> dict[str, str]:
         out: dict[str, str] = {}
         if not isinstance(rows, list):
@@ -1192,7 +1195,7 @@ def render_position_sizing_reason_sheet(*, full_plan: dict[str, Any]) -> None:
 
 
 
-def _build_seat_state_snapshot_readout(trader_evidence: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_seat_state_snapshot_readout(trader_evidence: Mapping[str, object] | None) -> JsonDict | None:
     payload = trader_evidence if isinstance(trader_evidence, dict) else {}
     summary = _dict_child_value(payload, "seat_state_snapshot_summary")
     by_trader = _dict_child_value(payload, "seat_state_snapshot_summary_by_trader")
@@ -1203,7 +1206,7 @@ def _build_seat_state_snapshot_readout(trader_evidence: dict[str, Any] | None) -
         ["stable", "trend", "opportunistic", "explorer"]
         + [str(x) for x in by_trader.keys() if str(x)]
     ))
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for trader_key in merged_keys:
         trader_name = str(trader_key or "").strip()
         if not trader_name:
@@ -1317,7 +1320,12 @@ def _humanize_explicit_sell_execution_reason(*, reason_code: str | None, missing
 
 
 
-def _humanize_explicit_sell_row_missing_reason(*, reason_code: str | None, sched_row: dict[str, Any] | None, signal_row: dict[str, Any] | None) -> str | None:
+def _humanize_explicit_sell_row_missing_reason(
+    *,
+    reason_code: str | None,
+    sched_row: Mapping[str, object] | None,
+    signal_row: Mapping[str, object] | None,
+) -> str | None:
     code = str(reason_code or "").strip().lower()
     sched = sched_row if isinstance(sched_row, dict) else {}
     signal = signal_row if isinstance(signal_row, dict) else {}
@@ -1348,7 +1356,7 @@ def _humanize_explicit_sell_row_missing_reason(*, reason_code: str | None, sched
 
 
 
-def _summarize_sell_reason(row: dict[str, Any] | None) -> str:
+def _summarize_sell_reason(row: Mapping[str, object] | None) -> str:
     payload = row if isinstance(row, dict) else {}
     reasoning = str(payload.get("reasoning") or "").strip()
     rank_reason = str(payload.get("rank_reason") or "").strip()
@@ -1390,7 +1398,12 @@ def _humanize_reduce_execution_reason(*, reason_code: str | None, missing_reduce
 
 
 
-def _humanize_reduce_row_missing_reason(*, reason_code: str | None, sched_row: dict[str, Any] | None, signal_row: dict[str, Any] | None) -> str | None:
+def _humanize_reduce_row_missing_reason(
+    *,
+    reason_code: str | None,
+    sched_row: Mapping[str, object] | None,
+    signal_row: Mapping[str, object] | None,
+) -> str | None:
     code = str(reason_code or "").strip().lower()
     sched = sched_row if isinstance(sched_row, dict) else {}
     signal = signal_row if isinstance(signal_row, dict) else {}
@@ -1418,7 +1431,7 @@ def _humanize_reduce_row_missing_reason(*, reason_code: str | None, sched_row: d
 
 
 
-def _humanize_signal_reasoning(row: dict[str, Any] | None) -> str:
+def _humanize_signal_reasoning(row: Mapping[str, object] | None) -> str:
     payload = row if isinstance(row, dict) else {}
     reasoning = str(payload.get("reasoning") or "").strip()
     if reasoning.startswith("held_add_minimal("):
@@ -1458,7 +1471,7 @@ def _humanize_feature_set_id(feature_set_id: object) -> str:
     return " / ".join([str(x) for x in label_parts if str(x)])
 
 
-def _build_observation_resolution_note(training_evidence: dict[str, Any] | None) -> str:
+def _build_observation_resolution_note(training_evidence: Mapping[str, object] | None) -> str:
     payload = training_evidence if isinstance(training_evidence, dict) else {}
     latest_complete_trade_date = str(payload.get("latest_complete_trade_date") or "").strip()
     latest_date_based_trade_date = str(payload.get("latest_date_based_complete_trade_date") or "").strip()
@@ -1486,7 +1499,7 @@ def _build_observation_resolution_note(training_evidence: dict[str, Any] | None)
     return "；".join(bits)
 
 
-def _build_signal_observation_brief(row: dict[str, Any] | None) -> str:
+def _build_signal_observation_brief(row: Mapping[str, object] | None) -> str:
     payload = row if isinstance(row, dict) else {}
     training_evidence = _dict_child_value(payload, "training_evidence")
     schema = str(training_evidence.get("observation_schema_version") or "").strip()
@@ -1512,7 +1525,7 @@ def _build_signal_observation_brief(row: dict[str, Any] | None) -> str:
     return base
 
 
-def _build_execution_observation_summary(signal_rows: list[dict[str, Any]] | None) -> str:
+def _build_execution_observation_summary(signal_rows: Sequence[Mapping[str, object]] | None) -> str:
     rows = signal_rows if isinstance(signal_rows, list) else []
     values: list[str] = []
     for row in rows:
@@ -1529,7 +1542,7 @@ def _build_execution_observation_summary(signal_rows: list[dict[str, Any]] | Non
     return "输入配方=多套，请防止把不同 observation 结果混读"
 
 
-def _build_signal_top_line(row: dict[str, Any] | None) -> str:
+def _build_signal_top_line(row: Mapping[str, object] | None) -> str:
     payload = row if isinstance(row, dict) else {}
     symbol = str(payload.get("symbol") or "").strip()
     trader = _label_trader(payload.get("owner_trader") or payload.get("seat_id"))
@@ -1575,7 +1588,7 @@ def _build_signal_top_line(row: dict[str, Any] | None) -> str:
     return f"{prefix}：" + "｜".join(bits)
 
 
-def _summarize_reduce_reason(row: dict[str, Any] | None) -> str:
+def _summarize_reduce_reason(row: Mapping[str, object] | None) -> str:
     payload = row if isinstance(row, dict) else {}
     reasoning = str(payload.get("reasoning") or "").strip()
     rank_reason = str(payload.get("rank_reason") or "").strip()
@@ -1593,10 +1606,10 @@ def _summarize_reduce_reason(row: dict[str, Any] | None) -> str:
 
 def _build_explicit_sell_readout(
     *,
-    signals: list[dict[str, Any]] | None,
-    diagnostics: dict[str, Any] | None,
-    orders: list[dict[str, Any]] | None,
-) -> dict[str, Any] | None:
+    signals: Sequence[Mapping[str, object]] | None,
+    diagnostics: Mapping[str, object] | None,
+    orders: Sequence[Mapping[str, object]] | None,
+) -> JsonDict | None:
     signal_rows = [row for row in (signals or []) if isinstance(row, dict) and str(row.get("signal_action") or "").strip().lower() == "sell"]
     if not signal_rows:
         return None
@@ -1613,7 +1626,7 @@ def _build_explicit_sell_readout(
         if isinstance(row, dict) and str(row.get("action") or "").strip().lower() == "sell" and str(row.get("symbol") or "").strip()
     }
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     with_order_count = 0
     bypass_count = 0
     for row in signal_rows:
@@ -1632,7 +1645,7 @@ def _build_explicit_sell_readout(
             scheduler_text = f"按调度推进（{urgency_source}）"
         else:
             scheduler_text = "未记录调度摘要"
-        row_readout = {
+        row_readout: JsonDict = {
             "symbol": symbol,
             "trader": _label_trader(row.get("owner_trader") or row.get("seat_id")),
             "plan_action": "清仓卖出",
@@ -1642,7 +1655,7 @@ def _build_explicit_sell_readout(
         }
         if not executed:
             missing_reason = _humanize_explicit_sell_row_missing_reason(
-                reason_code=exec_summary.get("reason_code"),
+                reason_code=str(exec_summary.get("reason_code") or "") or None,
                 sched_row=sched_row,
                 signal_row=row,
             )
@@ -1686,10 +1699,10 @@ def _build_explicit_sell_readout(
 
 def _build_reduce_readout(
     *,
-    signals: list[dict[str, Any]] | None,
-    diagnostics: dict[str, Any] | None,
-    orders: list[dict[str, Any]] | None,
-) -> dict[str, Any] | None:
+    signals: Sequence[Mapping[str, object]] | None,
+    diagnostics: Mapping[str, object] | None,
+    orders: Sequence[Mapping[str, object]] | None,
+) -> JsonDict | None:
     signal_rows = [row for row in (signals or []) if isinstance(row, dict) and str(row.get("signal_action") or "").strip().lower() == "reduce"]
     if not signal_rows:
         return None
@@ -1706,7 +1719,7 @@ def _build_reduce_readout(
         if isinstance(row, dict) and str(row.get("action") or "").strip().lower() == "sell" and str(row.get("symbol") or "").strip()
     }
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     with_order_count = 0
     for row in signal_rows:
         symbol = str(row.get("symbol") or "").strip()
@@ -1718,7 +1731,7 @@ def _build_reduce_readout(
         if executed:
             with_order_count += 1
         scheduler_text = f"按调度推进（{urgency_source}）" if urgency_source else "未记录调度摘要"
-        row_readout = {
+        row_readout: JsonDict = {
             "symbol": symbol,
             "trader": _label_trader(row.get("owner_trader") or row.get("seat_id")),
             "plan_action": "减仓到计划目标",
@@ -1734,7 +1747,7 @@ def _build_reduce_readout(
                 row_readout["目标来源"] = target_source
         if not executed:
             missing_reason = _humanize_reduce_row_missing_reason(
-                reason_code=exec_summary.get("reason_code"),
+                reason_code=str(exec_summary.get("reason_code") or "") or None,
                 sched_row=sched_row,
                 signal_row=row,
             )
@@ -1780,7 +1793,7 @@ def _build_reduce_readout(
 
 
 
-def _build_order_policy_scope_readout(orders: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+def _build_order_policy_scope_readout(orders: Sequence[Mapping[str, object]] | None) -> JsonDict | None:
     rows = [dict(x) for x in (orders or []) if isinstance(x, dict)]
     if not rows:
         return None
@@ -1822,7 +1835,7 @@ def _build_order_policy_scope_readout(orders: list[dict[str, Any]] | None) -> di
         "override_reason_summary_line": human_reason_summary_line,
     }
 
-def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_learned_fields_verify_readout(diagnostics: Mapping[str, object] | None) -> JsonDict | None:
     diag = diagnostics if isinstance(diagnostics, dict) else {}
     summary = _dict_child_value(diag, "learned_fields_verify_summary")
     if not summary:
@@ -1861,7 +1874,7 @@ def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> 
         if contract_summary:
             summary_bits.append(contract_summary)
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     ordered = [x for x in ["stable", "trend", "opportunistic", "explorer"] if x in by_trader] + [x for x in by_trader.keys() if x not in {"stable", "trend", "opportunistic", "explorer"}]
     for trader_name in ordered:
         item = _dict_child_value(by_trader, trader_name)
@@ -1910,12 +1923,12 @@ def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> 
 
 
 
-def _build_phase25_leading_metrics_summary(offline: dict[str, Any] | None) -> str:
+def _build_phase25_leading_metrics_summary(offline: Mapping[str, object] | None) -> str:
     offline_payload = offline if isinstance(offline, dict) else {}
     by_trader = _dict_child_value(offline_payload, "by_trader")
     best_key: tuple[float, float, str] | None = None
     best_label = ""
-    best_snapshot: dict[str, Any] | None = None
+    best_snapshot: JsonDict | None = None
     for trader_name, item in by_trader.items():
         if not isinstance(item, dict):
             continue
@@ -1948,7 +1961,7 @@ def _build_phase25_leading_metrics_summary(offline: dict[str, Any] | None) -> st
     return f"领先指标={best_label} " + " ".join(metric_bits)
 
 
-def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_phase25_verify_readout(diagnostics: Mapping[str, object] | None) -> JsonDict | None:
     diag = diagnostics if isinstance(diagnostics, dict) else {}
     summary = _dict_child_value(diag, "phase25_verify_summary")
     if not summary:
@@ -1996,7 +2009,7 @@ def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[st
     if top_note:
         summary_bits.append(top_note)
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     by_trader = _dict_child_value(offline, "by_trader")
     ordered = [x for x in ["stable", "trend", "opportunistic", "explorer"] if x in by_trader] + [x for x in by_trader.keys() if x not in {"stable", "trend", "opportunistic", "explorer"}]
     for trader_name in ordered:
@@ -2028,7 +2041,7 @@ def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[st
         "rows": rows,
     }
 
-def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_team_seat_risk_readout(diagnostics: Mapping[str, object] | None) -> JsonDict | None:
     d = diagnostics if isinstance(diagnostics, dict) else {}
     exposure = _dict_child_value(d, "team_account_exposure")
     budget = _dict_child_value(d, "team_seat_budget")
@@ -2079,7 +2092,7 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
     active_seats: list[str] = []
     limited_seats: list[str] = []
     frozen_seats: list[str] = []
-    top_constraints: list[dict[str, Any]] = []
+    top_constraints: JsonRows = []
 
     if seats:
         constraint_counts: dict[str, int] = {}
@@ -2181,7 +2194,7 @@ def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[st
     }
 
 
-def _build_h2_soft_gate_ui_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_h2_soft_gate_ui_readout(full_plan: Mapping[str, object] | None) -> JsonDict | None:
     payload = full_plan if isinstance(full_plan, dict) else {}
     gate = _dict_child_value(payload, "held_action_same_direction_assist_gate")
     compare = _dict_child_value(payload, "held_action_same_direction_assist_apply_candidate_compare")
@@ -2242,7 +2255,7 @@ def _build_h2_soft_gate_ui_readout(full_plan: dict[str, Any] | None) -> dict[str
     }
 
 
-def _render_exposure_cash_utilization_summary(diagnostics: dict[str, Any]) -> None:
+def _render_exposure_cash_utilization_summary(diagnostics: Mapping[str, object]) -> None:
     gl = diagnostics.get("generation_limits")
     if isinstance(gl, dict) and gl:
         st.markdown("**资金利用率与仓位上限（只读事实）**")
@@ -2294,25 +2307,18 @@ def _render_exposure_cash_utilization_summary(diagnostics: dict[str, Any]) -> No
                 st.metric("未分配预算", _fmt_pct_metric(pb.get("remaining_unallocated")))
 
 
-def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tuple[str, ...]) -> None:
+def render_plan_evidence(*, full_plan: Mapping[str, object], expected_trader_types: tuple[str, ...]) -> None:
     """渲染证据字段(只读展示, 不参与交易语义生成)。
 
     目标：默认展示"人类可读摘要"，原始 JSON 仅在需要时展开查看，避免用户感知为"代码"。
     """
     _EXPECTED_TRADER_TYPES = expected_trader_types
 
-    src = full_plan.get("_source") or {}
-    diagnostics = full_plan.get("diagnostics") or {}
-    signals = full_plan.get("signals") or []
-    orders = _list_child_value(_dict_child_value(full_plan, "trading_plan"), "orders")
-    trader_evidence = full_plan.get("trader_evidence") if isinstance(full_plan.get("trader_evidence"), dict) else {}
-
-    if not isinstance(src, dict):
-        src = {}
-    if not isinstance(diagnostics, dict):
-        diagnostics = {}
-    if not isinstance(signals, list):
-        signals = []
+    src = _as_dict(full_plan.get("_source"))
+    diagnostics = _as_dict(full_plan.get("diagnostics"))
+    signals = _json_rows(full_plan.get("signals"))
+    orders = _json_rows(_dict_child_value(full_plan, "trading_plan").get("orders"))
+    trader_evidence = _as_dict(full_plan.get("trader_evidence"))
 
     has_any = bool(src) or bool(diagnostics) or bool(signals)
     if not has_any:
@@ -2381,7 +2387,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
         if signals:
             pos = 0
             gross = 0.0
-            top: list[tuple[dict[str, Any], float]] = []
+            top: list[tuple[JsonDict, float]] = []
             for s in signals:
                 if not isinstance(s, dict):
                     continue
@@ -2477,18 +2483,19 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 st.table(market_regime_rows)
             per = _dict_child_value(ps, "per_symbol")
             if per:
-                ps_rows: list[dict[str, Any]] = []
-                for sym, row in per.items():
-                    if not isinstance(row, dict):
+                ps_rows: JsonRows = []
+                for sym, ps_payload in per.items():
+                    if not isinstance(ps_payload, dict):
                         continue
+                    ps_row = dict(ps_payload)
                     ps_rows.append(
                         {
                             "标的": str(sym),
-                            "原始目标仓位": row.get("base_target_position"),
-                            "仓位上限": row.get("kelly_cap"),
-                            "调整后目标仓位": row.get("final_target_position"),
-                            "波动率": row.get("volatility_annualized"),
-                            "原因": ",".join([str(x) for x in _as_list(row.get("reasons")) if str(x)])[:60],
+                            "原始目标仓位": ps_row.get("base_target_position"),
+                            "仓位上限": ps_row.get("kelly_cap"),
+                            "调整后目标仓位": ps_row.get("final_target_position"),
+                            "波动率": ps_row.get("volatility_annualized"),
+                            "原因": ",".join([str(x) for x in _as_list(ps_row.get("reasons")) if str(x)])[:60],
                         }
                     )
                 # Top display: capped ones first, then by base weight desc.
@@ -2517,19 +2524,20 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                     pass
             per = _dict_child_value(rs, "per_symbol")
             if per:
-                rs_rows: list[dict[str, Any]] = []
-                for sym, row in per.items():
-                    if not isinstance(row, dict):
+                rs_rows: JsonRows = []
+                for sym, rs_payload in per.items():
+                    if not isinstance(rs_payload, dict):
                         continue
+                    rs_row = dict(rs_payload)
                     rs_rows.append(
                         {
                             "标的": str(sym),
-                            "当前仓位": row.get("current_position"),
-                            "上游有效目标": row.get("final_target_position"),
-                            "推进速度": row.get("local_urgency_before_rebalance_scheduler"),
-                            "今日阶段目标": row.get("scheduled_target_today"),
-                            "今日推进量": row.get("scheduled_delta_today"),
-                            "阻断原因": ",".join([str(x) for x in _as_list(row.get("blocked_reasons")) if str(x)])[:60],
+                            "当前仓位": rs_row.get("current_position"),
+                            "上游有效目标": rs_row.get("final_target_position"),
+                            "推进速度": rs_row.get("local_urgency_before_rebalance_scheduler"),
+                            "今日阶段目标": rs_row.get("scheduled_target_today"),
+                            "今日推进量": rs_row.get("scheduled_delta_today"),
+                            "阻断原因": ",".join([str(x) for x in _as_list(rs_row.get("blocked_reasons")) if str(x)])[:60],
                         }
                     )
                 rs_rows.sort(key=lambda r: abs(_float_or_default(r.get("今日推进量"))), reverse=True)
@@ -2614,27 +2622,28 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
             per = _dict_child_value(ep, "per_symbol")
             if per:
-                ep_rows: list[dict[str, Any]] = []
-                for sym, row in per.items():
-                    if not isinstance(row, dict):
+                ep_rows: JsonRows = []
+                for sym, ep_payload in per.items():
+                    if not isinstance(ep_payload, dict):
                         continue
+                    ep_row = dict(ep_payload)
                     ep_rows.append(
                         {
                             "标的": str(sym),
-                            "分数": row.get("score"),
-                            "分桶": row.get("bucket_id"),
-                            "样本数": row.get("n_samples_bucket"),
-                            "平均收益": row.get("expected_net_return_mean"),
-                            "p10": row.get("expected_net_return_p10"),
-                            "p90": row.get("expected_net_return_p90"),
-                            "建议动作": row.get("action_recommendation"),
-                            "调整前仓位": row.get("target_position_before"),
-                            "调整后仓位": row.get("target_position_after"),
-                            "状态": row.get("status"),
+                            "分数": ep_row.get("score"),
+                            "分桶": ep_row.get("bucket_id"),
+                            "样本数": ep_row.get("n_samples_bucket"),
+                            "平均收益": ep_row.get("expected_net_return_mean"),
+                            "p10": ep_row.get("expected_net_return_p10"),
+                            "p90": ep_row.get("expected_net_return_p90"),
+                            "建议动作": ep_row.get("action_recommendation"),
+                            "调整前仓位": ep_row.get("target_position_before"),
+                            "调整后仓位": ep_row.get("target_position_after"),
+                            "状态": ep_row.get("status"),
                         }
                     )
                 # Show most "risky-looking" first: lowest mean, then by sample count.
-                def _key(r: dict[str, Any]) -> tuple[int, float, int]:
+                def _key(r: Mapping[str, object]) -> tuple[int, float, int]:
                     m = _float_or_default(r.get("平均收益"), 9.0) if r.get("平均收益") is not None else 9.0
                     n = _int_or_default(r.get("样本数"))
                     act = str(r.get("建议动作") or "")
@@ -2725,7 +2734,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
             if not generated_at:
                 generated_at = str(carry.get("last_generated_at") or "").strip()
 
-            summary_rows: list[dict[str, Any]] = []
+            summary_rows: JsonRows = []
             if mode:
                 summary_rows.append({"字段": "采用模式", "值": mode})
             if reason:
@@ -2923,7 +2932,7 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
                 "fallback_mode": "回退模式",
                 "evolution_monitor": "进化监控（monitoring-only）",
             }
-            highlight_rows: list[dict[str, Any]] = []
+            highlight_rows: JsonRows = []
             for k, v in highlights:
                 label = cn.get(k, k)
                 if isinstance(v, dict):

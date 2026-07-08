@@ -13,11 +13,11 @@ import hashlib
 import pickle
 import time
 from pathlib import Path
-from typing import Any
 
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
 
 
 class CacheEntry:
@@ -309,7 +309,7 @@ class EnhancedStatusCacheManager:
         self.logger.info("清理了 %s 个过期缓存条目", len(expired_keys))
         return len(expired_keys)
 
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> JsonDict:
         """获取缓存统计信息"""
         memory_usage = sum(entry.size for entry in self._memory_cache.values())
 

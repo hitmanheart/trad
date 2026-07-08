@@ -495,9 +495,9 @@ _CACHE_OPTIMIZER_KEY = "zinfra.web_performance.CacheOptimizer"
 
 def get_cache_optimizer(monitor: CacheMonitor | None = None) -> CacheOptimizer:
     """获取全局缓存优化器实例（单例模式）"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _CACHE_OPTIMIZER_KEY,
         lambda: CacheOptimizer(monitor),
     )

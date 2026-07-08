@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 RUNTIME_ROOT = Path("runtime_data")
 
@@ -104,7 +106,7 @@ _FORMAL_ONLY_EXCLUSIONS: tuple[dict[str, str], ...] = (
 )
 
 
-def _read_json_dict(path: Path) -> dict[str, Any] | None:
+def _read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -112,16 +114,16 @@ def _read_json_dict(path: Path) -> dict[str, Any] | None:
         if not raw:
             return None
         payload = json.loads(raw)
-        return payload if isinstance(payload, dict) else None
+        return dict(payload) if isinstance(payload, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
 
 
-def _safe_list(value: object) -> list[Any]:
+def _safe_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -143,13 +145,13 @@ def _number_text(value: object) -> str:
     return str(value)
 
 
-def _status_text(payload: dict[str, Any] | None) -> str:
+def _status_text(payload: JsonDict | None) -> str:
     if not isinstance(payload, dict):
         return "missing"
     return str(payload.get("status") or payload.get("system_review_status") or "ok")
 
 
-def _build_whitelist_rows(payloads: dict[str, dict[str, Any] | None]) -> list[dict[str, str]]:
+def _build_whitelist_rows(payloads: dict[str, JsonDict | None]) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     for item in _WHITELIST_SOURCES:
         source_path = Path(str(item["path"]))
@@ -170,7 +172,7 @@ def _build_whitelist_rows(payloads: dict[str, dict[str, Any] | None]) -> list[di
     return rows
 
 
-def _build_step_c_review_rows(payloads: dict[str, dict[str, Any] | None]) -> list[dict[str, str]]:
+def _build_step_c_review_rows(payloads: dict[str, JsonDict | None]) -> list[dict[str, str]]:
     mapping = (
         ("step_c_selection_scores_raw", "selection_scores_raw"),
         ("step_c_effective_scores", "effective_scores"),
@@ -199,7 +201,7 @@ def _join_text_list(values: object) -> str:
     return "、".join(items) if items else "-"
 
 
-def _build_offline_compare_cards(payloads: dict[str, dict[str, Any] | None]) -> list[dict[str, Any]]:
+def _build_offline_compare_cards(payloads: dict[str, JsonDict | None]) -> JsonRows:
     payload = _safe_dict(payloads.get("held_action_same_direction_assist_apply_candidate_compare"))
     if not payload:
         return []
@@ -233,12 +235,12 @@ def _build_offline_compare_cards(payloads: dict[str, dict[str, Any] | None]) -> 
     ]
 
 
-def _build_distribution_phase5_cards(payloads: dict[str, dict[str, Any] | None]) -> list[dict[str, Any]]:
+def _build_distribution_phase5_cards(payloads: dict[str, JsonDict | None]) -> JsonRows:
     payload = _safe_dict(payloads.get("distribution_phase5_gate_review"))
     if not payload:
         return []
     reviews = _safe_dict(payload.get("track_reviews"))
-    cards: list[dict[str, Any]] = []
+    cards: JsonRows = []
     for track_id in ("t_track",):
         review = _safe_dict(reviews.get(track_id))
         metrics = _safe_dict(review.get("key_metrics"))
@@ -271,7 +273,7 @@ def _build_distribution_phase5_cards(payloads: dict[str, dict[str, Any] | None])
     ]
 
 
-def _build_distribution_t_track_pre_review_cards(payloads: dict[str, dict[str, Any] | None]) -> list[dict[str, Any]]:
+def _build_distribution_t_track_pre_review_cards(payloads: dict[str, JsonDict | None]) -> JsonRows:
     payload = _safe_dict(payloads.get("distribution_t_track_formal_pre_review"))
     if not payload:
         return []
@@ -315,8 +317,8 @@ def _build_distribution_t_track_pre_review_cards(payloads: dict[str, dict[str, A
     ]
 
 
-def build_rl_research_view_model() -> dict[str, Any]:
-    payloads: dict[str, dict[str, Any] | None] = {}
+def build_rl_research_view_model() -> JsonDict:
+    payloads: dict[str, JsonDict | None] = {}
     for item in _WHITELIST_SOURCES:
         key = str(item["key"])
         payloads[key] = _read_json_dict(Path(str(item["path"])))

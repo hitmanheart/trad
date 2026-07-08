@@ -19,7 +19,11 @@ from .events import (
     SignalEvent,
 )
 from .fingerprint_manager import FingerprintManager
-from .unified_queue_processor import UnifiedQueueProcessor
+from .unified_queue_processor import (
+    UnifiedQueueProcessor,
+    get_unified_queue_processor,
+    set_unified_queue_processor,
+)
 
 __all__ = [
     "BatchOperationEvent",
@@ -36,4 +40,6 @@ __all__ = [
     "PublishedEvent",
     "SignalEvent",
     "UnifiedQueueProcessor",
+    "get_unified_queue_processor",
+    "set_unified_queue_processor",
 ]

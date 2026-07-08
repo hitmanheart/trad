@@ -14,7 +14,7 @@ import time
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import TypedDict
 
 from zinfra.logging import get_logger
 
@@ -25,6 +25,12 @@ except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeErro
     _resolve_data_dir = None
 
 logger = get_logger(__name__)
+
+JsonDict = dict[str, object]
+
+
+class CacheMeta(TypedDict):
+    timestamp: float
 
 
 class CatalogUIDataService:
@@ -42,17 +48,17 @@ class CatalogUIDataService:
         self._gap_analysis_service = gap_analysis_service
         self.cache_ttl_seconds = cache_ttl_seconds
         self.enable_cache = enable_cache
-        self._cache: dict[str, object] = {}
-        self._cache_meta: dict[str, dict[str, Any]] = {}
+        self._cache: dict[str, JsonDict] = {}
+        self._cache_meta: dict[str, CacheMeta] = {}
 
-    def get_catalog_data(self, force_refresh: bool = False) -> dict[str, Any]:
+    def get_catalog_data(self, force_refresh: bool = False) -> JsonDict:
         """获取 Catalog UI 数据模型（仅真实数据）。"""
         cache_key = "catalog_ui_model"
 
         if not force_refresh and self.enable_cache:
             cached = self._get_from_cache(cache_key)
             if cached is not None:
-                return cast(dict[str, Any], cached)
+                return cached
 
         try:
             model = self._build_catalog_model(force_refresh=force_refresh)
@@ -68,12 +74,12 @@ class CatalogUIDataService:
         include_detailed_coverage: bool = True,
         force_refresh: bool = False,
         cache_key_suffix: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """向后兼容接口（忽略旧参数，避免引入演示/模拟数据）。"""
         _ = include_detailed_coverage, cache_key_suffix
         return self.get_catalog_data(force_refresh=force_refresh)
 
-    def _build_catalog_model(self, *, force_refresh: bool) -> dict[str, Any]:
+    def _build_catalog_model(self, *, force_refresh: bool) -> JsonDict:
         """从 CatalogService 快照构建 UI 数据模型。"""
         if _resolve_data_dir is None:
             raise RuntimeError("path settings resolver unavailable")
@@ -109,7 +115,7 @@ class CatalogUIDataService:
         mtimes: list[datetime] = [m for m in mtimes_raw if isinstance(m, datetime)]
         mtimes.sort()
 
-        time_range: dict[str, Any] = {}
+        time_range: JsonDict = {}
         if mtimes:
             time_range = {'earliest_mtime': mtimes[0].isoformat(), 'latest_mtime': mtimes[-1].isoformat()}
         return {
@@ -121,17 +127,18 @@ class CatalogUIDataService:
             "time_range": time_range,
         }
 
-    def _get_from_cache(self, key: str) -> object | None:
+    def _get_from_cache(self, key: str) -> JsonDict | None:
         if key not in self._cache:
             return None
-        ts = self._cache_meta.get(key, {}).get("timestamp", 0)
+        meta = self._cache_meta.get(key)
+        ts = meta["timestamp"] if meta is not None else 0.0
         if time.time() - ts > self.cache_ttl_seconds:
             self._cache.pop(key, None)
             self._cache_meta.pop(key, None)
             return None
         return self._cache[key]
 
-    def _set_cache(self, key: str, value: object) -> None:
+    def _set_cache(self, key: str, value: JsonDict) -> None:
         self._cache[key] = value
         self._cache_meta[key] = {"timestamp": time.time()}
 

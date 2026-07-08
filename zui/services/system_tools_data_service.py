@@ -95,6 +95,41 @@ class ServiceStatusRow(TypedDict, total=False):
     restart_policy: str
 
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+class RuntimeInfo(TypedDict, total=False):
+    pid: int
+    python_version: str
+    platform: str
+    executable: str
+    cwd: str
+    now_utc: str
+    process_create_time_utc: str | None
+    process_num_threads: int
+
+
+class ToolsReadmeSnapshot(TypedDict, total=False):
+    status: str
+    path: str
+    content: str
+    last_modified_utc: str | None
+    error: str
+
+
+class DateBounds(TypedDict):
+    status: str
+    first_date: str | None
+    last_date: str | None
+    count: int
+
+
+class ReplayDateRange(TypedDict):
+    start_date: str | None
+    end_date: str | None
+
+
 @dataclass(frozen=True)
 class SystemResourceSnapshot:
     collected_at: datetime
@@ -125,8 +160,8 @@ _LEARNING_INTENT_SOURCE_LABELS_MINIMAL: dict[str, str] = {
 }
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return cast(JsonDict, value) if isinstance(value, dict) else {}
 
 
 def _as_list(value: object) -> list[Any]:
@@ -142,6 +177,13 @@ def _safe_float(value: object) -> float | None:
         return None
 
 
+def _safe_int(value: object, default: int = 0) -> int:
+    parsed = _safe_float(value)
+    if parsed is None:
+        return int(default)
+    return int(parsed)
+
+
 def _iso_utc(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat()
 
@@ -155,9 +197,9 @@ def _iso_from_epoch_seconds(ts: float | int | None) -> str | None:
         return None
 
 
-def get_runtime_info() -> dict[str, Any]:
+def get_runtime_info() -> RuntimeInfo:
     """获取运行时信息（真实信息；不可用则返回尽量少的字段，不做模拟兜底）。"""
-    info: dict[str, Any] = {
+    info: RuntimeInfo = {
         "pid": os.getpid(),
         "python_version": sys.version.split()[0],
         "platform": platform.platform(),
@@ -443,7 +485,7 @@ def get_data_update_schedule_config() -> dict[str, str]:
     return {}
 
 
-def get_data_update_history_entries(*, limit: int = 20) -> list[dict[str, Any]]:
+def get_data_update_history_entries(*, limit: int = 20) -> JsonRows:
     """读取 data_update_history 目录中的任务落盘记录（真实；解析失败会标注 error）。"""
     if _resolve_scheduler_history_dir is not None:
         history_dir = Path(str(_resolve_scheduler_history_dir())).expanduser()
@@ -458,7 +500,7 @@ def get_data_update_history_entries(*, limit: int = 20) -> list[dict[str, Any]]:
     files = [p for p in history_dir.glob("*.json")]
     files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
 
-    entries: list[dict[str, Any]] = []
+    entries: JsonRows = []
     for p in files:
         if len(entries) >= limit:
             break
@@ -469,12 +511,12 @@ def get_data_update_history_entries(*, limit: int = 20) -> list[dict[str, Any]]:
                     if len(entries) >= limit:
                         break
                     if isinstance(item, dict):
-                        row = dict(item)
+                        row = cast(JsonDict, dict(item))
                         row["_file"] = p.name
                         entries.append(row)
                 continue
             if isinstance(raw, dict):
-                row = dict(raw)
+                row = cast(JsonDict, dict(raw))
                 row["_file"] = p.name
                 entries.append(row)
                 continue
@@ -497,13 +539,13 @@ def _resolve_project_file(relative_path: str) -> Path:
     return candidates[0]
 
 
-def _read_json_file(path: Path) -> dict[str, Any] | None:
+def _read_json_file(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         raw = path.read_text(encoding="utf-8")
         payload = json.loads(raw) if raw.strip() else None
-        return payload if isinstance(payload, dict) else None
+        return cast(JsonDict, payload) if isinstance(payload, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -516,8 +558,8 @@ def _round_float(value: object, digits: int = 4) -> float:
 
 
 def _build_factor_governance_human_summary(
-    factor_governance_payload: dict[str, Any] | None,
-) -> dict[str, Any]:
+    factor_governance_payload: JsonDict | None,
+) -> JsonDict:
     payload = factor_governance_payload if isinstance(factor_governance_payload, dict) else {}
     status = str(payload.get("status") or "missing")
     summary = _as_dict(payload.get("summary"))
@@ -538,10 +580,10 @@ def _build_factor_governance_human_summary(
             "market_context_summary": "",
         }
 
-    def _pick_groups(code: str, *, reverse: bool) -> list[dict[str, Any]]:
+    def _pick_groups(code: str, *, reverse: bool) -> JsonRows:
         matched = [item for item in groups if str(item.get("readonly_governance_code") or "") == code]
         matched.sort(key=lambda item: _safe_float(item.get("avg_rank_ic_mean")) or 0.0, reverse=reverse)
-        out: list[dict[str, Any]] = []
+        out: JsonRows = []
         for item in matched[:3]:
             out.append(
                 {
@@ -557,9 +599,9 @@ def _build_factor_governance_human_summary(
     keep_observe_groups = _pick_groups("keep_observe", reverse=True)
     data_attention_groups = _pick_groups("data_readiness_attention", reverse=True)
     risk_groups = _pick_groups("degrade_watch", reverse=False)
-    keep_names = "、".join(item["group_name"] for item in keep_observe_groups)
-    data_names = "、".join(item["group_name"] for item in data_attention_groups)
-    risk_names = "、".join(item["group_name"] for item in risk_groups)
+    keep_names = "、".join(str(item.get("group_name") or "") for item in keep_observe_groups)
+    data_names = "、".join(str(item.get("group_name") or "") for item in data_attention_groups)
+    risk_names = "、".join(str(item.get("group_name") or "") for item in risk_groups)
     market_context_summary = ""
     market_context_hidden_reason = ""
     if market_context:
@@ -625,7 +667,7 @@ def _build_factor_governance_human_summary(
         quick_takeaways.append(f"市场上下文：{market_context_summary}")
 
     headline = (
-        f"当前共观察到 `{int(summary.get('group_rollup_count') or len(groups))}` 个特征组；"
+        f"当前共观察到 `{_safe_int(summary.get('group_rollup_count'), len(groups))}` 个特征组；"
         "这页重点不是自动裁决，而是帮你更快决定“先继续研究谁、先补谁、先排查谁”。"
     )
     return {
@@ -642,11 +684,11 @@ def _build_factor_governance_human_summary(
 
 def _build_stock_selection_intervention_summary(
     *,
-    quality_payload: dict[str, Any] | None,
-    factor_governance_human_summary: dict[str, Any] | None,
-    repair_payload: dict[str, Any] | None,
+    quality_payload: JsonDict | None,
+    factor_governance_human_summary: JsonDict | None,
+    repair_payload: JsonDict | None,
     repair_path: Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     if isinstance(repair_payload, dict):
         summary = repair_payload.get("intervention_summary")
         if isinstance(summary, dict) and summary:
@@ -665,15 +707,17 @@ def _build_stock_selection_intervention_summary(
         topk_map = _as_dict(trader_payload.get("topk_quality_by_horizon"))
         for horizon in ("20d", "10d", "5d"):
             rank_payload = _as_dict(rank_map.get(horizon))
-            if int(rank_payload.get("sample_days") or 0) <= 0:
+            if _safe_int(rank_payload.get("sample_days")) <= 0:
                 continue
             topk_payload = _as_dict(topk_map.get(horizon))
-            if float(rank_payload.get("rank_ic_mean") or 0.0) < 0.0 and float(topk_payload.get("avg_return") or 0.0) < 0.0:
+            if (_safe_float(rank_payload.get("rank_ic_mean")) or 0.0) < 0.0 and (
+                _safe_float(topk_payload.get("avg_return")) or 0.0
+            ) < 0.0:
                 weak_traders.append(str(trader_type))
             break
 
     human_summary = factor_governance_human_summary if isinstance(factor_governance_human_summary, dict) else {}
-    risk_groups = [str(item.get("group_name") or "") for item in list(human_summary.get("risk_groups") or []) if isinstance(item, dict)]
+    risk_groups = [str(item.get("group_name") or "") for item in _as_list(human_summary.get("risk_groups")) if isinstance(item, dict)]
     if weak_traders or risk_groups:
         reasons: list[str] = []
         if weak_traders:
@@ -704,7 +748,7 @@ def _build_stock_selection_intervention_summary(
     }
 
 
-def get_tools_readme_snapshot() -> dict[str, Any]:
+def get_tools_readme_snapshot() -> ToolsReadmeSnapshot:
     """读取 tools/readme-tools.md 的只读快照。"""
     path = _resolve_project_file("tools/readme-tools.md")
     if not path.exists():
@@ -751,7 +795,7 @@ def _filter_retired_tools_catalog_ui_sections(content: str) -> str:
     return "\n".join(out) + ("\n" if content.endswith("\n") else "")
 
 
-def _extract_snapshot_history_bounds(root: Path) -> dict[str, Any]:
+def _extract_snapshot_history_bounds(root: Path) -> DateBounds:
     if not root.exists() or not root.is_dir():
         return _build_missing_date_bounds()
     return _build_date_bounds(
@@ -760,17 +804,17 @@ def _extract_snapshot_history_bounds(root: Path) -> dict[str, Any]:
     )
 
 
-def _extract_plan_root_bounds(root: Path) -> dict[str, Any]:
+def _extract_plan_root_bounds(root: Path) -> DateBounds:
     if not root.exists() or not root.is_dir():
         return _build_missing_date_bounds()
     return _build_date_bounds(str(path.name).strip() for path in sorted(root.iterdir()) if path.is_dir())
 
 
-def _build_missing_date_bounds() -> dict[str, Any]:
+def _build_missing_date_bounds() -> DateBounds:
     return {"status": "missing", "first_date": None, "last_date": None, "count": 0}
 
 
-def _build_date_bounds(raw_dates: object) -> dict[str, Any]:
+def _build_date_bounds(raw_dates: object) -> DateBounds:
     dates: list[str] = []
     if not isinstance(raw_dates, Iterable):
         return _build_missing_date_bounds()
@@ -793,7 +837,7 @@ def _build_date_bounds(raw_dates: object) -> dict[str, Any]:
     }
 
 
-def _build_default_replay_date_range(snapshot_bounds: dict[str, Any]) -> dict[str, Any]:
+def _build_default_replay_date_range(snapshot_bounds: DateBounds) -> ReplayDateRange:
     last_date = str(snapshot_bounds.get("last_date") or "").strip()
     first_date = str(snapshot_bounds.get("first_date") or "").strip()
     if not last_date:
@@ -811,10 +855,10 @@ def _build_default_replay_date_range(snapshot_bounds: dict[str, Any]) -> dict[st
     }
 
 
-def _load_production_replay_history_rows(*, history_dir: Path, limit: int = 12) -> list[dict[str, Any]]:
+def _load_production_replay_history_rows(*, history_dir: Path, limit: int = 12) -> JsonRows:
     if not history_dir.exists() or not history_dir.is_dir():
         return []
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for path in sorted(history_dir.glob("*.json"), key=lambda item: item.stat().st_mtime, reverse=True)[: max(int(limit), 1)]:
         payload = _read_json_file(path)
         if not isinstance(payload, dict):
@@ -832,9 +876,9 @@ def _load_production_replay_history_rows(*, history_dir: Path, limit: int = 12) 
                 "replay_mode": str(request.get("replay_mode") or ""),
                 "window_sampling": str(request.get("window_sampling") or ""),
                 "duration_seconds": payload.get("duration_seconds"),
-                "resume_hits": int(replay_dict.get("resume_hits") or 0),
-                "ok_count": int(replay_dict.get("ok_count") or 0),
-                "error_count": int(replay_dict.get("error_count") or 0),
+                "resume_hits": _safe_int(replay_dict.get("resume_hits")),
+                "ok_count": _safe_int(replay_dict.get("ok_count")),
+                "error_count": _safe_int(replay_dict.get("error_count")),
                 "effective_plan_root": str(results.get("effective_plan_root") or ""),
                 "path": str(path.as_posix()),
             }
@@ -842,12 +886,12 @@ def _load_production_replay_history_rows(*, history_dir: Path, limit: int = 12) 
     return rows
 
 
-def _build_production_replay_window_rows(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _build_production_replay_window_rows(payload: JsonDict | None) -> JsonRows:
     report = payload if isinstance(payload, dict) else {}
     results = _as_dict(report.get("results"))
     replay_dict = _as_dict(results.get("offline_eval_replay"))
     items = _as_list(replay_dict.get("items"))
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -887,7 +931,7 @@ def _label_production_replay_role(role: str) -> str:
     return mapping.get(key, key or "未知")
 
 
-def _is_rl_mainline_signal_minimal(row: dict[str, Any] | None) -> bool:
+def _is_rl_mainline_signal_minimal(row: JsonDict | None) -> bool:
     payload = row if isinstance(row, dict) else {}
     if str(payload.get("decision_source") or "").strip() == "trader_rl_incumbent_serving":
         return True
@@ -917,7 +961,7 @@ def _humanize_budget_block_reason_minimal(reason: object) -> str:
     return "；".join(parts) if parts else raw
 
 
-def _learning_intent_source_label_minimal(row: dict[str, Any] | None) -> str:
+def _learning_intent_source_label_minimal(row: JsonDict | None) -> str:
     payload = row if isinstance(row, dict) else {}
     source = (
         payload.get("learning_intent_behavior_source")
@@ -930,7 +974,7 @@ def _learning_intent_source_label_minimal(row: dict[str, Any] | None) -> str:
     return _LEARNING_INTENT_SOURCE_LABELS_MINIMAL.get(key, key)
 
 
-def _pick_representative_signal_row(plan_payload: dict[str, Any] | None) -> dict[str, Any] | None:
+def _pick_representative_signal_row(plan_payload: JsonDict | None) -> JsonDict | None:
     payload = plan_payload if isinstance(plan_payload, dict) else {}
     rows = _as_list(payload.get("signals"))
     candidates = [row for row in rows if isinstance(row, dict)]
@@ -939,15 +983,15 @@ def _pick_representative_signal_row(plan_payload: dict[str, Any] | None) -> dict
     rl_candidates = [row for row in candidates if _is_rl_mainline_signal_minimal(row)]
     effective = rl_candidates or candidates
 
-    def _score(row: dict[str, Any]) -> tuple[int, float, float]:
+    def _score(row: JsonDict) -> tuple[int, float, float]:
         seat_budget_ok = row.get("seat_budget_ok")
         blocked_first = 0 if seat_budget_ok is False else 1
         try:
-            gap = abs(float(row.get("delta_target_position") or 0.0))
+            gap = abs(_safe_float(row.get("delta_target_position")) or 0.0)
         except (TypeError, ValueError, OverflowError):
             gap = 0.0
         try:
-            entry = float(row.get("policy_entry_score") or 0.0)
+            entry = _safe_float(row.get("policy_entry_score")) or 0.0
         except (TypeError, ValueError, OverflowError):
             entry = 0.0
         return (blocked_first, -gap, -entry)
@@ -979,17 +1023,17 @@ def _build_replay_curve_dates(*, effective_plan_root: str, window_start: str, wi
 
 def _build_cumulative_return_curve_rows(
     *,
-    daily_returns: list[Any],
+    daily_returns: list[object],
     effective_plan_root: str,
     window_start: str,
     window_end: str,
     role_label: str,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     values: list[float] = [0.0]
     nav = 1.0
     for item in daily_returns:
         try:
-            ret = float(item)
+            ret = _safe_float(item) or 0.0
         except (TypeError, ValueError, OverflowError):
             ret = 0.0
         nav *= 1.0 + ret
@@ -1010,15 +1054,15 @@ def _build_cumulative_return_curve_rows(
 
 def _build_production_replay_compare_payload(
     *,
-    offline_eval_payload: dict[str, Any] | None,
+    offline_eval_payload: JsonDict | None,
     effective_plan_root: str,
     preferred_horizon: int = 20,
-) -> dict[str, Any]:
+) -> JsonDict:
     payload = offline_eval_payload if isinstance(offline_eval_payload, dict) else {}
     results = _as_dict(payload.get("results"))
     roles = ["default", "stable", "trend", "opportunistic", "explorer"]
-    compare_rows: list[dict[str, Any]] = []
-    curve_rows: list[dict[str, Any]] = []
+    compare_rows: JsonRows = []
+    curve_rows: JsonRows = []
     for role in roles:
         key = f"{role}__{int(preferred_horizon)}"
         node = _as_dict(results.get(key))
@@ -1062,7 +1106,7 @@ def _build_production_replay_compare_payload(
                 "近20交易日最终收益（含成本）": _fmt_pct_text_or_unknown(metrics.get("total_return")),
                 "平均仓位": _fmt_pct_text_or_unknown(cash_utilization.get("avg_invested_ratio")),
                 "最大回撤": _fmt_pct_text_or_unknown(metrics.get("max_drawdown")),
-                "交易次数": int(metrics.get("trade_count") or 0) if metrics.get("success") is True else 0,
+                "交易次数": _safe_int(metrics.get("trade_count")) if metrics.get("success") is True else 0,
                 "样本标的": str(representative.get("symbol") or "无样本"),
                 "当前仓位": _fmt_pct_text_or_unknown(representative.get("current_position")),
                 "学习意图仓位": _fmt_pct_text_or_unknown(target_position),
@@ -1129,7 +1173,7 @@ def build_production_aligned_replay_report_detail(
     report_path: str,
     *,
     sample_trader_type: str = "default",
-) -> dict[str, Any]:
+) -> JsonDict:
     path = Path(str(report_path or "").strip())
     payload = _read_json_file(path)
     if not isinstance(payload, dict) or not payload:
@@ -1143,13 +1187,13 @@ def build_production_aligned_replay_report_detail(
     request = _as_dict(payload.get("request"))
     results = _as_dict(payload.get("results"))
     effective_plan_root = str(results.get("effective_plan_root") or "").strip()
-    selected_window_ends = [str(x) for x in (results.get("selected_window_ends") or []) if str(x).strip()]
+    selected_window_ends = [str(x) for x in _as_list(results.get("selected_window_ends")) if str(x).strip()]
     sample_window_end = selected_window_ends[-1] if selected_window_ends else ""
     window_rows = _build_production_replay_window_rows(payload)
     if not sample_window_end and window_rows:
         sample_window_end = str(window_rows[-1].get("window_end") or "")
 
-    sample_plan_payload: dict[str, Any] | None = None
+    sample_plan_payload: JsonDict | None = None
     sample_plan_path: Path | None = None
     sample_plan_status = "missing_effective_plan_root"
     if effective_plan_root and sample_window_end:
@@ -1161,7 +1205,7 @@ def build_production_aligned_replay_report_detail(
         sample_plan_payload = _read_json_file(sample_plan_path)
         sample_plan_status = "ready" if isinstance(sample_plan_payload, dict) and sample_plan_payload else "missing_plan"
 
-    offline_eval_payload: dict[str, Any] | None = None
+    offline_eval_payload: JsonDict | None = None
     artifact_history_path = ""
     for row in reversed(window_rows):
         if str(row.get("window_end") or "") == sample_window_end and str(row.get("artifact_history") or "").strip():
@@ -1192,14 +1236,14 @@ def build_production_aligned_replay_report_detail(
         "sample_plan_path": str(sample_plan_path.as_posix()) if isinstance(sample_plan_path, Path) else "",
         "sample_plan": dict(sample_plan_payload) if isinstance(sample_plan_payload, dict) else None,
         "offline_eval_artifact_history_path": artifact_history_path,
-        "compare_horizon_days": int(compare_payload.get("preferred_horizon_days") or 20),
-        "compare_rows": list(compare_payload.get("compare_rows") or []),
-        "curve_rows": list(compare_payload.get("curve_rows") or []),
-        "compare_available_role_count": int(compare_payload.get("available_role_count") or 0),
+        "compare_horizon_days": _safe_int(compare_payload.get("preferred_horizon_days"), 20),
+        "compare_rows": _as_list(compare_payload.get("compare_rows")),
+        "curve_rows": _as_list(compare_payload.get("curve_rows")),
+        "compare_available_role_count": _safe_int(compare_payload.get("available_role_count")),
     }
 
 
-def build_production_aligned_replay_view_model() -> dict[str, Any]:
+def build_production_aligned_replay_view_model() -> JsonDict:
     runtime_path = _resolve_project_file("runtime_data/production_aligned_replay_runtime.json")
     last_path = _resolve_project_file("runtime_data/production_aligned_replay_last.json")
     history_dir = _resolve_project_file("runtime_data/production_aligned_replay_history")
@@ -1245,7 +1289,7 @@ def build_production_aligned_replay_view_model() -> dict[str, Any]:
     }
 
 
-def build_stock_selection_quality_view_model() -> dict[str, Any]:
+def build_stock_selection_quality_view_model() -> JsonDict:
     """读取 ICIR 结果快照并生成 UI 只读摘要。"""
     path = _resolve_project_file("runtime_data/stock_selection_quality_last.json")
     weekly_rollup_path = _resolve_project_file("runtime_data/stock_selection_quality_weekly_rollup_last.json")
@@ -1293,15 +1337,15 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
     selector_scope_details_by_trader = _as_dict(
         retrain_result.get("feature_scope_details_by_trader") or training_parameter_snapshot.get("feature_scope_details_by_trader")
     )
-    selector_scope_rows: list[dict[str, Any]] = []
+    selector_scope_rows: JsonRows = []
     for trader_type, scope_id in selector_scope_by_trader.items():
         detail = _as_dict(selector_scope_details_by_trader.get(trader_type))
         selector_scope_rows.append(
             {
                 "trader_type": str(trader_type),
                 "scope_id": str(scope_id or ""),
-                "excluded_group_count": int(len(list(detail.get("excluded_feature_groups") or []))),
-                "excluded_feature_count": int(len(list(detail.get("excluded_features") or []))),
+                "excluded_group_count": int(len(_as_list(detail.get("excluded_feature_groups")))),
+                "excluded_feature_count": int(len(_as_list(detail.get("excluded_features")))),
                 "fit_reason": str(detail.get("fit_reason") or ""),
                 "expected_money_improvement": str(detail.get("expected_money_improvement") or ""),
                 "risk_guardrail": str(detail.get("risk_guardrail") or ""),
@@ -1313,7 +1357,7 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         "paired_control_role": str(paired_control_plan.get("paired_control_role") or ""),
         "paired_control_run_id": str(paired_control_plan.get("paired_control_run_id") or ""),
         "target_trader": str(paired_control_plan.get("target_trader") or ""),
-        "target_traders": [str(item) for item in list(paired_control_plan.get("target_traders") or []) if str(item).strip()],
+        "target_traders": [str(item) for item in _as_list(paired_control_plan.get("target_traders")) if str(item).strip()],
         "scope_decision_note": str(
             (
                 _as_dict(_as_dict(selector_quality_repair.get("inputs")).get("retrain_effective_feature_scope_spec_by_trader")).get(
@@ -1324,11 +1368,11 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
             or ""
         ),
         "scope_evidence_run_ids": [
-            str(item) for item in list(training_parameter_snapshot.get("scope_evidence_run_ids") or []) if str(item).strip()
+            str(item) for item in _as_list(training_parameter_snapshot.get("scope_evidence_run_ids")) if str(item).strip()
         ],
     }
     selector_cache_root = selector_quality_repair_path.parent / "tmp" / "selector_quality_repair" / "shared_dataset_build_cache"
-    selector_cache_rows: list[dict[str, Any]] = []
+    selector_cache_rows: JsonRows = []
     selector_cache_total_size_bytes = 0
     if selector_cache_root.exists() and selector_cache_root.is_dir():
         for item in sorted(selector_cache_root.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -1355,16 +1399,15 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
     paired_control_retention = _as_dict(selector_quality_repair.get("paired_control_retention"))
     selector_cache_summary = {
         "cache_root": str(selector_cache_root.as_posix()),
-        "keep_run_count": int(
+        "keep_run_count": _safe_int(
             _as_dict(selector_quality_repair.get("inputs")).get("paired_control_history_keep_runs")
             or paired_control_retention.get("keep_run_count")
-            or 0
         ),
         "cache_dir_count": int(len(selector_cache_rows)),
         "total_size_bytes": int(selector_cache_total_size_bytes),
         "rows": selector_cache_rows[:6],
-        "pruned_shared_dataset_cache_dirs": list(paired_control_retention.get("pruned_shared_dataset_cache_dirs") or []),
-        "kept_paired_control_run_ids": list(paired_control_retention.get("kept_paired_control_run_ids") or []),
+        "pruned_shared_dataset_cache_dirs": _as_list(paired_control_retention.get("pruned_shared_dataset_cache_dirs")),
+        "kept_paired_control_run_ids": _as_list(paired_control_retention.get("kept_paired_control_run_ids")),
     }
     fix_jiaqiang_rootcause = _as_dict(fix_jiaqiang_rootcause_payload)
     homogeneity_section = _as_dict(fix_jiaqiang_rootcause.get("homogeneity_section"))
@@ -1379,18 +1422,18 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         "review_readiness_status": str(divergence_readiness.get("status") or ""),
         "summary_line": str(divergence_readiness.get("summary_line") or ""),
         "next_focus": str(divergence_readiness.get("next_focus") or ""),
-        "official_latest_symbol_count_total": int(divergence_readiness.get("official_latest_symbol_count_total") or 0),
+        "official_latest_symbol_count_total": _safe_int(divergence_readiness.get("official_latest_symbol_count_total")),
         "latest_informative_sample_as_of_date": str(divergence_readiness.get("latest_informative_sample_as_of_date") or ""),
-        "latest_informative_sample_total_symbol_count": int(
-            divergence_readiness.get("latest_informative_sample_total_symbol_count") or 0
+        "latest_informative_sample_total_symbol_count": _safe_int(
+            divergence_readiness.get("latest_informative_sample_total_symbol_count")
         ),
-        "avg_pairwise_jaccard": float(latest_signal_homogeneity.get("avg_pairwise_jaccard") or 0.0)
+        "avg_pairwise_jaccard": _safe_float(latest_signal_homogeneity.get("avg_pairwise_jaccard")) or 0.0
         if latest_signal_homogeneity
         else 0.0,
-        "trader_count": int(latest_signal_homogeneity.get("trader_count") or 0),
+        "trader_count": _safe_int(latest_signal_homogeneity.get("trader_count")),
     }
 
-    def _build_structure_intent_summary(raw: dict[str, Any] | None) -> dict[str, Any]:
+    def _build_structure_intent_summary(raw: JsonDict | None) -> JsonDict:
         if not isinstance(raw, dict):
             return {
                 "status": "missing",
@@ -1402,7 +1445,7 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         score_acceptance = _as_dict(results.get("score_acceptance_read"))
         score_rows = _as_dict(score_acceptance.get("score_rows"))
         artifacts = _as_dict(raw.get("artifacts"))
-        summary_rows: dict[str, dict[str, Any]] = {}
+        summary_rows: dict[str, JsonDict] = {}
         for score_name in (
             "pullback_quality",
             "startup_strength",
@@ -1411,8 +1454,8 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         ):
             row = _as_dict(score_rows.get(score_name))
             summary_rows[score_name] = {
-                "high_bucket_sample_count": int(row.get("high_bucket_sample_count") or 0),
-                "very_low_bucket_sample_count": int(row.get("very_low_bucket_sample_count") or 0),
+                "high_bucket_sample_count": _safe_int(row.get("high_bucket_sample_count")),
+                "very_low_bucket_sample_count": _safe_int(row.get("very_low_bucket_sample_count")),
                 "mean_return_spread_5d_pct": row.get("mean_return_spread_5d_pct"),
                 "path_stat_confidence": row.get("path_stat_confidence"),
                 "path_stat_confidence_bucket": str(row.get("path_stat_confidence_bucket") or "unknown"),
@@ -1424,10 +1467,10 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
             "formal_use_allowed": bool(raw.get("formal_use_allowed", False)),
             "phase1c_allowed": bool(score_acceptance.get("phase1c_allowed", False)),
             "score_acceptance_status": str(score_acceptance.get("status") or ""),
-            "window_count_ready": int(results.get("window_count_ready") or 0),
-            "window_count_requested": int(results.get("window_count_requested") or 0),
+            "window_count_ready": _safe_int(results.get("window_count_ready")),
+            "window_count_requested": _safe_int(results.get("window_count_requested")),
             "coverage_ratio": raw.get("coverage_ratio"),
-            "missing_required_features": list(raw.get("missing_required_features") or []),
+            "missing_required_features": _as_list(raw.get("missing_required_features")),
             "quality_status": str(raw.get("quality_status") or ("ready" if bool(score_acceptance.get("phase1c_allowed", False)) else "degraded")),
             "producer_task_type": str(raw.get("producer_task_type") or ""),
             "producer_trace_id": str(raw.get("producer_trace_id") or ""),
@@ -1437,6 +1480,15 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
             "path": str(structure_intent_live_latest.get("source_path") or structure_intent_path.as_posix()),
         }
 
+    weekly_rollup_summary = _as_dict((weekly_rollup_payload or {}).get("summary"))
+    weekly_rollup_rows = _as_list((weekly_rollup_payload or {}).get("weekly_rows"))
+    weekly_rollup_windows = _as_list((weekly_rollup_payload or {}).get("window_summaries"))
+    regime_slice_summary = _as_dict((regime_slice_payload or {}).get("summary"))
+    regime_slice_kinds = _as_list((regime_slice_payload or {}).get("kind_summaries"))
+    regime_slice_rows = _as_list((regime_slice_payload or {}).get("slice_rows"))
+    factor_governance_summary = _as_dict((factor_governance_payload or {}).get("summary"))
+    factor_governance_groups = _as_list((factor_governance_payload or {}).get("group_rollups"))
+    factor_governance_details = _as_list((factor_governance_payload or {}).get("detail_rows"))
     structure_intent_summary = _build_structure_intent_summary(structure_intent_payload)
     if not isinstance(payload, dict):
         return {
@@ -1446,37 +1498,37 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
             "raw": None,
             "weekly_rollup_path": str(weekly_rollup_path.as_posix()),
             "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
-            "weekly_rollup_summary": dict((weekly_rollup_payload or {}).get("summary") or {}),
-            "weekly_rollup_rows": list((weekly_rollup_payload or {}).get("weekly_rows") or []),
-            "weekly_rollup_windows": list((weekly_rollup_payload or {}).get("window_summaries") or []),
+            "weekly_rollup_summary": weekly_rollup_summary,
+            "weekly_rollup_rows": weekly_rollup_rows,
+            "weekly_rollup_windows": weekly_rollup_windows,
             "regime_slice_path": str(regime_slice_path.as_posix()),
             "regime_slice_status": str((regime_slice_payload or {}).get("status") or "missing"),
-            "regime_slice_summary": dict((regime_slice_payload or {}).get("summary") or {}),
-            "regime_slice_kinds": list((regime_slice_payload or {}).get("kind_summaries") or []),
-            "regime_slice_rows": list((regime_slice_payload or {}).get("slice_rows") or []),
+            "regime_slice_summary": regime_slice_summary,
+            "regime_slice_kinds": regime_slice_kinds,
+            "regime_slice_rows": regime_slice_rows,
             "factor_governance_path": str(factor_governance_path.as_posix()),
             "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
-            "factor_governance_summary": dict((factor_governance_payload or {}).get("summary") or {}),
-            "factor_governance_groups": list((factor_governance_payload or {}).get("group_rollups") or []),
-            "factor_governance_details": list((factor_governance_payload or {}).get("detail_rows") or []),
+            "factor_governance_summary": factor_governance_summary,
+            "factor_governance_groups": factor_governance_groups,
+            "factor_governance_details": factor_governance_details,
             "factor_governance_human_summary": factor_governance_human_summary,
             "structure_intent_summary": structure_intent_summary,
             "selector_quality_repair_path": str(selector_quality_repair_path.as_posix()),
             "selector_quality_repair_status": str((selector_quality_repair_payload or {}).get("status") or "missing"),
-            "selector_acceptance_protocol": dict(selector_acceptance_protocol or {}),
-            "selector_acceptance_summary": dict(selector_acceptance_summary or {}),
-            "selector_acceptance_rows": list(selector_acceptance_rows or []),
-            "selector_scope_summary": dict(selector_scope_summary or {}),
-            "selector_scope_rows": list(selector_scope_rows or []),
-            "selector_cache_summary": dict(selector_cache_summary or {}),
+            "selector_acceptance_protocol": _as_dict(selector_acceptance_protocol),
+            "selector_acceptance_summary": _as_dict(selector_acceptance_summary),
+            "selector_acceptance_rows": _as_list(selector_acceptance_rows),
+            "selector_scope_summary": _as_dict(selector_scope_summary),
+            "selector_scope_rows": _as_list(selector_scope_rows),
+            "selector_cache_summary": _as_dict(selector_cache_summary),
             "intervention_summary": intervention_summary,
             "homogeneity_summary": dict(homogeneity_summary or {}),
         }
 
     by_trader = _as_dict(payload.get("by_trader"))
-    trader_rows: list[dict[str, Any]] = []
-    horizon_rows: list[dict[str, Any]] = []
-    feature_group_rows: list[dict[str, Any]] = []
+    trader_rows: JsonRows = []
+    horizon_rows: JsonRows = []
+    feature_group_rows: JsonRows = []
     for trader_type, trader_payload in by_trader.items():
         if not isinstance(trader_payload, dict):
             continue
@@ -1488,10 +1540,10 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         trader_rows.append(
             {
                 "trader_type": str(trader_type),
-                "coverage_days": int(pool.get("coverage_days") or 0),
-                "avg_candidate_count": float(pool.get("avg_candidate_count") or 0.0),
-                "min_candidate_count": int(pool.get("min_candidate_count") or 0),
-                "max_candidate_count": int(pool.get("max_candidate_count") or 0),
+                "coverage_days": _safe_int(pool.get("coverage_days")),
+                "avg_candidate_count": _safe_float(pool.get("avg_candidate_count")) or 0.0,
+                "min_candidate_count": _safe_int(pool.get("min_candidate_count")),
+                "max_candidate_count": _safe_int(pool.get("max_candidate_count")),
                 "ic_decay_summary": str(trader_payload.get("ic_decay_summary") or ""),
             }
         )
@@ -1504,15 +1556,15 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
                 {
                     "trader_type": str(trader_type),
                     "horizon": str(horizon_key),
-                    "rank_ic_mean": float(ic_payload.get("rank_ic_mean") or 0.0),
-                    "ic_ir": float(ic_payload.get("ic_ir") or 0.0),
-                    "positive_rate": float(ic_payload.get("positive_rate") or 0.0),
-                    "coverage": float(ic_payload.get("coverage") or 0.0),
-                    "sample_days": int(ic_payload.get("sample_days") or 0),
-                    "decile_spread": float(decile_payload.get("spread") or 0.0),
-                    "topk_avg_return": float(topk_payload.get("avg_return") or 0.0),
-                    "topk_q10_return": float(topk_payload.get("q10_return") or 0.0),
-                    "topk_max_loss": float(topk_payload.get("max_loss") or 0.0),
+                    "rank_ic_mean": _safe_float(ic_payload.get("rank_ic_mean")) or 0.0,
+                    "ic_ir": _safe_float(ic_payload.get("ic_ir")) or 0.0,
+                    "positive_rate": _safe_float(ic_payload.get("positive_rate")) or 0.0,
+                    "coverage": _safe_float(ic_payload.get("coverage")) or 0.0,
+                    "sample_days": _safe_int(ic_payload.get("sample_days")),
+                    "decile_spread": _safe_float(decile_payload.get("spread")) or 0.0,
+                    "topk_avg_return": _safe_float(topk_payload.get("avg_return")) or 0.0,
+                    "topk_q10_return": _safe_float(topk_payload.get("q10_return")) or 0.0,
+                    "topk_max_loss": _safe_float(topk_payload.get("max_loss")) or 0.0,
                 }
             )
         for horizon_key, group_payload in feature_group_map.items():
@@ -1554,7 +1606,7 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         execution_mode: str,
         feature_group_supported: bool,
         missing_horizons: list[str],
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         source_text = str(source or "").strip()
         execution_text = str(execution_mode or "").strip()
         if source_text == "candidate_history_live_scores":
@@ -1608,15 +1660,17 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
             "execution_mode_label": execution_text,
         }
 
-    feature_set_lifecycle = get_stock_selection_feature_set_lifecycle(payload.get("feature_set_version"))
+    feature_set_lifecycle = get_stock_selection_feature_set_lifecycle(
+        str(payload.get("feature_set_version") or "") or None
+    )
     canonical_horizon_keys = _sorted_horizon_keys(
-        [f"{int(x)}d" for x in list(payload.get("canonical_horizons_days") or []) if str(x).strip()]
+        [f"{int(x)}d" for x in _as_list(payload.get("canonical_horizons_days")) if str(x).strip()]
     )
     available_horizon_keys = _sorted_horizon_keys(
-        [str(row.get("horizon") or "") for row in horizon_rows if int(row.get("sample_days") or 0) > 0]
+        [str(row.get("horizon") or "") for row in horizon_rows if _safe_int(row.get("sample_days")) > 0]
     )
     missing_horizon_keys = [key for key in canonical_horizon_keys if key not in set(available_horizon_keys)]
-    metadata = dict(payload.get("metadata") or {})
+    metadata = _as_dict(payload.get("metadata"))
     feature_group_supported = not bool(str(metadata.get("feature_group_ic_unavailable_reason") or "").strip())
     source_human_summary = _build_source_human_summary(
         source=str(payload.get("source") or ""),
@@ -1629,29 +1683,29 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
         "path": str(path.as_posix()),
         "weekly_rollup_path": str(weekly_rollup_path.as_posix()),
         "weekly_rollup_status": str((weekly_rollup_payload or {}).get("status") or "missing"),
-        "weekly_rollup_summary": dict((weekly_rollup_payload or {}).get("summary") or {}),
-        "weekly_rollup_rows": list((weekly_rollup_payload or {}).get("weekly_rows") or []),
-        "weekly_rollup_windows": list((weekly_rollup_payload or {}).get("window_summaries") or []),
+        "weekly_rollup_summary": weekly_rollup_summary,
+        "weekly_rollup_rows": weekly_rollup_rows,
+        "weekly_rollup_windows": weekly_rollup_windows,
         "regime_slice_path": str(regime_slice_path.as_posix()),
         "regime_slice_status": str((regime_slice_payload or {}).get("status") or "missing"),
-        "regime_slice_summary": dict((regime_slice_payload or {}).get("summary") or {}),
-        "regime_slice_kinds": list((regime_slice_payload or {}).get("kind_summaries") or []),
-        "regime_slice_rows": list((regime_slice_payload or {}).get("slice_rows") or []),
+        "regime_slice_summary": regime_slice_summary,
+        "regime_slice_kinds": regime_slice_kinds,
+        "regime_slice_rows": regime_slice_rows,
         "factor_governance_path": str(factor_governance_path.as_posix()),
         "factor_governance_status": str((factor_governance_payload or {}).get("status") or "missing"),
-        "factor_governance_summary": dict((factor_governance_payload or {}).get("summary") or {}),
-        "factor_governance_groups": list((factor_governance_payload or {}).get("group_rollups") or []),
-        "factor_governance_details": list((factor_governance_payload or {}).get("detail_rows") or []),
+        "factor_governance_summary": factor_governance_summary,
+        "factor_governance_groups": factor_governance_groups,
+        "factor_governance_details": factor_governance_details,
         "factor_governance_human_summary": factor_governance_human_summary,
         "structure_intent_summary": structure_intent_summary,
         "selector_quality_repair_path": str(selector_quality_repair_path.as_posix()),
         "selector_quality_repair_status": str((selector_quality_repair_payload or {}).get("status") or "missing"),
-        "selector_acceptance_protocol": dict(selector_acceptance_protocol or {}),
-        "selector_acceptance_summary": dict(selector_acceptance_summary or {}),
-        "selector_acceptance_rows": list(selector_acceptance_rows or []),
-        "selector_scope_summary": dict(selector_scope_summary or {}),
-        "selector_scope_rows": list(selector_scope_rows or []),
-        "selector_cache_summary": dict(selector_cache_summary or {}),
+        "selector_acceptance_protocol": _as_dict(selector_acceptance_protocol),
+        "selector_acceptance_summary": _as_dict(selector_acceptance_summary),
+        "selector_acceptance_rows": _as_list(selector_acceptance_rows),
+        "selector_scope_summary": _as_dict(selector_scope_summary),
+        "selector_scope_rows": _as_list(selector_scope_rows),
+        "selector_cache_summary": _as_dict(selector_cache_summary),
         "intervention_summary": intervention_summary,
         "homogeneity_summary": dict(homogeneity_summary or {}),
         "generated_at": str(payload.get("generated_at") or ""),
@@ -1678,7 +1732,7 @@ def build_stock_selection_quality_view_model() -> dict[str, Any]:
     }
 
 
-def build_profit_path_diagnostics_view_model(*, scene_type: str = "official_offline_eval_latest") -> dict[str, Any]:
+def build_profit_path_diagnostics_view_model(*, scene_type: str = "official_offline_eval_latest") -> JsonDict:
     selected_scene = str(scene_type or "official_offline_eval_latest").strip() or "official_offline_eval_latest"
     scene_path = _resolve_project_file(
         f"runtime_data/profit_path_diagnostics_scene_last/{selected_scene}.json"
@@ -1693,7 +1747,7 @@ def build_profit_path_diagnostics_view_model(*, scene_type: str = "official_offl
     )
     history_dir = _resolve_project_file("runtime_data/profit_path_diagnostics_history")
     payload = _read_json_file(path)
-    history_rows: list[dict[str, Any]] = []
+    history_rows: JsonRows = []
     if history_dir.exists() and history_dir.is_dir():
         for item in sorted(history_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:5]:
             row = _read_json_file(item)
@@ -1743,11 +1797,11 @@ def build_profit_path_diagnostics_view_model(*, scene_type: str = "official_offl
         "window_end": str(payload.get("window_end") or ""),
         "summary": _as_dict(payload.get("summary")),
         "history_rows": history_rows,
-        "team_value_add": dict(results.get("team_value_add") or {}),
-        "trader_style_authenticity": dict(results.get("trader_style_authenticity") or {}),
-        "buy_path_dilution": dict(results.get("buy_path_dilution") or {}),
-        "seat_capacity_pressure": dict(results.get("seat_capacity_pressure") or {}),
-        "behavior_quality_watch": dict(results.get("behavior_quality_watch") or {}),
+        "team_value_add": _as_dict(results.get("team_value_add")),
+        "trader_style_authenticity": _as_dict(results.get("trader_style_authenticity")),
+        "buy_path_dilution": _as_dict(results.get("buy_path_dilution")),
+        "seat_capacity_pressure": _as_dict(results.get("seat_capacity_pressure")),
+        "behavior_quality_watch": _as_dict(results.get("behavior_quality_watch")),
         "missing_inputs": _as_list(diagnostics.get("missing_inputs")),
         "source_refs": _as_dict(payload.get("source_refs")),
         "raw": payload,

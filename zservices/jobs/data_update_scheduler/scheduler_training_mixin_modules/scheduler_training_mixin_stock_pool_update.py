@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from zinfra.logging import get_logger
 
@@ -25,6 +25,25 @@ STOCK_POOL_UPDATE_TASK_EXCEPTIONS = (
 if TYPE_CHECKING:
     pass
 
+
+class _StockPoolManagerFactoryLike(Protocol):
+    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
+
+
+def _get_stock_pool_factory(scheduler: object) -> _StockPoolManagerFactoryLike:
+    injected = getattr(scheduler, "stock_pool_factory", None)
+    if injected is not None:
+        return injected
+
+    injected_private = getattr(scheduler, "_stock_pool_factory", None)
+    if injected_private is not None:
+        return injected_private
+
+    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
+
+    return get_stock_pool_manager_factory()
+
+
 def _execute_stock_pool_update(self: object, task: DataUpdateTask, trace_id: str) -> bool:
     """执行股票池更新任务。
 
@@ -36,11 +55,9 @@ def _execute_stock_pool_update(self: object, task: DataUpdateTask, trace_id: str
         bool: 是否成功
     """
     try:
-        from trad_data.stock_pool_factory import StockPoolManagerFactory
-
         logger.info("[%s] 开始股票池更新...", trace_id)
 
-        factory = StockPoolManagerFactory.get_instance()
+        factory = _get_stock_pool_factory(self)
         spm = factory.get_stock_pool_manager(config_manager=None)
 
         # 确保初始化

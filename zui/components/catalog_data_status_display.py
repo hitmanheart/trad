@@ -6,12 +6,36 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Protocol, runtime_checkable
 
 import streamlit as st
 
 from share.types.ui_types import ComponentMetadata, RenderContext
 from zui.base.ui_base import BaseUIComponent
+
+JsonDict = dict[str, object]
+
+
+@runtime_checkable
+class _CatalogDataProvider(Protocol):
+    def get_catalog_data(self, *, force_refresh: bool) -> object: ...
+
+
+@runtime_checkable
+class _CatalogUiModelProvider(Protocol):
+    def get_ui_data_model(
+        self,
+        *,
+        include_detailed_coverage: bool,
+        force_refresh: bool,
+        cache_key_suffix: object,
+    ) -> object: ...
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 def _format_bytes(num_bytes: int | float | None) -> str:
@@ -43,12 +67,12 @@ class CatalogDataStatusDisplay(BaseUIComponent):
 
         super().__init__(metadata=metadata)
 
-    def render(self, context: RenderContext | None = None) -> dict[str, Any]:
+    def render(self, context: RenderContext | None = None) -> JsonDict:
         if context is not None:
             return self._render_with_context(context)
         return self._render_legacy()
 
-    def _render_with_context(self, context: RenderContext) -> dict[str, Any]:
+    def _render_with_context(self, context: RenderContext) -> JsonDict:
         try:
             page_name = getattr(context, "page_name", None) or "unknown"
             self.logger.info("渲染数据目录状态组件: %s", page_name)
@@ -58,7 +82,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
             st.error(f"数据目录状态渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
-    def _render_legacy(self) -> dict[str, Any]:
+    def _render_legacy(self) -> JsonDict:
         """传统渲染方法（向后兼容）。"""
         try:
             return self._render_catalog_status()
@@ -67,7 +91,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
             st.error(f"数据目录状态渲染失败: {e}")
             return {"status": "error", "error": str(e)}
 
-    def _render_catalog_status(self) -> dict[str, Any]:
+    def _render_catalog_status(self) -> JsonDict:
         """渲染数据目录状态（仅真实信息，不做演示/模拟数据兜底）。"""
         st.subheader("📁 数据目录状态")
 
@@ -85,11 +109,11 @@ class CatalogDataStatusDisplay(BaseUIComponent):
             )
             return {"status": "error", "error": "catalog_ui_service not injected"}
 
-        model: dict[str, Any] = {}
+        model: JsonDict = {}
         try:
-            if hasattr(catalog_ui_service, "get_catalog_data"):
+            if isinstance(catalog_ui_service, _CatalogDataProvider):
                 result = catalog_ui_service.get_catalog_data(force_refresh=force_refresh)
-            elif hasattr(catalog_ui_service, "get_ui_data_model"):
+            elif isinstance(catalog_ui_service, _CatalogUiModelProvider):
                 result = catalog_ui_service.get_ui_data_model(
                     include_detailed_coverage=True,
                     force_refresh=force_refresh,
@@ -97,7 +121,7 @@ class CatalogDataStatusDisplay(BaseUIComponent):
                 )
             else:
                 result = {}
-            model = result if isinstance(result, dict) else {}
+            model = _dict_or_empty(result)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error("获取 Catalog 状态失败: %s", e)
             st.error(f"获取 Catalog 状态失败: {e}")
@@ -106,19 +130,19 @@ class CatalogDataStatusDisplay(BaseUIComponent):
         self._render_model_summary(model)
         return {"status": "success", "model": model}
 
-    def _render_model_summary(self, model: dict[str, Any]) -> None:
+    def _render_model_summary(self, model: JsonDict) -> None:
         """渲染模型摘要（保持真实口径；空/缺字段做降噪处理）。"""
         catalog_raw = model.get("catalog")
-        catalog = catalog_raw if isinstance(catalog_raw, dict) else {}
+        catalog = _dict_or_empty(catalog_raw)
 
         status = str(catalog.get("status") or "unknown")
         data_dir = str(catalog.get("data_dir") or "")
 
         summary_raw = catalog.get("snapshot_summary")
-        summary = summary_raw if isinstance(summary_raw, dict) else {}
+        summary = _dict_or_empty(summary_raw)
 
         time_range_raw = model.get("time_range")
-        time_range = time_range_raw if isinstance(time_range_raw, dict) else {}
+        time_range = _dict_or_empty(time_range_raw)
 
         col1, col2, col3 = st.columns(3)
         with col1:

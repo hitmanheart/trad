@@ -12,18 +12,23 @@ from __future__ import annotations
 import importlib
 import json
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, runtime_checkable
 
 import pandas as pd
 import streamlit as st
 
 from zui.base import BasePage
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
+
+@runtime_checkable
 class _UnifiedConfigV2Like(Protocol):
     def get_data_source_config(self) -> object: ...
 
 
+@runtime_checkable
 class _StockPoolFactoryModuleLike(Protocol):
     def get_configured_stock_pool_manager(self) -> object: ...
 
@@ -90,22 +95,37 @@ def _to_float_or_none(value: object) -> float | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return value if isinstance(value, list) else []
+
+
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if not isinstance(value, (float, str, bytes, bytearray)):
+        return 0
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 class StockPoolStatsPage(BasePage):
     """基础股票池（Universe）页面（真实数据）"""
 
-    def __init__(self, metadata: dict[str, Any] | None = None) -> None:
+    def __init__(self, metadata: JsonDict | None = None) -> None:
         super().__init__(page_name="stock_pool_stats", title="基础股票池")
         self.metadata = metadata or {}
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         return {
             "page_name": "stock_pool_stats",
             "page_title": "基础股票池",
@@ -119,10 +139,10 @@ class StockPoolStatsPage(BasePage):
     def _validate_config_impl(self) -> None:
         return
 
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+    def _on_config_updated(self, config_updates: JsonDict) -> None:
         _ = config_updates
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         return {"page_health": "ok"}
 
     def _initialize_impl(self) -> None:
@@ -141,6 +161,8 @@ class StockPoolStatsPage(BasePage):
         try:
             if _stock_pool_factory is None:
                 raise ImportError("trad_data.stock_pool_factory unavailable")
+            if not isinstance(_stock_pool_factory, _StockPoolFactoryModuleLike):
+                raise ImportError("trad_data.stock_pool_factory contract unavailable")
 
             spm = _stock_pool_factory.get_configured_stock_pool_manager()
             if hasattr(spm, "is_initialized") and not spm.is_initialized:
@@ -169,7 +191,7 @@ class StockPoolStatsPage(BasePage):
         except (AttributeError, KeyError, TypeError, ValueError):
             return pd.DataFrame()
 
-    def _try_load_stock_pool_last_meta(self) -> dict[str, Any] | None:
+    def _try_load_stock_pool_last_meta(self) -> JsonDict | None:
         """读取 StockPoolManager 最近一次生成的元数据（只读，不触发构建）。"""
         try:
             p = Path("runtime_data") / "stock_pool_last.json"
@@ -177,7 +199,7 @@ class StockPoolStatsPage(BasePage):
                 return None
             with p.open("r", encoding="utf-8") as f:
                 data = json.load(f)
-            return data if isinstance(data, dict) else None
+            return _dict_or_empty(data) if isinstance(data, dict) else None
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
             return None
 
@@ -204,16 +226,17 @@ class StockPoolStatsPage(BasePage):
         except (RuntimeError, AttributeError, TypeError, ValueError):
             return pd.DataFrame()
 
-    def _get_stock_pool_context(self) -> dict[str, Any]:
+    def _get_stock_pool_context(self) -> JsonDict:
         """获取基础股票池（Universe）的来源/配置上下文（只读）。"""
-        ctx: dict[str, Any] = {}
+        ctx: JsonDict = {}
 
         try:
             if _unified_config_v2 is None:
                 raise ImportError("config.unified_config_v2 unavailable")
+            if not isinstance(_unified_config_v2, _UnifiedConfigV2Like):
+                raise ImportError("config.unified_config_v2 contract unavailable")
 
-            config_module = cast(_UnifiedConfigV2Like, _unified_config_v2)
-            dsc = config_module.get_data_source_config()
+            dsc = _unified_config_v2.get_data_source_config()
             source_priority = getattr(dsc, "source_priority", None)
             if isinstance(source_priority, dict):
                 ctx["stock_basic_sources"] = list(source_priority.get("stock_basic") or [])
@@ -226,7 +249,7 @@ class StockPoolStatsPage(BasePage):
             if not isinstance(cfg, dict):
                 cfg = getattr(spm, "_config", {})
             if isinstance(cfg, dict):
-                ctx["stock_pool_config"] = dict(cfg.get("stock_pool") or {})
+                ctx["stock_pool_config"] = _dict_or_empty(cfg.get("stock_pool"))
 
             data_loader = getattr(spm, "data_loader", None)
             ctx["data_loader_ready"] = data_loader is not None
@@ -240,17 +263,17 @@ class StockPoolStatsPage(BasePage):
 
         return ctx
 
-    def _try_load_json(self, path: Path) -> dict[str, Any] | None:
+    def _try_load_json(self, path: Path) -> JsonDict | None:
         try:
             if not path.exists():
                 return None
             with path.open("r", encoding="utf-8") as f:
                 data = json.load(f)
-            return data if isinstance(data, dict) else None
+            return _dict_or_empty(data) if isinstance(data, dict) else None
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
             return None
 
-    def _load_candidate_generation_snapshot(self) -> dict[str, Any] | None:
+    def _load_candidate_generation_snapshot(self) -> JsonDict | None:
         """读取 CandidateGeneration 落盘快照（只读真实事实）。"""
         root = Path("runtime_data")
         primary = root / "candidate_symbols_by_trader.json"
@@ -278,7 +301,7 @@ class StockPoolStatsPage(BasePage):
             return None
         return None
 
-    def _load_candidate_generation_shadow_snapshot(self) -> dict[str, Any] | None:
+    def _load_candidate_generation_shadow_snapshot(self) -> JsonDict | None:
         """读取 CandidateGeneration shadow 落盘快照（只读真实事实）。"""
         root = Path("runtime_data") / "candidate_shadow"
         shadow = root / "candidate_symbols_by_trader.json"
@@ -304,9 +327,9 @@ class StockPoolStatsPage(BasePage):
             return "所需字段或数据能力缺失，本次跳过该过滤步骤。"
         return text or "未记录具体原因"
 
-    def _render_filter_execution_summary(self, meta: dict[str, Any]) -> None:
-        removed = meta.get("filter_removed_counts") if isinstance(meta.get("filter_removed_counts"), dict) else {}
-        skipped = meta.get("filter_skipped") if isinstance(meta.get("filter_skipped"), dict) else {}
+    def _render_filter_execution_summary(self, meta: JsonDict) -> None:
+        removed = _dict_or_empty(meta.get("filter_removed_counts"))
+        skipped = _dict_or_empty(meta.get("filter_skipped"))
         coverage = meta.get("local_feature_coverage_ratio")
 
         st.caption("这部分回答：最近一次生成基础股票池时，哪些规则实际删掉了股票，哪些规则因为缺数据被跳过。")
@@ -315,7 +338,7 @@ class StockPoolStatsPage(BasePage):
             rows = [
                 {
                     "过滤步骤": self._label_for(key, _FILTER_LABELS),
-                    "剔除股票数": int(value or 0),
+                    "剔除股票数": _int_or_zero(value),
                     "原始字段": str(key),
                 }
                 for key, value in removed.items()
@@ -352,7 +375,7 @@ class StockPoolStatsPage(BasePage):
         elif coverage is not None:
             st.markdown(f"**本地特征覆盖率**：`{coverage}`")
 
-        snapshot_rows: list[dict[str, Any]] = []
+        snapshot_rows: JsonRows = []
         snapshot_labels = {
             "local_stock_daily_snapshot_yyyymmdd": "股票日行情快照日期",
             "local_share_capital_snapshot_yyyymmdd": "股本/流通市值快照日期",
@@ -375,7 +398,7 @@ class StockPoolStatsPage(BasePage):
                 }
             )
 
-    def _render_source_explanation(self, sources: list[Any]) -> None:
+    def _render_source_explanation(self, sources: list[object]) -> None:
         st.caption("这部分回答：基础股票池的基础标的信息优先从哪里读取；靠前的数据源优先使用。")
         if sources:
             rows = [
@@ -390,7 +413,7 @@ class StockPoolStatsPage(BasePage):
         else:
             st.info("未读取到基础标的信息数据源优先级配置。")
 
-    def _render_candidate_snapshot(self, snapshot: dict[str, Any], *, title: str) -> None:
+    def _render_candidate_snapshot(self, snapshot: JsonDict, *, title: str) -> None:
         st.subheader(title)
         snapshot_path = snapshot.get("_snapshot_path")
         if snapshot_path:
@@ -408,12 +431,12 @@ class StockPoolStatsPage(BasePage):
             st.info("快照中未包含 `candidate_symbols_by_trader`。人话：可能当天还没生成按 Trader 分组的候选结果。")
             return
 
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         merged: list[str] = []
         seen: set[str] = set()
         for trader_type, symbols in sorted(by_trader.items(), key=lambda x: str(x[0])):
             syms = symbols if isinstance(symbols, list) else []
-            rows.append({"trader_type": str(trader_type), "candidate_count": int(len(syms))})
+            rows.append({"trader_type": str(trader_type), "candidate_count": len(syms)})
             for s in syms:
                 ss = str(s)
                 if ss not in seen:
@@ -445,8 +468,8 @@ class StockPoolStatsPage(BasePage):
 
         st.markdown("### 整体概览")
         meta = self._try_load_stock_pool_last_meta() or {}
-        meta_count = int(meta.get("stock_count") or 0) if isinstance(meta, dict) else 0
-        meta_ts = meta.get("generated_at") if isinstance(meta, dict) else None
+        meta_count = _int_or_zero(meta.get("stock_count"))
+        meta_ts = meta.get("generated_at")
 
         st.caption(
             "本页只读：不提供“构建/刷新 Universe”按钮；Universe 由 DataUpdateScheduler 的 daily_workflow 自动生成，并写入 runtime_data/stock_pool_last.json。"

@@ -487,6 +487,6 @@ _CACHE_MONITOR_KEY = "zinfra.web_performance.CacheMonitor"
 
 def get_cache_monitor() -> CacheMonitor:
     """获取全局缓存监控器实例（单例模式）"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(_CACHE_MONITOR_KEY, CacheMonitor)
+    return get_or_register_container_singleton(_CACHE_MONITOR_KEY, CacheMonitor)

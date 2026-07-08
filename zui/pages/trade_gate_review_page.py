@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import streamlit as st
 
@@ -33,15 +32,26 @@ _STATUS_LABELS: dict[str, str] = {
     "missing": "暂缺",
     "unknown": "未知",
 }
+JsonDict = dict[str, object]
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+def _dict_or_none(value: object) -> JsonDict | None:
+    if not isinstance(value, dict):
+        return None
+    return {str(key): item for key, item in value.items()}
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return _dict_or_none(value) or {}
+
+
+def _read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
-        return obj if isinstance(obj, dict) else None
+        return _dict_or_none(obj)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -66,12 +76,12 @@ def _latest_workflow_plan_date_dir() -> str | None:
     return dirs[-1] if dirs else None
 
 
-def _read_workflow_plan(path: Path) -> dict[str, Any] | None:
+def _read_workflow_plan(path: Path) -> JsonDict | None:
     try:
         if not path.exists() or not path.is_file():
             return None
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return raw if isinstance(raw, dict) else None
+        return _dict_or_none(raw)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -138,10 +148,9 @@ class TradeGateReviewPage(ZBasePage):
             governed_flag = None
             generator_id = None
             if isinstance(canonical, dict):
-                meta = canonical.get("plan_metadata") or {}
-                if isinstance(meta, dict):
-                    governed_flag = meta.get("governed")
-                    generator_id = meta.get("generator_id")
+                meta = _dict_or_empty(canonical.get("plan_metadata"))
+                governed_flag = meta.get("governed")
+                generator_id = meta.get("generator_id")
 
             cols = st.columns(4)
             cols[0].metric("per-Trader计划存在", "是" if canonical_path.exists() else "否")

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Protocol, TypeGuard
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -76,6 +77,46 @@ def test_team_gate_long_window_compare_service_extracts_universe_from_stock_pool
     )
 
     assert m._symbols_from_stock_pool(stock_pool) == ["000001.SZ", "000002.SZ"]
+
+
+def test_team_gate_long_window_compare_context_uses_injected_stock_pool_factory() -> None:
+    import pandas as pd
+
+    from zservices.trading import team_gate_long_window_compare_service as m
+
+    stock_pool = pd.DataFrame({"ts_code": ["000001.SZ", "600000.SH"]})
+    stock_pool_manager = Mock()
+    stock_pool_manager.is_initialized = False
+    stock_pool_manager.get_stock_pool.return_value = stock_pool
+    stock_pool_factory = Mock()
+    stock_pool_factory.get_stock_pool_manager.return_value = stock_pool_manager
+    symbol_service = Mock()
+    symbol_service.is_initialized = True
+    symbol_service.get_stock_symbols.return_value = SimpleNamespace(symbols=[])
+    data_manager_factory = Mock()
+    data_manager_factory.get_instance.return_value = object()
+
+    with (
+        patch(
+            "zservices.data.unified_symbol_service.UnifiedSymbolService",
+            return_value=symbol_service,
+        ),
+        patch(
+            "zinfra.persistence.unified_data_manager_factory.get_unified_data_manager_factory",
+            return_value=data_manager_factory,
+        ),
+        patch("trad_data.stock_pool_factory.get_stock_pool_manager_factory") as global_getter,
+    ):
+        ctx = m._build_selection_runner_context(
+            trace_id="unit-trace",
+            stock_pool_factory=stock_pool_factory,
+        )
+
+    assert ctx.universe == ["000001.SZ", "600000.SH"]
+    assert ctx.stock_pool is stock_pool
+    stock_pool_factory.get_stock_pool_manager.assert_called_once_with(config_manager=None)
+    stock_pool_manager.initialize.assert_called_once_with()
+    global_getter.assert_not_called()
 
 
 def test_team_gate_long_window_compare_service_replay_writes_snapshots_without_moe_service(tmp_path, monkeypatch) -> None:

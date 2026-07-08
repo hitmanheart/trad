@@ -21,19 +21,16 @@ from .scheduler_config import DataUpdateSchedulerConfig
 from .state_store import DataUpdateTask
 from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, TaskPriority
 
-
-class _SchedulerInstanceHolder:
-    scheduler: DataUpdateScheduler | None = None
-
-
-_SCHEDULER_INSTANCE_HOLDER = _SchedulerInstanceHolder()
+_data_update_scheduler: DataUpdateScheduler | None = None
 _scheduler_lock = threading.Lock()
 
 
 def set_data_update_scheduler(scheduler: DataUpdateScheduler) -> None:
     """注册当前进程内的 DataUpdateScheduler 实例。"""
+    global _data_update_scheduler
+
     with _scheduler_lock:
-        _SCHEDULER_INSTANCE_HOLDER.scheduler = scheduler
+        _data_update_scheduler = scheduler
 
 
 def get_data_update_scheduler(*, required: bool = True) -> DataUpdateScheduler | None:
@@ -43,7 +40,7 @@ def get_data_update_scheduler(*, required: bool = True) -> DataUpdateScheduler |
         required: 若为 True 且实例未注册，则抛出 RuntimeError。
     """
     with _scheduler_lock:
-        scheduler = _SCHEDULER_INSTANCE_HOLDER.scheduler
+        scheduler = _data_update_scheduler
     if scheduler is None and required:
         raise RuntimeError(
             "DataUpdateScheduler 尚未在当前进程注册。"
@@ -84,8 +81,10 @@ def ensure_data_update_scheduler_started(
 
 def reset_data_update_scheduler() -> None:
     """重置调度器实例（仅供测试）。"""
+    global _data_update_scheduler
+
     with _scheduler_lock:
-        _SCHEDULER_INSTANCE_HOLDER.scheduler = None
+        _data_update_scheduler = None
 
 
 __all__ = [

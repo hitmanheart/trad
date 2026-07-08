@@ -636,9 +636,9 @@ _OPTIMIZATION_STRATEGY_MANAGER_KEY = "zinfra.web_performance.OptimizationStrateg
 
 def get_optimization_strategy_manager() -> OptimizationStrategyManager:
     """获取优化策略管理器的单例实例"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _OPTIMIZATION_STRATEGY_MANAGER_KEY,
         OptimizationStrategyManager,
     )

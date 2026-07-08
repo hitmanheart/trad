@@ -20,7 +20,7 @@ import statistics
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol, SupportsFloat, SupportsIndex
+from typing import Protocol, SupportsFloat, SupportsIndex
 
 from zservices.market_env.market_index_risk_facts_service import build_market_index_risk_facts
 
@@ -71,6 +71,7 @@ _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS = (
 )
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+SignalsBySymbol = dict[str, JsonDict]
 
 
 def _median(vals: list[float]) -> float | None:
@@ -757,14 +758,14 @@ def _apply_position_sizing_to_signals(
     *,
     as_of_date: str,
     cfg: _PositionSizingConfigLike,
-    signals: dict[str, dict[str, Any]],
-    vol_evidence: dict[str, Any] | None,
+    signals: SignalsBySymbol,
+    vol_evidence: JsonDict | None,
     mode_requested: str,
     apply_mode_requested: str,
-    calibration_evidence: dict[str, Any] | None = None,
-    posterior_evidence: dict[str, Any] | None = None,
-    mode_policy_evidence: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    calibration_evidence: JsonDict | None = None,
+    posterior_evidence: JsonDict | None = None,
+    mode_policy_evidence: JsonDict | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     """
     Apply position sizing caps to signals.
 
@@ -782,7 +783,78 @@ def _apply_position_sizing_to_signals(
         getattr(cfg, "position_sizing_candidate_behavior_allowed_override", False)
     )
 
-    diag: dict[str, Any] = {
+    diag_inputs: JsonDict = {
+        "signal_symbol_count": int(len(signals or {})),
+        "vol_evidence_status": str((vol_evidence or {}).get("status") or ""),
+        "vol_evidence_lookback_days": (vol_evidence or {}).get("lookback_days"),
+        "calibration_status": None,
+        "posterior_status": None,
+        "mode_policy_status": None,
+        "mode_policy_mode_selected": None,
+        "mode_policy_reason": None,
+        "mode_policy_age_days_vs_as_of": None,
+        "mode_policy_ready_for_governed_enforce": None,
+    }
+    diag_constraints: JsonDict = {
+        "max_position_size": float(getattr(cfg, "max_position_size", 0.0) or 0.0),
+        "target_gross_exposure": float(getattr(cfg, "target_gross_exposure", 0.0) or 0.0),
+        "no_amplify_above_baseline": True,
+    }
+    diag_formal_boundary: JsonDict = {
+        "status": "active",
+        "target_owner_effective": "upstream_target_position",
+        "behavior_scope_effective": "cap_shrink_fail_closed_only",
+        "allowed_effects": ["cap", "shrink", "fail_closed"],
+        "blocked_effects": ["scale_up", "target_owner_handoff", "new_buy_creation"],
+        "no_amplify_above_baseline": True,
+        "target_owner_handoff_retired": True,
+        "posterior_scale_up_retired": True,
+        "current_formal_default_mode": MARKET_REGIME_POSITION_OVERLAY_V1,
+        "successor_target_candidate_used_for_behavior": None,
+        "successor_target_candidate_role": None,
+        "candidate_behavior_allowed": bool(candidate_behavior_allowed),
+        "candidate_behavior_scope": (
+            "research_compare_only"
+            if candidate_behavior_allowed
+            else "formal_mainline_blocked"
+        ),
+        "candidate_mode_requested": None,
+        "candidate_mode_blocked": False,
+        "candidate_mode_blocked_reason": None,
+        "candidate_mode_blocked_output_policy": None,
+    }
+    diag_auto_mode_resolution: JsonDict = {
+        "status": "not_applicable",
+        "selected_mode_by_policy": None,
+        "selected_mode_applied": None,
+        "reason": None,
+        "policy_ready_for_governed_enforce": None,
+        "policy_window_end_max": None,
+        "policy_age_days_vs_as_of": None,
+    }
+    diag_bayes_gate: JsonDict = {
+        "status": "not_applicable",
+        "selected_mode": None,
+        "reason": None,
+        "selected_horizon_days": None,
+        "calibration": {
+            "status": None,
+            "reason": None,
+            "ready_for_governed_enforce": None,
+            "n_samples_total": None,
+            "samples_by_horizon": None,
+            "ready_horizons": None,
+            "skipped": None,
+        },
+        "posterior": {
+            "status": None,
+            "reason": None,
+            "ready_for_governed_enforce": None,
+            "window_end_latest": None,
+            "ready_horizons": None,
+        },
+    }
+    diag: JsonDict = {
         "mode_requested": mode_req0,
         "mode_effective": "off",
         "apply_mode_requested": apply_req,
@@ -790,81 +862,15 @@ def _apply_position_sizing_to_signals(
         "status": "disabled",
         "reason": None,
         "as_of_date": str(as_of_date),
-        "inputs": {
-            "signal_symbol_count": int(len(signals or {})),
-            "vol_evidence_status": str((vol_evidence or {}).get("status") or ""),
-            "vol_evidence_lookback_days": (vol_evidence or {}).get("lookback_days"),
-            "calibration_status": None,
-            "posterior_status": None,
-            "mode_policy_status": None,
-            "mode_policy_mode_selected": None,
-            "mode_policy_reason": None,
-            "mode_policy_age_days_vs_as_of": None,
-            "mode_policy_ready_for_governed_enforce": None,
-        },
-        "constraints": {
-            "max_position_size": float(getattr(cfg, "max_position_size", 0.0) or 0.0),
-            "target_gross_exposure": float(getattr(cfg, "target_gross_exposure", 0.0) or 0.0),
-            "no_amplify_above_baseline": True,
-        },
-        "formal_boundary": {
-            "status": "active",
-            "target_owner_effective": "upstream_target_position",
-            "behavior_scope_effective": "cap_shrink_fail_closed_only",
-            "allowed_effects": ["cap", "shrink", "fail_closed"],
-            "blocked_effects": ["scale_up", "target_owner_handoff", "new_buy_creation"],
-            "no_amplify_above_baseline": True,
-            "target_owner_handoff_retired": True,
-            "posterior_scale_up_retired": True,
-            "current_formal_default_mode": MARKET_REGIME_POSITION_OVERLAY_V1,
-            "successor_target_candidate_used_for_behavior": None,
-            "successor_target_candidate_role": None,
-            "candidate_behavior_allowed": bool(candidate_behavior_allowed),
-            "candidate_behavior_scope": (
-                "research_compare_only"
-                if candidate_behavior_allowed
-                else "formal_mainline_blocked"
-            ),
-            "candidate_mode_requested": None,
-            "candidate_mode_blocked": False,
-            "candidate_mode_blocked_reason": None,
-            "candidate_mode_blocked_output_policy": None,
-        },
+        "inputs": diag_inputs,
+        "constraints": diag_constraints,
+        "formal_boundary": diag_formal_boundary,
         "cap_method": None,
         "cap_reference": {},
         "per_symbol": {},
         "facts_only": True,
-        "auto_mode_resolution": {
-            "status": "not_applicable",
-            "selected_mode_by_policy": None,
-            "selected_mode_applied": None,
-            "reason": None,
-            "policy_ready_for_governed_enforce": None,
-            "policy_window_end_max": None,
-            "policy_age_days_vs_as_of": None,
-        },
-        "bayes_gate": {
-            "status": "not_applicable",
-            "selected_mode": None,
-            "reason": None,
-            "selected_horizon_days": None,
-            "calibration": {
-                "status": None,
-                "reason": None,
-                "ready_for_governed_enforce": None,
-                "n_samples_total": None,
-                "samples_by_horizon": None,
-                "ready_horizons": None,
-                "skipped": None,
-            },
-            "posterior": {
-                "status": None,
-                "reason": None,
-                "ready_for_governed_enforce": None,
-                "window_end_latest": None,
-                "ready_horizons": None,
-            },
-        },
+        "auto_mode_resolution": diag_auto_mode_resolution,
+        "bayes_gate": diag_bayes_gate,
     }
 
     if not signals:
@@ -888,16 +894,16 @@ def _apply_position_sizing_to_signals(
         if isinstance(pol, dict):
             dec = _dict_or_empty(pol.get("decision"))
             msel = str(dec.get("mode_selected") or "").strip().lower()
-            diag["inputs"]["mode_policy_status"] = str(pol.get("status") or "")
-            diag["inputs"]["mode_policy_mode_selected"] = msel or None
-            diag["inputs"]["mode_policy_reason"] = str(dec.get("reason_human") or dec.get("reason") or "") or None
+            diag_inputs["mode_policy_status"] = str(pol.get("status") or "")
+            diag_inputs["mode_policy_mode_selected"] = msel or None
+            diag_inputs["mode_policy_reason"] = str(dec.get("reason_human") or dec.get("reason") or "") or None
             auto_res["selected_mode_by_policy"] = msel or None
             auto_res["reason"] = str(dec.get("reason_human") or dec.get("reason") or "") or None
             try:
                 ready = bool(_dict_or_empty(pol.get("diagnostics")).get("ready_for_governed_enforce"))
             except AttributeError:
                 ready = False
-            diag["inputs"]["mode_policy_ready_for_governed_enforce"] = bool(ready)
+            diag_inputs["mode_policy_ready_for_governed_enforce"] = bool(ready)
             auto_res["policy_ready_for_governed_enforce"] = bool(ready)
             try:
                 we = str(_dict_or_empty(pol.get("evidence")).get("window_end_max") or "").strip()
@@ -906,7 +912,7 @@ def _apply_position_sizing_to_signals(
                     from datetime import date as _date
 
                     age = int((_date.fromisoformat(str(as_of_date)) - _date.fromisoformat(we)).days)
-                    diag["inputs"]["mode_policy_age_days_vs_as_of"] = int(age)
+                    diag_inputs["mode_policy_age_days_vs_as_of"] = int(age)
                     auto_res["policy_age_days_vs_as_of"] = int(age)
                     # Guard 1: from future vs as_of_date -> do not use it.
                     if age < 0:
@@ -932,7 +938,7 @@ def _apply_position_sizing_to_signals(
             except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
                 pass
             # Guard 3: policy not ready -> do not use it.
-            if str(diag.get("status") or "") != "degraded" and not bool(diag["inputs"]["mode_policy_ready_for_governed_enforce"]):
+            if str(diag.get("status") or "") != "degraded" and not bool(diag_inputs.get("mode_policy_ready_for_governed_enforce")):
                 mode_req = "kelly_cap_only"
                 diag["status"] = "degraded"
                 diag["reason"] = "auto_policy_not_ready_default_kelly_cap_only"
@@ -1013,8 +1019,8 @@ def _apply_position_sizing_to_signals(
         MARKET_REGIME_POSITION_OVERLAY_V1,
         MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1,
     }:
-        out_signals: dict[str, dict[str, Any]] = {}
-        per_symbol_out: dict[str, Any] = {}
+        out_signals: SignalsBySymbol = {}
+        per_symbol_out: JsonDict = {}
         candidate_missing_count = 0
         candidate_guard_blocked_count = 0
         candidate_raise_retired_count = 0
@@ -1022,7 +1028,7 @@ def _apply_position_sizing_to_signals(
         cfg_max_pos = float(max(0.0, min(1.0, float(getattr(cfg, "max_position_size", 0.0) or 0.0))))
         max_pos = float(cfg_max_pos)
         market_regime_cap: float | None = None
-        market_regime: dict[str, Any] | None = None
+        market_regime: JsonDict | None = None
         market_regime_uses_4_state_behavior = mode_req in {
             MARKET_REGIME_POSITION_OVERLAY_V1,
             MARKET_REGIME_POSITION_OVERLAY_4STATE_CANDIDATE_V1,
@@ -1056,7 +1062,7 @@ def _apply_position_sizing_to_signals(
                     "facts_only_compare_candidate": True,
                     "same_cap_as_formal_4state": True,
                 }
-            diag["constraints"]["market_regime_cap"] = (
+            diag_constraints["market_regime_cap"] = (
                 _try_float(cap_4_state_read.get("cap_if_promoted"))
                 if market_regime_cap_4_state_used_for_behavior
                 else market_regime.get("cap")
@@ -1118,10 +1124,7 @@ def _apply_position_sizing_to_signals(
             if not isinstance(sig, dict):
                 continue
             s = str(sym)
-            try:
-                base_tp = float(sig.get("target_position") or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                base_tp = 0.0
+            base_tp = _try_float(sig.get("target_position")) or 0.0
             base_tp = float(max(0.0, min(1.0, base_tp)))
             outputs = _learning_intent_successor_outputs_from_signal(sig)
             candidate_target = _try_float(outputs.get("local_intended_target_position_before_position_sizing"))
@@ -1366,8 +1369,8 @@ def _apply_position_sizing_to_signals(
         post_data = _dict_or_empty(post)
         calib_diag = _dict_or_empty(calib_data.get("diagnostics"))
         post_diag = _dict_or_empty(post_data.get("diagnostics"))
-        diag["inputs"]["calibration_status"] = str(calib_diag.get("status") or "missing")
-        diag["inputs"]["posterior_status"] = str(post_diag.get("status") or "missing")
+        diag_inputs["calibration_status"] = str(calib_diag.get("status") or "missing")
+        diag_inputs["posterior_status"] = str(post_diag.get("status") or "missing")
         cal_gate = _dict_or_empty(bayes_gate.get("calibration"))
         post_gate = _dict_or_empty(bayes_gate.get("posterior"))
         cal_gate["status"] = str(calib_diag.get("status") or "missing")
@@ -1419,7 +1422,7 @@ def _apply_position_sizing_to_signals(
                     if we:
                         we_d = datetime.strptime(we, "%Y-%m-%d").date()
                         age = int((asof_d - we_d).days)
-                        diag["inputs"]["posterior_age_days_vs_as_of"] = int(age)
+                        diag_inputs["posterior_age_days_vs_as_of"] = int(age)
                         if age > max_age:
                             stale_reason = f"stale_posterior_by_as_of_date:age_days={age}>max_age_days={max_age}"
                 except (AttributeError, TypeError, ValueError, OverflowError):
@@ -1433,7 +1436,7 @@ def _apply_position_sizing_to_signals(
                     if we:
                         we_d = datetime.strptime(we, "%Y-%m-%d").date()
                         age = int((asof_d - we_d).days)
-                        diag["inputs"]["calibration_age_days_vs_as_of"] = int(age)
+                        diag_inputs["calibration_age_days_vs_as_of"] = int(age)
                         if age > max_age:
                             stale_reason = f"stale_calibration_by_as_of_date:age_days={age}>max_age_days={max_age}"
                 except (AttributeError, TypeError, ValueError, OverflowError):
@@ -1471,12 +1474,9 @@ def _apply_position_sizing_to_signals(
         diag["mode_effective"] = "kelly_cap_only" if bayes_family_requested else str(mode_req)
         diag["apply_mode_effective"] = "shadow"
         # Provide a minimal per_symbol view (baseline == final) so UI still has something to show.
-        per_symbol: dict[str, Any] = {}
+        per_symbol: JsonDict = {}
         for sym, sig in (signals or {}).items():
-            try:
-                base_tp = float((sig or {}).get("target_position") or 0.0)
-            except (AttributeError, TypeError, ValueError, OverflowError):
-                base_tp = 0.0
+            base_tp = _try_float(sig.get("target_position")) or 0.0
             per_symbol[str(sym)] = {
                 "base_target_position": float(base_tp),
                 "kelly_cap": float(getattr(cfg, "max_position_size", 0.0) or 0.0),
@@ -1523,7 +1523,7 @@ def _apply_position_sizing_to_signals(
 
     # Calibration lookup (default trader_type; selected mature horizon).
     calib_edges: list[float] = []
-    calib_buckets_by_id: dict[str, dict[str, Any]] = {}
+    calib_buckets_by_id: dict[str, JsonDict] = {}
     if bayes_family_requested and bayes_ready and isinstance(calib, dict):
         try:
             calib_edges = []
@@ -1548,7 +1548,7 @@ def _apply_position_sizing_to_signals(
             calib_buckets_by_id = {}
 
     # Posterior lookup (governed posteriors; selected mature horizon).
-    post_by_trader: dict[str, dict[str, Any]] = {}
+    post_by_trader: dict[str, JsonDict] = {}
     if bayes_family_requested and bayes_ready and isinstance(post, dict):
         try:
             gov = _dict_or_empty(post.get("governed"))
@@ -1563,8 +1563,8 @@ def _apply_position_sizing_to_signals(
         except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
             post_by_trader = {}
 
-    overlay_breadth_fact: dict[str, Any] | None = None
-    overlay_price_facts: dict[str, dict[str, Any]] = {}
+    overlay_breadth_fact: JsonDict | None = None
+    overlay_price_facts: dict[str, JsonDict] = {}
     overlay_base_exposure = 0.0
     for _sym, _sig in (signals or {}).items():
         if isinstance(_sig, dict):
@@ -1575,7 +1575,7 @@ def _apply_position_sizing_to_signals(
             as_of_date=str(as_of_date),
             symbols={str(s) for s in (signals or {}).keys()},
         )
-        diag["sizing_overlay_v0"] = {
+        diag_sizing_overlay_v0: JsonDict = {
             "status": "checking",
             "mode": BAYES_KELLY_SIZING_OVERLAY_V0,
             "claim_boundary": "position_sizing_overlay_not_trader_action_source",
@@ -1584,14 +1584,12 @@ def _apply_position_sizing_to_signals(
             "base_exposure_for_score_threshold": float(overlay_base_exposure),
             "formal_action_source_changed": False,
         }
+        diag["sizing_overlay_v0"] = diag_sizing_overlay_v0
 
     for sym, sig in (signals or {}).items():
         if not isinstance(sig, dict):
             continue
-        try:
-            base_tp = float(sig.get("target_position") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            base_tp = 0.0
+        base_tp = _try_float(sig.get("target_position")) or 0.0
         base_tp = float(max(0.0, base_tp))
         base_tp0 = float(base_tp)  # keep the true baseline for diagnostics
         effective_tp = float(base_tp0)  # may be shrunk by posterior (bayes_kelly)
@@ -1610,7 +1608,7 @@ def _apply_position_sizing_to_signals(
         else:
             symbol_reasons.append("missing_volatility")
 
-        bayes_edge: dict[str, Any] | None = None
+        bayes_edge: JsonDict | None = None
         posterior_scale: float | None = None
         posterior_shrink: float | None = None
         bucket_shrink: float | None = None
@@ -1628,7 +1626,7 @@ def _apply_position_sizing_to_signals(
                 if binfo is not None:
                     bid, lo, hi = binfo
                     b = calib_buckets_by_id.get(str(bid))
-                    n_b = int((b or {}).get("n_samples") or 0) if isinstance(b, dict) else 0
+                    n_b = int(_try_float((b or {}).get("n_samples")) or 0) if isinstance(b, dict) else 0
                     bayes_edge = {
                         "horizon_days": int(edge_horizon_days),
                         "score": float(_clamp01(float(score))),
@@ -1655,7 +1653,7 @@ def _apply_position_sizing_to_signals(
                             symbol_reasons.append("shrink_by_low_bucket_p10")
 
             # (B) per-trader posterior shrink (weighted by contribution)
-            tw_raw = sig.get("trader_weights") if isinstance(sig.get("trader_weights"), dict) else {}
+            tw_raw = _dict_or_empty(sig.get("trader_weights"))
             wsum = 0.0
             lcb_wsum = 0.0
             for t, w in (tw_raw or {}).items():
@@ -1706,7 +1704,7 @@ def _apply_position_sizing_to_signals(
         overlay_decision = None
         overlay_flags: list[str] = []
         overlay_reasons: list[str] = []
-        overlay_price_fact: dict[str, Any] | None = None
+        overlay_price_fact: JsonDict | None = None
         overlay_target_before = float(final_tp)
         if mode_req == BAYES_KELLY_SIZING_OVERLAY_V0 and bayes_ready:
             score_for_overlay = _try_float(sig.get("policy_entry_score"))
@@ -1771,12 +1769,14 @@ def _apply_position_sizing_to_signals(
             diag["reason"] = "ok" if (any_capped or any_shrunk) else "ok_no_cap_triggered"
             if mode_req == BAYES_KELLY_SIZING_OVERLAY_V0 and isinstance(diag.get("sizing_overlay_v0"), dict):
                 decisions: dict[str, int] = {}
-                for row in per_symbol_out.values():
-                    ov = _dict_or_empty(row.get("sizing_overlay_v0")) if isinstance(row, dict) else {}
+                for row_payload in per_symbol_out.values():
+                    ov = _dict_or_empty(row_payload.get("sizing_overlay_v0")) if isinstance(row_payload, dict) else {}
                     decision_key = str(ov.get("decision") or "unknown")
                     decisions[decision_key] = int(decisions.get(decision_key, 0)) + 1
-                diag["sizing_overlay_v0"]["status"] = "success"
-                diag["sizing_overlay_v0"]["decision_counts"] = dict(sorted(decisions.items()))
+                sizing_overlay_v0 = _dict_or_empty(diag.get("sizing_overlay_v0"))
+                sizing_overlay_v0["status"] = "success"
+                sizing_overlay_v0["decision_counts"] = dict(sorted(decisions.items()))
+                diag["sizing_overlay_v0"] = sizing_overlay_v0
         else:
             diag["mode_effective"] = "kelly_cap_only"
             diag["apply_mode_effective"] = apply_req

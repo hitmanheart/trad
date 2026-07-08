@@ -79,6 +79,10 @@ class _SchedulerLike(Protocol):
     def _persist_stock_selection_snapshot(self, **kwargs: object) -> dict[str, str]: ...
 
 
+class _StockPoolManagerFactoryLike(Protocol):
+    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
+
+
 class _MarketDataManagerLike(Protocol):
     def load_equity_market_data(
         self,
@@ -188,6 +192,20 @@ def _persist_stock_selection_snapshot(scheduler: _SchedulerLike, **kwargs: objec
     if callable(persist):
         return persist(**kwargs)
     return scheduler._persist_stock_selection_snapshot(**kwargs)  # noqa: SLF001 - compatibility with existing scheduler fakes
+
+
+def _get_stock_pool_factory(scheduler: object) -> _StockPoolManagerFactoryLike:
+    injected = getattr(scheduler, "stock_pool_factory", None)
+    if injected is not None:
+        return injected
+
+    injected_private = getattr(scheduler, "_stock_pool_factory", None)
+    if injected_private is not None:
+        return injected_private
+
+    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
+
+    return get_stock_pool_manager_factory()
 
 
 def _normalize_trader_types(metadata: Mapping[str, object]) -> tuple[list[str], str]:
@@ -944,9 +962,8 @@ def _try_run_candidate_generation(
 ) -> CandidateGenerationOutputs:
     try:
         from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
-        from trad_data.stock_pool_factory import StockPoolManagerFactory
 
-        factory = StockPoolManagerFactory.get_instance()
+        factory = _get_stock_pool_factory(scheduler)
         spm = factory.get_stock_pool_manager(config_manager=None)
         if not spm.is_initialized:
             spm.initialize()

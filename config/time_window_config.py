@@ -242,26 +242,16 @@ class TimeWindowConfig:
 class TimeWindowConfigManager:
     """时间窗口配置管理器
 
-    单例模式，提供全局统一的时间窗口配置访问
+    提供时间窗口配置访问；模块级 `_time_window_config_manager` 是共享默认实例。
     """
 
-    _instance: "TimeWindowConfigManager | None" = None
-    _initialized: bool = False
-
-    def __new__(cls) -> "TimeWindowConfigManager":
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
-
     def __init__(self) -> None:
-        if not self._initialized:
-            self.logger = logging.getLogger(__name__)
-            self._config_cache: dict[str, TimeWindowConfig] = {}
-            self._global_settings: dict[str, Any] = {}
-            self.config_file = self._get_config_file_path()
-            self._config: TimeWindowConfig | None = TimeWindowConfig()
-            self._load_config()
-            TimeWindowConfigManager._initialized = True
+        self.logger = logging.getLogger(__name__)
+        self._config_cache: dict[str, TimeWindowConfig] = {}
+        self._global_settings: dict[str, Any] = {}
+        self.config_file = self._get_config_file_path()
+        self._config: TimeWindowConfig | None = TimeWindowConfig()
+        self._load_config()
 
     def _get_config_file_path(self) -> Path:
         """获取配置文件路径"""

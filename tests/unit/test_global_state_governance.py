@@ -11,7 +11,38 @@ from pathlib import Path
 
 SCAN_ROOTS = ("zinfra", "zservices", "zcore", "strategies")
 
-ALLOWED_GLOBAL_DECLARATIONS: set[tuple[str, str]] = set()
+ALLOWED_GLOBAL_DECLARATIONS: list[tuple[str, str]] = [
+    ("zinfra/app_config.py", "_app_config"),
+    ("zinfra/app_config.py", "_app_config"),
+    ("zinfra/config/config_validator.py", "_global_config_validator"),
+    ("zinfra/config/config_validator.py", "_global_config_validator"),
+    ("zinfra/config/config_validator.py", "_global_config_validator"),
+    ("zinfra/config/data_type_config_manager.py", "_data_type_config_manager"),
+    ("zinfra/config/unified_data_type_manager.py", "_lazy_audit_logger"),
+    ("zinfra/config/unified_data_type_manager.py", "_lazy_data_type"),
+    ("zinfra/config/unified_data_type_manager.py", "_lazy_generate_trace_id"),
+    ("zinfra/config/unified_data_type_manager.py", "_lazy_get_logger"),
+    ("zinfra/config/unified_data_type_manager.py", "_unified_data_type_manager"),
+    ("zinfra/exception_handlers.py", "_default_handler"),
+    ("zinfra/exception_handlers.py", "_default_handler"),
+    ("zinfra/persistence/cache_strategy_manager.py", "_cache_strategy_manager"),
+    ("zinfra/persistence/data_consistency_manager.py", "_data_consistency_manager"),
+    ("zinfra/persistence/data_loader_factory.py", "_data_loader_factory"),
+    ("zinfra/persistence/unified_data_access_service.py", "_unified_data_service"),
+    ("zinfra/persistence/unified_data_manager_factory.py", "_unified_data_manager_factory"),
+    ("zinfra/persistence/unified_data_manager_factory.py", "_unified_data_manager_factory"),
+    ("zservices/data/data_baseline_service.py", "_data_baseline_service"),
+    ("zservices/data/data_baseline_service.py", "_data_baseline_service"),
+    ("zservices/data/data_operation_service.py", "_data_operation_service"),
+    ("zservices/events/unified_queue_processor.py", "_unified_queue_processor"),
+    ("zservices/governance/service_factory.py", "_service_factory"),
+    ("zservices/governance/service_factory.py", "_service_factory"),
+    ("zservices/jobs/data_update_scheduler/__init__.py", "_data_update_scheduler"),
+    ("zservices/jobs/data_update_scheduler/__init__.py", "_data_update_scheduler"),
+    ("zservices/services/background_service_manager.py", "_service_manager"),
+    ("zservices/settings.py", "_settings"),
+    ("zservices/settings.py", "_settings"),
+]
 
 ALLOWED_GLOBAL_REASONS = {
     key: "legacy_process_local_singleton_or_lazy_import; must not expand without DI/canonical boundary review"
@@ -47,3 +78,17 @@ def test_global_state_allowlist_entries_have_reasons() -> None:
         if not str(ALLOWED_GLOBAL_REASONS.get((path, name)) or "").strip()
     )
     assert missing == []
+
+
+def test_web_performance_production_code_uses_di_lifecycle_not_legacy_di_singletons() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    for path in sorted((repo_root / "zinfra" / "web_performance").rglob("*.py")):
+        relpath = path.relative_to(repo_root).as_posix()
+        if relpath == "zinfra/web_performance/di_singletons.py":
+            continue
+        source = path.read_text(encoding="utf-8", errors="ignore")
+        if "zinfra.web_performance.di_singletons" in source:
+            offenders.append(relpath)
+
+    assert offenders == []

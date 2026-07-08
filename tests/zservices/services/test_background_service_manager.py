@@ -11,6 +11,7 @@ Test BackgroundServiceManager core functionality:
 import threading
 from unittest.mock import Mock, patch
 
+import zservices.services.background_service_manager as bsm_module
 from zservices.services.background_service_manager import (
     BackgroundServiceManager,
     RestartPolicy,
@@ -18,6 +19,7 @@ from zservices.services.background_service_manager import (
     ServiceInfo,
     ServiceLifecycleState,
     ServiceType,
+    get_service_manager,
 )
 
 
@@ -26,31 +28,31 @@ class TestBackgroundServiceManager:
 
     def setup_method(self):
         """Test setup method"""
-        # Reset singleton instance
-        BackgroundServiceManager._instance = None
+        bsm_module._service_manager = None
 
     def teardown_method(self):
         """Test teardown method"""
-        # Reset singleton instance
-        BackgroundServiceManager._instance = None
+        if bsm_module._service_manager is not None:
+            bsm_module._service_manager.shutdown()
+        bsm_module._service_manager = None
 
-    def test_singleton_pattern(self):
-        """Test singleton pattern implementation"""
+    def test_get_service_manager_returns_process_singleton(self):
+        """Test process singleton access through public getter."""
         with patch("zservices.services.background_service_manager.get_config"):
-            manager1 = BackgroundServiceManager()
-            manager2 = BackgroundServiceManager()
+            manager1 = get_service_manager()
+            manager2 = get_service_manager()
 
             # Verify same instance
             assert manager1 is manager2
             assert id(manager1) == id(manager2)
 
-    def test_thread_safe_singleton(self):
-        """Test thread-safe singleton instance"""
+    def test_get_service_manager_thread_safe_singleton(self):
+        """Test thread-safe process singleton access."""
         instances = []
 
         def create_instance():
             with patch("zservices.services.background_service_manager.get_config"):
-                instances.append(BackgroundServiceManager())
+                instances.append(get_service_manager())
 
         # Create multiple threads to create instances simultaneously
         threads = []

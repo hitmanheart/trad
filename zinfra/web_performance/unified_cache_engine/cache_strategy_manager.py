@@ -422,9 +422,9 @@ _CACHE_STRATEGY_MANAGER_KEY = "zinfra.web_performance.CacheStrategyManager"
 
 def get_cache_strategy_manager() -> CacheStrategyManager:
     """获取全局缓存策略管理器实例（单例模式）"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _CACHE_STRATEGY_MANAGER_KEY,
         CacheStrategyManager,
         initializer=lambda manager: manager.create_default_configs(),

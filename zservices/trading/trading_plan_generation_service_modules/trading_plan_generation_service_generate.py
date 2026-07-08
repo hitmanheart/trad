@@ -22,18 +22,24 @@ from zservices.trading.trading_plan_generation_shared import (
     build_success_trading_plan_result,
     build_trading_plan_result,
     date_minus_days,
+    dict_or_empty,
     effective_limits_module,
     evaluate_market_recovery_evidence,
+    exec_diag_from_result,
     extract_cost_price_by_symbol_from_account_config,
     find_stock_selector_registry_entry,
     get_runtime_trading_plan_generation_config,
     is_canonical_default_team_plan,
+    json_dict_or_none,
+    json_rows,
+    list_or_empty,
     load_plan_artifact_metadata,
     load_recent_account_recovery_evidence,
     load_rl_runtime_plan_metadata,
     load_sector_reentry_evidence_from_snapshot,
     load_stock_selection_plan_metadata,
     market_env_module,
+    orders_result,
     plan_inputs_helper,
     plan_inputs_module,
     position_sizing_module,
@@ -45,7 +51,10 @@ from zservices.trading.trading_plan_generation_shared import (
     safe_float,
     safe_int,
     should_build_governed_plan_artifact,
+    signals_by_symbol,
     snapshot_positions_symbol_count,
+    string_list,
+    trading_plan_from_result,
     unpack_plan_artifact_runtime_context,
     utc_now_iso,
     write_generated_plan_artifacts,
@@ -96,6 +105,24 @@ class _RiskManagerLike(Protocol):
 
 class _CandidateLookbackConfigLike(Protocol):
     candidate_ohlcv_lookback_days: object
+
+
+class _TradingPlanGenerationConfigLike(Protocol):
+    total_value_default: float
+    max_position_size: float
+    target_gross_exposure: float
+    exposure_cap: float
+    max_orders_per_trader: int
+    max_orders_per_trader_cap: int
+    max_candidate_eval_per_trader: int
+    candidate_ohlcv_lookback_days: int
+    enable_offline_eval_weights: bool
+    offline_eval_report_path: str
+    offline_eval_horizon: int
+    offline_eval_max_staleness_trading_days: int
+    commission: float | None
+    slippage: float | None
+    cost_model_id: str | None
 
 
 _held_action_helpers = import_module(
@@ -168,6 +195,15 @@ _load_rl_runtime_plan_metadata = load_rl_runtime_plan_metadata
 _load_stock_selection_plan_metadata = load_stock_selection_plan_metadata
 _extract_cost_price_by_symbol_from_account_config = extract_cost_price_by_symbol_from_account_config
 _safe_float = safe_float
+_dict_or_empty = dict_or_empty
+_list_or_empty = list_or_empty
+_json_dict_or_none = json_dict_or_none
+_signals_by_symbol = signals_by_symbol
+_string_list = string_list
+_json_rows = json_rows
+_orders_result = orders_result
+_trading_plan_from_result = trading_plan_from_result
+_exec_diag_from_result = exec_diag_from_result
 _positive_min = positive_min
 _snapshot_positions_symbol_count = snapshot_positions_symbol_count
 _utc_now_iso = utc_now_iso
@@ -191,7 +227,7 @@ def _apply_reentry_governance_to_risk_hard_limits(
     trader_type: str,
 ) -> JsonDict | None:
     if not isinstance(base_risk_hard_limits, dict):
-        return base_risk_hard_limits
+        return dict(base_risk_hard_limits) if isinstance(base_risk_hard_limits, Mapping) else None
     status = str(base_risk_hard_limits.get("status") or "").strip().lower()
     if status != "risk_capped":
         return dict(base_risk_hard_limits)
@@ -408,7 +444,7 @@ def _apply_trading_policy_to_canonical_default_team_signals(
             per_name_cap=_resolve_per_name_cap_from_risk_hard_limits(risk_hard_limits),
             policy_config_override=policy_override,
         )
-        return cast(SignalsBySymbol, adjusted_signals), _attach_apply_mode_diagnostics(
+        return adjusted_signals, _attach_apply_mode_diagnostics(
             plan_diagnostics=plan_diagnostics,
             bucket="trading_policy",
             diag=policy_diag,
@@ -595,10 +631,10 @@ def generate_trading_plan_for_date(
     trader_types: list[str] | None,
     account_config: object | None,
     output_dir: str,
-    plan_inputs: dict[str, Any] | None,
+    plan_inputs: JsonDict | None,
     config: TradingPlanGenerationConfig | None = None,
     prefer_governed_output: bool = False,
-    policy_config_override: dict[str, Any] | None = None,
+    policy_config_override: JsonDict | None = None,
     policy_config_override_source: str | None = None,
 ) -> None:
     """生成/更新指定日期的交易计划文件。
@@ -662,13 +698,19 @@ def generate_trading_plan_for_date(
         raise ValueError("output_dir is required")
 
     ensure_dir(output_dir)
-    cfg = config if config is not None else _try_build_trading_plan_generation_config_from_ssot()
+    cfg = cast(
+        _TradingPlanGenerationConfigLike,
+        config if config is not None else _try_build_trading_plan_generation_config_from_ssot(),
+    )
 
     # account_config 暂作为占位输入：当前阶段以可验证闭环为主，避免引入不确定依赖。
-    portfolio_snapshot, shares_by_symbol, portfolio_diag = _build_portfolio_snapshot(
-        cfg=cfg,
-        as_of_date=str(as_of_date),
-        account_config=account_config,
+    portfolio_snapshot, shares_by_symbol, portfolio_diag = cast(
+        tuple[JsonDict, dict[str, float], JsonDict],
+        _build_portfolio_snapshot(
+            cfg=cfg,
+            as_of_date=str(as_of_date),
+            account_config=account_config,
+        ),
     )
 
     # Risk hard limits (optional): only when upstream provides explicit risk_inputs
@@ -684,9 +726,9 @@ def generate_trading_plan_for_date(
     targets = _resolve_plan_generation_targets(trader_types)
 
     # Evidence computed once per date (local SSOT only); reused across artifacts.
-    market_env_evidence = _try_get_market_env_evidence(as_of_date=str(as_of_date))
-    market_env_cap_factor = _suggest_cap_factor_from_market_env_evidence(market_env_evidence)
-    if isinstance(market_env_evidence, dict):
+    market_env_evidence = _dict_or_empty(_try_get_market_env_evidence(as_of_date=str(as_of_date)))
+    market_env_cap_factor = _safe_float(_suggest_cap_factor_from_market_env_evidence(market_env_evidence), 1.0)
+    if market_env_evidence:
         from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
 
         market_env_evidence = dict(market_env_evidence)
@@ -705,13 +747,16 @@ def generate_trading_plan_for_date(
         else None
     )
     policy_override_src = str(policy_config_override_source or "").strip() if policy_override_cfg is not None else ""
-    cfg_effective, generation_limits_diag = _compute_effective_generation_config_for_day(
-        cfg=cfg,
-        as_of_date=str(as_of_date),
-        market_env_evidence=dict(market_env_evidence or {}),
-        market_env_cap_factor=float(market_env_cap_factor),
-        policy_config_override=dict(policy_override_cfg) if isinstance(policy_override_cfg, dict) else None,
-        policy_config_override_source=str(policy_override_src or "") if policy_override_cfg is not None else None,
+    cfg_effective, generation_limits_diag = cast(
+        tuple[_TradingPlanGenerationConfigLike, JsonDict],
+        _compute_effective_generation_config_for_day(
+            cfg=cfg,
+            as_of_date=str(as_of_date),
+            market_env_evidence=dict(market_env_evidence),
+            market_env_cap_factor=float(market_env_cap_factor),
+            policy_config_override=dict(policy_override_cfg) if isinstance(policy_override_cfg, dict) else None,
+            policy_config_override_source=str(policy_override_src or "") if policy_override_cfg is not None else None,
+        ),
     )
     try:
         dm_for_fresh = _get_unified_data_manager()
@@ -735,13 +780,15 @@ def generate_trading_plan_for_date(
         # Facts-only: local SSOT preflight summary for UI/ops explainability.
         local_market_data_preflight_diag: JsonDict | None = None
         if plan_inputs:
-            payload = _plan_inputs_helper("_build_generation_payload_for_target")(
-                plan_inputs_payload=plan_inputs if isinstance(plan_inputs, dict) else None,
-                trader_type=str(tr_type) if tr_type else None,
+            payload = _dict_or_empty(
+                _plan_inputs_helper("_build_generation_payload_for_target")(
+                    plan_inputs_payload=plan_inputs if isinstance(plan_inputs, dict) else None,
+                    trader_type=str(tr_type) if tr_type else None,
+                )
             )
-            if isinstance(payload, dict):
-                team_signals_plan_inputs = None
-                payload_context = _plan_inputs_helper("_prepare_payload_snapshot_context")(
+            if payload:
+                team_signals_plan_inputs: JsonDict | None = None
+                payload_context = _dict_or_empty(_plan_inputs_helper("_prepare_payload_snapshot_context")(
                     payload=payload,
                     snapshot_auto_exclusions_cache=snapshot_auto_exclusions_cache,
                     as_of_date=str(as_of_date),
@@ -752,9 +799,9 @@ def generate_trading_plan_for_date(
                     try_load_json=try_load_json,
                     filter_stock_selection_snapshot_excluding_symbols=filter_stock_selection_snapshot_excluding_symbols,
                     compute_auto_exclusions_for_snapshot=_compute_auto_exclusions_for_snapshot,
-                )
+                ))
                 snapshot_path = str(payload_context.get("snapshot_path") or "")
-                excluded_info = payload_context.get("excluded_info")
+                excluded_info = _json_dict_or_none(payload_context.get("excluded_info"))
                 snapshot_obj = payload_context.get("snapshot")
                 snapshot = dict(snapshot_obj) if isinstance(snapshot_obj, dict) else None
                 snapshot_universe_exclusions_obj = payload_context.get("snapshot_universe_exclusions")
@@ -778,20 +825,24 @@ def generate_trading_plan_for_date(
                     snapshot=snapshot,
                     trader_type=str(tr_type or "default"),
                 )
-                team_signals_plan_inputs = _plan_inputs().without_held_add_experiment_flag_for_trader(
-                    plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
-                    trader_type=str(tr_type) if tr_type else None,
+                team_signals_plan_inputs = _json_dict_or_none(
+                    _plan_inputs().without_held_add_experiment_flag_for_trader(
+                        plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
+                        trader_type=str(tr_type) if tr_type else None,
+                    )
                 )
-                team_signals_plan_inputs = _plan_inputs_helper("_maybe_preseed_plan_inputs_with_preview_seat_state_snapshot")(
-                    plan_inputs_payload=team_signals_plan_inputs,
-                    as_of_date=str(as_of_date),
-                    trader_type=str(tr_type) if tr_type else None,
-                    trader_types=list(trader_types) if isinstance(trader_types, list) else None,
-                    snapshot=snapshot if isinstance(snapshot, dict) else None,
-                    account_config=account_config if isinstance(account_config, dict) else None,
-                    cfg=cfg_effective,
-                    risk_hard_limits=dict(team_generation_risk_hard_limits or {}),
-                    load_json=try_load_json,
+                team_signals_plan_inputs = _json_dict_or_none(
+                    _plan_inputs_helper("_maybe_preseed_plan_inputs_with_preview_seat_state_snapshot")(
+                        plan_inputs_payload=team_signals_plan_inputs,
+                        as_of_date=str(as_of_date),
+                        trader_type=str(tr_type) if tr_type else None,
+                        trader_types=list(trader_types) if isinstance(trader_types, list) else None,
+                        snapshot=snapshot if isinstance(snapshot, dict) else None,
+                        account_config=account_config if isinstance(account_config, dict) else None,
+                        cfg=cfg_effective,
+                        risk_hard_limits=dict(team_generation_risk_hard_limits or {}),
+                        load_json=try_load_json,
+                    )
                 )
 
                 if tr_type is None:
@@ -823,9 +874,11 @@ def generate_trading_plan_for_date(
                 else:
                     # Prefer deriving candidates from the already-loaded snapshot to avoid double IO.
                     if snapshot is not None:
-                        symbols_for_orders = _extract_candidate_symbols_from_stock_selection_snapshot(
-                            snapshot,
-                            trader_type=str(tr_type),
+                        symbols_for_orders = _string_list(
+                            _extract_candidate_symbols_from_stock_selection_snapshot(
+                                snapshot,
+                                trader_type=str(tr_type),
+                            )
                         )
             gov = payload.get("governance")
             if isinstance(gov, dict) and gov:
@@ -842,20 +895,24 @@ def generate_trading_plan_for_date(
         )
 
         portfolio = dict(portfolio_snapshot)
-        canonical_plan_inputs = _plan_inputs().without_held_add_experiment_flag_for_trader(
-            plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
-            trader_type=str(tr_type) if tr_type else None,
+        canonical_plan_inputs = _json_dict_or_none(
+            _plan_inputs().without_held_add_experiment_flag_for_trader(
+                plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
+                trader_type=str(tr_type) if tr_type else None,
+            )
         )
-        canonical_plan_inputs = _plan_inputs_helper("_maybe_preseed_plan_inputs_with_preview_seat_state_snapshot")(
-            plan_inputs_payload=canonical_plan_inputs,
-            as_of_date=str(as_of_date),
-            trader_type=str(tr_type) if tr_type else None,
-            trader_types=list(trader_types) if isinstance(trader_types, list) else None,
-            snapshot=snapshot if isinstance(snapshot, dict) else None,
-            account_config=account_config if isinstance(account_config, dict) else None,
-            cfg=cfg_effective,
-            risk_hard_limits=dict(risk_hard_limits or {}),
-            load_json=try_load_json,
+        canonical_plan_inputs = _json_dict_or_none(
+            _plan_inputs_helper("_maybe_preseed_plan_inputs_with_preview_seat_state_snapshot")(
+                plan_inputs_payload=canonical_plan_inputs,
+                as_of_date=str(as_of_date),
+                trader_type=str(tr_type) if tr_type else None,
+                trader_types=list(trader_types) if isinstance(trader_types, list) else None,
+                snapshot=snapshot if isinstance(snapshot, dict) else None,
+                account_config=account_config if isinstance(account_config, dict) else None,
+                cfg=cfg_effective,
+                risk_hard_limits=dict(risk_hard_limits or {}),
+                load_json=try_load_json,
+            )
         )
 
         # Phase B: CandidatePool is NOT an order list.
@@ -884,8 +941,8 @@ def generate_trading_plan_for_date(
                     reason=f"{reason} (tp_v2_team_pipeline)",
                     portfolio_total_value=portfolio.get("total_value"),
                 )
-                trading_plan = result["trading_plan"]
-                exec_diag = result["exec_diag"]
+                trading_plan = _trading_plan_from_result(result)
+                exec_diag = _exec_diag_from_result(result)
             else:
                 plan_diagnostics = _attach_risk_context_to_plan_diagnostics(
                     plan_diagnostics=plan_diagnostics,
@@ -899,7 +956,7 @@ def generate_trading_plan_for_date(
                         reason=f"risk_hard_limits:{risk_hard_limits_dict.get('status')}",
                         portfolio_total_value=portfolio.get("total_value"),
                     )
-                    trading_plan = result["trading_plan"]
+                    trading_plan = _trading_plan_from_result(result)
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
                     signals, plan_diagnostics = _apply_trading_policy_to_canonical_default_team_signals(
@@ -953,15 +1010,17 @@ def generate_trading_plan_for_date(
                         enable_rebalance=True,
                     )
 
-                    orders, exec_diag = _build_executable_orders_from_signals(
-                        as_of_date=str(as_of_date),
-                        cfg=cfg_effective,
-                        portfolio=portfolio,
-                        shares_by_symbol=dict(shares_by_symbol),
-                        signals=dict(signals or {}),
-                        seat_state_snapshot=seat_state_snapshot,
-                        risk_hard_limits=risk_hard_limits,
-                        enable_rebalance=True,
+                    orders, exec_diag = _orders_result(
+                        _build_executable_orders_from_signals(
+                            as_of_date=str(as_of_date),
+                            cfg=cfg_effective,
+                            portfolio=portfolio,
+                            shares_by_symbol=dict(shares_by_symbol),
+                            signals=dict(signals or {}),
+                            seat_state_snapshot=seat_state_snapshot,
+                            risk_hard_limits=risk_hard_limits,
+                            enable_rebalance=True,
+                        )
                     )
                     plan_diagnostics = _surface_rebalance_scheduler_diagnostics(
                         plan_diagnostics=plan_diagnostics,
@@ -971,24 +1030,26 @@ def generate_trading_plan_for_date(
                         risk_hard_limits_dict = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
                         risk_status = str(risk_hard_limits_dict.get("status") or "").strip().lower()
                         if risk_status == "risk_blocked":
-                            trading_plan = _build_trading_plan_result(
+                            trading_plan = _trading_plan_from_result(_build_trading_plan_result(
                                 cfg_effective=cfg_effective,
                                 status="risk_blocked",
                                 reason="risk_sell_only_no_executable_orders (tp_v2_team_pipeline)",
                                 portfolio_total_value=portfolio.get("total_value"),
-                            )["trading_plan"]
+                            ))
                         else:
-                            trading_plan = _build_trading_plan_result(
+                            trading_plan = _trading_plan_from_result(_build_trading_plan_result(
                                 cfg_effective=cfg_effective,
                                 status="no_signals",
                                 reason="no_executable_orders (tp_v2_team_pipeline)",
                                 portfolio_total_value=portfolio.get("total_value"),
-                            )["trading_plan"]
+                            ))
                     else:
-                        trading_plan = _build_success_trading_plan_result(
-                            orders=list(orders),
-                            source="signal_converter",
-                        )["trading_plan"]
+                        trading_plan = _trading_plan_from_result(
+                            _build_success_trading_plan_result(
+                                orders=list(orders),
+                                source="signal_converter",
+                            )
+                        )
         else:
             plan_diagnostics = None
             # Phase B3-2: per-trader evidence must be derivable from local SSOT snapshot paths.
@@ -1005,15 +1066,18 @@ def generate_trading_plan_for_date(
                 except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
                     dm = None
                     dm_reason = f"data_manager_load_error: {exc}"
-                signals, trader_diag = _build_trader_signals_from_stock_selection_snapshot(
-                    snapshot,
-                    trader_type=str(tr_type),
-                    as_of_date=str(as_of_date),
-                    cfg=cfg_effective,
-                    data_manager=dm,
-                    history_cache=history_cache,
-                    plan_inputs=canonical_plan_inputs,
-                    account_config=account_config if isinstance(account_config, dict) else None,
+                signals, trader_diag = cast(
+                    tuple[SignalsBySymbol, JsonDict],
+                    _build_trader_signals_from_stock_selection_snapshot(
+                        snapshot,
+                        trader_type=str(tr_type),
+                        as_of_date=str(as_of_date),
+                        cfg=cfg_effective,
+                        data_manager=dm,
+                        history_cache=history_cache,
+                        plan_inputs=canonical_plan_inputs,
+                        account_config=account_config if isinstance(account_config, dict) else None,
+                    ),
                 )
                 plan_diagnostics = _build_per_trader_fail_fast_diagnostics(
                     has_snapshot=True,
@@ -1047,8 +1111,8 @@ def generate_trading_plan_for_date(
                     reason=f"{base_reason} (tp_v2_team_pipeline)",
                     portfolio_total_value=portfolio.get("total_value"),
                 )
-                trading_plan = result["trading_plan"]
-                exec_diag = result["exec_diag"]
+                trading_plan = _trading_plan_from_result(result)
+                exec_diag = _exec_diag_from_result(result)
             else:
                 plan_diagnostics = _attach_risk_context_to_plan_diagnostics(
                     plan_diagnostics=plan_diagnostics,
@@ -1062,7 +1126,7 @@ def generate_trading_plan_for_date(
                         reason=f"risk_hard_limits:{risk_hard_limits_dict.get('status')}",
                         portfolio_total_value=portfolio.get("total_value"),
                     )
-                    trading_plan = result["trading_plan"]
+                    trading_plan = _trading_plan_from_result(result)
                     exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
                     if _is_canonical_default_team_plan(tr_type):
@@ -1118,15 +1182,17 @@ def generate_trading_plan_for_date(
                             enable_rebalance=(str(tr_type) == "default"),
                         )
 
-                    orders, exec_diag = _build_executable_orders_from_signals(
-                        as_of_date=str(as_of_date),
-                        cfg=cfg_effective,
-                        portfolio=portfolio,
-                        shares_by_symbol=dict(shares_by_symbol),
-                        signals=dict(signals or {}),
-                        seat_state_snapshot=seat_state_snapshot,
-                        risk_hard_limits=risk_hard_limits,
-                        enable_rebalance=(str(tr_type) == "default"),
+                    orders, exec_diag = _orders_result(
+                        _build_executable_orders_from_signals(
+                            as_of_date=str(as_of_date),
+                            cfg=cfg_effective,
+                            portfolio=portfolio,
+                            shares_by_symbol=dict(shares_by_symbol),
+                            signals=dict(signals or {}),
+                            seat_state_snapshot=seat_state_snapshot,
+                            risk_hard_limits=risk_hard_limits,
+                            enable_rebalance=(str(tr_type) == "default"),
+                        )
                     )
                     if _is_canonical_default_team_plan(tr_type):
                         plan_diagnostics = _surface_rebalance_scheduler_diagnostics(
@@ -1137,24 +1203,26 @@ def generate_trading_plan_for_date(
                         risk_hard_limits_dict = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
                         risk_status = str(risk_hard_limits_dict.get("status") or "").strip().lower()
                         if risk_status == "risk_blocked":
-                            trading_plan = _build_trading_plan_result(
+                            trading_plan = _trading_plan_from_result(_build_trading_plan_result(
                                 cfg_effective=cfg_effective,
                                 status="risk_blocked",
                                 reason="risk_sell_only_no_executable_orders (tp_v2_team_pipeline)",
                                 portfolio_total_value=portfolio.get("total_value"),
-                            )["trading_plan"]
+                            ))
                         else:
-                            trading_plan = _build_trading_plan_result(
+                            trading_plan = _trading_plan_from_result(_build_trading_plan_result(
                                 cfg_effective=cfg_effective,
                                 status="no_signals",
                                 reason="no_executable_orders (tp_v2_team_pipeline)",
                                 portfolio_total_value=portfolio.get("total_value"),
-                            )["trading_plan"]
+                            ))
                     else:
-                        trading_plan = _build_success_trading_plan_result(
-                            orders=list(orders),
-                            source="signal_converter",
-                        )["trading_plan"]
+                        trading_plan = _trading_plan_from_result(
+                            _build_success_trading_plan_result(
+                                orders=list(orders),
+                                source="signal_converter",
+                            )
+                        )
 
         plan_diagnostics = _attach_base_plan_diagnostics(
             plan_diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
@@ -1218,16 +1286,16 @@ def generate_trading_plan_for_date(
                 }
             else:
                 try:
-                    base_cap = float(governance.get("cap_factor", 1.0) or 1.0)
+                    base_cap = _safe_float(governance.get("cap_factor"), 1.0)
                 except (TypeError, ValueError, OverflowError):
                     base_cap = 1.0
-                merged_cap = _merge_cap_factor(base=base_cap, extra=float(market_env_cap_factor))
+                merged_cap = _safe_float(_merge_cap_factor(base=base_cap, extra=float(market_env_cap_factor)), 1.0)
                 governance = dict(governance)
-                governance["cap_factor"] = float(merged_cap)
+                governance["cap_factor"] = merged_cap
                 governance["market_env_cap_factor"] = float(market_env_cap_factor)
-                governance.setdefault("sources", [])
-                if isinstance(governance.get("sources"), list):
-                    governance["sources"].append("market_env")
+                sources = _list_or_empty(governance.get("sources"))
+                sources.append("market_env")
+                governance["sources"] = sources
 
         plan_inputs_effective = _plan_inputs().with_plan_input_seat_state_snapshot(
             plan_inputs=canonical_plan_inputs,
@@ -1237,22 +1305,24 @@ def generate_trading_plan_for_date(
             diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
             load_json=try_load_json,
         )
-        plan_artifact_fields = _build_plan_artifact_runtime_fields(
-            output_dir=output_dir,
-            trader_type=tr_type,
-            utc_now_func=_utc_now_iso,
-            market_env_evidence=market_env_evidence,
-            snapshot=snapshot if isinstance(snapshot, dict) else None,
-            snapshot_path=snapshot_path,
-            load_market_env_plan_metadata=_market_env()._load_market_env_plan_metadata,
-            load_stock_selection_plan_metadata=_load_stock_selection_plan_metadata,
-            load_rl_runtime_plan_metadata=_load_rl_runtime_plan_metadata,
+        plan_artifact_fields = _dict_or_empty(
+            _build_plan_artifact_runtime_fields(
+                output_dir=output_dir,
+                trader_type=tr_type,
+                utc_now_func=_utc_now_iso,
+                market_env_evidence=market_env_evidence,
+                snapshot=snapshot if isinstance(snapshot, dict) else None,
+                snapshot_path=snapshot_path,
+                load_market_env_plan_metadata=_market_env()._load_market_env_plan_metadata,
+                load_stock_selection_plan_metadata=_load_stock_selection_plan_metadata,
+                load_rl_runtime_plan_metadata=_load_rl_runtime_plan_metadata,
+            )
         )
         plan_generated_at = str(plan_artifact_fields["generated_at"])
         trader_type_label = str(plan_artifact_fields["trader_type_label"])
-        market_env_metadata = dict(plan_artifact_fields["market_env_metadata"])
-        stock_selection_metadata = dict(plan_artifact_fields["stock_selection_metadata"])
-        rl_runtime_metadata = dict(plan_artifact_fields["rl_runtime_metadata"])
+        market_env_metadata = _dict_or_empty(plan_artifact_fields.get("market_env_metadata"))
+        stock_selection_metadata = _dict_or_empty(plan_artifact_fields.get("stock_selection_metadata"))
+        rl_runtime_metadata = _dict_or_empty(plan_artifact_fields.get("rl_runtime_metadata"))
 
         full_plan = _build_official_full_plan(
             as_of_date=str(as_of_date),
@@ -1282,76 +1352,89 @@ def generate_trading_plan_for_date(
 
         held_add_experiment_full_plan: JsonDict | None = None
         held_add_experiment_path: str | None = None
-        held_add_context = _resolve_held_add_experiment_context(
-            plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
-            trader_type=tr_type,
+        held_add_context = _dict_or_empty(
+            _resolve_held_add_experiment_context(
+                plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
+                trader_type=tr_type,
+            )
         )
         tr_type_label = str(held_add_context.get("trader_type_label") or "")
         held_add_experiment_flag = str(held_add_context.get("held_add_experiment_flag") or "")
         should_build_held_add_experiment = bool(held_add_context.get("should_build"))
         if should_build_held_add_experiment and snapshot is not None and dm is not None:
-            held_add_experiment_path = held_add_experiment_plan_path_for(output_dir, tr_type_label)
-            exp_plan_inputs = _build_held_add_experiment_plan_inputs(
-                canonical_plan_inputs=canonical_plan_inputs if isinstance(canonical_plan_inputs, dict) else None,
-                held_add_experiment_flag=held_add_experiment_flag,
+            held_add_experiment_path = str(held_add_experiment_plan_path_for(output_dir, tr_type_label))
+            exp_plan_inputs = _json_dict_or_none(
+                _build_held_add_experiment_plan_inputs(
+                    canonical_plan_inputs=canonical_plan_inputs if isinstance(canonical_plan_inputs, dict) else None,
+                    held_add_experiment_flag=held_add_experiment_flag,
+                )
             )
-            exp_signals, exp_trader_diag = _build_trader_signals_from_stock_selection_snapshot(
-                snapshot,
-                trader_type=tr_type_label,
-                as_of_date=str(as_of_date),
-                cfg=cfg_effective,
-                data_manager=dm,
-                history_cache=history_cache,
-                plan_inputs=exp_plan_inputs,
-                account_config=account_config if isinstance(account_config, dict) else None,
+            exp_signals, exp_trader_diag = cast(
+                tuple[SignalsBySymbol, JsonDict],
+                _build_trader_signals_from_stock_selection_snapshot(
+                    snapshot,
+                    trader_type=tr_type_label,
+                    as_of_date=str(as_of_date),
+                    cfg=cfg_effective,
+                    data_manager=dm,
+                    history_cache=history_cache,
+                    plan_inputs=exp_plan_inputs,
+                    account_config=account_config if isinstance(account_config, dict) else None,
+                ),
             )
-            exp_plan_diagnostics = _build_held_add_experiment_diagnostics(
-                trader_type_label=tr_type_label,
-                exp_trader_diag=exp_trader_diag,
-                excluded_info=excluded_info,
-                snapshot_universe_exclusions=snapshot_universe_exclusions,
-                canonical_path=canonical_path,
+            exp_plan_diagnostics = _dict_or_empty(
+                _build_held_add_experiment_diagnostics(
+                    trader_type_label=tr_type_label,
+                    exp_trader_diag=exp_trader_diag,
+                    excluded_info=excluded_info,
+                    snapshot_universe_exclusions=snapshot_universe_exclusions,
+                    canonical_path=canonical_path,
+                )
             )
             exp_orders: list[JsonDict] = []
             exp_exec_diag: JsonDict = {"status": "skipped", "reason": "no_signals"}
             exp_trading_plan: JsonDict
             if not exp_signals:
-                exp_trading_plan = _build_trading_plan_result(
+                exp_trading_plan = _trading_plan_from_result(_build_trading_plan_result(
                     cfg_effective=cfg_effective,
                     status="no_signals",
                     reason=f"no_executable_orders ({tr_type_label}_held_add_experiment)",
                     portfolio_total_value=portfolio.get("total_value"),
-                )["trading_plan"]
+                ))
             else:
-                exp_orders, exp_exec_diag = _build_executable_orders_from_signals(
-                    as_of_date=str(as_of_date),
-                    cfg=cfg_effective,
-                    portfolio=portfolio,
-                    shares_by_symbol=dict(shares_by_symbol),
-                    signals=dict(exp_signals or {}),
-                    seat_state_snapshot=_plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
-                        plan_inputs_payload=exp_plan_inputs,
+                exp_orders, exp_exec_diag = _orders_result(
+                    _build_executable_orders_from_signals(
                         as_of_date=str(as_of_date),
-                        trader_type=str(tr_type_label or "default"),
-                        account_config=account_config if isinstance(account_config, dict) else None,
-                        diagnostics=exp_plan_diagnostics if isinstance(exp_plan_diagnostics, dict) else None,
-                        load_json=try_load_json,
-                    ),
-                    risk_hard_limits=risk_hard_limits,
-                    enable_rebalance=False,
+                        cfg=cfg_effective,
+                        portfolio=portfolio,
+                        shares_by_symbol=dict(shares_by_symbol),
+                        signals=dict(exp_signals or {}),
+                        seat_state_snapshot=_plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
+                            plan_inputs_payload=exp_plan_inputs,
+                            as_of_date=str(as_of_date),
+                            trader_type=str(tr_type_label or "default"),
+                            account_config=account_config if isinstance(account_config, dict) else None,
+                            diagnostics=exp_plan_diagnostics if isinstance(exp_plan_diagnostics, dict) else None,
+                            load_json=try_load_json,
+                        ),
+                        risk_hard_limits=risk_hard_limits,
+                        enable_rebalance=False,
+                    )
                 )
                 if not exp_orders:
-                    exp_trading_plan = _build_trading_plan_result(
+                    exp_trading_plan = _trading_plan_from_result(_build_trading_plan_result(
                         cfg_effective=cfg_effective,
                         status="no_signals",
                         reason=f"no_executable_orders ({tr_type_label}_held_add_experiment)",
                         portfolio_total_value=portfolio.get("total_value"),
-                    )["trading_plan"]
+                    ))
                 else:
-                    exp_trading_plan = _build_success_trading_plan_result(
-                        orders=list(exp_orders),
-                        source="signal_converter",
-                    )["trading_plan"]
+                    exp_trading_plan = _trading_plan_from_result(
+                        _build_success_trading_plan_result(
+                            orders=list(exp_orders),
+                            source="signal_converter",
+                        )
+                    )
             exp_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (exp_signals or {}).items()]
             exp_plan_diagnostics = _attach_held_add_experiment_runtime_diagnostics(
                 exp_plan_diagnostics=exp_plan_diagnostics,
@@ -1399,36 +1482,33 @@ def generate_trading_plan_for_date(
                 cost_model_id=str(cfg.cost_model_id),
             )
 
+            gov_signals: SignalsBySymbol
             if tr_type is None:
                 vol_evidence: JsonDict = {}
-                try:
-                    vol_evidence = dict((plan_diagnostics or {}).get("position_sizing_preview") or {})
-                except (TypeError, ValueError):
-                    vol_evidence = {}
-                gov_signals, ps_diag = _apply_inverse_vol_governance_to_signals(
-                    signals=dict(signals or {}),
-                    vol_evidence=dict(vol_evidence),
-                    cfg=cfg,
-                    cap=float(cap),
+                vol_evidence = _dict_or_empty(
+                    _dict_or_empty(plan_diagnostics).get("position_sizing_preview")
                 )
-                try:
-                    governance = dict(governance or {})
-                    governance["position_sizing"] = dict(ps_diag)
-                    governance.setdefault("sources", [])
-                    if isinstance(governance.get("sources"), list):
-                        governance["sources"].append("position_sizing")
-                except (TypeError, ValueError):
-                    pass
+                gov_signals, ps_diag = cast(
+                    tuple[SignalsBySymbol, JsonDict],
+                    _apply_inverse_vol_governance_to_signals(
+                        signals=dict(signals or {}),
+                        vol_evidence=dict(vol_evidence),
+                        cfg=cfg,
+                        cap=float(cap),
+                    ),
+                )
+                governance = dict(governance or {})
+                governance["position_sizing"] = dict(ps_diag)
+                sources = _list_or_empty(governance.get("sources"))
+                sources.append("position_sizing")
+                governance["sources"] = sources
             else:
                 # Per-trader governed artifacts: scale existing signals by cap.
                 gov_signals = {}
                 for sym, sig in (signals or {}).items():
                     if not isinstance(sig, dict):
                         continue
-                    try:
-                        tp = float(sig.get("target_position") or 0.0)
-                    except (TypeError, ValueError, OverflowError):
-                        tp = 0.0
+                    tp = _safe_float(sig.get("target_position"), 0.0)
                     if tp <= 0.0:
                         continue
                     capped_tp = min(float(gov_cfg.max_position_size), float(tp) * float(cap))
@@ -1445,8 +1525,8 @@ def generate_trading_plan_for_date(
                     reason="no_governed_signals (tp_v2_team_pipeline)",
                     portfolio_total_value=portfolio.get("total_value"),
                 )
-                gov_plan = result["trading_plan"]
-                gov_exec_diag = result["exec_diag"]
+                gov_plan = _trading_plan_from_result(result)
+                gov_exec_diag = _exec_diag_from_result(result)
             else:
                 plan_diagnostics = _attach_risk_context_to_plan_diagnostics(
                     plan_diagnostics=plan_diagnostics,
@@ -1460,48 +1540,52 @@ def generate_trading_plan_for_date(
                         reason=f"risk_hard_limits:{risk_hard_limits_dict.get('status')}",
                         portfolio_total_value=portfolio.get("total_value"),
                     )
-                    gov_plan = result["trading_plan"]
+                    gov_plan = _trading_plan_from_result(result)
                     gov_exec_diag = {"status": "skipped", "reason": "risk_hard_limits_blocked"}
                 else:
-                    gov_orders, gov_exec_diag = _build_executable_orders_from_signals(
-                        as_of_date=str(as_of_date),
-                        cfg=gov_cfg,
-                        portfolio=portfolio,
-                        shares_by_symbol=dict(shares_by_symbol),
-                        signals=dict(gov_signals or {}),
-                        seat_state_snapshot=_plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
-                            plan_inputs_payload=plan_inputs_effective,
+                    gov_orders, gov_exec_diag = _orders_result(
+                        _build_executable_orders_from_signals(
                             as_of_date=str(as_of_date),
-                            trader_type=str(tr_type) if tr_type else "default",
-                            account_config=account_config if isinstance(account_config, dict) else None,
-                            diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
-                            load_json=try_load_json,
-                        ),
-                        risk_hard_limits=risk_hard_limits,
-                        enable_rebalance=(tr_type is None),
+                            cfg=gov_cfg,
+                            portfolio=portfolio,
+                            shares_by_symbol=dict(shares_by_symbol),
+                            signals=dict(gov_signals or {}),
+                            seat_state_snapshot=_plan_inputs_helper("_build_order_builder_seat_state_snapshot")(
+                                plan_inputs_payload=plan_inputs_effective,
+                                as_of_date=str(as_of_date),
+                                trader_type=str(tr_type) if tr_type else "default",
+                                account_config=account_config if isinstance(account_config, dict) else None,
+                                diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
+                                load_json=try_load_json,
+                            ),
+                            risk_hard_limits=risk_hard_limits,
+                            enable_rebalance=(tr_type is None),
+                        )
                     )
                     if not gov_orders:
                         risk_hard_limits_dict = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
                         risk_status = str(risk_hard_limits_dict.get("status") or "").strip().lower()
                         if risk_status == "risk_blocked":
-                            gov_plan = _build_trading_plan_result(
+                            gov_plan = _trading_plan_from_result(_build_trading_plan_result(
                                 cfg_effective=cfg,
                                 status="risk_blocked",
                                 reason="risk_sell_only_no_executable_orders (tp_v2_team_pipeline:governed)",
                                 portfolio_total_value=portfolio.get("total_value"),
-                            )["trading_plan"]
+                            ))
                         else:
-                            gov_plan = _build_trading_plan_result(
+                            gov_plan = _trading_plan_from_result(_build_trading_plan_result(
                                 cfg_effective=cfg,
                                 status="no_signals",
                                 reason="no_executable_orders (tp_v2_team_pipeline:governed)",
                                 portfolio_total_value=portfolio.get("total_value"),
-                            )["trading_plan"]
+                            ))
                     else:
-                        gov_plan = _build_success_trading_plan_result(
-                            orders=list(gov_orders),
-                            source="signal_converter",
-                        )["trading_plan"]
+                        gov_plan = _trading_plan_from_result(
+                            _build_success_trading_plan_result(
+                                orders=list(gov_orders),
+                                source="signal_converter",
+                            )
+                        )
 
             governed_diagnostics = _attach_governed_artifact_facts_only_diagnostics(
                 plan_diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,

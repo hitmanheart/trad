@@ -103,13 +103,13 @@ class TestEvolutionEnhancementConfig:
                     f"配置节{section_name} 的enabled 字段不是布尔类型"
                 )
 
-    def test_config_manager_singleton(self) -> None:
-        """测试配置管理器单例模式"""
+    def test_config_manager_direct_construction_is_independent(self) -> None:
+        """直接构造配置管理器不再隐式共享同一对象。"""
         manager1 = UnifiedConfigManagerV2()
         manager2 = UnifiedConfigManagerV2()
 
-        # 应该是同一个实例
-        assert manager1 is manager2
+        assert manager1 is not manager2
+        assert manager1.get_evolution_enhancement_config() == manager2.get_evolution_enhancement_config()
 
     def test_config_reload(self) -> None:
         """测试配置重新加载"""

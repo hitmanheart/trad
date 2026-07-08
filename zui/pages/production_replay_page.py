@@ -8,8 +8,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pandas as pd
 import streamlit as st
 
@@ -69,6 +67,10 @@ _WINDOW_RESULT_COLUMN_LABELS: dict[str, str] = {
     "artifact_history": "历史工件路径",
 }
 
+JsonDict = dict[str, object]
+JsonList = list[object]
+JsonRows = list[JsonDict]
+
 
 def _humanize_status(value: object) -> str:
     key = str(value or "").strip().lower()
@@ -107,25 +109,43 @@ def _yes_no_text(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
-def _list_or_empty(value: object) -> list[Any]:
-    return value if isinstance(value, list) else []
+def _list_or_empty(value: object) -> JsonList:
+    return list(value) if isinstance(value, list) else []
 
 
-def _select_options(value: object) -> list[Any]:
-    return value if isinstance(value, list) and value else []
+def _select_options(value: object) -> JsonList:
+    return list(value) if isinstance(value, list) and value else []
 
 
-def _select_index(options: list[Any], selected: object, default: object) -> int:
+def _select_index(options: JsonList, selected: object, default: object) -> int:
     target = str(selected or default)
     values = [str(item) for item in options]
     return values.index(target) if target in values else 0
 
 
-def _build_history_display_df(history_rows: list[dict[str, object]]) -> pd.DataFrame:
+def _safe_int(value: object, *, default: int = 0) -> int:
+    try:
+        if isinstance(value, str):
+            text = value.strip()
+            return int(float(text)) if text else default
+        if isinstance(value, (int, float)):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
+
+
+def _json_rows(value: object) -> JsonRows:
+    return [_dict_or_empty(item) for item in _list_or_empty(value) if isinstance(item, dict)]
+
+
+def _build_history_display_df(history_rows: JsonRows) -> pd.DataFrame:
     hist_df = pd.DataFrame(history_rows)
     if hist_df.empty:
         return hist_df
@@ -139,7 +159,7 @@ def _build_history_display_df(history_rows: list[dict[str, object]]) -> pd.DataF
     return display_df.rename(columns=_HISTORY_COLUMN_LABELS)
 
 
-def _build_window_result_display_df(window_rows: list[dict[str, object]]) -> pd.DataFrame:
+def _build_window_result_display_df(window_rows: JsonRows) -> pd.DataFrame:
     window_df = pd.DataFrame(window_rows)
     if window_df.empty:
         return window_df
@@ -176,7 +196,7 @@ class ProductionReplayPage(ZBasePage):
             "如果你的目标是重置正式模拟账户，请回到 `交易计划` 页使用“正式账户重置”；"
             "不要在这里给正式链临时换账户。"
         )
-        view = build_production_aligned_replay_view_model()
+        view = _dict_or_empty(build_production_aligned_replay_view_model())
         runtime = _dict_or_empty(view.get("runtime"))
         runtime_progress = _dict_or_empty(runtime.get("progress"))
         snapshot_bounds = _dict_or_empty(view.get("snapshot_bounds"))
@@ -256,12 +276,12 @@ class ProductionReplayPage(ZBasePage):
             )
             if str(result.get("status") or "") == "started":
                 st.success(str(result.get("message") or "已启动"))
-                st.write(f"- **后台 PID**：`{int(result.get('pid') or 0)}`")
+                st.write(f"- **后台 PID**：`{_safe_int(result.get('pid'))}`")
                 st.write(f"- **日志文件**：`{_text_or_dash(result.get('log_path'))}`")
             elif str(result.get("status") or "") == "busy":
                 st.warning(str(result.get("message") or "已有任务运行中"))
             else:
-                for item in list(result.get("issues") or []):
+                for item in _list_or_empty(result.get("issues")):
                     st.error(str(item))
 
         st.markdown("### 当前运行态")
@@ -272,10 +292,10 @@ class ProductionReplayPage(ZBasePage):
         st.write(f"- **结果状态**：`{_humanize_status(runtime.get('result_status') or '')}`")
         st.write(f"- **结果原因**：`{_text_or_dash(runtime.get('result_reason'))}`")
         if runtime_progress:
-            completed_days = int(runtime_progress.get("completed_days") or 0)
-            total_days = int(runtime_progress.get("total_days") or 0)
-            completed_windows = int(runtime_progress.get("completed_windows") or 0)
-            total_windows = int(runtime_progress.get("total_windows") or 0)
+            completed_days = _safe_int(runtime_progress.get("completed_days"))
+            total_days = _safe_int(runtime_progress.get("total_days"))
+            completed_windows = _safe_int(runtime_progress.get("completed_windows"))
+            total_windows = _safe_int(runtime_progress.get("total_windows"))
             eta_seconds = runtime_progress.get("eta_seconds")
             if total_days > 0:
                 st.progress(min(1.0, float(completed_days / max(total_days, 1))))
@@ -283,13 +303,13 @@ class ProductionReplayPage(ZBasePage):
             if total_windows > 0:
                 st.write(f"- **窗口进度**：`{completed_windows}/{total_windows}`")
             if eta_seconds is not None:
-                st.write(f"- **预计剩余时间（秒）**：`{int(eta_seconds)}`")
+                st.write(f"- **预计剩余时间（秒）**：`{_safe_int(eta_seconds)}`")
             if str(runtime_progress.get("current_day") or "").strip():
                 st.write(f"- **当前交易日**：`{_text_or_dash(runtime_progress.get('current_day'))}`")
             if str(runtime_progress.get("current_window_end") or "").strip():
                 st.write(f"- **当前窗口终点**：`{_text_or_dash(runtime_progress.get('current_window_end'))}`")
 
-        history_rows = list(view.get("history_rows") or [])
+        history_rows = _json_rows(view.get("history_rows"))
         st.markdown("### 历史记录")
         if history_rows:
             hist_df = _build_history_display_df(history_rows)
@@ -328,7 +348,7 @@ class ProductionReplayPage(ZBasePage):
                     index=0,
                 )
                 selected_path = next((path for label, path in history_options if label == selected_label), "")
-                detail = build_production_aligned_replay_report_detail(selected_path)
+                detail = _dict_or_empty(build_production_aligned_replay_report_detail(selected_path))
 
                 st.markdown("### 历史结果详情")
                 st.write(f"- **结果状态**：`{_humanize_status(detail.get('result_status') or 'unknown')}`")
@@ -338,11 +358,11 @@ class ProductionReplayPage(ZBasePage):
                 st.write(f"- **示例窗口终点**：`{_text_or_dash(detail.get('sample_window_end'))}`")
                 st.write(
                     f"- **近20交易日口径可比较角色数**："
-                    f"`{int(detail.get('compare_available_role_count') or 0)}`"
+                    f"`{_safe_int(detail.get('compare_available_role_count'))}`"
                 )
                 st.write(f"- **离线评估结果文件**：`{_text_or_dash(detail.get('offline_eval_artifact_history_path'))}`")
 
-                window_rows = list(detail.get("window_rows") or [])
+                window_rows = _json_rows(detail.get("window_rows"))
                 if window_rows:
                     st.markdown("**窗口级结果**")
                     st.dataframe(
@@ -351,15 +371,17 @@ class ProductionReplayPage(ZBasePage):
                         hide_index=True,
                     )
 
-                compare_rows = list(detail.get("compare_rows") or [])
+                compare_rows = _json_rows(detail.get("compare_rows"))
                 if compare_rows:
                     st.markdown("**五路整体对比（default + 4 个 Trader）**")
                     st.caption(
-                        f"人话：下面统一按近 {int(detail.get('compare_horizon_days') or 20)} 个交易日正式回放口径比较谁最终更赚钱；这里的收益是最终净结果，按当前正式成本模型已包含费用/滑点影响。"
+                        f"人话：下面统一按近 {_safe_int(detail.get('compare_horizon_days'), default=20)} "
+                        "个交易日正式回放口径比较谁最终更赚钱；这里的收益是最终净结果，"
+                        "按当前正式成本模型已包含费用/滑点影响。"
                     )
                     st.dataframe(pd.DataFrame(compare_rows), use_container_width=True, hide_index=True)
 
-                curve_rows = list(detail.get("curve_rows") or [])
+                curve_rows = _json_rows(detail.get("curve_rows"))
                 if curve_rows:
                     curve_df = pd.DataFrame(curve_rows)
                     role_options = list(curve_df["role"].dropna().unique())
@@ -376,7 +398,7 @@ class ProductionReplayPage(ZBasePage):
                             values="cumulative_return",
                         )
                         st.markdown(
-                            f"**近{int(detail.get('compare_horizon_days') or 20)}交易日累计收益折线**"
+                            f"**近{_safe_int(detail.get('compare_horizon_days'), default=20)}交易日累计收益折线**"
                         )
                         st.line_chart(chart_df, use_container_width=True)
                     else:

@@ -15,6 +15,7 @@ from zservices.visualization.visualization_service import (
 from zservices.visualization.visualization_service_factory import (
     VisualizationServiceFactory,
     get_visualization_service_factory,
+    reset_visualization_service_factory_for_tests,
 )
 
 
@@ -25,9 +26,7 @@ class TestVisualizationServiceFactory(BaseTestCase):
         """Test setup"""
         super().setup_method(method)
 
-        # Reset factory instance
-        if hasattr(VisualizationServiceFactory, "_instance"):
-            VisualizationServiceFactory._instance = None
+        reset_visualization_service_factory_for_tests()
 
         # Create test configuration
         self.test_config = {
@@ -47,10 +46,16 @@ class TestVisualizationServiceFactory(BaseTestCase):
         factory = VisualizationServiceFactory()
         self.assertIsInstance(factory, SingletonFactory)
 
-    def test_factory_singleton_behavior(self):
-        """Test factory singleton behavior"""
+    def test_direct_factory_construction_is_independent(self):
+        """Direct factory construction no longer hides a process singleton."""
         factory1 = VisualizationServiceFactory()
         factory2 = VisualizationServiceFactory()
+        self.assertIsNot(factory1, factory2)
+
+    def test_public_factory_getter_keeps_shared_default(self):
+        """Public getter remains the shared default factory entry."""
+        factory1 = get_visualization_service_factory()
+        factory2 = get_visualization_service_factory()
         self.assertIs(factory1, factory2)
 
     @patch("zservices.visualization.visualization_service_factory.get_config_manager")
@@ -174,10 +179,6 @@ class TestVisualizationServiceFactory(BaseTestCase):
         for config in configs:
             self.mock_config_manager.get_config.return_value = config
             mock_get_config_manager.return_value = self.mock_config_manager
-
-            # Reset factory for each test
-            if hasattr(VisualizationServiceFactory, "_instance"):
-                VisualizationServiceFactory._instance = None
 
             factory = VisualizationServiceFactory()
             service = factory.create_service()

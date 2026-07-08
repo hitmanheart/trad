@@ -6,7 +6,10 @@
 import logging
 from collections.abc import Callable, Mapping
 from threading import RLock
-from typing import TYPE_CHECKING, ClassVar, Protocol, cast, overload
+from typing import TYPE_CHECKING, Protocol, cast
+
+from zinfra.di.bootstrap import get_container
+from zinfra.di.container import LifecycleScope
 
 if TYPE_CHECKING:
     from zinfra.base.factory_base import SingletonFactory
@@ -36,53 +39,6 @@ def _dict_value(value: object) -> JsonDict:
     return {str(key): item for key, item in value.items()}
 
 
-class _HybridManagerGetInstance:
-    @overload
-    def __get__(
-        self,
-        obj: None,
-        objtype: type["VisualizationManagerFactory"],
-    ) -> Callable[..., "VisualizationManagerFactory"]: ...
-
-    @overload
-    def __get__(
-        self,
-        obj: "VisualizationManagerFactory",
-        objtype: type["VisualizationManagerFactory"] | None = None,
-    ) -> Callable[..., "VisualizationManager | None"]: ...
-
-    def __get__(
-        self,
-        obj: "VisualizationManagerFactory | None",
-        objtype: type["VisualizationManagerFactory"] | None = None,
-    ) -> Callable[..., "VisualizationManagerFactory"] | Callable[..., "VisualizationManager | None"]:
-        if obj is None:
-
-            def _get_factory_singleton(
-                key: str | None = None,
-                create_if_not_exists: bool = True,
-                **kwargs: object,
-            ) -> "VisualizationManagerFactory":
-                cls = objtype
-                if cls is None:
-                    raise TypeError("get_instance descriptor requires owner class")
-                factory = cls._get_factory_singleton()
-                if key is not None:
-                    return cast("VisualizationManagerFactory", factory.get_or_create_instance(key, create_if_not_exists, **kwargs))
-                return factory
-
-            return _get_factory_singleton
-
-        def _get_manager_instance(
-            key: str = "default",
-            create_if_not_exists: bool = True,
-            **kwargs: object,
-        ) -> "VisualizationManager | None":
-            return obj.get_or_create_instance(key, create_if_not_exists, **kwargs)
-
-        return _get_manager_instance
-
-
 class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
     """可视化管理器工厂
 
@@ -91,10 +47,6 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
     - 依赖注入和配置管理
     - 管理器实例的生命周期管理
     """
-
-    _instance: ClassVar["VisualizationManagerFactory | None"] = None
-    _instance_lock = RLock()
-    get_instance: ClassVar[_HybridManagerGetInstance]
 
     def __init__(
         self,
@@ -107,16 +59,6 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
         from .visualization_manager import VisualizationManager
 
         self.register("default", VisualizationManager)
-
-    @classmethod
-    def _get_factory_singleton(cls) -> "VisualizationManagerFactory":
-        if cls._instance is None:
-            with cls._instance_lock:
-                if cls._instance is None:
-                    cls._instance = cls()
-        return cls._instance
-
-    get_instance = _HybridManagerGetInstance()
 
     def get_or_create_instance(
         self,
@@ -366,15 +308,49 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
         }
 
 
+_visualization_manager_factory_lock = RLock()
+_VISUALIZATION_MANAGER_FACTORY_KEY = "zservices.visualization.VisualizationManagerFactory"
+
+
+def _register_visualization_manager_factory() -> None:
+    get_container().register_factory(
+        _VISUALIZATION_MANAGER_FACTORY_KEY,
+        lambda _container: VisualizationManagerFactory(),
+        scope=LifecycleScope.SINGLETON,
+        allow_override=True,
+    )
+
+
 # 便捷函数
 def get_visualization_manager_factory() -> "VisualizationManagerFactory":
-    """获取可视化管理器工厂实例
+    """获取模块默认可视化管理器工厂实例
 
     Returns:
-        可视化管理器工厂单例
+        可视化管理器工厂实例
 
     """
-    return VisualizationManagerFactory.get_instance()
+    container = get_container()
+
+    if not container.is_registered(_VISUALIZATION_MANAGER_FACTORY_KEY):
+        with _visualization_manager_factory_lock:
+            if not container.is_registered(_VISUALIZATION_MANAGER_FACTORY_KEY):
+                _register_visualization_manager_factory()
+    return cast(VisualizationManagerFactory, container.resolve(_VISUALIZATION_MANAGER_FACTORY_KEY))
+
+
+def reset_visualization_manager_factory_for_tests() -> None:
+    """重置模块默认工厂，仅供测试隔离使用。"""
+    container = get_container()
+
+    with _visualization_manager_factory_lock:
+        existing = (
+            container.try_resolve(_VISUALIZATION_MANAGER_FACTORY_KEY)
+            if container.is_registered(_VISUALIZATION_MANAGER_FACTORY_KEY)
+            else None
+        )
+        if isinstance(existing, VisualizationManagerFactory):
+            existing.reset_manager()
+        _register_visualization_manager_factory()
 
 
 def get_visualization_manager(

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import streamlit as st
@@ -45,6 +44,7 @@ _SERVICE_COLUMN_LABELS: dict[str, str] = {
     "restart_policy": "重启策略",
     "error_message": "错误信息",
 }
+JsonDict = dict[str, object]
 
 
 def _humanize_status(value: object) -> str:
@@ -71,7 +71,7 @@ def get_service_manager():
 class BackgroundServicePage(BasePage):
     """后台服务管理页面（真实状态优先）。"""
 
-    def __init__(self, metadata: dict[str, Any] | None = None) -> None:
+    def __init__(self, metadata: JsonDict | None = None) -> None:
         super().__init__(page_name="background_service", title="⚙️ 后台服务")
         self.metadata = metadata or {}
 

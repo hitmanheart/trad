@@ -478,9 +478,9 @@ _PERFORMANCE_COORDINATOR_KEY = "zinfra.web_performance.PerformanceCoordinator"
 
 def get_performance_coordinator(config: dict[str, Any] | None = None) -> PerformanceCoordinator:
     """获取性能协调器单例实例"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _PERFORMANCE_COORDINATOR_KEY,
         lambda: PerformanceCoordinator(config),
     )

@@ -11,7 +11,6 @@ Test core functionality of data loader factory pattern:
 import logging
 import threading
 import unittest
-from typing import Protocol, cast
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -24,18 +23,10 @@ from zinfra.persistence.data_loader_factory import (
 )
 
 
-class _DataLoaderFactoryHolderProtocol(Protocol):
-    factory: DataLoaderFactory | None
-
-
 def _reset_data_loader_factory_singleton() -> None:
     import zinfra.persistence.data_loader_factory as factory_module
 
-    holder = cast(
-        _DataLoaderFactoryHolderProtocol,
-        factory_module._DATA_LOADER_FACTORY_HOLDER,
-    )
-    holder.factory = None
+    factory_module._data_loader_factory = None
 
 
 class MockDataLoader(BaseDataLoader):

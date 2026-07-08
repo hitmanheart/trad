@@ -197,15 +197,13 @@ class DataConsistencyManager:
         return report
 
 
-class _DataConsistencyManagerHolder:
-    manager: DataConsistencyManager | None = None
-
-
-_DATA_CONSISTENCY_MANAGER_HOLDER = _DataConsistencyManagerHolder()
+_data_consistency_manager: DataConsistencyManager | None = None
 
 
 def get_data_consistency_manager() -> DataConsistencyManager:
     """获取全局数据一致性管理器实例"""
-    if _DATA_CONSISTENCY_MANAGER_HOLDER.manager is None:
-        _DATA_CONSISTENCY_MANAGER_HOLDER.manager = DataConsistencyManager()
-    return _DATA_CONSISTENCY_MANAGER_HOLDER.manager
+    global _data_consistency_manager
+
+    if _data_consistency_manager is None:
+        _data_consistency_manager = DataConsistencyManager()
+    return _data_consistency_manager

@@ -5,10 +5,12 @@
 """
 
 import threading
-from collections.abc import Callable, Mapping
-from typing import TYPE_CHECKING, ClassVar, Protocol, cast, overload
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Protocol, cast
 
 from zinfra.base.factory_base import SingletonFactory
+from zinfra.di.bootstrap import get_container
+from zinfra.di.container import LifecycleScope
 
 if TYPE_CHECKING:
     from config.unified_config_v2 import UnifiedConfigManagerV2
@@ -39,62 +41,6 @@ def get_config_manager() -> "UnifiedConfigManagerV2":
     return _config_manager
 
 
-class _HybridGetInstance:
-    """让同名 get_instance 同时满足：
-
-    - `VisualizationServiceFactory.get_instance()` 返回工厂单例（测试契约要求）；
-    - `factory.get_instance()` 返回服务实例（测试契约要求）。
-
-    说明：使用 descriptor 避免与 BaseFactory.get_instance(key, ...) 语义冲突。
-    """
-
-    @overload
-    def __get__(
-        self,
-        obj: None,
-        objtype: type["VisualizationServiceFactory"],
-    ) -> Callable[[], "VisualizationServiceFactory"]: ...
-
-    @overload
-    def __get__(
-        self,
-        obj: "VisualizationServiceFactory",
-        objtype: type["VisualizationServiceFactory"] | None = None,
-    ) -> Callable[..., _VisualizationServiceLike]: ...
-
-    def __get__(
-        self,
-        obj: "VisualizationServiceFactory | None",
-        objtype: type["VisualizationServiceFactory"] | None = None,
-    ) -> Callable[[], "VisualizationServiceFactory"] | Callable[..., _VisualizationServiceLike]:
-        # class access: VisualizationServiceFactory.get_instance()
-        if obj is None:
-
-            def _get_factory_singleton() -> "VisualizationServiceFactory":
-                cls = objtype
-                if cls is None:
-                    raise TypeError("get_instance descriptor requires owner class")
-                if cls._instance is None:
-                    cls._instance = cls()
-                return cls._instance
-
-            return _get_factory_singleton
-
-        # instance access: factory.get_instance()
-        def _get_service_instance(
-            self: object | None = None,
-            config: Mapping[str, object] | None = None,
-            config_manager: _ConfigManagerLike | None = None,
-            **kwargs: object,
-        ) -> _VisualizationServiceLike:
-            factory = obj
-            return factory.get_or_create_service(
-                config=config, config_manager=config_manager, **kwargs
-            )
-
-        return _get_service_instance
-
-
 class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
     """可视化服务工厂类
 
@@ -103,9 +49,6 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
     - 依赖注入管理
     - 服务生命周期管理
     """
-
-    _instance: ClassVar["VisualizationServiceFactory | None"] = None
-    get_instance: ClassVar[_HybridGetInstance]
 
     def __init__(self) -> None:
         """初始化可视化服务工厂
@@ -122,15 +65,6 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
         self._service: _VisualizationServiceLike | None = None
         self._service_lock = threading.Lock()
         self._factory_initialized = True
-
-    def __new__(cls, *args: object, **kwargs: object) -> "VisualizationServiceFactory":
-        # 工厂本身单例（测试契约期望 `VisualizationServiceFactory()` 返回同一实例）
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
-
-    # 注意：这里用 descriptor 覆盖 BaseFactory.get_instance(key, ...) 的含义，满足历史契约测试
-    get_instance = _HybridGetInstance()
 
     def get_or_create_service(
         self,
@@ -192,7 +126,7 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
                     cfg = None
 
             # 已经显式加载了 cfg，避免 service 侧再次读取配置造成重复 get_config 调用
-            service = self.get_instance(config=cfg, config_manager=None)
+            service = self.get_or_create_service(config=cfg, config_manager=None)
             self._service = service
             return service
 
@@ -390,11 +324,45 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
             self._logger.error("可视化服务工厂清理失败: %s", e)
 
 
+_visualization_service_factory_lock = threading.Lock()
+_VISUALIZATION_SERVICE_FACTORY_KEY = "zservices.visualization.VisualizationServiceFactory"
+
+
+def _register_visualization_service_factory() -> None:
+    get_container().register_factory(
+        _VISUALIZATION_SERVICE_FACTORY_KEY,
+        lambda _container: VisualizationServiceFactory(),
+        scope=LifecycleScope.SINGLETON,
+        allow_override=True,
+    )
+
+
 # 便捷函数
 def get_visualization_service_factory() -> VisualizationServiceFactory:
-    """获取可视化服务工厂实例
+    """获取模块默认可视化服务工厂实例
 
     Returns:
         可视化服务工厂实例
     """
-    return VisualizationServiceFactory.get_instance()
+    container = get_container()
+
+    if not container.is_registered(_VISUALIZATION_SERVICE_FACTORY_KEY):
+        with _visualization_service_factory_lock:
+            if not container.is_registered(_VISUALIZATION_SERVICE_FACTORY_KEY):
+                _register_visualization_service_factory()
+    return cast(VisualizationServiceFactory, container.resolve(_VISUALIZATION_SERVICE_FACTORY_KEY))
+
+
+def reset_visualization_service_factory_for_tests() -> None:
+    """重置模块默认工厂，仅供测试隔离使用。"""
+    container = get_container()
+
+    with _visualization_service_factory_lock:
+        existing = (
+            container.try_resolve(_VISUALIZATION_SERVICE_FACTORY_KEY)
+            if container.is_registered(_VISUALIZATION_SERVICE_FACTORY_KEY)
+            else None
+        )
+        if isinstance(existing, VisualizationServiceFactory):
+            existing.cleanup()
+        _register_visualization_service_factory()

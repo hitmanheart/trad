@@ -7,7 +7,7 @@
 
 import logging
 from threading import Lock
-from typing import Any, Optional
+from typing import Any
 
 from config.unified_config_v2 import get_data_source_config
 from trad_data.loader.data_loader import DataLoader
@@ -33,29 +33,18 @@ def _require_data_loader(value: object) -> DataLoader:
 class StockPoolManagerFactory:
     """股票池管理器工厂类
 
-    采用单例模式管理StockPoolManager实例，
-    确保DataLoader正确注入和配置统一。
+    管理StockPoolManager实例，确保DataLoader正确注入和配置统一。
+    模块级 `get_stock_pool_manager_factory()` 提供共享默认工厂。
     """
-
-    _instance: Optional["StockPoolManagerFactory"] = None
-    _lock = Lock()
-    _stock_pool_manager: StockPoolManager | None = None
-    _data_loader: DataLoader | None = None
-
-    def __new__(cls) -> "StockPoolManagerFactory":
-        """单例模式实现"""
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-        return cls._instance
 
     def __init__(self) -> None:
         """初始化工厂"""
-        if not hasattr(self, "_initialized"):
-            self.logger = logging.getLogger(self.__class__.__name__)
-            self._initialized = True
-            self.logger.info("StockPoolManagerFactory 初始化完成")
+        self.logger = logging.getLogger(self.__class__.__name__)
+        self._lock = Lock()
+        self._stock_pool_manager: StockPoolManager | None = None
+        self._data_loader: DataLoader | None = None
+        self._initialized = True
+        self.logger.info("StockPoolManagerFactory 初始化完成")
 
     def create(
         self, config_manager: object | None = None, force_recreate: bool = False
@@ -206,6 +195,11 @@ class StockPoolManagerFactory:
 
         return self._data_loader
 
+    def get_existing_stock_pool_manager(self) -> StockPoolManager | None:
+        """返回已创建的 StockPoolManager；不会触发新建。"""
+        with self._lock:
+            return self._stock_pool_manager
+
     def reset(self) -> None:
         """重置工厂状态（主要用于测试）
 
@@ -229,15 +223,8 @@ class StockPoolManagerFactory:
             "factory_initialized": hasattr(self, "_initialized"),
         }
 
-    @classmethod
-    def get_instance(cls) -> "StockPoolManagerFactory":
-        """获取工厂单例实例（类方法）
-
-        Returns:
-            StockPoolManagerFactory实例
-
-        """
-        return cls()
+_stock_pool_manager_factory: StockPoolManagerFactory | None = None
+_factory_lock = Lock()
 
 
 def get_stock_pool_manager_factory() -> StockPoolManagerFactory:
@@ -247,7 +234,13 @@ def get_stock_pool_manager_factory() -> StockPoolManagerFactory:
         StockPoolManagerFactory实例
 
     """
-    return StockPoolManagerFactory.get_instance()
+    global _stock_pool_manager_factory
+
+    if _stock_pool_manager_factory is None:
+        with _factory_lock:
+            if _stock_pool_manager_factory is None:
+                _stock_pool_manager_factory = StockPoolManagerFactory()
+    return _stock_pool_manager_factory
 
 
 def get_configured_stock_pool_manager(config_manager: object | None = None) -> StockPoolManager:
@@ -266,6 +259,9 @@ def get_configured_stock_pool_manager(config_manager: object | None = None) -> S
 
 def reset_factory() -> None:
     """重置工厂状态（主要用于测试）"""
-    factory = StockPoolManagerFactory._instance
+    global _stock_pool_manager_factory
+
+    factory = _stock_pool_manager_factory
     if factory is not None:
         factory.reset()
+    _stock_pool_manager_factory = None

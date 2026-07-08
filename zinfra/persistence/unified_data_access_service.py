@@ -459,13 +459,11 @@ class UnifiedDataAccessService:
         return 0.0
 
 
-class _UnifiedDataServiceHolder:
-    service: UnifiedDataAccessService | None = None
-
-
-_UNIFIED_DATA_SERVICE_HOLDER = _UnifiedDataServiceHolder()
+_unified_data_service: UnifiedDataAccessService | None = None
 
 
 def set_unified_data_service(service: UnifiedDataAccessService) -> None:
     """设置全局统一数据访问服务实例"""
-    _UNIFIED_DATA_SERVICE_HOLDER.service = service
+    global _unified_data_service
+
+    _unified_data_service = service

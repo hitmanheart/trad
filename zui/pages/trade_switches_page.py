@@ -14,7 +14,7 @@ import importlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import pandas as pd
 import streamlit as st
@@ -38,8 +38,18 @@ except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, Att
 
 logger = get_logger(__name__)
 
+JsonDict = dict[str, object]
+JsonList = list[object]
+JsonRows = list[JsonDict]
 
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+
+def _as_json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _try_read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -47,12 +57,12 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
         if not raw:
             return None
         obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
+        return _as_json_dict(obj) if isinstance(obj, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _get_raw_config() -> dict[str, Any]:
+def _get_raw_config() -> JsonDict:
     """SSOT: config/config.json via unified_config manager (deepcopy)."""
     try:
         if _unified_config_v2 is None:
@@ -60,7 +70,7 @@ def _get_raw_config() -> dict[str, Any]:
 
         config_module = cast(_UnifiedConfigV2Like, _unified_config_v2)
         raw = config_module.get_raw_config_data()
-        return raw if isinstance(raw, dict) else {}
+        return _as_json_dict(raw)
     except (ImportError, OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as exc:
         logger.warning("读取 raw config 失败: %s", exc)
         return {}
@@ -77,7 +87,7 @@ def _get_config_value(key_path: str, default: object = None) -> object:
         return default
 
 
-def _has_key(raw: dict[str, Any], key_path: str) -> bool:
+def _has_key(raw: JsonDict, key_path: str) -> bool:
     cur: object = raw
     for part in str(key_path).split("."):
         if not isinstance(cur, dict) or part not in cur:
@@ -95,7 +105,7 @@ class SwitchRow:
     notes: str
 
 
-def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
+def _build_switch_rows(raw_cfg: JsonDict) -> list[SwitchRow]:
     def _v(key: str, default: object) -> object:
         return _get_config_value(key, default)
 
@@ -144,7 +154,7 @@ def _build_switch_rows(raw_cfg: dict[str, Any]) -> list[SwitchRow]:
     return rows
 
 
-def _load_latest_default_plan() -> tuple[str | None, dict[str, Any] | None, dict[str, Any] | None]:
+def _load_latest_default_plan() -> tuple[str | None, JsonDict | None, JsonDict | None]:
     """Load latest reports/trader_plans/<day>/formal team plan (facts-only)."""
     from zui.services.trading_plan_read_model import resolve_current_formal_team_plan_path
 
@@ -226,12 +236,12 @@ def _to_float(value: object) -> float | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return _as_json_dict(value)
 
 
-def _list_or_empty(value: object) -> list[Any]:
-    return value if isinstance(value, list) else []
+def _list_or_empty(value: object) -> JsonList:
+    return list(value) if isinstance(value, list) else []
 
 
 def _humanize_plan_status(status: object) -> str:
@@ -306,9 +316,9 @@ def _humanize_market_env_mode(mode: object) -> str:
 
 def _build_runtime_fact_rows(
     *,
-    policy: dict[str, Any] | None,
-    offline_eval: dict[str, Any] | None,
-    weights: dict[str, Any] | None,
+    policy: JsonDict | None,
+    offline_eval: JsonDict | None,
+    weights: JsonDict | None,
 ) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     rows.append(
@@ -372,11 +382,11 @@ def _build_runtime_fact_rows(
 
 def _build_default_plan_readable_snapshot(
     day: str,
-    plan: dict[str, Any],
+    plan: JsonDict,
     *,
     stock_name_map: dict[str, str] | None = None,
-    formal_plan_status: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    formal_plan_status: JsonDict | None = None,
+) -> JsonDict:
     formal_status = formal_plan_status if isinstance(formal_plan_status, dict) else {}
     trading_plan = _dict_or_empty(plan.get("trading_plan"))
     diagnostics = _dict_or_empty(plan.get("diagnostics"))
@@ -452,7 +462,7 @@ def _build_default_plan_readable_snapshot(
             }
         )
 
-    order_rows: list[dict[str, Any]] = []
+    order_rows: JsonRows = []
     name_map = stock_name_map if isinstance(stock_name_map, dict) else {}
     for row in orders[:12]:
         if not isinstance(row, dict):
@@ -578,8 +588,9 @@ class TradeSwitchesPage(ZBasePage):
             stock_name_map=_load_stock_name_map_for_ui(),
             formal_plan_status=formal_plan_status,
         )
-        st.dataframe(pd.DataFrame(readable["summary_rows"]), use_container_width=True, hide_index=True)
-        order_rows = readable.get("order_rows") if isinstance(readable.get("order_rows"), list) else []
+        summary_rows = [_dict_or_empty(row) for row in _list_or_empty(readable.get("summary_rows"))]
+        st.dataframe(pd.DataFrame(summary_rows), use_container_width=True, hide_index=True)
+        order_rows = [_dict_or_empty(row) for row in _list_or_empty(readable.get("order_rows"))]
         if order_rows:
             st.markdown("**订单预览（最多 12 条）**")
             st.dataframe(pd.DataFrame(order_rows), use_container_width=True, hide_index=True)

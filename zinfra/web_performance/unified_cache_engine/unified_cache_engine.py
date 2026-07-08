@@ -694,9 +694,9 @@ _UNIFIED_CACHE_ENGINE_KEY = "zinfra.web_performance.UnifiedCacheEngine"
 
 def get_unified_cache_engine() -> UnifiedCacheEngine:
     """获取统一缓存引擎的全局实例"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _UNIFIED_CACHE_ENGINE_KEY,
         UnifiedCacheEngine,
     )
@@ -704,12 +704,12 @@ def get_unified_cache_engine() -> UnifiedCacheEngine:
 
 def reset_unified_cache_engine() -> None:
     """重置统一缓存引擎实例（主要用于测试）"""
-    from zinfra.web_performance.di_singletons import reset_singleton
+    from zinfra.web_performance.di_lifecycle import reset_container_singleton
 
     def cleanup_engine(engine: UnifiedCacheEngine) -> None:
         engine.clear()
 
-    reset_singleton(
+    reset_container_singleton(
         _UNIFIED_CACHE_ENGINE_KEY,
         UnifiedCacheEngine,
         cleanup=cleanup_engine,

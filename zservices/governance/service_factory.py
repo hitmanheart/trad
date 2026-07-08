@@ -520,11 +520,7 @@ class ServiceGovernanceFactory:
             raise
 
 
-class _ServiceFactoryHolder:
-    factory: ServiceGovernanceFactory | None = None
-
-
-_SERVICE_FACTORY_HOLDER = _ServiceFactoryHolder()
+_service_factory: ServiceGovernanceFactory | None = None
 
 
 def get_service_factory() -> ServiceGovernanceFactory:
@@ -534,15 +530,19 @@ def get_service_factory() -> ServiceGovernanceFactory:
         服务工厂实例
 
     """
-    if _SERVICE_FACTORY_HOLDER.factory is None:
-        _SERVICE_FACTORY_HOLDER.factory = ServiceGovernanceFactory()
+    global _service_factory
 
-    return _SERVICE_FACTORY_HOLDER.factory
+    if _service_factory is None:
+        _service_factory = ServiceGovernanceFactory()
+
+    return _service_factory
 
 
 def reset_service_factory() -> None:
     """重置全局服务工厂（主要用于测试）"""
-    if _SERVICE_FACTORY_HOLDER.factory:
-        _SERVICE_FACTORY_HOLDER.factory.shutdown()
+    global _service_factory
 
-    _SERVICE_FACTORY_HOLDER.factory = None
+    if _service_factory:
+        _service_factory.shutdown()
+
+    _service_factory = None

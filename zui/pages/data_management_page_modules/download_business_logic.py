@@ -8,6 +8,7 @@
 """
 
 import traceback
+from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Protocol, cast
 
@@ -30,16 +31,12 @@ class _StockPoolManagerFactoryInstance(Protocol):
     def get_stock_pool_manager(self, config_manager: object | None = None) -> _StockPoolManager: ...
 
 
-class _StockPoolManagerFactoryClass(Protocol):
-    def get_instance(self) -> _StockPoolManagerFactoryInstance: ...
-
-
 try:
-    from trad_data.stock_pool_factory import StockPoolManagerFactory as _RuntimeStockPoolManagerFactory
+    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    _STOCK_POOL_MANAGER_FACTORY: object = None
+    _GET_STOCK_POOL_MANAGER_FACTORY: object = None
 else:
-    _STOCK_POOL_MANAGER_FACTORY = _RuntimeStockPoolManagerFactory
+    _GET_STOCK_POOL_MANAGER_FACTORY = get_stock_pool_manager_factory
 
 _module_logger = get_logger(__name__)
 DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS = (
@@ -60,12 +57,15 @@ def get_stock_symbols_for_download() -> list[str]:
         股票代码列表
     """
     try:
-        if _STOCK_POOL_MANAGER_FACTORY is None:
+        if _GET_STOCK_POOL_MANAGER_FACTORY is None:
             raise ImportError("trad_data.stock_pool_factory unavailable")
 
         _module_logger.info("🔍 开始获取股票代码...")
-        factory_cls = cast(_StockPoolManagerFactoryClass, _STOCK_POOL_MANAGER_FACTORY)
-        factory = factory_cls.get_instance()
+        factory_getter = cast(
+            Callable[[], _StockPoolManagerFactoryInstance],
+            _GET_STOCK_POOL_MANAGER_FACTORY,
+        )
+        factory = factory_getter()
         _module_logger.info("✅ 工厂状态 = %s", factory.get_status())
 
         spm = factory.get_stock_pool_manager(config_manager=None)

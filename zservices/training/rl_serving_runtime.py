@@ -13,7 +13,7 @@ import json
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex, SupportsInt
+from typing import Any, Protocol, SupportsFloat, SupportsIndex, SupportsInt, runtime_checkable
 
 import pandas as pd
 
@@ -116,6 +116,12 @@ _RESEARCH_CANDIDATE_BEHAVIOR_EXCEPTIONS = (
 )
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+SymbolDataFrames = dict[str, pd.DataFrame]
+
+
+@runtime_checkable
+class _PredictModel(Protocol):
+    def predict(self, observation: object, *, deterministic: bool) -> tuple[object, object]: ...
 
 
 def _safe_float(value: object, default: float = 0.0) -> float:
@@ -165,22 +171,20 @@ def _round_shadow_value(value: object) -> object:
     return value
 
 
-def _clone_symbol_to_df_frames(symbol_to_df: dict[str, Any] | None) -> dict[str, Any]:
+def _clone_symbol_to_df_frames(symbol_to_df: Mapping[str, pd.DataFrame] | None) -> SymbolDataFrames:
     frames = dict(symbol_to_df or {})
-    cloned: dict[str, Any] = {}
+    cloned: SymbolDataFrames = {}
     for sym, value in frames.items():
         if isinstance(value, pd.DataFrame):
             cloned[str(sym)] = value.copy(deep=True)
-        else:
-            cloned[str(sym)] = value
     return cloned
 
 
 def _attach_distribution_risk_candidate_features_for_serving(
     *,
-    symbol_to_df: dict[str, Any],
+    symbol_to_df: Mapping[str, pd.DataFrame],
     runtime_root: str | Path,
-) -> dict[str, Any]:
+) -> SymbolDataFrames:
     try:
         from zservices.providers.distribution_risk_feature_provider import (
             DistributionRiskFeatureProvider,
@@ -623,7 +627,7 @@ def _validate_formal_serving_observation_schema(*, signature_summary: JsonDict) 
         )
 
 
-def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, Any]:
+def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> JsonDict:
     entry = _load_incumbent_entry(trader_type=str(trader_type), registry_path=registry_path)
     manifest_raw = str(entry.get("manifest_path") or "").strip()
     if not manifest_raw:
@@ -712,23 +716,26 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
 
 def _build_runtime_env(
     *,
-    bundle: dict[str, Any],
+    bundle: Mapping[str, object],
     active_symbols: list[str],
     symbol_to_df: dict[str, pd.DataFrame],
     initial_balance: float,
 ) -> _SeatPortfolioEnv:
-    meta = dict(bundle.get("meta") or {})
+    meta = _as_dict(bundle.get("meta"))
+    entry = _as_dict(bundle.get("entry"))
+    observation_contract = _as_dict(bundle.get("observation_contract"))
+    seat_target_position_buckets = _list_or_empty(bundle.get("seat_target_position_buckets"))
     observation_switches = _resolve_serving_observation_switches(
         meta=dict(meta),
-        observation_contract=dict(bundle.get("observation_contract") or {}),
+        observation_contract=dict(observation_contract),
     )
     env = _SeatPortfolioEnv(
         symbol_to_df={str(sym): symbol_to_df[str(sym)] for sym in active_symbols},
-        window_size=max(1, int(meta.get("window_size") or 20)),
+        window_size=max(1, _safe_int_or_default(meta.get("window_size"), 20)),
         initial_balance=float(max(1.0, float(initial_balance or 1.0))),
-        trader_id=f"{str(bundle.get('entry', {}).get('trader_type') or 'unknown')}_rl_serving",
-        seed=int(meta.get("seed") or 42),
-        seat_symbol_count=int(bundle.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT),
+        trader_id=f"{str(entry.get('trader_type') or 'unknown')}_rl_serving",
+        seed=_safe_int_or_default(meta.get("seed"), 42),
+        seat_symbol_count=_safe_int_or_default(bundle.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT),
         action_space_family=str(bundle.get("action_space_family") or ""),
         disable_dynamic_risk_scaling=bool(meta.get("disable_dynamic_risk_scaling", False)),
         enable_fundamental=bool(observation_switches.get("enable_fundamental")),
@@ -745,10 +752,10 @@ def _build_runtime_env(
             observation_switches.get("enable_distribution_risk_candidate_features")
         ),
         reward_mode=str(meta.get("reward_mode") or "net_fee"),
-        turnover_penalty_coef=float(meta.get("turnover_penalty_coef") or 0.0),
-        invalid_action_penalty=float(meta.get("invalid_action_penalty") or 0.0),
-        risk_pressure_reward_scale=float(meta.get("risk_pressure_reward_scale") or 0.0),
-        target_position_buckets=list(bundle.get("seat_target_position_buckets") or []),
+        turnover_penalty_coef=_safe_float(meta.get("turnover_penalty_coef"), 0.0),
+        invalid_action_penalty=_safe_float(meta.get("invalid_action_penalty"), 0.0),
+        risk_pressure_reward_scale=_safe_float(meta.get("risk_pressure_reward_scale"), 0.0),
+        target_position_buckets=[_safe_float(value, 0.0) for value in seat_target_position_buckets],
         state_standardization_mode=str(meta.get("state_standardization_mode") or "window"),
     )
     env.reset(seed=0, options={"fixed_active_symbols": list(active_symbols)})
@@ -757,39 +764,45 @@ def _build_runtime_env(
 
 def _predict_live_target_position_ratios(
     *,
-    bundle: dict[str, Any],
+    bundle: Mapping[str, object],
     active_symbols: list[str],
-    live_state: dict[str, Any],
+    live_state: Mapping[str, object],
     symbol_to_df: dict[str, pd.DataFrame],
 ) -> JsonDict:
+    seat_symbol_count = _safe_int_or_default(bundle.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
+    entry = _as_dict(bundle.get("entry"))
+    observation_contract = _as_dict(bundle.get("observation_contract"))
     env = _build_runtime_env(
         bundle=dict(bundle),
         active_symbols=list(active_symbols),
         symbol_to_df=dict(symbol_to_df),
-        initial_balance=float(live_state.get("total_capital_estimate") or 1.0),
+        initial_balance=_safe_float(live_state.get("total_capital_estimate"), 1.0),
     )
     apply_live_state_to_seat_env(env=env, live_state=dict(live_state))
-    risk_symbols = list(active_symbols)[: int(bundle.get("seat_symbol_count") or 0)]
+    risk_symbols = list(active_symbols)[: int(seat_symbol_count)]
     obs, risk_meta_by_symbol = env.build_current_runtime_observation_sample(
         risk_symbols=list(risk_symbols),
         risk_meta_resolver=_extract_runtime_risk_meta_from_env,
     )
     _assert_observation_vector_matches_contract(
-        stage=f"rl_serving:{str(bundle.get('entry', {}).get('trader_type') or 'unknown')}",
-        observation_contract=dict(bundle.get("observation_contract") or {}),
+        stage=f"rl_serving:{str(entry.get('trader_type') or 'unknown')}",
+        observation_contract=dict(observation_contract),
         observation=obs,
         source="seat_portfolio_env_live_state",
     )
-    action, _ = bundle["model"].predict(obs, deterministic=True)
+    model = bundle.get("model")
+    if not isinstance(model, _PredictModel):
+        raise TraderRlServingRuntimeError("serving_model_missing_predict")
+    action, _ = model.predict(obs, deterministic=True)
     action_space_family = str(bundle.get("action_space_family") or "")
-    target_buckets = list(bundle.get("seat_target_position_buckets") or [])
+    target_buckets = [_safe_float(value, 0.0) for value in _list_or_empty(bundle.get("seat_target_position_buckets"))]
     if action_space_family == _SEAT_CONTINUOUS_ACTION_SPACE_FAMILY_ID:
-        ratios_raw = _normalize_target_position_ratios(action, expected_len=int(bundle.get("seat_symbol_count") or 0))
+        ratios_raw = _normalize_target_position_ratios(action, expected_len=int(seat_symbol_count))
         bucket_ids: list[int] = []
     else:
         bucket_ids = _normalize_action_ids(
             action,
-            expected_len=int(bundle.get("seat_symbol_count") or 0),
+            expected_len=int(seat_symbol_count),
             max_action_id=max(0, len(target_buckets) - 1),
         )
         ratios_raw = [
@@ -847,9 +860,11 @@ def predict_trader_rl_target_rows(
         sanitized_portfolio_context=safe_portfolio_context,
     )
     bundle = _load_serving_bundle(trader_type=str(trader_type), registry_path=Path(registry_path))
+    bundle_meta = _as_dict(bundle.get("meta"))
+    bundle_observation_contract = _as_dict(bundle.get("observation_contract"))
     observation_switches = _resolve_serving_observation_switches(
-        meta=dict(bundle.get("meta") or {}),
-        observation_contract=dict(bundle.get("observation_contract") or {}),
+        meta=dict(bundle_meta),
+        observation_contract=dict(bundle_observation_contract),
     )
     if bool(observation_switches.get("enable_distribution_risk_candidate_features")):
         safe_symbol_to_df = _attach_distribution_risk_candidate_features_for_serving(
@@ -863,7 +878,7 @@ def predict_trader_rl_target_rows(
         ranked_symbols=list(ranked_symbols or []),
         owned_symbol_positions=_nested_mapping_dict(owned_symbol_positions),
         portfolio_context=dict(safe_portfolio_context),
-        seat_symbol_count=int(bundle.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT),
+        seat_symbol_count=_safe_int_or_default(bundle.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT),
     )
     if str(live_state.get("status") or "") != "ready":
         raise TraderRlServingRuntimeError(str(live_state.get("reason") or "live_state_not_ready"))
@@ -898,6 +913,9 @@ def predict_trader_rl_target_rows(
     rows: JsonRows = []
     manifest_path = str(bundle.get("manifest_path") or "")
     training_run_id = str(Path(manifest_path).parent.name) if manifest_path else ""
+    bundle_entry = _as_dict(bundle.get("entry"))
+    bundle_signature = _as_dict(bundle.get("signature"))
+    bundle_signature_summary = _as_dict(bundle.get("signature_summary"))
     position_rows = _as_dict(live_state.get("position_rows"))
     for slot_row_raw in _list_or_empty(prediction.get("slot_rows")):
         slot_row = _as_dict(slot_row_raw)
@@ -1055,19 +1073,19 @@ def predict_trader_rl_target_rows(
             "registry_path": str(Path(registry_path).as_posix()),
             "manifest_path": str(bundle.get("manifest_path") or ""),
             "rl_manifest_path": str(bundle.get("manifest_path") or ""),
-            "artifact_id": str((bundle.get("entry") or {}).get("artifact_id") or ""),
-            "rl_artifact_id": str((bundle.get("entry") or {}).get("artifact_id") or ""),
+            "artifact_id": str(bundle_entry.get("artifact_id") or ""),
+            "rl_artifact_id": str(bundle_entry.get("artifact_id") or ""),
             "training_run_id": str(training_run_id or ""),
-            "observation_schema_version": str((bundle.get("signature") or {}).get("observation_schema_version") or ""),
-            "feature_set_id": str((bundle.get("signature") or {}).get("feature_set_id") or ""),
+            "observation_schema_version": str(bundle_signature.get("observation_schema_version") or ""),
+            "feature_set_id": str(bundle_signature.get("feature_set_id") or ""),
             "env_family": str(bundle.get("env_family") or ""),
             "action_space_family": str(bundle.get("action_space_family") or ""),
-            "seat_symbol_count": int(bundle.get("seat_symbol_count") or 0),
+            "seat_symbol_count": _safe_int_or_default(bundle.get("seat_symbol_count"), 0),
             "seat_symbol_count_source": str(bundle.get("seat_symbol_count_source") or ""),
             "seat_symbol_count_source_semantics": str(bundle.get("seat_symbol_count_source_semantics") or ""),
             "serving_bundle_cache_hit": bool(bundle.get("serving_bundle_cache_hit")),
-            "signature_summary": dict(bundle.get("signature_summary") or {}),
-            "rl_signature_summary": dict(bundle.get("signature_summary") or {}),
+            "signature_summary": dict(bundle_signature_summary),
+            "rl_signature_summary": dict(bundle_signature_summary),
             "projection": dict(projection),
             "portfolio_context_guard": dict(portfolio_context_guard),
             "research_experiment_flags": dict(safe_research_experiment_flags),

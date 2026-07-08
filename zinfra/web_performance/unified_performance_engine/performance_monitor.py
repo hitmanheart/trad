@@ -644,9 +644,9 @@ _PERFORMANCE_MONITOR_KEY = "zinfra.web_performance.PerformanceMonitor"
 
 def get_performance_monitor(config: MonitoringConfig | None = None) -> PerformanceMonitor:
     """获取性能监控器单例实例"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _PERFORMANCE_MONITOR_KEY,
         lambda: PerformanceMonitor(config),
     )

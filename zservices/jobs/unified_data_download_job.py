@@ -29,6 +29,10 @@ class _GapResultLike(Protocol):
     total_symbols: int
 
 
+class _StockPoolManagerFactoryLike(Protocol):
+    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
+
+
 def _json_dict(raw: object) -> JsonDict:
     if not isinstance(raw, Mapping):
         return {}
@@ -66,7 +70,7 @@ def _float_value(raw: object, default: float = 0.0) -> float:
 def _is_gap_result_like(raw: object) -> TypeGuard[_GapResultLike]:
     return (
         hasattr(raw, "gaps")
-        and isinstance(getattr(raw, "gaps"), Sequence)
+        and isinstance(raw.gaps, Sequence)
         and hasattr(raw, "total_gaps")
         and hasattr(raw, "total_symbols")
     )
@@ -131,11 +135,24 @@ def _normalize_metadata_type(data_type_str: str) -> str:
     return type_mapping.get(data_type_str, data_type_str)
 
 
-def _load_symbol_universe(trace_id: str) -> tuple[list[str], list[str]]:
-    from trad_data.stock_pool_factory import StockPoolManagerFactory
+def _get_stock_pool_factory(
+    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+) -> _StockPoolManagerFactoryLike:
+    if stock_pool_factory is not None:
+        return stock_pool_factory
+
+    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
+
+    return get_stock_pool_manager_factory()
+
+
+def _load_symbol_universe(
+    trace_id: str,
+    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+) -> tuple[list[str], list[str]]:
     from zservices.data.unified_symbol_service import get_unified_symbol_service
 
-    factory = StockPoolManagerFactory.get_instance()
+    factory = _get_stock_pool_factory(stock_pool_factory)
     spm = factory.get_stock_pool_manager()
     stock_pool = spm.get_stock_pool()
     stock_symbols = stock_pool["symbol"].tolist() if not stock_pool.empty else []

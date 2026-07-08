@@ -636,9 +636,9 @@ _CONFIGURATION_MANAGER_KEY = "zinfra.web_performance.ConfigurationManager"
 
 def get_configuration_manager(config_path: str | None = None) -> ConfigurationManager:
     """获取配置管理器单例实例"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _CONFIGURATION_MANAGER_KEY,
         lambda: ConfigurationManager(config_path),
     )

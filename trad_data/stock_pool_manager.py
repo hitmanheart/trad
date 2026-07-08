@@ -109,11 +109,11 @@ class StockPoolManager(UnifiedBaseManager):
         if self.data_cache:
             self.cache = self.data_cache
         else:
-            from trad_data.data_cache import DataCache
+            from trad_data.data_cache import get_data_cache
 
             # 使用父类的config属性
             full_config = self.config if self._config else {}
-            self.cache = DataCache.get_instance(config=full_config)
+            self.cache = get_data_cache(config=full_config)
 
         # 单一 Universe：只维护一个过滤后的股票池；缺字段则跳过并在报告/元数据中可观测。
         self.stock_pool = pd.DataFrame()

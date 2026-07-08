@@ -8,10 +8,17 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
-def try_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _as_json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def try_read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -19,12 +26,12 @@ def try_read_json_dict(path: Path) -> dict[str, Any] | None:
         if not raw:
             return None
         obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
+        return _as_json_dict(obj) if isinstance(obj, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
+def load_latest_stock_selection_snapshot() -> JsonDict | None:
     """读取最近一次 stock_selection_by_trader 的落盘事实（只读）。"""
     root = Path("runtime_data") / "stock_selection_history"
     if not root.exists():
@@ -39,7 +46,7 @@ def load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
     return obj
 
 
-def load_stock_selector_base_config() -> dict[str, Any]:
+def load_stock_selector_base_config() -> JsonDict:
     """读取 StockSelector 基础配置（SSOT：config/config.json）。"""
     path = Path("config") / "config.json"
     try:
@@ -49,12 +56,12 @@ def load_stock_selector_base_config() -> dict[str, Any]:
         if not isinstance(raw, dict):
             return {}
         blk = raw.get("stock_selector")
-        return dict(blk) if isinstance(blk, dict) else {}
+        return _as_json_dict(blk)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return {}
 
 
-def load_stock_selector_registry(*, env_tag: str = "global") -> dict[str, Any]:
+def load_stock_selector_registry(*, env_tag: str = "global") -> JsonDict:
     """读取 StockSelector 配置版本注册表（runtime SSOT）。"""
     safe = str(env_tag or "global").replace("/", "_")
     path = Path("runtime_data") / f"stock_selector_registry__{safe}.json"
@@ -65,14 +72,14 @@ def load_stock_selector_registry(*, env_tag: str = "global") -> dict[str, Any]:
         return {}
 
 
-def resolve_effective_stock_selector_config(*, env_tag: str = "global") -> dict[str, Any]:
+def resolve_effective_stock_selector_config(*, env_tag: str = "global") -> JsonDict:
     """base_config + current.config（overlay）合成 effective_config（只读展示）。"""
     base = load_stock_selector_base_config()
     reg = load_stock_selector_registry(env_tag=env_tag)
     current_raw = reg.get("current")
-    current = current_raw if isinstance(current_raw, dict) else {}
+    current = _as_json_dict(current_raw)
     overlay_raw = current.get("config")
-    overlay = overlay_raw if isinstance(overlay_raw, dict) else {}
+    overlay = _as_json_dict(overlay_raw)
 
     eff = dict(base)
     eff.update(overlay)

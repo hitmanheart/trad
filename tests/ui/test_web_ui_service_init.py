@@ -145,7 +145,6 @@ def test_initialize_services_retries_after_async_failure(
 
     import bootstrap_app_services
     import zinfra.app_config
-    from zservices.events.unified_queue_processor import UnifiedQueueProcessor
 
     monkeypatch.setattr(
         bootstrap_app_services,
@@ -159,12 +158,7 @@ def test_initialize_services_retries_after_async_failure(
         lambda: _AppConfig(),
         raising=True,
     )
-    monkeypatch.setattr(
-        UnifiedQueueProcessor,
-        "get_instance",
-        classmethod(lambda cls: _Processor()),
-        raising=True,
-    )
+    monkeypatch.setattr(web_ui, "get_unified_queue_processor", lambda: _Processor(), raising=True)
 
     caplog.set_level(logging.ERROR)
 
@@ -243,7 +237,6 @@ def test_initialize_services_background_thread_does_not_write_session_state(monk
 
     import bootstrap_app_services
     import zinfra.app_config
-    from zservices.events.unified_queue_processor import UnifiedQueueProcessor
 
     monkeypatch.setattr(web_ui, "get_service_manager", lambda: _ServiceManager(), raising=True)
     monkeypatch.setattr(
@@ -258,12 +251,7 @@ def test_initialize_services_background_thread_does_not_write_session_state(monk
         lambda: _AppConfig(),
         raising=True,
     )
-    monkeypatch.setattr(
-        UnifiedQueueProcessor,
-        "get_instance",
-        classmethod(lambda cls: _Processor()),
-        raising=True,
-    )
+    monkeypatch.setattr(web_ui, "get_unified_queue_processor", lambda: _Processor(), raising=True)
 
     assert web_ui.initialize_services() is True
 

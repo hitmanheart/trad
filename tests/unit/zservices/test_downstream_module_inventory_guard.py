@@ -519,15 +519,15 @@ def test_trading_policy_formal_behavior_inventory_stays_light_formal_only() -> N
 
     required_light_formal_guards = [
         "_FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES = {",
-        'out_diag["formal_boundary"] = {',
+        "formal_boundary: JsonDict = {",
         'out_diag["reason"] = "unsupported_plan_context_formal_boundary"',
         'out_diag["no_behavior_change"] = True',
         '"status": "diagnostic_only"',
         '"reason": "formal_behavior_retired"',
-        'out_diag["thresholds"]["entry_threshold_behavior"] = {',
-        'out_diag["thresholds"]["take_profit_ladder_behavior"] = {',
-        'out_diag["budgets"]["reserve_release"] = dict(reserve_release_diag)',
-        'out_diag["budgets"]["exposure_entry_score_curve"] = dict(exposure_curve_diag)',
+        'thresholds["entry_threshold_behavior"] = {',
+        'thresholds["take_profit_ladder_behavior"] = {',
+        'budgets["reserve_release"] = dict(reserve_release_diag)',
+        'budgets["exposure_entry_score_curve"] = dict(exposure_curve_diag)',
         "apply_behavior=False",
         'cash_deployment_diag["reason"] = "no_upstream_buy_intent"',
         '"extra_gross_exposure_applied": 0.0',
@@ -537,7 +537,7 @@ def test_trading_policy_formal_behavior_inventory_stays_light_formal_only() -> N
         "scale_sell_regular",
         "forced_sell_turn",
         "turnover_buy_micro_blocked_symbols",
-        'out_diag["budgets"]["turnover_sell_budget_behavior_boundary"] = {',
+        'budgets["turnover_sell_budget_behavior_boundary"] = {',
         '"ordinary_non_forced_reduce_pacing_only"',
         '"forced_sell_budget_bypassed": True',
         '"behavior_scope": "ordinary_non_forced_reductions_only"',
@@ -549,7 +549,7 @@ def test_trading_policy_formal_behavior_inventory_stays_light_formal_only() -> N
         'base["override_reason"] = "trading_policy_target_gross_exposure_cap"',
         'base["override_reason"] = "trading_policy_turnover_buy_budget_cap"',
         'base["override_reason"] = "trading_policy_turnover_sell_budget_cap"',
-        'out_diag["budgets"]["idle_cash_deployment"] = dict(cash_deployment_diag)',
+        'budgets["idle_cash_deployment"] = dict(cash_deployment_diag)',
     ]
     forbidden_formal_behavior_signals = [
         '"entry_threshold_reject"',

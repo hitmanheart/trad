@@ -733,9 +733,9 @@ _OPTIMIZATION_SCHEDULER_KEY = "zinfra.web_performance.OptimizationScheduler"
 
 def get_optimization_scheduler() -> OptimizationScheduler:
     """获取优化调度器的单例实例"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _OPTIMIZATION_SCHEDULER_KEY,
         OptimizationScheduler,
     )

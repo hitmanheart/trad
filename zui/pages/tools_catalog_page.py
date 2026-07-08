@@ -8,8 +8,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import streamlit as st
 
 from zui.base import ZBasePage
@@ -38,6 +36,7 @@ _WINDOW_SAMPLING_LABELS: dict[str, str] = {
     "latest_only": "每段只取最新窗口",
     "weekly": "按周抽样窗口",
 }
+JsonDict = dict[str, object]
 
 
 def _compact_value(value: object, *, default: str = "未知") -> str:
@@ -66,8 +65,23 @@ def _humanize_window_sampling(value: object) -> str:
     return _WINDOW_SAMPLING_LABELS.get(key, key)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if not isinstance(value, (float, str, bytes, bytearray)):
+        return 0
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 class ToolsCatalogPage(ZBasePage):
@@ -106,7 +120,7 @@ class ToolsCatalogPage(ZBasePage):
         with c3:
             st.metric("耗时（秒）", _compact_value(last_payload.get("duration_seconds")))
         with c4:
-            st.metric("断点续跑命中", str(int(replay.get("resume_hits") or 0)))
+            st.metric("断点续跑命中", str(_int_or_zero(replay.get("resume_hits"))))
 
         replay_mode = _humanize_replay_mode(request.get("replay_mode"))
         start_date = _compact_value(request.get("start_date"))

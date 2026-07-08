@@ -3,7 +3,7 @@ import os
 import time
 from collections import defaultdict
 from threading import Lock
-from typing import Any, ClassVar, Protocol, cast
+from typing import Any, Protocol, cast
 
 import psutil
 
@@ -25,19 +25,6 @@ class DataCache:
     旧版三层缓存后端（cacheout/redis_cache/mongo_cache）未纳入项目声明依赖，
     已退役为进程内 dict 兼容实现。正式 Redis 使用应走独立、可观测、短 TTL 的统一入口。
     """
-
-    _instances: ClassVar[dict[Any, "DataCache"]] = {}
-
-    @classmethod
-    def get_instance(cls, config: dict[str, Any] | None = None) -> "DataCache":
-        if cls not in cls._instances:
-            cls._instances[cls] = cls(config=config)
-        return cls._instances[cls]
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        if cls in cls._instances:
-            del cls._instances[cls]
 
     def __init__(
         self,
@@ -77,6 +64,7 @@ class DataCache:
             "error_rate_threshold": 0.1,  # 错误率超过10%报警
             "stats_interval": 300,  # 统计间隔5分钟
         }
+
 
     # 历史兼容：旧 kv_cache/Redis 层已退役。
     @property
@@ -418,3 +406,26 @@ class DataCache:
 
         """
         return key in self._kv_dict
+
+
+_data_cache: DataCache | None = None
+_data_cache_lock = Lock()
+
+
+def get_data_cache(config: dict[str, Any] | None = None) -> DataCache:
+    """获取进程内默认 DataCache 实例。"""
+    global _data_cache
+
+    if _data_cache is None:
+        with _data_cache_lock:
+            if _data_cache is None:
+                _data_cache = DataCache(config=config)
+    return _data_cache
+
+
+def reset_data_cache() -> None:
+    """重置默认 DataCache 实例（主要用于测试）。"""
+    global _data_cache
+
+    with _data_cache_lock:
+        _data_cache = None

@@ -36,6 +36,7 @@ QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS = (
 )
 
 logger = get_logger(__name__)
+_unified_queue_processor_lock = threading.Lock()
 
 
 class EventProcessor(Protocol):
@@ -102,20 +103,6 @@ class UnifiedQueueProcessor:
     3) WAL crash recovery: ensure atomicity of processing via write-ahead log
     4) Atomic file operations: prevent half-written files from being processed
     """
-
-    _instance: UnifiedQueueProcessor | None = None
-    _lock_instance = threading.Lock()
-
-    @classmethod
-    def get_instance(cls) -> UnifiedQueueProcessor | None:
-        """Get singleton instance."""
-        return cls._instance
-
-    @classmethod
-    def set_instance(cls, instance: UnifiedQueueProcessor) -> None:
-        """Set singleton instance."""
-        with cls._lock_instance:
-            cls._instance = instance
 
     def __init__(
         self,
@@ -458,3 +445,19 @@ class UnifiedQueueProcessor:
         """Clear fingerprint cache (for tests or reset)."""
         with self._lock:
             self._processed_fingerprints.clear()
+
+
+_unified_queue_processor: UnifiedQueueProcessor | None = None
+
+
+def get_unified_queue_processor() -> UnifiedQueueProcessor | None:
+    """获取已注册的进程内统一队列处理器。"""
+    return _unified_queue_processor
+
+
+def set_unified_queue_processor(instance: UnifiedQueueProcessor | None) -> None:
+    """注册进程内统一队列处理器。"""
+    global _unified_queue_processor
+
+    with _unified_queue_processor_lock:
+        _unified_queue_processor = instance

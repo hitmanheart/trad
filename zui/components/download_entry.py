@@ -14,6 +14,15 @@ import streamlit as st
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zui.services.task_dispatcher import submit_background_task
 
+JsonDict = dict[str, object]
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value]
+
+
 DOWNLOAD_ENTRY_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -44,7 +53,7 @@ class DownloadEntry:
     def render_download_button(
         button_text: str,
         button_key: str,
-        download_config: dict[str, Any] | None = None,
+        download_config: JsonDict | None = None,
         on_confirm: Callable[[], None] | None = None,
         disabled: bool = False,
         button_type: str = "primary",
@@ -87,7 +96,7 @@ class DownloadEntry:
         data_name: str = "",
         initial_step: str = "初始化",
         max_retries: int = 3,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """初始化进度状态（契约优先 + 兼容旧调用）。
 
         Args:
@@ -104,7 +113,7 @@ class DownloadEntry:
             raise ValueError("progress_key must be a non-empty string")
         now = time.time()
 
-        initial_state: dict[str, Any] = {
+        initial_state: JsonDict = {
             # 契约字段（tests/contracts/test_download_entry_contract.py）
             "status": "准备中",
             "progress": 0,
@@ -384,7 +393,7 @@ class DownloadEntry:
     @staticmethod
     def update_download_history(
         history_key: str,
-        record: dict[str, Any],
+        record: JsonDict,
         max_records: int = 10,
     ) -> None:
         """更新下载历史记录（契约方法）"""
@@ -431,7 +440,9 @@ class DownloadEntry:
                 result = download_func()
                 return bool(result is not None or result is True)
             except DOWNLOAD_ENTRY_RECOVERABLE_EXCEPTIONS as e:
-                state.setdefault("errors", []).append(str(e))
+                errors = _string_list(state.get("errors"))
+                errors.append(str(e))
+                state["errors"] = errors
                 if attempt < int(max_retries) - 1:
                     time.sleep(int(retry_interval))
         return False
@@ -511,7 +522,7 @@ class DownloadEntry:
         return progress_state.get("is_running", False)
 
     @staticmethod
-    def get_download_progress(progress_key: str) -> dict[str, Any] | None:
+    def get_download_progress(progress_key: str) -> JsonDict | None:
         """获取下载进度
 
         Args:
@@ -524,7 +535,10 @@ class DownloadEntry:
         if progress_key not in st.session_state:
             return None
 
-        return st.session_state[progress_key].copy()
+        state = st.session_state[progress_key]
+        if not isinstance(state, dict):
+            return None
+        return {str(key): value for key, value in state.items()}
 
     @staticmethod
     def update_download_progress(

@@ -6,8 +6,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import streamlit as st
 
 from zinfra.logging import get_logger
@@ -21,6 +19,20 @@ _ALERT_LEVEL_LABELS: dict[str, str] = {
     "warning": "警告",
     "info": "提示",
 }
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _json_rows(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [_dict_or_empty(item) for item in value if isinstance(item, dict)]
 
 
 def _humanize_alert_level(level: object) -> str:
@@ -34,11 +46,11 @@ def _text_or_dash(value: object) -> str:
 
 
 class AlertCenterPageV2(BasePage):
-    def __init__(self, metadata: dict[str, Any] | None = None) -> None:
+    def __init__(self, metadata: JsonDict | None = None) -> None:
         super().__init__(page_name="alert_center", title="\u544a\u8b66\u4e2d\u5fc3")
         self.metadata = metadata or {}
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         return {
             "page_name": "alert_center",
             "page_title": "\u544a\u8b66\u4e2d\u5fc3",
@@ -52,10 +64,10 @@ class AlertCenterPageV2(BasePage):
     def _validate_config_impl(self) -> None:
         return
 
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:  # noqa: ARG002
+    def _on_config_updated(self, config_updates: JsonDict) -> None:  # noqa: ARG002
         return
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         return {"page_health": "ok"}
 
     # UnifiedBaseManager abstract methods
@@ -99,21 +111,20 @@ class AlertCenterPageV2(BasePage):
             logger.exception("alert_center_snapshot_failed")
             return
 
-        meta = snap.get("meta") if isinstance(snap, dict) else None
-        if isinstance(meta, dict):
+        snap_payload = _dict_or_empty(snap)
+        meta = _dict_or_empty(snap_payload.get("meta"))
+        if meta:
             st.caption(
                 f"快照生成时间：{_text_or_dash(meta.get('generated_at'))}；回看窗口：{_text_or_dash(meta.get('window_hours'))} 小时"
             )
 
-        alerts = snap.get("alerts") if isinstance(snap, dict) else None
-        if not isinstance(alerts, list):
+        alerts = _json_rows(snap_payload.get("alerts"))
+        if not alerts and not isinstance(snap_payload.get("alerts"), list):
             st.warning("\u26a0\ufe0f \u5feb\u7167\u7ed3\u6784\u5f02\u5e38\uff1aalerts \u4e0d\u53ef\u7528")
             return
 
         counts = {"error": 0, "warning": 0, "info": 0}
         for a in alerts:
-            if not isinstance(a, dict):
-                continue
             lv = str(a.get("level") or "").lower()
             if lv in counts:
                 counts[lv] += 1
@@ -128,8 +139,6 @@ class AlertCenterPageV2(BasePage):
         if alerts:
             st.subheader("关键告警（只读事实）")
             for a in alerts[:50]:
-                if not isinstance(a, dict):
-                    continue
                 level = str(a.get("level") or "info").lower()
                 title = str(a.get("title") or "")
                 msg = str(a.get("message") or "")
@@ -160,10 +169,8 @@ class AlertCenterPageV2(BasePage):
         st.subheader("原始事实（SSOT 文件）")
         st.caption("这里仅展示 `runtime_data/alerts` 里的落盘事实，便于核对来源文件与事件时间。")
         if alerts:
-            rows = []
+            rows: JsonRows = []
             for a in alerts[:100]:
-                if not isinstance(a, dict):
-                    continue
                 rows.append(
                     {
                         "告警级别": _humanize_alert_level(a.get("level")),

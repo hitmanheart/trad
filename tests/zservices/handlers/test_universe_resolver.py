@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from unittest.mock import patch
-
 import pandas as pd
 
 from zservices.trading.universe_resolver import AssetInfo, AssetType, UniverseResolver
@@ -18,10 +16,7 @@ class _StockPoolManager:
 
 
 def _build_resolver(frame: pd.DataFrame) -> UniverseResolver:
-    with patch.object(UniverseResolver, "_init_stock_pool_manager", lambda self: None):
-        resolver = UniverseResolver()
-    resolver.stock_pool_manager = _StockPoolManager(frame)
-    return resolver
+    return UniverseResolver(stock_pool_manager=_StockPoolManager(frame))
 
 
 def _stock_frame() -> pd.DataFrame:

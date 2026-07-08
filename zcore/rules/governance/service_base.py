@@ -22,7 +22,7 @@ from typing import Any, Protocol, cast
 from config.unified_config_v2 import _unified_config_manager
 from share.interfaces import AuditLevel, IAuditService
 from share.types import ServiceHealthStatus
-from zinfra.di.container import Container
+from zinfra.di.bootstrap import get_container
 
 SERVICE_LIFECYCLE_EXCEPTIONS = (
     RuntimeError,
@@ -95,7 +95,7 @@ def _resolve_audit_service() -> _AuditServiceLike:
     - 主路径：从 DI 容器解析 IAuditService（SSOT: zinfra.di.container.Container）
     - 降级：缺失时使用 _NullAuditService（避免在开发/测试阶段因审计组件缺失阻断核心业务链路）
     """
-    audit = Container.get_instance().try_resolve(IAuditService)
+    audit = get_container().try_resolve(IAuditService)
     if audit is not None and all(
         hasattr(audit, name) for name in ("generate_trace_id", "log", "log_exception")
     ):

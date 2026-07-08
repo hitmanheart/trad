@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import streamlit as st
 
@@ -31,14 +30,22 @@ _STATUS_LABELS: dict[str, str] = {
     "unknown": "未知",
 }
 
+JsonDict = dict[str, object]
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+
+def _as_json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
-        return obj if isinstance(obj, dict) else None
+        return _as_json_dict(obj) if isinstance(obj, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
 

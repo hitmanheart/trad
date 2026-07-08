@@ -80,21 +80,11 @@ class AIRoleRegistry:
     支持角色元数据管理、版本控制、依赖关系等。
     """
 
-    _instance: AIRoleRegistry | None = None
-    _roles: dict[str, AIRoleMetadata] = {}
-
-    def __new__(cls) -> AIRoleRegistry:
-        """单例模式"""
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
-
     def __init__(self):
         """初始化注册中心"""
-        if not hasattr(self, "_initialized"):
-            self._initialized = True
-            self._load_builtin_roles()
-            logger.info("AI角色注册中心已初始化")
+        self._roles: dict[str, AIRoleMetadata] = {}
+        self._load_builtin_roles()
+        logger.info("AI角色注册中心已初始化")
 
     def register(self, metadata: AIRoleMetadata) -> bool:
         """注册AI角色

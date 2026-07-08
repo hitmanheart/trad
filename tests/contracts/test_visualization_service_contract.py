@@ -10,9 +10,17 @@ import unittest
 
 from tests.base.base_test_case import BaseTestCase
 from zservices.visualization.visualization_manager import VisualizationManager
-from zservices.visualization.visualization_manager_factory import VisualizationManagerFactory
+from zservices.visualization.visualization_manager_factory import (
+    VisualizationManagerFactory,
+    get_visualization_manager_factory,
+    reset_visualization_manager_factory_for_tests,
+)
 from zservices.visualization.visualization_service import VisualizationService
-from zservices.visualization.visualization_service_factory import VisualizationServiceFactory
+from zservices.visualization.visualization_service_factory import (
+    VisualizationServiceFactory,
+    get_visualization_service_factory,
+    reset_visualization_service_factory_for_tests,
+)
 
 
 class TestVisualizationServiceContract(BaseTestCase):
@@ -22,9 +30,7 @@ class TestVisualizationServiceContract(BaseTestCase):
         """测试前设置"""
         super().setup_method(method)
 
-        # 重置工厂实例
-        if hasattr(VisualizationServiceFactory, "_instance"):
-            VisualizationServiceFactory._instance = None
+        reset_visualization_service_factory_for_tests()
 
     def test_service_class_exists(self) -> None:
         """测试服务类存在"""
@@ -166,42 +172,38 @@ class TestVisualizationServiceFactoryContract(BaseTestCase):
         """测试前设置"""
         super().setup_method(method)
 
-        # 重置工厂实例
-        if hasattr(VisualizationServiceFactory, "_instance"):
-            VisualizationServiceFactory._instance = None
+        reset_visualization_service_factory_for_tests()
 
     def test_factory_class_exists(self) -> None:
         """测试工厂类存在"""
         self.assertTrue(inspect.isclass(VisualizationServiceFactory))
 
-    def test_factory_singleton_contract(self) -> None:
-        """测试工厂单例契约"""
-        # 验证单例方法存在
-        self.assertTrue(hasattr(VisualizationServiceFactory, "get_instance"))
-
-        # 验证单例行为
-        factory1 = VisualizationServiceFactory.get_instance()
-        factory2 = VisualizationServiceFactory.get_instance()
+    def test_factory_default_getter_contract(self) -> None:
+        """测试模块默认工厂入口契约"""
+        factory1 = get_visualization_service_factory()
+        factory2 = get_visualization_service_factory()
         self.assertIs(factory1, factory2)
+        self.assertIsNot(VisualizationServiceFactory(), VisualizationServiceFactory())
 
     def test_factory_create_method_signature(self) -> None:
         """测试工厂创建方法签名"""
-        factory = VisualizationServiceFactory.get_instance()
+        factory = get_visualization_service_factory()
 
-        # 验证 get_instance 方法存在
-        self.assertTrue(hasattr(factory, "get_instance"))
+        # 验证服务创建方法存在
+        self.assertTrue(hasattr(factory, "get_or_create_service"))
 
         # 获取方法签名
-        method = factory.get_instance
+        method = factory.get_or_create_service
         signature = inspect.signature(method)
 
         # 验证参数
         params = list(signature.parameters.keys())
-        self.assertIn("self", params)
+        self.assertIn("config", params)
+        self.assertIn("config_manager", params)
 
     def test_factory_configuration_methods(self) -> None:
         """测试工厂配置方法"""
-        factory = VisualizationServiceFactory.get_instance()
+        factory = get_visualization_service_factory()
 
         # 验证配置相关方法存在
         config_methods = ["get_service_config", "validate_service_config", "reset_service"]
@@ -211,10 +213,10 @@ class TestVisualizationServiceFactoryContract(BaseTestCase):
 
     def test_factory_service_creation_contract(self) -> None:
         """测试工厂服务创建契约"""
-        factory = VisualizationServiceFactory.get_instance()
+        factory = get_visualization_service_factory()
 
         # 创建服务实例
-        service = factory.get_instance()
+        service = factory.get_or_create_service()
 
         # 验证返回的是正确类型
         assert isinstance(service, VisualizationService)
@@ -293,24 +295,22 @@ class TestVisualizationManagerFactoryContract(BaseTestCase):
         """测试前设置"""
         super().setup_method(method)
 
-        # 重置工厂实例
-        if hasattr(VisualizationManagerFactory, "_instance"):
-            VisualizationManagerFactory._instance = None
+        reset_visualization_manager_factory_for_tests()
 
     def test_manager_factory_class_exists(self) -> None:
         """测试管理器工厂类存在"""
         self.assertTrue(inspect.isclass(VisualizationManagerFactory))
 
     def test_manager_factory_singleton_contract(self) -> None:
-        """测试管理器工厂单例契约"""
-        # 验证单例行为
-        factory1 = VisualizationManagerFactory.get_instance()
-        factory2 = VisualizationManagerFactory.get_instance()
+        """测试管理器默认工厂入口契约"""
+        factory1 = get_visualization_manager_factory()
+        factory2 = get_visualization_manager_factory()
         self.assertIs(factory1, factory2)
+        self.assertIsNot(VisualizationManagerFactory(), VisualizationManagerFactory())
 
     def test_manager_factory_configuration_methods(self) -> None:
         """测试管理器工厂配置方法"""
-        factory = VisualizationManagerFactory.get_instance()
+        factory = get_visualization_manager_factory()
 
         # 验证配置相关方法存在
         config_methods = ["get_manager_config", "validate_manager_config", "reset_manager"]
@@ -320,10 +320,10 @@ class TestVisualizationManagerFactoryContract(BaseTestCase):
 
     def test_manager_factory_creation_contract(self) -> None:
         """测试管理器工厂创建契约"""
-        factory = VisualizationManagerFactory.get_instance()
+        factory = get_visualization_manager_factory()
 
         # 创建管理器实例
-        manager = factory.get_instance()
+        manager = factory.get_instance("default")
 
         # 验证返回的是正确类型
         assert isinstance(manager, VisualizationManager)

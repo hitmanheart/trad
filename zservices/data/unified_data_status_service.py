@@ -1063,39 +1063,22 @@ class UnifiedDataStatusService:
             包含should_stop和message字段的字典
         """
         try:
-            # 检查股票池管理器状态
-            from trad_data.stock_pool_manager import StockPoolManager
-            # 尝试多种方式获取股票池管理器实例
-            stock_pool_manager = None
+            from trad_data.stock_pool_factory import get_stock_pool_manager_factory
 
-            # 方法1: 尝试获取单例实例
-            try:
-                # 使用getattr安全地获取属性，如果不存在则返回None
-                get_instance = getattr(StockPoolManager, 'get_instance', None)
-                if get_instance:
-                    stock_pool_manager = get_instance()
-            except (AttributeError, TypeError):
-                pass
-
-            # 方法2: 如果没有get_instance方法，尝试其他可能的单例方法
-            if stock_pool_manager is None:
-                try:
-                    stock_pool_manager = getattr(StockPoolManager, 'instance', None)
-                except (AttributeError, TypeError):
-                    pass
-
-            # 方法3: 如果仍然无法获取实例，返回正常状态
+            stock_pool_manager = (
+                get_stock_pool_manager_factory().get_existing_stock_pool_manager()
+            )
             if stock_pool_manager is None:
                 return {"should_stop": False, "message": "无法获取股票池管理器，跳过检查"}
 
             # 检查股票池是否为空
             try:
-                # 使用getattr安全地获取属性，如果不存在则返回默认值
                 get_stock_count = getattr(stock_pool_manager, 'get_stock_count', None)
-                if get_stock_count:
+                if callable(get_stock_count):
                     stock_count = get_stock_count()
                 else:
-                    stock_count = 0
+                    stock_pool = getattr(stock_pool_manager, "stock_pool", None)
+                    stock_count = len(stock_pool) if stock_pool is not None else 0
             except (AttributeError, TypeError, ValueError):
                 stock_count = 0
 
@@ -1104,9 +1087,8 @@ class UnifiedDataStatusService:
 
             # 检查股票池是否过期
             try:
-                # 使用getattr安全地获取属性，如果不存在则返回None
                 get_last_update_time = getattr(stock_pool_manager, 'get_last_update_time', None)
-                if get_last_update_time:
+                if callable(get_last_update_time):
                     last_update_time = get_last_update_time()
                 else:
                     last_update_time = None

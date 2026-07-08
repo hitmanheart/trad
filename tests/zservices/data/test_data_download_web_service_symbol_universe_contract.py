@@ -4,6 +4,7 @@ import ast
 import pathlib
 import types
 from pathlib import Path
+from unittest.mock import Mock
 
 import pandas as pd
 
@@ -742,6 +743,44 @@ def test_download_initial_data_routes_cyq_perf_to_base_stock_pool(monkeypatch) -
             "error": None,
         }
     ]
+
+
+def test_load_base_stock_pool_symbols_uses_injected_factory(monkeypatch) -> None:
+    from zservices.data import data_download_web_service_helpers as helpers
+
+    class _DummySpm:
+        is_initialized = False
+
+        def __init__(self) -> None:
+            self.initialize_called = False
+
+        def initialize(self) -> None:
+            self.initialize_called = True
+
+        def get_stock_pool(self):
+            return pd.DataFrame({"symbol": ["000001.SZ", "600000.SH", "000001.SZ"]})
+
+    class _DummyFactory:
+        def __init__(self, spm: _DummySpm) -> None:
+            self.spm = spm
+
+        def get_stock_pool_manager(self, config_manager=None):  # noqa: ARG002 - stub
+            return self.spm
+
+    spm = _DummySpm()
+    factory = _DummyFactory(spm)
+    global_getter = Mock()
+    monkeypatch.setattr(
+        stock_pool_factory_mod.StockPoolManagerFactory,
+        "get_instance",
+        classmethod(lambda cls: global_getter()),
+    )
+
+    symbols = helpers.load_base_stock_pool_symbols(stock_pool_factory=factory)
+
+    assert symbols == ["000001.SZ", "600000.SH"]
+    assert spm.initialize_called is True
+    global_getter.assert_not_called()
 
 
 class _DummyCoreForCyqDaily:

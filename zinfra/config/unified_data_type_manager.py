@@ -36,37 +36,34 @@ class _PathManagerLike(Protocol):
     def get_processed_data_dir(self) -> Path: ...
 
 
-class _LazyDependencyHolder:
-    DataType: type[DataType] | None = None
-    audit_logger: _AuditLoggerLike | None = None
-    generate_trace_id: Callable[[], str] | None = None
-    get_logger: Callable[[str], logging.Logger] | None = None
-
-
-_LAZY_DEPENDENCY_HOLDER = _LazyDependencyHolder()
+_lazy_data_type: type[DataType] | None = None
+_lazy_audit_logger: _AuditLoggerLike | None = None
+_lazy_generate_trace_id: Callable[[], str] | None = None
+_lazy_get_logger: Callable[[str], logging.Logger] | None = None
 
 
 def _get_data_type() -> type[DataType]:
     """延迟导入DataType"""
-    if _LAZY_DEPENDENCY_HOLDER.DataType is None:
+    global _lazy_data_type
+
+    if _lazy_data_type is None:
         from share.types import DataType as ImportedDataType
 
-        _LAZY_DEPENDENCY_HOLDER.DataType = ImportedDataType
-    return _LAZY_DEPENDENCY_HOLDER.DataType
+        _lazy_data_type = ImportedDataType
+    return _lazy_data_type
 
 
 def _get_audit_logger() -> tuple[_AuditLoggerLike, Callable[[], str]]:
     """延迟导入audit_logger"""
-    if (
-        _LAZY_DEPENDENCY_HOLDER.audit_logger is None
-        or _LAZY_DEPENDENCY_HOLDER.generate_trace_id is None
-    ):
+    global _lazy_audit_logger, _lazy_generate_trace_id
+
+    if _lazy_audit_logger is None or _lazy_generate_trace_id is None:
         from zinfra.base.audit import audit_logger, generate_trace_id
 
-        _LAZY_DEPENDENCY_HOLDER.audit_logger = cast(_AuditLoggerLike, audit_logger)
-        _LAZY_DEPENDENCY_HOLDER.generate_trace_id = generate_trace_id
-    audit_logger_value = _LAZY_DEPENDENCY_HOLDER.audit_logger
-    generate_trace_id_value = _LAZY_DEPENDENCY_HOLDER.generate_trace_id
+        _lazy_audit_logger = cast(_AuditLoggerLike, audit_logger)
+        _lazy_generate_trace_id = generate_trace_id
+    audit_logger_value = _lazy_audit_logger
+    generate_trace_id_value = _lazy_generate_trace_id
     if audit_logger_value is None or generate_trace_id_value is None:
         raise RuntimeError("audit logger dependencies are not initialized")
     return (audit_logger_value, generate_trace_id_value)
@@ -74,11 +71,13 @@ def _get_audit_logger() -> tuple[_AuditLoggerLike, Callable[[], str]]:
 
 def _get_logger_func() -> Callable[[str], logging.Logger]:
     """延迟导入get_logger"""
-    if _LAZY_DEPENDENCY_HOLDER.get_logger is None:
+    global _lazy_get_logger
+
+    if _lazy_get_logger is None:
         from zinfra.logging.log_config import get_logger
 
-        _LAZY_DEPENDENCY_HOLDER.get_logger = get_logger
-    return _LAZY_DEPENDENCY_HOLDER.get_logger
+        _lazy_get_logger = get_logger
+    return _lazy_get_logger
 
 
 def _data_type_value(data_type: object) -> str:
@@ -983,21 +982,19 @@ class UnifiedDataTypeManager:
 # 全局实例
 # ============================================================================
 
-class _UnifiedDataTypeManagerHolder:
-    manager: UnifiedDataTypeManager | None = None
-
-
-_UNIFIED_DATA_TYPE_MANAGER_HOLDER = _UnifiedDataTypeManagerHolder()
+_unified_data_type_manager: UnifiedDataTypeManager | None = None
 _manager_lock = threading.Lock()
 
 
 def get_unified_data_type_manager() -> UnifiedDataTypeManager:
     """获取统一数据类型管理器实例（懒加载）"""
-    if _UNIFIED_DATA_TYPE_MANAGER_HOLDER.manager is None:
+    global _unified_data_type_manager
+
+    if _unified_data_type_manager is None:
         with _manager_lock:
-            if _UNIFIED_DATA_TYPE_MANAGER_HOLDER.manager is None:
-                _UNIFIED_DATA_TYPE_MANAGER_HOLDER.manager = UnifiedDataTypeManager()
-    return _UNIFIED_DATA_TYPE_MANAGER_HOLDER.manager
+            if _unified_data_type_manager is None:
+                _unified_data_type_manager = UnifiedDataTypeManager()
+    return _unified_data_type_manager
 
 
 # 保持向后兼容性 - 使用属性访问实现真正的懒加载

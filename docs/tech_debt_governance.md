@@ -8158,7 +8158,7 @@
   - 在不改变 TradingPolicy 正式 `target_position`、`out_signals`、stop-loss、gross exposure、cash deployment、订单、仓位或资金语义的前提下，收窄三个 diagnostics-only 局部容器的动态类型边界。
 - 治理内容
   - 将 `pre_policy_signals` 从 `list[dict[str, Any]]` 收敛为 `list[JsonDict]`，只影响 `out_diag["pre_policy_signals"]` 读板快照。
-  - 将 `reserve_release_diag` 从显式动态 dict 收敛为 `JsonDict`，保留 `out_diag["budgets"]["reserve_release"] = dict(reserve_release_diag)` 边界测试锁定语句。
+  - 将 `reserve_release_diag` 从显式动态 dict 收敛为 `JsonDict`，保留 `budgets["reserve_release"] = dict(reserve_release_diag)` 边界测试锁定语句。
   - 将 `carry_forward_age_details` 从 `list[dict[str, Any]]` 收敛为 `list[JsonDict]`，只用于 carry-forward aging diagnostics。
   - mypy 连带暴露 carry-forward aging 统计中 `object` 直接 `int()` 的读取问题；已改为既有 `_safe_int()`，不改变字段、计数或诊断含义。
 - 验证结果
@@ -8670,18 +8670,729 @@
   - 本文件当前已无显式 `dict[str, Any]`。
   - 后续不建议继续为统计数字改训练 reward、observation、action、registry write、promotion decision、latest/history/manifest 或训练调度行为。
 
+### `trading_policy_service.py` formal input/output contract 类型边界清零专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 TradingPolicy 正式现金部署、止损、gross exposure、target/out_signals、订单、仓位或资金语义的前提下，清理 `apply_trading_policy()` 正式输入输出壳层剩余显式 `dict[str, Any]`。
+- 治理内容
+  - 将 `policy_config_override`、`apply_trading_policy()` 的 `signals`、`market_env_evidence`、`market_regime_evidence`、`portfolio` 从显式 `dict[str, Any]` 收敛为只读 `Mapping` 边界。
+  - 新增 `SignalsBySymbol = dict[str, JsonDict]`，将 `apply_trading_policy()` 返回值收敛为 `tuple[SignalsBySymbol, JsonDict]`，并用 `_copy_signals()` 保持 fail-closed 早返回复制语义。
+  - 将 `out_diag` 的 `thresholds` / `effects` / `budgets` 嵌套块提为明确 `JsonDict` 局部变量，避免在动态 JSON key 后继续链式写入 `object`。
+  - 将 stop-loss diagnostics 的 `applied_symbols` / `per_symbol` / `data_warnings` 提为显式局部容器，保持 stop-loss 应用、强制卖出集合和 diagnostics 字段不变。
+  - 同步 `test_downstream_module_inventory_guard.py` 的源码库存 guard 片段，使其继续锁定 light-formal 行为边界，而不是依赖旧的 `out_diag["..."]["..."]` 写法。
+- 验证结果
+  - Docker/app：`mypy zservices/trading/trading_policy_service.py` 通过。
+  - Docker/app：`ruff check zservices/trading/trading_policy_service.py tests/unit/zservices/test_downstream_module_inventory_guard.py` 通过。
+  - Docker/app：TradingPolicy / light formal boundary / raw intent / downstream inventory targeted `pytest --no-cov` 通过，99 passed，1 warning。
+- 影响面确认
+  - 数据源：无外部数据源变化；无 latest/history/manifest、runtime_data 写入路径、调度入口或模型产物变化。
+  - 生产者：`trading_policy_service.py`。
+  - 消费者：TradingPolicy 单元测试、cash deployment 测试、light formal boundary guard、raw intent preservation、downstream inventory guard。
+  - 不改变 TradingPolicy 公式、entry/take-profit diagnostics-only 语义、stop-loss 行为、cash deployment、gross exposure cap、turnover pacing、`target_position`、`out_signals`、订单、仓位或资金。
+- 当前效果
+  - `trading_policy_service.py` 显式 `dict[str, Any]` 当前复查计数：10 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：94 -> 84。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议继续为统计数字改 TradingPolicy 业务公式、正式 target/out_signals、止损、资金或订单相关语义。
+
+### `rl_serving_runtime.py` serving bundle / DataFrame protocol 类型边界清零专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 serving registry/manifest 读取、模型加载、env 构造、model.predict、observation contract、formal target rows 或 trading-plan 正式消费语义的前提下，清理 `rl_serving_runtime.py` 剩余显式 `dict[str, Any]`。
+- 治理内容
+  - 新增局部 `SymbolDataFrames = dict[str, pd.DataFrame]`，将 `_clone_symbol_to_df_frames()` 和 `_attach_distribution_risk_candidate_features_for_serving()` 的 DataFrame 映射边界从泛化 `dict[str, Any]` 收敛为 `Mapping[str, pd.DataFrame]` / `SymbolDataFrames`。
+  - 将 `_load_serving_bundle()` 返回值从泛化 `dict[str, Any]` 收敛为既有 `JsonDict`；`_build_runtime_env()` / `_predict_live_target_position_ratios()` 的 bundle/live_state 入参收敛为 `Mapping[str, object]`。
+  - 新增最小 `_PredictModel` Protocol，只表达 serving 模型必须支持 `predict(observation, deterministic=True)`；缺失 predict 时显式 fail-closed 为 `TraderRlServingRuntimeError("serving_model_missing_predict")`。
+  - 将 bundle 内部 `entry` / `meta` / `signature` / `signature_summary` / `observation_contract` / `seat_symbol_count` 读取改为局部 `_as_dict()` / `_safe_int_or_default()` / `_safe_float()` 收窄。
+- 验证结果
+  - Docker/app：`mypy zservices/training/rl_serving_runtime.py` 通过。
+  - Docker/app：`ruff check zservices/training/rl_serving_runtime.py` 通过。
+  - Docker/app：RL serving runtime / RL serving switch targeted `pytest --no-cov` 通过，45 passed，1 warning。
+- 影响面确认
+  - 数据源：无外部数据源变化；无 latest/history/manifest、模型 artifact、registry current 或 runtime_data 写入路径变化。
+  - 生产者：`rl_serving_runtime.py`。
+  - 消费者：RL serving runtime tests、trading-plan RL serving switch tests。
+  - 不改变模型加载路径、observation vector、action normalize、target row 字段、rank-based effective score、正式 trading-plan signals、订单、仓位或资金。
+- 当前效果
+  - `rl_serving_runtime.py` 显式 `dict[str, Any]` 当前复查计数：8 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：84 -> 76。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议继续为统计数字改 serving registry/manifest、模型 predict、observation/action contract 或 formal target row 业务语义。
+
+### `position_sizing.py` Bayes / overlay diagnostics 容器类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 `_apply_position_sizing_to_signals()` 正式仓位主函数行为、target_position、volatility cap、Bayes shrink、market-regime cap、overlay 决策或正式交易计划语义的前提下，继续收窄 Position Sizing 的 diagnostics/readout 容器边界。
+- 治理内容
+  - 新增局部 `SignalsBySymbol = dict[str, JsonDict]`，用于函数内部输出信号容器标注。
+  - 将 learning-intent / market-regime 分支的 `out_signals`、`per_symbol_out`、`market_regime` 从显式 `dict[str, Any]` 收敛为 `SignalsBySymbol` / `JsonDict`。
+  - 将 vol evidence 缺失降级分支的 `per_symbol` 收敛为 `JsonDict`。
+  - 将 Bayes / overlay 分支的 `calib_buckets_by_id`、`post_by_trader`、`overlay_breadth_fact`、`overlay_price_facts`、`bayes_edge`、`overlay_price_fact` 收敛为 `JsonDict` 相关容器。
+  - 将 `n_samples` 读取改为既有 `_try_float()` 显式收窄后转 int，保持缺失/坏值按 0 处理的原语义。
+- 验证结果
+  - Docker/app：`mypy zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py` 通过。
+  - Docker/app：`ruff check zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py` 通过。
+  - Docker/app：Position Sizing / Phase0 rebalance / posterior stale targeted `pytest --no-cov` 通过，62 passed，1 warning。
+- 影响面确认
+  - 数据源：无外部数据源变化；无 latest/history/manifest、runtime_data 写入路径、调度入口或模型产物变化。
+  - 生产者：`trading_plan_generation_service_position_sizing.py`。
+  - 消费者：Position Sizing targeted tests、Phase0/rebalance scheduler tests、posterior stale guard tests。
+  - 不改变 volatility cap、Bayes posterior shrink、overlay v0、market-regime cap、target/out_signals、订单、仓位或资金。
+- 当前效果
+  - `trading_plan_generation_service_position_sizing.py` 显式 `dict[str, Any]` 当前复查计数：17 -> 7。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：76 -> 66。
+- 未治理项及原因
+  - 本批当时剩余 7 处集中在 `_apply_position_sizing_to_signals()` 公开入参/返回签名和顶层 `diag` 初始化。
+  - 后续已按正式仓位主函数 contract 专项继续治理，见下方 `position_sizing.py` formal diagnostics contract 类型边界清零专项。
+
+### `rl_training_runtime_step_helpers.py` step request / info payload 类型边界清零专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 RL `step()`、reset、observation、action、reward、买入/卖出执行公式、risk pressure 计算或 episode metrics 语义的前提下，清理 step helper 内部 request/trade/readout 容器的显式 `dict[str, Any]`。
+- 治理内容
+  - 新增 `JsonRows = list[JsonDict]`，将买入请求、卖出请求、slot action plan、trade rows、candidate rows 和 step info payload 边界从显式动态 dict 收敛为 JSON row contract。
+  - 将 `_as_dict()` / `_as_list()` 返回值从 `Any` 容器收敛为 `JsonDict` / `list[object]`。
+  - 新增 `_float_or_default()` / `_int_or_default()`，只用于原本 `float(row.get(...) or 0.0)` / `int(row.get(...) or 0)` 的读取边界收窄，不改变排序键、买卖金额、lot-size guard、reallocation、cash reserve 或 diagnostics 字段。
+  - 将 `build_buy_side_risk_controls()` 的 `risk_pressure_summary` 入参收敛为只读 `Mapping[str, object]`。
+  - 将 `build_step_info_payload()` 的 diagnostics/readout 入参收敛为 `JsonRows` / `JsonDict` / `Mapping[str, object]`。
+- 验证结果
+  - Docker/app：`mypy zservices/training/rl_training_runtime_step_helpers.py zservices/training/rl_training_runtime_seat_env.py` 通过。
+  - Docker/app：`ruff check zservices/training/rl_training_runtime_step_helpers.py` 通过。
+  - Docker/app：RL env targeted `pytest --no-cov tests/zservices/training/test_rl_training_runtime_env.py` 通过，49 passed，1 warning。
+- 影响面确认
+  - 数据源：无外部数据源变化；无 latest/history/manifest、模型产物、runtime_data 写入路径或调度入口变化。
+  - 生产者：`rl_training_runtime_step_helpers.py`。
+  - 消费者：`rl_training_runtime_seat_env.py` 的 step 买卖执行、risk pressure summary、step info payload。
+  - 不改变正式训练 reward、observation、action、reset/step 控制流、买卖执行公式、订单/仓位/资金语义。
+- 当前效果
+  - `rl_training_runtime_step_helpers.py` 显式 `dict[str, Any]` 当前复查计数：22 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：66 -> 44。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议继续为统计数字修改 RL reward、observation、action、step/reset 主状态机或买卖执行公式。
+
+### `rl_training_runtime_seat_env.py` env state / step payload 类型边界清零专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 RL env reset/step、observation、action、reward、买卖执行控制流、risk pressure 计算或 serving observation sample 语义的前提下，清理 seat env 内剩余显式 `dict[str, Any]`。
+- 治理内容
+  - 新增本地 `JsonRows = list[JsonDict]`，将 tradability cache、step symbol view cache、trade rows、slot action plans、buy/sell requests 等 JSON row 容器收敛为明确 contract。
+  - 将 `risk_params_override`、`fundamental_config`、`reward_shaping_config`、reset options、tradability snapshot、risk signal、reward candidate shaping、holding style summary、risk pressure summary 等 JSON payload 边界收敛为 `JsonDict`。
+  - 新增 `_list_or_empty()`，与既有 `_dict_or_empty()` 对齐；只用于 tradability reasons / priority key 等 readout 读取边界。
+  - 将 buy execution result、reward candidate adjustment、holding count penalty 等读取改为既有 `_safe_float_default()` / `_dict_or_empty()`，保持缺失值默认口径不变。
+- 验证结果
+  - Docker/app：`mypy zservices/training/rl_training_runtime_step_helpers.py zservices/training/rl_training_runtime_seat_env.py` 通过。
+  - Docker/app：`ruff check zservices/training/rl_training_runtime_seat_env.py zservices/training/rl_training_runtime_step_helpers.py` 通过。
+  - Docker/app：RL env targeted `pytest --no-cov tests/zservices/training/test_rl_training_runtime_env.py` 通过，49 passed，1 warning。
+- 影响面确认
+  - 数据源：无外部数据源变化；无 latest/history/manifest、模型产物、runtime_data 写入路径或调度入口变化。
+  - 生产者：`rl_training_runtime_seat_env.py`。
+  - 消费者：RL training env tests、RL serving observation sample、step helper。
+  - 不改变 reward、observation、action、reset/step 主状态机、买卖执行公式、订单、仓位或资金语义。
+- 当前效果
+  - `rl_training_runtime_seat_env.py` 显式 `dict[str, Any]` 当前复查计数：35 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：44 -> 9。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议继续为统计数字修改 RL env 主训练语义；若要继续强化，应转为 Protocol/TypedDict 化 env helper contract 的独立专项。
+
+### `position_sizing.py` formal diagnostics contract 类型边界清零专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 `_apply_position_sizing_to_signals()` 正式 target_position、volatility cap、Bayes posterior shrink、market-regime cap、overlay 决策或正式交易计划语义的前提下，清理公开主函数签名和顶层 diagnostics contract 的剩余显式 `dict[str, Any]`。
+- 治理内容
+  - 将 `_apply_position_sizing_to_signals()` 的 `signals`、`vol_evidence`、`calibration_evidence`、`posterior_evidence`、`mode_policy_evidence` 和返回值收敛为 `SignalsBySymbol` / `JsonDict`。
+  - 将顶层 `diag["inputs"]`、`diag["constraints"]`、`diag["formal_boundary"]`、`diag["auto_mode_resolution"]`、`diag["bayes_gate"]` 提成明确 `JsonDict` 局部容器，再写回原 diagnostics 字段。
+  - 将 `diag["inputs"]["..."]`、`diag["constraints"]["..."]`、`diag["sizing_overlay_v0"]["..."]` 的穿透写入改为命名局部容器写入，避免动态 object 链式写入。
+  - 将少量 `target_position` / `trader_weights` 读取改为既有 `_try_float()` / `_dict_or_empty()`，保持坏值按 0 或空 dict 降级的既有口径。
+- 验证结果
+  - Docker/app：`mypy zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py` 通过。
+  - Docker/app：`ruff check zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py` 通过。
+  - Docker/app：Position Sizing / posterior stale / trading plan generate plan inputs targeted `pytest --no-cov` 通过，91 passed，1 warning。
+  - Docker/app：position sizing boundary / RL serving switch tail targeted `pytest --no-cov` 通过，6 passed，1 warning。
+- 影响面确认
+  - 数据源：无外部数据源变化；无 latest/history/manifest、runtime_data 写入路径、调度入口或模型产物变化。
+  - 生产者：`trading_plan_generation_service_position_sizing.py`。
+  - 消费者：交易计划生成、order builder、posterior stale guard、position sizing boundary tests。
+  - 不改变 volatility cap、Bayes posterior shrink、overlay v0、market-regime cap、target/out_signals、订单、仓位或资金。
+- 当前效果
+  - `trading_plan_generation_service_position_sizing.py` 显式 `dict[str, Any]` 当前复查计数：7 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：9 -> 2。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议继续为统计数字修改正式仓位计算公式或 overlay 行为；如要进一步强化，应拆为 `TypedDict` diagnostics schema 专项。
+
+### `trading_plan_generation_service_generate.py` 主编排 runtime dependency contract 类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变正式交易计划生成编排、scheduler 消费、订单生成、artifact 写入、plan_inputs 选择、governed artifact、policy override、订单/仓位/资金语义的前提下，清理 `generate.py` 主编排的动态 runtime dependency 类型边界。
+- 治理内容
+  - 将 `generate_trading_plan_for_date()` 的 `plan_inputs`、`policy_config_override` 入参从显式动态 dict 收敛为既有 `JsonDict | None`。
+  - 新增本地 `_TradingPlanGenerationConfigLike` Protocol，覆盖主编排实际读取的配置字段，避免 runtime config helper 返回 `object` 后在正式编排中继续扩散。
+  - 在 `trading_plan_generation_shared.py` 下沉 `json_dict_or_none()`、`signals_by_symbol()`、`string_list()`、`json_rows()`、`orders_result()`、`trading_plan_from_result()`、`exec_diag_from_result()` 等边界 helper，`generate.py` 只做本地 alias，避免新增顶层函数破坏主编排 allowlist。
+  - 将 portfolio snapshot、effective generation config、market env evidence、plan artifact fields、held-add experiment context、order-builder result、governed inverse-vol diagnostics 等局部边界显式收窄。
+  - 保留函数内部既有分支顺序和所有正式编排逻辑，不重写主链。
+- 验证结果
+  - Docker/app：`ruff check` 覆盖 `trading_plan_generation_shared.py`、`trading_plan_generation_service_generate.py` 等 5 个相关源文件，通过。
+  - Docker/app：`mypy` 覆盖 `trading_plan_generation_shared.py`、`trading_plan_generation_service_generate.py` 等 5 个相关源文件，通过。
+  - Docker/app：Position Sizing / posterior stale / trading plan generate plan inputs targeted `pytest --no-cov` 通过，91 passed，1 warning。
+  - Docker/app：position sizing boundary / RL serving switch tail targeted `pytest --no-cov` 通过，6 passed，1 warning。
+- 影响面确认
+  - 数据源：无外部数据源变化；无 latest/history/manifest、runtime_data 写入路径、调度入口或模型产物变化。
+  - 生产者：`trading_plan_generation_service_generate.py`。
+  - 消费者：正式交易计划生成入口、scheduler trader plan export、交易计划 targeted tests。
+  - 不改变正式 scheduler 消费、订单、仓位、资金、artifact 写入或 plan_inputs 业务语义。
+- 当前效果
+  - `trading_plan_generation_service_generate.py` 显式 `dict[str, Any]` 当前复查计数：2 -> 0。
+  - `trading_plan_generation_service_generate.py` 单文件 mypy：120 个历史动态契约错误 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：2 -> 0。
+- 未治理项及原因
+  - zservices 显式 `dict[str, Any]` 当前已清零。
+  - 本批只治理 `generate.py` 主编排 runtime dependency contract，不代表全仓动态类型债已完成；仓库其他层和 tests 仍有大量必要或待评估的 `dict[str, Any]`。
+
+### `trading_plan_page_evidence_renderers.py` UI-only 证据展示 JSON 边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变正式交易、训练、scheduler、订单、仓位、资金、模型产物或 `latest/history/manifest` 的前提下，收窄交易计划证据页只读展示 helper 的 JSON 边界。
+- 治理内容
+  - 新增本地 `JsonDict` / `JsonRows` 类型别名，用于 UI-only facts-only 展示 payload。
+  - 将顶部 seat-state/readout facade 入参从显式 `dict[str, Any]` 收敛为 `Mapping[str, object]` / `Sequence[Mapping[str, object]]`。
+  - 将 `_as_dict()`、`_as_list()`、`_dict_child_value()`、`_list_child_value()`、`_dict_child()` 等 JSON 读取 helper 收敛为 `JsonDict` / `list[object]`。
+  - 将 render 入口的 `signals` / `orders` 先收窄为 `JsonRows`，再传给显式卖出、减仓和订单动作归因只读 readout。
+  - 修正 position sizing / rebalance scheduler / exit policy 三个 `per_symbol` UI 循环的局部行变量类型，避免不同 JSON 行类型在同一变量名下混淆。
+  - 继续收窄预算证据、team-seat feedback、structure intent summary loader、RL position reason、portfolio context guard、Step-C shadow、position sizing reason sheet、seat-state snapshot、显式卖出/减仓/observation 文案 helper 等 UI-only 边界。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/trading_plan_page_modules/trading_plan_page_evidence_renderers.py` 通过。
+  - Docker/app：`mypy zui/pages/trading_plan_page_modules/trading_plan_page_evidence_renderers.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_trading_plan_page_evidence_renderers.py` 通过，6 passed，1 warning。
+- 影响面确认
+  - 数据源：无外部数据源变化；无 runtime_data 写入路径、调度入口、模型产物或 manifest 变化。
+  - 生产者：交易计划 UI 证据展示 helper。
+  - 消费者：`zui.pages.trading_plan_page` 与 `tests/unit/zui/test_trading_plan_page_evidence_renderers.py`。
+  - 不改变 UI 文案语义、正式 plan 读取路径、订单、仓位、资金或训练语义。
+- 当前效果
+  - `trading_plan_page_evidence_renderers.py` 显式 `dict[str, Any]` 当前复查计数：80 -> 0。
+  - 该 UI evidence renderer 单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议为了统计数字继续重写该 UI 页面；若继续治理，应转向仍有真实消费者和稳定字段的其他文件。
+
+### `system_tools_data_service.py` UI-only 系统工具数据服务 JSON 边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变工具执行、生产回放、正式交易、训练、scheduler、订单、仓位、资金、模型产物或 `latest/history/manifest` 的前提下，收窄系统工具页只读数据服务的固定 JSON/view-model 边界。
+- 治理内容
+  - 新增 `JsonDict` / `JsonRows`，并补 `RuntimeInfo`、`ToolsReadmeSnapshot`、`DateBounds`、`ReplayDateRange` 等稳定 `TypedDict`。
+  - 将 `get_runtime_info()`、`get_data_update_history_entries()`、`_read_json_file()`、`get_tools_readme_snapshot()`、日期边界与默认回放日期范围 helper 收窄为明确返回契约。
+  - 将 production-aligned replay 的 history rows、window rows、compare payload、report detail、view model 等 UI-only readout 收敛为 `JsonDict` / `JsonRows`。
+  - 补 `_safe_int()`，并把生产回放 readout 中的 `float/int/list/dict` 动态读取改成 `_safe_float()` / `_safe_int()` / `_as_dict()` / `_as_list()`。
+  - 继续将 stock selection quality / profit path diagnostics 等大型 UI view-model 的动态 JSON 读取收敛到 `JsonDict` / `JsonRows` 与安全数值/list helper。
+- 验证结果
+  - Docker/app：`ruff check zui/services/system_tools_data_service.py` 通过。
+  - Docker/app：`mypy zui/services/system_tools_data_service.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_system_tools_data_service_import_boundary.py tests/unit/zui/test_icir_tools_and_quality_pages.py` 通过，16 passed，1 warning。
+- 影响面确认
+  - 数据源：无外部数据源变化；无 runtime_data 写入路径、调度入口、模型产物或 manifest 变化。
+  - 生产者：系统工具页 UI-only 数据服务。
+  - 消费者：background service page、tools catalog、production replay page、stock selection quality page、profit path diagnostics page、system overview/introspection 相关 UI，以及对应 unit tests。
+  - 不改变工具执行、生产回放生成逻辑、正式计划、订单、仓位、资金或训练语义。
+- 当前效果
+  - `system_tools_data_service.py` 显式 `dict[str, Any]` 当前复查计数：49 -> 0。
+  - 该 UI service 单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议为了统计数字继续重写系统工具页 UI view model；若继续治理，应转向仍有真实消费者和稳定字段的其他文件。
+
+### `catalog_ui_data_service.py` UI Catalog view-model 边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 Catalog 快照读取、缓存策略、force refresh 行为或 UI 空态语义的前提下，收窄 Catalog UI 数据模型适配器的返回与缓存边界。
+- 治理内容
+  - 新增本地 `JsonDict` 与 `CacheMeta`，将 UI 返回模型、缓存内容和缓存 metadata 从显式 `dict[str, Any]` 收敛为明确契约。
+  - 将 `get_catalog_data()`、`get_ui_data_model()`、`_build_catalog_model()`、`_get_from_cache()`、`_set_cache()` 的返回/入参收窄到 `JsonDict`。
+  - 保留 `path_settings` 顶层导入边界和“不主动扫描目录，force_refresh 才生成快照”的现有行为。
+- 验证结果
+  - Docker/app：`ruff check zui/services/catalog_ui_data_service.py` 通过。
+  - Docker/app：`mypy zui/services/catalog_ui_data_service.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/ui/services/test_catalog_ui_data_service.py tests/unit/zui/test_catalog_ui_data_service_import_boundary.py` 通过，2 passed，1 warning。
+- 影响面确认
+  - 数据源：无数据源、runtime_data、调度入口、模型产物或 manifest 变化。
+  - 生产者：Catalog UI 数据模型适配器。
+  - 消费者：catalog status display、data management statistics、shared resources，以及对应 unit tests。
+  - 不改变 CatalogService 快照消费、缓存 TTL、UI 空态或异常日志语义。
+- 当前效果
+  - `catalog_ui_data_service.py` 显式 `dict[str, Any]` 当前复查计数：6 -> 0。
+  - 该 UI service 单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议继续改该文件；若继续治理，应转向更高收益的 UI readout/service 文件。
+
+### `alert_ssot_data_service.py` UI Alert SSOT 只读快照边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 alert SSOT 读取路径、窗口过滤、排序规则、limit 行为或页面消费语义的前提下，收窄 UI alert facts 快照边界。
+- 治理内容
+  - 新增本地 `JsonDict` / `JsonRows`，将 `load_alert_facts()` 返回值和内部 facts rows 从显式 `dict[str, Any]` 收敛为明确 JSON payload。
+  - JSON 文件读取后复制为 `JsonDict` 再补 `_ssot_path`，避免直接把动态解析对象作为泛化 `Any` 传播。
+- 验证结果
+  - Docker/app：`ruff check zui/services/alert_ssot_data_service.py` 通过。
+  - Docker/app：`mypy zui/services/alert_ssot_data_service.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/test_alert_ssot.py` 通过，4 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 `runtime_data/alerts/YYYY-MM-DD/*.json`；无写盘、调度入口、模型产物或 manifest 变化。
+  - 生产者：统一 alert SSOT。
+  - 消费者：`AlertCenterPageV2` 与 alert SSOT unit tests。
+  - 不改变 alert 级别排序、时间窗口过滤、mtime fallback 或 summary counts 语义。
+- 当前效果
+  - `alert_ssot_data_service.py` 显式 `dict[str, Any]` 当前复查计数：2 -> 0。
+  - 该 UI service 单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+
+### `rl_research_data_service.py` RL研究专项 view-model 边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 RL 研究页白名单、formal-only 排除、研究/影子边界或任何正式 RL/交易消费语义的前提下，收窄 RL研究专项页面 view-model 的 JSON 边界。
+- 治理内容
+  - 新增本地 `JsonDict` / `JsonRows`，将 whitelisted payload map、Step C rows、offline compare cards、distribution cards、T-track pre-review cards 和主 view model 返回从显式 `dict[str, Any]` 收敛为明确 JSON payload。
+  - `_read_json_dict()` 在 JSON 读取后复制为 `JsonDict`，`_safe_dict()` 明确只返回 `JsonDict`，避免动态 JSON 继续向页面层扩散。
+  - 保留 `_WHITELIST_SOURCES` 与 `_FORMAL_ONLY_EXCLUSIONS` 既有边界，不新增来源、不改变研究页主指标展示范围。
+- 验证结果
+  - Docker/app：`ruff check zui/services/rl_research_data_service.py` 通过。
+  - Docker/app：`mypy zui/services/rl_research_data_service.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_rl_research_data_service.py` 通过，1 passed，1 warning。
+  - Docker/app：`pytest --no-cov tests/ui/pages/test_rl_research_page.py` 通过，3 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 runtime_data 下白名单研究/shadow/system-review 产物；无写盘、调度入口、模型产物、latest/history/manifest 变化。
+  - 生产者：RL 研究链白名单产物。
+  - 消费者：`RlResearchPage` 与对应 unit/UI tests。
+  - 不改变 formal-only 来源排除、Step C 读法、distribution Phase 5/T-track pre-review 展示语义或正式 RL 训练/交易语义。
+- 当前效果
+  - `rl_research_data_service.py` 显式 `dict[str, Any]` 当前复查计数：11 -> 0。
+  - 该 UI service 单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议继续改该文件；如继续治理，应转向其他 UI service 或 contract 边界。
+
+### `rl_training_data_service.py` RL训练总览 view-model 边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 RL 训练状态判断、incumbent/training_history/batch/offline_eval/promotion/attribution 读取口径、模型产物或 latest/history/manifest 的前提下，收窄 RL训练总览页面只读 view-model 的 JSON 边界。
+- 治理内容
+  - 新增本地 `JsonDict` / `JsonRows`，将 JSON 读取 helper、training history rows、incumbent rows、offline eval rows、attribution rows、active training rows、training post-eval summary 和主 view model 返回从显式 `dict[str, Any]` 收敛为明确 JSON payload。
+  - 新增 `_safe_int()` 并显式收窄 observation schema version，避免 `int(object)` / schema `object` 隐式流入核心 helper。
+  - 保留 formal batch 优先级、stale running 判断、active task 查询、training post-eval 云复盘摘要和页面展示字段语义。
+- 验证结果
+  - Docker/app：`ruff check zui/services/rl_training_data_service.py` 通过。
+  - Docker/app：`mypy zui/services/rl_training_data_service.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_rl_training_data_service.py` 通过，8 passed，1 warning。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_page_factory_ui_governance.py tests/unit/zservices/test_training_jobs_direct_consumer_guard.py tests/unit/zservices/test_training_activity_runtime.py` 通过，19 passed，1 warning。
+  - Docker/app：`pytest --no-cov tests/ui/pages/test_rl_training_page_copy.py` 通过，2 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 runtime_data 下 incumbent registry、training history、training batch、offline eval、promotion evidence、RL attribution、training post-eval cloud review；无写盘、调度入口、模型产物、latest/history/manifest 变化。
+  - 生产者：RL 训练/评估/归因既有产物。
+  - 消费者：`RlTrainingPage`、system overview RL 引导、training direct-consumer guard、对应 unit/UI tests。
+  - 不改变训练 reward、observation、action、模型晋级、正式赚钱证据或训练任务执行语义。
+- 当前效果
+  - `rl_training_data_service.py` 显式 `dict[str, Any]` 当前复查计数：31 -> 0。
+  - 该 UI service 单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议继续改该文件；如继续治理，应转向其他 UI readout/service 或稳定 contract 边界。
+
+### `stock_selection_info_page.py` 选股信息页只读 JSON/UI 行类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变选股信息页展示文案、runtime_data 读取路径、结构意图研究态边界、StockSelector 配置读法或正式选股/交易语义的前提下，收窄只读 UI 页面里的 JSON 与表格行类型边界。
+- 治理内容
+  - 新增本地 `JsonDict` / `JsonRows`，将运行态 JSON helper、style_fit artifact 摘要、structure_intent 摘要、候选结构解释行和页面表格行从显式 `dict[str, Any]` 收敛为明确 JSON/UI payload。
+  - 将 `_as_str_any_dict()` 收口为 `_as_json_dict()`，并新增 `_safe_int()`，避免 JSON `object` 值直接进入 `int()`。
+  - 避免同一 render 函数内复用 `rows` 承载不同表格结构，降低后续 UI 维护时的类型串台风险。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/stock_selection_info_page.py` 通过。
+  - Docker/app：`mypy zui/pages/stock_selection_info_page.py --show-error-codes --no-error-summary` 通过。
+- 影响面确认
+  - 数据源：只读 `runtime_data/stock_pool_last.json`、stock selection history、StockSelector registry、style_fit shadow report、structure_intent latest；无写盘、调度入口、模型产物、latest/history/manifest 变化。
+  - 消费者：`StockSelectionInfoPage` 与对应 unit/UI tests。
+  - 不改变正式选股、正式交易、结构意图研究态只读边界、训练或模型晋级语义。
+- 当前效果
+  - `stock_selection_info_page.py` 显式 `dict[str, Any]` 当前复查计数：8 -> 0。
+  - 该 UI page 单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 相邻 loader 已按独立专项完成治理，见下方 `stock_selection_info_loaders.py` 记录。
+
+### `stock_selection_info_loaders.py` 选股信息页只读 loader 类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 StockSelector base/config overlay 读取、stock selection history 最新文件选择、坏 JSON fail-soft 或系统概览/选股信息页消费语义的前提下，收窄选股信息页相邻 loader 的 JSON 返回契约。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]`，将 `try_read_json_dict()`、`load_latest_stock_selection_snapshot()`、`load_stock_selector_base_config()`、`load_stock_selector_registry()`、`resolve_effective_stock_selector_config()` 返回值从显式 `dict[str, Any]` 收敛为 `JsonDict`。
+  - 新增 `_as_json_dict()`，JSON 读入后复制为字符串 key 的普通 dict；保留非 dict 返回 `None` / `{}`、文件缺失返回 `None`、坏 JSON fail-soft 的既有语义。
+  - 保留 `_snapshot_path`、`_env_tag`、`_version_id` 补充字段和 overlay 覆盖顺序。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/stock_selection_info_loaders.py zui/pages/stock_selection_info_page.py zui/pages/system_overview_page.py` 通过。
+  - Docker/app：`mypy zui/pages/stock_selection_info_loaders.py zui/pages/stock_selection_info_page.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_stock_selection_info_page.py tests/unit/zui/test_page_factory_ui_governance.py tests/unit/test_system_overview_periodic_rows.py` 通过，13 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 `config/config.json`、`runtime_data/stock_selector_registry__*.json`、`runtime_data/stock_selection_history/*_stock_selection_by_trader.json`；无写盘、调度入口、模型产物、latest/history/manifest 变化。
+  - 消费者：`StockSelectionInfoPage`、`system_overview_page` 的选股摘要兼容 wrapper、对应 unit tests。
+  - 不改变正式选股、正式交易、训练、模型晋级或 scheduler 消费语义。
+- 当前效果
+  - `stock_selection_info_loaders.py` 显式 `dict[str, Any]` 当前复查计数：4 -> 0。
+  - 该 loader 与页面单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 系统概览页自身仍有大量历史动态 UI readout 边界；不建议并入本批，后续应按 system overview 独立专项治理。
+
+### `optional_capabilities_data_service.py` 外挂能力看板 view-model 类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 Pandera / RL Optuna / LGBM Optuna / QuantStats 只读产物读取、能力状态汇总、页面展示字段或任何正式模型 latest/history/manifest 的前提下，收窄外挂能力看板 view-model 的 JSON 类型边界。
+- 治理内容
+  - 将本地 `JsonDict` / `JsonList` 从 `Any` 容器收敛为 `dict[str, object]` / `list[object]`，新增 `JsonRows = list[JsonDict]`。
+  - 将 JSON 读取、training manifest、RL incumbent registry、signature alignment、Optuna/Batch/LGBM/QuantStats/readiness summary、主 view-model 返回值从显式 `dict[str, Any]` 收敛为 `JsonDict`。
+  - 新增 `_safe_int()`，把原本 `int(payload.get(...) or 0)` 的动态 JSON 数字读取改为显式收窄，保持缺失/坏值按 0 的既有展示口径。
+  - 外部工具返回的 `build_capability_status()` / `summarize_pandera_alerts()` 在进入页面 view-model 前统一复制为 `JsonDict`，避免第三方/工具层动态类型继续向 UI service 扩散。
+- 验证结果
+  - Docker/app：`ruff check zui/services/optional_capabilities_data_service.py` 通过。
+  - Docker/app：`mypy zui/services/optional_capabilities_data_service.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_optional_capabilities_data_service.py tests/ui/pages/test_optional_capabilities_page.py tests/tools/test_check_rl_optuna_batch_readiness.py` 通过，10 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 runtime_data 下 Pandera alerts、Optuna/Optuna batch/LGBM Optuna/QuantStats/readiness 产物，以及能力状态诊断输出；无写盘、调度入口、模型产物、latest/history/manifest 变化。
+  - 消费者：`OptionalCapabilitiesPage`、`check_rl_optuna_batch_readiness` 工具测试、对应 unit/UI tests。
+  - 不改变 research-only 边界、不启动研究任务、不改变 RL 训练、模型晋级、正式交易或 scheduler 消费语义。
+- 当前效果
+  - `optional_capabilities_data_service.py` 显式 `dict[str, Any]` 当前复查计数：17 -> 0。
+  - 该 UI service 单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 上游工具 `tools.diagnostics.show_capability_status` / `show_pandera_alert_summary` 仍属于工具层动态 JSON 输出边界，未并入本批；后续如治理，应按 tools diagnostics 独立专项处理。
+
+### `market_env_review_page.py` MarketEnv 审批详情页 JSON reader 类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 MarketEnv 回滚审批详情页展示、人工 ack 写入按钮、审批文件路径或任何生产切换语义的前提下，收窄页面只读 JSON reader 的返回契约。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]` 与 `_as_json_dict()`，将 `_read_json()` 返回值从显式 `dict[str, Any] | None` 收敛为 `JsonDict | None`。
+  - 保留文件缺失/空文件/坏 JSON 返回 `None` 的既有 fail-soft 语义。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/market_env_review_page.py` 通过。
+  - Docker/app：`mypy zui/pages/market_env_review_page.py --show-error-codes --no-error-summary` 通过。
+- 影响面确认
+  - 数据源：只读 `MARKET_ENV_ROLLBACK_APPROVAL_LAST` 审批请求文件；本批不触碰 `acknowledge()` 写入逻辑。
+  - 消费者：`MarketEnvReviewPage`。
+  - 不改变 MarketEnv rollback、人工确认、正式调度、模型产物、latest/history/manifest 或生产切换语义。
+- 当前效果
+  - `market_env_review_page.py` 显式 `dict[str, Any]` 当前复查计数：1 -> 0。
+  - 该页面单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 该页面缺少专门 unit/UI 测试；本批未新增测试，因为改动只限类型注解与 JSON dict 复制，未改变 UI 行为或 ack 逻辑。
+
+### `trade_switches_page.py` 交易固定策略状态页 JSON/UI 类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变交易固定策略状态页只读定位、SSOT 配置读取、正式团队计划选择、开关说明文案或任何交易开关语义的前提下，收窄页面 JSON/UI payload 类型边界。
+- 治理内容
+  - 新增本地 `JsonDict` / `JsonList` / `JsonRows`，将 `_try_read_json_dict()`、`_get_raw_config()`、`_load_latest_default_plan()`、`_dict_or_empty()`、运行时事实行、正式计划 readable snapshot 从显式 `dict[str, Any]` 收敛为明确 JSON/UI payload。
+  - 新增 `_as_json_dict()`，JSON 与 raw config 读入后复制为字符串 key 的普通 dict；保留坏 JSON/空文件返回 `None`、raw config 失败返回 `{}` 的既有 fail-soft 语义。
+  - 页面 DataFrame 展示前显式收窄 `summary_rows` / `order_rows`，避免 `JsonDict` 取值后的 `object` 继续向 UI 表格扩散。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/trade_switches_page.py` 通过。
+  - Docker/app：`mypy zui/pages/trade_switches_page.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/test_trade_switches_page_copy.py tests/unit/zui/test_config_ui_import_boundary.py tests/unit/zservices/test_current_formal_consumer_no_default_fallback_guard.py` 通过，11 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 `config.unified_config_v2` raw config、`runtime_data/trading_plan_offline_eval_last.json`、`runtime_data/trading_plan_arbitration_weights_last.json`、`reports/trader_plans/<day>` 正式团队计划、股票基础 CSV 名称映射。
+  - 消费者：`TradeSwitchesPage`、交易开关文案测试、UI import boundary、正式消费者 no-default fallback guard。
+  - 不新增开关、不写配置、不改变 local market preflight、Team Gate、Trade Gate、MarketEnv no-op、正式团队计划解析或 scheduler 消费语义。
+- 当前效果
+  - `trade_switches_page.py` 显式 `dict[str, Any]` 当前复查计数：12 -> 0。
+  - 该页面单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 交易计划页主页面和 workflow readout 模块仍有较多历史动态 UI payload；不建议并入本批，后续应按 trading plan readout 独立专项治理。
+
+### `data_statistics.py` 数据管理统计子组件类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变数据管理页统计子组件、catalog_ui_service 依赖注入、fallback catalog 数据读取、图表字段或 UI 文案的前提下，收窄数据统计展示的 JSON/UI payload 类型边界。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]` / `JsonList = list[object]`，将 `_dict_or_empty()`、`_list_or_empty()` 和 `data_model` 相关入参从显式 `dict[str, Any]` 收敛为明确 JSON/UI payload。
+  - 注入服务和 fallback `get_catalog_ui_model()` 返回后统一复制为 `JsonDict`，避免动态对象继续向组件内部扩散。
+  - 新增 `_metric_text()`，将 `st.metric()` 的动态 JSON 值先转为稳定文本；`coverage_rate` 继续按 `_number_or_zero()` 显示百分比，保留缺失/坏值按 0 的既有展示口径。
+- 验证结果
+  - Docker/app：`ruff check zui/components/data_management/data_statistics.py` 通过。
+  - Docker/app：`mypy zui/components/data_management/data_statistics.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/contracts/test_ui_component_unified_architecture.py tests/contracts/test_subpage_component_dependency_injection.py tests/unit/zui/test_data_management_ui_governance.py` 通过，42 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 `catalog_ui_service` / `get_catalog_ui_model(include_detailed=True)` 返回的 UI 数据模型；无写盘、调度入口、模型产物、latest/history/manifest 变化。
+  - 消费者：`DataStatisticsComponent`、数据管理 UI 组件合同测试、子页面依赖注入测试、数据管理 UI governance 测试。
+  - 不改变数据覆盖、类型分布、基金类型、时间范围分析的字段选择、图表展示或依赖注入语义。
+- 当前效果
+  - `data_statistics.py` 显式 `dict[str, Any]` 当前复查计数：6 -> 0。
+  - 该 UI 子组件单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 数据管理页其他模块仍可能存在历史动态 UI payload；不建议并入本批，后续应按 data-management 子模块独立专项治理。
+
+### `production_replay_page.py` 生产对齐回放页展示类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变生产对齐回放页后台启动入口、回放参数、正式账本隔离提示或 view-model 服务语义的前提下，收窄页面展示层读取的 JSON/UI payload 类型边界。
+- 治理内容
+  - 新增本地 `JsonDict` / `JsonList` / `JsonRows`，将 `_dict_or_empty()`、`_list_or_empty()`、`_select_options()`、history/window/detail/compare/curve rows 从显式 `Any` 容器收敛为明确 UI payload。
+  - 新增 `_safe_int()` / `_json_rows()`，把 runtime progress、PID、ETA、compare horizon 等动态 JSON 数字和 DataFrame rows 显式收窄。
+  - `build_production_aligned_replay_view_model()` / `build_production_aligned_replay_report_detail()` 返回进入页面后复制为 `JsonDict`，避免服务层动态对象在页面中继续扩散。
+  - 保留 `start_production_replay_background()` 调用参数、表单字段、dry-run、trader_types/horizons 转换、后台任务启动行为和正式账本隔离文案。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/production_replay_page.py` 通过。
+  - Docker/app：`mypy zui/pages/production_replay_page.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/test_production_replay_page_service.py tests/unit/zui/test_icir_tools_and_quality_pages.py` 通过，15 passed，1 warning。
+- 影响面确认
+  - 数据源：只读生产对齐回放 view-model / report detail；本批不触发回放、不写 runtime_data、不改正式 `reports/trader_plans/*`、`runtime_data/accounting/*` 或正式账户摘要。
+  - 消费者：`ProductionReplayPage`、生产回放 page service tests、ICIR/system-tools/page factory 相关测试。
+  - 不改变后台启动入口、正式主链回放参数、训练、模型 latest/history/manifest、scheduler 或正式交易语义。
+- 当前效果
+  - `production_replay_page.py` 显式 `dict[str, Any]` / `Any` 页面 helper 当前复查计数：4 -> 0。
+  - 该页面单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]` / `Any` helper。
+  - 相邻后台启动 service 已按独立专项完成外壳治理，见下方 `production_replay_page_service.py` 记录。
+
+### `production_replay_page_service.py` 生产对齐回放后台启动结果类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变生产对齐回放后台启动命令、日志路径、运行态检查、日期范围校验或回放参数的前提下，收窄页面 service 的启动结果和 view-model 读取外壳类型。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]` 与 `_dict_or_empty()`，将 `start_production_replay_background()` 返回值从显式 `dict[str, Any]` 收敛为 `JsonDict`。
+  - 将 `build_production_aligned_replay_view_model()` 返回进入 service 后复制为 `JsonDict`，并显式收窄 `runtime`、`snapshot_bounds`、`plan_bounds`。
+  - 同步页面错误展示分支，将 `result["issues"]` 从动态 `object` 改为 `_list_or_empty()` 读取，避免 service 返回收窄后页面再扩散 `object -> list(...)`。
+  - 保留 `subprocess.Popen()` command、cwd、stdout/stderr、`start_new_session=True`、dry-run 参数、trader_types/horizons 参数拼接和 log path 语义。
+- 验证结果
+  - Docker/app：`ruff check zui/services/production_replay_page_service.py zui/pages/production_replay_page.py` 通过。
+  - Docker/app：`mypy zui/services/production_replay_page_service.py zui/pages/production_replay_page.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/test_production_replay_page_service.py tests/unit/zui/test_icir_tools_and_quality_pages.py` 通过，15 passed，1 warning。
+- 影响面确认
+  - 数据源：只读生产对齐回放 view-model；本批只在用户点击启动时沿用既有 `Popen` 启动行为，未新增写入路径或调度入口。
+  - 消费者：`ProductionReplayPage` 与生产回放 page service tests。
+  - 不改变后台启动命令、正式主链回放参数、训练、模型 latest/history/manifest、scheduler 或正式交易语义。
+- 当前效果
+  - `production_replay_page_service.py` 显式 `dict[str, Any]` 当前复查计数：2 -> 0。
+  - 该 service 与页面组合 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 测试桩中仍有 `Any` 用于 monkeypatch/Popen kwargs；属于测试动态桩边界，本批不机械治理。
+
+### `simplified_download_tab.py` 数据下载页 UI JSON 边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变数据下载按钮提交、task request/receipt 路径、scheduler 消费语义、下载状态判断或 UI 文案的前提下，收窄简化下载页的本地 JSON/UI payload 类型边界。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]` / `JsonRows = list[JsonDict]`，将 active runtime status、receipt、focus alerts、下载详情、批量摘要等展示层边界从显式 `dict[str, Any]` 收敛为明确 UI JSON payload。
+  - 新增 `_dict_or_empty()` / `_dict_or_none()` / `_json_rows()` / `_int_or_zero()`，在 `.get()`、list/dict 读取和数字转换前完成类型收窄，避免动态对象继续向页面内部扩散。
+  - 保留 `submit_task_request()` payload 字段、`try_read_task_request_receipt()` 读取路径、按钮锁定状态机、退休数据类型过滤口径和下载历史展示语义。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/data_management_page_modules/simplified_download_tab.py` 通过。
+  - Docker/app：`mypy zui/pages/data_management_page_modules/simplified_download_tab.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_simplified_download_tab_state.py tests/unit/zui/test_data_management_page_import_boundary.py` 通过，16 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 WebService 返回的今日状态、活跃下载 runtime status、focus alerts、download_status.db 聚合摘要和 task request receipt；本批不触发下载、不改写 runtime_data、不改 scheduler inbox/receipt 格式。
+  - 消费者：数据管理页的简化下载 tab、对应状态机测试和数据管理页导入边界测试。
+  - 不改变正式交易、训练、模型 latest/history/manifest、资金、订单、仓位或正式 scheduler 消费语义。
+- 当前效果
+  - `simplified_download_tab.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：8 -> 0。
+  - 该页面模块单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]` / `Any`。
+  - 数据管理页其他 tab/service 若仍有动态 UI payload，应按独立页面或服务专项继续治理，避免把下载状态机和其他数据管理功能混在一批。
+
+### `catalog_data_status_display.py` Catalog 状态组件类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 Catalog 数据状态组件展示内容、服务注入方式、真实数据优先口径或 shared resources 入口的前提下，收窄组件返回状态与 view-model 展示边界。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]`，将 `render()`、`_render_with_context()`、`_render_legacy()`、`_render_catalog_status()` 和 `_render_model_summary()` 从显式 `dict[str, Any]` 收敛为组件本地 JSON payload。
+  - 新增 `_CatalogDataProvider` / `_CatalogUiModelProvider` 最小 `Protocol`，替代 `hasattr()` 后直接调用动态方法的隐式 `Any` 扩散。
+  - 新增 `_dict_or_empty()`，将 catalog service 返回模型、`catalog`、`snapshot_summary`、`time_range` 在展示前复制成明确 `JsonDict`。
+- 验证结果
+  - Docker/app：`ruff check zui/components/catalog_data_status_display.py` 通过。
+  - Docker/app：`mypy zui/components/catalog_data_status_display.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/contracts/test_ui_component_unified_architecture.py tests/ui/services/test_shared_resources.py` 通过，32 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 `catalog_ui_service.get_catalog_data()` / `get_ui_data_model()` 返回的 Catalog UI 模型；本批不改 Catalog 数据生产、缓存、下载、raw/metadata 路径或数据刷新行为。
+  - 消费者：`CatalogDataStatusDisplay`、UI component contract tests、shared resources tests。
+  - 不改变正式交易、训练、模型 latest/history/manifest、scheduler、资金、订单或仓位语义。
+- 当前效果
+  - `catalog_data_status_display.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：6 -> 0。
+  - 该组件单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]` / `Any`。
+  - `BaseUIComponent`、`RenderContext` 等基础 UI 合同仍有历史动态 state 类型；不并入本批，后续如治理应按 UI base contract 独立专项评估。
+
+### `structure_intent_display.py` 结构意图研究态展示类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 structure intent 运行时产物读取、研究态说明、正式使用禁止口径或下游页面展示内容的前提下，收窄结构意图展示 helper 的 JSON 边界。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]` / `JsonRows = list[JsonDict]`，将 `build_structure_score_rows()` 和 `render_structure_intent_summary()` 从显式 `dict[str, Any]` 收敛为展示层 JSON payload。
+  - 新增 `_dict_or_empty()` / `_list_or_empty()` / `_int_or_zero()`，将 score rows、窗口计数、缺失字段列表在使用前显式收窄。
+  - 保留结构意图中文解释、Phase 1B/1C 文案、分数字段排序、DataFrame 展示列和 source path caption 语义。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/structure_intent_display.py` 通过。
+  - Docker/app：`mypy zui/pages/structure_intent_display.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_stock_selection_info_page.py tests/unit/zui/test_trading_plan_page_evidence_renderers.py` 通过，8 passed，1 warning。
+- 影响面确认
+  - 数据源：只读调用方传入的 structure intent summary / score_rows；本批不改 `share/utils/structure_intent_runtime_resolver.py`、runtime_data 读取路径、结构意图产物 schema 或训练/正式消费。
+  - 消费者：stock selection 信息页、stock selection quality 页、trading plan evidence renderer。
+  - 不改变正式排序、仓位、订单、训练 reward/observation/action、模型 latest/history/manifest 或 scheduler 语义。
+- 当前效果
+  - `structure_intent_display.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：5 -> 0。
+  - 该展示 helper 单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]` / `Any`。
+  - `share/utils/structure_intent_runtime_resolver.py` 仍是 JSON 读取边界，后续若治理应作为 runtime resolver contract 独立专项，先确认历史 fullscope 产物样本。
+
+### `stock_pool_stats_page.py` 基础股票池只读页面类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 Universe 生成、stock pool 过滤口径、CandidateGeneration 产物读取路径或页面只读语义的前提下，收窄基础股票池页面的 JSON/UI payload 类型边界。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]` / `JsonRows = list[JsonDict]`，将页面 metadata、默认配置、健康检查、stock pool context、运行态 meta、CandidateGeneration 快照和展示 rows 从显式 `dict[str, Any]` 收敛为本地 UI JSON payload。
+  - 新增 `_int_or_zero()`，将 stock count、过滤剔除数等动态 JSON 数字在展示前显式收窄。
+  - 将 `config.unified_config_v2` 与 `trad_data.stock_pool_factory` 的模块能力改为 `runtime_checkable Protocol` 判断，移除 `cast` 型逃逸。
+  - 保留 `runtime_data/stock_pool_last.json`、`runtime_data/candidate_symbols_by_trader.json`、`runtime_data/candidate_shadow/candidate_symbols_by_trader.json` 的只读读取路径与页面业务文案。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/stock_pool_stats_page.py` 通过。
+  - Docker/app：`mypy zui/pages/stock_pool_stats_page.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/ui/test_stock_pool_stats_page.py tests/unit/zui/test_config_ui_import_boundary.py` 通过，4 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 stock pool cache、`runtime_data/stock_pool_last.json`、CandidateGeneration 生产/Shadow 快照；本批不触发构建、不写 runtime_data、不新增刷新按钮。
+  - 消费者：`StockPoolStatsPage`、stock pool UI 回归测试、配置 UI import boundary 测试。
+  - 不改变正式选股、正式交易、训练、模型 latest/history/manifest、scheduler、资金、订单或仓位语义。
+- 当前效果
+  - `stock_pool_stats_page.py` 显式 `dict[str, Any]` / `Any` / `cast` 当前复查计数：15 -> 0。
+  - 该页面单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]` / `Any`。
+  - stock pool 生成链路和 CandidateGeneration 产物 schema 若要进一步 TypedDict 化，应作为正式选股数据契约专项，先做生产者/消费者和历史产物样本分析。
+
+### `trade_gate_review_page.py` TradeGate 只读审核页 JSON 边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 TradeGate 离线对照报告读取、正式 baseline/final 入口展示、人工 ack 写入或任何生产 gate 行为的前提下，收窄审核页 JSON 读取边界。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]`，将 `_read_json()` 与 `_read_workflow_plan()` 从显式 `dict[str, Any]` 收敛为 `JsonDict | None`。
+  - 新增 `_dict_or_none()` / `_dict_or_empty()`，将 report payload、workflow plan 和 `plan_metadata` 在读取后显式收窄。
+  - 保留 `TRADE_GATE_OFFLINE_COMPARE_LAST`、`resolve_current_formal_team_plan_path()`、正式 baseline 文件名和 ack 行为。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/trade_gate_review_page.py` 通过。
+  - Docker/app：`mypy zui/pages/trade_gate_review_page.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/test_trade_gate_review_page.py tests/unit/zservices/test_current_formal_consumer_no_default_fallback_guard.py` 通过，3 passed，1 warning。
+- 影响面确认
+  - 数据源：只读 TradeGate 离线对照报告和 reports/trader_plans 下的 workflow plan；本批不生成报告、不切换 gate、不改 formal latest/final/baseline 消费语义。
+  - 消费者：`TradeGateReviewPage`、TradeGate 审核页测试、正式消费者 no-default-fallback guard。
+  - 不改变正式交易、训练、模型 latest/history/manifest、scheduler、资金、订单或仓位语义。
+- 当前效果
+  - `trade_gate_review_page.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：2 -> 0。
+  - 该页面单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]` / `Any`。
+  - TradeGate 报告 schema 若要进一步 TypedDict 化，应作为 TradeGate offline compare report contract 独立专项，先确认报告生产者与历史样本。
+
+### 小型 UI 入口类型边界合批：`alert_center_page_v2.py` / `background_service_page.py` / `tools_catalog_page.py`（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变告警中心、后台服务页、工具目录页的展示内容、页面跳转、只读状态或工具目录读取语义的前提下，清理小型 UI 入口残留的显式 `dict[str, Any]` / `Any`。
+- 治理内容
+  - `alert_center_page_v2.py`：新增本地 `JsonDict` / `JsonRows` 与 `_dict_or_empty()` / `_json_rows()`，将 metadata、默认配置、健康检查、alert snapshot、alert rows 从显式 `dict[str, Any]` 收敛为 UI JSON payload。
+  - `background_service_page.py`：将页面 metadata 从 `dict[str, Any]` 收敛为本地 `JsonDict`，不改变后台服务状态读取、磁盘快照和日志读取。
+  - `tools_catalog_page.py`：新增本地 `JsonDict` 与 `_int_or_zero()`，将工具页生产对齐回放 readout 的动态 dict 和 `resume_hits` 数字展示先收窄再使用。
+- 验证结果
+  - Docker/app：`ruff check zui/pages/alert_center_page_v2.py zui/pages/background_service_page.py zui/pages/tools_catalog_page.py` 通过。
+  - Docker/app：`mypy zui/pages/alert_center_page_v2.py zui/pages/background_service_page.py zui/pages/tools_catalog_page.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/ui/pages/test_background_service_page.py tests/unit/test_lazy_import_entrypoints_governance.py` 通过，9 passed，1 warning。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_icir_tools_and_quality_pages.py::test_page_factory_registers_tools_catalog_icir_and_production_replay_pages tests/unit/zui/test_page_factory_ui_governance.py` 通过，10 passed，1 warning。
+  - Docker/app：`python -m py_compile zui/pages/alert_center_page_v2.py zui/pages/background_service_page.py zui/pages/tools_catalog_page.py` 通过。
+- 影响面确认
+  - 数据源：告警 SSOT snapshot、后台服务状态/资源快照、tools/readme-tools.md、生产对齐回放只读 view-model；本批不写 runtime_data、不启动/停止后台服务、不触发回放、不改页面路由注册。
+  - 消费者：AlertCenterPageV2、BackgroundServicePage、ToolsCatalogPage、page factory / UI governance tests。
+  - 不改变正式交易、训练、模型 latest/history/manifest、scheduler、资金、订单或仓位语义。
+- 当前效果
+  - `alert_center_page_v2.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：4 -> 0。
+  - `background_service_page.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：1 -> 0。
+  - `tools_catalog_page.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：1 -> 0。
+  - 三个页面单文件 mypy 当前通过。
+- 未治理项及原因
+  - 三个文件当前已无显式 `dict[str, Any]` / `Any`。
+  - 告警事实 schema、后台服务状态 schema、生产对齐回放 view-model 若要进一步 TypedDict 化，应分别作为服务契约专项处理，不并入小型 UI 入口批次。
+
+### `download_entry.py` 下载入口进度状态类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变下载按钮、后台任务提交、线程下载、进度状态字段、重试逻辑或历史记录语义的前提下，收窄下载入口组件的进度 JSON 状态边界。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]`，将 `download_config`、`initialize_progress_state()` 返回值、`initial_state`、`update_download_history()` record 和 `get_download_progress()` 返回值从显式 `dict[str, Any]` 收敛为下载组件本地 JSON payload。
+  - 新增 `_string_list()`，将 retry `errors` 字段在 `.append()` 前显式收窄为 `list[str]`，避免 `JsonDict` 读取后直接对 `object` 调方法。
+  - `Callable[..., Any]` / `Callable[[], Any]` 保留：这是 Streamlit live callable、外部下载函数和第三方动态回调的真实动态边界，不为数字清零硬改。
+- 验证结果
+  - Docker/app：`ruff check zui/components/download_entry.py` 通过。
+  - Docker/app：`mypy zui/components/download_entry.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/contracts/test_download_entry_contract.py tests/unit/test_lazy_import_entrypoints_governance.py` 通过，16 passed，1 warning。
+- 影响面确认
+  - 数据源：Streamlit session_state 中的下载进度状态；本批不提交新后台任务、不改变 `submit_background_task()`、不改下载任务执行函数和线程启动行为。
+  - 消费者：`DownloadEntry`、下载入口 contract tests、lazy import entrypoint governance。
+  - 不改变正式交易、训练、模型 latest/history/manifest、scheduler、资金、订单或仓位语义。
+- 当前效果
+  - `download_entry.py` 显式 `dict[str, Any]` 当前复查计数：5 -> 0。
+  - 该组件单文件 mypy 当前通过。
+- 未治理项及原因
+  - 文件内仍保留 4 处 `Any`，均为真实动态 Callable 边界：Streamlit live callable 与外部下载函数返回值。按 `AGENTS.md 14.1A` 口径，这类第三方/调用方动态边界不应为了清零而伪造类型。
+  - 若后续要进一步收窄下载任务返回值，应先按具体下载消费者定义 Protocol 或 Result dataclass，不能在通用入口组件里猜测返回 schema。
+
+### `enhanced_status_cache_manager.py` 缓存统计 readout 类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变缓存读写、磁盘缓存路径、TTL、清理策略、异步 worker 或便捷函数语义的前提下，收窄增强状态缓存管理器的统计 readout 返回类型。
+- 治理内容
+  - 新增本地 `JsonDict = dict[str, object]`，将 `get_stats()` 返回值从显式 `dict[str, Any]` 收敛为缓存统计 JSON payload。
+  - 移除未再需要的 `Any` import。
+- 验证结果
+  - Docker/app：`ruff check zui/services/enhanced_status_cache_manager.py` 通过。
+  - Docker/app：`mypy zui/services/enhanced_status_cache_manager.py --show-error-codes --no-error-summary` 通过。
+  - Docker/app：`pytest --no-cov tests/unit/zui/test_status_service_import_boundaries.py` 通过，2 passed，1 warning。
+- 影响面确认
+  - 数据源：内存缓存统计计数与缓存条目数量；本批不改缓存内容、不读写额外文件、不清理缓存。
+  - 消费者：`EnhancedStatusCacheManager.get_stats()` 与状态服务 import boundary 测试。
+  - 不改变正式交易、训练、模型 latest/history/manifest、scheduler、资金、订单或仓位语义。
+- 当前效果
+  - `enhanced_status_cache_manager.py` 显式 `dict[str, Any]` / `Any` 当前复查计数：1 -> 0。
+  - 该服务单文件 mypy 当前通过。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]` / `Any`。
+  - 缓存 `value: object` 保留，因为缓存管理器本身需要承载任意对象；这是职责内动态值，不应伪造 JSON schema。
+
 ### 剩余热点 no-write 复查（2026-07-08，北京时间）
 
 - 当前剩余热点
-  - `rl_training_runtime_seat_env.py`：35，集中在 env 初始化、symbol view、tradability snapshot、risk params、reset/step、trade/action request 和 risk pressure 状态机。
-  - `rl_training_runtime_step_helpers.py`：22，集中在 buy/sell request、trade rows、reward candidate shaping、risk pressure 和 episode metrics。
-  - `trading_plan_generation_service_position_sizing.py`：17，集中在 `_apply_position_sizing_to_signals()` 正式仓位主函数、diagnostics 子块、calibration/posterior/overlay 数据结构。
-  - `rl_training_runtime.py`：已清零，incumbent / algo / manifest 外壳已对齐为 `JsonDict` / `Mapping`。
-  - `trading_policy_service.py`：10，集中在正式 `apply_trading_policy()` 输入输出、stop-loss diag 和 out_signals。
-  - `trading_plan_generation_service_generate.py`：2，属于正式计划生成主编排入口，单文件 mypy 仍暴露存量主编排动态契约问题。
+  - `rl_training_runtime_seat_env.py`：已清零，env state / step payload 已对齐为 `JsonDict` / `JsonRows`。
+  - `rl_training_runtime_step_helpers.py`：已清零，step request / trade rows / info payload 已对齐为 `JsonRows` / `JsonDict` / `Mapping`。
+  - `trading_plan_generation_service_position_sizing.py`：已清零，公开主函数签名与 diagnostics contract 已对齐为 `SignalsBySymbol` / `JsonDict`。
+  - `rl_serving_runtime.py`：已清零，serving bundle / DataFrame protocol / model predict minimum Protocol 已对齐为 `JsonDict` / `SymbolDataFrames` / `Mapping`。
+  - `trading_policy_service.py`：已清零，formal input/output contract 与 diagnostics 嵌套容器已对齐为 `Mapping` / `SignalsBySymbol` / `JsonDict`。
+  - `trading_plan_generation_service_generate.py`：显式 `dict[str, Any]` 已清零；单文件 mypy 已通过，主编排 runtime dependency contract 已完成一轮低入侵收窄。
+  - `trading_plan_page_evidence_renderers.py`：UI-only 证据展示 JSON 边界已完成收窄，显式 `dict[str, Any]` 80 -> 0，单文件 mypy 已通过。
+  - `system_tools_data_service.py`：UI-only 系统工具数据服务已完成收窄，显式 `dict[str, Any]` 49 -> 0，单文件 mypy 已通过。
+  - `catalog_ui_data_service.py`：UI Catalog view-model 边界已完成收窄，显式 `dict[str, Any]` 6 -> 0，单文件 mypy 已通过。
+  - `alert_ssot_data_service.py`：UI Alert SSOT 只读快照边界已完成收窄，显式 `dict[str, Any]` 2 -> 0，单文件 mypy 已通过。
+  - `rl_research_data_service.py`：RL研究专项 view-model 边界已完成收窄，显式 `dict[str, Any]` 11 -> 0，单文件 mypy 已通过。
+  - `rl_training_data_service.py`：RL训练总览 view-model 边界已完成收窄，显式 `dict[str, Any]` 31 -> 0，单文件 mypy 已通过。
 - 复查结论
-  - 当前不推荐继续做机械轻量清零；剩余项大多已经进入训练状态机、正式 serving bundle、Position Sizing 主函数、TradingPolicy 正式入口或 plan generation 主编排。
-  - 后续应按独立专项推进：先定义 contract / Protocol / TypedDict，再迁移调用方并配 targeted tests；不能混入 readout/helper 批次。
+  - `rg -n "dict\\[str, Any\\]" zservices -g "*.py"` 当前无命中。
+  - 本轮已完成 zservices 显式 `dict[str, Any]` 清零，并完成 `generate.py` 单文件 mypy 收敛；但这不代表全仓动态类型债已经治理完成，仓库其他层仍存在大量 `dict[str, Any]`。
+  - 后续若继续，应优先按真实消费者分专项推进：config/news/UI 非正式链路分层治理、测试 helper 类型收窄、核心 contract TypedDict/Protocol 化；禁止为了全仓数字清零机械改动。
 
 ### 4 路只读盘点结论（2026-07-08，北京时间）
 

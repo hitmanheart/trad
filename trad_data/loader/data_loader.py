@@ -2,7 +2,7 @@ import logging
 import math
 from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Optional, Protocol, SupportsFloat, SupportsIndex, cast
+from typing import Protocol, SupportsFloat, SupportsIndex, cast
 
 import pandas as pd
 
@@ -80,23 +80,10 @@ def _optional_str_iterable(value: object) -> Iterable[str] | None:
 
 class DataLoader(BaseDataLoader):
     """统一的数据加载器实现：
-    - 单例模式（get_instance/reset_instance）
     - 根据频率委派到日线/分钟线加载
     - 通过 EnhancedDataManager 委派到具体数据源
     - 提供 get_stock_data/get_index_data 的向后兼容接口
     """
-
-    _instance: Optional["DataLoader"] = None
-
-    @classmethod
-    def get_instance(cls) -> "DataLoader":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
-
-    @classmethod
-    def reset_instance(cls) -> None:
-        cls._instance = None
 
     def __init__(
         self,

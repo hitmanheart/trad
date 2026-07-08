@@ -606,18 +606,16 @@ class CacheStrategyManager:
             return False
 
 
-class _CacheStrategyManagerHolder:
-    manager: "CacheStrategyManager | None" = None
-
-
-_CACHE_STRATEGY_MANAGER_HOLDER = _CacheStrategyManagerHolder()
+_cache_strategy_manager: "CacheStrategyManager | None" = None
 _manager_lock = threading.Lock()
 
 
 def get_cache_strategy_manager() -> "CacheStrategyManager":
     """获取全局缓存策略管理器实例"""
-    if _CACHE_STRATEGY_MANAGER_HOLDER.manager is None:
+    global _cache_strategy_manager
+
+    if _cache_strategy_manager is None:
         with _manager_lock:
-            if _CACHE_STRATEGY_MANAGER_HOLDER.manager is None:
-                _CACHE_STRATEGY_MANAGER_HOLDER.manager = CacheStrategyManager()
-    return _CACHE_STRATEGY_MANAGER_HOLDER.manager
+            if _cache_strategy_manager is None:
+                _cache_strategy_manager = CacheStrategyManager()
+    return _cache_strategy_manager

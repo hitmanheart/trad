@@ -64,6 +64,10 @@ class _MarketDataManager(Protocol):
     def load_equity_market_data(self, *, as_of_date: str, universe: list[str]) -> object: ...
 
 
+class _StockPoolManagerFactoryLike(Protocol):
+    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
+
+
 RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -263,7 +267,22 @@ def _symbols_from_stock_pool(stock_pool: object | None) -> list[str]:
     return out
 
 
-def _build_selection_runner_context(*, trace_id: str) -> _SelectionRunnerContext:
+def _get_stock_pool_factory(
+    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+) -> _StockPoolManagerFactoryLike:
+    if stock_pool_factory is not None:
+        return stock_pool_factory
+
+    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
+
+    return get_stock_pool_manager_factory()
+
+
+def _build_selection_runner_context(
+    *,
+    trace_id: str,
+    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+) -> _SelectionRunnerContext:
     from config import get_config_value
     from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
     from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
@@ -285,9 +304,7 @@ def _build_selection_runner_context(*, trace_id: str) -> _SelectionRunnerContext
 
     stock_pool = None
     try:
-        from trad_data.stock_pool_factory import StockPoolManagerFactory
-
-        factory = StockPoolManagerFactory.get_instance()
+        factory = _get_stock_pool_factory(stock_pool_factory)
         spm = factory.get_stock_pool_manager(config_manager=None)
         if not spm.is_initialized:
             spm.initialize()

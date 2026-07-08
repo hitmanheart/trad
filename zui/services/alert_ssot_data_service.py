@@ -6,13 +6,15 @@ import json
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 
 AlertLevel = Literal["info", "warning", "error"]
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _level_rank(level: str) -> int:
@@ -48,7 +50,7 @@ def load_alert_facts(
     now: datetime | None = None,
     limit: int = 200,
     root_dir: Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Load alert facts from SSOT (runtime_data/alerts/YYYY-MM-DD/*.json)."""
     effective_now = now or datetime.now(tz=timezone.utc)
     cutoff = effective_now - timedelta(hours=int(window_hours))
@@ -80,7 +82,7 @@ def load_alert_facts(
                 break
             day_dirs.append(d)
 
-    facts: list[dict[str, Any]] = []
+    facts: JsonRows = []
     for day_dir in day_dirs:
         for fp in day_dir.glob("*.json"):
             try:
@@ -103,8 +105,9 @@ def load_alert_facts(
                             continue
                     except OSError:
                         pass
-                obj["_ssot_path"] = str(fp.as_posix())
-                facts.append(obj)
+                fact = dict(obj)
+                fact["_ssot_path"] = str(fp.as_posix())
+                facts.append(fact)
             except (OSError, UnicodeError, TypeError, ValueError):
                 logger.debug("alert_ssot_read_failed", exc_info=True)
             if len(facts) >= int(limit):

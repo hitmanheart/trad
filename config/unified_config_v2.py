@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
-from typing import IO, Any, Optional
+from typing import IO, Any
 
 from share.exceptions.core_exceptions import ConfigurationError
 
@@ -234,15 +234,6 @@ class UnifiedConfigManagerV2:
     - 向后兼容性支持
     """
 
-    _instance: Optional["UnifiedConfigManagerV2"] = None
-    _config: UnifiedConfig | None = None
-    _config_data: dict[str, Any] | None = None
-    _main_config_data: dict[str, Any] | None = None
-    _main_config_path: Path | None = None
-    # Tracks keys updated via set_config/delete_config that cannot be persisted by
-    # save_config() (because save_config only writes the main SSOT: config.json).
-    _dirty_non_persistable_paths: set[str] = set()
-
     # Subtrees that are merged from overlays (YAML/JSON) and must not be written
     # back into config.json. These are effective-only by design.
     _overlay_managed_prefixes: tuple[str, ...] = (
@@ -252,18 +243,19 @@ class UnifiedConfigManagerV2:
         "evolution_enhancement",
     )
 
-    def __new__(cls) -> "UnifiedConfigManagerV2":
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
-
     def __init__(self) -> None:
         # Intentionally lazy-load on first access (get_unified_config/get_config/etc).
         #
         # Rationale:
         # - Avoid import-time disk IO (.env + config files)
         # - Reduce init-order coupling (helps prevent subtle circular-init issues)
-        return
+        self._config: UnifiedConfig | None = None
+        self._config_data: dict[str, Any] | None = None
+        self._main_config_data: dict[str, Any] | None = None
+        self._main_config_path: Path | None = None
+        # Tracks keys updated via set_config/delete_config that cannot be persisted by
+        # save_config() (because save_config only writes the main SSOT: config.json).
+        self._dirty_non_persistable_paths: set[str] = set()
 
     def _is_persistable_path(self, key_path: str) -> bool:
         """Return True if key_path is eligible to be persisted to main config.json."""

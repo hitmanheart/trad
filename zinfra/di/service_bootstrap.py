@@ -441,7 +441,6 @@ def bootstrap_services(container: Container) -> None:
 
 def get_bootstrap_instance() -> ServiceBootstrap:
     """Get a bootstrap instance with default container."""
-    from zinfra.di.container import Container
+    from zinfra.di.bootstrap import get_container
 
-    container = Container.get_instance()
-    return ServiceBootstrap(container)
+    return ServiceBootstrap(get_container())

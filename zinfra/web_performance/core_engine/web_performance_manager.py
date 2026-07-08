@@ -682,9 +682,9 @@ def get_web_performance_manager(
     config: WebPerformanceConfig | None = None,
 ) -> WebPerformanceManager:
     """获取全局Web性能管理器实例"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _WEB_PERFORMANCE_MANAGER_KEY,
         lambda: WebPerformanceManager(config),
     )
@@ -692,9 +692,9 @@ def get_web_performance_manager(
 
 def reset_web_performance_manager() -> None:
     """重置全局性能管理器（主要用于测试）"""
-    from zinfra.web_performance.di_singletons import reset_singleton
+    from zinfra.web_performance.di_lifecycle import reset_container_singleton
 
-    reset_singleton(
+    reset_container_singleton(
         _WEB_PERFORMANCE_MANAGER_KEY,
         lambda: WebPerformanceManager(),
         cleanup=lambda manager: manager.shutdown(),

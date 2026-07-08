@@ -12,9 +12,16 @@ import subprocess
 import sys
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
 
 from zui.services.system_tools_data_service import build_production_aligned_replay_view_model
+
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 def _parse_iso_date(value: str) -> date | None:
@@ -46,13 +53,13 @@ def validate_production_replay_request(
     if not horizons:
         issues.append("至少要选择一个 horizon。")
 
-    view = build_production_aligned_replay_view_model()
+    view = _dict_or_empty(build_production_aligned_replay_view_model())
     bounds = (
-        dict(view.get("snapshot_bounds") or {})
+        _dict_or_empty(view.get("snapshot_bounds"))
         if str(replay_mode) == "rebuild_all_with_current_incumbents"
-        else dict(view.get("plan_bounds") or {})
+        else _dict_or_empty(view.get("plan_bounds"))
         if str(replay_mode) == "historical_artifacts_only"
-        else dict(view.get("snapshot_bounds") or {})
+        else _dict_or_empty(view.get("snapshot_bounds"))
     )
     first_date = _parse_iso_date(str(bounds.get("first_date") or ""))
     last_date = _parse_iso_date(str(bounds.get("last_date") or ""))
@@ -76,10 +83,9 @@ def start_production_replay_background(
     trader_types: list[str],
     horizons: list[int],
     dry_run: bool,
-) -> dict[str, Any]:
-    view = build_production_aligned_replay_view_model()
-    runtime_raw = view.get("runtime")
-    runtime: dict[str, Any] = runtime_raw if isinstance(runtime_raw, dict) else {}
+) -> JsonDict:
+    view = _dict_or_empty(build_production_aligned_replay_view_model())
+    runtime = _dict_or_empty(view.get("runtime"))
     runtime_status = str(runtime.get("status") or "").strip().lower()
     if runtime_status == "running":
         return {

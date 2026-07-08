@@ -608,11 +608,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             pass
 
 
-class _DataOperationServiceHolder:
-    service: "DataOperationService | None" = None
-
-
-_DATA_OPERATION_SERVICE_HOLDER = _DataOperationServiceHolder()
+_data_operation_service: "DataOperationService | None" = None
 
 
 def get_data_operation_service(
@@ -620,7 +616,9 @@ def get_data_operation_service(
     config_manager=None,
 ) -> DataOperationService:
     """获取 DataOperationService 的单例实例。"""
+    global _data_operation_service
+
     _ = config_manager  # reserved for backward-compatible call sites
-    if _DATA_OPERATION_SERVICE_HOLDER.service is None:
-        _DATA_OPERATION_SERVICE_HOLDER.service = DataOperationService(config=config)
-    return _DATA_OPERATION_SERVICE_HOLDER.service
+    if _data_operation_service is None:
+        _data_operation_service = DataOperationService(config=config)
+    return _data_operation_service

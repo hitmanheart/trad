@@ -159,9 +159,9 @@ class StockSelector:
         self.market_judge: IMarketEnvJudge | None = market_judge
         if self.market_judge is None:
             try:
-                from zinfra.di.container import Container
+                from zinfra.di.bootstrap import get_container
 
-                mj = Container.get_instance().try_resolve(IMarketEnvJudge)
+                mj = get_container().try_resolve(IMarketEnvJudge)
                 if mj is not None:
                     self.market_judge = mj
             except SELECTOR_MARKET_JUDGE_RESOLVE_EXCEPTIONS:

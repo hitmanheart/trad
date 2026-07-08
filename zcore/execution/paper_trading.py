@@ -1,6 +1,6 @@
 import uuid
 from datetime import date, datetime
-from typing import Any, ClassVar
+from typing import Any
 
 from .i_fee_model import IFeeModel
 from .i_order import IOrder, OrderStatus
@@ -235,27 +235,6 @@ class PaperTradingPortfolio:
 
 class PaperTradingVenue:
     """撮合场内: 负责校验规则、撮合成交、记录订单与成交."""
-
-    _instances: ClassVar[dict[str, "PaperTradingVenue"]] = {}
-
-    @classmethod
-    def get_instance(
-        cls,
-        name: str,
-        config: dict[str, Any] | None = None,
-        _match_on_send: bool = False,
-    ) -> "PaperTradingVenue":
-        if name not in cls._instances:
-            cls._instances[name] = PaperTradingVenue(
-                name=name,
-                config=config or {},
-                _match_on_send=_match_on_send,
-            )
-        return cls._instances[name]
-
-    @classmethod
-    def clear_instances(cls) -> None:
-        cls._instances.clear()
 
     def __init__(self, name: str, config: dict[str, Any], _match_on_send: bool = False) -> None:
         self.name = name

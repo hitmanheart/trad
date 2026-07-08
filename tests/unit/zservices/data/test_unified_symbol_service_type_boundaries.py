@@ -34,18 +34,35 @@ def test_name_compat_entry_and_status_payload_shape() -> None:
 def test_health_check_payload_shape_for_healthy_and_unhealthy_paths() -> None:
     service = UnifiedSymbolService(auto_initialize=False)
 
-    with patch("zservices.data.unified_symbol_service.StockPoolManagerFactory") as mock_factory:
-        mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = object()
+    with patch("zservices.data.unified_symbol_service.get_stock_pool_manager_factory") as mock_factory:
+        mock_factory.return_value.get_stock_pool_manager.return_value = object()
         healthy = service.health_check()
 
-    with patch("zservices.data.unified_symbol_service.StockPoolManagerFactory") as mock_factory:
-        mock_factory.get_instance.side_effect = RuntimeError("factory down")
+    with patch("zservices.data.unified_symbol_service.get_stock_pool_manager_factory") as mock_factory:
+        mock_factory.side_effect = RuntimeError("factory down")
         unhealthy = service.health_check()
 
     assert healthy == {"status": "healthy", "service_name": "UnifiedSymbolService"}
     assert unhealthy["status"] == "unhealthy"
     assert unhealthy["service_name"] == "UnifiedSymbolService"
     assert unhealthy["error"] == "factory down"
+
+
+def test_injected_stock_pool_factory_avoids_global_factory_lookup() -> None:
+    stock_pool = pd.DataFrame({"ts_code": ["000001.SZ"], "name": ["平安银行"]})
+    stock_pool_manager = Mock()
+    stock_pool_manager.get_stock_pool.return_value = stock_pool
+    stock_pool_factory = Mock()
+    stock_pool_factory.get_stock_pool_manager.return_value = stock_pool_manager
+
+    service = UnifiedSymbolService(stock_pool_factory=stock_pool_factory)
+
+    with patch("zservices.data.unified_symbol_service.get_stock_pool_manager_factory") as global_getter:
+        result = service.get_stock_symbols()
+
+    assert result.symbols == ["000001.SZ"]
+    stock_pool_factory.get_stock_pool_manager.assert_called_once_with(None)
+    global_getter.assert_not_called()
 
 
 def test_st_filter_uses_dataframe_contract() -> None:

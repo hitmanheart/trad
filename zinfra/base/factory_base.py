@@ -290,14 +290,8 @@ class FactoryRegistry:
     提供全局的工厂注册和管理功能。
     """
 
-    _instance: "FactoryRegistry | None" = None
-    _factories: dict[str, BaseFactory[Any]] = {}
-
-    def __new__(cls) -> "FactoryRegistry":
-        """单例模式"""
-        if cls._instance is None:
-            cls._instance = super().__new__(cls)
-        return cls._instance
+    def __init__(self) -> None:
+        self._factories: dict[str, BaseFactory[Any]] = {}
 
     def register_factory(self, name: str, factory: BaseFactory) -> None:
         """注册工厂

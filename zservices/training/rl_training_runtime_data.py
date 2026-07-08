@@ -15,7 +15,7 @@ import os
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import Protocol, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -36,6 +36,11 @@ class _TrainingSelectionPools(TypedDict):
     candidate_snapshot_facts: JsonDict
     candidate_symbols_full: list[str]
     pool_filters: JsonDict
+
+
+class _StockPoolManagerFactoryLike(Protocol):
+    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
+
 
 _RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB = {
     "ohlcv_parsed": 256,
@@ -631,11 +636,22 @@ def _inherit_candidate_snapshot_facts_from_selection_artifact(
     return facts
 
 
-def _load_universe_symbols_from_stock_pool() -> list[str]:
-    try:
-        from trad_data.stock_pool_factory import StockPoolManagerFactory
+def _get_stock_pool_factory(
+    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+) -> _StockPoolManagerFactoryLike:
+    if stock_pool_factory is not None:
+        return stock_pool_factory
 
-        factory = StockPoolManagerFactory.get_instance()
+    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
+
+    return get_stock_pool_manager_factory()
+
+
+def _load_universe_symbols_from_stock_pool(
+    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+) -> list[str]:
+    try:
+        factory = _get_stock_pool_factory(stock_pool_factory)
         spm = factory.get_stock_pool_manager(config_manager=None)
         if not spm.is_initialized:
             spm.initialize()

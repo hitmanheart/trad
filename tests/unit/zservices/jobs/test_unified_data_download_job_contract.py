@@ -6,7 +6,39 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock, patch
+
+import pandas as pd
+
 from zservices.jobs import unified_data_download_job as job
+
+
+def test_load_symbol_universe_uses_injected_stock_pool_factory() -> None:
+    stock_pool_manager = Mock()
+    stock_pool_manager.get_stock_pool.return_value = pd.DataFrame(
+        {"symbol": ["000001.SZ", "600000.SH"]}
+    )
+    stock_pool_factory = Mock()
+    stock_pool_factory.get_stock_pool_manager.return_value = stock_pool_manager
+    symbol_service = Mock()
+    symbol_service.get_index_symbols.return_value = Mock(symbols=["000001.SH"])
+
+    with (
+        patch("trad_data.stock_pool_factory.get_stock_pool_manager_factory") as global_getter,
+        patch(
+            "zservices.data.unified_symbol_service.get_unified_symbol_service",
+            return_value=symbol_service,
+        ),
+    ):
+        stock_symbols, index_symbols = job._load_symbol_universe(
+            "unit-trace",
+            stock_pool_factory=stock_pool_factory,
+        )
+
+    assert stock_symbols == ["000001.SZ", "600000.SH"]
+    assert index_symbols == ["000001.SH"]
+    stock_pool_factory.get_stock_pool_manager.assert_called_once_with()
+    global_getter.assert_not_called()
 
 
 def test_execute_daily_data_update_returns_no_gap_payload(monkeypatch) -> None:

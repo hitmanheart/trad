@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, SupportsFloat
+from typing import SupportsFloat
 
 import pandas as pd
 import streamlit as st
@@ -26,22 +26,25 @@ from zui.pages.stock_selection_info_loaders import (
 )
 from zui.pages.structure_intent_display import render_structure_intent_summary
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 def _safe_metric_text(value: object, *, default: str = "N/A") -> str:
     text = str(value or "").strip()
     return text or default
 
 
-def _as_str_any_dict(value: object) -> dict[str, Any]:
+def _as_json_dict(value: object) -> JsonDict:
     if not isinstance(value, dict):
         return {}
     return {str(key): item for key, item in value.items()}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     if not isinstance(value, list):
         return []
-    return list(value)
+    return [item for item in value]
 
 
 def _style_fit_source_human(value: object) -> str:
@@ -65,17 +68,17 @@ def _style_fit_status_human(value: object) -> str:
     return mapping.get(status, status or "状态缺失")
 
 
-def _load_style_fit_artifact_summary(current_meta: dict[str, Any]) -> dict[str, Any]:
+def _load_style_fit_artifact_summary(current_meta: JsonDict) -> JsonDict:
     raw = str(current_meta.get("style_fit_shadow_artifact_path") or "").strip()
     if not raw:
         return {}
     path = Path(raw)
     if not path.exists():
         return {}
-    payload = _try_read_json_dict(path)
-    if not isinstance(payload, dict) or not payload:
+    payload = _as_json_dict(_try_read_json_dict(path))
+    if not payload:
         return {}
-    sample_weight_policy_by_trader = _as_str_any_dict(payload.get("sample_weight_policy_by_trader"))
+    sample_weight_policy_by_trader = _as_json_dict(payload.get("sample_weight_policy_by_trader"))
     return {
         "artifact_path": raw,
         "successful_traders": _as_list(payload.get("successful_traders")),
@@ -83,14 +86,14 @@ def _load_style_fit_artifact_summary(current_meta: dict[str, Any]) -> dict[str, 
     }
 
 
-def _load_structure_intent_summary() -> dict[str, Any]:
-    live_latest = load_structure_intent_live_latest()
-    payload = _as_str_any_dict(live_latest.get("payload"))
-    if not isinstance(payload, dict) or not payload:
+def _load_structure_intent_summary() -> JsonDict:
+    live_latest = _as_json_dict(load_structure_intent_live_latest())
+    payload = _as_json_dict(live_latest.get("payload"))
+    if not payload:
         return {"path": str(live_latest.get("source_path") or "")}
-    results = _as_str_any_dict(payload.get("results"))
-    score_acceptance = _as_str_any_dict(results.get("score_acceptance_read"))
-    score_rows = _as_str_any_dict(live_latest.get("score_rows"))
+    results = _as_json_dict(payload.get("results"))
+    score_acceptance = _as_json_dict(results.get("score_acceptance_read"))
+    score_rows = _as_json_dict(live_latest.get("score_rows"))
     return {
         "path": str(live_latest.get("source_path") or ""),
         "status": str(live_latest.get("status") or payload.get("status") or ""),
@@ -99,8 +102,8 @@ def _load_structure_intent_summary() -> dict[str, Any]:
         "research_only": bool(payload.get("research_only", True)),
         "phase1c_allowed": bool(score_acceptance.get("phase1c_allowed", False)),
         "score_acceptance_status": str(score_acceptance.get("status") or ""),
-        "window_count_ready": int(results.get("window_count_ready") or 0),
-        "window_count_requested": int(results.get("window_count_requested") or 0),
+        "window_count_ready": _safe_int(results.get("window_count_ready")),
+        "window_count_requested": _safe_int(results.get("window_count_requested")),
         "coverage_ratio": payload.get("coverage_ratio"),
         "missing_required_features": _as_list(payload.get("missing_required_features")),
         "quality_status": str(payload.get("quality_status") or ("ready" if bool(score_acceptance.get("phase1c_allowed", False)) else "degraded")),
@@ -108,22 +111,22 @@ def _load_structure_intent_summary() -> dict[str, Any]:
     }
 
 
-def _load_style_fit_shadow_candidates() -> dict[str, list[dict[str, Any]]]:
+def _load_style_fit_shadow_candidates() -> dict[str, JsonRows]:
     path = Path("runtime_data") / "tmp" / "style_fit_shadow_report_last.json"
-    payload = _try_read_json_dict(path)
-    if not isinstance(payload, dict) or not payload:
+    payload = _as_json_dict(_try_read_json_dict(path))
+    if not payload:
         return {}
-    per_trader = _as_str_any_dict(payload.get("per_trader"))
-    out: dict[str, list[dict[str, Any]]] = {}
+    per_trader = _as_json_dict(payload.get("per_trader"))
+    out: dict[str, JsonRows] = {}
     for trader_type, row in per_trader.items():
         if not isinstance(row, dict):
             continue
         candidates = _as_list(row.get("top_candidates"))
-        clean_rows: list[dict[str, Any]] = []
+        clean_rows: JsonRows = []
         for item in candidates:
             if not isinstance(item, dict):
                 continue
-            clean_rows.append(_as_str_any_dict(item))
+            clean_rows.append(_as_json_dict(item))
         if clean_rows:
             out[str(trader_type)] = clean_rows
     return out
@@ -136,6 +139,18 @@ def _safe_float_text(value: object, *, digits: int = 2) -> str:
         return f"{float(value):.{digits}f}"
     except (TypeError, ValueError, OverflowError):
         return "N/A"
+
+
+def _safe_int(value: object, *, default: int = 0) -> int:
+    try:
+        if isinstance(value, str):
+            text = value.strip()
+            return int(float(text)) if text else default
+        if isinstance(value, SupportsFloat):
+            return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
 
 
 def _yes_no_text(value: object) -> str:
@@ -192,7 +207,7 @@ def _format_selector_config_value(value: object) -> str:
     return str(value)
 
 
-def _build_selector_config_rows(config: dict[str, Any]) -> list[dict[str, str]]:
+def _build_selector_config_rows(config: JsonDict) -> list[dict[str, str]]:
     rows: list[dict[str, str]] = []
     for key in sorted(config.keys()):
         if key.startswith("_"):
@@ -209,8 +224,8 @@ def _build_selector_config_rows(config: dict[str, Any]) -> list[dict[str, str]]:
     return rows
 
 
-def _build_structure_candidate_rows(top_candidates_by_trader: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+def _build_structure_candidate_rows(top_candidates_by_trader: dict[str, JsonRows]) -> JsonRows:
+    rows: JsonRows = []
     trader_name_map = {
         "stable": "stable",
         "trend": "trend",
@@ -263,19 +278,19 @@ class StockSelectionInfoPage(ZBasePage):
         )
         st.write("边界：只展示 `runtime_data` / `config` 的真实落盘事实；不触发训练、不触发切换、不猜测缺失数据。")
 
-        meta_universe = _as_str_any_dict(_try_read_json_dict(Path("runtime_data") / "stock_pool_last.json"))
-        selection_last = _as_str_any_dict(_load_latest_stock_selection_snapshot())
-        eff_selector_cfg = _resolve_effective_stock_selector_config(env_tag="global")
-        reg = _load_stock_selector_registry(env_tag="global")
-        current = _as_str_any_dict(reg.get("current"))
-        current_meta = _as_str_any_dict(current.get("metadata"))
+        meta_universe = _as_json_dict(_try_read_json_dict(Path("runtime_data") / "stock_pool_last.json"))
+        selection_last = _as_json_dict(_load_latest_stock_selection_snapshot())
+        eff_selector_cfg = _as_json_dict(_resolve_effective_stock_selector_config(env_tag="global"))
+        reg = _as_json_dict(_load_stock_selector_registry(env_tag="global"))
+        current = _as_json_dict(reg.get("current"))
+        current_meta = _as_json_dict(current.get("metadata"))
 
         st.subheader("🎯 选股链路摘要（运行态事实）")
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.metric(
                 "Universe 最近规模",
-                str(int(meta_universe.get("stock_count") or 0)) if meta_universe else "N/A",
+                str(_safe_int(meta_universe.get("stock_count"))) if meta_universe else "N/A",
             )
             if meta_universe.get("generated_at"):
                 st.caption(f"生成时间：`{meta_universe.get('generated_at')}`")
@@ -304,9 +319,9 @@ class StockSelectionInfoPage(ZBasePage):
         with t2:
             st.metric("训练 profile", str(current_meta.get("training_profile_id") or "N/A"))
         with t3:
-            feature_set_version = str(current_meta.get("feature_set_version") or "N/A")
-            st.metric("特征集版本", feature_set_version)
-            lifecycle = get_stock_selection_feature_set_lifecycle(current_meta.get("feature_set_version"))
+            feature_set_version = str(current_meta.get("feature_set_version") or "").strip()
+            st.metric("特征集版本", feature_set_version or "N/A")
+            lifecycle = get_stock_selection_feature_set_lifecycle(feature_set_version or None)
             st.caption(
                 f"生命周期：`{str(lifecycle.get('lifecycle') or 'unknown')}`；"
                 f"仅历史回放专用(history_only)={_yes_no_text(lifecycle.get('history_only'))}"
@@ -343,7 +358,7 @@ class StockSelectionInfoPage(ZBasePage):
         artifact_summary = _load_style_fit_artifact_summary(current_meta)
         if artifact_summary:
             successful_traders = _as_list(artifact_summary.get("successful_traders"))
-            sample_weight_policy_by_trader = _as_str_any_dict(
+            sample_weight_policy_by_trader = _as_json_dict(
                 artifact_summary.get("sample_weight_policy_by_trader")
             )
             if successful_traders:
@@ -389,7 +404,7 @@ class StockSelectionInfoPage(ZBasePage):
                 "`派发风险（distribution_risk_score）` 越高越像高位资金出货；"
                 "`置信度（confidence）` 越高表示这次结构判断更有把握。"
             )
-            show_rows: list[dict[str, Any]] = []
+            show_rows: JsonRows = []
             for row in candidate_rows:
                 show_rows.append(
                     {
@@ -423,7 +438,7 @@ class StockSelectionInfoPage(ZBasePage):
 
         stock_by_trader = selection_last.get("stock_selection_by_trader")
         if isinstance(stock_by_trader, dict):
-            rows: list[dict[str, Any]] = []
+            rows: JsonRows = []
             for trader_type, item in stock_by_trader.items():
                 if not isinstance(item, dict):
                     continue
@@ -458,10 +473,10 @@ class StockSelectionInfoPage(ZBasePage):
         show = dict(eff_selector_cfg)
         show.pop("_env_tag", None)
         show.pop("_version_id", None)
-        rows = _build_selector_config_rows(show)
-        if rows:
+        selector_config_rows = _build_selector_config_rows(show)
+        if selector_config_rows:
             st.caption("日常读法：先看中文配置表；需要排查字段漂移时再展开原始 JSON。")
-            st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+            st.dataframe(pd.DataFrame(selector_config_rows), use_container_width=True, hide_index=True)
         else:
             st.info("当前没有可展示的 StockSelector effective_config 字段。")
         with st.expander("开发字段：effective_config 原始 JSON", expanded=False):

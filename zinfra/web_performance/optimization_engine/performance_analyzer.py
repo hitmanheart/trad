@@ -752,9 +752,9 @@ _PERFORMANCE_ANALYZER_KEY = "zinfra.web_performance.PerformanceAnalyzer"
 
 def get_performance_analyzer() -> PerformanceAnalyzer:
     """获取性能分析器的单例实例"""
-    from zinfra.web_performance.di_singletons import get_or_register_singleton
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 
-    return get_or_register_singleton(
+    return get_or_register_container_singleton(
         _PERFORMANCE_ANALYZER_KEY,
         PerformanceAnalyzer,
     )

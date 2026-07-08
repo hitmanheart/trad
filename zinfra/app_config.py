@@ -11,6 +11,7 @@ from config.unified_config_v2 import config_manager as unified_config_manager
 # 这些接口将通过DI容器动态解析，避免分层架构违规
 # 业务服务实现
 from zinfra.di import Container
+from zinfra.di.bootstrap import get_container
 
 # 数据层实现
 from zinfra.persistence import (
@@ -32,7 +33,7 @@ class AppConfig:
     """
 
     def __init__(self, container: Container | None = None) -> None:
-        self._container = container or Container.get_instance()
+        self._container = container or get_container()
         self._initialized = False
 
     def initialize(self, config: dict | None = None) -> None:
@@ -312,11 +313,7 @@ class AppConfig:
         logger.debug("应用程序配置重置完成")
 
 
-class _AppConfigHolder:
-    app_config: AppConfig | None = None
-
-
-_APP_CONFIG_HOLDER = _AppConfigHolder()
+_app_config: AppConfig | None = None
 
 
 def get_app_config() -> AppConfig:
@@ -325,9 +322,11 @@ def get_app_config() -> AppConfig:
     Returns:
         AppConfig: 全局应用配置实例
     """
-    if _APP_CONFIG_HOLDER.app_config is None:
-        _APP_CONFIG_HOLDER.app_config = AppConfig()
-    return _APP_CONFIG_HOLDER.app_config
+    global _app_config
+
+    if _app_config is None:
+        _app_config = AppConfig()
+    return _app_config
 
 
 def initialize_app(config: dict | None = None) -> AppConfig:
@@ -359,9 +358,11 @@ def reset_app() -> None:
 
     清除全局应用配置实例，主要用于测试场景。
     """
-    if _APP_CONFIG_HOLDER.app_config:
-        _APP_CONFIG_HOLDER.app_config.reset()
-    _APP_CONFIG_HOLDER.app_config = None
+    global _app_config
+
+    if _app_config:
+        _app_config.reset()
+    _app_config = None
     logger.info("全局应用配置已重置")
 
 
@@ -370,6 +371,6 @@ def _reset_app_config_only() -> None:
 
     用于特定的测试场景，需要保持容器状态但重置配置。
     """
-    if _APP_CONFIG_HOLDER.app_config:
-        _APP_CONFIG_HOLDER.app_config._initialized = False  # noqa: SLF001
+    if _app_config:
+        _app_config._initialized = False  # noqa: SLF001
     logger.debug("应用配置实例已重置（保持容器状态）")

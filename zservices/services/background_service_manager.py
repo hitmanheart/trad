@@ -190,24 +190,10 @@ class ServiceInfo:
 
 
 class BackgroundServiceManager:
-    """Background service manager with singleton pattern"""
-
-    _instance: BackgroundServiceManager | None = None
-    _lock = threading.Lock()
-
-    def __new__(cls) -> BackgroundServiceManager:
-        """Thread-safe singleton implementation"""
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-        return cls._instance
+    """Background service manager."""
 
     def __init__(self) -> None:
         """Initialize background service manager"""
-        if hasattr(self, "_initialized"):
-            return
-
         self._initialized = True
         self._services: dict[str, ServiceInfo] = {}
         self._executor = ThreadPoolExecutor(max_workers=10, thread_name_prefix="service-")
@@ -642,11 +628,7 @@ class BackgroundServiceManager:
             logger.error("Error during shutdown: %s", e)
 
 
-class _ServiceManagerHolder:
-    service_manager: BackgroundServiceManager | None = None
-
-
-_SERVICE_MANAGER_HOLDER = _ServiceManagerHolder()
+_service_manager: BackgroundServiceManager | None = None
 _service_manager_lock = threading.Lock()
 
 
@@ -656,12 +638,14 @@ def get_service_manager() -> BackgroundServiceManager:
     Returns:
         BackgroundServiceManager: Global service manager instance
     """
-    if _SERVICE_MANAGER_HOLDER.service_manager is None:
-        with _service_manager_lock:
-            if _SERVICE_MANAGER_HOLDER.service_manager is None:
-                _SERVICE_MANAGER_HOLDER.service_manager = BackgroundServiceManager()
+    global _service_manager
 
-    return _SERVICE_MANAGER_HOLDER.service_manager
+    if _service_manager is None:
+        with _service_manager_lock:
+            if _service_manager is None:
+                _service_manager = BackgroundServiceManager()
+
+    return _service_manager
 
 
 # Export public interface

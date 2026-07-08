@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol
 
 from zservices.trading.market_env_behavior_gate import evaluate_market_env_behavior_gate
 
@@ -1401,6 +1401,10 @@ def apply_trading_policy(
         policy_config_override=policy_config_override,
     )
     out_diag.update(params_diag)
+    thresholds = _safe_dict(out_diag.get("thresholds"))
+    budgets = _safe_dict(out_diag.get("budgets"))
+    out_diag["thresholds"] = thresholds
+    out_diag["budgets"] = budgets
     continuation_policy_v1 = _build_continuation_policy_v1(
         as_of_date=str(as_of_date),
         signals=signals,
@@ -1408,11 +1412,8 @@ def apply_trading_policy(
         market_regime_evidence=market_regime_evidence,
     )
     out_diag[CONTINUATION_POLICY_DIAGNOSTIC_KEY] = dict(continuation_policy_v1)
-    continuation_per_symbol = (
-        dict((out_diag.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY) or {}).get("per_symbol") or {})
-        if isinstance((out_diag.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY) or {}).get("per_symbol"), dict)
-        else {}
-    )
+    continuation_diag = _safe_dict(out_diag.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY))
+    continuation_per_symbol = _safe_dict(continuation_diag.get("per_symbol"))
     # Current portfolio weights (facts-only).
     cur_w: dict[str, float] = {}
     cur_pos = portfolio.get("positions") if isinstance(portfolio, dict) else None
@@ -1511,13 +1512,13 @@ def apply_trading_policy(
             continue
         desired[str(sym)] = float(current_weight)
         missing_signal_carry_forward_soft_symbols.add(str(sym))
-    out_diag["thresholds"]["entry_threshold_raw_before_ceiling"] = float(entry_threshold_raw)
-    out_diag["thresholds"]["entry_threshold_ceiling"] = float(POLICY_ENTRY_SCORE_CEILING)
-    out_diag["thresholds"]["entry_threshold_ceiling_applied"] = bool(
+    thresholds["entry_threshold_raw_before_ceiling"] = float(entry_threshold_raw)
+    thresholds["entry_threshold_ceiling"] = float(POLICY_ENTRY_SCORE_CEILING)
+    thresholds["entry_threshold_ceiling_applied"] = bool(
         float(entry_threshold_raw) > float(POLICY_ENTRY_SCORE_CEILING) + 1e-12
     )
-    out_diag["thresholds"]["entry_threshold_effective"] = float(entry_threshold)
-    out_diag["thresholds"]["entry_threshold_behavior"] = {
+    thresholds["entry_threshold_effective"] = float(entry_threshold)
+    thresholds["entry_threshold_behavior"] = {
         "status": "diagnostic_only",
         "reason": "formal_behavior_retired",
         "used_for_behavior": False,
@@ -1525,13 +1526,14 @@ def apply_trading_policy(
         "candidate_reject_count": int(len(entry_threshold_candidate_reject_symbols)),
         "candidate_reject_symbols": sorted(entry_threshold_candidate_reject_symbols),
     }
-    out_diag["effects"] = {
+    effects: JsonDict = {
         "entry_rejected": 0,
         "entry_threshold_candidate_rejected": int(len(entry_threshold_candidate_reject_symbols)),
         "entry_threshold_candidate_reject_symbols": sorted(entry_threshold_candidate_reject_symbols),
         "held_symbols": int(len(cur_w)),
         "signal_symbols": int(len(signals)),
     }
+    out_diag["effects"] = effects
     # Caps.
     max_pos = _safe_float(getattr(cfg, "max_position_size", 0.1), 0.1)
     if per_name_cap is not None and per_name_cap >= 0.0:
@@ -1563,11 +1565,7 @@ def apply_trading_policy(
                 best_sf = max(best_sf, float(rule.get("sell_fraction", 0.0)))
         if best_sf <= 0.0:
             continue
-        continuation_row = (
-            dict(continuation_per_symbol.get(sym) or {})
-            if isinstance(continuation_per_symbol.get(sym), dict)
-            else {}
-        )
+        continuation_row = _safe_dict(continuation_per_symbol.get(sym))
         continuation_tier = _safe_str(
             continuation_row.get("continuation_policy_tier")
             or continuation_row.get("continuation_shadow_tier"),
@@ -1604,7 +1602,7 @@ def apply_trading_policy(
             tp_candidate_reduce_symbols.append(str(sym))
             if best_sf_effective < best_sf - 1e-12:
                 tp_candidate_slowdown_symbols.append(str(sym))
-    out_diag["thresholds"]["take_profit_ladder_behavior"] = {
+    thresholds["take_profit_ladder_behavior"] = {
         "status": "diagnostic_only",
         "reason": "formal_behavior_retired",
         "used_for_behavior": False,
@@ -1614,14 +1612,14 @@ def apply_trading_policy(
         "candidate_slowdown_symbols": sorted(tp_candidate_slowdown_symbols),
         "candidate_slowdown_count": int(len(tp_candidate_slowdown_symbols)),
     }
-    out_diag["effects"]["take_profit_applied_symbols"] = 0
-    out_diag["effects"]["take_profit_missing_cost_price_symbols"] = int(missing_cost)
-    out_diag["effects"]["take_profit_candidate_reduced_symbols"] = sorted(tp_candidate_reduce_symbols)
-    out_diag["effects"]["take_profit_candidate_reduced_count"] = int(len(tp_candidate_reduce_symbols))
-    out_diag["effects"]["take_profit_slowdown_applied_symbols"] = 0
-    out_diag["effects"]["take_profit_slowdown_symbol_list"] = []
-    out_diag["effects"]["take_profit_slowdown_candidate_symbols"] = sorted(tp_candidate_slowdown_symbols)
-    out_diag["effects"]["take_profit_slowdown_candidate_count"] = int(len(tp_candidate_slowdown_symbols))
+    effects["take_profit_applied_symbols"] = 0
+    effects["take_profit_missing_cost_price_symbols"] = int(missing_cost)
+    effects["take_profit_candidate_reduced_symbols"] = sorted(tp_candidate_reduce_symbols)
+    effects["take_profit_candidate_reduced_count"] = int(len(tp_candidate_reduce_symbols))
+    effects["take_profit_slowdown_applied_symbols"] = 0
+    effects["take_profit_slowdown_symbol_list"] = []
+    effects["take_profit_slowdown_candidate_symbols"] = sorted(tp_candidate_slowdown_symbols)
+    effects["take_profit_slowdown_candidate_count"] = int(len(tp_candidate_slowdown_symbols))
     # Stop-loss ladder (rule-based, deterministic). Stop-loss sells are treated as
     # "forced sells" and are NOT limited by the max_daily_turnover_sell budget.
     stop_loss_diag: JsonDict = {"status": "skipped", "reason": "disabled"}
@@ -1629,14 +1627,17 @@ def apply_trading_policy(
     try:
         sl_raw = raw_cfg.get("stop_loss_policy") if isinstance(raw_cfg, dict) else None
         if isinstance(sl_raw, dict) and bool(sl_raw.get("enabled", False)):
+            stop_loss_diag_applied_symbols: list[str] = []
+            stop_loss_diag_per_symbol: JsonDict = {}
+            stop_loss_diag_data_warnings: list[str] = []
             stop_loss_diag = {
                 "status": "success",
                 "baseline_price": str(sl_raw.get("baseline_price") or "cost_price"),
                 "plan_context": str(effective_plan_context or "team"),
                 "market_env": _safe_str(_safe_dict(market_env_evidence).get("environment"), "unknown"),
-                "applied_symbols": [],
-                "per_symbol": {},
-                "data_warnings": [],
+                "applied_symbols": stop_loss_diag_applied_symbols,
+                "per_symbol": stop_loss_diag_per_symbol,
+                "data_warnings": stop_loss_diag_data_warnings,
             }
             # Parse knobs.
             lookback_days = _safe_int(sl_raw.get("lookback_days"), 60)
@@ -1687,7 +1688,7 @@ def apply_trading_policy(
                         min_bars=min_bars,
                     )
                     if trend.get("status") != "success":
-                        stop_loss_diag["data_warnings"].append(f"{sym}:{trend.get('status')}")
+                        stop_loss_diag_data_warnings.append(f"{sym}:{trend.get('status')}")
                     # Determine severity by threshold ladder (scaled by market env multiplier).
                     severity_name = ""
                     sell_fraction = 0.0
@@ -1713,8 +1714,8 @@ def apply_trading_policy(
                     if reduced_max < desired_target - 1e-12:
                         desired[sym] = float(max(0.0, reduced_max))
                         forced_sell_symbols.add(str(sym))
-                    stop_loss_diag["applied_symbols"].append(str(sym))
-                    stop_loss_diag["per_symbol"][str(sym)] = {
+                    stop_loss_diag_applied_symbols.append(str(sym))
+                    stop_loss_diag_per_symbol[str(sym)] = {
                         "loss_pct": float(loss_pct),
                         "severity": str(severity_name),
                         "sell_fraction": float(sell_fraction),
@@ -1725,9 +1726,10 @@ def apply_trading_policy(
     except TRADING_POLICY_READONLY_EXCEPTIONS as exc:
         stop_loss_diag = {"status": "error", "reason": f"stop_loss_error:{exc}"}
     out_diag["stop_loss"] = dict(stop_loss_diag)
+    stop_loss_applied_raw = stop_loss_diag.get("applied_symbols")
     stop_loss_applied_symbols = {
         str(sym).strip()
-        for sym in list((stop_loss_diag.get("applied_symbols") if isinstance(stop_loss_diag, dict) else []) or [])
+        for sym in (stop_loss_applied_raw if isinstance(stop_loss_applied_raw, list) else [])
         if str(sym).strip()
     }
     idle_cfg_raw = raw_cfg.get("idle_cash_deployment") if isinstance(raw_cfg, dict) else None
@@ -1798,11 +1800,11 @@ def apply_trading_policy(
         )
     )
     target_cash_ratio_effective = float(max(0.0, 1.0 - float(target_exposure)))
-    out_diag["budgets"]["target_cash_ratio_effective"] = float(target_cash_ratio_effective)
-    out_diag["budgets"]["min_cash_buffer_ratio"] = float(min_cash_buffer)
-    out_diag["budgets"]["max_gross_exposure_cap_by_risk"] = float(exposure_cap_by_risk)
-    out_diag["budgets"]["reserve_release"] = dict(reserve_release_diag)
-    out_diag["budgets"]["target_gross_exposure_after_policy_cash"] = float(target_exposure)
+    budgets["target_cash_ratio_effective"] = float(target_cash_ratio_effective)
+    budgets["min_cash_buffer_ratio"] = float(min_cash_buffer)
+    budgets["max_gross_exposure_cap_by_risk"] = float(exposure_cap_by_risk)
+    budgets["reserve_release"] = dict(reserve_release_diag)
+    budgets["target_gross_exposure_after_policy_cash"] = float(target_exposure)
     def _apply_hard_gross_exposure_cap(
         weights: dict[str, float],
         *,
@@ -2072,7 +2074,7 @@ def apply_trading_policy(
         for sym in sorted(set(desired_before_gross_exposure_cap.keys()) | set(desired.keys()))
         if float(desired.get(sym, 0.0)) + 1e-12 < float(desired_before_gross_exposure_cap.get(sym, 0.0))
     }
-    out_diag["budgets"]["gross_exposure_cap_strategy"] = dict(gross_exposure_cap_diag)
+    budgets["gross_exposure_cap_strategy"] = dict(gross_exposure_cap_diag)
     gross_exposure_priority_forced_sell_symbols: set[str] = {
         str(sym)
         for sym in sorted(missing_signal_carry_forward_soft_symbols)
@@ -2090,7 +2092,7 @@ def apply_trading_policy(
         cap=float(target_exposure),
         apply_behavior=False,
     )
-    out_diag["budgets"]["exposure_entry_score_curve"] = dict(exposure_curve_diag)
+    budgets["exposure_entry_score_curve"] = dict(exposure_curve_diag)
     # Turnover budgets vs current weights.
     union = set(desired.keys()) | set(cur_w.keys())
     deltas: dict[str, float] = {}
@@ -2263,9 +2265,9 @@ def apply_trading_policy(
             if float(target.get(sym, 0.0)) + 1e-12 < float(target_before_gross_exposure_rescale.get(sym, 0.0)):
                 gross_exposure_capped_symbols.add(str(sym))
     out_diag["status"] = "success"
-    out_diag["budgets"]["max_daily_turnover_buy_base"] = float(max_buy_base)
-    out_diag["budgets"]["max_daily_turnover_buy_effective"] = float(max_buy)
-    out_diag["budgets"]["turnover_buy_budget_behavior_boundary"] = {
+    budgets["max_daily_turnover_buy_base"] = float(max_buy_base)
+    budgets["max_daily_turnover_buy_effective"] = float(max_buy)
+    budgets["turnover_buy_budget_behavior_boundary"] = {
         "status": "diagnostic_only",
         "used_for_behavior": False,
         "no_behavior_change": True,
@@ -2273,7 +2275,7 @@ def apply_trading_policy(
         "formal_target_owner": "upstream_raw_target_position",
         "today_execution_owner": "rebalance_scheduler_and_order_builder",
     }
-    out_diag["budgets"]["turnover_sell_budget_behavior_boundary"] = {
+    budgets["turnover_sell_budget_behavior_boundary"] = {
         "status": "behavior_active",
         "used_for_behavior": True,
         "no_behavior_change": False,
@@ -2283,11 +2285,11 @@ def apply_trading_policy(
         "forced_sell_budget_bypassed": True,
         "behavior_scope": "ordinary_non_forced_reductions_only",
     }
-    out_diag["budgets"]["idle_cash_deployment"] = dict(cash_deployment_diag)
-    out_diag["effects"]["gross_exposure_before"] = float(sum(cur_w.values()))
-    out_diag["effects"]["gross_exposure_after"] = float(sum(target.values()))
-    out_diag["effects"]["cash_deployment"] = dict(cash_deployment_diag)
-    out_diag["effects"]["turnover_estimated"] = {
+    budgets["idle_cash_deployment"] = dict(cash_deployment_diag)
+    effects["gross_exposure_before"] = float(sum(cur_w.values()))
+    effects["gross_exposure_after"] = float(sum(target.values()))
+    effects["cash_deployment"] = dict(cash_deployment_diag)
+    effects["turnover_estimated"] = {
         "buy": float(min(buy_turn, max_buy)),
         "sell": float(min(regular_sell_turn, max_sell) + forced_sell_turn),
         "buy_raw": float(buy_turn),
@@ -2298,22 +2300,22 @@ def apply_trading_policy(
         "scale_sell_regular": float(scale_sell_regular),
         "sell_forced": float(forced_sell_turn),
     }
-    out_diag["effects"]["gross_exposure_capped_symbols"] = sorted(gross_exposure_capped_symbols)
-    out_diag["effects"]["gross_exposure_capped_count"] = int(len(gross_exposure_capped_symbols))
-    out_diag["effects"]["gross_exposure_priority_forced_sell_symbols"] = sorted(
+    effects["gross_exposure_capped_symbols"] = sorted(gross_exposure_capped_symbols)
+    effects["gross_exposure_capped_count"] = int(len(gross_exposure_capped_symbols))
+    effects["gross_exposure_priority_forced_sell_symbols"] = sorted(
         gross_exposure_priority_forced_sell_symbols
     )
-    out_diag["effects"]["gross_exposure_priority_forced_sell_count"] = int(
+    effects["gross_exposure_priority_forced_sell_count"] = int(
         len(gross_exposure_priority_forced_sell_symbols)
     )
-    out_diag["effects"]["turnover_buy_budget_capped_symbols"] = sorted(turnover_buy_budget_capped_symbols)
-    out_diag["effects"]["turnover_buy_budget_capped_count"] = int(len(turnover_buy_budget_capped_symbols))
-    out_diag["effects"]["turnover_buy_micro_blocked_symbols"] = sorted(turnover_buy_micro_blocked_symbols)
-    out_diag["effects"]["turnover_buy_micro_blocked_count"] = int(len(turnover_buy_micro_blocked_symbols))
-    out_diag["effects"]["turnover_sell_budget_capped_symbols"] = sorted(turnover_sell_budget_capped_symbols)
-    out_diag["effects"]["turnover_sell_budget_capped_count"] = int(len(turnover_sell_budget_capped_symbols))
-    out_diag["effects"]["carry_forward_max_position_dropped_symbols"] = sorted(carry_forward_max_pos_dropped_symbols)
-    out_diag["effects"]["carry_forward_max_position_dropped_count"] = int(len(carry_forward_max_pos_dropped_symbols))
+    effects["turnover_buy_budget_capped_symbols"] = sorted(turnover_buy_budget_capped_symbols)
+    effects["turnover_buy_budget_capped_count"] = int(len(turnover_buy_budget_capped_symbols))
+    effects["turnover_buy_micro_blocked_symbols"] = sorted(turnover_buy_micro_blocked_symbols)
+    effects["turnover_buy_micro_blocked_count"] = int(len(turnover_buy_micro_blocked_symbols))
+    effects["turnover_sell_budget_capped_symbols"] = sorted(turnover_sell_budget_capped_symbols)
+    effects["turnover_sell_budget_capped_count"] = int(len(turnover_sell_budget_capped_symbols))
+    effects["carry_forward_max_position_dropped_symbols"] = sorted(carry_forward_max_pos_dropped_symbols)
+    effects["carry_forward_max_position_dropped_count"] = int(len(carry_forward_max_pos_dropped_symbols))
     # Emit adjusted signals for all relevant symbols.
     out_signals: SignalsBySymbol = {}
     for sym in sorted(set(target.keys()) | set(signals.keys())):
@@ -2403,10 +2405,10 @@ def apply_trading_policy(
                 base["override_reason"] = "trading_policy_reason_unclassified_raised"
                 unclassified_override_reason_symbols.add(str(s2))
         out_signals[s2] = base
-    out_diag["effects"]["unclassified_override_reason_symbols"] = sorted(unclassified_override_reason_symbols)
-    out_diag["effects"]["unclassified_override_reason_count"] = int(len(unclassified_override_reason_symbols))
-    out_diag["effects"]["carry_forward_without_exit_signal_symbols"] = sorted(carry_forward_without_exit_signal_symbols)
-    out_diag["effects"]["carry_forward_without_exit_signal_count"] = int(len(carry_forward_without_exit_signal_symbols))
+    effects["unclassified_override_reason_symbols"] = sorted(unclassified_override_reason_symbols)
+    effects["unclassified_override_reason_count"] = int(len(unclassified_override_reason_symbols))
+    effects["carry_forward_without_exit_signal_symbols"] = sorted(carry_forward_without_exit_signal_symbols)
+    effects["carry_forward_without_exit_signal_count"] = int(len(carry_forward_without_exit_signal_symbols))
     carry_forward_ok = [
         row for row in carry_forward_age_details if str((row or {}).get("status") or "") == "ok"
     ]
@@ -2422,7 +2424,7 @@ def apply_trading_policy(
         for value in [row.get("oldest_lot_trading_day_age")]
         if isinstance(value, int)
     ]
-    out_diag["effects"]["carry_forward_aging"] = {
+    effects["carry_forward_aging"] = {
         "status": "diagnostic_only",
         "used_for_behavior": False,
         "no_behavior_change": True,

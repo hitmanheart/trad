@@ -43,11 +43,7 @@ class UnifiedSettings(BaseModel):
 _logger = get_logger(__name__)
 
 
-class _SettingsHolder:
-    settings: UnifiedSettings | None = None
-
-
-_SETTINGS_HOLDER = _SettingsHolder()
+_settings: UnifiedSettings | None = None
 
 
 def _config_dict_or_empty(value: object) -> JsonDict:
@@ -100,18 +96,20 @@ def _load_settings() -> UnifiedSettings:
 
 def _reload_settings() -> None:
     """重新从 ConfigManager 加载设置（不改变 ConfigManager 的 SSOT 角色）"""
+    global _settings
     _logger.info("正在重新加载配置...")
-    _SETTINGS_HOLDER.settings = _load_settings()
+    _settings = _load_settings()
     _logger.info("配置重新加载完成.")
 
 
 def get_settings() -> UnifiedSettings:
     """获取全局统一配置对象（懒加载单例）"""
-    if _SETTINGS_HOLDER.settings is None:
+    global _settings
+    if _settings is None:
         _logger.info("首次加载配置...")
-        _SETTINGS_HOLDER.settings = _load_settings()
+        _settings = _load_settings()
         _logger.info("配置加载完成.")
-    return _SETTINGS_HOLDER.settings
+    return _settings
 
 
 # 模块导入即准备好一个可用实例, 便于 from zservices.settings import settings
@@ -125,4 +123,4 @@ settings = get_settings()
 # - 若确需字典形式, 可使用 `settings.as_dict()`.
 def get_config() -> JsonDict:
     """获取配置字典的兼容性函数"""
-    return settings.as_dict()
+    return get_settings().as_dict()
