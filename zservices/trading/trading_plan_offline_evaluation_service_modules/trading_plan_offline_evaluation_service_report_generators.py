@@ -1501,13 +1501,15 @@ def generate_trading_plan_offline_evaluation_report(
 
         for trader_type in trader_types_norm:
             key = f"{trader_type}__{horizon}"
-            per: dict[str, Any] = {
+            missing_days: list[str] = []
+            baselines_payload: JsonDict = {}
+            per: JsonDict = {
                 "trader_type": trader_type,
                 "horizon": int(horizon),
                 "window_start": window_start,
                 "window_end": window_end2,
                 "window_mode": window_mode,
-                "missing_days": [],
+                "missing_days": missing_days,
                 # Facts-only plan coverage: missing_days means missing *plan files*
                 # under plan_root, not missing market data.
                 "plan_days_expected": int(len(days2)),
@@ -1516,7 +1518,7 @@ def generate_trading_plan_offline_evaluation_report(
                 "plan_coverage_ratio": 0.0,
                 "universe": [],
                 "universe_size": 0,
-                "baselines": {},
+                "baselines": baselines_payload,
                 "candidate": {},
                 # Optional governed artifacts replay (cap_factor/position_sizing evidence).
                 "candidate_governed": {},
@@ -1532,13 +1534,15 @@ def generate_trading_plan_offline_evaluation_report(
             tracked_symbols_candidate: set[str] = set()
             tracked_symbols_governed: set[str] = set()
             tracked_symbols_held_add_experiment: set[str] = set()
+            governed_days_present = 0
+            held_add_experiment_days_present = 0
             held_add_compare_preview_latest: JsonRows = []
             uni_syms: list[str] = []
             for d in days2:
                 p = _svc_helper("_plan_path_for")(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=trader_type)
                 payload = _svc_helper("_try_read_json_dict")(p)
                 if payload is None:
-                    per["missing_days"].append(d)
+                    missing_days.append(d)
                     signals_by_date[d] = []
                     signals_by_date_governed[d] = []
                     signals_by_date_held_add_experiment[d] = []
@@ -1562,7 +1566,8 @@ def generate_trading_plan_offline_evaluation_report(
                 if gov_payload is None:
                     signals_by_date_governed[d] = []
                 else:
-                    per["governed_days_present"] = int(per.get("governed_days_present") or 0) + 1
+                    governed_days_present += 1
+                    per["governed_days_present"] = int(governed_days_present)
                     gov_sig_list = _svc_helper("_extract_signals_list")(gov_payload)
                     gov_engine = _svc_helper("_signals_to_engine_format")(gov_sig_list)
                     full_gov_signals, tracked_symbols_governed = _svc_helper("_expand_replay_signals_with_zero_targets")(
@@ -1582,9 +1587,8 @@ def generate_trading_plan_offline_evaluation_report(
                 if exp_payload is None:
                     signals_by_date_held_add_experiment[d] = []
                 else:
-                    per["held_add_experiment_days_present"] = int(
-                        per.get("held_add_experiment_days_present") or 0
-                    ) + 1
+                    held_add_experiment_days_present += 1
+                    per["held_add_experiment_days_present"] = int(held_add_experiment_days_present)
                     exp_sig_list = _svc_helper("_extract_signals_list")(exp_payload)
                     exp_engine = _svc_helper("_signals_to_engine_format")(exp_sig_list)
                     full_exp_signals, tracked_symbols_held_add_experiment = (
@@ -1602,7 +1606,7 @@ def generate_trading_plan_offline_evaluation_report(
                     uni_syms.extend([str(x.get("symbol") or "") for x in full_exp_signals])
 
             expected_days = int(len(days2))
-            missing_cnt = int(len(per.get("missing_days") or []))
+            missing_cnt = int(len(missing_days))
             present_days = int(max(0, expected_days - missing_cnt))
             per["plan_days_present"] = present_days
             per["plan_missing_days_count"] = missing_cnt
@@ -1611,7 +1615,8 @@ def generate_trading_plan_offline_evaluation_report(
             )
 
             universe = _svc_helper("_dedup_keep_order")([s for s in uni_syms if s])
-            per["universe_original"] = list(universe)
+            universe_original = list(universe)
+            per["universe_original"] = universe_original
 
             # Filter non-tradable symbols for strict calendar alignment.
             # This avoids a single suspended/missing-bar symbol invalidating the whole window.
@@ -1628,12 +1633,14 @@ def generate_trading_plan_offline_evaluation_report(
             kept = set(str(s) for s in filtered_universe)
             if dropped:
                 per["universe_dropped"] = list(dropped)
-                per["universe_dropped_count"] = int(len([x for x in dropped if isinstance(x, dict) and x.get("symbol")]))
+                universe_dropped_count = int(len([x for x in dropped if isinstance(x, dict) and x.get("symbol")]))
+                per["universe_dropped_count"] = int(universe_dropped_count)
             else:
+                universe_dropped_count = 0
                 per["universe_dropped"] = []
-                per["universe_dropped_count"] = 0
+                per["universe_dropped_count"] = int(universe_dropped_count)
             base_n = int(len(universe))
-            drop_n = int(per.get("universe_dropped_count") or 0)
+            drop_n = int(universe_dropped_count)
             per["universe_drop_ratio"] = float(drop_n) / float(max(1, base_n))
 
             if kept and (signals_by_date or signals_by_date_governed):
@@ -1653,26 +1660,27 @@ def generate_trading_plan_offline_evaluation_report(
                     ]
 
             universe = list(filtered_universe)
-            if not universe and per["universe_original"]:
-                universe = list(per["universe_original"])
+            if not universe and universe_original:
+                universe = list(universe_original)
                 per["universe_filter_fallback"] = {
                     "applied": True,
                     "reason": "filtered_universe_empty_fallback_to_plan_universe",
-                    "original_universe_size": int(len(per["universe_original"])),
-                    "dropped_count": int(per.get("universe_dropped_count") or 0),
+                    "original_universe_size": int(len(universe_original)),
+                    "dropped_count": int(universe_dropped_count),
                 }
             per["universe"] = universe
             per["universe_size"] = int(len(universe))
 
             if not universe:
-                per["baselines"] = {"cash": {"metrics": {"success": False, "reason": "empty_universe"}}}
+                baselines_payload = {"cash": {"metrics": {"success": False, "reason": "empty_universe"}}}
+                per["baselines"] = baselines_payload
                 if bool(ew_cfg.enabled):
-                    per["baselines"]["equal_weight"] = {
+                    baselines_payload["equal_weight"] = {
                         "diagnostic_only": True,
                         "metrics": {"success": False, "reason": "empty_universe"},
                     }
                 else:
-                    per["baselines"]["equal_weight"] = {
+                    baselines_payload["equal_weight"] = {
                         "diagnostic_only": True,
                         "metrics": {"success": False, "reason": "equal_weight_diagnostic_disabled"},
                     }
@@ -1769,42 +1777,42 @@ def generate_trading_plan_offline_evaluation_report(
                         "rolling_20d_profitability_after_fee_p50": None,
                     }
 
-            per["baselines"]["cash"] = _run_safe("CashBaseline", cash_by_date)
+            baselines_payload["cash"] = _run_safe("CashBaseline", cash_by_date)
             if bool(ew_cfg.enabled):
-                per["baselines"]["equal_weight"] = {
+                baselines_payload["equal_weight"] = {
                     **_run_safe("EqualWeightBaseline", eq_by_date),
                     "diagnostic_only": True,
                 }
             else:
-                per["baselines"]["equal_weight"] = {
+                baselines_payload["equal_weight"] = {
                     "diagnostic_only": True,
                     "metrics": {
                         "success": False,
                         "reason": "equal_weight_diagnostic_disabled",
                     },
                 }
-            per["candidate"] = _run_safe("TradingPlanSignals", signals_by_date)
-            if isinstance(per.get("candidate"), dict):
-                candidate_metrics = per["candidate"].get("metrics")
-                if isinstance(candidate_metrics, dict):
-                    candidate_metrics["rolling_20d_profitability_after_fee"] = per["candidate"].get(
-                        "rolling_20d_profitability_after_fee"
-                    )
-                    candidate_metrics["rolling_20d_profitability_after_fee_p50"] = per["candidate"].get(
-                        "rolling_20d_profitability_after_fee_p50"
-                    )
-                _apply_effective_fair25d_evidence_gate(per=per, horizon=int(horizon))
+            candidate_payload = _run_safe("TradingPlanSignals", signals_by_date)
+            per["candidate"] = candidate_payload
+            candidate_metrics_raw = candidate_payload.get("metrics")
+            if isinstance(candidate_metrics_raw, dict):
+                candidate_metrics = cast(JsonDict, candidate_metrics_raw)
+                candidate_metrics["rolling_20d_profitability_after_fee"] = candidate_payload.get(
+                    "rolling_20d_profitability_after_fee"
+                )
+                candidate_metrics["rolling_20d_profitability_after_fee_p50"] = candidate_payload.get(
+                    "rolling_20d_profitability_after_fee_p50"
+                )
+            _apply_effective_fair25d_evidence_gate(per=per, horizon=int(horizon))
 
-            if int(per.get("governed_days_present") or 0) > 0:
-                per["candidate_governed"] = _run_safe(
+            if governed_days_present > 0:
+                candidate_governed = _run_safe(
                     "TradingPlanSignalsGoverned",
                     signals_by_date_governed,
                 )
-                if isinstance(per.get("candidate_governed"), dict):
-                    per["candidate_governed"] = _block_25d_section_when_effective_evidence_insufficient(
-                        section=per["candidate_governed"],
-                        gate=_dict_or_empty(per.get("effective_25d_evidence")),
-                    )
+                per["candidate_governed"] = _block_25d_section_when_effective_evidence_insufficient(
+                    section=candidate_governed,
+                    gate=_dict_or_empty(per.get("effective_25d_evidence")),
+                )
             else:
                 per["candidate_governed"] = {
                     "raw": {},
@@ -1812,23 +1820,23 @@ def generate_trading_plan_offline_evaluation_report(
                 }
 
             min_ratio = 0.8  # keep conservative: avoid mixing empty-signal days into replay silently
-            exp_present = int(per.get("held_add_experiment_days_present") or 0)
-            exp_expected = int(per.get("plan_days_expected") or 0)
+            exp_present = int(held_add_experiment_days_present)
+            exp_expected = int(expected_days)
             exp_ratio = float(exp_present) / float(exp_expected) if exp_expected > 0 else 0.0
             per["held_add_experiment_coverage_ratio"] = float(exp_ratio)
             if exp_present > 0 and exp_ratio >= float(min_ratio):
                 held_add_name = f"TradingPlanSignals{str(trader_type).capitalize()}HeldAddExperiment"
-                per["candidate_held_add_experiment"] = _run_safe(
+                candidate_held_add_experiment = _run_safe(
                     held_add_name,
                     signals_by_date_held_add_experiment,
                 )
-                if isinstance(per.get("candidate_held_add_experiment"), dict):
-                    per["candidate_held_add_experiment"] = _block_25d_section_when_effective_evidence_insufficient(
-                        section=per["candidate_held_add_experiment"],
-                        gate=_dict_or_empty(per.get("effective_25d_evidence")),
-                    )
+                candidate_held_add_experiment = _block_25d_section_when_effective_evidence_insufficient(
+                    section=candidate_held_add_experiment,
+                    gate=_dict_or_empty(per.get("effective_25d_evidence")),
+                )
+                per["candidate_held_add_experiment"] = candidate_held_add_experiment
             else:
-                per["candidate_held_add_experiment"] = {
+                candidate_held_add_experiment = {
                     "raw": {},
                     "metrics": {
                         "success": False,
@@ -1839,13 +1847,14 @@ def generate_trading_plan_offline_evaluation_report(
                         "min_ratio": float(min_ratio),
                     },
                 }
-            if held_add_compare_preview_latest and isinstance(per.get("candidate_held_add_experiment"), dict):
-                per["candidate_held_add_experiment"]["target_position_compare_preview"] = list(held_add_compare_preview_latest)
+                per["candidate_held_add_experiment"] = candidate_held_add_experiment
+            if held_add_compare_preview_latest:
+                candidate_held_add_experiment["target_position_compare_preview"] = list(held_add_compare_preview_latest)
 
             # optional index baseline (no cost model)
             if index_symbol:
                 idx_path = Path("trad_data") / "unified" / "raw" / "index" / "daily" / f"{index_symbol}_daily.csv"
-                per["baselines"]["index"] = {
+                baselines_payload["index"] = {
                     "path": str(idx_path).replace("\\", "/"),
                     "metrics": _svc_helper("_compute_index_baseline_metrics")(
                         index_daily_csv=idx_path,

@@ -147,6 +147,98 @@ def _member_claim_boundary(*, requested_date: str, effective_date: str, status: 
     return "research_only_recent_member_snapshot", False, stale_days
 
 
+def _day_status_meta(
+    *,
+    as_of_date: str,
+    status: str,
+    member_day: str,
+    proxy_used: bool,
+    claim_boundary: str,
+) -> dict[str, Any]:
+    return {
+        "as_of_date": as_of_date,
+        "status": status,
+        "member_snapshot_effective_date": member_day,
+        "member_snapshot_proxy_window_used": proxy_used,
+        "claim_boundary": claim_boundary,
+    }
+
+
+def _prepare_member_frame(
+    member: pd.DataFrame,
+    *,
+    type_map: dict[str, dict[str, str]],
+    sector_types: set[str],
+) -> pd.DataFrame:
+    out = member[["ts_code", "con_code"]].dropna().copy()
+    out["ts_code"] = out["ts_code"].astype(str)
+    out["con_code"] = out["con_code"].astype(str)
+    if sector_types:
+        out = out[
+            out["ts_code"].map(lambda code: (type_map.get(str(code)) or {}).get("sector_type", "") in sector_types)
+        ]
+    return out
+
+
+def _prepare_stock_frame(stock: pd.DataFrame, symbol_col: str) -> pd.DataFrame:
+    out = stock[[symbol_col, "pct_chg"]].dropna().copy()
+    out[symbol_col] = out[symbol_col].astype(str)
+    out["pct_chg"] = pd.to_numeric(out["pct_chg"], errors="coerce")
+    return out
+
+
+def _build_sector_daily_map(sector_daily: pd.DataFrame) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    if not isinstance(sector_daily, pd.DataFrame) or sector_daily.empty or "ts_code" not in sector_daily.columns:
+        return out
+    pct_col = "pct_change" if "pct_change" in sector_daily.columns else ("pct_chg" if "pct_chg" in sector_daily.columns else "")
+    keep_cols = ["ts_code"] + ([pct_col] if pct_col else [])
+    tmp = sector_daily[keep_cols].copy()
+    tmp["ts_code"] = tmp["ts_code"].astype(str)
+    for _, row in tmp.iterrows():
+        out[str(row.get("ts_code") or "")] = {
+            "sector_pct_change": _safe_float(row.get(pct_col)) if pct_col else None,
+        }
+    return out
+
+
+def _build_sector_breadth_rows(
+    *,
+    joined: pd.DataFrame,
+    as_of_date: str,
+    min_members: int,
+    type_map: dict[str, dict[str, str]],
+    sector_daily_map: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for sector_code, group in joined.groupby("ts_code", sort=False):
+        pct = pd.to_numeric(group["pct_chg"], errors="coerce")
+        valid = pct.dropna()
+        valid_count = int(len(valid))
+        if valid_count < int(min_members):
+            continue
+        up_count = int((valid > 0.0).sum())
+        down_count = int((valid < 0.0).sum())
+        flat_count = int((valid == 0.0).sum())
+        info = type_map.get(str(sector_code)) or {}
+        rows.append(
+            {
+                "as_of_date": as_of_date,
+                "sector_code": str(sector_code),
+                "sector_name": str(info.get("sector_name") or ""),
+                "sector_type": str(info.get("sector_type") or ""),
+                "member_count": int(len(group)),
+                "valid_member_count": valid_count,
+                "up_count": up_count,
+                "down_count": down_count,
+                "flat_count": flat_count,
+                "breadth_ind": float(up_count / valid_count) if valid_count > 0 else None,
+                "sector_pct_change": (sector_daily_map.get(str(sector_code)) or {}).get("sector_pct_change"),
+            }
+        )
+    return rows
+
+
 def _build_day_rows(
     *,
     raw_root: Path,
@@ -172,82 +264,42 @@ def _build_day_rows(
     )
 
     if member.empty or stock.empty or not {"ts_code", "con_code"}.issubset(member.columns):
-        return pd.DataFrame(), {
-            "as_of_date": as_of_date,
-            "status": "missing_inputs",
-            "member_snapshot_effective_date": member_day,
-            "member_snapshot_proxy_window_used": proxy_used,
-            "claim_boundary": claim_boundary,
-        }
+        return pd.DataFrame(), _day_status_meta(
+            as_of_date=as_of_date,
+            status="missing_inputs",
+            member_day=member_day,
+            proxy_used=proxy_used,
+            claim_boundary=claim_boundary,
+        )
     symbol_col = "symbol" if "symbol" in stock.columns else ("ts_code" if "ts_code" in stock.columns else "")
     if not symbol_col or "pct_chg" not in stock.columns:
-        return pd.DataFrame(), {
-            "as_of_date": as_of_date,
-            "status": "missing_stock_daily_columns",
-            "member_snapshot_effective_date": member_day,
-            "member_snapshot_proxy_window_used": proxy_used,
-            "claim_boundary": claim_boundary,
-        }
+        return pd.DataFrame(), _day_status_meta(
+            as_of_date=as_of_date,
+            status="missing_stock_daily_columns",
+            member_day=member_day,
+            proxy_used=proxy_used,
+            claim_boundary=claim_boundary,
+        )
 
-    member = member[["ts_code", "con_code"]].dropna().copy()
-    member["ts_code"] = member["ts_code"].astype(str)
-    member["con_code"] = member["con_code"].astype(str)
-    if sector_types:
-        member = member[
-            member["ts_code"].map(lambda code: (type_map.get(str(code)) or {}).get("sector_type", "") in sector_types)
-        ]
-
-    stock = stock[[symbol_col, "pct_chg"]].dropna().copy()
-    stock[symbol_col] = stock[symbol_col].astype(str)
-    stock["pct_chg"] = pd.to_numeric(stock["pct_chg"], errors="coerce")
+    member = _prepare_member_frame(member, type_map=type_map, sector_types=sector_types)
+    stock = _prepare_stock_frame(stock, symbol_col)
     joined = member.merge(stock, left_on="con_code", right_on=symbol_col, how="left")
     if joined.empty:
-        return pd.DataFrame(), {
-            "as_of_date": as_of_date,
-            "status": "empty_join",
-            "member_snapshot_effective_date": member_day,
-            "member_snapshot_proxy_window_used": proxy_used,
-            "claim_boundary": claim_boundary,
-        }
-
-    grouped = joined.groupby("ts_code", sort=False)
-    rows: list[dict[str, Any]] = []
-    sector_daily_map: dict[str, dict[str, Any]] = {}
-    if isinstance(sector_daily, pd.DataFrame) and not sector_daily.empty and "ts_code" in sector_daily.columns:
-        pct_col = "pct_change" if "pct_change" in sector_daily.columns else ("pct_chg" if "pct_chg" in sector_daily.columns else "")
-        keep_cols = ["ts_code"] + ([pct_col] if pct_col else [])
-        tmp = sector_daily[keep_cols].copy()
-        tmp["ts_code"] = tmp["ts_code"].astype(str)
-        for _, row in tmp.iterrows():
-            sector_daily_map[str(row.get("ts_code") or "")] = {
-                "sector_pct_change": _safe_float(row.get(pct_col)) if pct_col else None,
-            }
-
-    for sector_code, group in grouped:
-        pct = pd.to_numeric(group["pct_chg"], errors="coerce")
-        valid = pct.dropna()
-        valid_count = int(len(valid))
-        if valid_count < int(min_members):
-            continue
-        up_count = int((valid > 0.0).sum())
-        down_count = int((valid < 0.0).sum())
-        flat_count = int((valid == 0.0).sum())
-        info = type_map.get(str(sector_code)) or {}
-        rows.append(
-            {
-                "as_of_date": as_of_date,
-                "sector_code": str(sector_code),
-                "sector_name": str(info.get("sector_name") or ""),
-                "sector_type": str(info.get("sector_type") or ""),
-                "member_count": int(len(group)),
-                "valid_member_count": valid_count,
-                "up_count": up_count,
-                "down_count": down_count,
-                "flat_count": flat_count,
-                "breadth_ind": float(up_count / valid_count) if valid_count > 0 else None,
-                "sector_pct_change": (sector_daily_map.get(str(sector_code)) or {}).get("sector_pct_change"),
-            }
+        return pd.DataFrame(), _day_status_meta(
+            as_of_date=as_of_date,
+            status="empty_join",
+            member_day=member_day,
+            proxy_used=proxy_used,
+            claim_boundary=claim_boundary,
         )
+
+    rows = _build_sector_breadth_rows(
+        joined=joined,
+        as_of_date=as_of_date,
+        min_members=min_members,
+        type_map=type_map,
+        sector_daily_map=_build_sector_daily_map(sector_daily),
+    )
 
     meta = {
         "as_of_date": as_of_date,

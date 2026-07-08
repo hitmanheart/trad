@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import subprocess
 import sys
@@ -23,7 +24,25 @@ from pathlib import Path
 BLOCKING_RULES = ("T201", "S101", "G004")
 REMINDER_RULES = ("ANN001", "ANN201", "ANN401", "SLF001")
 ALL_RULES = BLOCKING_RULES + REMINDER_RULES
+LONG_FUNCTION_LINE_LIMIT = 100
+LONG_FUNCTION_REMINDER_RULE = "LONG_FUNCTION_REMINDER"
 _RULE_RE = re.compile(r":\s*([A-Z]+[0-9]+)\b")
+_LONG_FUNCTION_SENSITIVE_TERMS = (
+    "account",
+    "capital",
+    "history",
+    "latest",
+    "manifest",
+    "order",
+    "position",
+    "schedule",
+    "scheduler",
+    "trade",
+    "trader",
+    "trading",
+    "train",
+    "training",
+)
 NON_PRODUCTION_TOOL_PREFIXES = (
     "tools/architecture/",
     "tools/benchmarks/",
@@ -113,6 +132,42 @@ def _run_ruff_for_files(*, repo_root: Path, files: list[str]) -> list[str]:
     return [line.strip() for line in text.splitlines() if line.strip()]
 
 
+def _long_function_review_policy(path: str) -> str:
+    norm = path.replace("\\", "/").lower()
+    if any(term in norm for term in _LONG_FUNCTION_SENSITIVE_TERMS):
+        return "single-assess-first"
+    return "extract-pure-helper-on-touch"
+
+
+def _collect_long_function_reminders(*, repo_root: Path, files: list[str]) -> list[str]:
+    reminders: list[str] = []
+    for rel in files:
+        norm = rel.replace("\\", "/")
+        full = repo_root / norm
+        try:
+            tree = ast.parse(full.read_text(encoding="utf-8"), filename=norm)
+        except (OSError, SyntaxError) as exc:
+            reminders.append(f"{norm}:1:1: {LONG_FUNCTION_REMINDER_RULE} scan_failed={type(exc).__name__}")
+            continue
+
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            start = int(getattr(node, "lineno", 0) or 0)
+            end = int(getattr(node, "end_lineno", start) or start)
+            line_count = end - start + 1
+            if line_count <= LONG_FUNCTION_LINE_LIMIT:
+                continue
+            policy = _long_function_review_policy(norm)
+            reminders.append(
+                f"{norm}:{start}:1: {LONG_FUNCTION_REMINDER_RULE} "
+                f"{node.name} lines={line_count} limit={LONG_FUNCTION_LINE_LIMIT} "
+                f"policy={policy}; touch-and-improve: no-write callers/consumers first, "
+                "then extract pure helpers and keep the entrypoint as orchestration"
+            )
+    return reminders
+
+
 def _is_test_path(path: str) -> bool:
     norm = path.replace("\\", "/")
     return norm.startswith("tests/") or "/tests/" in norm
@@ -162,7 +217,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     findings = _run_ruff_for_files(repo_root=repo_root, files=changed_py)
-    if not findings:
+    long_function_reminders = _collect_long_function_reminders(
+        repo_root=repo_root,
+        files=changed_py,
+    )
+    if not findings and not long_function_reminders:
         _write_stdout_line("[changed_files_hygiene_gate] OK: no hygiene findings in changed Python files")
         return 0
 
@@ -192,6 +251,10 @@ def main(argv: list[str] | None = None) -> int:
         if rule in BLOCKING_RULES:
             blocking.append(line)
             blocking_counts[rule] += 1
+
+    if long_function_reminders:
+        reminders.extend(long_function_reminders)
+        reminder_counts[LONG_FUNCTION_REMINDER_RULE] += len(long_function_reminders)
 
     _write_stdout_line(f"[changed_files_hygiene_gate] changed_python_files={len(changed_py)}")
     _write_stdout_line(f"[changed_files_hygiene_gate] scanned_files={changed_py}")

@@ -17,14 +17,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Mapping
 
 JsonDict = dict[str, object]
+SignalPayload = JsonDict
+SignalsBySymbol = dict[str, SignalPayload]
+UrgencyResolver = Callable[[str, SignalPayload, float, float], tuple[float, str, list[str]]]
 
 
 def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
+
+
+def _as_str_list(value: object) -> list[str]:
+    return [str(x) for x in value] if isinstance(value, list) else []
 
 
 def _clip01(x: float) -> float:
@@ -55,6 +61,14 @@ def _lookup_nested_float(data: Mapping[str, object], paths: list[tuple[str, ...]
         if value is not None:
             return float(value)
     return None
+
+
+def _diag_max_trade_fraction(diag: Mapping[str, object]) -> float:
+    constraints = diag.get("constraints")
+    if not isinstance(constraints, Mapping):
+        return 0.0
+    value = _try_float(constraints.get("max_trade_fraction_per_day"))
+    return float(value) if value is not None else 0.0
 
 
 _LEARNING_INTENT_TRADER_STYLE_PROFILES: dict[str, dict[str, float]] = {
@@ -249,7 +263,7 @@ def _learning_intent_candidate_readonly_trace_from_signal(sig: Mapping[str, obje
     }
 
 
-def _learning_intent_successor_outputs_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+def _learning_intent_successor_outputs_from_signal(sig: Mapping[str, object]) -> JsonDict:
     sample = sig.get("learning_intent_independent_producer_shadow_sample")
     outputs = sample.get("candidate_outputs") if isinstance(sample, dict) and isinstance(sample.get("candidate_outputs"), dict) else {}
     out = dict(outputs or {})
@@ -263,7 +277,7 @@ def _learning_intent_successor_outputs_from_signal(sig: dict[str, Any]) -> dict[
     return out
 
 
-def _is_team_plan_signals(signals: dict[str, dict[str, Any]]) -> bool:
+def _is_team_plan_signals(signals: Mapping[str, Mapping[str, object]]) -> bool:
     """Best-effort scope guard: only enforce scheduling on team/default fused signals."""
     for row in (signals or {}).values():
         if not isinstance(row, dict):
@@ -273,27 +287,24 @@ def _is_team_plan_signals(signals: dict[str, dict[str, Any]]) -> bool:
     return False
 
 
-def _static_urgency_from_signal(sig: dict[str, Any], *, desired_delta: float) -> tuple[float, str]:
+def _static_urgency_from_signal(sig: Mapping[str, object], *, desired_delta: float) -> tuple[float, str]:
     """静态基线路径：显式 static 模式使用，不作为候选模式失败后的伪结果。"""
     if float(desired_delta) > 0.0:
         if "policy_entry_score" not in sig:
             return 0.0, "policy_entry_score_missing_blocked"
-        try:
-            base = float(sig.get("policy_entry_score") or 0.0)
-        except (TypeError, ValueError, OverflowError):
+        base = _try_float(sig.get("policy_entry_score"))
+        if base is None:
             return 0.0, "policy_entry_score_invalid_blocked"
         return float(max(0.2, min(1.0, float(base)))), "static_urgency_v1_baseline"
     return 0.5, "static_urgency_v1_baseline"
 
 
-def _policy_entry_strength_read_source(sig: dict[str, Any], *, desired_delta: float) -> str:
+def _policy_entry_strength_read_source(sig: Mapping[str, object], *, desired_delta: float) -> str:
     if float(desired_delta) <= 0.0:
         return "not_used_for_reduce_or_sell"
     if "policy_entry_score" not in sig:
         return "policy_entry_score_missing_blocked"
-    try:
-        float(sig.get("policy_entry_score") or 0.0)
-    except (TypeError, ValueError, OverflowError):
+    if _try_float(sig.get("policy_entry_score")) is None:
         return "policy_entry_score_invalid_blocked"
     return "policy_entry_score"
 
@@ -301,12 +312,12 @@ def _policy_entry_strength_read_source(sig: dict[str, Any], *, desired_delta: fl
 def _base_diag(
     *,
     as_of_date: str,
-    signals: dict[str, dict[str, Any]],
+    signals: SignalsBySymbol,
     current_position_by_symbol: dict[str, float],
     mode_requested: str,
     apply_mode_requested: str,
     max_trade_fraction_per_day: float,
-) -> dict[str, Any]:
+) -> JsonDict:
     max_frac = _clip01(float(max_trade_fraction_per_day))
     apply_req = str(apply_mode_requested or "shadow").strip().lower()
     if apply_req not in {"shadow", "enforce"}:
@@ -340,24 +351,21 @@ def _base_diag(
 
 def _build_scheduled_output(
     *,
-    signals: dict[str, dict[str, Any]],
+    signals: SignalsBySymbol,
     current_position_by_symbol: dict[str, float],
     apply_req: str,
     max_frac: float,
-    urgency_resolver: Any,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    out_signals: dict[str, dict[str, Any]] = {}
-    per_symbol: dict[str, Any] = {}
+    urgency_resolver: UrgencyResolver,
+) -> tuple[SignalsBySymbol, JsonDict]:
+    out_signals: SignalsBySymbol = {}
+    per_symbol: JsonDict = {}
     degradation_events: list[str] = []
 
     for sym, sig in (signals or {}).items():
         if not isinstance(sig, dict):
             continue
         s = str(sym)
-        try:
-            final_target = float(sig.get("target_position") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            final_target = 0.0
+        final_target = _try_float(sig.get("target_position")) or 0.0
         final_target = float(max(0.0, final_target))
 
         try:
@@ -367,7 +375,12 @@ def _build_scheduled_output(
         current_pos = float(max(0.0, current_pos))
 
         desired_delta_position = float(final_target) - float(current_pos)
-        urgency, local_urgency_source, extra = urgency_resolver(s=s, sig=dict(sig), current_pos=float(current_pos), final_target=float(final_target))
+        urgency, local_urgency_source, extra = urgency_resolver(
+            s,
+            dict(sig),
+            float(current_pos),
+            float(final_target),
+        )
         if isinstance(extra, list) and extra:
             degradation_events.extend([str(x) for x in extra if str(x)])
 
@@ -457,12 +470,12 @@ def _build_scheduled_output(
 def _apply_rebalance_scheduler_static_urgency_v1(
     *,
     as_of_date: str,
-    signals: dict[str, dict[str, Any]],
+    signals: SignalsBySymbol,
     current_position_by_symbol: dict[str, float],
     mode_requested: str,
     apply_mode_requested: str,
     max_trade_fraction_per_day: float,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+) -> tuple[SignalsBySymbol, JsonDict]:
     mode_req = str(mode_requested or "off").strip().lower()
     diag = _base_diag(
         as_of_date=str(as_of_date),
@@ -473,7 +486,7 @@ def _apply_rebalance_scheduler_static_urgency_v1(
         max_trade_fraction_per_day=float(max_trade_fraction_per_day),
     )
     apply_req = str(diag.get("apply_mode_requested") or "shadow")
-    max_frac = float((diag.get("constraints") or {}).get("max_trade_fraction_per_day") or 0.0)
+    max_frac = _diag_max_trade_fraction(diag)
 
     if not signals:
         diag["reason"] = "no_signals"
@@ -493,7 +506,9 @@ def _apply_rebalance_scheduler_static_urgency_v1(
         return dict(signals), diag
 
     is_team = _is_team_plan_signals(signals)
-    diag["inputs"]["is_team_plan_signals"] = bool(is_team)
+    inputs = _as_dict(diag.get("inputs"))
+    inputs["is_team_plan_signals"] = bool(is_team)
+    diag["inputs"] = inputs
     if not is_team:
         diag["status"] = "disabled"
         diag["reason"] = "not_team_plan_signals"
@@ -506,10 +521,16 @@ def _apply_rebalance_scheduler_static_urgency_v1(
         current_position_by_symbol=dict(current_position_by_symbol or {}),
         apply_req=str(apply_req),
         max_frac=float(max_frac),
-        urgency_resolver=lambda **kw: (*_static_urgency_from_signal(kw["sig"], desired_delta=float(kw["final_target"]) - float(kw["current_pos"])), []),
+        urgency_resolver=lambda _s, sig, current_pos, final_target: (
+            *_static_urgency_from_signal(
+                sig,
+                desired_delta=float(final_target) - float(current_pos),
+            ),
+            [],
+        ),
     )
-    diag["per_symbol"] = dict(extra.get("per_symbol") or {})
-    diag["degradation_events"] = list(extra.get("degradation_events") or [])
+    diag["per_symbol"] = _as_dict(extra.get("per_symbol"))
+    diag["degradation_events"] = _as_str_list(extra.get("degradation_events"))
     diag["mode_effective"] = "static_urgency_v1"
     diag["apply_mode_effective"] = str(apply_req)
     diag["status"] = "success"
@@ -520,13 +541,13 @@ def _apply_rebalance_scheduler_static_urgency_v1(
 def _apply_rebalance_scheduler_learning_intent_successor_v1(
     *,
     as_of_date: str,
-    signals: dict[str, dict[str, Any]],
+    signals: SignalsBySymbol,
     current_position_by_symbol: dict[str, float],
     mode_requested: str,
     apply_mode_requested: str,
     candidate_behavior_allowed: bool,
     max_trade_fraction_per_day: float,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+) -> tuple[SignalsBySymbol, JsonDict]:
     mode_req = str(mode_requested or "off").strip().lower()
     diag = _base_diag(
         as_of_date=str(as_of_date),
@@ -537,7 +558,7 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
         max_trade_fraction_per_day=float(max_trade_fraction_per_day),
     )
     apply_req = str(diag.get("apply_mode_requested") or "shadow")
-    max_frac = float((diag.get("constraints") or {}).get("max_trade_fraction_per_day") or 0.0)
+    max_frac = _diag_max_trade_fraction(diag)
     diag["candidate_behavior_allowed"] = bool(candidate_behavior_allowed)
     diag["candidate_mode_requested"] = "learning_intent_successor_v1"
 
@@ -568,7 +589,9 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
         return dict(signals), diag
 
     is_team = _is_team_plan_signals(signals)
-    diag["inputs"]["is_team_plan_signals"] = bool(is_team)
+    inputs = _as_dict(diag.get("inputs"))
+    inputs["is_team_plan_signals"] = bool(is_team)
+    diag["inputs"] = inputs
     if not is_team:
         diag["status"] = "disabled"
         diag["reason"] = "not_team_plan_signals"
@@ -579,9 +602,13 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
     missing_any = False
     guard_blocked_any = False
 
-    def _resolve_successor(**kw: Any) -> tuple[float, str, list[str]]:
+    def _resolve_successor(
+        _s: str,
+        sig: SignalPayload,
+        current_pos: float,
+        final_target: float,
+    ) -> tuple[float, str, list[str]]:
         nonlocal missing_any, guard_blocked_any
-        sig = kw["sig"]
         if sig.get("learning_intent_governed_apply_allowed") is False:
             guard_blocked_any = True
         outputs = _learning_intent_successor_outputs_from_signal(sig)
@@ -590,7 +617,10 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
         if urgency_raw is None:
             missing_any = True
             extra.append("missing_learning_intent_successor_urgency")
-            u2, src2 = _static_urgency_from_signal(sig, desired_delta=float(kw["final_target"]) - float(kw["current_pos"]))
+            u2, src2 = _static_urgency_from_signal(
+                sig,
+                desired_delta=float(final_target) - float(current_pos),
+            )
             return u2, src2, extra
         if guard_blocked_any:
             extra.append("learning_intent_target_guard_blocked_urgency_only")
@@ -607,8 +637,8 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
         max_frac=float(max_frac),
         urgency_resolver=_resolve_successor,
     )
-    diag["per_symbol"] = dict(extra.get("per_symbol") or {})
-    diag["degradation_events"] = list(extra.get("degradation_events") or [])
+    diag["per_symbol"] = _as_dict(extra.get("per_symbol"))
+    diag["degradation_events"] = _as_str_list(extra.get("degradation_events"))
 
     if missing_any:
         diag["mode_effective"] = "learning_intent_successor_v1"
@@ -647,13 +677,13 @@ def _apply_rebalance_scheduler_learning_intent_successor_v1(
 def apply_rebalance_scheduler(
     *,
     as_of_date: str,
-    signals: dict[str, dict[str, Any]],
+    signals: SignalsBySymbol,
     current_position_by_symbol: dict[str, float],
     mode_requested: str,
     apply_mode_requested: str,
     candidate_behavior_allowed: bool = False,
     max_trade_fraction_per_day: float,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+) -> tuple[SignalsBySymbol, JsonDict]:
     """统一调度入口，避免 order_builder 侧维护多套模式分支。"""
     mode_req = str(mode_requested or "off").strip().lower()
     if mode_req == "learning_intent_successor_v1":

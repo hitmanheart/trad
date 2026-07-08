@@ -126,176 +126,267 @@ class OpportunisticTrader(TraderRuntimeBase):
     # Production-facing signals (used by trading_plan_generation_service).
     # Keep it deterministic and long-only.
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> TraderSignalPayload:
-        portfolio_context = kwargs.get("portfolio_context") if isinstance(kwargs.get("portfolio_context"), dict) else {}
+        raw_portfolio_context = kwargs.get("portfolio_context")
+        portfolio_context: dict[str, Any] = dict(raw_portfolio_context) if isinstance(raw_portfolio_context, dict) else {}
         a_raw = self._infer_signal_direction(ohlcv)
         try:
             a = int(a_raw)
         except _OPPORTUNISTIC_SIGNAL_CAST_EXCEPTIONS:
             a = 0
 
-        try:
-            pos_size = float(getattr(self, "position_size", 0.0) or 0.0)
-        except _OPPORTUNISTIC_POSITION_SIZE_EXCEPTIONS:
-            pos_size = 0.0
-        pos_size = float(max(0.0, min(1.0, pos_size)))
-
+        pos_size = self._position_size_ratio()
         current_symbol_position = self._extract_current_symbol_position(portfolio_context)
-        has_position = self._has_current_position(current_symbol_position)
-        if has_position and isinstance(ohlcv, pd.DataFrame) and not ohlcv.empty and "close" in ohlcv.columns:
+        if self._has_current_position(current_symbol_position) and isinstance(ohlcv, pd.DataFrame) and not ohlcv.empty and "close" in ohlcv.columns:
             try:
-                close = ohlcv["close"].astype(float)
-                last_price = float(close.iloc[-1])
-                prev_price = float(close.iloc[-2]) if len(close) > 1 else last_price
-                short_ma = float(close.rolling(window=min(5, len(close))).mean().iloc[-1])
-                lookback_price = float(close.iloc[-4]) if len(close) >= 4 else prev_price
-                recent_return_3 = float((last_price - lookback_price) / lookback_price) if lookback_price > 0 else 0.0
-                intraday_drop = float((last_price - prev_price) / prev_price) if prev_price > 0 else 0.0
-                held_context = self._build_held_position_context(
+                held_signal_context = self._build_opportunistic_held_signal_context(
+                    ohlcv=ohlcv,
                     portfolio_context=portfolio_context,
-                    last_price=last_price,
-                )
-                sellable_shares = float(held_context["sellable_shares"])
-                locked_shares_today = float(held_context["locked_shares_today"])
-                avg_cost = float(held_context["avg_cost"])
-                seat_state = dict(held_context["seat_state"])
-                current_position_ratio = float(held_context["current_position_ratio"])
-                weakening = bool(intraday_drop < 0.0 or last_price < short_ma)
-                severe_exit = bool(recent_return_3 <= -0.06 or intraday_drop <= -0.03 or last_price < short_ma * 0.97)
-                sell_conf = float(min(1.0, max(0.0, abs(min(0.0, intraday_drop)) * 8.0 + abs(min(0.0, recent_return_3)) * 4.0)))
-                reduce_target = float(max(0.0, min(current_position_ratio * 0.5, current_position_ratio - 0.01, pos_size)))
-                if sellable_shares > 0.0 and weakening:
-                    if not severe_exit and reduce_target > 0.0:
-                        reasoning_snapshot = self._build_held_reasoning_snapshot(
-                            "held_reduce_minimal",
-                            metric_items=[
-                                ("intraday_drop", intraday_drop, ".4f"),
-                                ("recent_return_3", recent_return_3, ".4f"),
-                                ("last_vs_ma5", last_price - short_ma, ".4f"),
-                            ],
-                            sellable_shares=float(sellable_shares),
-                            locked_shares_today=float(locked_shares_today),
-                            current_position_ratio=float(current_position_ratio),
-                            target_label="reduce_target",
-                            target_position=float(reduce_target),
-                            avg_cost=float(avg_cost),
-                        )
-                        return self._build_held_reduce_signal(
-                            position=float(reduce_target),
-                            confidence=float(max(0.30, sell_conf)),
-                            source="opportunistic.generate_signals",
-                            current_symbol_position=current_symbol_position,
-                            portfolio_context=portfolio_context,
-                            reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
-                            reasoning_snapshot=reasoning_snapshot,
-                            extra_fields={"raw": a_raw},
-                        )
-                    reasoning_snapshot = self._build_held_reasoning_snapshot(
-                        "held_exit_minimal",
-                        metric_items=[
-                            ("intraday_drop", intraday_drop, ".4f"),
-                            ("recent_return_3", recent_return_3, ".4f"),
-                            ("last_vs_ma5", last_price - short_ma, ".4f"),
-                        ],
-                        sellable_shares=float(sellable_shares),
-                        locked_shares_today=float(locked_shares_today),
-                        current_position_ratio=float(current_position_ratio),
-                        avg_cost=float(avg_cost),
-                    )
-                    return self._build_held_exit_signal(
-                        confidence=float(max(0.35, sell_conf)),
-                        source="opportunistic.generate_signals",
-                        current_symbol_position=current_symbol_position,
-                        portfolio_context=portfolio_context,
-                        reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
-                        reasoning_snapshot=reasoning_snapshot,
-                        extra_fields={"raw": a_raw},
-                    )
-                enable_held_add_experiment = self._experiment_enabled(portfolio_context, "opportunistic_held_add")
-                seat_budget = self._build_held_add_budget_context(
-                    current_position_ratio=float(current_position_ratio),
                     current_symbol_position=current_symbol_position,
-                    seat_state=seat_state,
-                    last_price=last_price,
+                    pos_size=pos_size,
                 )
-                approved_buying_power = float(seat_budget["approved_buying_power"])
-                deployable_cash = float(seat_budget["deployable_cash"])
-                desired_target = float(min(1.0, current_position_ratio + 0.03))
-                capped_target = float(
-                    self._cap_held_add_target(
-                        desired_target=desired_target,
-                        current_position_ratio=float(current_position_ratio),
-                        budget_context=seat_budget,
-                    )
-                )
-                add_conf = float(min(1.0, max(0.0, recent_return_3 * 6.0 + max(0.0, intraday_drop) * 4.0 + 0.35)))
-                if (
-                    enable_held_add_experiment
-                    and not weakening
-                    and recent_return_3 >= 0.01
-                    and intraday_drop >= -0.005
-                    and last_price >= short_ma
-                    and self._has_held_add_budget(
-                        budget_context=seat_budget,
-                        current_position_ratio=float(current_position_ratio),
-                    )
-                    and self._min_increment_satisfied(
-                        target_position=float(capped_target),
-                        current_position_ratio=float(current_position_ratio),
-                        min_increment=0.005,
-                    )
-                ):
-                    reasoning_snapshot = self._build_held_reasoning_snapshot(
-                        "held_add_minimal",
-                        metric_items=[
-                            ("intraday_drop", intraday_drop, ".4f"),
-                            ("recent_return_3", recent_return_3, ".4f"),
-                            ("last_vs_ma5", last_price - short_ma, ".4f"),
-                            ("experiment", "opportunistic_held_add", None),
-                        ],
-                        sellable_shares=float(sellable_shares),
-                        locked_shares_today=float(locked_shares_today),
-                        current_position_ratio=float(current_position_ratio),
-                        target_label="desired_target",
-                        target_position=float(capped_target),
-                        avg_cost=float(avg_cost),
-                        approved_buying_power=float(approved_buying_power),
-                        deployable_cash=float(deployable_cash),
-                    )
-                    return self._build_held_add_signal(
-                        position=float(capped_target),
-                        confidence=float(max(0.35, add_conf)),
-                        source="opportunistic.generate_signals",
-                        current_symbol_position=current_symbol_position,
-                        portfolio_context=portfolio_context,
-                        reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
-                        reasoning_snapshot=reasoning_snapshot,
-                        extra_fields={"raw": a_raw, "last_price": float(last_price)},
-                    )
-                reasoning_snapshot = self._build_held_reasoning_snapshot(
-                    "held_keep_minimal",
-                    metric_items=[
-                        ("intraday_drop", intraday_drop, ".4f"),
-                        ("recent_return_3", recent_return_3, ".4f"),
-                        ("last_vs_ma5", last_price - short_ma, ".4f"),
-                    ],
-                    sellable_shares=float(sellable_shares),
-                    locked_shares_today=float(locked_shares_today),
-                    current_position_ratio=float(current_position_ratio),
-                    avg_cost=float(avg_cost),
-                )
-                return self._build_held_keep_signal(
-                    confidence=0.5,
-                    current_position_ratio=float(current_position_ratio),
-                    source="opportunistic.generate_signals",
+                reduce_or_exit_signal = self._build_opportunistic_reduce_or_exit_signal(
+                    held_signal_context=held_signal_context,
                     current_symbol_position=current_symbol_position,
                     portfolio_context=portfolio_context,
-                    reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
-                    reasoning_snapshot=reasoning_snapshot,
-                    extra_fields={"raw": a_raw},
+                    a_raw=a_raw,
+                )
+                if reduce_or_exit_signal is not None:
+                    return reduce_or_exit_signal
+
+                held_add_signal = self._build_opportunistic_held_add_signal(
+                    held_signal_context=held_signal_context,
+                    current_symbol_position=current_symbol_position,
+                    portfolio_context=portfolio_context,
+                    a_raw=a_raw,
+                )
+                if held_add_signal is not None:
+                    return held_add_signal
+
+                return self._build_opportunistic_held_keep_signal(
+                    held_signal_context=held_signal_context,
+                    current_symbol_position=current_symbol_position,
+                    portfolio_context=portfolio_context,
+                    a_raw=a_raw,
                 )
             except _OPPORTUNISTIC_HELD_SIGNAL_EXCEPTIONS:
                 pass
 
+        return self._build_opportunistic_buy_side_signal(
+            a=a,
+            a_raw=a_raw,
+            pos_size=pos_size,
+            portfolio_context=portfolio_context,
+        )
+
+    def _position_size_ratio(self) -> float:
+        try:
+            pos_size = float(getattr(self, "position_size", 0.0) or 0.0)
+        except _OPPORTUNISTIC_POSITION_SIZE_EXCEPTIONS:
+            pos_size = 0.0
+        return float(max(0.0, min(1.0, pos_size)))
+
+    def _build_opportunistic_held_signal_context(
+        self,
+        *,
+        ohlcv: pd.DataFrame,
+        portfolio_context: dict[str, Any],
+        current_symbol_position: dict[str, Any],
+        pos_size: float,
+    ) -> dict[str, Any]:
+        close = ohlcv["close"].astype(float)
+        last_price = float(close.iloc[-1])
+        prev_price = float(close.iloc[-2]) if len(close) > 1 else last_price
+        short_ma = float(close.rolling(window=min(5, len(close))).mean().iloc[-1])
+        lookback_price = float(close.iloc[-4]) if len(close) >= 4 else prev_price
+        recent_return_3 = float((last_price - lookback_price) / lookback_price) if lookback_price > 0 else 0.0
+        intraday_drop = float((last_price - prev_price) / prev_price) if prev_price > 0 else 0.0
+        held_context = self._build_held_position_context(
+            portfolio_context=portfolio_context,
+            last_price=last_price,
+        )
+        current_position_ratio = float(held_context["current_position_ratio"])
+        seat_budget = self._build_held_add_budget_context(
+            current_position_ratio=current_position_ratio,
+            current_symbol_position=current_symbol_position,
+            seat_state=dict(held_context["seat_state"]),
+            last_price=last_price,
+        )
+        desired_target = float(min(1.0, current_position_ratio + 0.03))
+        capped_target = float(
+            self._cap_held_add_target(
+                desired_target=desired_target,
+                current_position_ratio=current_position_ratio,
+                budget_context=seat_budget,
+            )
+        )
+        weakening = bool(intraday_drop < 0.0 or last_price < short_ma)
+        return {
+            "last_price": last_price,
+            "short_ma": short_ma,
+            "intraday_drop": intraday_drop,
+            "recent_return_3": recent_return_3,
+            "last_vs_ma5": float(last_price - short_ma),
+            "sellable_shares": float(held_context["sellable_shares"]),
+            "locked_shares_today": float(held_context["locked_shares_today"]),
+            "avg_cost": float(held_context["avg_cost"]),
+            "current_position_ratio": current_position_ratio,
+            "weakening": weakening,
+            "severe_exit": bool(recent_return_3 <= -0.06 or intraday_drop <= -0.03 or last_price < short_ma * 0.97),
+            "sell_conf": float(min(1.0, max(0.0, abs(min(0.0, intraday_drop)) * 8.0 + abs(min(0.0, recent_return_3)) * 4.0))),
+            "reduce_target": float(max(0.0, min(current_position_ratio * 0.5, current_position_ratio - 0.01, pos_size))),
+            "seat_budget": seat_budget,
+            "approved_buying_power": float(seat_budget["approved_buying_power"]),
+            "deployable_cash": float(seat_budget["deployable_cash"]),
+            "capped_target": capped_target,
+            "add_conf": float(min(1.0, max(0.0, recent_return_3 * 6.0 + max(0.0, intraday_drop) * 4.0 + 0.35))),
+        }
+
+    @staticmethod
+    def _opportunistic_metric_items(held_signal_context: dict[str, Any]) -> list[tuple[str, Any, str | None]]:
+        return [
+            ("intraday_drop", float(held_signal_context["intraday_drop"]), ".4f"),
+            ("recent_return_3", float(held_signal_context["recent_return_3"]), ".4f"),
+            ("last_vs_ma5", float(held_signal_context["last_vs_ma5"]), ".4f"),
+        ]
+
+    def _build_opportunistic_reduce_or_exit_signal(
+        self,
+        *,
+        held_signal_context: dict[str, Any],
+        current_symbol_position: dict[str, Any],
+        portfolio_context: dict[str, Any],
+        a_raw: int,
+    ) -> TraderSignalPayload | None:
+        if not (float(held_signal_context["sellable_shares"]) > 0.0 and bool(held_signal_context["weakening"])):
+            return None
+
+        if not bool(held_signal_context["severe_exit"]) and float(held_signal_context["reduce_target"]) > 0.0:
+            reasoning_snapshot = self._build_held_reasoning_snapshot(
+                "held_reduce_minimal",
+                metric_items=self._opportunistic_metric_items(held_signal_context),
+                sellable_shares=float(held_signal_context["sellable_shares"]),
+                locked_shares_today=float(held_signal_context["locked_shares_today"]),
+                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                target_label="reduce_target",
+                target_position=float(held_signal_context["reduce_target"]),
+                avg_cost=float(held_signal_context["avg_cost"]),
+            )
+            return self._build_held_reduce_signal(
+                position=float(held_signal_context["reduce_target"]),
+                confidence=float(max(0.30, float(held_signal_context["sell_conf"]))),
+                source="opportunistic.generate_signals",
+                current_symbol_position=current_symbol_position,
+                portfolio_context=portfolio_context,
+                reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
+                reasoning_snapshot=reasoning_snapshot,
+                extra_fields={"raw": a_raw},
+            )
+
+        reasoning_snapshot = self._build_held_reasoning_snapshot(
+            "held_exit_minimal",
+            metric_items=self._opportunistic_metric_items(held_signal_context),
+            sellable_shares=float(held_signal_context["sellable_shares"]),
+            locked_shares_today=float(held_signal_context["locked_shares_today"]),
+            current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            avg_cost=float(held_signal_context["avg_cost"]),
+        )
+        return self._build_held_exit_signal(
+            confidence=float(max(0.35, float(held_signal_context["sell_conf"]))),
+            source="opportunistic.generate_signals",
+            current_symbol_position=current_symbol_position,
+            portfolio_context=portfolio_context,
+            reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
+            reasoning_snapshot=reasoning_snapshot,
+            extra_fields={"raw": a_raw},
+        )
+
+    def _build_opportunistic_held_add_signal(
+        self,
+        *,
+        held_signal_context: dict[str, Any],
+        current_symbol_position: dict[str, Any],
+        portfolio_context: dict[str, Any],
+        a_raw: int,
+    ) -> TraderSignalPayload | None:
+        if not (
+            self._experiment_enabled(portfolio_context, "opportunistic_held_add")
+            and not bool(held_signal_context["weakening"])
+            and float(held_signal_context["recent_return_3"]) >= 0.01
+            and float(held_signal_context["intraday_drop"]) >= -0.005
+            and float(held_signal_context["last_price"]) >= float(held_signal_context["short_ma"])
+            and self._has_held_add_budget(
+                budget_context=held_signal_context["seat_budget"],
+                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            )
+            and self._min_increment_satisfied(
+                target_position=float(held_signal_context["capped_target"]),
+                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                min_increment=0.005,
+            )
+        ):
+            return None
+
+        reasoning_snapshot = self._build_held_reasoning_snapshot(
+            "held_add_minimal",
+            metric_items=[
+                *self._opportunistic_metric_items(held_signal_context),
+                ("experiment", "opportunistic_held_add", None),
+            ],
+            sellable_shares=float(held_signal_context["sellable_shares"]),
+            locked_shares_today=float(held_signal_context["locked_shares_today"]),
+            current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            target_label="desired_target",
+            target_position=float(held_signal_context["capped_target"]),
+            avg_cost=float(held_signal_context["avg_cost"]),
+            approved_buying_power=float(held_signal_context["approved_buying_power"]),
+            deployable_cash=float(held_signal_context["deployable_cash"]),
+        )
+        return self._build_held_add_signal(
+            position=float(held_signal_context["capped_target"]),
+            confidence=float(max(0.35, float(held_signal_context["add_conf"]))),
+            source="opportunistic.generate_signals",
+            current_symbol_position=current_symbol_position,
+            portfolio_context=portfolio_context,
+            reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
+            reasoning_snapshot=reasoning_snapshot,
+            extra_fields={"raw": a_raw, "last_price": float(held_signal_context["last_price"])},
+        )
+
+    def _build_opportunistic_held_keep_signal(
+        self,
+        *,
+        held_signal_context: dict[str, Any],
+        current_symbol_position: dict[str, Any],
+        portfolio_context: dict[str, Any],
+        a_raw: int,
+    ) -> TraderSignalPayload:
+        reasoning_snapshot = self._build_held_reasoning_snapshot(
+            "held_keep_minimal",
+            metric_items=self._opportunistic_metric_items(held_signal_context),
+            sellable_shares=float(held_signal_context["sellable_shares"]),
+            locked_shares_today=float(held_signal_context["locked_shares_today"]),
+            current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            avg_cost=float(held_signal_context["avg_cost"]),
+        )
+        return self._build_held_keep_signal(
+            confidence=0.5,
+            current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            source="opportunistic.generate_signals",
+            current_symbol_position=current_symbol_position,
+            portfolio_context=portfolio_context,
+            reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
+            reasoning_snapshot=reasoning_snapshot,
+            extra_fields={"raw": a_raw},
+        )
+
+    def _build_opportunistic_buy_side_signal(
+        self,
+        *,
+        a: int,
+        a_raw: int,
+        pos_size: float,
+        portfolio_context: dict[str, Any],
+    ) -> TraderSignalPayload:
         if a > 0:
             return self._apply_buy_side_signal(
                 {

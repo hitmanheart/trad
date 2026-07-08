@@ -543,6 +543,144 @@ def test_official_paper_fill_ingest_blocks_implicit_seat_cash_overdraft(tmp_path
     assert AccountLedger(paths=ledger_paths).load_events() == []
 
 
+def test_official_paper_fill_ingest_blocks_conflicting_replay_slot(tmp_path: Path) -> None:
+    from zservices.trading.trading_plan_offline_evaluation_service import (
+        _append_paper_trade_fills_to_account_ledger,
+    )
+
+    ledger_paths = AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting")
+    owner_snapshots_by_date = {
+        "2025-01-02": {
+            "AAA": {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "policy_scope": "seat",
+            }
+        }
+    }
+
+    first = _append_paper_trade_fills_to_account_ledger(
+        trade_history=[
+            {
+                "asset_id": "AAA",
+                "executed_quantity": 100.0,
+                "executed_price": 10.0,
+                "execution_time": "2025-01-02T09:30:00",
+                "fees": 0.12,
+                "action": "buy",
+            }
+        ],
+        owner_snapshots_by_date=owner_snapshots_by_date,
+        trader_type="default",
+        epoch={"epoch_id": "epoch-demo", "initial_capital": 200000.0},
+        ledger_paths=ledger_paths,
+        source_scope="official_team_plan",
+        source_plan_root="reports/trader_plans",
+        source_plan_identity="official_team_plan|reports/trader_plans|default|2025-01-02",
+    )
+    second = _append_paper_trade_fills_to_account_ledger(
+        trade_history=[
+            {
+                "asset_id": "AAA",
+                "executed_quantity": 200.0,
+                "executed_price": 10.0,
+                "execution_time": "2025-01-02T09:30:00",
+                "fees": 0.24,
+                "action": "buy",
+            }
+        ],
+        owner_snapshots_by_date=owner_snapshots_by_date,
+        trader_type="default",
+        epoch={"epoch_id": "epoch-demo", "initial_capital": 200000.0},
+        ledger_paths=ledger_paths,
+        source_scope="official_team_plan",
+        source_plan_root="reports/trader_plans",
+        source_plan_identity="official_team_plan|reports/trader_plans|default|2025-01-03",
+    )
+
+    assert first["appended"] == 1
+    assert second["appended"] == 0
+    guard = _dict_value(second, "official_slot_conflict_guard")
+    assert guard.get("blocked_count") == 1
+    events = AccountLedger(paths=ledger_paths).load_events()
+    assert len(events) == 1
+    assert events[0]["payload"]["quantity"] == 100.0
+
+
+def test_official_paper_fill_ingest_blocks_oversell_against_ledger_position(tmp_path: Path) -> None:
+    from zservices.trading.trading_plan_offline_evaluation_service import (
+        _append_paper_trade_fills_to_account_ledger,
+    )
+
+    ledger_paths = AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting")
+    owner_snapshots_by_date = {
+        "2025-01-02": {
+            "AAA": {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "policy_scope": "seat",
+            }
+        },
+        "2025-01-03": {
+            "AAA": {
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "policy_scope": "seat",
+            }
+        },
+    }
+
+    first = _append_paper_trade_fills_to_account_ledger(
+        trade_history=[
+            {
+                "asset_id": "AAA",
+                "executed_quantity": 100.0,
+                "executed_price": 10.0,
+                "execution_time": "2025-01-02T09:30:00",
+                "fees": 0.12,
+                "action": "buy",
+            }
+        ],
+        owner_snapshots_by_date=owner_snapshots_by_date,
+        trader_type="default",
+        epoch={"epoch_id": "epoch-demo", "initial_capital": 200000.0},
+        ledger_paths=ledger_paths,
+        source_scope="official_team_plan",
+        source_plan_root="reports/trader_plans",
+        source_plan_identity="official_team_plan|reports/trader_plans|default|2025-01-02",
+    )
+    second = _append_paper_trade_fills_to_account_ledger(
+        trade_history=[
+            {
+                "asset_id": "AAA",
+                "executed_quantity": 200.0,
+                "executed_price": 11.0,
+                "execution_time": "2025-01-03T09:30:00",
+                "fees": 0.24,
+                "action": "sell",
+            }
+        ],
+        owner_snapshots_by_date=owner_snapshots_by_date,
+        trader_type="default",
+        epoch={"epoch_id": "epoch-demo", "initial_capital": 200000.0},
+        ledger_paths=ledger_paths,
+        source_scope="official_team_plan",
+        source_plan_root="reports/trader_plans",
+        source_plan_identity="official_team_plan|reports/trader_plans|default|2025-01-03",
+    )
+
+    assert first["appended"] == 1
+    assert second["appended"] == 0
+    guard = _dict_value(second, "seat_position_guard")
+    assert guard.get("blocked_count") == 1
+    preview = guard.get("blocked_preview")
+    assert isinstance(preview, list)
+    assert preview[0]["available_before_sell"] == 100.0
+    events = AccountLedger(paths=ledger_paths).load_events()
+    assert len(events) == 1
+    assert events[0]["payload"]["side"] == "buy"
+
+
 def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod

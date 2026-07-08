@@ -16,8 +16,8 @@ from zservices.preflight.readout.index_service import (
     generate_review_case_pack_report,
     generate_review_memory_report,
     generate_strategy_quality_report,
+    generate_trading_plan_briefing_report,
 )
-from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
 
 DEFAULT_OUTPUT_ROOT = Path("runtime_data") / "test"
 _VALID_SOURCE_LANES = ("real", "paper", "backfill", "replay")
@@ -145,8 +145,9 @@ def main(argv: list[str] | None = None) -> int:
         if value:
             resolved_as_of = value
             break
-    if not resolved_as_of and isinstance(case_pack.get("case_meta"), dict):
-        resolved_as_of = str(case_pack["case_meta"].get("as_of_date") or "")
+    case_meta = case_pack.get("case_meta")
+    if not resolved_as_of and isinstance(case_meta, dict):
+        resolved_as_of = str(case_meta.get("as_of_date") or "")
 
     print("cognitive_review_smoke ok")
     print(f"as_of_date {resolved_as_of or 'unknown'}")

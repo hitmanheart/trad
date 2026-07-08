@@ -649,7 +649,7 @@ def should_generate_new_offline_eval(
     plan_root: str = "reports/trader_plans",
     offline_eval_last_path: Path | None = None,
     force_rerun: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Precheck for weekly offline-eval generation.
 
     Goal: enforce "weekly evidence" semantics:
@@ -1162,9 +1162,9 @@ def _signals_summary_for_window(signals_by_date: Mapping[str, Sequence[Mapping[s
 def _extract_execution_diagnostics(
     *,
     result: Any,
-    signals_by_date: dict[str, list[dict[str, Any]]],
+    signals_by_date: Mapping[str, Sequence[Mapping[str, object]]],
     window_end: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_execution_diagnostics import (
         extract_execution_diagnostics as _impl,
@@ -1180,7 +1180,8 @@ def _extract_execution_diagnostics(
             "engine_facts": dict(ef),
         }
 
-    return _impl(result=result, signals_by_date=signals_by_date, window_end=window_end)
+    signals_payload = {str(day): [dict(row) for row in rows] for day, rows in signals_by_date.items()}
+    return _dict_or_empty(_impl(result=result, signals_by_date=signals_payload, window_end=window_end))
 
 
 def _extract_signals_list(plan_payload: Mapping[str, object]) -> JsonRows:
@@ -1250,9 +1251,9 @@ def _build_execution_day_owner_snapshots(
 
 def _build_execution_day_trade_fills_from_orders(
     *,
-    execution_meta_by_date: dict[str, dict[str, Any]],
-) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
+    execution_meta_by_date: Mapping[str, Mapping[str, object]],
+) -> JsonRows:
+    out: JsonRows = []
     for day in sorted(str(k) for k in (execution_meta_by_date or {}).keys() if str(k)):
         payload = _dict_or_empty(execution_meta_by_date.get(day))
         orders_rows = _list_or_empty(payload.get("orders"))
@@ -1348,10 +1349,10 @@ def _load_close_price_map_for_symbol(
 
 def _build_official_order_based_paper_replay(
     *,
-    execution_meta_by_date: dict[str, dict[str, Any]],
+    execution_meta_by_date: Mapping[str, Mapping[str, object]],
     days: list[str],
     initial_capital: float,
-) -> dict[str, Any]:
+) -> JsonDict:
     try:
         from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
     except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
@@ -1366,16 +1367,16 @@ def _build_official_order_based_paper_replay(
             "blocked_orders": [],
         }
 
-    portfolio_history: list[dict[str, Any]] = []
-    trade_history: list[dict[str, Any]] = []
-    order_history: list[dict[str, Any]] = []
+    portfolio_history: JsonRows = []
+    trade_history: JsonRows = []
+    order_history: JsonRows = []
     daily_returns: list[float] = []
     current_cash = float(initial_capital)
     positions: dict[str, float] = {}
     prev_value: float | None = None
     seat_cash_by_id, _seed_evidence = _build_reset_formal_seat_cash_seed(total_value=float(initial_capital))
     close_price_cache: dict[str, dict[str, float]] = {}
-    blocked_orders: list[dict[str, Any]] = []
+    blocked_orders: JsonRows = []
 
     if not days:
         return {
@@ -1654,16 +1655,16 @@ def _build_paper_fill_source_context(
 
 def _append_paper_trade_fills_to_account_ledger(
     *,
-    trade_history: list[dict[str, Any]],
-    owner_snapshots_by_date: dict[str, dict[str, dict[str, Any]]],
+    trade_history: Sequence[Mapping[str, object]],
+    owner_snapshots_by_date: Mapping[str, Mapping[str, Mapping[str, object]]],
     trader_type: str,
-    epoch: dict[str, Any] | None = None,
+    epoch: Mapping[str, object] | None = None,
     ledger_paths: Any | None = None,
     source_scope: str = "legacy_paper_trading",
     source_plan_root: str | None = None,
     source_plan_identity: str | None = None,
     source_trace_id: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     try:
         from zservices.accounting.account_ledger import AccountLedger
     except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
@@ -1671,7 +1672,7 @@ def _append_paper_trade_fills_to_account_ledger(
 
     ledger = AccountLedger(paths=ledger_paths)
     try:
-        existing_events = [ev for ev in ledger.load_events() if isinstance(ev, dict)]
+        existing_events: JsonRows = [dict(ev) for ev in ledger.load_events() if isinstance(ev, Mapping)]
         existing_ids = {str(ev.get("event_id") or "") for ev in existing_events}
     except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError):
         existing_events = []
@@ -1692,12 +1693,19 @@ def _append_paper_trade_fills_to_account_ledger(
     seat_cash_guard_enabled = False
     seat_cash_by_id: dict[str, float] = {}
     seat_cash_blocked_count = 0
-    seat_cash_blocked_preview: list[dict[str, Any]] = []
+    seat_cash_blocked_preview: JsonRows = []
+    seat_position_guard_enabled = normalized_source_scope == "official_team_plan"
+    seat_position_by_key: dict[tuple[str, str], float] = {}
+    seat_position_blocked_count = 0
+    seat_position_blocked_preview: JsonRows = []
+    official_slot_conflict_blocked_count = 0
+    official_slot_conflict_blocked_preview: JsonRows = []
+    existing_official_slot_signatures: dict[str, str] = {}
     if normalized_source_scope == "official_team_plan":
         try:
             from zservices.accounting.account_snapshot_service import _build_reset_formal_seat_cash_seed
 
-            initial_capital = float((epoch or {}).get("initial_capital") or 0.0)
+            initial_capital = _float_or_none((epoch or {}).get("initial_capital")) or 0.0
             seeded_cash, _seed_evidence = _build_reset_formal_seat_cash_seed(total_value=float(initial_capital))
             if seeded_cash:
                 seat_cash_by_id = {str(seat_id): float(value) for seat_id, value in seeded_cash.items()}
@@ -1710,10 +1718,12 @@ def _append_paper_trade_fills_to_account_ledger(
     invalid_rows = 0
     seen_occurrence: dict[str, int] = {}
     existing_official_physical_signatures: set[str] = set()
+    existing_official_events: JsonRows = []
     for ev in existing_events:
         event_payload = _dict_or_empty(ev.get("payload"))
         if str(event_payload.get("source_scope") or "") != "official_team_plan":
             continue
+        existing_official_events.append(ev)
         existing_official_physical_signatures.add(
             "|".join(
                 [
@@ -1729,6 +1739,19 @@ def _append_paper_trade_fills_to_account_ledger(
                 ]
             )
         )
+        slot_signature = "|".join(
+            [
+                str(event_payload.get("source_scope") or ""),
+                str(event_payload.get("source_epoch_id") or ""),
+                str(ev.get("event_time") or ""),
+                str(event_payload.get("symbol") or ""),
+                str(event_payload.get("side") or ""),
+                str(event_payload.get("owner_trader") or ""),
+                str(event_payload.get("seat_id") or ""),
+            ]
+        )
+        if slot_signature:
+            existing_official_slot_signatures.setdefault(slot_signature, str(ev.get("event_id") or ""))
         if seat_cash_guard_enabled:
             side = str(event_payload.get("side") or "").strip().lower()
             seat_id = str(event_payload.get("seat_id") or event_payload.get("owner_trader") or "").strip()
@@ -1743,6 +1766,21 @@ def _append_paper_trade_fills_to_account_ledger(
                 seat_cash_by_id[seat_id] = float(current_cash - gross - fees_total)
             else:
                 seat_cash_by_id[seat_id] = float(current_cash + gross - fees_total)
+    if seat_position_guard_enabled:
+        for ev in sorted(existing_official_events, key=lambda item: str(item.get("event_time") or "")):
+            event_payload = _dict_or_empty(ev.get("payload"))
+            side = str(event_payload.get("side") or "").strip().lower()
+            seat_id = str(event_payload.get("seat_id") or event_payload.get("owner_trader") or "").strip()
+            symbol = str(event_payload.get("symbol") or "").strip()
+            quantity = _float_or_none(event_payload.get("quantity")) or 0.0
+            if not seat_id or not symbol or side not in {"buy", "sell"} or quantity <= 0.0:
+                continue
+            position_key = (seat_id, symbol)
+            current_qty = float(seat_position_by_key.get(position_key, 0.0))
+            if side == "buy":
+                seat_position_by_key[position_key] = float(current_qty + quantity)
+            else:
+                seat_position_by_key[position_key] = float(max(0.0, current_qty - quantity))
 
     for row in trade_history:
         if not isinstance(row, dict):
@@ -1780,11 +1818,41 @@ def _append_paper_trade_fills_to_account_ledger(
                 str(seat_id),
             ]
         )
+        official_slot_signature = "|".join(
+            [
+                normalized_source_scope,
+                epoch_id,
+                str(event_time),
+                str(symbol),
+                str(side),
+                str(owner_trader),
+                str(seat_id),
+            ]
+        )
         if (
             normalized_source_scope == "official_team_plan"
             and official_physical_signature in existing_official_physical_signatures
         ):
             skipped_existing += 1
+            continue
+        if (
+            normalized_source_scope == "official_team_plan"
+            and official_slot_signature in existing_official_slot_signatures
+        ):
+            official_slot_conflict_blocked_count += 1
+            if len(official_slot_conflict_blocked_preview) < 10:
+                official_slot_conflict_blocked_preview.append(
+                    {
+                        "symbol": symbol,
+                        "side": side,
+                        "seat_id": seat_id,
+                        "owner_trader": owner_trader,
+                        "quantity": float(quantity),
+                        "price": float(price),
+                        "event_time": event_time,
+                        "existing_event_id": existing_official_slot_signatures.get(official_slot_signature, ""),
+                    }
+                )
             continue
 
         signature = "|".join([
@@ -1831,7 +1899,25 @@ def _append_paper_trade_fills_to_account_ledger(
                         }
                     )
                 continue
-        fill_payload: dict[str, Any] = {
+        if seat_position_guard_enabled:
+            position_key = (seat_id, symbol)
+            current_qty = float(seat_position_by_key.get(position_key, 0.0))
+            if side == "sell" and current_qty + 1e-6 < float(quantity):
+                seat_position_blocked_count += 1
+                if len(seat_position_blocked_preview) < 10:
+                    seat_position_blocked_preview.append(
+                        {
+                            "symbol": symbol,
+                            "side": side,
+                            "seat_id": seat_id,
+                            "owner_trader": owner_trader,
+                            "sell_quantity": float(quantity),
+                            "available_before_sell": float(current_qty),
+                            "event_time": event_time,
+                        }
+                    )
+                continue
+        fill_payload: JsonDict = {
             "symbol": symbol,
             "side": side,
             "quantity": float(quantity),
@@ -1863,6 +1949,7 @@ def _append_paper_trade_fills_to_account_ledger(
         existing_ids.add(event_id)
         if normalized_source_scope == "official_team_plan":
             existing_official_physical_signatures.add(official_physical_signature)
+            existing_official_slot_signatures.setdefault(official_slot_signature, event_id)
         if seat_cash_guard_enabled:
             gross = float(quantity) * float(price)
             current_cash = float(seat_cash_by_id.get(seat_id, 0.0))
@@ -1870,9 +1957,16 @@ def _append_paper_trade_fills_to_account_ledger(
                 seat_cash_by_id[seat_id] = float(current_cash - gross - float(fees_total_float))
             else:
                 seat_cash_by_id[seat_id] = float(current_cash + gross - float(fees_total_float))
+        if seat_position_guard_enabled:
+            position_key = (seat_id, symbol)
+            current_qty = float(seat_position_by_key.get(position_key, 0.0))
+            if side == "buy":
+                seat_position_by_key[position_key] = float(current_qty + float(quantity))
+            else:
+                seat_position_by_key[position_key] = float(max(0.0, current_qty - float(quantity)))
         appended += 1
 
-    out = {
+    out: JsonDict = {
         "status": "ok",
         "epoch_id": epoch_id,
         "trader_type": str(trader_type),
@@ -1890,6 +1984,18 @@ def _append_paper_trade_fills_to_account_ledger(
             "blocked_count": int(seat_cash_blocked_count),
             "blocked_preview": list(seat_cash_blocked_preview),
         }
+        out["seat_position_guard"] = {
+            "enabled": bool(seat_position_guard_enabled),
+            "policy": "formal_named_seat_no_implicit_oversell_v1",
+            "blocked_count": int(seat_position_blocked_count),
+            "blocked_preview": list(seat_position_blocked_preview),
+        }
+        out["official_slot_conflict_guard"] = {
+            "enabled": True,
+            "policy": "formal_single_replay_slot_per_seat_symbol_side_v1",
+            "blocked_count": int(official_slot_conflict_blocked_count),
+            "blocked_preview": list(official_slot_conflict_blocked_preview),
+        }
     return out
 
 
@@ -1906,9 +2012,9 @@ def _dedup_keep_order(items: Iterable[str]) -> list[str]:
 
 def _expand_replay_signals_with_zero_targets(
     *,
-    engine_signals: list[dict[str, Any]],
+    engine_signals: Sequence[Mapping[str, object]],
     tracked_symbols: set[str],
-) -> tuple[list[dict[str, Any]], set[str]]:
+) -> tuple[JsonRows, set[str]]:
     """Expand daily replay signals with explicit 0.0 targets for dropped symbols (facts-only).
 
     Why:
@@ -1923,12 +2029,12 @@ def _expand_replay_signals_with_zero_targets(
     today_syms = {str(x.get("symbol") or "") for x in engine_signals if str(x.get("symbol") or "")}
     tracked2 = set(tracked_symbols) | set(today_syms)
 
-    extra_zero: list[dict[str, Any]] = []
+    extra_zero: JsonRows = []
     dropped = sorted([s for s in tracked2 if s and s not in today_syms])
     for sym in dropped:
         extra_zero.append({"symbol": str(sym), "target_position": 0.0, "tag": "rebalance_sell_to_zero"})
 
-    return list(engine_signals) + extra_zero, tracked2
+    return [dict(row) for row in engine_signals] + extra_zero, tracked2
 
 
 def _filter_universe_for_calendar_alignment(
@@ -1936,8 +2042,8 @@ def _filter_universe_for_calendar_alignment(
     universe: list[str],
     window_start: str,
     window_end: str,
-    context: dict[str, Any],
-) -> tuple[list[str], list[dict[str, Any]]]:
+    context: Mapping[str, object],
+) -> tuple[list[str], JsonRows]:
     """Filter symbols whose local OHLCV does not fully cover trading calendar.
 
     Why:
@@ -1955,7 +2061,7 @@ def _filter_universe_for_calendar_alignment(
     if not uni:
         return [], []
 
-    dropped: list[dict[str, Any]] = []
+    dropped: JsonRows = []
     kept: set[str] = set(uni)
 
     try:
@@ -2026,7 +2132,7 @@ def _build_equal_weight_signals(
     *,
     universe: list[str],
     cfg: EqualWeightConfig,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     uni = _dedup_keep_order([str(u) for u in universe if str(u)])
     if not uni:
         return []
@@ -2042,7 +2148,7 @@ def _compute_index_baseline_metrics(
     index_daily_csv: Path,
     window_start: str,
     window_end: str,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     """Optional baseline C: purely from local index close series (no cost model)."""
     try:
         if not index_daily_csv.exists():
@@ -2132,11 +2238,11 @@ def _cleanup_paper_history(*, retention_days: int) -> None:
 
 
 def _compute_periodic_return_summaries_from_portfolio_history(
-    portfolio_history: list[dict[str, Any]],
+    portfolio_history: Sequence[Mapping[str, object]],
     *,
     last_n_weeks: int = 12,
     last_n_months: int = 18,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Compute weekly/monthly PnL/return and WoW/MoM/YoY deltas from close-valued equity.
 
     Policy:
@@ -2146,7 +2252,7 @@ def _compute_periodic_return_summaries_from_portfolio_history(
     if not isinstance(portfolio_history, list) or len(portfolio_history) < 2:
         return {"success": False, "reason": "insufficient_portfolio_history"}
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for item in portfolio_history:
         if not isinstance(item, dict):
             continue
@@ -2302,13 +2408,13 @@ def generate_paper_trading_last_report(
     retention_days: int = 90,
     apply_epoch_reset: bool = True,
     initial_account_snapshot_path: str | None = None,
-    initial_account_snapshot: dict[str, Any] | None = None,
+    initial_account_snapshot: Mapping[str, object] | None = None,
     market_data_min_bars: int | None = None,
     available_plan_days: list[str] | None = None,
     lightweight: bool = False,
     write: bool = True,
     allow_account_ledger_write: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
         generate_paper_trading_last_report as _impl,
@@ -2350,7 +2456,7 @@ def generate_trading_plan_offline_evaluation_report(
     evidence_mode: str | None = None,
     pandera_enabled: bool | None = None,
     pandera_strictness: str = "warning-only",
-) -> dict[str, Any]:
+) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
         generate_trading_plan_offline_evaluation_report as _impl,
@@ -2377,44 +2483,44 @@ def generate_trading_plan_offline_evaluation_report(
     )
 
 
-def _avg_nav(portfolio_history: list[dict[str, Any]]) -> float | None:
+def _avg_nav(portfolio_history: Sequence[Mapping[str, object]]) -> float | None:
     return _avg_nav_impl(portfolio_history)
 
 
-def _try_load_trading_policy_config_ssot() -> dict[str, Any]:
+def _try_load_trading_policy_config_ssot() -> JsonDict:
     return _try_load_trading_policy_config_ssot_impl(read_json_dict=_try_read_json_dict)
 
 
 def _build_policy_override_from_base(
     *,
-    base_cfg: dict[str, Any],
+    base_cfg: Mapping[str, object],
     cash_shift: float,
     turnover_scale: float,
     entry_delta_shift: float,
-) -> dict[str, Any]:
+) -> JsonDict:
     out = dict(base_cfg or {})
     rld = out.get("risk_level_defaults")
     if not isinstance(rld, dict):
         rld = {}
-    new_rld: dict[str, Any] = {}
+    new_rld: JsonDict = {}
     for k, v in rld.items():
-        if not isinstance(v, dict):
+        if not isinstance(v, Mapping):
             continue
-        bucket = dict(v)
+        bucket: JsonDict = dict(v)
         # cash ratio: additive
         bucket["target_cash_ratio"] = float(
-            min(0.95, max(0.0, float(bucket.get("target_cash_ratio") or 0.0) + float(cash_shift)))
+            min(0.95, max(0.0, (_float_or_none(bucket.get("target_cash_ratio")) or 0.0) + float(cash_shift)))
         )
         # turnover: multiplicative
         bucket["max_daily_turnover_buy"] = float(
-            min(1.0, max(0.0, float(bucket.get("max_daily_turnover_buy") or 0.0) * float(turnover_scale)))
+            min(1.0, max(0.0, (_float_or_none(bucket.get("max_daily_turnover_buy")) or 0.0) * float(turnover_scale)))
         )
         bucket["max_daily_turnover_sell"] = float(
-            min(1.0, max(0.0, float(bucket.get("max_daily_turnover_sell") or 0.0) * float(turnover_scale)))
+            min(1.0, max(0.0, (_float_or_none(bucket.get("max_daily_turnover_sell")) or 0.0) * float(turnover_scale)))
         )
         # entry delta: additive
         bucket["entry_delta_score"] = float(
-            max(0.0, float(bucket.get("entry_delta_score") or 0.0) + float(entry_delta_shift))
+            max(0.0, (_float_or_none(bucket.get("entry_delta_score")) or 0.0) + float(entry_delta_shift))
         )
         new_rld[str(k)] = bucket
     out["risk_level_defaults"] = new_rld
@@ -2428,16 +2534,20 @@ class ReplaySignalsWithTradingPolicyStrategy:
     def __init__(
         self,
         *,
-        signals_by_date: dict[str, list[dict[str, Any]]],
-        market_env_by_date: dict[str, dict[str, Any]],
-        policy_cfg_override: dict[str, Any],
+        signals_by_date: Mapping[str, Sequence[Mapping[str, object]]],
+        market_env_by_date: Mapping[str, Mapping[str, object]],
+        policy_cfg_override: Mapping[str, object],
         name: str,
         max_position_size: float = 0.1,
         target_gross_exposure: float = 1.0,
     ) -> None:
-        self._signals_by_date = signals_by_date
-        self._market_env_by_date = market_env_by_date
-        self._policy_cfg_override = policy_cfg_override
+        self._signals_by_date: dict[str, JsonRows] = {
+            str(day): [dict(row) for row in rows] for day, rows in signals_by_date.items()
+        }
+        self._market_env_by_date: dict[str, JsonDict] = {
+            str(day): dict(payload) for day, payload in market_env_by_date.items()
+        }
+        self._policy_cfg_override: JsonDict = dict(policy_cfg_override)
         self.name = name
 
         @dataclass
@@ -2453,10 +2563,10 @@ class ReplaySignalsWithTradingPolicyStrategy:
     def generate_signals(
         self,
         ts: datetime,
-        market_snapshot: dict[str, dict[str, Any]],
+        market_snapshot: Mapping[str, Mapping[str, object]],
         market_data: Any,
-        portfolio_snapshot: dict[str, Any] | None = None,
-    ) -> list[dict[str, Any]]:
+        portfolio_snapshot: Mapping[str, object] | None = None,
+    ) -> JsonRows:
         key = ts.date().isoformat()
         raw_list = list(self._signals_by_date.get(key, []))
         if not raw_list:
@@ -2467,21 +2577,18 @@ class ReplaySignalsWithTradingPolicyStrategy:
             return []
 
         # If the engine doesn't provide portfolio state, fall back to raw signals (still deterministic).
-        if not isinstance(portfolio_snapshot, dict) or not portfolio_snapshot:
-            return list(raw_list)
+        if not isinstance(portfolio_snapshot, Mapping) or not portfolio_snapshot:
+            return [dict(row) for row in raw_list]
 
         # Convert list -> dict signals for policy.
-        signals: dict[str, dict[str, Any]] = {}
+        signals: dict[str, JsonDict] = {}
         for row in raw_list:
             if not isinstance(row, dict):
                 continue
             sym = str(row.get("symbol") or "").strip()
             if not sym:
                 continue
-            try:
-                tp = float(row.get("target_position") or 0.0)
-            except (TypeError, ValueError):
-                tp = 0.0
+            tp = _float_or_none(row.get("target_position")) or 0.0
             meta = dict(row)
             meta["target_position"] = float(max(0.0, tp))
             signals[sym] = meta
@@ -2489,33 +2596,27 @@ class ReplaySignalsWithTradingPolicyStrategy:
             return []
 
         # Build policy portfolio view from engine snapshot + market_snapshot.
-        cash = float(portfolio_snapshot.get("cash") or 0.0)
-        total_value = float(portfolio_snapshot.get("total_value") or 0.0)
+        cash = _float_or_none(portfolio_snapshot.get("cash")) or 0.0
+        total_value = _float_or_none(portfolio_snapshot.get("total_value")) or 0.0
         shares_obj = portfolio_snapshot.get("positions")
         shares_by_symbol: dict[str, float] = {}
-        if isinstance(shares_obj, dict):
+        if isinstance(shares_obj, Mapping):
             for sym, qty in shares_obj.items():
                 s = str(sym or "").strip()
                 if not s:
                     continue
-                try:
-                    q = float(qty or 0.0)
-                except (TypeError, ValueError):
-                    q = 0.0
+                q = _float_or_none(qty) or 0.0
                 if q > 0.0:
                     shares_by_symbol[s] = float(q)
 
-        market_data_map: dict[str, dict[str, Any]] = {}
+        market_data_map: dict[str, JsonDict] = {}
         positions_w: dict[str, float] = {}
-        if total_value > 0.0 and isinstance(market_snapshot, dict):
+        if total_value > 0.0 and isinstance(market_snapshot, Mapping):
             for sym, bar in market_snapshot.items():
                 s = str(sym or "").strip()
-                if not s or not isinstance(bar, dict):
+                if not s or not isinstance(bar, Mapping):
                     continue
-                try:
-                    px = float(bar.get("close") or bar.get("last_price") or 0.0)
-                except (TypeError, ValueError):
-                    px = 0.0
+                px = _float_or_none(bar.get("close")) or _float_or_none(bar.get("last_price")) or 0.0
                 if px <= 0.0:
                     continue
                 market_data_map[s] = {"close": float(px), "last_price": float(px)}
@@ -2532,7 +2633,7 @@ class ReplaySignalsWithTradingPolicyStrategy:
         }
 
         cp_obj = portfolio_snapshot.get("cost_price_by_symbol")
-        cost_price_by_symbol = dict(cp_obj) if isinstance(cp_obj, dict) else {}
+        cost_price_by_symbol = dict(cp_obj) if isinstance(cp_obj, Mapping) else {}
         market_env = self._market_env_by_date.get(key) or {}
 
         from zservices.trading.trading_policy_service import apply_trading_policy
@@ -2549,12 +2650,10 @@ class ReplaySignalsWithTradingPolicyStrategy:
             policy_config_override=dict(self._policy_cfg_override),
         )
 
-        out: list[dict[str, Any]] = []
+        out: JsonRows = []
         for sym, meta in (adjusted or {}).items():
-            try:
-                tp = float((meta or {}).get("target_position") or 0.0)
-            except (TypeError, ValueError):
-                tp = 0.0
+            meta_payload = _dict_or_empty(meta)
+            tp = _float_or_none(meta_payload.get("target_position")) or 0.0
             if tp <= 0.0:
                 continue
             out.append({"symbol": str(sym), "target_position": float(tp)})
@@ -2568,7 +2667,7 @@ def generate_trading_policy_tuning_report(
     window_end: str | None = None,
     write: bool = True,
     tuning: TradingPolicyTuningConfig | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
         generate_trading_policy_tuning_report as _impl,

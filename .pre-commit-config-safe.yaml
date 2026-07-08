@@ -15,4 +15,10 @@ repos:
     id: python-syntax-check
     language: system
     name: Python Syntax Check (No pyc)
+  - entry: python tools/checks/changed_files_hygiene_gate.py --staged-only
+    files: \.py$
+    id: changed-files-hygiene-gate
+    language: system
+    name: Changed Files Hygiene Gate
+    pass_filenames: false
   repo: local

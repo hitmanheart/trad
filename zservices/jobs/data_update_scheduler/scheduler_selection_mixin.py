@@ -249,6 +249,197 @@ class DataUpdateSchedulerSelectionMixin:
             governed_df.to_csv(governed_history_path, index=False, encoding="utf-8")
         return output_path, governed_output_path, output_history_path, governed_history_path
 
+    def _signals_df_from_plan(self, *, full_plan: Mapping[str, object], as_of_date: str) -> "DataFrame":
+        from zservices.trading.signal_generation_service import (
+            export_signals_dataframe_from_trading_plan,
+        )
+
+        return export_signals_dataframe_from_trading_plan(
+            full_plan=full_plan,
+            analysis_date=str(as_of_date),
+        )
+
+    def _export_per_trader_signal_files(
+        self,
+        *,
+        plan_dir: str,
+        output_dir: str,
+        base_name: str,
+        as_of_date: str,
+        gov_grade: str | None,
+        gov_cap: float | None,
+        trace_id: str,
+    ) -> JsonDict:
+        signal_by_trader: JsonDict = {}
+        if not os.path.isdir(plan_dir):
+            return signal_by_trader
+
+        for name in sorted(os.listdir(plan_dir)):
+            if not (name.startswith("trading_plan_") and name.endswith(".json")):
+                continue
+            if name in formal_team_plan_file_candidates(include_baseline=True):
+                continue
+            if name.startswith("trading_plan_baseline_") or name.startswith("trading_plan_governed_"):
+                continue
+            tr_type = name[len("trading_plan_") : -len(".json")]
+            if not tr_type:
+                continue
+            plan_path = os.path.join(plan_dir, name)
+            try:
+                with open(plan_path, encoding="utf-8") as f:
+                    per_plan = json.load(f)
+            except SIGNAL_GENERATION_PLAN_LOAD_EXCEPTIONS as exc:
+                logger.warning(
+                    "[%s] 加载 trader 计划失败，将跳过信号导出: %s: %s",
+                    trace_id,
+                    plan_path,
+                    exc,
+                    exc_info=True,
+                )
+                continue
+
+            df = self._signals_df_from_plan(full_plan=per_plan, as_of_date=as_of_date)
+            (
+                per_path,
+                per_governed,
+                per_history_path,
+                per_governed_history_path,
+            ) = self._write_signal_files(
+                df,
+                output_dir=output_dir,
+                filename_base=f"{base_name}_{tr_type}",
+                as_of_date=as_of_date,
+                gov_grade=gov_grade,
+                gov_cap=gov_cap,
+            )
+            per_meta: JsonDict = {
+                "generated": True,
+                "plan_path": str(plan_path).replace("\\", "/"),
+                "output_path": per_path,
+                "output_history_path": per_history_path,
+                "signal_count": int(len(df)),
+            }
+            if per_governed is not None:
+                per_meta["governed_output_path"] = per_governed
+            if per_governed_history_path is not None:
+                per_meta["governed_output_history_path"] = per_governed_history_path
+            if per_governed is not None and gov_grade is not None and gov_cap is not None:
+                per_meta["governance"] = {
+                    "grade": str(gov_grade),
+                    "cap_factor": float(gov_cap),
+                    "governed_output_path": str(per_governed),
+                }
+            signal_by_trader[str(tr_type)] = per_meta
+        return signal_by_trader
+
+    def _write_trade_gate_post_signal_preview(
+        self,
+        *,
+        task: DataUpdateTask,
+        signals_df: "DataFrame",
+        selected_symbols: list[str],
+        output_dir: str,
+        workflow_id: object,
+        as_of_date: str,
+        output_path: str,
+        output_history_path: str,
+        governed_output_path: str | None,
+        governed_history_path: str | None,
+        gov_grade: str | None,
+        gov_cap: float | None,
+        trace_id: str,
+    ) -> None:
+        try:
+            from zservices.trading.trade_gate_service import TradeGateService
+
+            workflow_id_str = str(workflow_id or "daily_workflow")
+            gate_paths = _build_trade_gate_post_signal_paths(
+                output_dir=str(output_dir),
+                workflow_id=workflow_id_str,
+                as_of_date=str(as_of_date),
+            )
+            pos = (
+                signals_df["position_size"].astype("float64")
+                if "position_size" in signals_df.columns
+                else None
+            )
+            gross_exposure = float(pos.abs().sum()) if pos is not None else None
+            max_abs_position = float(pos.abs().max()) if pos is not None else None
+
+            signals_summary: JsonDict = {
+                "as_of_date": str(as_of_date),
+                "workflow_id": workflow_id_str,
+                "signal_count": int(len(signals_df)),
+                "unique_symbols": int(signals_df["symbol"].nunique())
+                if "symbol" in signals_df.columns
+                else int(len(selected_symbols)),
+                "gross_exposure": gross_exposure,
+                "max_abs_position_size": max_abs_position,
+                "artifacts": {
+                    "signals_csv": str(output_path),
+                    "signals_csv_history": str(output_history_path),
+                    "signals_governed_csv": str(governed_output_path)
+                    if governed_output_path is not None
+                    else None,
+                    "signals_governed_csv_history": str(governed_history_path)
+                    if governed_history_path is not None
+                    else None,
+                },
+            }
+            if gov_grade is not None and gov_cap is not None and governed_output_path is not None:
+                signals_summary["governance"] = {
+                    "grade": str(gov_grade),
+                    "cap_factor": float(gov_cap),
+                    "governed_output_path": str(governed_output_path),
+                }
+
+            service = TradeGateService(gate_version_id="gate_v1_preview")
+            decision = service.decide(
+                as_of_date=str(as_of_date),
+                trader_type=str(task.metadata.get("primary_trader_type") or "default"),
+                selected_symbols=list(selected_symbols),
+                signals_summary=signals_summary,
+                trace_id=str(trace_id),
+                workflow_id=workflow_id_str,
+            )
+            payload = self._json_safe(
+                {
+                    "trade_gate_post_signal": decision,
+                    "signals_summary": signals_summary,
+                }
+            )
+            self._write_json(gate_paths["runtime_latest"], payload)
+            self._write_json(gate_paths["runtime_history"], payload)
+            if "cache_latest" in gate_paths:
+                self._write_json(gate_paths["cache_latest"], payload)
+            if "cache_history" in gate_paths:
+                self._write_json(gate_paths["cache_history"], payload)
+
+            task.metadata["trade_gate_post_signal"] = {
+                "generated": True,
+                "gate_version_id": "gate_v1_preview",
+                "output_path": str(gate_paths["runtime_latest"]).replace("\\", "/"),
+                "history_path": str(gate_paths["runtime_history"]).replace("\\", "/"),
+                "cache_output_path": str(gate_paths.get("cache_latest", "")).replace("\\", "/")
+                if "cache_latest" in gate_paths
+                else None,
+                "cache_history_path": str(gate_paths.get("cache_history", "")).replace("\\", "/")
+                if "cache_history" in gate_paths
+                else None,
+            }
+        except SIGNAL_GENERATION_TRADE_GATE_PREVIEW_EXCEPTIONS as exc:  # pragma: no cover - 防御性兜底（但禁止静默）
+            logger.warning(
+                "[%s] 写入 trade_gate_post_signal 预览事实失败: %s",
+                trace_id,
+                exc,
+                exc_info=True,
+            )
+            task.metadata["trade_gate_post_signal"] = {
+                "generated": False,
+                "gate_version_id": "gate_v1_preview",
+                "error": str(exc),
+            }
+
     def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行交易信号生成任务。
 
@@ -266,9 +457,9 @@ class DataUpdateSchedulerSelectionMixin:
 
             logger.info("[%s] 开始交易信号生成任务...", trace_id)
 
-            requested_as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
+            requested_as_of_date = str(task.metadata.get("as_of_date") or datetime.date.today().isoformat())
             as_of_date: str = str(requested_as_of_date)
-            workflow_id = task.metadata.get("workflow_id") or "daily_workflow"
+            workflow_id = str(task.metadata.get("workflow_id") or "daily_workflow")
 
             # Align as_of_date with upstream TRADER_PLAN_EXPORT effective date.
             # Otherwise this task may look for plan files under the wrong date dir.
@@ -326,24 +517,14 @@ class DataUpdateSchedulerSelectionMixin:
             except SIGNAL_GENERATION_AS_OF_DATE_RESOLUTION_EXCEPTIONS as exc:  # pragma: no cover
                 raise RuntimeError("pandas is required for signal export") from exc
 
-            from zservices.trading.signal_generation_service import (
-                export_signals_dataframe_from_trading_plan,
-            )
-
-            def _signals_df_from_plan(full_plan: Mapping[str, object]) -> "DataFrame":
-                return export_signals_dataframe_from_trading_plan(
-                    full_plan=full_plan,
-                    analysis_date=str(as_of_date),
-                )
-
-            signals_df = _signals_df_from_plan(formal_plan)
+            signals_df = self._signals_df_from_plan(full_plan=formal_plan, as_of_date=str(as_of_date))
             selected_symbols = (
                 [str(s) for s in signals_df["symbol"].tolist()]
                 if "symbol" in signals_df.columns
                 else []
             )
 
-            output_dir = task.metadata.get("output_path", DEFAULT_SIGNAL_OUTPUT_DIR)
+            output_dir = str(task.metadata.get("output_path") or DEFAULT_SIGNAL_OUTPUT_DIR)
             os.makedirs(output_dir, exist_ok=True)
             base_name = f"{workflow_id or 'daily_workflow'}_signals"
 
@@ -361,66 +542,15 @@ class DataUpdateSchedulerSelectionMixin:
             )
 
             # 2) 新路径：按 Trader 拆分输出（从 per-trader TraderPlan artifacts 导出）
-            signal_by_trader: JsonDict = {}
-            if os.path.isdir(plan_dir):
-                for name in sorted(os.listdir(plan_dir)):
-                    if not (name.startswith("trading_plan_") and name.endswith(".json")):
-                        continue
-                    if name in formal_team_plan_file_candidates(include_baseline=True):
-                        continue
-                    if name.startswith("trading_plan_baseline_") or name.startswith(
-                        "trading_plan_governed_"
-                    ):
-                        continue
-                    tr_type = name[len("trading_plan_") : -len(".json")]
-                    if not tr_type:
-                        continue
-                    plan_path = os.path.join(plan_dir, name)
-                    try:
-                        with open(plan_path, encoding="utf-8") as f:
-                            per_plan = json.load(f)
-                    except SIGNAL_GENERATION_PLAN_LOAD_EXCEPTIONS as exc:
-                        logger.warning(
-                            "[%s] 加载 trader 计划失败，将跳过信号导出: %s: %s",
-                            trace_id,
-                            plan_path,
-                            exc,
-                            exc_info=True,
-                        )
-                        continue
-
-                    df = _signals_df_from_plan(per_plan)
-                    (
-                        per_path,
-                        per_governed,
-                        per_history_path,
-                        per_governed_history_path,
-                    ) = self._write_signal_files(
-                        df,
-                        output_dir=output_dir,
-                        filename_base=f"{base_name}_{tr_type}",
-                        as_of_date=as_of_date,
-                        gov_grade=gov_grade,
-                        gov_cap=gov_cap,
-                    )
-                    per_meta: JsonDict = {
-                        "generated": True,
-                        "plan_path": str(plan_path).replace("\\", "/"),
-                        "output_path": per_path,
-                        "output_history_path": per_history_path,
-                        "signal_count": int(len(df)),
-                    }
-                    if per_governed is not None:
-                        per_meta["governed_output_path"] = per_governed
-                    if per_governed_history_path is not None:
-                        per_meta["governed_output_history_path"] = per_governed_history_path
-                    if per_governed is not None and gov_grade is not None and gov_cap is not None:
-                        per_meta["governance"] = {
-                            "grade": str(gov_grade),
-                            "cap_factor": float(gov_cap),
-                            "governed_output_path": str(per_governed),
-                        }
-                    signal_by_trader[str(tr_type)] = per_meta
+            signal_by_trader = self._export_per_trader_signal_files(
+                plan_dir=plan_dir,
+                output_dir=str(output_dir),
+                base_name=str(base_name),
+                as_of_date=str(as_of_date),
+                gov_grade=gov_grade,
+                gov_cap=gov_cap,
+                trace_id=str(trace_id),
+            )
 
             meta: JsonDict = {
                 "generated": True,
@@ -444,98 +574,21 @@ class DataUpdateSchedulerSelectionMixin:
             task.metadata["signal_generation"] = meta
 
             # TradeGate v1 preview（post-signal）：输出证据事实，不改变交易行为
-            try:
-                from zservices.trading.trade_gate_service import TradeGateService
-
-                workflow_id_str = str(workflow_id or "daily_workflow")
-                gate_paths = _build_trade_gate_post_signal_paths(
-                    output_dir=str(output_dir),
-                    workflow_id=workflow_id_str,
-                    as_of_date=str(as_of_date),
-                )
-
-                pos = (
-                    signals_df["position_size"].astype("float64")
-                    if "position_size" in signals_df.columns
-                    else None
-                )
-                gross_exposure = float(pos.abs().sum()) if pos is not None else None
-                max_abs_position = float(pos.abs().max()) if pos is not None else None
-
-                signals_summary: JsonDict = {
-                    "as_of_date": str(as_of_date),
-                    "workflow_id": workflow_id_str,
-                    "signal_count": int(len(signals_df)),
-                    "unique_symbols": int(signals_df["symbol"].nunique())
-                    if "symbol" in signals_df.columns
-                    else int(len(selected_symbols)),
-                    "gross_exposure": gross_exposure,
-                    "max_abs_position_size": max_abs_position,
-                    "artifacts": {
-                        "signals_csv": str(output_path),
-                        "signals_csv_history": str(output_history_path),
-                        "signals_governed_csv": str(governed_output_path)
-                        if governed_output_path is not None
-                        else None,
-                        "signals_governed_csv_history": str(governed_history_path)
-                        if governed_history_path is not None
-                        else None,
-                    },
-                }
-                if gov_grade is not None and gov_cap is not None and governed_output_path is not None:
-                    signals_summary["governance"] = {
-                        "grade": str(gov_grade),
-                        "cap_factor": float(gov_cap),
-                        "governed_output_path": str(governed_output_path),
-                    }
-
-                service = TradeGateService(gate_version_id="gate_v1_preview")
-                decision = service.decide(
-                    as_of_date=str(as_of_date),
-                    trader_type=str(task.metadata.get("primary_trader_type") or "default"),
-                    selected_symbols=list(selected_symbols),
-                    signals_summary=signals_summary,
-                    trace_id=str(trace_id),
-                    workflow_id=workflow_id_str,
-                )
-
-                payload = self._json_safe(
-                    {
-                        "trade_gate_post_signal": decision,
-                        "signals_summary": signals_summary,
-                    }
-                )
-                self._write_json(gate_paths["runtime_latest"], payload)
-                self._write_json(gate_paths["runtime_history"], payload)
-                if "cache_latest" in gate_paths:
-                    self._write_json(gate_paths["cache_latest"], payload)
-                if "cache_history" in gate_paths:
-                    self._write_json(gate_paths["cache_history"], payload)
-
-                task.metadata["trade_gate_post_signal"] = {
-                    "generated": True,
-                    "gate_version_id": "gate_v1_preview",
-                    "output_path": str(gate_paths["runtime_latest"]).replace("\\", "/"),
-                    "history_path": str(gate_paths["runtime_history"]).replace("\\", "/"),
-                    "cache_output_path": str(gate_paths.get("cache_latest", "")).replace("\\", "/")
-                    if "cache_latest" in gate_paths
-                    else None,
-                    "cache_history_path": str(gate_paths.get("cache_history", "")).replace("\\", "/")
-                    if "cache_history" in gate_paths
-                    else None,
-                }
-            except SIGNAL_GENERATION_TRADE_GATE_PREVIEW_EXCEPTIONS as exc:  # pragma: no cover - 防御性兜底（但禁止静默）
-                logger.warning(
-                    "[%s] 写入 trade_gate_post_signal 预览事实失败: %s",
-                    trace_id,
-                    exc,
-                    exc_info=True,
-                )
-                task.metadata["trade_gate_post_signal"] = {
-                    "generated": False,
-                    "gate_version_id": "gate_v1_preview",
-                    "error": str(exc),
-                }
+            self._write_trade_gate_post_signal_preview(
+                task=task,
+                signals_df=signals_df,
+                selected_symbols=selected_symbols,
+                output_dir=str(output_dir),
+                workflow_id=workflow_id,
+                as_of_date=str(as_of_date),
+                output_path=output_path,
+                output_history_path=output_history_path,
+                governed_output_path=governed_output_path,
+                governed_history_path=governed_history_path,
+                gov_grade=gov_grade,
+                gov_cap=gov_cap,
+                trace_id=str(trace_id),
+            )
 
             logger.info("[%s] 交易信号生成完成: count=%s, path=%s", trace_id, len(signals_df), output_path)
             return True

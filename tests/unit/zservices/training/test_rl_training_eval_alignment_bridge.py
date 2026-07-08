@@ -880,6 +880,150 @@ def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(t
     assert candidate["summary"]["rolling_20d_profitability_after_fee_p50"] == 0.08
 
 
+def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (runtime_dir / "trader_rl_incumbent_registry.json").write_text(
+        json.dumps(
+            {
+                "incumbents": {
+                    "trend": {
+                        "artifact_id": "trend_incumbent_artifact",
+                        "manifest_path": "/app/runtime_data/training_runs/trend_incumbent/manifest.json",
+                    }
+                }
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    stale_report_last_path = runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260703.json"
+    stale_offline_eval = runtime_dir / "trading_plan_offline_eval_history" / "stale.json"
+    fresh_report_last_path = (
+        runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260703_200kacct.json"
+    )
+    fresh_runtime_path = (
+        runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260703_200kacct.json"
+    )
+    fresh_offline_eval = runtime_dir / "trading_plan_offline_eval_history" / "fresh_200k.json"
+    stale_offline_eval.parent.mkdir(parents=True, exist_ok=True)
+
+    def write_offline_eval(path: Path, *, total_return: float, rolling_p50: float, coverage: float) -> None:
+        path.write_text(
+            json.dumps(
+                {
+                    "window_end": "2026-07-03",
+                    "results": {
+                        "trend__25": {
+                            "window_start": "2026-05-29",
+                            "window_end": "2026-07-03",
+                            "horizon": 25,
+                            "plan_coverage_ratio": coverage,
+                            "candidate": {
+                                "metrics": {
+                                    "total_return": total_return,
+                                    "max_drawdown": -0.04,
+                                    "win_rate": 0.55,
+                                    "profit_factor": 1.6,
+                                    "sharpe_ratio": 1.1,
+                                    "final_value": 109000.0,
+                                    "fees_total": 100.0,
+                                    "trade_count": 5,
+                                },
+                                "rolling_20d_profitability_after_fee_p50": rolling_p50,
+                            },
+                        },
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    def write_replay(path: Path, offline_eval_path: Path, *, can_replace: bool) -> None:
+        path.write_text(
+            json.dumps(
+                {
+                    "alignment_mode": "formal-current",
+                    "results": {
+                        "fairness_window_qualification": {
+                            "status": "ok" if can_replace else "insufficient_coverage",
+                            "can_be_used_for_replace_decision": can_replace,
+                            "required_for_replace_decision": True,
+                        },
+                        "offline_eval_replay": {
+                            "items": [
+                                {
+                                    "window_end": "2026-07-03",
+                                    "status": "ok",
+                                    "artifacts": {
+                                        "history": str(offline_eval_path.as_posix()),
+                                    },
+                                }
+                            ]
+                        },
+                        "effective_plan_root": "runtime_data/generated/fresh",
+                    },
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+
+    write_offline_eval(stale_offline_eval, total_return=-0.03, rolling_p50=0.007, coverage=0.36)
+    write_replay(stale_report_last_path, stale_offline_eval, can_replace=False)
+    (runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260703.json").write_text(
+        json.dumps({"report_last_path": str(stale_report_last_path.as_posix())}) + "\n",
+        encoding="utf-8",
+    )
+
+    write_offline_eval(fresh_offline_eval, total_return=0.0518, rolling_p50=0.0562, coverage=1.0)
+    write_replay(fresh_report_last_path, fresh_offline_eval, can_replace=True)
+    fresh_runtime_path.write_text(
+        json.dumps({"report_last_path": str(fresh_report_last_path.as_posix())}) + "\n",
+        encoding="utf-8",
+    )
+    (runtime_dir / "trading_plan_arbitration_weights_last.json").write_text(
+        json.dumps(
+            {
+                "window_end": "2026-07-03",
+                "meta": {
+                    "source_meta": {
+                        "runtime_path": str(fresh_runtime_path.as_posix()),
+                        "replay_last_path": str(fresh_report_last_path.as_posix()),
+                        "offline_eval_report_path": str(fresh_offline_eval.as_posix()),
+                        "window_end": "2026-07-03",
+                        "alignment_mode": "formal-current",
+                        "account_hint": "200kacct",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    candidate = _build_formal_reference_compare_candidate(
+        runtime_dir=runtime_dir,
+        trader_type="trend",
+        as_of_date="2026-07-03",
+    )
+
+    assert candidate is not None
+    assert candidate["artifact_id"] == "trend_incumbent_artifact"
+    assert candidate["summary"]["profitability_after_fee"] == 0.0518
+    assert candidate["summary"]["rolling_20d_profitability_after_fee_p50"] == 0.0562
+
+
 def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() -> None:
     offline_eval_payload = {
         "window_end": "2026-06-22",

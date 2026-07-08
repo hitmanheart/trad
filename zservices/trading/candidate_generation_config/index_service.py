@@ -11,9 +11,9 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
-from collections.abc import Mapping
 
 DEFAULT_CANDIDATE_GENERATION_VERSION_ID = "cg_fix_fengge1_v1"
 JsonDict = dict[str, object]

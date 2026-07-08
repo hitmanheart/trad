@@ -245,6 +245,91 @@ def _extract_case_lessons(case_pack: Mapping[str, object]) -> tuple[JsonDict, li
     return case_digest, lessons
 
 
+def _new_pattern_accumulator(code: str, summary: str) -> _PatternAccumulator:
+    return {
+        "code": code,
+        "summary": summary,
+        "hit_count": 0,
+        "weighted_hit_score": 0,
+        "source_lanes": set(),
+        "real_hit_count": 0,
+        "paper_hit_count": 0,
+        "research_hit_count": 0,
+        "scopes": set(),
+        "first_hit_date": "",
+        "last_hit_date": "",
+        "recent_case_ids": [],
+        "recent_evidence": [],
+    }
+
+
+def _apply_lesson_to_pattern(current: _PatternAccumulator, lesson: _LessonRow) -> None:
+    lane = str(lesson.get("source_lane") or "real")
+    current["hit_count"] = current["hit_count"] + 1
+    current["weighted_hit_score"] = current["weighted_hit_score"] + int(_LANE_PRIORITY.get(lane, 1))
+    current["source_lanes"].add(lane)
+    if lane == "real":
+        current["real_hit_count"] = current["real_hit_count"] + 1
+    elif lane == "paper":
+        current["paper_hit_count"] = current["paper_hit_count"] + 1
+    else:
+        current["research_hit_count"] = current["research_hit_count"] + 1
+    current["scopes"].add(str(lesson.get("scope") or ""))
+    current["recent_case_ids"] = current["recent_case_ids"][:2] + [str(lesson.get("case_id") or "")]
+    if lesson.get("evidence"):
+        evidence_items = [str(x) for x in lesson.get("evidence")[:2] if str(x)]
+        current["recent_evidence"] = current["recent_evidence"][:2] + evidence_items
+    first_hit_date = str(lesson.get("as_of_date") or "")
+    if first_hit_date and (not current["first_hit_date"] or first_hit_date <= current["first_hit_date"]):
+        current["first_hit_date"] = first_hit_date
+    last_hit_date = str(lesson.get("as_of_date") or "")
+    if last_hit_date and last_hit_date >= current["last_hit_date"]:
+        current["last_hit_date"] = last_hit_date
+
+
+def _pattern_memory_row(item: _PatternAccumulator) -> JsonDict:
+    source_lanes = sorted(
+        [str(x) for x in item["source_lanes"] if str(x)],
+        key=lambda x: (-int(_LANE_PRIORITY.get(x, 0)), x),
+    )
+    scopes = sorted([str(x) for x in item["scopes"] if str(x)])
+    real_hit_count = item["real_hit_count"]
+    paper_hit_count = item["paper_hit_count"]
+    research_hit_count = item["research_hit_count"]
+    hit_count = item["hit_count"]
+    issue_contract = resolve_cognitive_issue_contract(str(item["code"] or ""))
+    evidence_mode = resolve_cognitive_evidence_mode(source_lanes=source_lanes)
+    return {
+        "code": str(item["code"] or ""),
+        "summary": str(item["summary"] or ""),
+        "hit_count": hit_count,
+        "weighted_hit_score": int(item["weighted_hit_score"]),
+        "source_lanes": source_lanes,
+        "dominant_source_lane": str(source_lanes[0] or "real") if source_lanes else "real",
+        "research_candidate": bool(_is_research_candidate_lanes(source_lanes)),
+        "first_hit_date": str(item["first_hit_date"] or ""),
+        "last_hit_date": str(item["last_hit_date"] or ""),
+        "real_hit_count": real_hit_count,
+        "paper_hit_count": paper_hit_count,
+        "research_hit_count": research_hit_count,
+        "evidence_strength": _evidence_strength(
+            real_hit_count=real_hit_count,
+            paper_hit_count=paper_hit_count,
+        ),
+        "evidence_mode": evidence_mode,
+        "promotion_status": _promotion_status(
+            hit_count=hit_count,
+            real_hit_count=real_hit_count,
+            paper_hit_count=paper_hit_count,
+        ),
+        "responsibility_layer": str(issue_contract.get("responsibility_layer") or "cognitive_review"),
+        "owner_module": str(issue_contract.get("owner_module") or "zservices/preflight/review_case_pack_service.py"),
+        "scope_preview": scopes[:3],
+        "recent_case_ids": [str(x) for x in item["recent_case_ids"][-3:] if str(x)],
+        "recent_evidence_preview": [str(x) for x in item["recent_evidence"][-3:] if str(x)],
+    }
+
+
 def _build_pattern_memory(lessons: list[_LessonRow]) -> list[JsonDict]:
     grouped: dict[str, _PatternAccumulator] = {}
     for lesson in lessons:
@@ -253,96 +338,13 @@ def _build_pattern_memory(lessons: list[_LessonRow]) -> list[JsonDict]:
             continue
         current = grouped.setdefault(
             code,
-            {
-                "code": code,
-                "summary": str(lesson.get("summary") or _summary_for_code(code)),
-                "hit_count": 0,
-                "weighted_hit_score": 0,
-                "source_lanes": set(),
-                "real_hit_count": 0,
-                "paper_hit_count": 0,
-                "research_hit_count": 0,
-                "scopes": set(),
-                "first_hit_date": "",
-                "last_hit_date": "",
-                "recent_case_ids": [],
-                "recent_evidence": [],
-            },
+            _new_pattern_accumulator(
+                code,
+                str(lesson.get("summary") or _summary_for_code(code)),
+            ),
         )
-        lane = str(lesson.get("source_lane") or "real")
-        current["hit_count"] = current["hit_count"] + 1
-        current["weighted_hit_score"] = current["weighted_hit_score"] + int(_LANE_PRIORITY.get(lane, 1))
-        current["source_lanes"].add(lane)
-        if lane == "real":
-            current["real_hit_count"] = current["real_hit_count"] + 1
-        elif lane == "paper":
-            current["paper_hit_count"] = current["paper_hit_count"] + 1
-        else:
-            current["research_hit_count"] = current["research_hit_count"] + 1
-        current["scopes"].add(str(lesson.get("scope") or ""))
-        current["recent_case_ids"] = current["recent_case_ids"][:2] + [str(lesson.get("case_id") or "")]
-        if lesson.get("evidence"):
-            evidence_items = [str(x) for x in lesson.get("evidence")[:2] if str(x)]
-            current["recent_evidence"] = current["recent_evidence"][:2] + evidence_items
-        first_hit_date = str(lesson.get("as_of_date") or "")
-        if first_hit_date and (not current["first_hit_date"] or first_hit_date <= current["first_hit_date"]):
-            current["first_hit_date"] = first_hit_date
-        last_hit_date = str(lesson.get("as_of_date") or "")
-        if last_hit_date and last_hit_date >= current["last_hit_date"]:
-            current["last_hit_date"] = last_hit_date
-    rows: list[JsonDict] = []
-    for item in grouped.values():
-        source_lanes = sorted(
-            [str(x) for x in item["source_lanes"] if str(x)],
-            key=lambda x: (-int(_LANE_PRIORITY.get(x, 0)), x),
-        )
-        scopes = sorted([str(x) for x in item["scopes"] if str(x)])
-        real_hit_count = item["real_hit_count"]
-        paper_hit_count = item["paper_hit_count"]
-        research_hit_count = item["research_hit_count"]
-        hit_count = item["hit_count"]
-        issue_contract = resolve_cognitive_issue_contract(str(item["code"] or ""))
-        evidence_mode = resolve_cognitive_evidence_mode(source_lanes=source_lanes)
-        rows.append(
-            {
-                "code": str(item["code"] or ""),
-                "summary": str(item["summary"] or ""),
-                "hit_count": hit_count,
-                "weighted_hit_score": int(item["weighted_hit_score"]),
-                "source_lanes": source_lanes,
-                "dominant_source_lane": str(source_lanes[0] or "real") if source_lanes else "real",
-                "research_candidate": bool(_is_research_candidate_lanes(source_lanes)),
-                "first_hit_date": str(item["first_hit_date"] or ""),
-                "last_hit_date": str(item["last_hit_date"] or ""),
-                "real_hit_count": real_hit_count,
-                "paper_hit_count": paper_hit_count,
-                "research_hit_count": research_hit_count,
-                "evidence_strength": _evidence_strength(
-                    real_hit_count=real_hit_count,
-                    paper_hit_count=paper_hit_count,
-                ),
-                "evidence_mode": evidence_mode,
-                "promotion_status": _promotion_status(
-                    hit_count=hit_count,
-                    real_hit_count=real_hit_count,
-                    paper_hit_count=paper_hit_count,
-                ),
-                "responsibility_layer": str(issue_contract.get("responsibility_layer") or "cognitive_review"),
-                "owner_module": str(issue_contract.get("owner_module") or "zservices/preflight/review_case_pack_service.py"),
-                "scope_preview": scopes[:3],
-                "recent_case_ids": [str(x) for x in item["recent_case_ids"][-3:] if str(x)],
-                "recent_evidence_preview": [str(x) for x in item["recent_evidence"][-3:] if str(x)],
-            }
-        )
-    rows.sort(
-        key=lambda item: (
-            -_int_or_zero(item.get("weighted_hit_score")),
-            -_int_or_zero(item.get("hit_count")),
-            str(item.get("last_hit_date") or ""),
-            str(item.get("code") or ""),
-        ),
-        reverse=False,
-    )
+        _apply_lesson_to_pattern(current, lesson)
+    rows = [_pattern_memory_row(item) for item in grouped.values()]
     rows = sorted(
         rows,
         key=lambda item: (

@@ -176,7 +176,16 @@ def _safe_float_default(value: object, default: float = 0.0) -> float:
     return float(default if parsed is None else parsed)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _safe_int_default(value: object, default: int = 0) -> int:
+    if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+        return int(default)
+    try:
+        return int(float(value or 0.0))
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
@@ -307,8 +316,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         self._episode_sell_diagnostics = self._new_sell_execution_summary()
         self._episode_risk_response_diagnostics = self._new_risk_response_summary()
         self._episode_cash_reserve_diagnostics = self._new_cash_reserve_summary()
-        self._last_holding_style_summary: dict[str, Any] = {}
-        self._last_risk_pressure_summary: dict[str, Any] = {}
+        self._last_holding_style_summary: JsonDict = {}
+        self._last_risk_pressure_summary: JsonDict = {}
         self._last_risk_pressure_reward_adjustment_raw = 0.0
         self._last_risk_pressure_reward_adjustment = 0.0
         self._last_active_symbols_snapshot: list[str] = []
@@ -557,26 +566,26 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             default=default,
         )
 
-    def _new_sell_execution_summary(self) -> dict[str, Any]:
+    def _new_sell_execution_summary(self) -> JsonDict:
         return _build_empty_sell_execution_summary()
 
-    def _new_buy_execution_summary(self) -> dict[str, Any]:
+    def _new_buy_execution_summary(self) -> JsonDict:
         return _build_empty_buy_execution_summary()
 
     def _uses_bucket_action_space(self) -> bool:
         return bool(self._action_space_family == _SEAT_BUCKET_ACTION_SPACE_FAMILY_ID)
 
-    def _new_bucket_action_summary(self) -> dict[str, Any]:
+    def _new_bucket_action_summary(self) -> JsonDict:
         return _helper_new_bucket_action_summary(
             uses_bucket_action_space=self._uses_bucket_action_space(),
             target_bucket_count=int(len(self._target_buckets)),
             build_empty_fn=_build_empty_bucket_action_summary,
         )
 
-    def _new_risk_response_summary(self) -> dict[str, Any]:
+    def _new_risk_response_summary(self) -> JsonDict:
         return _build_empty_risk_response_summary()
 
-    def _new_cash_reserve_summary(self) -> dict[str, Any]:
+    def _new_cash_reserve_summary(self) -> JsonDict:
         return _build_empty_cash_reserve_summary()
 
     def _record_cash_reserve_diagnostic(self, controls: dict[str, Any] | None) -> None:
@@ -613,19 +622,19 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
                 de_risk_ratio=float(item.get("de_risk_ratio") or 0.0),
             )
 
-    def _build_risk_response_summary(self) -> dict[str, Any]:
+    def _build_risk_response_summary(self) -> JsonDict:
         return _build_risk_response_summary_payload(self._episode_risk_response_diagnostics)
 
-    def _build_cash_reserve_summary(self) -> dict[str, Any]:
+    def _build_cash_reserve_summary(self) -> JsonDict:
         return _build_cash_reserve_summary_payload(self._episode_cash_reserve_diagnostics)
 
-    def _build_buy_execution_summary(self) -> dict[str, Any]:
+    def _build_buy_execution_summary(self) -> JsonDict:
         return _build_buy_execution_summary_payload(
             stats=self._episode_buy_diagnostics,
             buy_lot_size=int(_A_SHARE_BUY_LOT_SIZE),
         )
 
-    def _build_bucket_action_summary(self) -> dict[str, Any]:
+    def _build_bucket_action_summary(self) -> JsonDict:
         return _build_bucket_action_summary_payload(
             enabled=self._uses_bucket_action_space(),
             stats=self._episode_bucket_diagnostics,
@@ -750,7 +759,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             ),
         )
 
-    def _build_sell_execution_summary(self) -> dict[str, Any]:
+    def _build_sell_execution_summary(self) -> JsonDict:
         return _build_sell_execution_summary_payload(self._episode_sell_diagnostics)
 
     def _record_sell_execution_diagnostic(self, *, signal: str, pnl_ratio: float) -> None:
@@ -1662,7 +1671,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         )
         return self._build_state(), float(reward), bool(done), False, info
 
-    def get_performance_metrics(self) -> dict[str, Any]:
+    def get_performance_metrics(self) -> JsonDict:
         if not self._performance_history:
             return {
                 "max_drawdown": 0.0,
@@ -1719,7 +1728,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             initial_balance = float(self._initial_balance) if float(self._initial_balance or 0.0) > 0.0 else 1.0
             for value in portfolio_value_history:
                 daily_profitability_after_fee_path.append(float(float(value) / initial_balance - 1.0))
-        out = {
+        sell_by_signal = _dict_or_empty(sell_summary.get("by_signal"))
+        out: JsonDict = {
             "profitability": float(profitability),
             "risk_adjusted_return": float(sharpe_ratio),
             "max_drawdown": float(max_drawdown),
@@ -1730,26 +1740,26 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
                 if sell_summary.get("trade_win_rate") is not None
                 else 0.0
             ),
-            "buy_request_count": int(buy_summary.get("buy_request_count") or 0),
-            "buy_trade_count": int(buy_summary.get("buy_trade_count") or 0),
-            "buy_partial_fill_count": int(buy_summary.get("buy_partial_fill_count") or 0),
-            "buy_zero_fill_count": int(buy_summary.get("buy_zero_fill_count") or 0),
-            "buy_lot_size_adjusted_count": int(buy_summary.get("buy_lot_size_adjusted_count") or 0),
-            "buy_lot_size_blocked_count": int(buy_summary.get("buy_lot_size_blocked_count") or 0),
+            "buy_request_count": _safe_int_default(buy_summary.get("buy_request_count")),
+            "buy_trade_count": _safe_int_default(buy_summary.get("buy_trade_count")),
+            "buy_partial_fill_count": _safe_int_default(buy_summary.get("buy_partial_fill_count")),
+            "buy_zero_fill_count": _safe_int_default(buy_summary.get("buy_zero_fill_count")),
+            "buy_lot_size_adjusted_count": _safe_int_default(buy_summary.get("buy_lot_size_adjusted_count")),
+            "buy_lot_size_blocked_count": _safe_int_default(buy_summary.get("buy_lot_size_blocked_count")),
             "buy_requested_value_total": buy_summary.get("requested_value_total"),
             "buy_executed_value_total": buy_summary.get("executed_value_total"),
             "buy_fill_ratio_total": buy_summary.get("fill_ratio_total"),
             "buy_execution_summary": dict(buy_summary),
-            "cash_reserve_step_count": int(cash_reserve_summary.get("step_count") or 0),
-            "cash_reserve_pressured_step_count": int(cash_reserve_summary.get("pressured_step_count") or 0),
+            "cash_reserve_step_count": _safe_int_default(cash_reserve_summary.get("step_count")),
+            "cash_reserve_pressured_step_count": _safe_int_default(cash_reserve_summary.get("pressured_step_count")),
             "cash_reserve_ratio_mean": cash_reserve_summary.get("cash_reserve_ratio_mean"),
             "reserved_cash_target_mean": cash_reserve_summary.get("reserved_cash_target_mean"),
             "deployable_cash_target_hint_mean": cash_reserve_summary.get("deployable_cash_target_hint_mean"),
             "cash_reserve_summary": dict(cash_reserve_summary),
-            "sell_trade_count": int(sell_summary.get("sell_trade_count") or 0),
-            "sell_stop_loss_count": int((sell_summary.get("by_signal") or {}).get("stop_loss") or 0),
-            "sell_take_profit_count": int((sell_summary.get("by_signal") or {}).get("take_profit") or 0),
-            "sell_rebalance_count": int((sell_summary.get("by_signal") or {}).get("rebalance") or 0),
+            "sell_trade_count": _safe_int_default(sell_summary.get("sell_trade_count")),
+            "sell_stop_loss_count": _safe_int_default(sell_by_signal.get("stop_loss")),
+            "sell_take_profit_count": _safe_int_default(sell_by_signal.get("take_profit")),
+            "sell_rebalance_count": _safe_int_default(sell_by_signal.get("rebalance")),
             "sell_realized_pnl_ratio_mean": sell_summary.get("realized_pnl_ratio_mean"),
             "sell_stop_loss_realized_pnl_ratio_mean": sell_summary.get("stop_loss_realized_pnl_ratio_mean"),
             "sell_take_profit_realized_pnl_ratio_mean": sell_summary.get("take_profit_realized_pnl_ratio_mean"),
@@ -1769,11 +1779,23 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             "preferred_holding_count_max": self._preferred_holding_count_max,
             "holding_count_penalty_coef": float(self._holding_count_penalty_coef),
             "holding_style_last_band_status": str((self._last_holding_style_summary or {}).get("band_status") or "unconfigured"),
-            "holding_style_last_distance": int((self._last_holding_style_summary or {}).get("holding_count_distance") or 0),
-            "holding_style_last_penalty": float((self._last_holding_style_summary or {}).get("holding_count_penalty") or 0.0),
-            "holding_style_last_concentration_hhi": float((self._last_holding_style_summary or {}).get("seat_position_concentration_hhi") or 0.0),
-            "risk_pressure_last_stop_loss_count": int((self._last_risk_pressure_summary or {}).get("stop_loss_count") or 0),
-            "risk_pressure_last_take_profit_count": int((self._last_risk_pressure_summary or {}).get("take_profit_count") or 0),
+            "holding_style_last_distance": _safe_int_default(
+                self._last_holding_style_summary.get("holding_count_distance")
+            ),
+            "holding_style_last_penalty": _safe_float_default(
+                self._last_holding_style_summary.get("holding_count_penalty"),
+                0.0,
+            ),
+            "holding_style_last_concentration_hhi": _safe_float_default(
+                self._last_holding_style_summary.get("seat_position_concentration_hhi"),
+                0.0,
+            ),
+            "risk_pressure_last_stop_loss_count": _safe_int_default(
+                self._last_risk_pressure_summary.get("stop_loss_count")
+            ),
+            "risk_pressure_last_take_profit_count": _safe_int_default(
+                self._last_risk_pressure_summary.get("take_profit_count")
+            ),
             "risk_pressure_last_reward_adjustment_raw": float(self._last_risk_pressure_reward_adjustment_raw or 0.0),
             "risk_pressure_last_reward_adjustment": float(self._last_risk_pressure_reward_adjustment or 0.0),
         }
@@ -1781,13 +1803,13 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             out["bucket_action_summary"] = dict(bucket_summary)
         return out
 
-    def _build_runtime_risk_manager_state_summary(self) -> dict[str, Any]:
-        per_symbol: dict[str, Any] = {}
+    def _build_runtime_risk_manager_state_summary(self) -> JsonDict:
+        per_symbol: dict[str, JsonDict] = {}
         has_error = False
         for sym in self._active_symbols[: int(self._seat_symbol_count)]:
             env = self._get_or_create_symbol_env(sym)
             row = _extract_runtime_risk_meta_from_env(env)
-            payload = {
+            payload: JsonDict = {
                 "status": str(row.get("runtime_state_status") or "unknown"),
                 "error": row.get("runtime_state_error"),
             }

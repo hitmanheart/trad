@@ -17,7 +17,7 @@ import csv
 import json
 import math
 import statistics
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Protocol, SupportsFloat, SupportsIndex
@@ -69,6 +69,8 @@ _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _median(vals: list[float]) -> float | None:
@@ -94,11 +96,11 @@ def _try_float(v: object) -> float | None:
         return None
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
@@ -112,7 +114,7 @@ def _score_threshold_for_overlay_exposure(exposure: float) -> float:
     return 0.70
 
 
-def _load_market_breadth_overlay_fact(as_of_date: str) -> dict[str, Any]:
+def _load_market_breadth_overlay_fact(as_of_date: str) -> JsonDict:
     matches = sorted(MARKET_BREADTH_HISTORY_DIR.glob(f"{str(as_of_date)}_*_market_breadth_daily.json"))
     if not matches:
         return {"status": "missing", "reason": "market_breadth_history_missing", "bucket": "missing", "breadth": None}
@@ -144,7 +146,7 @@ def _stock_daily_paths_until(as_of_date: str, *, max_files: int = 70) -> list[Pa
     return paths[-int(max_files):]
 
 
-def _load_price_overlay_facts(*, as_of_date: str, symbols: set[str]) -> dict[str, dict[str, Any]]:
+def _load_price_overlay_facts(*, as_of_date: str, symbols: set[str]) -> dict[str, JsonDict]:
     if not symbols:
         return {}
     rows_by_symbol: dict[str, list[dict[str, float | str]]] = {str(s): [] for s in symbols}
@@ -196,7 +198,7 @@ def _load_price_overlay_facts(*, as_of_date: str, symbols: set[str]) -> dict[str
 
         return _vol
 
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, JsonDict] = {}
     for sym, rows in rows_by_symbol.items():
         rows = [r for r in rows if str(r.get("trade_date") or "") <= str(as_of_date)]
         rows.sort(key=lambda r: str(r.get("trade_date") or ""))
@@ -226,7 +228,7 @@ def _load_price_overlay_facts(*, as_of_date: str, symbols: set[str]) -> dict[str
     return out
 
 
-def _price_overlay_flags(*, facts: dict[str, Any], breadth_bucket: str) -> list[str]:
+def _price_overlay_flags(*, facts: Mapping[str, object], breadth_bucket: str) -> list[str]:
     if str(facts.get("status") or "") != "ready":
         return ["price_missing"]
     flags: list[str] = []
@@ -257,8 +259,8 @@ def _apply_sizing_overlay_v0(
     bayes_target_position: float,
     policy_entry_score: float | None,
     exposure_after_bayes: float,
-    breadth_fact: dict[str, Any],
-    price_fact: dict[str, Any],
+    breadth_fact: Mapping[str, object],
+    price_fact: Mapping[str, object],
 ) -> tuple[str, float, list[str], list[str]]:
     breadth = _try_float(breadth_fact.get("breadth"))
     breadth_bucket = str(breadth_fact.get("bucket") or "missing")
@@ -297,7 +299,7 @@ def _apply_sizing_overlay_v0(
     return "watch_only", float(bayes_target_position), reasons or ["no_bayes_target_increase"], list(flags)
 
 
-def _strength_explanation_contract_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+def _strength_explanation_contract_from_signal(sig: Mapping[str, object]) -> JsonDict:
     required_fields = [
         "strength_explanation_owner",
         "strength_explanation_owner_status",
@@ -316,7 +318,7 @@ def _strength_explanation_contract_from_signal(sig: dict[str, Any]) -> dict[str,
     }
 
 
-def _learning_intent_candidate_readonly_trace_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+def _learning_intent_candidate_readonly_trace_from_signal(sig: Mapping[str, object]) -> JsonDict:
     sample = sig.get("learning_intent_successor_candidate_readonly_sample")
     if not isinstance(sample, dict):
         return {
@@ -341,7 +343,7 @@ def _learning_intent_candidate_readonly_trace_from_signal(sig: dict[str, Any]) -
     }
 
 
-def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+def _learning_intent_independent_shadow_trace_from_signal(sig: Mapping[str, object]) -> JsonDict:
     sample = sig.get("learning_intent_independent_producer_shadow_sample")
     if not isinstance(sample, dict):
         return {
@@ -425,7 +427,7 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any]) -
     }
 
 
-def _learning_intent_successor_outputs_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+def _learning_intent_successor_outputs_from_signal(sig: Mapping[str, object]) -> JsonDict:
     sample = sig.get("learning_intent_independent_producer_shadow_sample")
     outputs = sample.get("candidate_outputs") if isinstance(sample, dict) and isinstance(sample.get("candidate_outputs"), dict) else {}
     out = dict(outputs or {})
@@ -450,7 +452,7 @@ def _learning_intent_governed_apply_guard(
     candidate_target_position_after_cap: float | None = None,
     guard_reference_source: str = "target_position",
     max_single_target_delta: float = LEARNING_INTENT_MAX_SINGLE_TARGET_DELTA,
-) -> dict[str, Any]:
+) -> JsonDict:
     blocked_reasons: list[str] = []
     candidate_for_delta: float | None = None
     if candidate_target_position is None:
@@ -499,7 +501,7 @@ def _learning_intent_governed_apply_guard(
 
 def _should_allow_scoped_new_buy_entry_guard_relaxation(
     *,
-    signal: dict[str, Any],
+    signal: Mapping[str, object],
     candidate_action: str,
     base_target_position: float,
     policy_original_target_position: float | None,
@@ -522,7 +524,7 @@ def _should_allow_scoped_new_buy_entry_guard_relaxation(
     return float(candidate) + 1e-12 >= float(policy_original) * float(min_policy_ratio)
 
 
-def _load_json_dict(path: Path) -> dict[str, Any] | None:
+def _load_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -562,24 +564,12 @@ def _market_regime_return_before_asof(*, rows: list[tuple[str, float]], as_of_da
     return float(end_close / start_close - 1.0)
 
 
-def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
+def _resolve_market_regime_position_cap(as_of_date: str) -> JsonDict:
     source_path = INDEX_DAILY_DIR / f"{MARKET_REGIME_INDEX_SYMBOL}_daily.csv"
     market_index_facts = build_market_index_risk_facts(as_of_date=str(as_of_date), index_daily_dir=INDEX_DAILY_DIR)
-    risk_floor = (
-        dict(market_index_facts.get("risk_floor_read") or {})
-        if isinstance(market_index_facts.get("risk_floor_read"), dict)
-        else {}
-    )
-    index_facts = (
-        dict((market_index_facts.get("index_facts") or {}).get(MARKET_REGIME_INDEX_SYMBOL) or {})
-        if isinstance(market_index_facts.get("index_facts"), dict)
-        else {}
-    )
-    multi_index_read = (
-        dict(market_index_facts.get("multi_index_read") or {})
-        if isinstance(market_index_facts.get("multi_index_read"), dict)
-        else {}
-    )
+    risk_floor = _dict_or_empty(market_index_facts.get("risk_floor_read"))
+    index_facts = _dict_or_empty(_dict_or_empty(market_index_facts.get("index_facts")).get(MARKET_REGIME_INDEX_SYMBOL))
+    multi_index_read = _dict_or_empty(market_index_facts.get("multi_index_read"))
     risk_floor_bucket = str(risk_floor.get("bucket") or "normal")
     risk_floor_cap = _try_float(risk_floor.get("cap"))
     if risk_floor_cap is None:
@@ -608,16 +598,12 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
         "cap_if_promoted": float(cap_4_state) if cap_4_state is not None else None,
         "cap_policy": str(multi_index_read.get("cap_policy") or "strong_equals_normal_30pct_no_auto_boost"),
         "reason": position_cap_4_reason,
-        "strong_confirmations": (
-            dict(multi_index_read.get("strong_confirmations") or {})
-            if isinstance(multi_index_read.get("strong_confirmations"), dict)
-            else {}
-        ),
+        "strong_confirmations": _dict_or_empty(multi_index_read.get("strong_confirmations")),
         "used_for_behavior": False,
         "facts_only": True,
         "no_behavior_change": True,
     }
-    facts: dict[str, Any] = {
+    facts: JsonDict = {
         "mode": MARKET_REGIME_POSITION_OVERLAY_V1,
         "index_symbol": MARKET_REGIME_INDEX_SYMBOL,
         "source_path": str(index_facts.get("source_path") or source_path).replace("\\", "/"),
@@ -641,7 +627,7 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
         "risk_floor_state": str(risk_floor_bucket),
         "risk_floor_cap": float(risk_floor_cap),
     }
-    data_quality = dict(index_facts.get("data_quality") or {}) if isinstance(index_facts.get("data_quality"), dict) else {}
+    data_quality = _dict_or_empty(index_facts.get("data_quality"))
     if str(data_quality.get("status") or "") in {"missing", "empty"}:
         facts.update(
             {
@@ -654,7 +640,7 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
         )
         return facts
 
-    returns = dict(risk_floor.get("returns") or {})
+    returns = _dict_or_empty(risk_floor.get("returns"))
     facts["returns"] = dict(returns)
     if any(v is None for v in returns.values()):
         facts.update(
@@ -663,7 +649,7 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
                 "reason": "insufficient_market_regime_index_history",
                 "cap": float(MARKET_REGIME_DEFAULT_CAP),
                 "bucket": "unknown",
-                "available_observations_before_asof": int(data_quality.get("valid_rows") or 0),
+                "available_observations_before_asof": int(_try_float(data_quality.get("valid_rows")) or 0),
             }
         )
         return facts
@@ -674,7 +660,7 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
                 "reason": str(position_cap_4_reason or "multi_index_read_unavailable"),
                 "cap": float(MARKET_REGIME_DEFAULT_CAP),
                 "bucket": "unknown",
-                "available_observations_before_asof": int(data_quality.get("valid_rows") or 0),
+                "available_observations_before_asof": int(_try_float(data_quality.get("valid_rows")) or 0),
             }
         )
         return facts
@@ -690,7 +676,7 @@ def _resolve_market_regime_position_cap(as_of_date: str) -> dict[str, Any]:
     return facts
 
 
-def resolve_market_regime_position_cap_for_trading_policy(as_of_date: str) -> dict[str, Any]:
+def resolve_market_regime_position_cap_for_trading_policy(as_of_date: str) -> JsonDict:
     """Public thin helper for TradingPolicy consumers.
 
     人话：在不触发 PositionSizing 正式行为的前提下，复用同一份正式四档市场事实，
@@ -744,20 +730,20 @@ def _bucket_shrink_from_expected_p10(*, expected_net_return_p10: float | None, t
     return 1.0
 
 
-def _select_bayes_edge_horizon(*, calibration: dict[str, Any], posterior: dict[str, Any]) -> int:
+def _select_bayes_edge_horizon(*, calibration: Mapping[str, object], posterior: Mapping[str, object]) -> int:
     cal_diag = _dict_or_empty(calibration.get("diagnostics"))
     post_gov = _dict_or_empty(posterior.get("governed"))
     post_diag = _dict_or_empty(post_gov.get("diagnostics"))
-    cal_ready = {
-        int(x)
-        for x in (cal_diag.get("ready_horizons") or [])
-        if str(x).strip().lstrip("-").isdigit()
-    }
-    post_ready = {
-        int(x)
-        for x in (post_diag.get("ready_horizons") or [])
-        if str(x).strip().lstrip("-").isdigit()
-    }
+    cal_ready: set[int] = set()
+    for item in _list_or_empty(cal_diag.get("ready_horizons")):
+        item_text = str(item).strip()
+        if item_text.lstrip("-").isdigit():
+            cal_ready.add(int(item_text))
+    post_ready: set[int] = set()
+    for item in _list_or_empty(post_diag.get("ready_horizons")):
+        item_text = str(item).strip()
+        if item_text.lstrip("-").isdigit():
+            post_ready.add(int(item_text))
     common = set(cal_ready).intersection(post_ready)
     for horizon in EDGE_HORIZON_PREFERENCE:
         if int(horizon) in common:
@@ -933,7 +919,7 @@ def _apply_position_sizing_to_signals(
                     else:
                         # Guard 2: stale vs as_of_date -> do not use it.
                         try:
-                            max_age = int(_dict_or_empty(pol.get("inputs")).get("max_age_days") or 21)
+                            max_age = int(_try_float(_dict_or_empty(pol.get("inputs")).get("max_age_days")) or 21)
                         except (AttributeError, TypeError, ValueError, OverflowError):
                             max_age = 21
                         if int(age) > int(max_age):
@@ -1159,7 +1145,7 @@ def _apply_position_sizing_to_signals(
             scoped_new_buy_entry_relaxation_applied = False
             if (
                 not bool(guard.get("apply_allowed"))
-                and "single_target_delta_exceeds_guard" in list(guard.get("blocked_reasons") or [])
+                and "single_target_delta_exceeds_guard" in _list_or_empty(guard.get("blocked_reasons"))
                 and _should_allow_scoped_new_buy_entry_guard_relaxation(
                     signal=sig,
                     candidate_action=str(candidate_action),
@@ -1186,7 +1172,7 @@ def _apply_position_sizing_to_signals(
                 reasons.append("missing_learning_intent_successor_target_candidate")
             elif not bool(guard.get("apply_allowed")):
                 candidate_guard_blocked_count += 1
-                reasons.extend(list(guard.get("blocked_reasons") or []))
+                reasons.extend(str(item) for item in _list_or_empty(guard.get("blocked_reasons")))
                 reasons.append("learning_intent_successor_target_candidate_blocked_readonly")
             else:
                 candidate_after_cap = float(max(0.0, min(1.0, float(candidate_target_after_cap or 0.0))))
@@ -1389,14 +1375,13 @@ def _apply_position_sizing_to_signals(
         cal_gate["n_samples_total"] = calib_diag.get("n_samples_total")
         samples_by_horizon = calib_diag.get("samples_by_horizon")
         cal_gate["samples_by_horizon"] = dict(samples_by_horizon) if isinstance(samples_by_horizon, dict) else None
-        cal_gate["ready_horizons"] = list(calib_diag.get("ready_horizons") or [])
+        cal_gate["ready_horizons"] = _list_or_empty(calib_diag.get("ready_horizons"))
         skipped = calib_diag.get("skipped")
         cal_gate["skipped"] = dict(skipped) if isinstance(skipped, dict) else None
         post_gate["status"] = str(post_diag.get("status") or "missing")
         post_gate["reason"] = str(post_diag.get("reason") or "") or None
-        post_gate["ready_horizons"] = list(
+        post_gate["ready_horizons"] = _list_or_empty(
             _dict_or_empty(_dict_or_empty(post_data.get("governed")).get("diagnostics")).get("ready_horizons")
-            or []
         )
         try:
             post_gate["window_end_latest"] = str(_dict_or_empty(post_data.get("governed")).get("window_end_latest") or "") or None
@@ -1430,7 +1415,7 @@ def _apply_position_sizing_to_signals(
             if asof_d is not None and isinstance(post, dict):
                 try:
                     we = str(_dict_or_empty(post.get("governed")).get("window_end_latest") or "").strip()
-                    max_age = int(_dict_or_empty(post.get("inputs")).get("max_age_days") or 21)
+                    max_age = int(_try_float(_dict_or_empty(post.get("inputs")).get("max_age_days")) or 21)
                     if we:
                         we_d = datetime.strptime(we, "%Y-%m-%d").date()
                         age = int((asof_d - we_d).days)
@@ -1444,7 +1429,7 @@ def _apply_position_sizing_to_signals(
                 try:
                     calib_inputs = _dict_or_empty(calib.get("inputs"))
                     we = str(calib_inputs.get("window_end_latest") or "").strip()
-                    max_age = int(calib_inputs.get("max_age_days") or 21)
+                    max_age = int(_try_float(calib_inputs.get("max_age_days")) or 21)
                     if we:
                         we_d = datetime.strptime(we, "%Y-%m-%d").date()
                         age = int((asof_d - we_d).days)
@@ -1541,7 +1526,11 @@ def _apply_position_sizing_to_signals(
     calib_buckets_by_id: dict[str, dict[str, Any]] = {}
     if bayes_family_requested and bayes_ready and isinstance(calib, dict):
         try:
-            calib_edges = [float(x) for x in _list_or_empty(_dict_or_empty(calib.get("inputs")).get("bucket_edges"))]
+            calib_edges = []
+            for item in _list_or_empty(_dict_or_empty(calib.get("inputs")).get("bucket_edges")):
+                parsed_edge = _try_float(item)
+                if parsed_edge is not None:
+                    calib_edges.append(float(parsed_edge))
         except (TypeError, ValueError, OverflowError):
             calib_edges = []
         try:
@@ -1568,9 +1557,9 @@ def _apply_position_sizing_to_signals(
                 if not isinstance(t_out, dict):
                     continue
                 h_out = _dict_or_empty(t_out.get(str(edge_horizon_days)))
-                edge = _dict_or_empty(h_out.get("edge"))
-                if edge:
-                    post_by_trader[str(t)] = dict(edge)
+                edge_info = _dict_or_empty(h_out.get("edge"))
+                if edge_info:
+                    post_by_trader[str(t)] = dict(edge_info)
         except _RECOVERABLE_POSITION_SIZING_DIAGNOSTIC_EXCEPTIONS:
             post_by_trader = {}
 

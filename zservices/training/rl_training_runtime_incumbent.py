@@ -8,9 +8,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 from zservices.training.rl_training_runtime_eval import (
     _normalize_rolling_20d_profitability_after_fee_summary,
@@ -18,7 +18,7 @@ from zservices.training.rl_training_runtime_eval import (
 
 
 class _ReadJsonDictFn(Protocol):
-    def __call__(self, path: str | Path) -> dict[str, Any] | None: ...
+    def __call__(self, path: str | Path) -> JsonDict | None: ...
 
 
 class _FindBestIncumbentModelFn(Protocol):
@@ -27,11 +27,11 @@ class _FindBestIncumbentModelFn(Protocol):
         store: object,
         trader_type: str,
         *,
-        required_signature: dict[str, Any] | None = None,
+        required_signature: Mapping[str, object] | None = None,
         require_quality_gate: bool = True,
         require_evidence_gate: bool = True,
         compare_score_weights: dict[str, float] | None = None,
-    ) -> dict[str, Any] | None: ...
+    ) -> JsonDict | None: ...
 
 
 class _SafeStrFn(Protocol):
@@ -51,19 +51,19 @@ class _ClampUnitFloatFn(Protocol):
 
 
 class _FilterHistoryByTraderFn(Protocol):
-    def __call__(self, history: list[dict[str, Any]], trader_type: str) -> list[dict[str, Any]]: ...
+    def __call__(self, history: JsonRows, trader_type: str) -> JsonRows: ...
 
 
 class _LoadHistoryEntriesFn(Protocol):
-    def __call__(self, history_path: Path) -> list[dict[str, Any]]: ...
+    def __call__(self, history_path: Path) -> JsonRows: ...
 
 
 class _CountRecentStreakFn(Protocol):
     def __call__(
         self,
-        history: list[dict[str, Any]],
+        history: JsonRows,
         *,
-        predicate: Callable[[dict[str, Any]], bool],
+        predicate: Callable[[JsonDict], bool],
     ) -> int: ...
 
 
@@ -80,10 +80,12 @@ _DIAGNOSTIC_FALLBACK_REQUEST_PURPOSES = {
     "shadow_reset_candidate_observation_only",
     "shadow_reset_diagnostic",
 }
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _safe_float_or_default(safe_float_fn: _SafeFloatFn, value: object, default: float) -> float:
@@ -114,8 +116,8 @@ def _coerce_float_or_none(value: object) -> float | None:
         return None
 
 
-def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, Any] | None) -> bool:
-    if not isinstance(required_signature, dict) or not required_signature:
+def _signature_matches(candidate: Mapping[str, object], required_signature: Mapping[str, object] | None) -> bool:
+    if not isinstance(required_signature, Mapping) or not required_signature:
         return True
     for key, expected in required_signature.items():
         if expected in (None, "", [], {}):
@@ -127,14 +129,14 @@ def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, 
 
 def _evaluate_fallback_incumbent_continue_guard(
     *,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     incumbent_source: str,
     disable_incumbent_continue: bool,
-) -> dict[str, Any]:
+) -> JsonDict:
     schedule_mode = str(meta.get("schedule_mode") or meta.get("mode") or "").strip().lower()
     training_release_lane = str(meta.get("training_release_lane") or "").strip().lower()
     request_purpose = str(meta.get("request_purpose") or "").strip().lower()
-    schedule_meta = meta.get("__schedule_meta__") if isinstance(meta.get("__schedule_meta__"), dict) else {}
+    schedule_meta = _dict_or_empty(meta.get("__schedule_meta__"))
     diagnostic_kind = str(
         (schedule_meta or {}).get("diagnostic_kind") or meta.get("diagnostic_kind") or ""
     ).strip().lower()
@@ -193,13 +195,13 @@ def _evaluate_fallback_incumbent_continue_guard(
 
 def _should_exclude_fallback_incumbent_from_compare(
     *,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     incumbent_source: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     schedule_mode = str(meta.get("schedule_mode") or meta.get("mode") or "").strip().lower()
     training_release_lane = str(meta.get("training_release_lane") or "").strip().lower()
     request_purpose = str(meta.get("request_purpose") or "").strip().lower()
-    schedule_meta = meta.get("__schedule_meta__") if isinstance(meta.get("__schedule_meta__"), dict) else {}
+    schedule_meta = _dict_or_empty(meta.get("__schedule_meta__"))
     diagnostic_kind = str(
         (schedule_meta or {}).get("diagnostic_kind") or meta.get("diagnostic_kind") or ""
     ).strip().lower()
@@ -231,7 +233,7 @@ def _should_exclude_fallback_incumbent_from_compare(
 
 
 def _incumbent_candidate_is_formal_eligible(
-    candidate: dict[str, Any] | None,
+    candidate: Mapping[str, object] | None,
     *,
     read_json_dict_fn: _ReadJsonDictFn,
     diagnostic_exceptions: tuple[type[BaseException], ...],
@@ -241,8 +243,8 @@ def _incumbent_candidate_is_formal_eligible(
     if not str(candidate.get("artifact_id") or "").strip():
         return False
 
-    metadata: dict[str, Any] = {}
-    if isinstance(candidate.get("metadata"), dict):
+    metadata: JsonDict = {}
+    if isinstance(candidate.get("metadata"), Mapping):
         metadata = dict(candidate.get("metadata") or {})
     else:
         manifest_path = str(candidate.get("manifest_path") or "").strip()
@@ -251,8 +253,8 @@ def _incumbent_candidate_is_formal_eligible(
                 manifest = read_json_dict_fn(Path(manifest_path))
             except diagnostic_exceptions:
                 manifest = None
-            if isinstance(manifest, dict) and isinstance(manifest.get("metadata"), dict):
-                metadata = dict(manifest.get("metadata") or {})
+            if isinstance(manifest, Mapping) and isinstance(manifest.get("metadata"), Mapping):
+                metadata = _dict_or_empty(manifest.get("metadata"))
 
     if not metadata:
         return True
@@ -282,7 +284,7 @@ def _incumbent_candidate_is_formal_eligible(
     return True
 
 
-def _merge_missing_summary_fields(base: dict[str, Any], supplement: dict[str, Any]) -> dict[str, Any]:
+def _merge_missing_summary_fields(base: Mapping[str, object], supplement: Mapping[str, object]) -> JsonDict:
     out = dict(base or {})
     for key, value in dict(supplement or {}).items():
         existing = out.get(key)
@@ -294,8 +296,8 @@ def _merge_missing_summary_fields(base: dict[str, Any], supplement: dict[str, An
     return out
 
 
-def _extract_candidate_summary_from_manifest(manifest: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(manifest, dict):
+def _extract_candidate_summary_from_manifest(manifest: Mapping[str, object]) -> JsonDict:
+    if not isinstance(manifest, Mapping):
         return {}
     metrics = _dict_or_empty(manifest.get("metrics"))
     compare = _dict_or_empty(metrics.get("compare"))
@@ -311,8 +313,8 @@ def _extract_candidate_summary_from_manifest(manifest: dict[str, Any]) -> dict[s
     return {}
 
 
-def _resolve_manifest_eval_window_days(manifest: dict[str, Any]) -> int:
-    if not isinstance(manifest, dict):
+def _resolve_manifest_eval_window_days(manifest: Mapping[str, object]) -> int:
+    if not isinstance(manifest, Mapping):
         return 0
     metrics = _dict_or_empty(manifest.get("metrics"))
     compare = _dict_or_empty(metrics.get("compare"))
@@ -340,12 +342,12 @@ def _resolve_band_member_days(window_key: str) -> tuple[int, ...]:
     return tuple(mapping.get(str(window_key), ()))
 
 
-def _build_band_summary_from_raw_windows(summary: dict[str, Any], *, window_key: str) -> dict[str, Any]:
+def _build_band_summary_from_raw_windows(summary: Mapping[str, object], *, window_key: str) -> JsonDict:
     member_days = _resolve_band_member_days(window_key)
     if not member_days:
         return {}
     raw_summaries = _dict_or_empty(summary.get("trader_window_eval_summaries"))
-    member_nodes: list[dict[str, Any]] = []
+    member_nodes: JsonRows = []
     for day in member_days:
         node = raw_summaries.get(f"window_{int(day)}d")
         if isinstance(node, dict):
@@ -361,7 +363,7 @@ def _build_band_summary_from_raw_windows(summary: dict[str, Any], *, window_key:
         "trade_win_rate_mean",
         "turnover_cost_ratio",
     )
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "label": str(window_key),
         "window_days": int(member_days[len(member_days) // 2]),
         "min_window_days": int(member_days[0]),
@@ -388,16 +390,16 @@ def _build_band_summary_from_raw_windows(summary: dict[str, Any], *, window_key:
 
 
 def _backfill_window_profitability_fields_from_manifest(
-    summary: dict[str, Any],
+    summary: Mapping[str, object],
     *,
-    manifest: dict[str, Any],
-) -> dict[str, Any]:
+    manifest: Mapping[str, object],
+) -> JsonDict:
     del manifest
     out = dict(summary or {})
     raw_windows = _dict_or_empty(out.get("trader_window_eval_summaries"))
     band_windows = _dict_or_empty(out.get("trader_window_band_eval_summaries"))
 
-    def _ensure_fee_from_mean(node: dict[str, Any], *, source_prefix: str) -> dict[str, Any]:
+    def _ensure_fee_from_mean(node: Mapping[str, object], *, source_prefix: str) -> JsonDict:
         patched = dict(node or {})
         if not isinstance(patched.get("profitability_after_fee"), (int, float)):
             profitability_mean = patched.get("profitability_mean")
@@ -407,7 +409,7 @@ def _backfill_window_profitability_fields_from_manifest(
         return patched
 
     if raw_windows:
-        patched_raw: dict[str, Any] = {}
+        patched_raw: JsonDict = {}
         for key, node in raw_windows.items():
             if not isinstance(node, dict):
                 continue
@@ -416,7 +418,7 @@ def _backfill_window_profitability_fields_from_manifest(
         raw_windows = patched_raw
 
     if band_windows:
-        patched_band: dict[str, Any] = {}
+        patched_band: JsonDict = {}
         for key, node in band_windows.items():
             if not isinstance(node, dict):
                 continue
@@ -449,23 +451,23 @@ def _backfill_window_profitability_fields_from_manifest(
             )
             out.setdefault(
                 "approx_window_profitability_after_fee_20d_window_min_days",
-                int(band_20d.get("min_window_days") or 18),
+                _coerce_int_or_zero(band_20d.get("min_window_days")) or 18,
             )
             out.setdefault(
                 "approx_window_profitability_after_fee_20d_window_max_days",
-                int(band_20d.get("max_window_days") or 22),
+                _coerce_int_or_zero(band_20d.get("max_window_days")) or 22,
             )
 
     return out
 
 
 def _hydrate_incumbent_candidate(
-    candidate: dict[str, Any] | None,
+    candidate: Mapping[str, object] | None,
     *,
     read_json_dict_fn: _ReadJsonDictFn,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> dict[str, Any] | None:
-    if not isinstance(candidate, dict):
+) -> JsonDict | None:
+    if not isinstance(candidate, Mapping):
         return None
     out = dict(candidate)
     manifest_path = str(out.get("manifest_path") or "").strip()
@@ -475,11 +477,11 @@ def _hydrate_incumbent_candidate(
         manifest = read_json_dict_fn(Path(manifest_path))
     except diagnostic_exceptions:
         return out
-    if not isinstance(manifest, dict):
+    if not isinstance(manifest, Mapping):
         return out
     manifest_summary = _extract_candidate_summary_from_manifest(manifest)
     merged_summary = _merge_missing_summary_fields(
-        dict(out.get("summary") or {}) if isinstance(out.get("summary"), dict) else {},
+        _dict_or_empty(out.get("summary")),
         manifest_summary,
     )
     if merged_summary:
@@ -502,14 +504,14 @@ def _resolve_incumbent_candidate(
     store: object,
     runtime_dir: Path,
     trader_type: str,
-    required_signature: dict[str, Any],
-    compare_cfg: dict[str, Any],
+    required_signature: Mapping[str, object],
+    compare_cfg: Mapping[str, object],
     build_incumbent_registry_path_fn: Callable[[Path], Path],
-    load_incumbent_registry_fn: Callable[[Path], dict[str, Any]],
+    load_incumbent_registry_fn: Callable[[Path], Mapping[str, object]],
     find_best_incumbent_model_fn: _FindBestIncumbentModelFn,
     read_json_dict_fn: _ReadJsonDictFn,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> tuple[dict[str, Any] | None, str]:
+) -> tuple[JsonDict | None, str]:
     registry_path = build_incumbent_registry_path_fn(runtime_dir)
     registry = load_incumbent_registry_fn(registry_path)
     incumbents = _dict_or_empty(registry.get("incumbents"))
@@ -541,15 +543,21 @@ def _resolve_incumbent_candidate(
         elif not formal_eligible:
             registry_rejection_reason = "registry_formal_ineligible"
 
+    weights = _dict_or_empty(compare_cfg.get("weights"))
+    compare_score_weights = {
+        str(key): float(value)
+        for key, value in weights.items()
+        if isinstance(value, (int, float))
+    } or None
     best = find_best_incumbent_model_fn(
         store,
         trader_type,
         required_signature=required_signature,
         require_quality_gate=True,
         require_evidence_gate=True,
-        compare_score_weights=(compare_cfg.get("weights") if isinstance(compare_cfg.get("weights"), dict) else None),
+        compare_score_weights=compare_score_weights,
     )
-    if isinstance(best, dict) and _incumbent_candidate_is_formal_eligible(
+    if isinstance(best, Mapping) and _incumbent_candidate_is_formal_eligible(
         best,
         read_json_dict_fn=read_json_dict_fn,
         diagnostic_exceptions=diagnostic_exceptions,
@@ -567,26 +575,26 @@ def _resolve_incumbent_candidate(
 
 def _resolve_forced_continue_candidate(
     *,
-    meta: dict[str, Any],
-    required_signature: dict[str, Any],
+    meta: Mapping[str, object],
+    required_signature: Mapping[str, object],
     safe_str_fn: _SafeStrFn,
     read_json_dict_fn: _ReadJsonDictFn,
-) -> tuple[dict[str, Any] | None, str]:
+) -> tuple[JsonDict | None, str]:
     artifact_id = safe_str_fn(meta.get("force_continue_artifact_id"))
     if not artifact_id:
         return None, "none"
     manifest_path = safe_str_fn(meta.get("force_continue_manifest_path"))
     source = safe_str_fn(meta.get("force_continue_source")) or "forced_continue_artifact"
     manifest = read_json_dict_fn(Path(manifest_path)) if manifest_path else None
-    signature = meta.get("force_continue_signature") if isinstance(meta.get("force_continue_signature"), dict) else {}
-    manifest_metadata = _dict_or_empty(manifest.get("metadata")) if isinstance(manifest, dict) else {}
-    if not signature and isinstance(manifest, dict):
+    signature = _dict_or_empty(meta.get("force_continue_signature"))
+    manifest_metadata = _dict_or_empty(manifest.get("metadata")) if isinstance(manifest, Mapping) else {}
+    if not signature and isinstance(manifest, Mapping):
         signature = _dict_or_empty(manifest_metadata.get("model_compatibility_signature"))
-    if signature and not _signature_matches(dict(signature), required_signature):
+    if signature and not _signature_matches(signature, required_signature):
         return None, "forced_continue_incompatible"
     compare_meta = manifest_metadata
-    challenger_summary = _extract_candidate_summary_from_manifest(manifest if isinstance(manifest, dict) else {})
-    compare_score = compare_meta.get("compare_score") if compare_meta.get("compare_score") is not None else None
+    challenger_summary = _extract_candidate_summary_from_manifest(manifest if isinstance(manifest, Mapping) else {})
+    compare_score = _coerce_float_or_none(compare_meta.get("compare_score"))
     candidate = {
             "artifact_id": str(artifact_id),
             "manifest_path": str(manifest_path),
@@ -604,15 +612,15 @@ def _resolve_forced_continue_candidate(
 
 def _evaluate_bootstrap_incumbent_decision(
     *,
-    incumbent_candidate: dict[str, Any] | None,
+    incumbent_candidate: Mapping[str, object] | None,
     incumbent_source: str,
-    promotion_decision: dict[str, Any],
-    challenger_summary: dict[str, Any],
-    evidence_gate: dict[str, Any],
+    promotion_decision: Mapping[str, object],
+    challenger_summary: Mapping[str, object],
+    evidence_gate: Mapping[str, object],
     training_mode: str,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     safe_float_fn: _SafeFloatFn,
-) -> dict[str, Any]:
+) -> JsonDict:
     _ = training_mode
     floor_profitability = _safe_float_or_default(safe_float_fn, meta.get("bootstrap_min_profitability"), -0.20)
     floor_max_drawdown = _safe_float_or_default(safe_float_fn, meta.get("bootstrap_min_max_drawdown"), -0.35)
@@ -661,8 +669,8 @@ def _evaluate_bootstrap_incumbent_decision(
 
 def _should_replace_bootstrap_incumbent(
     *,
-    existing_bootstrap_candidate: dict[str, Any] | None,
-    required_signature: dict[str, Any],
+    existing_bootstrap_candidate: Mapping[str, object] | None,
+    required_signature: Mapping[str, object],
     challenger_compare_score: float,
 ) -> bool:
     if not isinstance(existing_bootstrap_candidate, dict):
@@ -680,9 +688,9 @@ def _resolve_shadow_reset_policy(
     *,
     history_path: Path,
     trader_type: str,
-    incumbent_candidate: dict[str, Any] | None,
+    incumbent_candidate: Mapping[str, object] | None,
     current_fine_symbols: list[str],
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     safe_int_fn: _SafeIntFn,
     safe_float_fn: _SafeFloatFn,
     clamp_unit_float_fn: _ClampUnitFloatFn,
@@ -692,7 +700,7 @@ def _resolve_shadow_reset_policy(
     read_json_dict_fn: _ReadJsonDictFn,
     load_selection_symbols_from_artifact_fn: _LoadSelectionSymbolsFromArtifactFn,
     compute_symbol_set_overlap_ratio_fn: _ComputeSymbolSetOverlapRatioFn,
-) -> dict[str, Any]:
+) -> JsonDict:
     enabled = bool(meta.get("shadow_reset_enabled", False))
     forced = bool(meta.get("force_shadow_reset_candidate", False))
     min_spacing_runs = max(1, _safe_int_or_default(safe_int_fn, meta.get("shadow_reset_min_spacing_runs"), 4))

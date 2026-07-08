@@ -11,13 +11,26 @@ import functools
 import re
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
 
 from share.types import DataType as GapDataType
 from share.exceptions import GapAnalysisException
 from zservices.data.gap_analysis.types import GapInfo, JsonDict
+
+
+def _to_iso_date(value: str | None) -> str | None:
+    s = str(value or "").strip()
+    if not s:
+        return None
+    if "-" in s and len(s) >= 10:
+        return s[:10]
+    s = s.replace("-", "")
+    if len(s) >= 8 and s[:8].isdigit():
+        s = s[:8]
+        return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
+    return None
 
 
 class GapAnalysisDetectionMixin:
@@ -123,6 +136,95 @@ class GapAnalysisDetectionMixin:
             self.logger.warning(f"检测标的{symbol}缺口时出错: {e}", extra={"trace_id": trace_id})
         return gaps
 
+    def _get_symbol_based_existing_dates(
+        self,
+        *,
+        mm: Any,
+        symbol: str,
+        data_type: GapDataType,
+        start_date: str,
+        end_date: str,
+    ) -> list[str] | None:
+        index_cache = getattr(self, "_ssot_symbol_metadata_cache", None)
+        if not isinstance(index_cache, dict):
+            index_cache = {}
+            setattr(self, "_ssot_symbol_metadata_cache", index_cache)
+        entry = index_cache.get(data_type.value)
+        if not isinstance(entry, dict):
+            entry = mm.get_index_mapping(data_type)
+            index_cache[data_type.value] = entry
+        symbol_entry = entry.get(symbol) if isinstance(entry, dict) else None
+        if not symbol_entry or symbol_entry.get("downloaded") is False:
+            return []
+
+        s0 = _to_iso_date(symbol_entry.get("start_date"))
+        s1 = _to_iso_date(symbol_entry.get("end_date"))
+        if not s0 or not s1:
+            return []
+
+        eff_start = max(start_date, s0)
+        eff_end = min(end_date, s1)
+        if eff_start > eff_end:
+            return []
+        return self.get_expected_dates(data_type, eff_start, eff_end)
+
+    def _get_date_existing_dates(
+        self,
+        *,
+        mm: Any,
+        data_type: GapDataType,
+        start_date: str,
+        end_date: str,
+        cache: dict[tuple[str, str, str, str], list[str]],
+        cache_key: tuple[str, str, str, str],
+    ) -> list[str]:
+        mm.load(data_type)
+        md = getattr(mm, "_cache", {}).get(data_type.value, {}) or {}
+        idx = md.get("date_index", {}) or {}
+        keys = [
+            k
+            for k, v in idx.items()
+            if isinstance(k, str) and not (isinstance(v, dict) and v.get("downloaded") is False)
+        ]
+        out = sorted({iso for k in keys if (iso := _to_iso_date(k)) and start_date <= iso <= end_date})
+        cache[cache_key] = out
+        return list(out)
+
+    def _get_global_versioned_existing_dates(
+        self,
+        *,
+        mm: Any,
+        data_type: GapDataType,
+        start_date: str,
+        end_date: str,
+        cache: dict[tuple[str, str, str, str], list[str]],
+        cache_key: tuple[str, str, str, str],
+    ) -> list[str]:
+        mm.load(data_type)
+        md = getattr(mm, "_cache", {}).get(data_type.value, {}) or {}
+        idx = md.get("version_index", {}) or {}
+
+        if data_type == GapDataType.MACRO:
+            keys = [
+                k
+                for k, v in idx.items()
+                if isinstance(k, str) and not (isinstance(v, dict) and v.get("downloaded") is False)
+            ]
+            out = sorted({iso for k in keys if (iso := _to_iso_date(k)) and start_date <= iso <= end_date})
+            cache[cache_key] = out
+            return list(out)
+
+        has_any = False
+        if isinstance(idx, dict):
+            for v in idx.values():
+                if isinstance(v, dict) and v.get("downloaded") is False:
+                    continue
+                has_any = True
+                break
+        out = self.get_expected_dates(data_type, start_date, end_date) if has_any else []
+        cache[cache_key] = out
+        return list(out)
+
     def get_existing_dates(
         self, symbol: str, data_type: GapDataType, start_date: str, end_date: str
     ) -> list[str] | None:
@@ -134,19 +236,6 @@ class GapAnalysisDetectionMixin:
 
         ✅ Phase 1.2: 元数据不可用时返回 None，而非空列表
         """
-
-        def _to_iso(v: str | None) -> str | None:
-            s = str(v or "").strip()
-            if not s:
-                return None
-            if "-" in s and len(s) >= 10:
-                return s[:10]
-            s = s.replace("-", "")
-            if len(s) >= 8 and s[:8].isdigit():
-                s = s[:8]
-                return f"{s[:4]}-{s[4:6]}-{s[6:8]}"
-            return None
-
         mm = getattr(self, "metadata_manager", None)
         if mm is None:
             return None
@@ -156,29 +245,13 @@ class GapAnalysisDetectionMixin:
             mode = getattr(mm, "_get_storage_mode")(data_type)
 
             if mode in {"symbol_based", "event_based"}:
-                index_cache = getattr(self, "_ssot_symbol_metadata_cache", None)
-                if not isinstance(index_cache, dict):
-                    index_cache = {}
-                    setattr(self, "_ssot_symbol_metadata_cache", index_cache)
-                entry = index_cache.get(data_type.value)
-                if not isinstance(entry, dict):
-                    entry = mm.get_index_mapping(data_type)
-                    index_cache[data_type.value] = entry
-                symbol_entry = entry.get(symbol) if isinstance(entry, dict) else None
-                if not symbol_entry or symbol_entry.get("downloaded") is False:
-                    return []
-
-                s0 = _to_iso(symbol_entry.get("start_date"))
-                s1 = _to_iso(symbol_entry.get("end_date"))
-                if not s0 or not s1:
-                    return []
-
-                eff_start = max(start_date, s0)
-                eff_end = min(end_date, s1)
-                if eff_start > eff_end:
-                    return []
-                # 语义与旧实现一致：假设区间内连续存在（无法感知 CSV 内部孔洞）
-                return self.get_expected_dates(data_type, eff_start, eff_end)
+                return self._get_symbol_based_existing_dates(
+                    mm=mm,
+                    symbol=symbol,
+                    data_type=data_type,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
 
             # date_based/period_based/global_versioned：existing_dates 对所有 symbol 相同；用实例缓存避免重复构建。
             cache_key = (data_type.value, start_date, end_date, mode)
@@ -189,46 +262,28 @@ class GapAnalysisDetectionMixin:
             if cache_key in cache:
                 return list(cache[cache_key])
 
-            mm.load(data_type)
-            md = getattr(mm, "_cache", {}).get(data_type.value, {}) or {}
-
             if mode in {"date_based", "period_based"}:
-                idx = md.get("date_index", {}) or {}
-                keys = [
-                    k
-                    for k, v in idx.items()
-                    if isinstance(k, str) and not (isinstance(v, dict) and v.get("downloaded") is False)
-                ]
-                out = sorted({iso for k in keys if (iso := _to_iso(k)) and start_date <= iso <= end_date})
-                cache[cache_key] = out
-                return list(out)
+                return self._get_date_existing_dates(
+                    mm=mm,
+                    data_type=data_type,
+                    start_date=start_date,
+                    end_date=end_date,
+                    cache=cache,
+                    cache_key=cache_key,
+                )
 
             if mode == "global_versioned":
                 # 语义约束：
                 # - MACRO：按日期版本（YYYYMMDD）视作“日快照”，可做交易日缺口判断；
                 # - STOCK_BASIC：变化慢，缺口分析只关心“是否存在任一版本”，不按交易日判缺口，避免产生虚假缺口。
-                idx = md.get("version_index", {}) or {}
-
-                if data_type == GapDataType.MACRO:
-                    keys = [
-                        k
-                        for k, v in idx.items()
-                        if isinstance(k, str) and not (isinstance(v, dict) and v.get("downloaded") is False)
-                    ]
-                    out = sorted({iso for k in keys if (iso := _to_iso(k)) and start_date <= iso <= end_date})
-                    cache[cache_key] = out
-                    return list(out)
-
-                has_any = False
-                if isinstance(idx, dict):
-                    for v in idx.values():
-                        if isinstance(v, dict) and v.get("downloaded") is False:
-                            continue
-                        has_any = True
-                        break
-                out = self.get_expected_dates(data_type, start_date, end_date) if has_any else []
-                cache[cache_key] = out
-                return list(out)
+                return self._get_global_versioned_existing_dates(
+                    mm=mm,
+                    data_type=data_type,
+                    start_date=start_date,
+                    end_date=end_date,
+                    cache=cache,
+                    cache_key=cache_key,
+                )
 
             return None
         except (RuntimeError, KeyError, TypeError, ValueError, AttributeError) as e:

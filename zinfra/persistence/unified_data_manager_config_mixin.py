@@ -39,6 +39,75 @@ class IndicatorBatchAdapter(Protocol):
     def calculate_batch_indicators(self, **kwargs: object) -> dict[str, object]: ...
 
 
+class _TechnicalIndicatorsAdapter:
+    def __init__(
+        self,
+        calculator: object | None,
+    ) -> None:
+        self._calculator = calculator
+
+    def calculate_indicators(
+        self,
+        data: pd.DataFrame,
+        configs: object,
+        symbol: object | None = None,
+        use_cache: bool = True,
+    ) -> pd.DataFrame:
+        _ = symbol
+        _ = use_cache
+        params = configs if isinstance(configs, dict) else {}
+        calculator = self._calculator
+        if calculator is not None and hasattr(calculator, "calculate_indicators"):
+            result_data = calculator.calculate_indicators(data, params)
+            return result_data if isinstance(result_data, pd.DataFrame) else data
+        if isinstance(calculator, IIndicatorCalculator):
+            input_data: dict[str, Any] = {"data": data}
+            result = calculator.batch_calculate(
+                indicators=list(params.keys()),
+                data=input_data,
+                params=cast(dict[str, dict[str, Any]], params),
+            )
+            result_data = result.get("data")
+            return result_data if isinstance(result_data, pd.DataFrame) else data
+        return data
+
+    def add_basic_indicators(self, data: pd.DataFrame) -> pd.DataFrame:
+        default_configs = {
+            "ma": {"periods": [5, 10, 20, 60]},
+            "rsi": {"period": 14},
+            "macd": {"fast": 12, "slow": 26, "signal": 9},
+        }
+        return self.calculate_indicators(data, default_configs)
+
+    def calculate_batch_indicators(self, **kwargs: object) -> dict[str, object]:
+        data = kwargs.get("data")
+        configs = kwargs.get("configs") or {}
+        if not isinstance(data, pd.DataFrame):
+            return {}
+        result = self.calculate_indicators(data, configs)
+        return {"data": result}
+
+
+class _DummyIndicators:
+    def calculate_indicators(
+        self,
+        data: pd.DataFrame,
+        configs: object,
+        symbol: object | None = None,
+        use_cache: bool = True,
+    ) -> pd.DataFrame:
+        _ = configs
+        _ = symbol
+        _ = use_cache
+        return data
+
+    def add_basic_indicators(self, data: pd.DataFrame) -> pd.DataFrame:
+        return data
+
+    def calculate_batch_indicators(self, **kwargs: object) -> dict[str, object]:
+        return {}
+
+
 class UnifiedDataManagerConfigMixin:
     if TYPE_CHECKING:
         _config: dict[str, Any]
@@ -174,6 +243,90 @@ class UnifiedDataManagerConfigMixin:
             self.logger.error("创建 Tushare 加载器失败 %s", e)
             return None
 
+    def _resolve_storage_paths(self, **kwargs: object) -> tuple[str, str]:
+        base_path_arg = kwargs.get("base_path")
+        cache_dir_arg = kwargs.get("cache_dir")
+        base_path = base_path_arg if isinstance(base_path_arg, str) else None
+        cache_dir = cache_dir_arg if isinstance(cache_dir_arg, str) else None
+
+        configured_base_path = self.get_config_value("base_path", "temp/unified_data_manager")
+        configured_cache_dir = self.get_config_value(
+            "cache_dir",
+            "temp/cache/unified_data_manager",
+        )
+        resolved_base_path = base_path or (
+            configured_base_path if isinstance(configured_base_path, str) else "temp/unified_data_manager"
+        )
+        resolved_cache_dir = cache_dir or (
+            configured_cache_dir if isinstance(configured_cache_dir, str) else "temp/cache/unified_data_manager"
+        )
+        return resolved_base_path, resolved_cache_dir
+
+    def _initialize_data_loader(self, data_loader: object | None) -> None:
+        if data_loader is not None:
+            self.data_loader = data_loader
+            return
+
+        if hasattr(self, "_initializing_loader"):
+            self.logger.warning("检测到数据加载器初始化递归，使用默认配置")
+            self.data_loader = None
+            return
+
+        self._initializing_loader = True
+        try:
+            from zinfra.config.data_source_helper import DataSourceHelper
+            from zinfra.persistence.data_loader_factory import get_data_loader_factory
+
+            preferred_source = DataSourceHelper.get_preferred_data_source("stock_basic")
+            self.logger.info("UnifiedDataManager使用数据源 %s", preferred_source)
+
+            try:
+                factory = get_data_loader_factory()
+                self.data_loader = factory.get_loader(preferred_source)
+
+                if self.data_loader is None:
+                    available_loaders = factory.get_available_loaders()
+                    if available_loaders:
+                        fallback_source = available_loaders[0]
+                        self.logger.info("首选数据源不可用，使用备用数据源 %s", fallback_source)
+                        self.data_loader = factory.get_loader(fallback_source)
+
+                if self.data_loader is not None:
+                    loader_name = type(self.data_loader).__name__
+                    self.logger.info("成功通过DataLoaderFactory创建数据加载器 %s", loader_name)
+                else:
+                    self.logger.warning("DataLoaderFactory无法创建任何数据加载器")
+
+            except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
+                self.logger.warning("通过DataLoaderFactory创建数据加载器失败 %s，将使用None", e)
+                self.data_loader = None
+
+        finally:
+            if hasattr(self, "_initializing_loader"):
+                delattr(self, "_initializing_loader")
+
+    def _initialize_cache_manager(self) -> None:
+        from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+
+        cache_strategy_manager = get_cache_strategy_manager()
+        cache_manager = cache_strategy_manager.get_cache_manager("data")
+        if cache_manager is None:
+            raise RuntimeError("cache strategy manager returned None for 'data' cache manager")
+        self.cache = cache_manager
+
+    def _resolve_indicator_calculator(self) -> object | None:
+        try:
+            from zinfra.di.bootstrap import get_container
+
+            container = get_container()
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
+            return None
+
+        try:
+            return container.try_resolve(IIndicatorCalculator)
+        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
+            return None
+
     def _initialize(
         self,
         **kwargs: object,
@@ -187,87 +340,17 @@ class UnifiedDataManagerConfigMixin:
             **kwargs: 其他初始化参数
 
         """
-        base_path_arg = kwargs.get("base_path")
-        cache_dir_arg = kwargs.get("cache_dir")
         data_loader = kwargs.get("data_loader")
-        base_path = base_path_arg if isinstance(base_path_arg, str) else None
-        cache_dir = cache_dir_arg if isinstance(cache_dir_arg, str) else None
-
-        configured_base_path = self.get_config_value("base_path", "temp/unified_data_manager")
-        configured_cache_dir = self.get_config_value(
-            "cache_dir",
-            "temp/cache/unified_data_manager",
-        )
-        self.base_path = base_path or (
-            configured_base_path if isinstance(configured_base_path, str) else "temp/unified_data_manager"
-        )
-        self.cache_dir = cache_dir or (
-            configured_cache_dir if isinstance(configured_cache_dir, str) else "temp/cache/unified_data_manager"
-        )
-
-        # 初始化数据加载器（回测功能）
-        if data_loader is None:
-            # 添加递归防护机制
-            if hasattr(self, "_initializing_loader"):
-                self.logger.warning("检测到数据加载器初始化递归，使用默认配置")
-                self.data_loader = None
-                return
-
-            self._initializing_loader = True
-            try:
-                # 延迟导入以避免循环导入
-                from zinfra.config.data_source_helper import DataSourceHelper
-                from zinfra.persistence.data_loader_factory import get_data_loader_factory
-
-                # 从配置中获取首选数据源，避免硬编码
-                preferred_source = DataSourceHelper.get_preferred_data_source("stock_basic")
-                self.logger.info("UnifiedDataManager使用数据源 %s", preferred_source)
-
-                # 使用DataLoaderFactory创建数据加载器实例，避免循环依赖
-                try:
-                    factory = get_data_loader_factory()
-                    # 尝试使用首选数据源创建加载器
-                    self.data_loader = factory.get_loader(preferred_source)
-
-                    # 如果首选数据源不可用，尝试其他可用的加载器
-                    if self.data_loader is None:
-                        available_loaders = factory.get_available_loaders()
-                        if available_loaders:
-                            fallback_source = available_loaders[0]
-                            self.logger.info("首选数据源不可用，使用备用数据源 %s", fallback_source)
-                            self.data_loader = factory.get_loader(fallback_source)
-
-                    if self.data_loader is not None:
-                        loader_name = type(self.data_loader).__name__
-                        self.logger.info("成功通过DataLoaderFactory创建数据加载器 %s", loader_name)
-                    else:
-                        self.logger.warning("DataLoaderFactory无法创建任何数据加载器")
-
-                except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-                    self.logger.warning("通过DataLoaderFactory创建数据加载器失败 %s，将使用None", e)
-                    self.data_loader = None
-
-            finally:
-                # 确保清理递归防护标志
-                if hasattr(self, "_initializing_loader"):
-                    delattr(self, "_initializing_loader")
-        else:
-            self.data_loader = data_loader
+        self.base_path, self.cache_dir = self._resolve_storage_paths(**kwargs)
+        self._initialize_data_loader(data_loader)
 
         # 初始化技术指标管理器（延迟加载）
         self._technical_indicators = None
 
         # 缓存管理
-        from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
-
-        cache_strategy_manager = get_cache_strategy_manager()
-
         # SSOT: 生产链路直接依赖 ICacheManager（share.interfaces.i_cache_manager）
         # 迁移原则：不再通过 dict-like shim 扩大导入面/兼容面；缺失时 fail-fast 暴露问题。
-        cache_manager = cache_strategy_manager.get_cache_manager("data")
-        if cache_manager is None:
-            raise RuntimeError("cache strategy manager returned None for 'data' cache manager")
-        self.cache = cache_manager
+        self._initialize_cache_manager()
 
         # cache_metadata 保持为本地 dict + cache_metadata.json 落盘，不与 ICacheManager 混用。
         # 原因：避免"缓存实现 + 元数据落盘"双重入口叠加带来的脑裂与隐式行为。
@@ -371,68 +454,7 @@ class UnifiedDataManagerConfigMixin:
         try:
             # 分层强约束：zinfra 禁止通过动态导入/字符串导入绕过 Import Linter。
             # 指标能力应由上层通过主 DI 容器注册 IIndicatorCalculator 提供。
-            indicator_calculator = None
-            try:
-                from zinfra.di.bootstrap import get_container
-
-                container = get_container()
-            except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
-                container = None
-
-            if container is not None:
-                try:
-                    indicator_calculator = container.try_resolve(IIndicatorCalculator)
-                except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
-                    indicator_calculator = None
-
-            class _TechnicalIndicatorsAdapter:
-                def __init__(
-                    self,
-                    calculator: object | None,
-                ) -> None:
-                    self._calculator = calculator
-
-                def calculate_indicators(
-                    self,
-                    data: pd.DataFrame,
-                    configs: object,
-                    symbol: object | None = None,
-                    use_cache: bool = True,
-                ) -> pd.DataFrame:
-                    _ = symbol
-                    _ = use_cache
-                    params = configs if isinstance(configs, dict) else {}
-                    calculator = self._calculator
-                    if calculator is not None and hasattr(calculator, "calculate_indicators"):
-                        result_data = calculator.calculate_indicators(data, params)
-                        return result_data if isinstance(result_data, pd.DataFrame) else data
-                    if isinstance(calculator, IIndicatorCalculator):
-                        input_data: dict[str, Any] = {"data": data}
-                        result = calculator.batch_calculate(
-                            indicators=list(params.keys()),
-                            data=input_data,
-                            params=cast(dict[str, dict[str, Any]], params),
-                        )
-                        result_data = result.get("data")
-                        return result_data if isinstance(result_data, pd.DataFrame) else data
-                    return data
-
-                def add_basic_indicators(self, data: pd.DataFrame) -> pd.DataFrame:
-                    default_configs = {
-                        "ma": {"periods": [5, 10, 20, 60]},
-                        "rsi": {"period": 14},
-                        "macd": {"fast": 12, "slow": 26, "signal": 9},
-                    }
-                    return self.calculate_indicators(data, default_configs)
-
-                def calculate_batch_indicators(self, **kwargs: object) -> dict[str, object]:
-                    data = kwargs.get("data")
-                    configs = kwargs.get("configs") or {}
-                    if not isinstance(data, pd.DataFrame):
-                        return {}
-                    result = self.calculate_indicators(data, configs)
-                    return {"data": result}
-
+            indicator_calculator = self._resolve_indicator_calculator()
             if indicator_calculator is None:
                 self.logger.warning("IIndicatorCalculator 未注册，使用 DummyIndicators")
 
@@ -442,27 +464,7 @@ class UnifiedDataManagerConfigMixin:
 
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning("技术指标初始化失败，使用 DummyIndicators: %s", e)
-
-            class DummyIndicators:
-                def calculate_indicators(
-                    self,
-                    data: pd.DataFrame,
-                    configs: object,
-                    symbol: object | None = None,
-                    use_cache: bool = True,
-                ) -> pd.DataFrame:
-                    _ = configs
-                    _ = symbol
-                    _ = use_cache
-                    return data
-
-                def add_basic_indicators(self, data: pd.DataFrame) -> pd.DataFrame:
-                    return data
-
-                def calculate_batch_indicators(self, **kwargs: object) -> dict[str, object]:
-                    return {}
-
-            self._technical_indicators = DummyIndicators()
+            self._technical_indicators = _DummyIndicators()
 
     @property
     def technical_indicators(self) -> IndicatorBatchAdapter:

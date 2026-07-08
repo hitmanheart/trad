@@ -42,6 +42,34 @@ def test_generate_review_readout_artifact_dispatches_to_requested_generator(
     ]
 
 
+def test_generate_review_readout_artifact_dispatches_trading_plan_brief(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+
+    def _fake_generator(**kwargs: Any) -> dict[str, Any]:
+        calls.append(dict(kwargs))
+        return {"status": "ok", "source": "brief"}
+
+    monkeypatch.setattr(index_service, "generate_trading_plan_briefing_report", _fake_generator)
+
+    out = index_service.generate_review_readout_artifact(
+        artifact_kind="trading_plan_brief",
+        plan_root="reports/trader_plans",
+        output_root="runtime_data/test",
+        write=True,
+    )
+
+    assert out == {"status": "ok", "source": "brief"}
+    assert calls == [
+        {
+            "plan_root": "reports/trader_plans",
+            "output_root": "runtime_data/test",
+            "write": True,
+        }
+    ]
+
+
 def test_generate_review_readout_artifact_rejects_unknown_kind() -> None:
     with pytest.raises(ValueError, match="unsupported_review_readout_artifact_kind"):
         index_service.generate_review_readout_artifact(artifact_kind="unknown")

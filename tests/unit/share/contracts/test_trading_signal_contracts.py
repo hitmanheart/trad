@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/share/contracts/test_trading_signal_contracts.py
 文件名：test_trading_signal_contracts.py
-文件职责：保护交易信号转订单共享契约入口与 zinfra 兼容 re-export。
+文件职责：保护交易信号转订单共享契约入口，并防止 zinfra 旧入口回流。
 """
 
 from __future__ import annotations
@@ -9,17 +9,13 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import zinfra.persistence.structures as legacy_structures
 from share.contracts import MarketSnapshot, OrderRequest, OrderSide, Signal
 from share.contracts.trading_signal_contracts import (
     MarketSnapshot as DirectMarketSnapshot,
     OrderRequest as DirectOrderRequest,
     OrderSide as DirectOrderSide,
     Signal as DirectSignal,
-)
-from zinfra.persistence.structures import (
-    OrderRequest as LegacyOrderRequest,
-    OrderSide as LegacyOrderSide,
-    Signal as LegacySignal,
 )
 
 
@@ -30,10 +26,10 @@ def test_trading_signal_contracts_are_exported_from_share_contracts() -> None:
     assert MarketSnapshot is DirectMarketSnapshot
 
 
-def test_legacy_zinfra_structures_reexport_same_trading_signal_contracts() -> None:
-    assert LegacySignal is DirectSignal
-    assert LegacyOrderRequest is DirectOrderRequest
-    assert LegacyOrderSide is DirectOrderSide
+def test_zinfra_structures_no_longer_reexports_trading_signal_contracts() -> None:
+    assert not hasattr(legacy_structures, "Signal")
+    assert not hasattr(legacy_structures, "OrderRequest")
+    assert not hasattr(legacy_structures, "OrderSide")
 
 
 def test_trading_signal_contracts_keep_minimal_order_semantics() -> None:
@@ -54,6 +50,7 @@ def test_production_code_does_not_import_trading_signal_contracts_from_zinfra() 
     forbidden_names = {"OrderRequest", "OrderSide", "Signal"}
     scan_roots = [
         root / "share",
+        root / "backtest",
         root / "strategies",
         root / "tools",
         root / "zcore",

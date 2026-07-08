@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
 from typing import Any, cast
 
@@ -23,6 +24,7 @@ _MODEL_GATE_VERSION_V1 = "rl_model_gate_v1"
 _MODEL_GATE_VERSION_V2 = "rl_model_gate_v2"
 _BUSINESS_ADVISORY_VERSION_V1 = "rl_business_advisory_v1"
 READONLY_PROMOTION_EXCEPTIONS = (TypeError, ValueError, OverflowError, AttributeError, KeyError)
+JsonDict = dict[str, object]
 
 
 def _safe_float(v: object, default: float) -> float:
@@ -34,9 +36,13 @@ def _safe_float(v: object, default: float) -> float:
         return float(default)
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return value
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _as_dict(value: object) -> JsonDict:
+    if isinstance(value, Mapping):
+        return dict(value)
     return {}
 
 
@@ -50,7 +56,7 @@ def _parse_iso_date(raw: object) -> date | None:
         return None
 
 
-def _resolve_compare_config(meta: object) -> dict[str, Any]:
+def _resolve_compare_config(meta: object) -> JsonDict:
     meta = _as_dict(meta)
     weights_raw = _as_dict(meta.get("compare_score_weights"))
     weights = {
@@ -69,25 +75,25 @@ def _resolve_compare_config(meta: object) -> dict[str, Any]:
     }
 
 
-def _build_compare_formula_payload(compare_cfg: dict[str, Any]) -> dict[str, Any]:
+def _build_compare_formula_payload(compare_cfg: Mapping[str, object]) -> JsonDict:
     return {
         "type": "weighted_score_v1",
-        "weights": dict(compare_cfg.get("weights") or {}),
+        "weights": _as_dict(compare_cfg.get("weights")),
         "win_rate_metric_name": "positive_day_rate",
         "trade_win_rate_metric_name": "trade_win_rate",
-        "min_improvement_threshold": float(compare_cfg.get("min_improvement_threshold") or 0.0),
-        "max_drawdown_degrade_tolerance": float(compare_cfg.get("max_drawdown_degrade_tolerance") or 0.0),
-        "turnover_cost_degrade_tolerance": float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0),
+        "min_improvement_threshold": _safe_float(compare_cfg.get("min_improvement_threshold"), 0.0),
+        "max_drawdown_degrade_tolerance": _safe_float(compare_cfg.get("max_drawdown_degrade_tolerance"), 0.0),
+        "turnover_cost_degrade_tolerance": _safe_float(compare_cfg.get("turnover_cost_degrade_tolerance"), 0.0),
     }
 
 
 def _build_eval_compare_summary(
     *,
-    eval_metrics: dict[str, Any],
+    eval_metrics: Mapping[str, object],
     quality_passed: bool,
-    evidence_gate: dict[str, Any],
-) -> dict[str, Any]:
-    eval_metrics = eval_metrics if isinstance(eval_metrics, dict) else {}
+    evidence_gate: Mapping[str, object],
+) -> JsonDict:
+    eval_metrics = eval_metrics if isinstance(eval_metrics, Mapping) else {}
     cost_diag = _as_dict(eval_metrics.get("cost_diagnostics"))
     action_diag = _as_dict(eval_metrics.get("action_diagnostics"))
     fee_ratio = _as_dict(cost_diag.get("estimated_fees_ratio_of_notional"))
@@ -114,21 +120,21 @@ def _build_eval_compare_summary(
             else:
                 errors.append("turnover_cost_ratio_missing_from_cost_diagnostics")
         else:
-            turnover_cost_ratio = float(fee_ratio_value)
+            turnover_cost_ratio = _safe_float(fee_ratio_value, 0.0)
             turnover_cost_ratio_source = (
                 "cost_diagnostics.estimated_fees_ratio_of_notional.realistic_with_min_commission"
             )
     except READONLY_PROMOTION_EXCEPTIONS as exc:
         errors.append(f"turnover_cost_ratio_parse_failed:{exc}")
     cost_diag_status = str(cost_diag.get("status") or ("missing" if not cost_diag else "ready"))
-    cost_diag_errors = [str(x) for x in list(cost_diag.get("errors") or []) if str(x)]
+    cost_diag_errors = [str(x) for x in _list_or_empty(cost_diag.get("errors")) if str(x)]
     action_diag_state = _as_dict(action_diag.get("diagnostics_state"))
     action_diag_status = str(
         action_diag_state.get("status")
         or action_diag.get("status")
         or ("missing" if not action_diag else "ready")
     )
-    action_diag_errors = [str(x) for x in list(action_diag.get("errors") or []) if str(x)]
+    action_diag_errors = [str(x) for x in _list_or_empty(action_diag.get("errors")) if str(x)]
     if cost_diag_status not in {"ready", "not_applicable"}:
         notes.append(f"cost_diagnostics_status={cost_diag_status}")
     if action_diag_status not in {"ready", "not_applicable"}:
@@ -160,7 +166,7 @@ def _build_eval_compare_summary(
         else "ready"
     )
     return {
-        "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
+        "profitability_mean": _safe_float(eval_metrics.get("profitability_mean"), 0.0),
         "profitability_after_fee": (
             float(profitability_after_fee) if isinstance(profitability_after_fee, (int, float)) else None
         ),
@@ -171,16 +177,16 @@ def _build_eval_compare_summary(
             else eval_metrics.get("profit_factor"),
             0.0,
         ),
-        "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
-        "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
-        "win_rate_mean": float(eval_metrics.get("win_rate_mean") or 0.0),
+        "risk_adjusted_return_mean": _safe_float(eval_metrics.get("risk_adjusted_return_mean"), 0.0),
+        "max_drawdown_mean": _safe_float(eval_metrics.get("max_drawdown_mean"), 0.0),
+        "win_rate_mean": _safe_float(eval_metrics.get("win_rate_mean"), 0.0),
         "positive_day_rate_mean": _safe_float(
             eval_metrics.get("positive_day_rate_mean")
             if eval_metrics.get("positive_day_rate_mean") is not None
             else eval_metrics.get("win_rate_mean"),
             0.0,
         ),
-        "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
+        "trade_win_rate_mean": _safe_float(eval_metrics.get("trade_win_rate_mean"), 0.0),
         "turnover_cost_ratio": float(turnover_cost_ratio),
         "turnover_cost_ratio_source": str(turnover_cost_ratio_source),
         "quality_gate_passed": bool(quality_passed),
@@ -257,7 +263,7 @@ def _compute_compare_score_with_details(summary: object, compare_cfg: object) ->
     )
 
 
-def _compute_compare_score(summary: dict[str, Any], compare_cfg: dict[str, Any]) -> float:
+def _compute_compare_score(summary: Mapping[str, object], compare_cfg: Mapping[str, object]) -> float:
     score, _ = _compute_compare_score_with_details(summary, compare_cfg)
     return float(score)
 
@@ -291,8 +297,8 @@ def _normalize_training_release_lane(raw: object) -> str:
     return ""
 
 
-def _is_registry_write_diagnostic_only(runtime_metadata: dict[str, Any] | None) -> bool:
-    meta = runtime_metadata if isinstance(runtime_metadata, dict) else {}
+def _is_registry_write_diagnostic_only(runtime_metadata: Mapping[str, object] | None) -> bool:
+    meta = runtime_metadata if isinstance(runtime_metadata, Mapping) else {}
     request_purpose = str(meta.get("request_purpose") or "").strip().lower()
     schedule_meta = _as_dict(meta.get("__schedule_meta__"))
     diagnostic_kind = str(
@@ -337,16 +343,16 @@ def _resolve_window_score_range(
 
 def _evaluate_max_drawdown_gate(
     *,
-    challenger_summary: dict[str, Any],
-    incumbent_summary: dict[str, Any],
-    compare_cfg: dict[str, Any],
-    gate_profile: dict[str, Any],
+    challenger_summary: Mapping[str, object],
+    incumbent_summary: Mapping[str, object],
+    compare_cfg: Mapping[str, object],
+    gate_profile: Mapping[str, object],
     primary_window_profitability_delta: float,
     secondary_window_profitability_delta: float,
     tertiary_window_profitability_delta: float,
     risk_adjusted_return_delta: float,
     challenger_primary_window_rar: float,
-) -> dict[str, Any]:
+) -> JsonDict:
     compensation = _as_dict(gate_profile.get("max_drawdown_compensation"))
     legacy_tol = _safe_float(compare_cfg.get("max_drawdown_degrade_tolerance"), 0.0)
     allow_compensation = bool(compensation.get("allow_compensation", True))
@@ -430,15 +436,15 @@ def _evaluate_max_drawdown_gate(
 
 def _evaluate_summary_max_drawdown_gate(
     *,
-    challenger_summary: dict[str, Any],
-    incumbent_summary: dict[str, Any],
-    compare_cfg: dict[str, Any],
-    gate_profile: dict[str, Any],
+    challenger_summary: Mapping[str, object],
+    incumbent_summary: Mapping[str, object],
+    compare_cfg: Mapping[str, object],
+    gate_profile: Mapping[str, object],
     rolling_20d_profitability_delta: float | None,
     profitability_delta: float,
     risk_adjusted_return_delta: float,
     challenger_rar: float,
-) -> dict[str, Any]:
+) -> JsonDict:
     compensation = _as_dict(gate_profile.get("max_drawdown_compensation"))
     legacy_tol = _safe_float(compare_cfg.get("max_drawdown_degrade_tolerance"), 0.0)
     allow_compensation = bool(compensation.get("allow_compensation", True))
@@ -522,7 +528,11 @@ def _append_unique_reason(reasons: list[str], reason: str) -> None:
         reasons.append(value)
 
 
-def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_gate_version: str | None) -> dict[str, Any]:
+def _resolve_model_gate_profile(
+    *,
+    challenger_summary: Mapping[str, object],
+    release_gate_version: str | None,
+) -> JsonDict:
     trader_type = _normalize_trader_type((challenger_summary or {}).get("trader_type"))
     requested_version_raw = str(release_gate_version or "").strip()
     requested_version = _MODEL_GATE_VERSION_V1 if requested_version_raw == _MODEL_GATE_VERSION_V1 else _MODEL_GATE_VERSION_V2
@@ -534,7 +544,7 @@ def _resolve_model_gate_profile(*, challenger_summary: dict[str, Any], release_g
         "recent_profitability_after_fee_severe_floor": -0.10,
         "win_rate_delta_floor": -0.03,
     }
-    profile_map: dict[str, dict[str, Any]] = {
+    profile_map: dict[str, JsonDict] = {
         "stable": {
             "profile_id": "stable_model_gate_v1" if use_v1 else "stable_model_gate_v2",
             "score_weights": {
@@ -789,7 +799,7 @@ def _resolve_window_eval_summary(
     window_key: str,
     *,
     prefer_band: bool = False,
-) -> tuple[float | None, str, dict[str, Any]]:
+) -> tuple[float | None, str, JsonDict]:
     summary = _as_dict(summary)
     summaries_key = (
         "trader_window_band_eval_summaries"
@@ -826,7 +836,7 @@ def _resolve_window_eval_metric(
     fallback_summary_key: str | None = None,
     default: float = 0.0,
     prefer_band: bool = False,
-) -> tuple[float, str, dict[str, Any]]:
+) -> tuple[float, str, JsonDict]:
     summary = _as_dict(summary)
     summaries_key = (
         "trader_window_band_eval_summaries"
@@ -871,7 +881,7 @@ def _resolve_band_member_days(window_key: str) -> tuple[int, ...]:
     return tuple(mapping.get(str(window_key), ()))
 
 
-def _build_band_summary_from_raw_windows(summary: object, *, window_key: str) -> dict[str, Any]:
+def _build_band_summary_from_raw_windows(summary: object, *, window_key: str) -> JsonDict:
     summary = _as_dict(summary)
     member_days = _resolve_band_member_days(window_key)
     if not member_days:
@@ -890,7 +900,7 @@ def _build_band_summary_from_raw_windows(summary: object, *, window_key: str) ->
         "trade_win_rate_mean",
         "turnover_cost_ratio",
     )
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "label": str(window_key),
         "window_days": int(member_days[len(member_days) // 2]),
         "min_window_days": int(member_days[0]),
@@ -927,10 +937,10 @@ def _is_rolling_20d_profitability_source(source: str) -> bool:
 
 def _build_model_gate_metric_breakdown(
     *,
-    challenger_summary: dict[str, Any],
-    incumbent_summary: dict[str, Any],
+    challenger_summary: Mapping[str, object],
+    incumbent_summary: Mapping[str, object],
     release_gate_version: str | None,
-) -> tuple[dict[str, Any], float, float, dict[str, Any]]:
+) -> tuple[dict[str, JsonDict], float, float, JsonDict]:
     gate_profile = _resolve_model_gate_profile(
         challenger_summary=dict(challenger_summary or {}),
         release_gate_version=release_gate_version,
@@ -1036,14 +1046,14 @@ def _build_model_gate_metric_breakdown(
             metric_key="turnover_cost_ratio",
             default=0.0,
         )
-        challenger_primary_window_risk_payload = {"scope": "summary"}
-        incumbent_primary_window_risk_payload = {"scope": "summary"}
-        challenger_primary_window_win_rate_payload = {"scope": "summary"}
-        incumbent_primary_window_win_rate_payload = {"scope": "summary"}
-        challenger_primary_window_rar_payload = {"scope": "summary"}
-        incumbent_primary_window_rar_payload = {"scope": "summary"}
-        challenger_primary_window_turnover_cost_payload = {"scope": "summary"}
-        incumbent_primary_window_turnover_cost_payload = {"scope": "summary"}
+        challenger_primary_window_risk_payload: JsonDict = {"scope": "summary"}
+        incumbent_primary_window_risk_payload: JsonDict = {"scope": "summary"}
+        challenger_primary_window_win_rate_payload: JsonDict = {"scope": "summary"}
+        incumbent_primary_window_win_rate_payload: JsonDict = {"scope": "summary"}
+        challenger_primary_window_rar_payload: JsonDict = {"scope": "summary"}
+        incumbent_primary_window_rar_payload: JsonDict = {"scope": "summary"}
+        challenger_primary_window_turnover_cost_payload: JsonDict = {"scope": "summary"}
+        incumbent_primary_window_turnover_cost_payload: JsonDict = {"scope": "summary"}
     else:
         challenger_primary_window_max_drawdown, challenger_primary_window_max_drawdown_source, challenger_primary_window_risk_payload = (
             _resolve_window_eval_metric(
@@ -1337,9 +1347,9 @@ def _build_model_gate_metric_breakdown(
     return breakdown, challenger_total, incumbent_total, gate_profile
 
 
-def _resolve_business_advisory_profile(*, challenger_summary: dict[str, Any]) -> dict[str, Any]:
+def _resolve_business_advisory_profile(*, challenger_summary: Mapping[str, object]) -> JsonDict:
     trader_type = _normalize_trader_type((challenger_summary or {}).get("trader_type"))
-    profile_map: dict[str, dict[str, Any]] = {
+    profile_map: dict[str, JsonDict] = {
         "stable": {
             "profile_id": "stable_business_advisory_v1",
             "recent_window_headwind_floor": -0.03,
@@ -1388,9 +1398,9 @@ def _resolve_business_advisory_profile(*, challenger_summary: dict[str, Any]) ->
 
 def _build_business_advisory_payload(
     *,
-    challenger_summary: dict[str, Any],
-    incumbent_summary: dict[str, Any],
-) -> dict[str, Any]:
+    challenger_summary: Mapping[str, object],
+    incumbent_summary: Mapping[str, object],
+) -> JsonDict:
     advisory_profile = _resolve_business_advisory_profile(challenger_summary=challenger_summary)
     thresholds = _as_dict(advisory_profile.get("thresholds"))
     challenger_recent_profitability, challenger_recent_source = _resolve_recent_profitability_metric(challenger_summary)
@@ -1452,13 +1462,13 @@ def _build_business_advisory_payload(
 
 def _apply_training_model_gate(
     *,
-    promotion_decision: dict[str, Any] | None,
-    challenger_summary: dict[str, Any],
-    incumbent_candidate: dict[str, Any] | None,
-    compare_cfg: dict[str, Any],
+    promotion_decision: Mapping[str, object] | None,
+    challenger_summary: Mapping[str, object],
+    incumbent_candidate: Mapping[str, object] | None,
+    compare_cfg: Mapping[str, object],
     training_release_lane: str | None,
     release_gate_version: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     lane = _normalize_training_release_lane(training_release_lane)
     decision = dict(promotion_decision or {})
     for legacy_key in (
@@ -1645,7 +1655,7 @@ def _apply_training_model_gate(
     )
     hard_failures: list[str] = []
     diagnostic_flags: list[str] = []
-    drawdown_gate: dict[str, Any] = {}
+    drawdown_gate: JsonDict = {}
     model_score_weights = _as_dict(model_gate_profile.get("score_weights"))
     weighted_window_labels = {
         "primary": _safe_float(model_score_weights.get("primary_window_profitability_after_fee"), 0.0),
@@ -1744,7 +1754,7 @@ def _apply_training_model_gate(
                 diagnostic_flags,
                 "max_drawdown_gate_skipped_due_to_missing_primary_window_metrics",
             )
-        cost_tol = float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0)
+        cost_tol = _safe_float(compare_cfg.get("turnover_cost_degrade_tolerance"), 0.0)
         if challenger_primary_window_turnover_cost > (incumbent_primary_window_turnover_cost + cost_tol):
             _append_unique_reason(diagnostic_flags, "turnover_cost_degraded_too_much")
         eval_equivalent_delta_min = thresholds.get("profitability_after_fee_delta_min")
@@ -1857,10 +1867,10 @@ def _apply_training_model_gate(
                 "version": str(model_gate_profile.get("version") or _MODEL_GATE_VERSION_V1),
                 "profile_id": str(model_gate_profile.get("profile_id") or ""),
                 "trader_type": str(model_gate_profile.get("trader_type") or ""),
-                "window_metric_keys": dict(model_gate_profile.get("window_metric_keys") or {}),
-                "score_weights": dict(model_gate_profile.get("score_weights") or {}),
-                "window_score_ranges": dict(model_gate_profile.get("window_score_ranges") or {}),
-                "max_drawdown_compensation": dict(model_gate_profile.get("max_drawdown_compensation") or {}),
+                "window_metric_keys": _as_dict(model_gate_profile.get("window_metric_keys")),
+                "score_weights": _as_dict(model_gate_profile.get("score_weights")),
+                "window_score_ranges": _as_dict(model_gate_profile.get("window_score_ranges")),
+                "max_drawdown_compensation": _as_dict(model_gate_profile.get("max_drawdown_compensation")),
             },
             "max_drawdown_gate": dict(drawdown_gate),
         },
@@ -1869,8 +1879,8 @@ def _apply_training_model_gate(
         ),
         "business_advisory_profile_id": str(business_advisory_payload.get("business_advisory_profile_id") or ""),
         "business_advisory_level": str(business_advisory_payload.get("business_advisory_level") or "none"),
-        "business_advisory_reasons": list(business_advisory_payload.get("business_advisory_reasons") or []),
-        "business_advisory_metrics": dict(business_advisory_payload.get("business_advisory_metrics") or {}),
+        "business_advisory_reasons": _list_or_empty(business_advisory_payload.get("business_advisory_reasons")),
+        "business_advisory_metrics": _as_dict(business_advisory_payload.get("business_advisory_metrics")),
     }
     if model_gate_passed:
         if not isinstance(incumbent_candidate, dict):
@@ -1896,12 +1906,12 @@ def _apply_training_model_gate(
 def _evaluate_promotion_decision(
     *,
     challenger_artifact_id: str,
-    challenger_summary: dict[str, Any],
-    incumbent_candidate: dict[str, Any] | None,
-    compare_cfg: dict[str, Any],
+    challenger_summary: Mapping[str, object],
+    incumbent_candidate: Mapping[str, object] | None,
+    compare_cfg: Mapping[str, object],
     training_release_lane: str | None = None,
     release_gate_version: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     compare_formula = _build_compare_formula_payload(compare_cfg)
     challenger_score, challenger_profitability_metric_used = _compute_compare_score_with_details(
         challenger_summary, compare_cfg
@@ -1918,7 +1928,7 @@ def _evaluate_promotion_decision(
             "challenger_artifact_id": str(challenger_artifact_id),
             "incumbent_artifact_id": (
                 str(incumbent_candidate.get("artifact_id") or "")
-                if isinstance(incumbent_candidate, dict)
+                if isinstance(incumbent_candidate, Mapping)
                 else ""
             ),
             "challenger_compare_summary": dict(challenger_summary),
@@ -1944,7 +1954,7 @@ def _evaluate_promotion_decision(
             "challenger_artifact_id": str(challenger_artifact_id),
             "incumbent_artifact_id": (
                 str(incumbent_candidate.get("artifact_id") or "")
-                if isinstance(incumbent_candidate, dict)
+                if isinstance(incumbent_candidate, Mapping)
                 else ""
             ),
             "challenger_compare_summary": dict(challenger_summary),
@@ -1969,7 +1979,7 @@ def _evaluate_promotion_decision(
             "challenger_artifact_id": str(challenger_artifact_id),
             "incumbent_artifact_id": (
                 str(incumbent_candidate.get("artifact_id") or "")
-                if isinstance(incumbent_candidate, dict)
+                if isinstance(incumbent_candidate, Mapping)
                 else ""
             ),
             "challenger_compare_summary": dict(challenger_summary),
@@ -1985,7 +1995,7 @@ def _evaluate_promotion_decision(
             release_gate_version=release_gate_version,
         )
 
-    if not isinstance(incumbent_candidate, dict):
+    if not isinstance(incumbent_candidate, Mapping):
         return _apply_training_model_gate(
             promotion_decision={
             "decision": "promote_initial_incumbent",
@@ -2010,7 +2020,7 @@ def _evaluate_promotion_decision(
     incumbent_score_fallback, incumbent_profitability_metric_used = _compute_compare_score_with_details(
         incumbent_summary, compare_cfg
     )
-    incumbent_score = float(incumbent_candidate.get("compare_score") or incumbent_score_fallback)
+    incumbent_score = _safe_float(incumbent_candidate.get("compare_score"), incumbent_score_fallback)
     decision_reasons: list[str] = []
 
     model_gate_profile = _resolve_model_gate_profile(
@@ -2086,7 +2096,7 @@ def _evaluate_promotion_decision(
         decision_reasons.append("turnover_cost_degraded_too_much")
 
     improvement = float(challenger_score - incumbent_score)
-    min_improvement = float(compare_cfg.get("min_improvement_threshold") or 0.0)
+    min_improvement = _safe_float(compare_cfg.get("min_improvement_threshold"), 0.0)
     promoted = (not decision_reasons) and improvement >= min_improvement
     if not promoted and not decision_reasons:
         decision_reasons.append("score_improvement_below_threshold")
@@ -2119,9 +2129,9 @@ def _evaluate_promotion_decision(
 
 def _apply_observation_schema_lifecycle_promotion_guard(
     *,
-    promotion_decision: dict[str, Any] | None,
+    promotion_decision: Mapping[str, object] | None,
     observation_schema_lifecycle: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     decision = dict(promotion_decision or {})
     lifecycle = str(observation_schema_lifecycle or "").strip().lower()
     if lifecycle in {"", "formal"}:
@@ -2143,13 +2153,13 @@ def _apply_observation_schema_lifecycle_promotion_guard(
 
 def _evaluate_registry_write_gate(
     *,
-    promotion_decision: dict[str, Any] | None,
-    challenger_summary: dict[str, Any] | None,
-    runtime_metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    promotion_decision = promotion_decision if isinstance(promotion_decision, dict) else {}
-    challenger_summary = challenger_summary if isinstance(challenger_summary, dict) else {}
-    runtime_metadata = runtime_metadata if isinstance(runtime_metadata, dict) else {}
+    promotion_decision: Mapping[str, object] | None,
+    challenger_summary: Mapping[str, object] | None,
+    runtime_metadata: Mapping[str, object] | None = None,
+) -> JsonDict:
+    promotion_decision = promotion_decision if isinstance(promotion_decision, Mapping) else {}
+    challenger_summary = challenger_summary if isinstance(challenger_summary, Mapping) else {}
+    runtime_metadata = runtime_metadata if isinstance(runtime_metadata, Mapping) else {}
     compare_status = str(challenger_summary.get("status") or "ready").strip().lower()
     promotion_reason = str(promotion_decision.get("reason") or "").strip().lower()
     training_release_lane = str(runtime_metadata.get("training_release_lane") or "").strip().lower()
@@ -2264,13 +2274,13 @@ __all__ = [
 
 def _apply_training_release_gate(
     *,
-    promotion_decision: dict[str, Any] | None,
-    challenger_summary: dict[str, Any],
-    incumbent_candidate: dict[str, Any] | None,
-    compare_cfg: dict[str, Any],
+    promotion_decision: Mapping[str, object] | None,
+    challenger_summary: Mapping[str, object],
+    incumbent_candidate: Mapping[str, object] | None,
+    compare_cfg: Mapping[str, object],
     training_release_lane: str | None,
     release_gate_version: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     # Legacy compatibility alias. Current behavior is fully model-gate based.
     return _apply_training_model_gate(
         promotion_decision=promotion_decision,

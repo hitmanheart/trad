@@ -67,6 +67,7 @@ _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS = (
 )
 
 JsonDict = dict[str, object]
+SignalsBySymbol = dict[str, JsonDict]
 
 _SUPPORTED_RL_SERVING_READONLY_CANDIDATE_SHADOW_FIELDS = {
     "off",
@@ -709,11 +710,12 @@ def try_load_paper_active_trading_policy_override() -> tuple[dict[str, object] |
     return dict(override) if isinstance(override, Mapping) else None, source
 
 
-def predict_trader_rl_target_rows(**kwargs: Any) -> dict[str, Any]:
+def predict_trader_rl_target_rows(**kwargs: Any) -> JsonDict:
     """Thin wrapper: keep RL serving prediction patch surface in this canonical module."""
     from zservices.training.rl_serving_runtime import predict_trader_rl_target_rows
 
-    return predict_trader_rl_target_rows(**kwargs)
+    result = predict_trader_rl_target_rows(**kwargs)
+    return dict(result) if isinstance(result, Mapping) else {}
 
 
 def build_trader_evidence_snapshot(
@@ -1034,7 +1036,7 @@ def build_portfolio_snapshot(
     cfg: TradingPlanGenerationConfig,
     as_of_date: str,
     account_config: Any | None,
-) -> tuple[dict[str, Any], dict[str, float], dict[str, Any]]:
+) -> tuple[JsonDict, dict[str, float], JsonDict]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_portfolio_snapshot as _m,
@@ -1048,11 +1050,11 @@ def build_executable_orders_from_signals(
     *,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    portfolio: dict[str, Any],
+    portfolio: Mapping[str, object],
     shares_by_symbol: dict[str, float],
-    signals: dict[str, dict[str, Any]],
-    seat_state_snapshot: dict[str, Any] | None = None,
-    risk_hard_limits: dict[str, Any] | None = None,
+    signals: Mapping[str, Mapping[str, object]],
+    seat_state_snapshot: Mapping[str, object] | None = None,
+    risk_hard_limits: Mapping[str, object] | None = None,
     enable_rebalance: bool = False,
 ) -> tuple[list[ExecutableOrderRow], ExecutableOrdersDiagnostics]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/ (avoid drift)."""
@@ -1063,11 +1065,11 @@ def build_executable_orders_from_signals(
     return _impl(
         as_of_date=as_of_date,
         cfg=cfg,
-        portfolio=portfolio,
+        portfolio=dict(portfolio),
         shares_by_symbol=shares_by_symbol,
-        signals=signals,
-        seat_state_snapshot=seat_state_snapshot,
-        risk_hard_limits=risk_hard_limits,
+        signals={str(symbol): dict(row) for symbol, row in signals.items()},
+        seat_state_snapshot=dict(seat_state_snapshot) if isinstance(seat_state_snapshot, Mapping) else None,
+        risk_hard_limits=dict(risk_hard_limits) if isinstance(risk_hard_limits, Mapping) else None,
         enable_rebalance=enable_rebalance,
     )
 
@@ -1366,23 +1368,23 @@ def derive_market_env_trader_suggestions_from_evidence(
 
 
 def _build_trader_signals_from_stock_selection_snapshot(
-    snapshot: dict[str, Any],
+    snapshot: Mapping[str, object],
     *,
     trader_type: str,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
     data_manager: Any | None,
-    history_cache: dict[str, Any],
-    plan_inputs: dict[str, Any] | None = None,
-    account_config: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    history_cache: dict[str, object],
+    plan_inputs: Mapping[str, object] | None = None,
+    account_config: Mapping[str, object] | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/ (avoid drift)."""
     from .trading_plan_generation_service_modules.trading_plan_generation_service_trader_signals_snapshot import (
         _build_trader_signals_from_stock_selection_snapshot as _impl,
     )
 
     return _impl(
-        snapshot=snapshot,
+        snapshot=dict(snapshot),
         trader_type=trader_type,
         as_of_date=as_of_date,
         cfg=cfg,
@@ -1438,14 +1440,14 @@ def compute_team_contribution_summary(
 
 
 def _build_team_signals_from_trader_models(
-    snapshot: dict[str, Any],
+    snapshot: Mapping[str, object],
     *,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    market_env_trader_suggestions: dict[str, Any] | None = None,
-    plan_inputs: dict[str, Any] | None = None,
-    account_config: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    market_env_trader_suggestions: Mapping[str, object] | None = None,
+    plan_inputs: Mapping[str, object] | None = None,
+    account_config: Mapping[str, object] | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     """Phase B3-2: team plan = trader signals -> arbitration weights -> fused signals."""
     # Thin wrapper: keep monkeypatch surface stable in this canonical module.
     from zservices.trading.trading_plan_generation_service_modules import (
@@ -1454,12 +1456,14 @@ def _build_team_signals_from_trader_models(
 
     build_team_signals = _m._build_team_signals_from_trader_models
     return build_team_signals(
-        snapshot=dict(snapshot or {}),
+        snapshot=dict(snapshot),
         as_of_date=str(as_of_date),
         cfg=cfg,
-        market_env_trader_suggestions=(dict(market_env_trader_suggestions) if isinstance(market_env_trader_suggestions, dict) else None),
-        plan_inputs=(dict(plan_inputs) if isinstance(plan_inputs, dict) else None),
-        account_config=(dict(account_config) if isinstance(account_config, dict) else None),
+        market_env_trader_suggestions=(
+            dict(market_env_trader_suggestions) if isinstance(market_env_trader_suggestions, Mapping) else None
+        ),
+        plan_inputs=dict(plan_inputs) if isinstance(plan_inputs, Mapping) else None,
+        account_config=dict(account_config) if isinstance(account_config, Mapping) else None,
     )
 
 
@@ -1604,39 +1608,39 @@ def apply_position_sizing_to_signals(
     *,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    signals: dict[str, dict[str, Any]],
-    vol_evidence: dict[str, Any] | None,
+    signals: Mapping[str, Mapping[str, object]],
+    vol_evidence: Mapping[str, object] | None,
     mode_requested: str,
     apply_mode_requested: str,
-    calibration_evidence: dict[str, Any] | None = None,
-    posterior_evidence: dict[str, Any] | None = None,
-    mode_policy_evidence: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    calibration_evidence: Mapping[str, object] | None = None,
+    posterior_evidence: Mapping[str, object] | None = None,
+    mode_policy_evidence: Mapping[str, object] | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     """Public helper wrapper for split modules; preserves the legacy patch surface."""
     return _apply_position_sizing_to_signals(
         as_of_date=as_of_date,
         cfg=cfg,
-        signals=signals,
-        vol_evidence=vol_evidence,
+        signals={str(symbol): dict(row) for symbol, row in signals.items()},
+        vol_evidence=dict(vol_evidence) if isinstance(vol_evidence, Mapping) else None,
         mode_requested=mode_requested,
         apply_mode_requested=apply_mode_requested,
-        calibration_evidence=calibration_evidence,
-        posterior_evidence=posterior_evidence,
-        mode_policy_evidence=mode_policy_evidence,
+        calibration_evidence=dict(calibration_evidence) if isinstance(calibration_evidence, Mapping) else None,
+        posterior_evidence=dict(posterior_evidence) if isinstance(posterior_evidence, Mapping) else None,
+        mode_policy_evidence=dict(mode_policy_evidence) if isinstance(mode_policy_evidence, Mapping) else None,
     )
 
 
 def build_trader_signals_from_stock_selection_snapshot(
-    snapshot: dict[str, Any],
+    snapshot: Mapping[str, object],
     *,
     trader_type: str,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
     data_manager: Any | None,
-    history_cache: dict[str, Any],
-    plan_inputs: dict[str, Any] | None = None,
-    account_config: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    history_cache: dict[str, object],
+    plan_inputs: Mapping[str, object] | None = None,
+    account_config: Mapping[str, object] | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     """Public helper wrapper for split modules; preserves the legacy patch surface."""
     return _build_trader_signals_from_stock_selection_snapshot(
         snapshot,
@@ -1651,14 +1655,14 @@ def build_trader_signals_from_stock_selection_snapshot(
 
 
 def build_team_signals_from_trader_models(
-    snapshot: dict[str, Any],
+    snapshot: Mapping[str, object],
     *,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    market_env_trader_suggestions: dict[str, Any] | None = None,
-    plan_inputs: dict[str, Any] | None = None,
-    account_config: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    market_env_trader_suggestions: Mapping[str, object] | None = None,
+    plan_inputs: Mapping[str, object] | None = None,
+    account_config: Mapping[str, object] | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     """Public helper wrapper for split modules; preserves the legacy patch surface."""
     return _build_team_signals_from_trader_models(
         snapshot,
@@ -1676,10 +1680,10 @@ def generate_trading_plan_for_date(
     trader_types: list[str] | None,
     account_config: Any | None,
     output_dir: str,
-    plan_inputs: dict[str, Any] | None,
+    plan_inputs: Mapping[str, object] | None,
     config: TradingPlanGenerationConfig | None = None,
     prefer_governed_output: bool = False,
-    policy_config_override: dict[str, Any] | None = None,
+    policy_config_override: Mapping[str, object] | None = None,
     policy_config_override_source: str | None = None,
 ) -> None:
     """生成/更新指定日期的交易计划文件。
@@ -1697,7 +1701,7 @@ def generate_trading_plan_for_date(
         trader_types=list(trader_types) if isinstance(trader_types, list) else None,
         account_config=account_config,
         output_dir=str(output_dir),
-        plan_inputs=dict(plan_inputs) if isinstance(plan_inputs, dict) else None,
+        plan_inputs=dict(plan_inputs) if isinstance(plan_inputs, Mapping) else None,
         config=config,
         prefer_governed_output=bool(prefer_governed_output),
         policy_config_override=dict(policy_config_override) if isinstance(policy_config_override, Mapping) else None,
@@ -1720,15 +1724,15 @@ class TeamDecisionCoordinator:
 
     def build_team_signals(
         self,
-        snapshot: dict[str, Any],
+        snapshot: Mapping[str, object],
         *,
         as_of_date: str,
-        market_env_trader_suggestions: dict[str, Any] | None = None,
-        plan_inputs: dict[str, Any] | None = None,
-        account_config: dict[str, Any] | None = None,
-    ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+        market_env_trader_suggestions: Mapping[str, object] | None = None,
+        plan_inputs: Mapping[str, object] | None = None,
+        account_config: Mapping[str, object] | None = None,
+    ) -> tuple[SignalsBySymbol, JsonDict]:
         return _build_team_signals_from_trader_models(
-            snapshot,
+            dict(snapshot),
             as_of_date=str(as_of_date),
             cfg=self._cfg,
             market_env_trader_suggestions=market_env_trader_suggestions,

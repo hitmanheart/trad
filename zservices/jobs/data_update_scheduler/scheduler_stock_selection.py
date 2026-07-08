@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Protocol, SupportsFloat, SupportsIndex, cast
+from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
 
 from share.utils.runtime_parse_utils import _TRADER_CANONICAL
 
@@ -97,7 +97,7 @@ class _SelectionResultLike(Protocol):
 
 
 class _SelectorLike(Protocol):
-    def get_performance_report(self) -> dict[str, Any]: ...
+    def get_performance_report(self) -> Mapping[str, object]: ...
 
 
 class _WriteCandidateGenerationSnapshotFn(Protocol):
@@ -105,7 +105,7 @@ class _WriteCandidateGenerationSnapshotFn(Protocol):
 
 
 class _GenerateCandidatesByTraderFn(Protocol):
-    def __call__(self, request: object, *, stock_pool: object, config: dict[str, Any]) -> object: ...
+    def __call__(self, request: object, *, stock_pool: object, config: Mapping[str, object]) -> object: ...
 
 
 class _CandidateGenerationConfigRegistryLike(Protocol):
@@ -119,7 +119,7 @@ class _GetCandidateGenerationConfigRegistryFn(Protocol):
 
 
 class _LoadEffectiveCandidateGenerationConfigFn(Protocol):
-    def __call__(self, base_config: dict[str, Any], *, env_tag: str) -> tuple[dict[str, Any], object]: ...
+    def __call__(self, base_config: Mapping[str, object], *, env_tag: str) -> tuple[JsonDict, object]: ...
 
 
 class _BuildStockSelectionRequestFn(Protocol):
@@ -129,8 +129,8 @@ class _BuildStockSelectionRequestFn(Protocol):
         trader_type: str,
         as_of_date: str,
         risk_profile: str,
-        market_context: dict[str, Any] | None = None,
-        symbol_config: dict[str, Any] | None = None,
+        market_context: Mapping[str, object] | None = None,
+        symbol_config: Mapping[str, object] | None = None,
         universe: list[str] | None = None,
         trace_id: str | None = None,
     ) -> object: ...
@@ -143,13 +143,13 @@ class _RunStockSelectionFn(Protocol):
 class _CandidateGenerationResultLike(Protocol):
     candidate_symbols_by_trader: dict[str, list[str]]
 
-    def to_dict(self) -> dict[str, Any]: ...
+    def to_dict(self) -> Mapping[str, object]: ...
 
 
 class _CandidateGenerationConfigLike(Protocol):
     version_id: object
 
-    def to_dict(self) -> dict[str, Any]: ...
+    def to_dict(self) -> Mapping[str, object]: ...
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -971,7 +971,10 @@ def _try_run_candidate_generation(
         max_candidates_by_trader, contract_diag = _adjust_max_candidates_by_trader_for_top_k(
             max_candidates_by_trader=max_candidates_by_trader,
             requested_top_k_by_trader=requested_top_k_by_trader,
-            buffer_multiplier=int(task.metadata.get("candidate_generation_buffer_multiplier", 3) or 3),
+            buffer_multiplier=_safe_int(
+                task.metadata.get("candidate_generation_buffer_multiplier"),
+                3,
+            ),
             buffer_multiplier_by_trader=(
                 dict(buffer_multiplier_by_trader)
                 if isinstance(buffer_multiplier_by_trader, dict)
@@ -1812,28 +1815,29 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
                 load_effective_stock_selector_config,
             )
 
-            env_tag = task.metadata.get("stock_selector_env_tag")
+            env_tag = str(task.metadata.get("stock_selector_env_tag") or "global")
             selector_cfg, selector_version_id = load_effective_stock_selector_config(
                 selector_cfg,
                 env_tag=env_tag,
             )
             if selector_version_id:
                 current_entry = (
-                    get_stock_selector_config_registry(bootstrap=True).get_current(str(env_tag or "global"))
+                    get_stock_selector_config_registry(bootstrap=True).get_current(env_tag)
                     or {}
                 )
                 current_metadata = _dict_or_empty(current_entry.get("metadata"))
-                task.metadata.setdefault("stock_selector_config", {})
-                task.metadata["stock_selector_config"]["version_id"] = selector_version_id
-                task.metadata["stock_selector_config"]["feature_set_version"] = str(
+                stock_selector_config = _dict_or_empty(task.metadata.get("stock_selector_config"))
+                stock_selector_config["version_id"] = selector_version_id
+                stock_selector_config["feature_set_version"] = str(
                     current_metadata.get("feature_set_version") or ""
                 )
                 feature_scope_by_trader = _dict_or_empty(current_metadata.get("feature_scope_by_trader"))
                 if feature_scope_by_trader:
-                    task.metadata["stock_selector_config"]["feature_scope_by_trader"] = feature_scope_by_trader
-                task.metadata["stock_selector_config"]["manifest_path"] = str(
+                    stock_selector_config["feature_scope_by_trader"] = feature_scope_by_trader
+                stock_selector_config["manifest_path"] = str(
                     current_metadata.get("manifest_path") or ""
                 )
+                task.metadata["stock_selector_config"] = stock_selector_config
         except STOCK_SELECTION_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
             logger.warning(
                 "[%s] 加载 StockSelector 配置版本失败，将继续使用基础配置: %s",
@@ -1853,8 +1857,8 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
         run_stock_selection_fn = cast(_RunStockSelectionFn, run_stock_selection)
 
         # 构造选股请求：日期取当前日期（允许上游覆盖），universe 默认来自股票池 SSOT
-        as_of_date = task.metadata.get("as_of_date") or _dt.now().strftime("%Y-%m-%d")
-        risk_profile = task.metadata.get("risk_profile", "neutral")
+        as_of_date = str(task.metadata.get("as_of_date") or _dt.now().strftime("%Y-%m-%d"))
+        risk_profile = str(task.metadata.get("risk_profile") or "neutral")
 
         normalized_trader_types, primary_trader_type = _normalize_trader_types(task.metadata)
 
@@ -2016,8 +2020,8 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
             tradable_symbols = None
 
         # 每个 trader_type 运行一次选股并截断到对应配额
-        max_by_trader = task.metadata.get("max_selections_by_trader") or {}
-        default_top_k = int(task.metadata.get("max_selections", 20) or 20)
+        max_by_trader = _dict_or_empty(task.metadata.get("max_selections_by_trader"))
+        default_top_k = _safe_int(task.metadata.get("max_selections"), 20)
 
         # Execution candidate history gate: exclude short-history/newly-listed symbols early.
         # Default: enabled (can be disabled per task metadata for controlled experiments).

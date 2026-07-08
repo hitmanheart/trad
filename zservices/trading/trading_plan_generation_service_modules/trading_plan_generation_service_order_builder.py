@@ -420,7 +420,7 @@ def _build_executable_orders_from_signals(
     dedup_keep_order = cast(Callable[[list[str]], list[str]], svc.dedup_keep_order)
     build_executable_orders_summary = svc.build_executable_orders_summary
 
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "status": "skipped",
         "reason": "",
         "lot_size": 100,
@@ -508,7 +508,9 @@ def _build_executable_orders_from_signals(
     # Default/team plan rebalance must not invent sell intent.
     # Holdings not present in `signals` are carried forward unless upstream emits an explicit
     # sell/reduce target. This keeps Scheduler as an execution pacer, not a stock replacement judge.
-    signals_for_orders: dict[str, dict[str, Any]] = dict(signals or {})
+    signals_for_orders: dict[str, JsonDict] = {
+        str(sym): dict(row) for sym, row in (signals or {}).items()
+    }
     auto_sell_added = 0
     auto_sell_skipped = 0
     if bool(enable_rebalance):
@@ -651,15 +653,12 @@ def _build_executable_orders_from_signals(
                     cur_pos_w[s] = float(shares) * float(price) / float(decision_value_for_sched)
 
             # Scheduling should operate on already-capped targets (cfg + risk hard limits).
-            capped_for_sched: dict[str, dict[str, Any]] = {}
+            capped_for_sched: dict[str, JsonDict] = {}
             for sym, signal_row in (signals_for_orders or {}).items():
                 if not isinstance(signal_row, dict):
                     continue
-                row = dict(signal_row)
-                try:
-                    w = float(row.get("target_position") or 0.0)
-                except (TypeError, ValueError, OverflowError):
-                    w = 0.0
+                row: JsonDict = dict(signal_row)
+                w = _safe_float_default(row.get("target_position"), 0.0)
                 if w < 0.0:
                     w = 0.0
                 try:
@@ -694,17 +693,17 @@ def _build_executable_orders_from_signals(
                 scheduled_signals = dict(capped_for_sched or {})
 
             # Attach diagnostics (facts-only).
-            diag["rebalance_scheduler"] = dict(rs_diag or {})
+            rebalance_scheduler_diag = _dict_or_empty(rs_diag)
+            diag["rebalance_scheduler"] = rebalance_scheduler_diag
             try:
-                if isinstance(diag["rebalance_scheduler"], dict):
-                    diag["rebalance_scheduler"].setdefault("portfolio", {})
-                    if isinstance(diag["rebalance_scheduler"].get("portfolio"), dict):
-                        diag["rebalance_scheduler"]["portfolio"].update(
-                            {
-                                "decision_value_for_sched": float(decision_value_for_sched),
-                                "current_position_symbol_count": int(len(cur_pos_w)),
-                            }
-                        )
+                portfolio_diag = _dict_or_empty(rebalance_scheduler_diag.get("portfolio"))
+                portfolio_diag.update(
+                    {
+                        "decision_value_for_sched": float(decision_value_for_sched),
+                        "current_position_symbol_count": int(len(cur_pos_w)),
+                    }
+                )
+                rebalance_scheduler_diag["portfolio"] = portfolio_diag
             except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
                 pass
 
@@ -716,16 +715,15 @@ def _build_executable_orders_from_signals(
                     and isinstance(scheduled_signals, dict)
                     and scheduled_signals
                 ):
-                    signals_for_orders = dict(scheduled_signals)
+                    signals_for_orders = {
+                        str(sym): _dict_or_empty(row) for sym, row in scheduled_signals.items()
+                    }
             except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
                 pass
 
     sig_objs: list[Signal] = []
     for sym, sig in (signals_for_orders or {}).items():
-        try:
-            w = float((sig or {}).get("target_position") or 0.0)
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            w = 0.0
+        w = _safe_float_default((sig or {}).get("target_position"), 0.0)
         if w < 0.0:
             # A 股 long-only：不生成负权重订单。
             continue
@@ -894,13 +892,13 @@ def _build_executable_orders_from_signals(
             )
 
             if side_s == "buy" and not bool(risk_trade_permissions.get("allow_new_buy")):
-                diag["risk_permission_buy_blocked_count"] = int(
-                    diag.get("risk_permission_buy_blocked_count") or 0
+                diag["risk_permission_buy_blocked_count"] = _safe_int_default(
+                    diag.get("risk_permission_buy_blocked_count")
                 ) + 1
                 continue
             if side_s == "sell" and not bool(risk_trade_permissions.get("allow_reduce_sell")):
-                diag["risk_permission_sell_blocked_count"] = int(
-                    diag.get("risk_permission_sell_blocked_count") or 0
+                diag["risk_permission_sell_blocked_count"] = _safe_int_default(
+                    diag.get("risk_permission_sell_blocked_count")
                 ) + 1
                 continue
 
@@ -928,10 +926,10 @@ def _build_executable_orders_from_signals(
                     max_qty = 0
 
                 if max_qty <= 0:
-                    diag["buy_qty_blocked_count"] = int(diag.get("buy_qty_blocked_count") or 0) + 1
+                    diag["buy_qty_blocked_count"] = _safe_int_default(diag.get("buy_qty_blocked_count")) + 1
                     if signal_seat_id and seat_budget_binding:
-                        diag["seat_budget_buy_qty_blocked_count"] = int(
-                            diag.get("seat_budget_buy_qty_blocked_count") or 0
+                        diag["seat_budget_buy_qty_blocked_count"] = _safe_int_default(
+                            diag.get("seat_budget_buy_qty_blocked_count")
                         ) + 1
                     continue
 
@@ -942,7 +940,7 @@ def _build_executable_orders_from_signals(
                         req.quantity = int(max_qty)
                     except (AttributeError, TypeError, ValueError, OverflowError):
                         pass
-                    diag["buy_qty_adjusted_count"] = int(diag.get("buy_qty_adjusted_count") or 0) + 1
+                    diag["buy_qty_adjusted_count"] = _safe_int_default(diag.get("buy_qty_adjusted_count")) + 1
                     prev = diag.get("buy_qty_adjusted_preview")
                     if isinstance(prev, list) and len(prev) < 10:
                         prev.append(
@@ -955,8 +953,8 @@ def _build_executable_orders_from_signals(
                             }
                         )
                     if signal_seat_id and seat_budget_binding:
-                        diag["seat_budget_buy_qty_adjusted_count"] = int(
-                            diag.get("seat_budget_buy_qty_adjusted_count") or 0
+                        diag["seat_budget_buy_qty_adjusted_count"] = _safe_int_default(
+                            diag.get("seat_budget_buy_qty_adjusted_count")
                         ) + 1
                         seat_prev = diag.get("seat_budget_buy_qty_adjusted_preview")
                         if isinstance(seat_prev, list) and len(seat_prev) < 10:
@@ -979,7 +977,7 @@ def _build_executable_orders_from_signals(
                 except (TypeError, ValueError):
                     min_trade_value = 200.0
                 if float(qty) * float(price_value) < float(min_trade_value):
-                    diag["buy_qty_blocked_count"] = int(diag.get("buy_qty_blocked_count") or 0) + 1
+                    diag["buy_qty_blocked_count"] = _safe_int_default(diag.get("buy_qty_blocked_count")) + 1
                     continue
 
             # Only append orders that survive feasibility checks.
@@ -1113,12 +1111,14 @@ def _build_executable_orders_from_signals(
     except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:
         pass
     if seat_budget_diag:
-        diag["seat_budget_guard"]["remaining_by_seat"] = {
+        seat_budget_guard = _dict_or_empty(diag.get("seat_budget_guard"))
+        seat_budget_guard["remaining_by_seat"] = {
             str(seat_id): float(remaining) for seat_id, remaining in seat_budget_remaining.items()
         }
-        diag["seat_budget_guard"]["negative_cash_offset_by_seat"] = {
+        seat_budget_guard["negative_cash_offset_by_seat"] = {
             str(seat_id): float(offset) for seat_id, offset in seat_negative_cash_offset.items()
         }
+        diag["seat_budget_guard"] = seat_budget_guard
 
     diag["status"] = "success"
     diag["order_count"] = int(len(orders))

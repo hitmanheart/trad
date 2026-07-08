@@ -12,10 +12,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 
@@ -23,6 +24,9 @@ from .account_ledger import AccountLedger, AccountLedgerPaths
 from .seat_ledger_service import LEGACY_UNASSIGNED_SEAT, SeatLedgerPaths, SeatLedgerService
 
 JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+SeatLotsBySymbol = dict[str, dict[str, JsonRows]]
+SeatHoldingsBySymbol = dict[str, JsonRows]
 
 
 @dataclass(frozen=True)
@@ -110,7 +114,7 @@ def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
@@ -182,14 +186,14 @@ def _build_reset_formal_seat_cash_seed(*, total_value: float) -> tuple[dict[str,
     return seat_cash, evidence
 
 
-def _resolve_fill_seat_fields(payload: dict[str, Any]) -> tuple[str, str]:
+def _resolve_fill_seat_fields(payload: Mapping[str, object]) -> tuple[str, str]:
     owner_trader = str(payload.get("owner_trader") or payload.get("seat_id") or LEGACY_UNASSIGNED_SEAT)
     seat_id = str(payload.get("seat_id") or owner_trader or LEGACY_UNASSIGNED_SEAT)
     return owner_trader, seat_id
 
 
 def _append_seat_buy_lot(
-    seat_lots: dict[str, dict[str, list[dict[str, Any]]]],
+    seat_lots: SeatLotsBySymbol,
     *,
     symbol: str,
     owner_trader: str,
@@ -214,7 +218,7 @@ def _append_seat_buy_lot(
 
 
 def _consume_seat_sell_lots(
-    seat_lots: dict[str, dict[str, list[dict[str, Any]]]],
+    seat_lots: SeatLotsBySymbol,
     *,
     symbol: str,
     seat_id: str,
@@ -250,10 +254,10 @@ def _consume_seat_sell_lots(
             break
 
 
-def _build_seat_holdings_from_lots(*, lots_by_symbol: dict[str, dict[str, list[dict[str, Any]]]], as_of_date: date) -> dict[str, list[dict[str, Any]]]:
-    out: dict[str, list[dict[str, Any]]] = {}
+def _build_seat_holdings_from_lots(*, lots_by_symbol: SeatLotsBySymbol, as_of_date: date) -> SeatHoldingsBySymbol:
+    out: SeatHoldingsBySymbol = {}
     for symbol, seat_map in (lots_by_symbol or {}).items():
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         for seat_id, lots in (seat_map or {}).items():
             if not isinstance(lots, list) or not lots:
                 continue
@@ -295,11 +299,11 @@ def _build_seat_holdings_from_lots(*, lots_by_symbol: dict[str, dict[str, list[d
 
 def _build_seat_holdings_from_events(
     *,
-    events: list[dict[str, Any]],
+    events: Sequence[Mapping[str, object]],
     as_of_date: date,
     reset_day: date | None = None,
-) -> tuple[dict[str, list[dict[str, Any]]], list[str]]:
-    seat_lots_by_symbol: dict[str, dict[str, list[dict[str, Any]]]] = {}
+) -> tuple[SeatHoldingsBySymbol, list[str]]:
+    seat_lots_by_symbol: SeatLotsBySymbol = {}
     missing_fees_event_ids: list[str] = []
     for ev in events or []:
         if not isinstance(ev, dict):
@@ -370,8 +374,8 @@ def _try_parse_date(s: str) -> date | None:
         return None
 
 
-def _extract_snapshot_as_of_day(snapshot: dict[str, Any] | None) -> date | None:
-    if not isinstance(snapshot, dict):
+def _extract_snapshot_as_of_day(snapshot: Mapping[str, object] | None) -> date | None:
+    if not isinstance(snapshot, Mapping):
         return None
     return _try_parse_date(str(snapshot.get("as_of_date") or ""))
 
@@ -507,7 +511,7 @@ class AccountSnapshotService:
         out["evidence"] = evidence
         return out
 
-    def _try_build_snapshot_from_latest_cash_only_snapshot(self, *, as_of_date: str) -> dict[str, Any] | None:
+    def _try_build_snapshot_from_latest_cash_only_snapshot(self, *, as_of_date: str) -> JsonDict | None:
         target_day = _try_parse_date(str(as_of_date))
         if target_day is None:
             return None
@@ -567,7 +571,7 @@ class AccountSnapshotService:
         out["evidence"] = out_evidence
         return self._carry_forward_formal_seat_cash_for_empty_snapshot(snapshot=out)
 
-    def _try_build_snapshot_from_latest_snapshot(self, *, as_of_date: str) -> dict[str, Any] | None:
+    def _try_build_snapshot_from_latest_snapshot(self, *, as_of_date: str) -> JsonDict | None:
         target_day = _try_parse_date(str(as_of_date))
         if target_day is None:
             return None
@@ -625,16 +629,16 @@ class AccountSnapshotService:
         out["evidence"] = out_evidence
         return self._carry_forward_formal_seat_cash_for_empty_snapshot(snapshot=out)
 
-    def _missing_formal_seat_cash_ids(self, *, snapshot: dict[str, Any] | None) -> list[str]:
-        raw = _dict_or_empty(snapshot.get("seat_cash_by_id")) if isinstance(snapshot, dict) else {}
+    def _missing_formal_seat_cash_ids(self, *, snapshot: Mapping[str, object] | None) -> list[str]:
+        raw = _dict_or_empty(snapshot.get("seat_cash_by_id")) if isinstance(snapshot, Mapping) else {}
         return [
             str(seat_id)
             for seat_id in _formal_seat_ids()
             if str(seat_id) and str(seat_id) not in raw
         ]
 
-    def _formal_seat_cash_required(self, *, snapshot: dict[str, Any] | None) -> bool:
-        if not isinstance(snapshot, dict):
+    def _formal_seat_cash_required(self, *, snapshot: Mapping[str, object] | None) -> bool:
+        if not isinstance(snapshot, Mapping):
             return False
         snapshot_day = _extract_snapshot_as_of_day(snapshot)
         reset_day = self._resolve_epoch_reset_day()
@@ -646,8 +650,8 @@ class AccountSnapshotService:
         self,
         *,
         as_of_date: str,
-        snapshot: dict[str, Any] | None,
-    ) -> dict[str, Any] | None:
+        snapshot: JsonDict | None,
+    ) -> JsonDict | None:
         if not isinstance(snapshot, dict):
             return snapshot
         if str(snapshot.get("status") or "").strip().lower() != "ok":
@@ -680,8 +684,8 @@ class AccountSnapshotService:
     def _fail_closed_when_formal_seat_cash_missing(
         self,
         *,
-        snapshot: dict[str, Any] | None,
-    ) -> dict[str, Any] | None:
+        snapshot: JsonDict | None,
+    ) -> JsonDict | None:
         if not isinstance(snapshot, dict):
             return snapshot
         if str(snapshot.get("status") or "").strip().lower() != "ok":
@@ -716,8 +720,8 @@ class AccountSnapshotService:
     def _rebalance_negative_formal_seat_cash(
         self,
         *,
-        snapshot: dict[str, Any] | None,
-    ) -> dict[str, Any] | None:
+        snapshot: JsonDict | None,
+    ) -> JsonDict | None:
         if not isinstance(snapshot, dict):
             return snapshot
         if str(snapshot.get("status") or "").strip().lower() != "ok":
@@ -808,7 +812,7 @@ class AccountSnapshotService:
     def _should_update_snapshot_last(
         self,
         *,
-        candidate_snapshot: dict[str, Any] | None,
+        candidate_snapshot: Mapping[str, object] | None,
     ) -> bool:
         candidate_day = _extract_snapshot_as_of_day(candidate_snapshot)
         if candidate_day is None:
@@ -820,12 +824,12 @@ class AccountSnapshotService:
             return True
         return candidate_day >= current_day
 
-    def try_build_account_config(self, *, as_of_date: str) -> dict[str, Any] | None:
+    def try_build_account_config(self, *, as_of_date: str) -> JsonDict | None:
         """Build and persist snapshot; return account_config if status ok."""
         target_day = _try_parse_date(str(as_of_date))
         reset_day = self._resolve_epoch_reset_day()
         if target_day is not None and reset_day is not None and target_day < reset_day:
-            snap: dict[str, Any] = {
+            snap: JsonDict = {
                 "as_of_date": str(as_of_date),
                 "timezone": str(self.timezone),
                 "status": "no_data",
@@ -864,7 +868,7 @@ class AccountSnapshotService:
                     paper_status = str(paper_seed_snapshot.get("status") or "").strip().lower()
                     if paper_status == "ok":
                         snap = paper_seed_snapshot
-                    elif "account_epoch_cold_start_seed_expired" in list(paper_seed_snapshot.get("reasons") or []):
+                    elif "account_epoch_cold_start_seed_expired" in _list_or_empty(paper_seed_snapshot.get("reasons")):
                         snap = paper_seed_snapshot
             carried = self._try_build_snapshot_from_latest_snapshot(as_of_date=str(as_of_date))
             if isinstance(carried, dict):
@@ -898,7 +902,7 @@ class AccountSnapshotService:
             return None
         snap = failed_closed_snap
 
-        seat_ledger: dict[str, Any] | None = None
+        seat_ledger: JsonDict | None = None
         if str(snap.get("status") or "").lower() == "ok":
             try:
                 seat_ledger = self.seat_ledger.build_and_persist_from_snapshot(
@@ -910,7 +914,7 @@ class AccountSnapshotService:
             if isinstance(seat_ledger, dict):
                 snap = dict(snap)
                 snap["seat_ledger_path"] = str(self.seat_ledger.paths.last_path.as_posix())
-                snap["seat_ownership_summary"] = dict(seat_ledger.get("summary") or {})
+                snap["seat_ownership_summary"] = _dict_or_empty(seat_ledger.get("summary"))
 
         if self._should_update_snapshot_last(candidate_snapshot=snap):
             _write_json_atomic(self.paths.snapshot_last_path, snap)
@@ -925,7 +929,7 @@ class AccountSnapshotService:
         total_value = _to_float(snap.get("current_portfolio_value"), 0.0)
         positions = _dict_or_empty(snap.get("positions"))
 
-        account_config: dict[str, Any] = {
+        account_config: JsonDict = {
             "as_of_date": str(as_of_date),
             "timezone": str(self.timezone),
             "source": "ssot(runtime_data/accounting)",
@@ -945,12 +949,12 @@ class AccountSnapshotService:
         if isinstance(seat_ledger, dict):
             account_config["seat_ledger"] = {
                 "path": str(self.seat_ledger.paths.last_path.as_posix()),
-                "summary": dict(seat_ledger.get("summary") or {}),
+                "summary": _dict_or_empty(seat_ledger.get("summary")),
             }
-            account_config["seat_ownership_summary"] = dict(seat_ledger.get("summary") or {})
+            account_config["seat_ownership_summary"] = _dict_or_empty(seat_ledger.get("summary"))
         return account_config
 
-    def _try_build_snapshot_from_paper_trading(self, *, as_of_date: str) -> dict[str, Any] | None:
+    def _try_build_snapshot_from_paper_trading(self, *, as_of_date: str) -> JsonDict | None:
         """Derive an account snapshot from paper_trading_last.json (facts-only)."""
         d = _try_parse_date(str(as_of_date))
         if d is None:
@@ -1012,12 +1016,12 @@ class AccountSnapshotService:
 
         # Reset seed account state is date-specific. Missing exact day should
         # fall through to ledger SSOT or no_data, not reuse a stale portfolio row.
-        picked: dict[str, Any] | None = None
+        picked: JsonDict | None = None
         for row in portfolio_history:
             if not isinstance(row, dict):
                 continue
             if str(row.get("date") or "") == str(as_of_date):
-                picked = row
+                picked = _dict_or_empty(row)
                 break
         if picked is None:
             return None
@@ -1026,7 +1030,7 @@ class AccountSnapshotService:
         current_value = _to_float(picked.get("portfolio_value"), 0.0)
 
         pos_raw = _dict_or_empty(picked.get("positions"))
-        positions: dict[str, Any] = {}
+        positions: JsonDict = {}
         for sym, qty in pos_raw.items():
             q = _to_float(qty, 0.0)
             if q <= 0.0:
@@ -1034,7 +1038,7 @@ class AccountSnapshotService:
             # cost_price is best-effort only; plan sizing uses local close prices.
             positions[str(sym)] = {"shares": float(q), "cost_price": 0.0}
 
-        out_evidence: dict[str, Any] = {}
+        out_evidence: JsonDict = {}
         try:
             ledger_events = self.ledger.load_events()
         except (OSError, TypeError, ValueError, AttributeError):
@@ -1085,7 +1089,7 @@ class AccountSnapshotService:
                 prev_peak = 0.0
             peak = max(prev_peak, current_value)
 
-        out: dict[str, Any] = {
+        out: JsonDict = {
             "as_of_date": str(as_of_date),
             "timezone": str(self.timezone),
             "status": "ok",
@@ -1121,32 +1125,34 @@ class AccountSnapshotService:
             out["evidence"] = evidence
         return out
 
-    def _try_build_snapshot(self, *, as_of_date: str) -> dict[str, Any]:
-        out: dict[str, Any] = {
+    def _try_build_snapshot(self, *, as_of_date: str) -> JsonDict:
+        reasons: list[str] = []
+        evidence: JsonDict = {
+            "source": "ssot(runtime_data/accounting/account_events.jsonl)",
+        }
+        out: JsonDict = {
             "as_of_date": str(as_of_date),
             "timezone": str(self.timezone),
             "status": "no_data",
-            "reasons": [],
+            "reasons": reasons,
             "cash": 0.0,
             "positions": {},
             "current_portfolio_value": 0.0,
             "peak_portfolio_value": 0.0,
             "day_start_portfolio_value": 0.0,
             "intraday_peak_portfolio_value": 0.0,
-            "evidence": {
-                "source": "ssot(runtime_data/accounting/account_events.jsonl)",
-            },
+            "evidence": evidence,
         }
 
         d = _try_parse_date(str(as_of_date))
         if d is None:
             out["status"] = "error"
-            out["reasons"].append("invalid_as_of_date")
+            reasons.append("invalid_as_of_date")
             return out
 
         events = self.ledger.load_events()
         if not events:
-            out["reasons"].append("ledger_empty")
+            reasons.append("ledger_empty")
             return out
 
         # Build portfolio state from events (up to as_of_date).
@@ -1154,7 +1160,7 @@ class AccountSnapshotService:
             from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingPortfolio, PaperTradingTrade
         except ImportError as exc:
             out["status"] = "error"
-            out["reasons"].append(f"import_error:{exc}")
+            reasons.append(f"import_error:{exc}")
             return out
 
         initial_capital, reset_day, epoch_seed_evidence = self._resolve_epoch_seed_for_events(as_of_day=d)
@@ -1170,7 +1176,7 @@ class AccountSnapshotService:
                 dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
             except ValueError:
                 out["status"] = "error"
-                out["reasons"].append("invalid_event_time")
+                reasons.append("invalid_event_time")
                 return out
             if reset_day is not None and dt.date() < reset_day:
                 continue
@@ -1227,17 +1233,17 @@ class AccountSnapshotService:
 
         if missing_fees:
             out["status"] = "no_data"
-            out["reasons"].append("missing_fees_total")
-            out["evidence"]["missing_fees_event_ids"] = missing_fees[:50]
+            reasons.append("missing_fees_total")
+            evidence["missing_fees_event_ids"] = missing_fees[:50]
             return out
 
         if processed_event_count <= 0:
             out["status"] = "no_data"
-            out["reasons"].append("no_effective_events_before_as_of_date")
+            reasons.append("no_effective_events_before_as_of_date")
             return out
 
         # Aggregate positions.
-        positions: dict[str, Any] = {}
+        positions: JsonDict = {}
         holding_symbols: list[str] = []
         for sym, lots in (pt.positions or {}).items():
             total_shares = 0.0
@@ -1305,10 +1311,10 @@ class AccountSnapshotService:
             out["day_start_portfolio_value"] = float(day_start)
             out["peak_portfolio_value"] = float(peak)
             out["intraday_peak_portfolio_value"] = float(intraday_peak)
-            out["evidence"]["prices_used"] = {}
-            out["evidence"]["holding_symbols"] = []
+            evidence["prices_used"] = {}
+            evidence["holding_symbols"] = []
             if epoch_seed_evidence:
-                out["evidence"]["account_epoch_initial_capital_seed"] = dict(epoch_seed_evidence)
+                evidence["account_epoch_initial_capital_seed"] = dict(epoch_seed_evidence)
             if seat_cash_by_id:
                 out["seat_cash_by_id"] = dict(seat_cash_by_id)
                 out["seat_deployable_cash_by_id"] = {
@@ -1316,7 +1322,7 @@ class AccountSnapshotService:
                     for seat_id, cash_v in seat_cash_by_id.items()
                     if str(seat_id) != LEGACY_UNASSIGNED_SEAT
                 }
-                out["evidence"]["formal_seat_cash_from_events"] = {
+                evidence["formal_seat_cash_from_events"] = {
                     "source": "ssot(runtime_data/accounting/account_events.jsonl)",
                     "mode": "event_ledger_named_seat_cash_v1",
                     "seed": dict(seat_seed_evidence),
@@ -1333,7 +1339,7 @@ class AccountSnapshotService:
         except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             dm = None
             out["status"] = "no_data"
-            out["reasons"].append(f"data_manager_missing:{exc}")
+            reasons.append(f"data_manager_missing:{exc}")
             return out
 
         def try_last_close(symbol: str) -> float | None:
@@ -1364,8 +1370,8 @@ class AccountSnapshotService:
 
         if missing_price:
             out["status"] = "no_data"
-            out["reasons"].append("missing_local_prices")
-            out["evidence"]["missing_price_symbols"] = missing_price[:50]
+            reasons.append("missing_local_prices")
+            evidence["missing_price_symbols"] = missing_price[:50]
             out["cash"] = float(pt.cash)
             out["positions"] = dict(positions)
             return out
@@ -1373,10 +1379,7 @@ class AccountSnapshotService:
         cash = float(pt.cash)
         holdings_value = 0.0
         for sym, row in positions.items():
-            try:
-                sh = float((row or {}).get("shares") or 0.0)
-            except (TypeError, ValueError):
-                sh = 0.0
+            sh = _to_float(_dict_or_empty(row).get("shares"), 0.0)
             px = float(prices.get(sym) or 0.0)
             if sh > 0 and px > 0:
                 holdings_value += sh * px
@@ -1419,10 +1422,10 @@ class AccountSnapshotService:
         out["day_start_portfolio_value"] = float(day_start)
         out["peak_portfolio_value"] = float(peak)
         out["intraday_peak_portfolio_value"] = float(intraday_peak)
-        out["evidence"]["prices_used"] = dict(prices)
-        out["evidence"]["holding_symbols"] = list(holding_symbols)
+        evidence["prices_used"] = dict(prices)
+        evidence["holding_symbols"] = list(holding_symbols)
         if epoch_seed_evidence:
-            out["evidence"]["account_epoch_initial_capital_seed"] = dict(epoch_seed_evidence)
+            evidence["account_epoch_initial_capital_seed"] = dict(epoch_seed_evidence)
         if seat_cash_by_id:
             out["seat_cash_by_id"] = dict(seat_cash_by_id)
             out["seat_deployable_cash_by_id"] = {
@@ -1430,7 +1433,7 @@ class AccountSnapshotService:
                 for seat_id, cash_v in seat_cash_by_id.items()
                 if str(seat_id) != LEGACY_UNASSIGNED_SEAT
             }
-            out["evidence"]["formal_seat_cash_from_events"] = {
+            evidence["formal_seat_cash_from_events"] = {
                 "source": "ssot(runtime_data/accounting/account_events.jsonl)",
                 "mode": "event_ledger_named_seat_cash_v1",
                 "seed": dict(seat_seed_evidence),

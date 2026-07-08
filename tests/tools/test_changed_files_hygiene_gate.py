@@ -169,6 +169,69 @@ def test_changed_files_hygiene_gate_reports_ann_as_reminder_only(monkeypatch) ->
     assert gate.main([]) == 0
 
 
+def test_changed_files_hygiene_gate_reports_long_function_as_reminder_only(
+    monkeypatch,
+    tmp_path,
+    capsys,
+) -> None:
+    source_path = tmp_path / "zservices" / "foo.py"
+    source_path.parent.mkdir(parents=True, exist_ok=True)
+    body = "\n".join("    x = 1" for _ in range(gate.LONG_FUNCTION_LINE_LIMIT + 1))
+    source_path.write_text(f"def oversized_entrypoint():\n{body}\n", encoding="utf-8")
+    monkeypatch.setattr(gate, "_resolve_changed_python_files", lambda **_: ["zservices/foo.py"])
+    monkeypatch.setattr(gate, "_run_ruff_for_files", lambda **_: [])
+
+    assert gate.main(["--repo-root", str(tmp_path)]) == 0
+
+    out = capsys.readouterr().out
+    assert "LONG_FUNCTION_REMINDER" in out
+    assert "oversized_entrypoint" in out
+    assert "policy=extract-pure-helper-on-touch" in out
+    assert "OK: no blocking hygiene findings" in out
+
+
+def test_changed_files_hygiene_gate_marks_sensitive_long_function_for_single_assessment(
+    monkeypatch,
+    tmp_path,
+    capsys,
+) -> None:
+    source_path = tmp_path / "zservices" / "trading" / "foo.py"
+    source_path.parent.mkdir(parents=True, exist_ok=True)
+    body = "\n".join("    x = 1" for _ in range(gate.LONG_FUNCTION_LINE_LIMIT + 1))
+    source_path.write_text(f"def generate_plan():\n{body}\n", encoding="utf-8")
+    monkeypatch.setattr(
+        gate,
+        "_resolve_changed_python_files",
+        lambda **_: ["zservices/trading/foo.py"],
+    )
+    monkeypatch.setattr(gate, "_run_ruff_for_files", lambda **_: [])
+
+    assert gate.main(["--repo-root", str(tmp_path)]) == 0
+
+    out = capsys.readouterr().out
+    assert "LONG_FUNCTION_REMINDER" in out
+    assert "policy=single-assess-first" in out
+    assert "OK: no blocking hygiene findings" in out
+
+
+def test_changed_files_hygiene_gate_does_not_report_short_functions(
+    monkeypatch,
+    tmp_path,
+    capsys,
+) -> None:
+    source_path = tmp_path / "zservices" / "foo.py"
+    source_path.parent.mkdir(parents=True, exist_ok=True)
+    source_path.write_text("def small_entrypoint():\n    return 1\n", encoding="utf-8")
+    monkeypatch.setattr(gate, "_resolve_changed_python_files", lambda **_: ["zservices/foo.py"])
+    monkeypatch.setattr(gate, "_run_ruff_for_files", lambda **_: [])
+
+    assert gate.main(["--repo-root", str(tmp_path)]) == 0
+
+    out = capsys.readouterr().out
+    assert "LONG_FUNCTION_REMINDER" not in out
+    assert "OK: no hygiene findings" in out
+
+
 def test_changed_files_hygiene_gate_ok_when_no_changed_python_files(monkeypatch) -> None:
     monkeypatch.setattr(gate, "_resolve_changed_python_files", lambda **_: [])
     assert gate.main([]) == 0

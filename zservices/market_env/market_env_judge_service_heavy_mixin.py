@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING, Protocol, TypedDict
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -188,6 +188,158 @@ class MarketEnvJudgeServiceHeavyMixin:
             model_version=getattr(self.config, "model_version", None),
         )
 
+    def _prepare_market_env_index_data(
+        self,
+        index_data: pd.DataFrame,
+    ) -> tuple[pd.DataFrame | None, str | None]:
+        if not isinstance(index_data, pd.DataFrame):
+            return None, "index_data_not_dataframe"
+        if index_data.empty:
+            return None, "index_data_empty"
+        if "trade_date" not in index_data.columns and isinstance(index_data.index, pd.DatetimeIndex):
+            index_data = index_data.copy()
+            index_data["trade_date"] = pd.DatetimeIndex(index_data.index).strftime("%Y%m%d")
+        required_cols = {"trade_date", "close"}
+        if not required_cols.issubset(set(index_data.columns)):
+            return None, "index_data_missing_required_columns"
+        return index_data, None
+
+    def _extract_latest_trade_date(self, index_data: pd.DataFrame) -> str | None:
+        if "trade_date" not in index_data.columns:
+            return None
+        try:
+            value = index_data["trade_date"].iloc[-1]
+            text = str(value).strip()
+            return text.replace("-", "") if len(text) >= 8 else None
+        except (IndexError, TypeError, ValueError, AttributeError):
+            return None
+
+    def _autoload_sector_inputs(
+        self,
+        *,
+        index_data: pd.DataFrame,
+        sector_daily_data: pd.DataFrame | None,
+        sector_index: pd.DataFrame | None,
+        sector_member: pd.DataFrame | None,
+    ) -> tuple[pd.DataFrame | None, pd.DataFrame | None, pd.DataFrame | None]:
+        try:
+            if sector_daily_data is not None and not getattr(sector_daily_data, "empty", True):
+                return sector_daily_data, sector_index, sector_member
+
+            from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
+
+            trade_date = self._extract_latest_trade_date(index_data)
+            udm = get_local_unified_data_manager()
+            if not trade_date:
+                return sector_daily_data, sector_index, sector_member
+            loaded_sector_daily = udm.load_sector_daily(start_date=trade_date, end_date=trade_date)
+            loaded_sector_index = sector_index if sector_index is not None else udm.load_sector_index()
+            loaded_sector_member = (
+                sector_member if sector_member is not None else udm.load_sector_member(date=trade_date)
+            )
+            return loaded_sector_daily, loaded_sector_index, loaded_sector_member
+        except _RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS as e:
+            logger.debug("sector ssot autoload skipped: %s", e)
+            return sector_daily_data, sector_index, sector_member
+
+    def _market_features_are_empty(self, features: object) -> bool:
+        if not isinstance(features, MarketStateFeatures):
+            return False
+        maybe_empty_fields = (
+            "rsi",
+            "macd",
+            "bollinger_position",
+            "advance_decline_ratio",
+            "new_high_low_ratio",
+            "parkinson_volatility",
+            "realized_volatility",
+            "volume_ratio",
+            "volume_trend",
+            "concept_heat_avg",
+            "hot_concept_count",
+        )
+        return all(getattr(features, key, None) is None for key in maybe_empty_fields)
+
+    def _predict_market_env(self, features: object) -> _MarketEnvPredictionResult:
+        try:
+            if isinstance(features, UnifiedMarketFeatures):
+                model_features = self._convert_features_for_model(features)
+                return self._predict_with_model(model_features)
+            return self._predict_with_model(cast(MarketStateFeatures, features))
+        except _RECOVERABLE_MARKET_ENV_JUDGE_EXCEPTIONS as ml_error:
+            raise RuntimeError("market_env_model_predict_failed") from ml_error
+
+    def _build_market_env_judge_output(
+        self,
+        *,
+        prediction_result: _MarketEnvPredictionResult,
+        timestamp: datetime | None,
+        processing_time_ms: float,
+    ) -> MarketEnvJudgeOutputContract:
+        probability_distribution = self._normalize_probability_distribution(
+            prediction_result.get("probability_distribution"),
+            preferred_env=prediction_result.get("environment"),
+        )
+        return MarketEnvJudgeOutputContract(
+            environment=prediction_result["environment"],
+            confidence=float(prediction_result["confidence"]),
+            probability_distribution=probability_distribution,
+            volatility_state=prediction_result["volatility_state"],
+            trend_direction=prediction_result["trend_direction"],
+            trend_strength=float(prediction_result["trend_strength"]),
+            timestamp=timestamp or datetime.now(),
+            processing_time_ms=float(processing_time_ms),
+            model_version=getattr(self.config, "model_version", None),
+        )
+
+    def _default_trader_market_state_contract(
+        self,
+        *,
+        environment: ShareMarketEnvironment,
+        timestamp: datetime | None,
+    ) -> MarketEnvJudgeOutputContract:
+        envs = list(ShareMarketEnvironment)
+        uniform = 1.0 / float(len(envs)) if envs else 0.0
+        probability_distribution = {env: uniform for env in envs}
+        return MarketEnvJudgeOutputContract(
+            environment=environment,
+            confidence=0.0,
+            probability_distribution=probability_distribution,
+            volatility_state=VolatilityState.MEDIUM,
+            trend_direction=TrendDirection.SIDEWAYS,
+            trend_strength=0.0,
+            timestamp=timestamp or datetime.now(),
+        )
+
+    def _normalize_trader_market_state(
+        self,
+        *,
+        environment: ShareMarketEnvironment | None,
+        market_state: ShareMarketEnvironment | None,
+        timestamp: datetime | None,
+    ) -> tuple[ShareMarketEnvironment, MarketEnvJudgeOutputContract | None]:
+        effective_env = environment or ShareMarketEnvironment.NEUTRAL
+        if isinstance(market_state, MarketEnvJudgeOutputContract):
+            effective_env = market_state.environment
+            normalized_prob = self._normalize_probability_distribution(
+                market_state.probability_distribution, preferred_env=effective_env
+            )
+            return effective_env, MarketEnvJudgeOutputContract(
+                environment=effective_env,
+                confidence=market_state.confidence,
+                probability_distribution=normalized_prob,
+                volatility_state=market_state.volatility_state,
+                trend_direction=market_state.trend_direction,
+                trend_strength=market_state.trend_strength,
+                timestamp=market_state.timestamp or timestamp or datetime.now(),
+                features=market_state.features,
+                model_version=market_state.model_version,
+                processing_time_ms=market_state.processing_time_ms,
+            )
+        if isinstance(market_state, ShareMarketEnvironment):
+            effective_env = market_state
+        return effective_env, None
+
     def judge_market_state(
         self,
         index_data: pd.DataFrame,
@@ -215,54 +367,26 @@ class MarketEnvJudgeServiceHeavyMixin:
         start_time = time.time()
         ts = timestamp or datetime.now()
 
-        if not isinstance(index_data, pd.DataFrame):
+        prepared_index_data, fallback_reason = self._prepare_market_env_index_data(index_data)
+        if prepared_index_data is None:
             return self._default_market_env_output(
                 timestamp=ts,
                 processing_time_ms=(time.time() - start_time) * 1000.0,
-                fallback_reason="index_data_not_dataframe",
-            )
-        if index_data.empty:
-            return self._default_market_env_output(
-                timestamp=ts,
-                processing_time_ms=(time.time() - start_time) * 1000.0,
-                fallback_reason="index_data_empty",
-            )
-        if "trade_date" not in index_data.columns and isinstance(index_data.index, pd.DatetimeIndex):
-            index_data = index_data.copy()
-            index_data["trade_date"] = pd.DatetimeIndex(index_data.index).strftime("%Y%m%d")
-        required_cols = {"trade_date", "close"}
-        if not required_cols.issubset(set(index_data.columns)):
-            return self._default_market_env_output(
-                timestamp=ts,
-                processing_time_ms=(time.time() - start_time) * 1000.0,
-                fallback_reason="index_data_missing_required_columns",
+                fallback_reason=str(fallback_reason or "index_data_invalid"),
             )
 
         # SSOT 默认启用：若调用方未显式提供板块数据，则按 trade_date 从本地 unified/raw 加载。
-        try:
-            if sector_daily_data is None or getattr(sector_daily_data, "empty", True):
-                from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-
-                trade_date = None
-                if "trade_date" in index_data.columns:
-                    try:
-                        v = index_data["trade_date"].iloc[-1]
-                        s = str(v).strip()
-                        trade_date = s.replace("-", "") if len(s) >= 8 else None
-                    except (IndexError, TypeError, ValueError, AttributeError):
-                        trade_date = None
-                udm = get_local_unified_data_manager()
-                if trade_date:
-                    sector_daily_data = udm.load_sector_daily(start_date=trade_date, end_date=trade_date)
-                    sector_index = sector_index if sector_index is not None else udm.load_sector_index()
-                    sector_member = sector_member if sector_member is not None else udm.load_sector_member(date=trade_date)
-        except _RECOVERABLE_MARKET_ENV_DISPLAY_EXCEPTIONS as e:
-            logger.debug("sector ssot autoload skipped: %s", e)
+        sector_daily_data, sector_index, sector_member = self._autoload_sector_inputs(
+            index_data=prepared_index_data,
+            sector_daily_data=sector_daily_data,
+            sector_index=sector_index,
+            sector_member=sector_member,
+        )
 
         try:
             # 1. 特征提取
             features = self.extract_market_features(
-                index_data=index_data,
+                index_data=prepared_index_data,
                 sector_daily_data=sector_daily_data,
                 sector_index=sector_index,
                 macro_data=macro_data,
@@ -270,22 +394,8 @@ class MarketEnvJudgeServiceHeavyMixin:
             )
 
             # 特征提取失败/无产出时：回退默认（避免“无数据 => 假预测”）
-            if isinstance(features, MarketStateFeatures):
-                maybe_empty_fields = (
-                    "rsi",
-                    "macd",
-                    "bollinger_position",
-                    "advance_decline_ratio",
-                    "new_high_low_ratio",
-                    "parkinson_volatility",
-                    "realized_volatility",
-                    "volume_ratio",
-                    "volume_trend",
-                    "concept_heat_avg",
-                    "hot_concept_count",
-                )
-                if all(getattr(features, k, None) is None for k in maybe_empty_fields):
-                    raise RuntimeError("market features are empty (no usable signals)")
+            if self._market_features_are_empty(features):
+                raise RuntimeError("market features are empty (no usable signals)")
 
             # 2. 环境预测
             if not (self._is_model_loaded and self.is_model_trained()):
@@ -294,34 +404,13 @@ class MarketEnvJudgeServiceHeavyMixin:
                     processing_time_ms=(time.time() - start_time) * 1000.0,
                     fallback_reason="market_env_model_not_loaded_or_not_trained",
                 )
-            try:
-                # 尝试使用机器学习模型预测
-                if isinstance(features, UnifiedMarketFeatures):
-                    # 转换为模型所需的特征格式
-                    model_features = self._convert_features_for_model(features)
-                    prediction_result = self._predict_with_model(model_features)
-                else:
-                    prediction_result = self._predict_with_model(features)
-            except _RECOVERABLE_MARKET_ENV_JUDGE_EXCEPTIONS as ml_error:
-                raise RuntimeError("market_env_model_predict_failed") from ml_error
+            prediction_result = self._predict_market_env(features)
 
             # 3. 构建输出契约
-            processing_time_ms = (time.time() - start_time) * 1000.0
-            probability_distribution = self._normalize_probability_distribution(
-                prediction_result.get("probability_distribution"),
-                preferred_env=prediction_result.get("environment"),
-            )
-
-            return MarketEnvJudgeOutputContract(
-                environment=prediction_result["environment"],
-                confidence=float(prediction_result["confidence"]),
-                probability_distribution=probability_distribution,
-                volatility_state=prediction_result["volatility_state"],
-                trend_direction=prediction_result["trend_direction"],
-                trend_strength=float(prediction_result["trend_strength"]),
-                timestamp=timestamp or datetime.now(),
-                processing_time_ms=float(processing_time_ms),
-                model_version=getattr(self.config, "model_version", None),
+            return self._build_market_env_judge_output(
+                prediction_result=prediction_result,
+                timestamp=timestamp,
+                processing_time_ms=(time.time() - start_time) * 1000.0,
             )
 
         except _RECOVERABLE_MARKET_ENV_JUDGE_EXCEPTIONS as e:
@@ -347,31 +436,12 @@ class MarketEnvJudgeServiceHeavyMixin:
             交易员环境适应性评分
 
         """
-        # 使用正确的MarketEnvironment枚举
         neutral_env = ShareMarketEnvironment.NEUTRAL
-        effective_env = environment or neutral_env
-        market_state_contract: MarketEnvJudgeOutputContract | None = None
-
-        # 兼容传入 MarketEnvJudgeOutputContract 或枚举
-        if isinstance(market_state, MarketEnvJudgeOutputContract):
-            effective_env = market_state.environment
-            normalized_prob = self._normalize_probability_distribution(
-                market_state.probability_distribution, preferred_env=effective_env
-            )
-            market_state_contract = MarketEnvJudgeOutputContract(
-                environment=effective_env,
-                confidence=market_state.confidence,
-                probability_distribution=normalized_prob,
-                volatility_state=market_state.volatility_state,
-                trend_direction=market_state.trend_direction,
-                trend_strength=market_state.trend_strength,
-                timestamp=market_state.timestamp or timestamp or datetime.now(),
-                features=market_state.features,
-                model_version=market_state.model_version,
-                processing_time_ms=market_state.processing_time_ms,
-            )
-        elif isinstance(market_state, ShareMarketEnvironment):
-            effective_env = market_state
+        effective_env, market_state_contract = self._normalize_trader_market_state(
+            environment=environment,
+            market_state=market_state,
+            timestamp=timestamp,
+        )
 
         try:
             # 创建/复用市场状态契约以保持兼容性
@@ -379,17 +449,9 @@ class MarketEnvJudgeServiceHeavyMixin:
                 # Compatibility adapter: caller only provided an environment enum without a full
                 # MarketEnvJudgeOutputContract. Hard constraint: do not claim high confidence or
                 # a one-hot probability distribution without evidence.
-                envs = list(ShareMarketEnvironment)
-                uniform = 1.0 / float(len(envs)) if envs else 0.0
-                probability_distribution = {env: uniform for env in envs}
-                market_state_contract = MarketEnvJudgeOutputContract(
+                market_state_contract = self._default_trader_market_state_contract(
                     environment=effective_env,
-                    confidence=0.0,
-                    probability_distribution=probability_distribution,
-                    volatility_state=VolatilityState.MEDIUM,
-                    trend_direction=TrendDirection.SIDEWAYS,
-                    trend_strength=0.0,
-                    timestamp=timestamp or datetime.now(),
+                    timestamp=timestamp,
                 )
 
             # 计算适应性评估

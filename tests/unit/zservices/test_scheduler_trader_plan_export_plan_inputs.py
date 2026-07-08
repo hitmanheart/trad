@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -39,7 +40,7 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Pat
         trader_types: list[str] | None,
         account_config: object | None,
         output_dir: str,
-        plan_inputs: dict[str, Any] | None,
+        plan_inputs: Mapping[str, object] | None,
         prefer_governed_output: bool,
     ) -> None:
         _ = (account_config, output_dir, prefer_governed_output)

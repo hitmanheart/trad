@@ -459,6 +459,7 @@
     - offline eval：`runtime_data/trading_plan_offline_eval_history/<window_end>_*_trading_plan_offline_eval.json`
     - 两者必须能通过同一个 `plan_root` 对上，且 `alignment_mode=formal-current`、`horizons=[25]` 明确可读；若只有其中之一，或 `plan_root` 对不上，只能按补证未完成处理。
     - 若该次 `formal-current + latest_only + horizons=[25]` compare 的 `plan_coverage_ratio` 不是 `1.0`，或 `effective_25d_evidence.status != ok`，只能读成 research / fairness 诊断/数据不足告警，不能用于“当前是否可替换 incumbent”的正式公平结论。
+    - 代码读取 current-incumbent fair25d baseline 时，必须优先使用 `runtime_data/trading_plan_arbitration_weights_last.json` 的 `meta.source_meta.replay_last_path / offline_eval_report_path` 指向的同源证据；其次才允许回退到带 `_200kacct` 的 current-incumbent replay/runtime；最后才是旧无后缀兼容路径。旧无后缀路径若 coverage 不足或 `can_be_used_for_replace_decision != true`，不得作为 formal challenger 的 incumbent baseline。
   - 上述 current-incumbent `25d` fairness baseline 只用于当前公平 compare，不得包装成正式 adopt、正式晋级已通过，或未来永久基线。
   - 同窗公平 compare 不是只看“都叫 recent”就算成立；至少要同时对齐 3 个时间语义：
     - challenger 训练使用的 `as_of_date`

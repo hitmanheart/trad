@@ -23,3 +23,10 @@ repos:
         entry: python tools/checks/no_pyc_syntax_gate.py
         language: system
         types: [python]
+
+      - id: changed-files-hygiene-gate
+        name: Changed Files Hygiene Gate
+        entry: python tools/checks/changed_files_hygiene_gate.py --staged-only
+        language: system
+        pass_filenames: false
+        types: [python]

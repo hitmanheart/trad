@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
@@ -47,6 +48,9 @@ _RL_LEARNING_INTENT_STOP_CONDITION = (
 )
 READONLY_RL_SERVING_PLAN_EXCEPTIONS = (TypeError, ValueError, OverflowError)
 _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE = "learning_intent_independent_producer_shadow_v1"
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+SignalsBySymbol = dict[str, JsonDict]
 
 
 def _float_or_default(value: object, default: float = 0.0) -> float:
@@ -87,7 +91,7 @@ def _rebalance_scheduler() -> ModuleType:
     )
 
 
-def _build_empty_learned_fields_summary() -> dict[str, Any]:
+def _build_empty_learned_fields_summary() -> JsonDict:
     return {
         "hook_present": False,
         "learning_fields_emitted_symbol_count": 0,
@@ -107,7 +111,7 @@ def _clamp01(value: object) -> float:
         return 0.0
 
 
-def _compute_policy_entry_score(row: dict[str, Any]) -> float:
+def _compute_policy_entry_score(row: JsonDict) -> float:
     confidence = float(_clamp01(row.get("confidence")))
     urgency = float(_clamp01(row.get("local_urgency_before_rebalance_scheduler")))
     action_hint = str(row.get("action_hint") or "").strip().lower()
@@ -129,8 +133,8 @@ def _resolve_readonly_candidate_shadow_field(cfg: object) -> str:
 
 def _build_candidate_payload_signal_pollution_check(
     *,
-    signals: dict[str, dict[str, Any]],
-) -> dict[str, Any]:
+    signals: Mapping[str, Mapping[str, object]],
+) -> JsonDict:
     polluted_symbols: list[str] = []
     polluted_keys_by_symbol: dict[str, list[str]] = {}
     for symbol, row in dict(signals or {}).items():
@@ -153,16 +157,16 @@ def _build_candidate_payload_signal_pollution_check(
 
 def _apply_effective_scores_rank_based_formal_wiring(
     *,
-    signals: dict[str, dict[str, Any]],
+    signals: SignalsBySymbol,
     candidate_effective_scores: dict[str, float],
-) -> dict[str, Any]:
+) -> JsonDict:
     applied_symbols: list[str] = []
     for symbol, row in dict(signals or {}).items():
         if not isinstance(row, dict) or symbol not in candidate_effective_scores:
             continue
         score = float(_clamp01(candidate_effective_scores.get(symbol)))
         row["team_behavior_confidence"] = float(_clamp01(row.get("confidence")))
-        row["team_behavior_strength"] = float(max(0.0, float(row.get("raw_strength") or 0.0)))
+        row["team_behavior_strength"] = float(max(0.0, _float_or_default(row.get("raw_strength"))))
         row["confidence"] = float(score)
         row["raw_strength"] = float(score)
         row["effective_selection_score"] = float(score)
@@ -309,8 +313,8 @@ def build_trader_signals_from_rl_serving(
     selected_rows = list(sells) + list(held_keeps) + list(held_buys) + list(new_buys)
 
     signals: dict[str, dict[str, Any]] = {}
-    learning_intent_candidate_samples: dict[str, dict[str, Any]] = {}
-    learning_intent_independent_shadow_samples: dict[str, dict[str, Any]] = {}
+    learning_intent_candidate_samples: dict[str, JsonDict] = {}
+    learning_intent_independent_shadow_samples: dict[str, JsonDict] = {}
     for row in selected_rows:
         sym = str(row.get("symbol") or "").strip()
         if not sym:
@@ -593,10 +597,10 @@ def build_trader_signals_from_rl_serving(
             },
         }
     )
-    shadow_summary: dict[str, Any] | None = None
-    candidate_preview_payload: dict[str, Any] | None = None
-    candidate_payload_signal_pollution_check: dict[str, Any] | None = None
-    formal_wiring_apply_result: dict[str, Any] | None = None
+    shadow_summary: JsonDict | None = None
+    candidate_preview_payload: JsonDict | None = None
+    candidate_payload_signal_pollution_check: JsonDict | None = None
+    formal_wiring_apply_result: JsonDict | None = None
     if shadow_field in {"selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"} and str(result.get("status") or "") == "ready":
         shadow_builder = {
             "selection_scores_raw": build_selection_scores_raw_shadow_summary,

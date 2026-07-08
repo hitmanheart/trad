@@ -190,13 +190,14 @@ def _build_structure_by_symbol(
         label = _label_symbol(features)
         scores = _score_symbol(features)
         future, _diag = _future_path_for_symbol(grp, trade_date=str(trade_date), horizons=horizons)
+        risk_flags = label.get("risk_flags")
         out[str(sym)] = {
             "symbol": str(sym),
             "shares": _safe_float(pos.get("shares")),
             "structure_label": label.get("structure_label"),
-            "risk_flags": list(label.get("risk_flags") or []),
-            "structure_scores": dict(scores.get("structure_scores") or {}),
-            "future": dict(future),
+            "risk_flags": [str(item) for item in risk_flags] if isinstance(risk_flags, list) else [],
+            "structure_scores": _as_dict(scores.get("structure_scores")),
+            "future": _as_dict(future),
         }
     return out
 
@@ -239,27 +240,42 @@ def _build_window_row(
     return out
 
 
-def _analyze_sandbox(
+def _sandbox_analysis_context(sandbox_root: Path) -> dict[str, Any]:
+    payload = _read_json(sandbox_root / "held_action_replay_sandbox_last.json") or {}
+    artifacts = _as_dict(_as_dict(payload.get("artifacts")))
+    stock_daily_root = Path("trad_data/unified/raw/stock/stock_daily/daily")
+    stock_behavior_root = Path("trad_data/unified/derived/stock_behavior/daily")
+    breadth_history_dir = Path("runtime_data/market_breadth_daily_history")
+    return {
+        "inputs": _as_dict(payload.get("inputs")),
+        "stock_daily_root": stock_daily_root,
+        "stock_behavior_root": stock_behavior_root,
+        "breadth_history_dir": breadth_history_dir,
+        "account_hist_dir": sandbox_root / "accounting" / "account_snapshot_history",
+        "round2_plan_root": Path(str(artifacts.get("round2_plan_root") or "")),
+        "daily_days": _available_stock_daily_days(stock_daily_root),
+        "breadth_map": _load_breadth_history_map(breadth_history_dir),
+    }
+
+
+def _collect_sandbox_observations(
     *,
     sandbox_root: Path,
     start_date: str | None,
     end_date: str | None,
     horizons: list[int],
-) -> dict[str, Any]:
-    payload = _read_json(sandbox_root / "held_action_replay_sandbox_last.json") or {}
-    inputs = _as_dict(payload.get("inputs"))
-    artifacts = _as_dict(payload.get("artifacts"))
-    stock_daily_root = Path("trad_data/unified/raw/stock/stock_daily/daily")
-    stock_behavior_root = Path("trad_data/unified/derived/stock_behavior/daily")
-    breadth_history_dir = Path("runtime_data/market_breadth_daily_history")
-    account_hist_dir = sandbox_root / "accounting" / "account_snapshot_history"
-    round2_plan_root = Path(str(artifacts.get("round2_plan_root") or ""))
-    daily_days = _available_stock_daily_days(stock_daily_root)
-    breadth_map = _load_breadth_history_map(breadth_history_dir)
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    context = _sandbox_analysis_context(sandbox_root)
+    account_hist_dir = Path(context["account_hist_dir"])
+    stock_daily_root = Path(context["stock_daily_root"])
+    stock_behavior_root = Path(context["stock_behavior_root"])
+    round2_plan_root = Path(context["round2_plan_root"])
+    daily_days = list(context["daily_days"])
+    breadth_map = dict(context["breadth_map"])
     structure_cache: dict[str, dict[str, dict[str, Any]]] = {}
 
     if not account_hist_dir.exists():
-        return {"status": "missing_account_snapshot_history", "sandbox_root": str(sandbox_root).replace("\\", "/")}
+        return [], context
 
     observations: list[dict[str, Any]] = []
     for snapshot_path in sorted(account_hist_dir.glob("*_account_snapshot.json")):
@@ -301,7 +317,14 @@ def _analyze_sandbox(
                 market_ctx=market_ctx,
             )
         )
+    return observations, context
 
+
+def _summarize_sandbox_observations(
+    observations: list[dict[str, Any]],
+    *,
+    horizons: list[int],
+) -> tuple[dict[str, Any], dict[str, int]]:
     tier_groups: dict[str, list[dict[str, Any]]] = {}
     ctx_counts: dict[str, int] = {}
     for row in observations:
@@ -318,6 +341,36 @@ def _analyze_sandbox(
         }
         for tier, rows in sorted(tier_groups.items())
     }
+    return tier_summary, ctx_counts
+
+
+def _analyze_sandbox(
+    *,
+    sandbox_root: Path,
+    start_date: str | None,
+    end_date: str | None,
+    horizons: list[int],
+) -> dict[str, Any]:
+    observations, context = _collect_sandbox_observations(
+        sandbox_root=sandbox_root,
+        start_date=start_date,
+        end_date=end_date,
+        horizons=horizons,
+    )
+    account_hist_dir = Path(context["account_hist_dir"])
+    stock_daily_root = Path(context["stock_daily_root"])
+    stock_behavior_root = Path(context["stock_behavior_root"])
+    breadth_history_dir = Path(context["breadth_history_dir"])
+    round2_plan_root = Path(context["round2_plan_root"])
+    breadth_map = dict(context["breadth_map"])
+    inputs = _as_dict(context.get("inputs"))
+    if not account_hist_dir.exists():
+        return {"status": "missing_account_snapshot_history", "sandbox_root": str(sandbox_root).replace("\\", "/")}
+
+    tier_summary, ctx_counts = _summarize_sandbox_observations(
+        observations,
+        horizons=horizons,
+    )
 
     return {
         "status": "ok",

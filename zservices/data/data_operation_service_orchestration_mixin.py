@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
-from typing import Protocol, TypeGuard, cast
+from typing import Any, Protocol, TypeGuard, cast
 
 from zinfra.config.mongo_settings import (
     DEFAULT_MONGO_URI,
@@ -74,6 +74,17 @@ class _StatusGapAnalysisResultWithTotalGaps(_StatusGapAnalysisResultLike, Protoc
 
 class _UnifiedTypeManagerLike(Protocol):
     def get_storage_key(self, data_type: object) -> str: ...
+
+
+class _AuditLoggerLike(Protocol):
+    def log(
+        self,
+        *,
+        stage: str,
+        event: str,
+        data: Mapping[str, object],
+        trace_id: str,
+    ) -> None: ...
 
 
 def _is_gap_analysis_result_like(result: object, gap_analysis_result_cls: type) -> TypeGuard[_GapAnalysisResultLike]:
@@ -235,6 +246,239 @@ def _build_multi_type_download_gate_summary(*, gate_counts: dict[str, int]) -> d
 class DataOperationServiceOrchestrationMixin:
     logger: logging.Logger = logger
 
+    def _log_unified_download_start(
+        self,
+        audit_logger: Any,
+        *,
+        dry_run: bool,
+        trace_id: str,
+    ) -> None:
+        audit_logger.log(
+            stage="unified_data_orchestration",
+            event="orchestration_start",
+            data={
+                "dry_run": dry_run,
+                "trigger_source": "data_operation_service",
+                "orchestration_type": "gap_based_download",
+            },
+            trace_id=trace_id,
+        )
+
+    def _run_gap_based_downloads(
+        self,
+        *,
+        dry_run: bool,
+        trace_id: str,
+    ) -> tuple[JsonDict, JsonDict, JsonDict]:
+        from zservices.data.download_facade import DataDownloadFacade
+
+        facade = DataDownloadFacade()
+        stock_result = _json_dict(
+            facade.download_stock_data(
+                symbols=None,
+                use_full_market=True,
+                dry_run=dry_run,
+                trace_id=trace_id,
+            )
+        )
+        fund_result = _json_dict(
+            facade.download_fund_data(
+                symbols=None,
+                dry_run=dry_run,
+                trace_id=trace_id,
+            )
+        )
+        index_result = _json_dict(
+            facade.download_index_data(
+                symbols=None,
+                dry_run=dry_run,
+                trace_id=trace_id,
+            )
+        )
+        return stock_result, fund_result, index_result
+
+    def _build_unified_download_dry_run_result(
+        self,
+        *,
+        stock_result: JsonDict,
+        fund_result: JsonDict,
+        index_result: JsonDict,
+        trace_id: str,
+    ) -> JsonDict:
+        return {
+            "success": True,
+            "action": "gap_based_download",
+            "message": "缺口分析完成（预演模式）",
+            "dry_run": True,
+            "stock_analysis": stock_result,
+            "fund_analysis": fund_result,
+            "index_analysis": index_result,
+            "trace_id": trace_id,
+        }
+
+    def _log_unified_download_dry_run_completed(
+        self,
+        audit_logger: Any,
+        *,
+        stock_result: JsonDict,
+        fund_result: JsonDict,
+        index_result: JsonDict,
+        trace_id: str,
+    ) -> None:
+        audit_logger.log(
+            stage="unified_data_orchestration",
+            event="dry_run_completed",
+            data={
+                "stock_gaps": stock_result.get("total_gaps", 0),
+                "fund_gaps": fund_result.get("total_gaps", 0),
+                "index_gaps": index_result.get("total_gaps", 0),
+            },
+            trace_id=trace_id,
+        )
+
+    def _build_unified_download_execution_result(
+        self,
+        *,
+        stock_result: JsonDict,
+        fund_result: JsonDict,
+        index_result: JsonDict,
+        trace_id: str,
+    ) -> JsonDict:
+        stock_success = stock_result.get("status") == "completed"
+        fund_success = fund_result.get("status") == "completed"
+        index_success = index_result.get("status") == "completed"
+        overall_success = stock_success and fund_success and index_success
+        return {
+            "success": overall_success,
+            "action": "gap_based_download",
+            "message": (
+                f"数据下载{' 成功' if overall_success else ' 部分失败'}: "
+                f"股票数据{' 成功' if stock_success else '失败'}, "
+                f"资金数据{' 成功' if fund_success else '失败'}, "
+                f"指数数据{' 成功' if index_success else '失败'}"
+            ),
+            "dry_run": False,
+            "stock_result": stock_result,
+            "fund_result": fund_result,
+            "index_result": index_result,
+            "trace_id": trace_id,
+        }
+
+    def _log_unified_download_execution_completed(
+        self,
+        audit_logger: Any,
+        *,
+        result: JsonDict,
+        stock_result: JsonDict,
+        fund_result: JsonDict,
+        index_result: JsonDict,
+        trace_id: str,
+    ) -> None:
+        audit_logger.log(
+            stage="unified_data_orchestration",
+            event="orchestration_completed",
+            data={
+                "overall_success": bool(result.get("success")),
+                "stock_success": stock_result.get("status") == "completed",
+                "fund_success": fund_result.get("status") == "completed",
+                "index_success": index_result.get("status") == "completed",
+                "execution_summary": str(result.get("message", "")),
+            },
+            trace_id=trace_id,
+        )
+
+    def _default_multi_type_download_data_types(self) -> list[str]:
+        from share.types import DataType
+
+        return [
+            DataType.STOCK.value,
+            DataType.INDEX_DAILY.value,
+            DataType.FUND_DATA.value,
+            DataType.STOCK_TECHNICAL.value,
+            DataType.DRAGON_TIGER_LIST.value,
+            DataType.INSTITUTIONAL_FLOW.value,
+            DataType.STOCK_FUNDAMENTAL.value,
+            DataType.STOCK_BASIC.value,
+            DataType.SHARE_CAPITAL.value,
+        ]
+
+    def _log_gap_service_debug_state(self, gap_service: Any) -> None:
+        logger.info("🔍 [DEBUG] GapAnalysisService 初始化状态:")
+        logger.info(f"   - is_initialized: {gap_service.is_initialized}")
+        logger.info(f"   - is_started: {gap_service.is_started}")
+        logger.info(f"   - has meta_factory: {hasattr(gap_service, 'meta_factory')}")
+        if hasattr(gap_service, "meta_factory"):
+            logger.info(f"   - meta_factory is None: {gap_service.meta_factory is None}")
+            logger.info(f"   - meta_factory type: {type(gap_service.meta_factory).__name__}")
+
+    def _analyze_multi_type_gaps(
+        self,
+        *,
+        gap_service: Any,
+        data_types: list[str],
+        stock_symbols: list[str],
+        index_symbols: list[str],
+        use_cache: bool,
+        start_date: str | None,
+        end_date: str | None,
+    ) -> tuple[dict[str, object], int, float, int, dict[str, int]]:
+        from share.types import DataType
+
+        analysis_results: dict[str, object] = {}
+        total_gaps = 0
+        total_estimated_time = 0.0
+        total_estimated_volume = 0
+        gate_counts = {"pass": 0, "warn": 0, "block": 0}
+
+        for data_type_str in data_types:
+            try:
+                data_type = DataType.from_string(data_type_str)
+                symbols = index_symbols if data_type == DataType.INDEX_DAILY else stock_symbols
+                logger.info(f"正在分析 {data_type_str} 的数据缺口...")
+                gap_result = gap_service.analyze_gaps(
+                    symbols=symbols,
+                    data_type=data_type,
+                    use_full_market=True,
+                    force_refresh=not use_cache,
+                    start_date=start_date,
+                    end_date=end_date,
+                )
+                analysis_results[data_type_str] = gap_result
+                total_gaps += gap_result.total_gaps
+                total_estimated_time += gap_result.estimated_time_minutes
+                total_estimated_volume += gap_result.estimated_volume_mb
+
+                gate_decision = gap_result.gate_decision.value
+                if gate_decision == "pass":
+                    gate_counts["pass"] += 1
+                elif gate_decision == "warn":
+                    gate_counts["warn"] += 1
+                else:
+                    gate_counts["block"] += 1
+
+                logger.info(
+                    f"缺口分析完成 - {data_type_str}: "
+                    f"缺口数={gap_result.total_gaps}, "
+                    f"预估时间={gap_result.estimated_time_minutes:.1f}分钟, "
+                    f"Gate={gate_decision}"
+                )
+                if gap_result.total_gaps > 0 and len(gap_result.gaps) > 0:
+                    logger.info(f"🔍 [DEBUG-GAPS] {data_type_str} 前3个缺口示例:")
+                    for i, gap in enumerate(gap_result.gaps[:3]):
+                        logger.info(
+                            f"   [{i + 1}] {gap.symbol}: {gap.start_date}~{gap.end_date} "
+                            f"({gap.gap_days}天), status={gap.metadata.get('status', 'N/A')}"
+                        )
+            except DATA_OPERATION_ORCHESTRATION_EXCEPTIONS as e:
+                logger.error(f"分析{data_type_str}失败: {e}", exc_info=True)
+                analysis_results[data_type_str] = {
+                    "error": str(e),
+                    "success": False,
+                    "total_gaps": 0,
+                }
+
+        return analysis_results, total_gaps, total_estimated_time, total_estimated_volume, gate_counts
+
     def trigger_unified_download(
         self, dry_run: bool = False, trace_id: str | None = None
     ) -> JsonDict:
@@ -258,116 +502,44 @@ class DataOperationServiceOrchestrationMixin:
         try:
             logger.info(f"开始统一数据下载触发（基于缺口检测），trace_id: {trace_id}")
 
-            # 记录统一编排开始的审计日志
-            audit_logger.log(
-                stage="unified_data_orchestration",
-                event="orchestration_start",
-                data={
-                    "dry_run": dry_run,
-                    "trigger_source": "data_operation_service",
-                    "orchestration_type": "gap_based_download",
-                },
-                trace_id=trace_id,
-            )
-
-            # 创建下载门面（新管线）
-            from zservices.data.download_facade import DataDownloadFacade
-
-            facade = DataDownloadFacade()
-
-            result: JsonDict = {
-                "success": False,
-                "action": "gap_based_download",
-                "message": "",
-                "dry_run": dry_run,
-            }
-
-            stock_result = facade.download_stock_data(
-                symbols=None,
-                use_full_market=True,
+            self._log_unified_download_start(
+                audit_logger,
                 dry_run=dry_run,
                 trace_id=trace_id,
             )
-            fund_result = facade.download_fund_data(
-                symbols=None,
-                dry_run=dry_run,
-                trace_id=trace_id,
-            )
-            index_result = facade.download_index_data(
-                symbols=None,
+
+            stock_result, fund_result, index_result = self._run_gap_based_downloads(
                 dry_run=dry_run,
                 trace_id=trace_id,
             )
 
             if dry_run:
-                # 预演模式，返回分析结果
-                result.update(
-                    {
-                        "success": True,
-                        "message": "缺口分析完成（预演模式）",
-                        "stock_analysis": stock_result,
-                        "fund_analysis": fund_result,
-                        "index_analysis": index_result,
-                        "trace_id": trace_id,
-                    }
+                result = self._build_unified_download_dry_run_result(
+                    stock_result=stock_result,
+                    fund_result=fund_result,
+                    index_result=index_result,
+                    trace_id=trace_id,
                 )
-
-                # 记录预演模式的审计日志
-                audit_logger.log(
-                    stage="unified_data_orchestration",
-                    event="dry_run_completed",
-                    data={
-                        "stock_gaps": (
-                            stock_result.get("total_gaps", 0)
-                            if isinstance(stock_result, dict)
-                            else 0
-                        ),
-                        "fund_gaps": (
-                            fund_result.get("total_gaps", 0) if isinstance(fund_result, dict) else 0
-                        ),
-                        "index_gaps": (
-                            index_result.get("total_gaps", 0)
-                            if isinstance(index_result, dict)
-                            else 0
-                        ),
-                    },
+                self._log_unified_download_dry_run_completed(
+                    audit_logger,
+                    stock_result=stock_result,
+                    fund_result=fund_result,
+                    index_result=index_result,
                     trace_id=trace_id,
                 )
             else:
-                # 实际执行模式
-                stock_success = stock_result.get("status") == "completed"
-                fund_success = fund_result.get("status") == "completed"
-                index_success = index_result.get("status") == "completed"
-
-                overall_success = stock_success and fund_success and index_success
-
-                result.update(
-                    {
-                        "success": overall_success,
-                        "message": (
-                            f"数据下载{' 成功' if overall_success else ' 部分失败'}: "
-                            f"股票数据{' 成功' if stock_success else '失败'}, "
-                            f"资金数据{' 成功' if fund_success else '失败'}, "
-                            f"指数数据{' 成功' if index_success else '失败'}"
-                        ),
-                        "stock_result": stock_result,
-                        "fund_result": fund_result,
-                        "index_result": index_result,
-                        "trace_id": trace_id,
-                    }
+                result = self._build_unified_download_execution_result(
+                    stock_result=stock_result,
+                    fund_result=fund_result,
+                    index_result=index_result,
+                    trace_id=trace_id,
                 )
-
-                # 记录实际执行完成的审计日志
-                audit_logger.log(
-                    stage="unified_data_orchestration",
-                    event="orchestration_completed",
-                    data={
-                        "overall_success": overall_success,
-                        "stock_success": stock_success,
-                        "fund_success": fund_success,
-                        "index_success": index_success,
-                        "execution_summary": result["message"],
-                    },
+                self._log_unified_download_execution_completed(
+                    audit_logger,
+                    result=result,
+                    stock_result=stock_result,
+                    fund_result=fund_result,
+                    index_result=index_result,
                     trace_id=trace_id,
                 )
 
@@ -442,20 +614,9 @@ class DataOperationServiceOrchestrationMixin:
             }
         """
         try:
-            from share.types import DataType
             # 默认下载的9种数据类型
             if data_types is None:
-                data_types = [
-                    DataType.STOCK.value,
-                    DataType.INDEX_DAILY.value,
-                    DataType.FUND_DATA.value,
-                    DataType.STOCK_TECHNICAL.value,
-                    DataType.DRAGON_TIGER_LIST.value,
-                    DataType.INSTITUTIONAL_FLOW.value,
-                    DataType.STOCK_FUNDAMENTAL.value,
-                    DataType.STOCK_BASIC.value,
-                    DataType.SHARE_CAPITAL.value,
-                ]
+                data_types = self._default_multi_type_download_data_types()
 
             logger.info(
                 f"开始多数据类型缺口分析 - "
@@ -469,91 +630,22 @@ class DataOperationServiceOrchestrationMixin:
             gap_service = get_gap_analysis_service()
 
             # 🔍 临时调试日志 - 检查服务初始化状态
-            logger.info("🔍 [DEBUG] GapAnalysisService 初始化状态:")
-            logger.info(f"   - is_initialized: {gap_service.is_initialized}")
-            logger.info(f"   - is_started: {gap_service.is_started}")
-            logger.info(f"   - has meta_factory: {hasattr(gap_service, 'meta_factory')}")
-            if hasattr(gap_service, "meta_factory"):
-                logger.info(f"   - meta_factory is None: {gap_service.meta_factory is None}")
-                logger.info(f"   - meta_factory type: {type(gap_service.meta_factory).__name__}")
-
-            # 结果汇总
-            analysis_results: dict[str, object] = {}
-            total_gaps = 0
-            total_estimated_time = 0.0
-            total_estimated_volume = 0
-            gate_counts = {"pass": 0, "warn": 0, "block": 0}
-
-            # 对每种数据类型执行缺口分析（100%复用现有逻辑）
-            for data_type_str in data_types:
-                try:
-                    data_type = DataType.from_string(data_type_str)
-
-                    # 根据数据类型选择标的列表
-                    if data_type == DataType.INDEX_DAILY:
-                        symbols = index_symbols
-                    else:
-                        symbols = stock_symbols
-
-                    logger.info(f"正在分析 {data_type_str} 的数据缺口...")
-
-                    # 调用 GapAnalysisService（100%复用现有逻辑，✅ 传递日期范围）
-                    gap_result = gap_service.analyze_gaps(
-                        symbols=symbols,
-                        data_type=data_type,
-                        use_full_market=True,
-                        force_refresh=not use_cache,
-                        start_date=start_date,  # ✅ 传递开始日期
-                        end_date=end_date,  # ✅ 传递结束日期
-                    )
-
-                    analysis_results[data_type_str] = gap_result
-
-                    # 汇总统计
-                    total_gaps += gap_result.total_gaps
-                    total_estimated_time += gap_result.estimated_time_minutes
-                    total_estimated_volume += gap_result.estimated_volume_mb
-
-                    # Gate统计
-                    gate_decision = gap_result.gate_decision.value
-                    if gate_decision == "pass":
-                        gate_counts["pass"] += 1
-                    elif gate_decision == "warn":
-                        gate_counts["warn"] += 1
-                    else:
-                        gate_counts["block"] += 1
-
-                    logger.info(
-                        f"缺口分析完成 - {data_type_str}: "
-                        f"缺口数={gap_result.total_gaps}, "
-                        f"预估时间={gap_result.estimated_time_minutes:.1f}分钟, "
-                        f"Gate={gate_decision}"
-                    )
-
-                    # 🔍 临时调试日志 - 展示前3个缺口的详情
-                    if gap_result.total_gaps > 0 and len(gap_result.gaps) > 0:
-                        logger.info(f"🔍 [DEBUG-GAPS] {data_type_str} 前3个缺口示例:")
-                        for i, gap in enumerate(gap_result.gaps[:3]):
-                            logger.info(
-                                f"   [{i + 1}] {gap.symbol}: {gap.start_date}~{gap.end_date} "
-                                f"({gap.gap_days}天), status={gap.metadata.get('status', 'N/A')}"
-                            )
-
-                except (
-                    ImportError,
-                    RuntimeError,
-                    OSError,
-                    TypeError,
-                    ValueError,
-                    KeyError,
-                    AttributeError,
-                ) as e:
-                    logger.error(f"分析{data_type_str}失败: {e}", exc_info=True)
-                    analysis_results[data_type_str] = {
-                        "error": str(e),
-                        "success": False,
-                        "total_gaps": 0,
-                    }
+            self._log_gap_service_debug_state(gap_service)
+            (
+                analysis_results,
+                total_gaps,
+                total_estimated_time,
+                total_estimated_volume,
+                gate_counts,
+            ) = self._analyze_multi_type_gaps(
+                gap_service=gap_service,
+                data_types=data_types,
+                stock_symbols=stock_symbols,
+                index_symbols=index_symbols,
+                use_cache=use_cache,
+                start_date=start_date,
+                end_date=end_date,
+            )
 
             # 返回汇总结果
             result: JsonDict = {

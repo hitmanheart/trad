@@ -335,8 +335,8 @@
     - 入口：`share/contracts/trading_signal_contracts.py`
     - 类型：`OrderSide / Signal / OrderRequest`
     - 语义：只描述信号转订单链路的最小领域数据结构，不承载价格、组合、撮合、仓位测算、下载、调度或落盘规则。
-    - 兼容入口：`zinfra/persistence/structures.py` 只允许薄 re-export 这三个名字，迁移窗口内服务旧 import；新增消费者必须直接引用 `share/contracts/trading_signal_contracts.py`。
-    - 移除窗口：当 `rg -n "from zinfra\.persistence\.structures import .*\\b(Signal|OrderRequest|OrderSide)\\b" zcore zservices strategies tests -S` 只剩兼容性测试或为零时，再评估删除 re-export。
+    - 旧兼容入口：`zinfra/persistence/structures.py` 对这三个名字的 re-export 已退役；新增和既有消费者都必须直接引用 `share/contracts/trading_signal_contracts.py`。
+    - 防回流：`tests/unit/share/contracts/test_trading_signal_contracts.py` 保护 `zinfra.persistence.structures` 不再暴露 `Signal / OrderRequest / OrderSide`，并扫描生产代码不得从旧入口导入这些名字。
   - 统一数据原始落盘布局契约：`share/contracts/unified_storage_layout.py`
     - `RAW_SUBDIR_BY_TYPE / FILE_SUFFIX_BY_TYPE / get_raw_subdir / get_file_suffix`
     - 语义：只描述 `trad_data/unified/raw` 的目录布局和文件后缀事实，不承载下载、metadata、训练、选股或调度业务逻辑。

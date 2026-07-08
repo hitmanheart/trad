@@ -20,11 +20,11 @@ import pandas as pd
 
 from config.path_manager import PathManager
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
+from share.contracts.trading_signal_contracts import MarketSnapshot, OrderRequest, OrderSide, Signal
 from share.utils.tradability_snapshot_loaders import load_stk_limit_snapshot, load_suspend_snapshot
 from zcore.execution.i_portfolio import IPortfolio
 from zcore.execution.paper_trading import PaperTradingOrder, PaperTradingVenue
 from zcore.signal_to_order import SignalConverter
-from zinfra.persistence.structures import OrderRequest, OrderSide, Signal
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.preflight.data_readiness_service import (
     DataReadinessError,
@@ -618,7 +618,7 @@ class RealDailyBacktestEngine:
             self._ensure_targets_within_universe(target_positions, universe=universe)
             signals = self._to_signals(default_symbol, target_positions)
 
-            latest_market_data = {
+            latest_market_data: MarketSnapshot = {
                 sym: {
                     "close": float(snapshot[sym]["close"]),
                     "last_price": float(snapshot[sym]["close"]),

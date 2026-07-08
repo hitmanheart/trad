@@ -13,7 +13,7 @@ from typing import Any, Protocol
 import pandas as pd
 
 # 统一异常：Share 层提供零依赖异常类型（避免同名重复定义漂移；不引入 zcore 依赖）
-from share.contracts.trading_signal_contracts import MarketSnapshot, OrderRequest, OrderSide, Signal
+from share.contracts.trading_signal_contracts import MarketSnapshot
 from share.exceptions import InsufficientPositionError
 
 # 先此处直接导入会造成循环依赖:
@@ -199,10 +199,7 @@ class Portfolio:
 
 __all__ = [
     "MarketData",
-    "OrderRequest",
-    "OrderSide",
     "Portfolio",
     "Position",
-    "Signal",
     "SignalEventLike",
 ]

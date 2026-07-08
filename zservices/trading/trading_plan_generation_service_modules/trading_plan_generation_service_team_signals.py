@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -29,6 +29,8 @@ _RECOVERABLE_TEAM_SIGNAL_DIAGNOSTIC_EXCEPTIONS = (
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+SignalsBySymbol = dict[str, JsonDict]
+SignalsByTrader = dict[str, SignalsBySymbol]
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -72,6 +74,20 @@ def _json_rows(value: object) -> JsonRows:
     if not isinstance(value, list):
         return []
     return [_dict_or_empty(row) for row in value if isinstance(row, Mapping)]
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, (list, tuple, set)):
+        return []
+    return [str(item) for item in value if str(item)]
+
+
+def _meta_matches_trader(row: Mapping[str, object], trader: str) -> bool:
+    trader_s = str(trader)
+    return (
+        str(row.get("owner_trader") or "") == trader_s
+        or trader_s in _string_list(row.get("source_traders"))
+    )
 
 
 def _verify_module() -> ModuleType:
@@ -1412,14 +1428,14 @@ def _build_trader_rl_serving_summary(per_trader_diag: Mapping[str, object]) -> J
 
 
 def _build_team_signals_from_trader_models(
-    snapshot: dict[str, Any],
+    snapshot: JsonDict,
     *,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    market_env_trader_suggestions: dict[str, Any] | None = None,
-    plan_inputs: dict[str, Any] | None = None,
-    account_config: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    market_env_trader_suggestions: JsonDict | None = None,
+    plan_inputs: JsonDict | None = None,
+    account_config: JsonDict | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     """Phase B3-2: team plan = trader signals -> arbitration weights -> fused signals."""
     import zservices.trading.trading_plan_generation_service as svc
 
@@ -1441,9 +1457,9 @@ def _build_team_signals_from_trader_models(
         data_manager = None
         dm_reason = f"data_manager_load_error: {exc}"
 
-    history_cache: dict[str, Any] = {}
-    per_trader_signals: dict[str, dict[str, dict[str, Any]]] = {}
-    per_trader_diag: dict[str, Any] = {"data_manager": {"reason": dm_reason}}
+    history_cache: JsonDict = {}
+    per_trader_signals: SignalsByTrader = {}
+    per_trader_diag: dict[str, JsonDict] = {"data_manager": {"reason": dm_reason}}
 
     for tr in sorted(str(k) for k in by_trader.keys()):
         sigs, diag = _build_trader_signals_from_stock_selection_snapshot(
@@ -1458,13 +1474,12 @@ def _build_team_signals_from_trader_models(
         )
         # Monitoring-only: record signal strength distribution to detect scale drift across traders.
         # Do NOT use this field for production decisions; it is facts-only diagnostics for review.
+        diag_payload = _dict_or_empty(diag)
         try:
-            if isinstance(diag, dict):
-                diag = dict(diag)
-                diag["raw_strength_stats"] = _raw_strength_stats_from_signals(sigs)
+            diag_payload["raw_strength_stats"] = _raw_strength_stats_from_signals(sigs)
         except _RECOVERABLE_TEAM_SIGNAL_DIAGNOSTIC_EXCEPTIONS:  # pragma: no cover
             pass
-        per_trader_diag[str(tr)] = diag
+        per_trader_diag[str(tr)] = diag_payload
         if sigs:
             per_trader_signals[str(tr)] = sigs
 
@@ -1501,11 +1516,11 @@ def _build_team_signals_from_trader_models(
 
     contribs: dict[str, list[tuple[str, float, float]]] = {}
     sell_contribs: dict[str, list[tuple[str, float, float]]] = {}
-    sell_meta_by_symbol: dict[str, list[dict[str, Any]]] = {}
+    sell_meta_by_symbol: dict[str, JsonRows] = {}
     reduce_contribs: dict[str, list[tuple[str, float, float]]] = {}
-    reduce_meta_by_symbol: dict[str, list[dict[str, Any]]] = {}
+    reduce_meta_by_symbol: dict[str, JsonRows] = {}
     keep_contribs: dict[str, list[tuple[str, float, float]]] = {}
-    keep_meta_by_symbol: dict[str, list[dict[str, Any]]] = {}
+    keep_meta_by_symbol: dict[str, JsonRows] = {}
     for tr, sigs in per_trader_signals.items():
         tw = float(weights_by_trader.get(tr, 1.0))
         for sym, sig in (sigs or {}).items():
@@ -1516,10 +1531,7 @@ def _build_team_signals_from_trader_models(
             if action in {"sell", "reduce"}:
                 sell_score = float(max(0.0, rs))
                 if sell_score <= 0.0:
-                    try:
-                        sell_score = float(max(0.0, float(row.get("confidence") or 0.0)))
-                    except (TypeError, ValueError, OverflowError):
-                        sell_score = 0.0
+                    sell_score = float(max(0.0, _safe_float(row.get("confidence"))))
                 if sell_score > 0.0:
                     if action == "sell":
                         sell_contribs.setdefault(str(sym), []).append((str(tr), float(sell_score), tw))
@@ -1533,10 +1545,7 @@ def _build_team_signals_from_trader_models(
             ):
                 keep_score = float(max(0.0, rs))
                 if keep_score <= 0.0:
-                    try:
-                        keep_score = float(max(0.0, float(row.get("confidence") or 0.0)))
-                    except (TypeError, ValueError, OverflowError):
-                        keep_score = 0.0
+                    keep_score = float(max(0.0, _safe_float(row.get("confidence"))))
                 if keep_score <= 0.0:
                     keep_score = 1e-9
                 keep_contribs.setdefault(str(sym), []).append((str(tr), float(keep_score), tw))
@@ -1599,7 +1608,7 @@ def _build_team_signals_from_trader_models(
         }
 
     alloc: dict[str, float] = {}
-    alloc_diag: dict[str, Any] = {
+    alloc_diag: JsonDict = {
         "requested_target_exposure": float(target),
         "allocated_target_exposure": 0.0,
         "capped_symbols": [],
@@ -1613,7 +1622,7 @@ def _build_team_signals_from_trader_models(
             max_position_size=float(max_pos),
         )
 
-    signals: dict[str, dict[str, Any]] = {}
+    signals: SignalsBySymbol = {}
     for sym in sorted(forced_sell_symbols):
         items = sell_contribs.get(str(sym)) or []
         if not items:
@@ -1624,14 +1633,14 @@ def _build_team_signals_from_trader_models(
         conf_by_trader = {}
         meta_list = sell_meta_by_symbol.get(str(sym)) or []
         for t, _sc, _tw in items:
-            meta = next((row for row in meta_list if str(row.get("owner_trader") or "") == str(t) or str(t) in [str(x) for x in (row.get("source_traders") or [])]), {})
+            meta = next((row for row in meta_list if _meta_matches_trader(row, str(t))), {})
             try:
                 conf = _resolve_team_policy_entry_score(meta or {})
             except (TypeError, ValueError, OverflowError):
                 conf = 0.0
             conf_by_trader[str(t)] = float(conf)
         owner_trader, supporting_traders = _pick_owner_and_supporting_traders(items)
-        first_meta = meta_list[0] if meta_list else {}
+        first_meta = _dict_or_empty(meta_list[0]) if meta_list else {}
         signals[str(sym)] = {
             "target_position": 0.0,
             "signal_strength": float(max(conf_by_trader.values())) if conf_by_trader else 0.0,
@@ -1648,9 +1657,9 @@ def _build_team_signals_from_trader_models(
             "trader_weights": trader_weights_used,
             "rank_reason": "team_force_sell(owner_sell_signal_preserved)",
             "signal_action": "sell",
-            "sellable_shares": float((first_meta or {}).get("sellable_shares") or 0.0),
-            "locked_shares_today": float((first_meta or {}).get("locked_shares_today") or 0.0),
-            "avg_cost": float((first_meta or {}).get("avg_cost") or 0.0),
+            "sellable_shares": _safe_float(first_meta.get("sellable_shares")),
+            "locked_shares_today": _safe_float(first_meta.get("locked_shares_today")),
+            "avg_cost": _safe_float(first_meta.get("avg_cost")),
             "has_position": bool((first_meta or {}).get("has_position")),
             "reasoning": str((first_meta or {}).get("reasoning") or "") or None,
         }
@@ -1671,20 +1680,17 @@ def _build_team_signals_from_trader_models(
         conf_by_trader = {}
         meta_list = reduce_meta_by_symbol.get(str(sym)) or []
         for t, _sc, _tw in items:
-            meta = next((row for row in meta_list if str(row.get("owner_trader") or "") == str(t) or str(t) in [str(x) for x in (row.get("source_traders") or [])]), {})
+            meta = next((row for row in meta_list if _meta_matches_trader(row, str(t))), {})
             try:
                 conf = _resolve_team_policy_entry_score(meta or {})
             except (TypeError, ValueError, OverflowError):
                 conf = 0.0
             conf_by_trader[str(t)] = float(conf)
         owner_trader, supporting_traders = _pick_owner_and_supporting_traders(items)
-        first_meta = meta_list[0] if meta_list else {}
+        first_meta = _dict_or_empty(meta_list[0]) if meta_list else {}
         reduce_targets: list[float] = []
         for row in meta_list:
-            try:
-                target_position = float(row.get("target_position") or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                target_position = 0.0
+            target_position = _safe_float(row.get("target_position"))
             if target_position > 0.0:
                 reduce_targets.append(float(target_position))
         if not reduce_targets:
@@ -1705,9 +1711,9 @@ def _build_team_signals_from_trader_models(
             "trader_weights": trader_weights_used,
             "rank_reason": "team_reduce(owner_reduce_signal_preserved)",
             "signal_action": "reduce",
-            "sellable_shares": float((first_meta or {}).get("sellable_shares") or 0.0),
-            "locked_shares_today": float((first_meta or {}).get("locked_shares_today") or 0.0),
-            "avg_cost": float((first_meta or {}).get("avg_cost") or 0.0),
+            "sellable_shares": _safe_float(first_meta.get("sellable_shares")),
+            "locked_shares_today": _safe_float(first_meta.get("locked_shares_today")),
+            "avg_cost": _safe_float(first_meta.get("avg_cost")),
             "has_position": bool((first_meta or {}).get("has_position")),
             "reasoning": str((first_meta or {}).get("reasoning") or "") or None,
         }
@@ -1732,8 +1738,7 @@ def _build_team_signals_from_trader_models(
                 (
                     row
                     for row in meta_list
-                    if str(row.get("owner_trader") or "") == str(t)
-                    or str(t) in [str(x) for x in (row.get("source_traders") or [])]
+                    if _meta_matches_trader(row, str(t))
                 ),
                 {},
             )
@@ -1743,18 +1748,17 @@ def _build_team_signals_from_trader_models(
                 conf = 0.0
             conf_by_trader[str(t)] = float(conf)
         owner_trader, supporting_traders = _pick_owner_and_supporting_traders(items)
-        owner_meta = ((per_trader_signals.get(str(owner_trader)) or {}).get(str(sym)) or {}) if owner_trader else {}
-        if not isinstance(owner_meta, dict) or not owner_meta:
-            owner_meta = meta_list[0] if meta_list else {}
-        try:
-            owner_target_position = float(owner_meta.get("target_position") or 0.0)
-        except (TypeError, ValueError, OverflowError):
-            owner_target_position = 0.0
+        owner_meta_raw = (
+            ((per_trader_signals.get(str(owner_trader)) or {}).get(str(sym)) or {})
+            if owner_trader
+            else {}
+        )
+        owner_meta = _dict_or_empty(owner_meta_raw)
+        if not owner_meta:
+            owner_meta = _dict_or_empty(meta_list[0]) if meta_list else {}
+        owner_target_position = _safe_float(owner_meta.get("target_position"))
         if owner_target_position <= 0.0:
-            try:
-                owner_target_position = float(owner_meta.get("current_position") or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                owner_target_position = 0.0
+            owner_target_position = _safe_float(owner_meta.get("current_position"))
         signals[str(sym)] = {
             "target_position": float(max(0.0, owner_target_position)),
             "signal_strength": float(max(conf_by_trader.values())) if conf_by_trader else 0.0,
@@ -1773,18 +1777,18 @@ def _build_team_signals_from_trader_models(
             "trader_weights": trader_weights_used,
             "rank_reason": "team_hold(owner_hold_signal_preserved)",
             "signal_action": "hold",
-            "sellable_shares": float((owner_meta or {}).get("sellable_shares") or 0.0),
-            "locked_shares_today": float((owner_meta or {}).get("locked_shares_today") or 0.0),
-            "avg_cost": float((owner_meta or {}).get("avg_cost") or 0.0),
+            "sellable_shares": _safe_float(owner_meta.get("sellable_shares")),
+            "locked_shares_today": _safe_float(owner_meta.get("locked_shares_today")),
+            "avg_cost": _safe_float(owner_meta.get("avg_cost")),
             "has_position": bool((owner_meta or {}).get("has_position")),
             "reasoning": str((owner_meta or {}).get("reasoning") or "") or None,
         }
         if owner_meta.get("selection_score") is not None:
-            signals[str(sym)]["selection_score"] = float(owner_meta.get("selection_score") or 0.0)
+            signals[str(sym)]["selection_score"] = _safe_float(owner_meta.get("selection_score"))
         if owner_meta.get("selection_score_raw") is not None:
-            signals[str(sym)]["selection_score_raw"] = float(owner_meta.get("selection_score_raw") or 0.0)
+            signals[str(sym)]["selection_score_raw"] = _safe_float(owner_meta.get("selection_score_raw"))
         if owner_meta.get("effective_selection_score") is not None:
-            signals[str(sym)]["effective_selection_score"] = float(owner_meta.get("effective_selection_score") or 0.0)
+            signals[str(sym)]["effective_selection_score"] = _safe_float(owner_meta.get("effective_selection_score"))
         if str(owner_meta.get("seat_action_mode") or "").strip():
             signals[str(sym)]["seat_action_mode"] = str(owner_meta.get("seat_action_mode") or "").strip()
         if owner_meta.get("seat_state_applied") is not None:
@@ -1840,11 +1844,11 @@ def _build_team_signals_from_trader_models(
             "rank_reason": "rank_by(max_weighted,consensus,sum_weighted)",
         }
         if owner_meta.get("selection_score") is not None:
-            signals[str(sym)]["selection_score"] = float(owner_meta.get("selection_score") or 0.0)
+            signals[str(sym)]["selection_score"] = _safe_float(owner_meta.get("selection_score"))
         if owner_meta.get("selection_score_raw") is not None:
-            signals[str(sym)]["selection_score_raw"] = float(owner_meta.get("selection_score_raw") or 0.0)
+            signals[str(sym)]["selection_score_raw"] = _safe_float(owner_meta.get("selection_score_raw"))
         if owner_meta.get("effective_selection_score") is not None:
-            signals[str(sym)]["effective_selection_score"] = float(owner_meta.get("effective_selection_score") or 0.0)
+            signals[str(sym)]["effective_selection_score"] = _safe_float(owner_meta.get("effective_selection_score"))
         if str(owner_meta.get("reasoning") or "").strip():
             signals[str(sym)]["reasoning"] = str(owner_meta.get("reasoning") or "").strip()
         if str(owner_meta.get("seat_action_mode") or "").strip():
@@ -1852,18 +1856,18 @@ def _build_team_signals_from_trader_models(
         if owner_meta.get("seat_state_applied") is not None:
             signals[str(sym)]["seat_state_applied"] = bool(owner_meta.get("seat_state_applied"))
         if owner_meta.get("sellable_shares") is not None:
-            signals[str(sym)]["sellable_shares"] = float(owner_meta.get("sellable_shares") or 0.0)
+            signals[str(sym)]["sellable_shares"] = _safe_float(owner_meta.get("sellable_shares"))
         if owner_meta.get("locked_shares_today") is not None:
-            signals[str(sym)]["locked_shares_today"] = float(owner_meta.get("locked_shares_today") or 0.0)
+            signals[str(sym)]["locked_shares_today"] = _safe_float(owner_meta.get("locked_shares_today"))
         if owner_meta.get("avg_cost") is not None:
-            signals[str(sym)]["avg_cost"] = float(owner_meta.get("avg_cost") or 0.0)
+            signals[str(sym)]["avg_cost"] = _safe_float(owner_meta.get("avg_cost"))
         if owner_meta.get("has_position") is not None:
             signals[str(sym)]["has_position"] = bool(owner_meta.get("has_position"))
         _copy_rl_owner_metadata(target=signals[str(sym)], source=owner_meta)
 
     rl_serving_summary = _build_trader_rl_serving_summary(per_trader_diag)
 
-    diagnostics = {
+    diagnostics: JsonDict = {
         "fallback_mode": "trader_models",
         "per_trader": per_trader_diag,
         "learned_fields_team_summary": _aggregate_team_learned_fields_summary(per_trader_diag),

@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, SupportsFloat, SupportsIndex
+from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex
 
 from strategies.ai_traders.trader_runtime_support import (
     compute_named_seat_current_position_ratio,
@@ -55,6 +55,8 @@ _OPTIMIZATION_LANE_LABELS = {
 }
 
 JsonDict = dict[str, object]
+SignalRows = dict[str, JsonDict]
+ObjectCache = dict[str, object]
 
 
 def _build_effective_selection_scores(
@@ -830,16 +832,16 @@ def _summarize_training_evidence(
 
 
 def _build_trader_signals_from_stock_selection_snapshot(
-    snapshot: dict[str, Any],
+    snapshot: Mapping[str, object],
     *,
     trader_type: str,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    data_manager: Any | None,
-    history_cache: dict[str, Any],
-    plan_inputs: dict[str, Any] | None = None,
-    account_config: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    data_manager: object | None,
+    history_cache: ObjectCache,
+    plan_inputs: Mapping[str, object] | None = None,
+    account_config: Mapping[str, object] | None = None,
+) -> tuple[SignalRows, JsonDict]:
     """Phase B3-2: derive per-trader signals from local OHLCV (with observable fallback)."""
     import zservices.trading.trading_plan_generation_service as svc
 
@@ -850,7 +852,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
     _date_minus_days = svc.date_minus_days
 
     def _load_owned_symbol_positions() -> dict[str, JsonDict]:
-        if not isinstance(account_config, dict):
+        if not isinstance(account_config, Mapping):
             return {}
         seat_ledger_meta = _dict_or_empty(account_config.get("seat_ledger"))
         seat_ledger_path = str(seat_ledger_meta.get("path") or "").strip()
@@ -981,7 +983,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
             "learned_fields_summary": _zero_learned_fields_summary(),
         }
 
-    rl_symbol_to_df: dict[str, Any] = {}
+    rl_symbol_to_df: ObjectCache = {}
     for sym in eval_syms:
         df = history_cache.get(sym)
         if df is None:

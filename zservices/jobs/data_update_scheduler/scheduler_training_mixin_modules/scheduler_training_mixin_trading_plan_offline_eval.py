@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from typing import Any, Protocol, cast
 
@@ -65,7 +65,7 @@ class _TradingPlanOfflineEvalHost(Protocol):
         task_type: DataUpdateTaskType,
         *,
         priority: TaskPriority,
-        metadata: dict[str, Any] | None = None,
+        metadata: dict[str, object] | None = None,
         **kwargs: Any,
     ) -> str: ...
 
@@ -333,6 +333,46 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
     return {}
 
 
+def _build_fair25d_generate_plan_payload(
+    *,
+    task: DataUpdateTask,
+    latest_completed_day: str,
+    selected_days: list[str],
+    production_window_end: str,
+    production_lag: int | None,
+    production_required: Mapping[str, object],
+    research: Mapping[str, object],
+    research_lag: int | None,
+    max_stale: int,
+) -> JsonDict:
+    runtime_channel = str(
+        task.metadata.get("runtime_channel")
+        or f"{task.metadata.get('runtime_channel_prefix') or 'research_current_incumbents_fair25d'}_"
+        f"{latest_completed_day.replace('-', '')}_200kacct"
+    )
+    return {
+        "should_generate": True,
+        "reason": "fair25d_baseline_stale_or_missing",
+        "latest_completed_trading_day": latest_completed_day,
+        "window_start": selected_days[0],
+        "window_end": selected_days[-1],
+        "selected_days": list(selected_days),
+        "horizons": [25],
+        "runtime_channel": runtime_channel,
+        "research_initial_cash": _float_or_default(task.metadata.get("research_initial_cash"), 200000.0),
+        "max_stale_trading_days": int(max_stale),
+        "primary_production_fair25d": {
+            "status": "insufficient_or_stale",
+            "window_end": production_window_end,
+            "lag_trading_days": production_lag,
+            "required_weight_evidence": dict(production_required),
+        },
+        "latest_research_current_incumbents_fair25d": dict(research),
+        "latest_research_lag_trading_days": research_lag,
+        "facts_only": True,
+    }
+
+
 def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
     try:
         from zservices.trading.calendar_service import get_calendar_service
@@ -355,7 +395,7 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
             }
         latest_completed_day = str(trading_days[-1])
         selected_days = list(trading_days[-25:])
-        max_stale = int(task.metadata.get("max_stale_trading_days", 3) or 3)
+        max_stale = _int_or_default(task.metadata.get("max_stale_trading_days"), 3)
 
         production_payload = _try_read_json_dict(OUT_LAST)
         production_required = _offline_eval_has_required_weight_evidence(
@@ -405,32 +445,17 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
                 "facts_only": True,
             }
 
-        runtime_channel = str(
-            task.metadata.get("runtime_channel")
-            or f"{task.metadata.get('runtime_channel_prefix') or 'research_current_incumbents_fair25d'}_"
-            f"{latest_completed_day.replace('-', '')}_200kacct"
+        return _build_fair25d_generate_plan_payload(
+            task=task,
+            latest_completed_day=latest_completed_day,
+            selected_days=selected_days,
+            production_window_end=production_window_end,
+            production_lag=production_lag,
+            production_required=production_required,
+            research=research,
+            research_lag=research_lag,
+            max_stale=max_stale,
         )
-        return {
-            "should_generate": True,
-            "reason": "fair25d_baseline_stale_or_missing",
-            "latest_completed_trading_day": latest_completed_day,
-            "window_start": selected_days[0],
-            "window_end": selected_days[-1],
-            "selected_days": list(selected_days),
-            "horizons": [25],
-            "runtime_channel": runtime_channel,
-            "research_initial_cash": float(task.metadata.get("research_initial_cash", 200000.0) or 200000.0),
-            "max_stale_trading_days": int(max_stale),
-            "primary_production_fair25d": {
-                "status": "insufficient_or_stale",
-                "window_end": production_window_end,
-                "lag_trading_days": production_lag,
-                "required_weight_evidence": dict(production_required),
-            },
-            "latest_research_current_incumbents_fair25d": dict(research),
-            "latest_research_lag_trading_days": research_lag,
-            "facts_only": True,
-        }
     except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:
         return {
             "should_generate": False,
@@ -662,7 +687,7 @@ def _maybe_backfill_recent_trader_plans_for_offline_eval(
             for item in (raw_traders if isinstance(raw_traders, list) else list(DEFAULT_BACKFILL_TRADER_TYPES))
             if str(item).strip()
         ]
-        horizon_trading_days = int(metadata.get("plan_backfill_horizon_trading_days", 60) or 60)
+        horizon_trading_days = _int_or_default(metadata.get("plan_backfill_horizon_trading_days"), 60)
         plan_root = str(metadata.get("plan_root") or "reports/trader_plans")
         snapshot_root = str(metadata.get("snapshot_root") or "runtime_data/stock_selection_history")
         account_snapshot_root = metadata.get("account_snapshot_root")
@@ -801,16 +826,521 @@ def _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
     return summary
 
 
+def _record_offline_eval_skipped_metadata(
+    *,
+    task: DataUpdateTask,
+    precheck: Mapping[str, object],
+    force_rerun: bool,
+) -> None:
+    task.metadata["trading_plan_offline_eval"] = {
+        "generated": False,
+        "skipped": True,
+        "reason": str(precheck.get("reason") or ""),
+        "latest_plan_window_end": precheck.get("latest_plan_window_end"),
+        "last_offline_eval_window_end": precheck.get("last_offline_eval_window_end"),
+        "force_rerun": force_rerun,
+    }
+
+
+def _refresh_weekly_evidence_progress_metadata(*, task: DataUpdateTask) -> None:
+    try:
+        from zservices.preflight.weekly_evidence_progress_service import (
+            OUT_LAST as PROGRESS_LAST,
+            generate_weekly_evidence_progress_report,
+        )
+
+        progress = generate_weekly_evidence_progress_report(write=True)
+        summ_p = _dict_or_empty(progress.get("summary"))
+        task.metadata["weekly_evidence_progress"] = {
+            "generated": True,
+            "output_path": str(PROGRESS_LAST).replace("\\", "/"),
+            "unique_window_ends": _int_or_default(summ_p.get("unique_window_ends")),
+            "weeks_remaining": _int_or_default(summ_p.get("weeks_remaining")),
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["weekly_evidence_progress"] = {
+            "generated": False,
+            "error": str(exc),
+        }
+
+
+def _refresh_raw_snapshot_coverage_audit_metadata(*, task: DataUpdateTask) -> None:
+    try:
+        from zservices.preflight.raw_snapshot_coverage_audit_service import (
+            OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST,
+            generate_raw_snapshot_coverage_audit_report,
+        )
+
+        lookback_years = _float_or_default(
+            task.metadata.get("raw_snapshot_coverage_lookback_years"),
+            3.0,
+        )
+        audit = generate_raw_snapshot_coverage_audit_report(
+            lookback_years=lookback_years,
+            write=True,
+        )
+        summ = _dict_or_empty(audit.get("summary"))
+        task.metadata["raw_snapshot_coverage_audit"] = {
+            "generated": True,
+            "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
+            "status": str(audit.get("status") or ""),
+            "missing_required_total": _int_or_default(summ.get("missing_required_total")),
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["raw_snapshot_coverage_audit"] = {
+            "generated": False,
+            "error": str(exc),
+        }
+
+
+def _refresh_d1d2_evidence_chain_metadata(
+    *,
+    task: DataUpdateTask,
+    as_of_date: object,
+    use_list_helper: bool,
+) -> None:
+    try:
+        from zservices.preflight.d1d2_evidence_chain_service import (
+            OUT_LAST as D1D2_LAST,
+            generate_d1d2_evidence_chain_report,
+            summarize_d1d2_evidence_chain_issues,
+        )
+
+        as_of = str(as_of_date or "").strip() or None
+        d1d2 = generate_d1d2_evidence_chain_report(
+            plan_root=str(task.metadata.get("plan_root") or "reports/trader_plans"),
+            offline_eval_last="runtime_data/trading_plan_offline_eval_last.json",
+            as_of_date=as_of,
+            write=True,
+        )
+        issues = summarize_d1d2_evidence_chain_issues(d1d2 if isinstance(d1d2, dict) else {})
+        hard_missing = issues.get("hard_missing")
+        warnings = issues.get("warnings")
+        task.metadata["d1d2_evidence_chain"] = {
+            "generated": True,
+            "output_path": str(D1D2_LAST).replace("\\", "/"),
+            "as_of_date": issues.get("as_of_date"),
+            "hard_failed": bool(issues.get("hard_failed")),
+            "hard_missing": _list_or_empty(hard_missing) if use_list_helper else list(hard_missing or []),
+            "warnings": _list_or_empty(warnings) if use_list_helper else list(warnings or []),
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["d1d2_evidence_chain"] = {
+            "generated": False,
+            "error": str(exc),
+        }
+
+
+def _refresh_skipped_offline_eval_evidence(
+    *,
+    task: DataUpdateTask,
+    precheck: Mapping[str, object],
+    trace_id: str,
+) -> None:
+    _refresh_weekly_evidence_progress_metadata(task=task)
+    _refresh_raw_snapshot_coverage_audit_metadata(task=task)
+    _refresh_d1d2_evidence_chain_metadata(
+        task=task,
+        as_of_date=precheck.get("latest_plan_window_end"),
+        use_list_helper=True,
+    )
+    _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+        task=task,
+        trace_id=trace_id,
+        refresh_context="offline_eval_skipped_same_window",
+    )
+
+
+def _refresh_local_data_coverage_metadata(
+    *,
+    task: DataUpdateTask,
+    report: Mapping[str, object],
+    horizons: list[int],
+) -> None:
+    try:
+        from zservices.preflight.local_data_coverage_service import (
+            OUT_LAST as COVERAGE_LAST,
+            generate_local_stock_daily_coverage_report,
+        )
+
+        window_end = str(report.get("window_end") or "").strip()
+        max_h = max(horizons) if horizons else 60
+        cov = generate_local_stock_daily_coverage_report(
+            end_date=window_end,
+            lookback_trading_days=int(max_h),
+            sample_limit=_int_or_default(task.metadata.get("coverage_sample_limit"), 200),
+            write=True,
+        )
+        stock_daily = _dict_or_empty(cov.get("stock_daily"))
+        inputs = _dict_or_empty(cov.get("inputs"))
+        task.metadata["local_data_coverage"] = {
+            "generated": True,
+            "output_path": str(COVERAGE_LAST).replace("\\", "/"),
+            "ok": bool(stock_daily.get("ok")),
+            "end_date": str(inputs.get("end_date") or window_end),
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["local_data_coverage"] = {
+            "generated": False,
+            "error": str(exc),
+        }
+
+
+def _refresh_paper_trading_feedback_metadata(*, task: DataUpdateTask) -> None:
+    try:
+        from zservices.preflight.paper_trading_feedback_service import (
+            OUT_LAST_DEFAULT as PAPER_FEEDBACK_LAST,
+            generate_paper_trading_feedback_report,
+        )
+
+        pf = generate_paper_trading_feedback_report(write=True)
+        paper = _dict_or_empty(pf.get("paper"))
+        task.metadata["paper_trading_feedback"] = {
+            "generated": True,
+            "output_path": str(PAPER_FEEDBACK_LAST).replace("\\", "/"),
+            "status": str(pf.get("status") or ""),
+            "window_end": str(paper.get("window_end") or ""),
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["paper_trading_feedback"] = {
+            "generated": False,
+            "error": str(exc),
+        }
+
+
+def _refresh_invisible_mainline_scan_metadata(*, task: DataUpdateTask) -> None:
+    try:
+        from zservices.preflight.invisible_mainline_scan_service import (
+            OUT_LAST as INVISIBLE_SCAN_LAST,
+            generate_invisible_mainline_scan_report,
+        )
+
+        scan = generate_invisible_mainline_scan_report(write=True)
+        summary = _dict_or_empty(scan.get("summary"))
+        task.metadata["invisible_mainline_scan"] = {
+            "generated": True,
+            "output_path": str(INVISIBLE_SCAN_LAST).replace("\\", "/"),
+            "status": str(scan.get("status") or ""),
+            "suspicious_findings": _int_or_default(summary.get("suspicious_findings")),
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["invisible_mainline_scan"] = {
+            "generated": False,
+            "error": str(exc),
+        }
+
+
+def _refresh_import_surface_audit_metadata(*, task: DataUpdateTask) -> None:
+    try:
+        from zservices.preflight.import_surface_audit_service import (
+            OUT_LAST as IMPORT_SURFACE_AUDIT_LAST,
+            generate_import_surface_audit_report,
+        )
+
+        import_surface_audit = generate_import_surface_audit_report(write=True)
+        summ_a = _dict_or_empty(import_surface_audit.get("summary"))
+        task.metadata["import_surface_audit"] = {
+            "generated": True,
+            "output_path": str(IMPORT_SURFACE_AUDIT_LAST).replace("\\", "/"),
+            "status": str(import_surface_audit.get("status") or ""),
+            "scripts_import_findings": _int_or_default(summ_a.get("scripts_import_findings")),
+            "shim_import_findings": _int_or_default(summ_a.get("shim_import_findings")),
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["import_surface_audit"] = {
+            "generated": False,
+            "error": str(exc),
+        }
+
+
+def _record_generated_offline_eval_metadata(
+    *,
+    self_obj: _TradingPlanOfflineEvalHost,
+    task: DataUpdateTask,
+    trace_id: str,
+    out_last: object,
+    report: Mapping[str, object],
+    horizons: list[int],
+) -> None:
+    evo_diag = self_obj._try_record_offline_eval_to_evolution_monitor(
+        trace_id=trace_id,
+        offline_eval_last_path=out_last,
+        preferred_horizon=_int_or_default(task.metadata.get("preferred_horizon"), 60),
+    )
+    task.metadata["trading_plan_offline_eval"] = {
+        "generated": True,
+        "output_path": str(out_last).replace("\\", "/"),
+        "generated_at": report.get("generated_at"),
+        "window_end": report.get("window_end"),
+        "horizons": horizons,
+        "summary": str(report.get("summary") or ""),
+        "evolution_monitor": evo_diag,
+    }
+
+
+def _record_retired_maintenance_metadata(*, task: DataUpdateTask) -> None:
+    task.metadata["trading_policy_tuning"] = {
+        "generated": False,
+        "status": "skipped",
+        "reason": "trading_policy_tuning_default_refresh_retired",
+        "explicit_refresh_entrypoints": [
+            "tools/submit_trading_policy_tuning_batch_request.py",
+            "tools/diagnostics/weekly_governance_review.py",
+        ],
+    }
+    task.metadata["position_sizing_posterior"] = {
+        "generated": False,
+        "status": "skipped",
+        "reason": "bayes_kelly_default_maintenance_retired",
+        "explicit_refresh_entrypoints": [
+            "tools/refresh_bayes_evidence_closure.py",
+            "tools/update_position_sizing_posterior_once.py",
+        ],
+    }
+    task.metadata["market_env_trader_weight_policy"] = {
+        "generated": False,
+        "status": "skipped",
+        "reason": "market_env_trader_policy_default_refresh_retired",
+        "explicit_refresh_entrypoints": [],
+    }
+
+
+def _refresh_score_return_calibration_metadata(*, task: DataUpdateTask) -> None:
+    try:
+        from zservices.trading.score_return_calibration_service import (
+            OUT_LAST as SCORE_RET_LAST,
+            generate_score_return_calibration_report,
+        )
+
+        rep = generate_score_return_calibration_report(write=True)
+        diag = _dict_or_empty(rep.get("diagnostics"))
+        task.metadata["score_return_calibration"] = {
+            "generated": True,
+            "output_path": str(SCORE_RET_LAST).replace("\\", "/"),
+            "status": str(diag.get("status") or ""),
+            "reason": str(diag.get("reason") or ""),
+            "window_end": rep.get("window_end"),
+            "n_windows": _int_or_default(diag.get("n_windows")),
+            "n_samples_total": _int_or_default(diag.get("n_samples_total")),
+            "ready_for_governed_enforce": bool(diag.get("ready_for_governed_enforce")),
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["score_return_calibration"] = {
+            "generated": False,
+            "error": str(exc),
+        }
+
+
+def _apply_paper_auto_evolution_metadata(*, task: DataUpdateTask) -> None:
+    try:
+        from zservices.trading.paper_auto_evolution_service import (
+            ACTIVE_POLICY_PATH,
+            STATE_LAST_PATH,
+            maybe_apply_paper_auto_evolution,
+        )
+
+        if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_offline_eval":
+            ae = maybe_apply_paper_auto_evolution(write=True)
+            ae_gates = _dict_or_empty(ae.get("gates"))
+            ae_decision = _dict_or_empty(ae.get("decision"))
+            task.metadata["paper_auto_evolution"] = {
+                "ran": True,
+                "status": str(ae.get("status") or ""),
+                "window_end": ae.get("window_end"),
+                "active_policy_path": str(ACTIVE_POLICY_PATH).replace("\\", "/"),
+                "state_last_path": str(STATE_LAST_PATH).replace("\\", "/"),
+                "decision": ae_decision or None,
+                "gates_ok": bool(ae_gates.get("ok")) if ae_gates else None,
+            }
+        else:
+            task.metadata["paper_auto_evolution"] = {
+                "ran": False,
+                "skipped": True,
+                "reason": "not_scheduled_job",
+            }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["paper_auto_evolution"] = {
+            "ran": False,
+            "error": str(exc),
+        }
+
+
+def _refresh_trading_policy_chain_evidence_metadata(*, task: DataUpdateTask) -> None:
+    try:
+        from zservices.trading.trading_policy_chain_evidence_service import (
+            OUT_LAST as TP_CHAIN_LAST,
+            generate_trading_policy_chain_evidence_report,
+        )
+
+        rep = generate_trading_policy_chain_evidence_report(write=True)
+        task.metadata["trading_policy_chain_evidence"] = {
+            "generated": True,
+            "output_path": str(TP_CHAIN_LAST).replace("\\", "/"),
+            "status": str(rep.get("status") or "success"),
+            "consistency": rep.get("consistency") if isinstance(rep.get("consistency"), dict) else None,
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["trading_policy_chain_evidence"] = {
+            "generated": False,
+            "error": str(exc),
+        }
+
+
+def _refresh_promotion_evidence_metadata(*, task: DataUpdateTask) -> None:
+    try:
+        from zservices.trading.promotion_evidence_service import (
+            OUT_LAST as PROMOTION_LAST,
+            generate_promotion_evidence_report,
+        )
+
+        pe = generate_promotion_evidence_report(write=True)
+        rec = _dict_or_empty(pe.get("recommendation"))
+        task.metadata["promotion_evidence"] = {
+            "generated": True,
+            "output_path": str(PROMOTION_LAST).replace("\\", "/"),
+            "decision": str(rec.get("decision") or ""),
+            "status": str(rec.get("status") or ""),
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["promotion_evidence"] = {
+            "generated": False,
+            "error": str(exc),
+        }
+
+
+def _apply_paper_risk_management_promotion_metadata(*, task: DataUpdateTask) -> None:
+    try:
+        from zservices.trading.paper_risk_management_promotion_service import (
+            ACTIVE_OVERRIDE_PATH as RISK_ACTIVE_OVERRIDE_PATH,
+            STATE_LAST_PATH as RISK_STATE_LAST_PATH,
+            maybe_apply_paper_risk_management_promotion,
+        )
+
+        if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_offline_eval":
+            rp = maybe_apply_paper_risk_management_promotion(write=True)
+            gates = _dict_or_empty(rp.get("gates"))
+            decision = _dict_or_empty(rp.get("decision"))
+            task.metadata["paper_risk_management_promotion"] = {
+                "ran": True,
+                "status": str(rp.get("status") or ""),
+                "active_override_path": str(RISK_ACTIVE_OVERRIDE_PATH).replace("\\", "/"),
+                "state_last_path": str(RISK_STATE_LAST_PATH).replace("\\", "/"),
+                "tier": str(gates.get("tier") or ""),
+                "reason": str(decision.get("reason") or ""),
+            }
+        else:
+            task.metadata["paper_risk_management_promotion"] = {
+                "ran": False,
+                "skipped": True,
+                "reason": "not_scheduled_job",
+            }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["paper_risk_management_promotion"] = {
+            "ran": False,
+            "error": str(exc),
+        }
+
+
+def _refresh_generated_offline_eval_evidence(
+    *,
+    self_obj: _TradingPlanOfflineEvalHost,
+    task: DataUpdateTask,
+    trace_id: str,
+    out_last: object,
+    report: Mapping[str, object],
+    horizons: list[int],
+) -> None:
+    _refresh_local_data_coverage_metadata(task=task, report=report, horizons=list(horizons))
+    _refresh_raw_snapshot_coverage_audit_metadata(task=task)
+    _refresh_d1d2_evidence_chain_metadata(
+        task=task,
+        as_of_date=report.get("window_end"),
+        use_list_helper=False,
+    )
+    _refresh_paper_trading_feedback_metadata(task=task)
+    _refresh_invisible_mainline_scan_metadata(task=task)
+    _refresh_import_surface_audit_metadata(task=task)
+    _record_generated_offline_eval_metadata(
+        self_obj=self_obj,
+        task=task,
+        trace_id=trace_id,
+        out_last=out_last,
+        report=report,
+        horizons=list(horizons),
+    )
+    _record_retired_maintenance_metadata(task=task)
+    _refresh_score_return_calibration_metadata(task=task)
+    _apply_paper_auto_evolution_metadata(task=task)
+    _refresh_trading_policy_chain_evidence_metadata(task=task)
+    _refresh_promotion_evidence_metadata(task=task)
+    _apply_paper_risk_management_promotion_metadata(task=task)
+    _refresh_weekly_evidence_progress_metadata(task=task)
+    _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+        task=task,
+        trace_id=trace_id,
+        refresh_context="offline_eval_generated",
+    )
+
+
+def _enqueue_review_case_pack_followup(
+    *,
+    self_obj: _TradingPlanOfflineEvalHost,
+    task: DataUpdateTask,
+    report: Mapping[str, object],
+) -> None:
+    try:
+        review_case_pack_task_id = self_obj.create_task(
+            DataUpdateTaskType.REVIEW_CASE_PACK,
+            priority=TaskPriority.LOW,
+            metadata={
+                "as_of_date": str(report.get("window_end") or ""),
+                "source_lane": "real",
+                "trigger_source": "trading_plan_offline_eval",
+                "upstream_offline_eval_task_id": str(task.task_id),
+            },
+        )
+        task.metadata["review_case_pack_followup"] = {
+            "created": True,
+            "task_id": str(review_case_pack_task_id),
+        }
+    except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
+        task.metadata["review_case_pack_followup"] = {
+            "created": False,
+            "error": str(exc),
+        }
+
+
+def _prepare_offline_eval_precheck(
+    *,
+    task: DataUpdateTask,
+    out_last: object,
+    should_generate_new_offline_eval: Callable[..., Mapping[str, object]],
+) -> tuple[list[int], object, list[str], bool, JsonDict]:
+    horizons = _resolve_offline_eval_horizons(task_metadata=dict(task.metadata))
+    task.metadata["trading_plan_offline_eval_horizons"] = list(horizons)
+    trader_types = task.metadata.get("trader_types")
+    weight_trader_types = list(_FORMAL_TEAM_TRADER_TYPES)
+
+    force_rerun = bool(task.metadata.get("force_rerun"))
+    precheck = should_generate_new_offline_eval(force_rerun=force_rerun)
+    precheck, required_weight_evidence = _maybe_force_regenerate_for_required_weight_evidence(
+        precheck=dict(precheck),
+        offline_eval_last_path=out_last,
+        trader_types=list(weight_trader_types),
+        horizons=list(horizons),
+    )
+    if required_weight_evidence is not None:
+        task.metadata["trading_plan_offline_eval_required_weight_evidence"] = dict(
+            required_weight_evidence
+        )
+    task.metadata["trading_plan_offline_eval_precheck"] = dict(precheck)
+    return horizons, trader_types, weight_trader_types, force_rerun, precheck
+
+
 def _execute_trading_plan_offline_eval(
     self: _TradingPlanOfflineEvalHost, task: DataUpdateTask, trace_id: str
 ) -> bool:
-    """TradingPlan 离线评估证据任务（周末定时跑；不改变交易行为）。
-
-    目标：
-    - 基于 reports/trader_plans 的落盘计划信号（signals）回放，刷新当前 4 trader fair25d 表现证据；
-    - 现金/指数可作为只读参照；同 universe 等权仅在人工显式诊断时启用，不作为默认自动证据；
-    - 产物落盘为 SSOT：runtime_data/trading_plan_offline_eval_last.json（+history）；
-    """
+    """TradingPlan 离线评估证据任务（周末定时跑；不改变交易行为）。"""
     try:
         if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_fair25d_baseline_refresh":
             _execute_trading_plan_fair25d_baseline_refresh(task=task, trace_id=trace_id)
@@ -823,123 +1353,28 @@ def _execute_trading_plan_offline_eval(
             should_generate_new_offline_eval,
         )
 
-        # 强约束：默认只持续跟踪正式权重主窗口。
-        # 其他 horizon 仅在任务 metadata 显式要求时作为临时诊断窗口加入。
-        horizons = _resolve_offline_eval_horizons(task_metadata=dict(task.metadata))
-        task.metadata["trading_plan_offline_eval_horizons"] = list(horizons)
-        trader_types = task.metadata.get("trader_types")
-        weight_trader_types = list(_FORMAL_TEAM_TRADER_TYPES)
-
-        force_rerun = bool(task.metadata.get("force_rerun"))
-        precheck = should_generate_new_offline_eval(force_rerun=force_rerun)
-        precheck, required_weight_evidence = _maybe_force_regenerate_for_required_weight_evidence(
-            precheck=dict(precheck),
-            offline_eval_last_path=OUT_LAST,
-            trader_types=list(weight_trader_types),
-            horizons=list(horizons),
+        horizons, trader_types, weight_trader_types, force_rerun, precheck = _prepare_offline_eval_precheck(
+            task=task,
+            out_last=OUT_LAST,
+            should_generate_new_offline_eval=should_generate_new_offline_eval,
         )
-        if required_weight_evidence is not None:
-            task.metadata["trading_plan_offline_eval_required_weight_evidence"] = dict(
-                required_weight_evidence
-            )
-        task.metadata["trading_plan_offline_eval_precheck"] = dict(precheck)
 
         if not bool(precheck.get("should_generate")):
-            # Weekly evidence discipline: do not re-generate the same window_end by default.
-            task.metadata["trading_plan_offline_eval"] = {
-                "generated": False,
-                "skipped": True,
-                "reason": str(precheck.get("reason") or ""),
-                "latest_plan_window_end": precheck.get("latest_plan_window_end"),
-                "last_offline_eval_window_end": precheck.get("last_offline_eval_window_end"),
-                "force_rerun": force_rerun,
-            }
+            _record_offline_eval_skipped_metadata(
+                task=task,
+                precheck=precheck,
+                force_rerun=force_rerun,
+            )
             _refresh_arbitration_weights_after_offline_eval(
                 task=task,
                 report=_try_read_json_dict(OUT_LAST),
                 trace_id=trace_id,
                 trader_types=list(weight_trader_types),
             )
-
-            # Still update progress SSOT for Web visibility.
-            try:
-                from zservices.preflight.weekly_evidence_progress_service import (
-                    OUT_LAST as PROGRESS_LAST,
-                    generate_weekly_evidence_progress_report,
-                )
-
-                progress = generate_weekly_evidence_progress_report(write=True)
-                summ_p = _dict_or_empty(progress.get("summary"))
-                task.metadata["weekly_evidence_progress"] = {
-                    "generated": True,
-                    "output_path": str(PROGRESS_LAST).replace("\\", "/"),
-                    "unique_window_ends": _int_or_default(summ_p.get("unique_window_ends")),
-                    "weeks_remaining": _int_or_default(summ_p.get("weeks_remaining")),
-                }
-            except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-                task.metadata["weekly_evidence_progress"] = {
-                    "generated": False,
-                    "error": str(exc),
-                }
-
-            # Raw snapshot 覆盖审计（facts-only，不触发下载）：即使本周离线评估跳过，
-            # 也可以周期性产出"近3年关键数据缺口"证据，便于排障与治理门禁消费。
-            try:
-                from zservices.preflight.raw_snapshot_coverage_audit_service import (
-                    OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST,
-                    generate_raw_snapshot_coverage_audit_report,
-                )
-
-                lookback_years = float(task.metadata.get("raw_snapshot_coverage_lookback_years", 3.0) or 3.0)
-                audit = generate_raw_snapshot_coverage_audit_report(lookback_years=lookback_years, write=True)
-                summ = _dict_or_empty(audit.get("summary"))
-                task.metadata["raw_snapshot_coverage_audit"] = {
-                    "generated": True,
-                    "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
-                    "status": str(audit.get("status") or ""),
-                    "missing_required_total": _int_or_default(summ.get("missing_required_total")),
-                }
-            except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-                task.metadata["raw_snapshot_coverage_audit"] = {
-                    "generated": False,
-                    "error": str(exc),
-                }
-
-            # D1/D2 证据链完整性（facts-only，不触发下载/回测）：
-            # - 验证 selection snapshot -> trading_plan_default -> offline_eval_last 的"最小可回放闭环"；
-            # - 周末证据任务不做 fail-fast（fail-fast 由 daily_workflow 的 d1d2_evidence_check 承担）。
-            try:
-                from zservices.preflight.d1d2_evidence_chain_service import (
-                    OUT_LAST as D1D2_LAST,
-                    generate_d1d2_evidence_chain_report,
-                    summarize_d1d2_evidence_chain_issues,
-                )
-
-                as_of = str(precheck.get("latest_plan_window_end") or "").strip() or None
-                d1d2 = generate_d1d2_evidence_chain_report(
-                    plan_root=str(task.metadata.get("plan_root") or "reports/trader_plans"),
-                    offline_eval_last="runtime_data/trading_plan_offline_eval_last.json",
-                    as_of_date=as_of,
-                    write=True,
-                )
-                issues = summarize_d1d2_evidence_chain_issues(d1d2 if isinstance(d1d2, dict) else {})
-                task.metadata["d1d2_evidence_chain"] = {
-                    "generated": True,
-                    "output_path": str(D1D2_LAST).replace("\\", "/"),
-                    "as_of_date": issues.get("as_of_date"),
-                    "hard_failed": bool(issues.get("hard_failed")),
-                    "hard_missing": _list_or_empty(issues.get("hard_missing")),
-                    "warnings": _list_or_empty(issues.get("warnings")),
-                }
-            except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-                task.metadata["d1d2_evidence_chain"] = {
-                    "generated": False,
-                    "error": str(exc),
-                }
-            _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+            _refresh_skipped_offline_eval_evidence(
                 task=task,
+                precheck=precheck,
                 trace_id=trace_id,
-                refresh_context="offline_eval_skipped_same_window",
             )
             logger.info(
                 "[%s] TradingPlan 离线评估证据跳过（无新 window_end）: latest=%s last=%s",
@@ -968,389 +1403,19 @@ def _execute_trading_plan_offline_eval(
             trace_id=trace_id,
             trader_types=list(weight_trader_types),
         )
-
-        # 本地数据覆盖率预检（facts-only，不触发下载）：用于识别"回测结果不稳定
-        # 是否来自数据缺失/口径问题"。不阻塞生产链路。
-        try:
-            from zservices.preflight.local_data_coverage_service import (
-                OUT_LAST as COVERAGE_LAST,
-                generate_local_stock_daily_coverage_report,
-            )
-
-            window_end = str(report.get("window_end") or "").strip()
-            max_h = max(horizons) if horizons else 60
-            cov = generate_local_stock_daily_coverage_report(
-                end_date=window_end,
-                lookback_trading_days=int(max_h),
-                sample_limit=int(task.metadata.get("coverage_sample_limit", 200) or 200),
-                write=True,
-            )
-            stock_daily = _dict_or_empty(cov.get("stock_daily"))
-            inputs = _dict_or_empty(cov.get("inputs"))
-            task.metadata["local_data_coverage"] = {
-                "generated": True,
-                "output_path": str(COVERAGE_LAST).replace("\\", "/"),
-                "ok": bool(stock_daily.get("ok")),
-                "end_date": str(inputs.get("end_date") or window_end),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
-            task.metadata["local_data_coverage"] = {
-                "generated": False,
-                "error": str(exc),
-            }
-
-        # Raw snapshot 覆盖审计（facts-only，不触发下载）：对关键按交易日落盘的原始快照做缺口审计。
-        # 不阻塞生产链路。
-        try:
-            from zservices.preflight.raw_snapshot_coverage_audit_service import (
-                OUT_LAST_DEFAULT as RAW_SNAPSHOT_COVERAGE_LAST,
-                generate_raw_snapshot_coverage_audit_report,
-            )
-
-            lookback_years = float(task.metadata.get("raw_snapshot_coverage_lookback_years", 3.0) or 3.0)
-            raw_snapshot_audit = generate_raw_snapshot_coverage_audit_report(
-                lookback_years=lookback_years,
-                write=True,
-            )
-            audit_summary = _dict_or_empty(raw_snapshot_audit.get("summary"))
-            task.metadata["raw_snapshot_coverage_audit"] = {
-                "generated": True,
-                "output_path": str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/"),
-                "status": str(raw_snapshot_audit.get("status") or ""),
-                "missing_required_total": _int_or_default(audit_summary.get("missing_required_total")),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
-            task.metadata["raw_snapshot_coverage_audit"] = {
-                "generated": False,
-                "error": str(exc),
-            }
-
-        # D1/D2 证据链完整性（facts-only，不触发下载/回测）：
-        # - 周末证据任务写入 d1d2_evidence_chain_last.json，供人工/系统总览复核；
-        # - 不做 fail-fast（daily_workflow 已有护栏任务）。
-        try:
-            from zservices.preflight.d1d2_evidence_chain_service import (
-                OUT_LAST as D1D2_LAST,
-                generate_d1d2_evidence_chain_report,
-                summarize_d1d2_evidence_chain_issues,
-            )
-
-            as_of = str(report.get("window_end") or "").strip() or None
-            d1d2 = generate_d1d2_evidence_chain_report(
-                plan_root=str(task.metadata.get("plan_root") or "reports/trader_plans"),
-                offline_eval_last="runtime_data/trading_plan_offline_eval_last.json",
-                as_of_date=as_of,
-                write=True,
-            )
-            issues = summarize_d1d2_evidence_chain_issues(d1d2 if isinstance(d1d2, dict) else {})
-            task.metadata["d1d2_evidence_chain"] = {
-                "generated": True,
-                "output_path": str(D1D2_LAST).replace("\\", "/"),
-                "as_of_date": issues.get("as_of_date"),
-                "hard_failed": bool(issues.get("hard_failed")),
-                "hard_missing": list(issues.get("hard_missing") or []),
-                "warnings": list(issues.get("warnings") or []),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
-            task.metadata["d1d2_evidence_chain"] = {
-                "generated": False,
-                "error": str(exc),
-            }
-
-        # Paper Trading 自反馈摘要（facts-only）：从 paper_trading_last 派生一个小型稳定 SSOT，
-        # 供晋升证据/风控晋升/自进化门禁消费；不影响建议生成主链路。
-        try:
-            from zservices.preflight.paper_trading_feedback_service import (
-                OUT_LAST_DEFAULT as PAPER_FEEDBACK_LAST,
-                generate_paper_trading_feedback_report,
-            )
-
-            pf = generate_paper_trading_feedback_report(write=True)
-            paper = _dict_or_empty(pf.get("paper"))
-            task.metadata["paper_trading_feedback"] = {
-                "generated": True,
-                "output_path": str(PAPER_FEEDBACK_LAST).replace("\\", "/"),
-                "status": str(pf.get("status") or ""),
-                "window_end": str(paper.get("window_end") or ""),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
-            task.metadata["paper_trading_feedback"] = {
-                "generated": False,
-                "error": str(exc),
-            }
-
-        # 隐形主线扫描（facts-only）：用于反脑裂，识别是否存在绕开
-        # scheduler->trading_plan_generation_service 的第二条主线入口。
-        # 不阻塞生产链路。
-        try:
-            from zservices.preflight.invisible_mainline_scan_service import (
-                OUT_LAST as INVISIBLE_SCAN_LAST,
-                generate_invisible_mainline_scan_report,
-            )
-
-            scan = generate_invisible_mainline_scan_report(write=True)
-            summary = _dict_or_empty(scan.get("summary"))
-            task.metadata["invisible_mainline_scan"] = {
-                "generated": True,
-                "output_path": str(INVISIBLE_SCAN_LAST).replace("\\", "/"),
-                "status": str(scan.get("status") or ""),
-                "suspicious_findings": _int_or_default(summary.get("suspicious_findings")),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
-            task.metadata["invisible_mainline_scan"] = {
-                "generated": False,
-                "error": str(exc),
-            }
-
-        # import surface / scripts 依赖审计（facts-only）：避免生产链路暗依赖 scripts 或 shim。
-        # 不阻塞生产链路。
-        try:
-            from zservices.preflight.import_surface_audit_service import (
-                OUT_LAST as IMPORT_SURFACE_AUDIT_LAST,
-                generate_import_surface_audit_report,
-            )
-
-            import_surface_audit = generate_import_surface_audit_report(write=True)
-            summ_a = _dict_or_empty(import_surface_audit.get("summary"))
-            task.metadata["import_surface_audit"] = {
-                "generated": True,
-                "output_path": str(IMPORT_SURFACE_AUDIT_LAST).replace("\\", "/"),
-                "status": str(import_surface_audit.get("status") or ""),
-                "scripts_import_findings": _int_or_default(summ_a.get("scripts_import_findings")),
-                "shim_import_findings": _int_or_default(summ_a.get("shim_import_findings")),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
-            task.metadata["import_surface_audit"] = {
-                "generated": False,
-                "error": str(exc),
-            }
-
-        evo_diag = self._try_record_offline_eval_to_evolution_monitor(
-            trace_id=trace_id,
-            offline_eval_last_path=OUT_LAST,
-            preferred_horizon=int(task.metadata.get("preferred_horizon", 60) or 60),
-        )
-        task.metadata["trading_plan_offline_eval"] = {
-            "generated": True,
-            "output_path": str(OUT_LAST).replace("\\", "/"),
-            "generated_at": report.get("generated_at"),
-            "window_end": report.get("window_end"),
-            "horizons": horizons,
-            "summary": str(report.get("summary") or ""),
-            "evolution_monitor": evo_diag,
-        }
-
-        task.metadata["trading_policy_tuning"] = {
-            "generated": False,
-            "status": "skipped",
-            "reason": "trading_policy_tuning_default_refresh_retired",
-            "explicit_refresh_entrypoints": [
-                "tools/submit_trading_policy_tuning_batch_request.py",
-                "tools/diagnostics/weekly_governance_review.py",
-            ],
-        }
-
-        # Score->Return 校准报告（facts-only）：把"可解释分数（policy_entry_score）"校准为
-        # "扣费后期望收益 + 不确定性"，为后续 switch_value_gate / exit_policy / learned_urgency 铺路。
-        # 不自动改写生产配置；证据不足时显式标记为 insufficient_calibration_data（fail-closed）。
-        try:
-            from zservices.trading.score_return_calibration_service import (
-                OUT_LAST as SCORE_RET_LAST,
-                generate_score_return_calibration_report,
-            )
-
-            rep = generate_score_return_calibration_report(
-                write=True,
-            )
-            diag = _dict_or_empty(rep.get("diagnostics"))
-            task.metadata["score_return_calibration"] = {
-                "generated": True,
-                "output_path": str(SCORE_RET_LAST).replace("\\", "/"),
-                "status": str(diag.get("status") or ""),
-                "reason": str(diag.get("reason") or ""),
-                "window_end": rep.get("window_end"),
-                "n_windows": _int_or_default(diag.get("n_windows")),
-                "n_samples_total": _int_or_default(diag.get("n_samples_total")),
-                "ready_for_governed_enforce": bool(diag.get("ready_for_governed_enforce")),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
-            task.metadata["score_return_calibration"] = {
-                "generated": False,
-                "error": str(exc),
-            }
-
-        task.metadata["position_sizing_posterior"] = {
-            "generated": False,
-            "status": "skipped",
-            "reason": "bayes_kelly_default_maintenance_retired",
-            "explicit_refresh_entrypoints": [
-                "tools/refresh_bayes_evidence_closure.py",
-                "tools/update_position_sizing_posterior_once.py",
-            ],
-        }
-
-        # Paper 自动进化（周频，scheduled-only）：基于 tuning 证据自动落地到 runtime_data/paper_active/。
-        # 注意：UI/CLI 触发的补跑不应自动 apply（避免误操作导致频繁抖动/不可归因）。
-        try:
-            from zservices.trading.paper_auto_evolution_service import (
-                ACTIVE_POLICY_PATH,
-                STATE_LAST_PATH,
-                maybe_apply_paper_auto_evolution,
-            )
-
-            if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_offline_eval":
-                ae = maybe_apply_paper_auto_evolution(write=True)
-                ae_gates = _dict_or_empty(ae.get("gates"))
-                ae_decision = _dict_or_empty(ae.get("decision"))
-                task.metadata["paper_auto_evolution"] = {
-                    "ran": True,
-                    "status": str(ae.get("status") or ""),
-                    "window_end": ae.get("window_end"),
-                    "active_policy_path": str(ACTIVE_POLICY_PATH).replace("\\", "/"),
-                    "state_last_path": str(STATE_LAST_PATH).replace("\\", "/"),
-                    "decision": ae_decision or None,
-                    "gates_ok": bool(ae_gates.get("ok")) if ae_gates else None,
-                }
-            else:
-                task.metadata["paper_auto_evolution"] = {
-                    "ran": False,
-                    "skipped": True,
-                    "reason": "not_scheduled_job",
-                }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-            task.metadata["paper_auto_evolution"] = {
-                "ran": False,
-                "error": str(exc),
-            }
-
-        # TradingPolicy 链路证据（facts-only）：把 offline_eval/tuning/auto_evolution/paper_active 关联成一条可回放链路。
-        try:
-            from zservices.trading.trading_policy_chain_evidence_service import (
-                OUT_LAST as TP_CHAIN_LAST,
-                generate_trading_policy_chain_evidence_report,
-            )
-
-            rep = generate_trading_policy_chain_evidence_report(write=True)
-            task.metadata["trading_policy_chain_evidence"] = {
-                "generated": True,
-                "output_path": str(TP_CHAIN_LAST).replace("\\", "/"),
-                "status": str(rep.get("status") or "success"),
-                "consistency": rep.get("consistency") if isinstance(rep.get("consistency"), dict) else None,
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - best effort
-            task.metadata["trading_policy_chain_evidence"] = {
-                "generated": False,
-                "error": str(exc),
-            }
-
-        # 晋升/切换证据（facts-only）：从离线评估 SSOT 派生 promotion_evidence_last.json
-        try:
-            from zservices.trading.promotion_evidence_service import (
-                OUT_LAST as PROMOTION_LAST,
-                generate_promotion_evidence_report,
-            )
-
-            pe = generate_promotion_evidence_report(write=True)
-            rec = _dict_or_empty(pe.get("recommendation"))
-            task.metadata["promotion_evidence"] = {
-                "generated": True,
-                "output_path": str(PROMOTION_LAST).replace("\\", "/"),
-                "decision": str(rec.get("decision") or ""),
-                "status": str(rec.get("status") or ""),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover - 证据增强兜底
-            task.metadata["promotion_evidence"] = {
-                "generated": False,
-                "error": str(exc),
-            }
-
-        # Paper 风控 overrides 晋升（周频，scheduled-only）：
-        # - 证据来源：paper_trading_last.json（由离线评估任务生成，facts-only）
-        # - 输出落盘：runtime_data/paper_active/risk_management_overrides.json（只影响 paper）
-        try:
-            from zservices.trading.paper_risk_management_promotion_service import (
-                ACTIVE_OVERRIDE_PATH as RISK_ACTIVE_OVERRIDE_PATH,
-                STATE_LAST_PATH as RISK_STATE_LAST_PATH,
-                maybe_apply_paper_risk_management_promotion,
-            )
-
-            if str(task.metadata.get("schedule_job_id") or "") == "trading_plan_offline_eval":
-                rp = maybe_apply_paper_risk_management_promotion(write=True)
-                gates = _dict_or_empty(rp.get("gates"))
-                decision = _dict_or_empty(rp.get("decision"))
-                task.metadata["paper_risk_management_promotion"] = {
-                    "ran": True,
-                    "status": str(rp.get("status") or ""),
-                    "active_override_path": str(RISK_ACTIVE_OVERRIDE_PATH).replace("\\", "/"),
-                    "state_last_path": str(RISK_STATE_LAST_PATH).replace("\\", "/"),
-                    "tier": str(gates.get("tier") or ""),
-                    "reason": str(decision.get("reason") or ""),
-                }
-            else:
-                task.metadata["paper_risk_management_promotion"] = {
-                    "ran": False,
-                    "skipped": True,
-                    "reason": "not_scheduled_job",
-                }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-            task.metadata["paper_risk_management_promotion"] = {
-                "ran": False,
-                "error": str(exc),
-            }
-
-        task.metadata["market_env_trader_weight_policy"] = {
-            "generated": False,
-            "status": "skipped",
-            "reason": "market_env_trader_policy_default_refresh_retired",
-            "explicit_refresh_entrypoints": [],
-        }
-
-        # 周度证据进度（facts-only）：用于 Web 展示"距离 min_weeks 还差多少周"
-        # 不阻塞生产链路。
-        try:
-            from zservices.preflight.weekly_evidence_progress_service import (
-                OUT_LAST as PROGRESS_LAST,
-                generate_weekly_evidence_progress_report,
-            )
-
-            progress = generate_weekly_evidence_progress_report(write=True)
-            summ_p = _dict_or_empty(progress.get("summary"))
-            task.metadata["weekly_evidence_progress"] = {
-                "generated": True,
-                "output_path": str(PROGRESS_LAST).replace("\\", "/"),
-                "unique_window_ends": _int_or_default(summ_p.get("unique_window_ends")),
-                "weeks_remaining": _int_or_default(summ_p.get("weeks_remaining")),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-            task.metadata["weekly_evidence_progress"] = {
-                "generated": False,
-                "error": str(exc),
-            }
-        _refresh_fix_jiaqiang_downstream_evidence_after_offline_eval(
+        _refresh_generated_offline_eval_evidence(
+            self_obj=self,
             task=task,
             trace_id=trace_id,
-            refresh_context="offline_eval_generated",
+            out_last=OUT_LAST,
+            report=dict(report),
+            horizons=list(horizons),
         )
-        try:
-            review_case_pack_task_id = self.create_task(
-                DataUpdateTaskType.REVIEW_CASE_PACK,
-                priority=TaskPriority.LOW,
-                metadata={
-                    "as_of_date": str(report.get("window_end") or ""),
-                    "source_lane": "real",
-                    "trigger_source": "trading_plan_offline_eval",
-                    "upstream_offline_eval_task_id": str(task.task_id),
-                },
-            )
-            task.metadata["review_case_pack_followup"] = {
-                "created": True,
-                "task_id": str(review_case_pack_task_id),
-            }
-        except BEST_EFFORT_EVIDENCE_EXCEPTIONS as exc:  # pragma: no cover
-            task.metadata["review_case_pack_followup"] = {
-                "created": False,
-                "error": str(exc),
-            }
+        _enqueue_review_case_pack_followup(
+            self_obj=self,
+            task=task,
+            report=dict(report),
+        )
         logger.info(
             "[%s] TradingPlan 离线评估证据生成完成: window_end=%s",
             trace_id,
@@ -1388,8 +1453,8 @@ def _execute_weekly_governance_review(
         )
 
         # Allow small knobs via task metadata (contract-first; keep bounded).
-        hz = int(task.metadata.get("policy_tuning_horizon_trading_days", 60) or 60)
-        max_files = int(task.metadata.get("walk_forward_max_files", 80) or 80)
+        hz = _int_or_default(task.metadata.get("policy_tuning_horizon_trading_days"), 60)
+        max_files = _int_or_default(task.metadata.get("walk_forward_max_files"), 80)
         ctx = {
             "trace_id": str(trace_id),
             "schedule_job_id": str(task.metadata.get("schedule_job_id") or ""),

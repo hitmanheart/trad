@@ -5,7 +5,7 @@
 """
 
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
@@ -73,6 +73,74 @@ class UnifiedDataManagerLoadFundIndexMixin:
             return None
         return {str(key): value for key, value in data.items()}
 
+    def _resolve_fund_data_date_range(
+        self,
+        start_date: str | datetime | None,
+        end_date: str | datetime | None,
+    ) -> tuple[str, str]:
+        from config.time_window_config import (
+            DataTypeCategory,
+            TimeWindowType,
+            calculate_date_range,
+            get_lookback_years,
+        )
+
+        end_date_str = _normalize_date_arg(end_date) or datetime.now().strftime("%Y-%m-%d")
+        start_date_str = _normalize_date_arg(start_date)
+        if start_date_str is not None:
+            return start_date_str, end_date_str
+
+        try:
+            start_date_str, _ = calculate_date_range(
+                window_type=TimeWindowType.DATA_DOWNLOAD,
+                data_type=DataTypeCategory.FUND_DATA,
+                end_date=end_date_str,
+            )
+            self.logger.debug("使用配置化时间窗口 %s - %s", start_date_str, end_date_str)
+        except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
+            self.logger.warning("时间窗口配置加载失败, 使用默认 %s", e)
+            end_dt = datetime.strptime(end_date_str, "%Y-%m-%d")
+            years = get_lookback_years("fund_behavior")
+            start_dt = end_dt - timedelta(days=years * 365)
+            start_date_str = start_dt.strftime("%Y-%m-%d")
+        return start_date_str, end_date_str
+
+    def _load_fund_data_from_tushare(
+        self,
+        *,
+        start_date: str,
+        end_date: str,
+        kwargs: dict[str, object],
+    ) -> object | None:
+        try:
+            tushare_loader = self._create_tushare_loader()
+            if not isinstance(tushare_loader, _FundDataLoaderLike):
+                self.logger.error("无法创建 Tushare 加载器")
+                return None
+            return tushare_loader.get_fund_data(
+                start_date=start_date.replace("-", ""),
+                end_date=end_date.replace("-", ""),
+                **kwargs,
+            )
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as loader_error:
+            self.logger.error("创建Tushare加载器失败 %s", loader_error)
+            return None
+
+    def _log_fund_data_summary(self, symbol: str, fund_data_map: dict[str, Any]) -> bool:
+        available_keys = self._get_available_fund_data_keys(fund_data_map)
+        if not available_keys:
+            self.logger.warning("资金数据为空或格式不正确: %s", symbol)
+            return False
+
+        self.logger.info("成功获取资金数据: %s, 包含数据类型: %s", symbol, available_keys)
+        for key in available_keys:
+            df = fund_data_map[key]
+            if isinstance(df, pd.DataFrame) and not df.empty:
+                self.logger.info("%s数据: %s行 %s列", key, len(df), len(df.columns))
+            else:
+                self.logger.info("%s数据: 空数据框", key)
+        return True
+
     def load_fund_data(
         self,
         symbol: str,
@@ -138,91 +206,32 @@ class UnifiedDataManagerLoadFundIndexMixin:
 
         """
         try:
-            # 导入datetime模块和时间窗口配置
-            from datetime import datetime, timedelta
-
-            from config.time_window_config import (
-                DataTypeCategory,
-                TimeWindowType,
-                calculate_date_range,
-                get_lookback_years,
+            start_date_str, end_date_str = self._resolve_fund_data_date_range(
+                start_date,
+                end_date,
             )
 
-            # 处理默认日期
-            end_date_str = _normalize_date_arg(end_date) or datetime.now().strftime("%Y-%m-%d")
-            start_date_str = _normalize_date_arg(start_date)
-            if start_date_str is None:
-                # 使用统一时间窗口配置计算开始日期
-                try:
-                    start_date_str, _ = calculate_date_range(
-                        window_type=TimeWindowType.DATA_DOWNLOAD,
-                        data_type=DataTypeCategory.FUND_DATA,
-                        end_date=end_date_str,
-                    )
-                    self.logger.debug("使用配置化时间窗口 %s - %s", start_date_str, end_date_str)
-                except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
-                    # 向后兼容: 如果配置加载失败, 使用默认
-                    self.logger.warning("时间窗口配置加载失败, 使用默认 %s", e)
-                    end_dt = datetime.strptime(end_date_str, "%Y-%m-%d")
-                    years = get_lookback_years("fund_behavior")
-                    start_dt = end_dt - timedelta(days=years * 365)
-                    start_date_str = start_dt.strftime("%Y-%m-%d")
-
-            # 生成缓存键
             cache_key = f"fund_data_{symbol}_{start_date_str}_{end_date_str}_{source or 'default'}"
 
-            # 检查缓存
             if use_cache and not force_refresh:
                 cached_data = self._get_cache(cache_key)
                 if cached_data is not None:
                     self.logger.debug("从缓存获取资金数据 %s", symbol)
                     return self._as_fund_data(cached_data)
 
-            # 直接使用Tushare加载器获取资金数据
-            try:
-                # 使用统一的配置访问方法
-                tushare_loader = self._create_tushare_loader()
-                if not isinstance(tushare_loader, _FundDataLoaderLike):
-                    self.logger.error("无法创建 Tushare 加载器")
-                    return None
-
-                # 调用Tushare加载器获取资金数据
-                fund_data = tushare_loader.get_fund_data(
-                    start_date=start_date_str.replace("-", ""),  # Tushare需要YYYYMMDD格式
-                    end_date=end_date_str.replace("-", ""),
-                    **kwargs,
-                )
-            except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as loader_error:
-                self.logger.error("创建Tushare加载器失败 %s", loader_error)
-                return None
-
-            # 注意: Tushare的资金数据API主要提供市场整体数据, 不是特定股票的数据
-            # 如果需要特定股票的资金数据, 可以在这里进行过滤
+            fund_data = self._load_fund_data_from_tushare(
+                start_date=start_date_str,
+                end_date=end_date_str,
+                kwargs=kwargs,
+            )
             if fund_data is None:
                 self.logger.warning("未能获取资金数据: %s", symbol)
                 return None
 
-            # 数据质量检查
             fund_data_map = self._as_fund_data(fund_data)
-            if fund_data_map is not None:
-                # 检查是否包含预期的数据类型（使用TushareLoader实际返回的键名）
-                available_keys = self._get_available_fund_data_keys(fund_data_map)
+            if fund_data_map is None or not self._log_fund_data_summary(symbol, fund_data_map):
+                return None
 
-                if not available_keys:
-                    self.logger.warning("资金数据为空或格式不正确: %s", symbol)
-                    return None
-
-                self.logger.info("成功获取资金数据: %s, 包含数据类型: %s", symbol, available_keys)
-
-                # 打印数据摘要信息用于调试
-                for key in available_keys:
-                    df = fund_data_map[key]
-                    if isinstance(df, pd.DataFrame) and not df.empty:
-                        self.logger.info("%s数据: %s行 %s列", key, len(df), len(df.columns))
-                    else:
-                        self.logger.info("%s数据: 空数据框", key)
-
-            # 缓存数据
             if use_cache:
                 self._set_cache(cache_key, fund_data_map)
 

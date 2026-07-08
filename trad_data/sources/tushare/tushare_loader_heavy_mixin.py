@@ -210,6 +210,135 @@ class TushareLoaderHeavyMixin:
         logger.info("资金数据获取完成，共获取%s种数据类型", len(result))
         return result
 
+    def _fetch_daily_basic_share_capital(
+        self,
+        *,
+        symbols: list[str] | None,
+        start_date: str,
+        end_date: str,
+        max_attempts: int,
+    ) -> pd.DataFrame:
+        for attempt in range(max_attempts):
+            try:
+                logger.info(
+                    "Fetching daily basic data from Tushare... (Attempt %s/%s)",
+                    attempt + 1,
+                    max_attempts,
+                )
+                self._wait_rate_limit()
+
+                if symbols:
+                    all_basic_data = []
+                    for symbol in symbols:
+                        ts_code = self._to_ts_symbol(symbol)
+                        basic_df = self.pro.daily_basic(
+                            ts_code=ts_code,
+                            start_date=start_date,
+                            end_date=end_date,
+                        )
+                        if not basic_df.empty:
+                            all_basic_data.append(basic_df)
+                        self._wait_rate_limit()
+
+                    basic_df = pd.concat(all_basic_data, ignore_index=True) if all_basic_data else pd.DataFrame()
+                else:
+                    basic_df = self.pro.daily_basic(trade_date=end_date)
+
+                if basic_df.empty:
+                    logger.info("Received empty daily basic data from Tushare")
+                    return pd.DataFrame()
+
+                renamed = basic_df.rename(
+                    columns={
+                        "trade_date": "date",
+                        "ts_code": "symbol",
+                        "total_share": "total_shares",
+                        "float_share": "float_shares",
+                        "free_share": "free_shares",
+                        "total_mv": "total_market_value",
+                        "circ_mv": "float_market_value",
+                        "pe": "pe_ratio",
+                        "pb": "pb_ratio",
+                        "ps": "ps_ratio",
+                        "pcf": "pcf_ratio",
+                        "turnover_rate": "turnover_rate",
+                        "turnover_rate_f": "turnover_rate_free",
+                        "volume_ratio": "volume_ratio",
+                    },
+                )
+                logger.info(
+                    "Successfully fetched %s rows of daily basic data from Tushare",
+                    len(renamed),
+                )
+                return renamed
+            except Exception as e:
+                if not self._handle_rate_limit_error(attempt, max_attempts, str(e)):
+                    logger.error("Failed to fetch daily basic data from Tushare: %s", e)
+                    return pd.DataFrame()
+
+        return pd.DataFrame()
+
+    def _fetch_share_float_data(
+        self,
+        *,
+        symbols: list[str] | None,
+        start_date: str,
+        end_date: str,
+        max_attempts: int,
+    ) -> pd.DataFrame:
+        for attempt in range(max_attempts):
+            try:
+                logger.info(
+                    "Fetching share float data from Tushare... (Attempt %s/%s)",
+                    attempt + 1,
+                    max_attempts,
+                )
+                self._wait_rate_limit()
+
+                if symbols:
+                    all_float_data = []
+                    for symbol in symbols:
+                        ts_code = self._to_ts_symbol(symbol)
+                        float_df = self.pro.share_float(
+                            ts_code=ts_code,
+                            start_date=start_date,
+                            end_date=end_date,
+                        )
+                        if not float_df.empty:
+                            all_float_data.append(float_df)
+                        self._wait_rate_limit()
+
+                    float_df = pd.concat(all_float_data, ignore_index=True) if all_float_data else pd.DataFrame()
+                else:
+                    float_df = self.pro.share_float(start_date=start_date, end_date=end_date)
+
+                if float_df.empty:
+                    logger.info("Received empty share float data from Tushare")
+                    return pd.DataFrame()
+
+                renamed = float_df.rename(
+                    columns={
+                        "ann_date": "announce_date",
+                        "float_date": "float_date",
+                        "ts_code": "symbol",
+                        "float_share": "float_shares",
+                        "float_ratio": "float_ratio",
+                        "holder_name": "holder_name",
+                        "share_type": "share_type",
+                    },
+                )
+                logger.info(
+                    "Successfully fetched %s rows of share float data from Tushare",
+                    len(renamed),
+                )
+                return renamed
+            except Exception as e:
+                if not self._handle_rate_limit_error(attempt, max_attempts, str(e)):
+                    logger.error("Failed to fetch share float data from Tushare: %s", e)
+                    return pd.DataFrame()
+
+        return pd.DataFrame()
+
     def get_share_capital_data(
         self,
         symbols: list[str] | None = None,
@@ -243,132 +372,21 @@ class TushareLoaderHeavyMixin:
 
         # 获取每日基本数据（包含股本信息）
         if "daily_basic" in data_types:
-            for attempt in range(max_attempts):
-                try:
-                    logger.info(
-                        "Fetching daily basic data from Tushare... (Attempt %s/%s)",
-                        attempt + 1,
-                        max_attempts,
-                    )
-                    self._wait_rate_limit()
-
-                    if symbols:
-                        # 批量获取特定股票数据
-                        all_basic_data = []
-                        for symbol in symbols:
-                            ts_code = self._to_ts_symbol(symbol)
-                            basic_df = self.pro.daily_basic(
-                                ts_code=ts_code,
-                                start_date=start_date,
-                                end_date=end_date,
-                            )
-                            if not basic_df.empty:
-                                all_basic_data.append(basic_df)
-                            self._wait_rate_limit()
-
-                        if all_basic_data:
-                            basic_df = pd.concat(all_basic_data, ignore_index=True)
-                        else:
-                            basic_df = pd.DataFrame()
-                    else:
-                        # 获取全市数据（单日）
-                        basic_df = self.pro.daily_basic(trade_date=end_date)
-
-                    if not basic_df.empty:
-                        # 标准化列名
-                        basic_df = basic_df.rename(
-                            columns={
-                                "trade_date": "date",
-                                "ts_code": "symbol",
-                                "total_share": "total_shares",  # 总股本(万股)
-                                "float_share": "float_shares",  # 流通股本(万股)
-                                "free_share": "free_shares",  # 自由流通股本(万股)
-                                "total_mv": "total_market_value",  # 总市值(万元)
-                                "circ_mv": "float_market_value",  # 流通市值(万元)
-                                "pe": "pe_ratio",  # 市盈率
-                                "pb": "pb_ratio",  # 市净率
-                                "ps": "ps_ratio",  # 市销率
-                                "pcf": "pcf_ratio",  # 市现率
-                                "turnover_rate": "turnover_rate",  # 换手率(%)
-                                "turnover_rate_f": "turnover_rate_free",  # 自由流通换手率(%)
-                                "volume_ratio": "volume_ratio",  # 量比
-                            },
-                        )
-                        result["daily_basic"] = basic_df
-                        logger.info(
-                            "Successfully fetched %s rows of daily basic data from Tushare",
-                            len(basic_df),
-                        )
-                    else:
-                        result["daily_basic"] = pd.DataFrame()
-                        logger.info("Received empty daily basic data from Tushare")
-                    break
-                except Exception as e:
-                    if not self._handle_rate_limit_error(attempt, max_attempts, str(e)):
-                        logger.error("Failed to fetch daily basic data from Tushare: %s", e)
-                        result["daily_basic"] = pd.DataFrame()
-                        break
+            result["daily_basic"] = self._fetch_daily_basic_share_capital(
+                symbols=symbols,
+                start_date=start_date,
+                end_date=end_date,
+                max_attempts=max_attempts,
+            )
 
         # 获取限售股解禁数据（T0000级别）
         if "share_float" in data_types:
-            for attempt in range(max_attempts):
-                try:
-                    logger.info(
-                        "Fetching share float data from Tushare... (Attempt %s/%s)",
-                        attempt + 1,
-                        max_attempts,
-                    )
-                    self._wait_rate_limit()
-
-                    if symbols:
-                        # 批量获取特定股票解禁数据
-                        all_float_data = []
-                        for symbol in symbols:
-                            ts_code = self._to_ts_symbol(symbol)
-                            float_df = self.pro.share_float(
-                                ts_code=ts_code,
-                                start_date=start_date,
-                                end_date=end_date,
-                            )
-                            if not float_df.empty:
-                                all_float_data.append(float_df)
-                            self._wait_rate_limit()
-
-                        if all_float_data:
-                            float_df = pd.concat(all_float_data, ignore_index=True)
-                        else:
-                            float_df = pd.DataFrame()
-                    else:
-                        # 获取全市解禁数据（日期范围）
-                        float_df = self.pro.share_float(start_date=start_date, end_date=end_date)
-
-                    if not float_df.empty:
-                        # 标准化列名
-                        float_df = float_df.rename(
-                            columns={
-                                "ann_date": "announce_date",  # 公告日期
-                                "float_date": "float_date",  # 解禁日期
-                                "ts_code": "symbol",  # 股票代码
-                                "float_share": "float_shares",  # 解禁股数(万股)
-                                "float_ratio": "float_ratio",  # 解禁股数占总股本比例(%)
-                                "holder_name": "holder_name",  # 股东名称
-                                "share_type": "share_type",  # 股份类型
-                            },
-                        )
-                        result["share_float"] = float_df
-                        logger.info(
-                            "Successfully fetched %s rows of share float data from Tushare",
-                            len(float_df),
-                        )
-                    else:
-                        result["share_float"] = pd.DataFrame()
-                        logger.info("Received empty share float data from Tushare")
-                    break
-                except Exception as e:
-                    if not self._handle_rate_limit_error(attempt, max_attempts, str(e)):
-                        logger.error("Failed to fetch share float data from Tushare: %s", e)
-                        result["share_float"] = pd.DataFrame()
-                        break
+            result["share_float"] = self._fetch_share_float_data(
+                symbols=symbols,
+                start_date=start_date,
+                end_date=end_date,
+                max_attempts=max_attempts,
+            )
 
         # 保存数据到统一存储路径
         if save_to_file and result:

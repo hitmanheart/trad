@@ -41,7 +41,7 @@
       - 接口：`share/interfaces/i_gap_analysis_service.py`
       - 类型：`zservices/data/gap_analysis/types.py`
     - 交易信号转订单领域契约入口：`share/contracts/trading_signal_contracts.py`
-      - `OrderSide / Signal / OrderRequest`；旧 `zinfra.persistence.structures` 只保留兼容 re-export，不再作为新增消费者入口。
+      - `OrderSide / Signal / OrderRequest`；旧 `zinfra.persistence.structures` 兼容 re-export 已退役，不再作为消费者入口。
     - 新增共享契约前必须先复用/扩展现有正式入口，禁止为了单个测试、页面或迁移临时再造第二套 `share/contracts/*` 标准。
   - 文档口径（按用途分层）：
     - 工作规范（跨项目通用）：`DESIGN.md`

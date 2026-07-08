@@ -32,6 +32,8 @@ from zservices.training.rl_training_runtime_observation import (
 _VECTOR_ENV_ALLOWED_BACKENDS = ("dummy", "subproc")
 _VECTOR_ENV_ALLOWED_MODES = ("disabled", "diagnostic_only", "active")
 JsonDict = dict[str, object]
+EnvKwargs = dict[str, object]
+EnvFactoryConfig = dict[str, object]
 READONLY_RUNTIME_ENV_EXCEPTIONS = (
     RuntimeError,
     TypeError,
@@ -135,7 +137,7 @@ def _build_training_env_common_kwargs(
     window_size: int,
     initial_balance: float,
     trader_id: str,
-    risk_params_override: dict[str, Any],
+    risk_params_override: Mapping[str, object],
     disable_dynamic_risk_scaling: bool,
     enable_fundamental: bool,
     enable_sector_features: bool,
@@ -149,7 +151,7 @@ def _build_training_env_common_kwargs(
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool,
     fundamental_analyzer: object | None,
-    fundamental_config: dict[str, Any] | None,
+    fundamental_config: Mapping[str, object] | None,
     reward_mode: str,
     turnover_penalty_coef: float,
     invalid_action_penalty: float,
@@ -160,8 +162,8 @@ def _build_training_env_common_kwargs(
     holding_count_penalty_coef: float,
     target_position_buckets: list[float],
     state_standardization_mode: str,
-    reward_shaping_config: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    reward_shaping_config: Mapping[str, object] | None = None,
+) -> JsonDict:
     return {
         "env_family": str(env_family),
         "seat_symbol_count": int(seat_symbol_count),
@@ -346,12 +348,12 @@ def _build_training_env_kwargs(
     env_family: str,
     seat_symbol_count: int,
     action_space_family: str | None,
-    symbol_to_df: dict[str, Any],
+    symbol_to_df: Mapping[str, object],
     window_size: int,
     initial_balance: float,
     trader_id: str,
     seed: int,
-    risk_params_override: dict[str, Any] | None = None,
+    risk_params_override: Mapping[str, object] | None = None,
     disable_dynamic_risk_scaling: bool = False,
     risk_manager: object | None = None,
     enable_fundamental: bool = False,
@@ -366,7 +368,7 @@ def _build_training_env_kwargs(
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: object | None = None,
-    fundamental_config: dict[str, Any] | None = None,
+    fundamental_config: Mapping[str, object] | None = None,
     reward_mode: str = RL_REWARD_MODE_FORMAL,
     turnover_penalty_coef: float = 0.0,
     invalid_action_penalty: float = 0.0,
@@ -377,14 +379,14 @@ def _build_training_env_kwargs(
     holding_count_penalty_coef: float = 0.0,
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
-    reward_shaping_config: dict[str, Any] | None = None,
+    reward_shaping_config: Mapping[str, object] | None = None,
     normalize_env_family_id_fn: Callable[[object], str] | None = None,
     normalize_reward_mode_fn: Callable[[object], str] | None = None,
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[str, EnvKwargs]:
     normalize_env_family_id_fn = normalize_env_family_id_fn or _normalize_env_family_id
     normalize_reward_mode_fn = normalize_reward_mode_fn or _fallback_normalize_reward_mode
     family = normalize_env_family_id_fn(env_family)
-    kwargs = dict(
+    kwargs: EnvKwargs = dict(
         symbol_to_df=dict(symbol_to_df or {}),
         window_size=int(window_size),
         initial_balance=float(initial_balance),
@@ -428,11 +430,11 @@ def _build_training_env_factory_config(
     *,
     seed: int,
     env_family: str,
-    kwargs: dict[str, Any],
+    kwargs: Mapping[str, object],
     normalize_env_family_id_fn: Callable[[object], str] | None = None,
-) -> dict[str, Any]:
+) -> EnvFactoryConfig:
     normalize_env_family_id_fn = normalize_env_family_id_fn or _normalize_env_family_id
-    payload = dict(kwargs or {})
+    payload: EnvKwargs = dict(kwargs or {})
     payload["seed"] = int(seed)
     return {
         "env_family": str(normalize_env_family_id_fn(env_family)),
@@ -442,9 +444,9 @@ def _build_training_env_factory_config(
 
 def _build_training_env(
     *,
-    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], gym.Env[Any, Any]],
-    build_training_env_kwargs_fn: Callable[..., tuple[str, dict[str, Any]]] | None = None,
-    build_training_env_factory_config_fn: Callable[..., dict[str, Any]] | None = None,
+    instantiate_env_from_factory_config_fn: Callable[[EnvFactoryConfig], gym.Env[Any, Any]],
+    build_training_env_kwargs_fn: Callable[..., tuple[str, EnvKwargs]] | None = None,
+    build_training_env_factory_config_fn: Callable[..., EnvFactoryConfig] | None = None,
     **kwargs: Any,
 ) -> gym.Env[Any, Any]:
     build_training_env_kwargs_fn = build_training_env_kwargs_fn or _build_training_env_kwargs
@@ -461,11 +463,11 @@ def _build_training_env(
 
 def _build_learning_env(
     *,
-    vector_env_config: dict[str, Any] | None = None,
-    instantiate_env_from_factory_config_fn: Callable[[dict[str, Any]], gym.Env[Any, Any]],
+    vector_env_config: Mapping[str, object] | None = None,
+    instantiate_env_from_factory_config_fn: Callable[[EnvFactoryConfig], gym.Env[Any, Any]],
     build_training_env_fn: Callable[..., gym.Env[Any, Any]],
-    build_training_env_kwargs_fn: Callable[..., tuple[str, dict[str, Any]]] | None = None,
-    build_training_env_factory_config_fn: Callable[..., dict[str, Any]] | None = None,
+    build_training_env_kwargs_fn: Callable[..., tuple[str, EnvKwargs]] | None = None,
+    build_training_env_factory_config_fn: Callable[..., EnvFactoryConfig] | None = None,
     **kwargs: Any,
 ) -> gym.Env[Any, Any] | VecEnv:
     cfg = dict(vector_env_config or {})
@@ -482,8 +484,8 @@ def _build_learning_env(
     build_training_env_factory_config_fn = build_training_env_factory_config_fn or _build_training_env_factory_config
     family, env_kwargs = build_training_env_kwargs_fn(**kwargs)
     backend = str(cfg.get("backend_effective") or "dummy").strip().lower() or "dummy"
-    num_envs = max(1, int(cfg.get("num_envs_effective") or 1))
-    base_seed = int(env_kwargs.get("seed") or kwargs.get("seed") or 0)
+    num_envs = max(1, _safe_int(cfg.get("num_envs_effective"), 1))
+    base_seed = _safe_int(env_kwargs.get("seed") or kwargs.get("seed"), 0)
     env_fns: list[Callable[[], gym.Env[Any, Any]]] = []
     for idx in range(int(num_envs)):
         factory_config = build_training_env_factory_config_fn(
@@ -492,7 +494,7 @@ def _build_learning_env(
             kwargs=env_kwargs,
         )
 
-        def _make_env(config: dict[str, Any] = factory_config) -> gym.Env[Any, Any]:
+        def _make_env(config: EnvFactoryConfig = factory_config) -> gym.Env[Any, Any]:
             return instantiate_env_from_factory_config_fn(config)
 
         env_fns.append(_make_env)

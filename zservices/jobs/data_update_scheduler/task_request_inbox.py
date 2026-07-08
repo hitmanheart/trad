@@ -133,7 +133,7 @@ class _TaskRequestScheduler(Protocol):
         *,
         priority: TaskPriority = TaskPriority.NORMAL,
         depends_on: list[str] | None = None,
-        metadata: dict[str, Any] | None = None,
+        metadata: dict[str, object] | None = None,
         **kwargs: Any,
     ) -> str: ...
 

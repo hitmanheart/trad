@@ -1080,19 +1080,19 @@ def build_official_full_plan(
     trader_type_label: str,
     cfg: _CostModelConfigLike,
     generated_at: str,
-    market_env_metadata: dict[str, Any],
-    stock_selection_metadata: dict[str, Any],
-    rl_runtime_metadata: dict[str, Any],
-    trading_plan: dict[str, Any],
-    signals_list: list[dict[str, Any]],
-    plan_inputs_effective: dict[str, Any] | None,
-    plan_diagnostics: dict[str, Any] | None,
-    trade_gate: dict[str, Any] | None,
-    governance: dict[str, Any] | None,
+    market_env_metadata: Mapping[str, object],
+    stock_selection_metadata: Mapping[str, object],
+    rl_runtime_metadata: Mapping[str, object],
+    trading_plan: Mapping[str, object],
+    signals_list: Sequence[Mapping[str, object]],
+    plan_inputs_effective: Mapping[str, object] | None,
+    plan_diagnostics: Mapping[str, object] | None,
+    trade_gate: Mapping[str, object] | None,
+    governance: Mapping[str, object] | None,
     build_trader_evidence_snapshot: RuntimeDependencyCallable,
     to_jsonable_func: Callable[[object], Any],
     attach_contract_validation_func: AttachContractValidation,
-) -> dict[str, Any]:
+) -> JsonDict:
     full_plan = {
         "plan_metadata": build_plan_metadata(
             as_of_date=str(as_of_date),
@@ -1105,20 +1105,20 @@ def build_official_full_plan(
             stock_selection_metadata=stock_selection_metadata,
             rl_runtime_metadata=rl_runtime_metadata,
         ),
-        "trading_plan": trading_plan,
-        "signals": signals_list,
+        "trading_plan": dict(trading_plan),
+        "signals": [dict(row) for row in signals_list],
         "trader_evidence": build_trader_evidence_snapshot(
             as_of_date=str(as_of_date),
             trader_type=str(trader_type_label),
-            plan_inputs=plan_inputs_effective if isinstance(plan_inputs_effective, dict) else None,
-            diagnostics=plan_diagnostics if isinstance(plan_diagnostics, dict) else None,
-            signals_list=list(signals_list),
-            trading_plan=trading_plan if isinstance(trading_plan, dict) else None,
-            governance=governance if isinstance(governance, dict) else None,
+            plan_inputs=dict(plan_inputs_effective) if isinstance(plan_inputs_effective, Mapping) else None,
+            diagnostics=dict(plan_diagnostics) if isinstance(plan_diagnostics, Mapping) else None,
+            signals_list=[dict(row) for row in signals_list],
+            trading_plan=dict(trading_plan),
+            governance=dict(governance) if isinstance(governance, Mapping) else None,
         ),
-        "trade_gate": trade_gate,
-        "diagnostics": plan_diagnostics,
-        "plan_inputs": plan_inputs_effective,
+        "trade_gate": dict(trade_gate) if isinstance(trade_gate, Mapping) else None,
+        "diagnostics": dict(plan_diagnostics) if isinstance(plan_diagnostics, Mapping) else None,
+        "plan_inputs": dict(plan_inputs_effective) if isinstance(plan_inputs_effective, Mapping) else None,
     }
     full_plan = dict_or_empty(to_jsonable_func(full_plan))
     attach_contract_validation_func(full_plan)
@@ -1131,22 +1131,22 @@ def build_governed_full_plan(
     trader_type_label: str,
     gov_cfg: _CostModelConfigLike,
     generated_at: str,
-    market_env_metadata: dict[str, Any],
-    stock_selection_metadata: dict[str, Any],
-    rl_runtime_metadata: dict[str, Any],
-    gov_plan: dict[str, Any],
-    gov_signals: dict[str, dict[str, Any]],
-    gov_signals_list: list[dict[str, Any]],
-    gov_plan_diagnostics: dict[str, Any],
-    plan_inputs_effective: dict[str, Any] | None,
-    governance: dict[str, Any] | None,
+    market_env_metadata: Mapping[str, object],
+    stock_selection_metadata: Mapping[str, object],
+    rl_runtime_metadata: Mapping[str, object],
+    gov_plan: Mapping[str, object],
+    gov_signals: Mapping[str, Mapping[str, object]],
+    gov_signals_list: Sequence[Mapping[str, object]],
+    gov_plan_diagnostics: Mapping[str, object],
+    plan_inputs_effective: Mapping[str, object] | None,
+    governance: Mapping[str, object] | None,
     build_trader_evidence_snapshot: RuntimeDependencyCallable,
     build_trade_gate_fact: RuntimeDependencyCallable,
     build_signals_summary_func: RuntimeDependencyCallable,
     build_plan_summary_func: RuntimeDependencyCallable,
     to_jsonable_func: Callable[[object], Any],
     attach_contract_validation_func: AttachContractValidation,
-) -> dict[str, Any]:
+) -> JsonDict:
     governed_full_plan = {
         "plan_metadata": build_plan_metadata(
             as_of_date=str(as_of_date),
@@ -1160,27 +1160,27 @@ def build_governed_full_plan(
             rl_runtime_metadata=rl_runtime_metadata,
             governed=True,
         ),
-        "trading_plan": gov_plan,
-        "signals": gov_signals_list,
+        "trading_plan": dict(gov_plan),
+        "signals": [dict(row) for row in gov_signals_list],
         "trader_evidence": build_trader_evidence_snapshot(
             as_of_date=str(as_of_date),
             trader_type=str(trader_type_label),
-            plan_inputs=plan_inputs_effective if isinstance(plan_inputs_effective, dict) else None,
-            diagnostics=gov_plan_diagnostics if isinstance(gov_plan_diagnostics, dict) else None,
-            signals_list=list(gov_signals_list),
-            trading_plan=gov_plan if isinstance(gov_plan, dict) else None,
-            governance=governance if isinstance(governance, dict) else None,
+            plan_inputs=dict(plan_inputs_effective) if isinstance(plan_inputs_effective, Mapping) else None,
+            diagnostics=dict(gov_plan_diagnostics),
+            signals_list=[dict(row) for row in gov_signals_list],
+            trading_plan=dict(gov_plan),
+            governance=dict(governance) if isinstance(governance, Mapping) else None,
         ),
         "trade_gate": build_trade_gate_fact(
             as_of_date=str(as_of_date),
             trader_type=str(trader_type_label),
-            selected_symbols=list((gov_signals or {}).keys()),
+            selected_symbols=[str(symbol) for symbol in gov_signals.keys()],
             signals_summary=build_signals_summary_func(gov_signals),
             plan_summary=build_plan_summary_func(gov_plan),
         ),
-        "diagnostics": gov_plan_diagnostics,
-        "governance": governance,
-        "plan_inputs": plan_inputs_effective,
+        "diagnostics": dict(gov_plan_diagnostics),
+        "governance": dict(governance) if isinstance(governance, Mapping) else None,
+        "plan_inputs": dict(plan_inputs_effective) if isinstance(plan_inputs_effective, Mapping) else None,
     }
     governed_full_plan = dict_or_empty(to_jsonable_func(governed_full_plan))
     attach_contract_validation_func(governed_full_plan)
@@ -1427,18 +1427,18 @@ def build_plan_artifact_runtime_fields(
     )
 
 
-def write_plan_json(path: str | Path, payload: dict[str, Any]) -> None:
+def write_plan_json(path: str | Path, payload: Mapping[str, object]) -> None:
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2)
 
 
 def write_official_plan_outputs(
     *,
-    full_plan: dict[str, Any],
+    full_plan: Mapping[str, object],
     canonical_path: str | Path,
     formal_baseline_path: str | Path | None,
     prefer_governed_output: bool,
-    governed_full_plan: dict[str, Any] | None,
+    governed_full_plan: Mapping[str, object] | None,
 ) -> None:
     adopted_plan = governed_full_plan if bool(prefer_governed_output) and governed_full_plan is not None else full_plan
     if formal_baseline_path:
@@ -1448,14 +1448,14 @@ def write_official_plan_outputs(
 
 def write_generated_plan_artifacts(
     *,
-    full_plan: dict[str, Any],
+    full_plan: Mapping[str, object],
     canonical_path: str | Path,
     formal_baseline_path: str | Path | None,
     prefer_governed_output: bool,
     governed_path: str | Path,
-    governed_full_plan: dict[str, Any] | None,
+    governed_full_plan: Mapping[str, object] | None,
     held_add_experiment_path: str | Path | None,
-    held_add_experiment_full_plan: dict[str, Any] | None,
+    held_add_experiment_full_plan: Mapping[str, object] | None,
 ) -> None:
     if governed_full_plan is not None:
         write_plan_json(governed_path, governed_full_plan)

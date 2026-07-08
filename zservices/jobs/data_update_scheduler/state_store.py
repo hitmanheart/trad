@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime
 from dataclasses import dataclass, field
-from typing import Any
 
 from share.types import TaskStatus
 
@@ -23,7 +22,7 @@ class DataUpdateTask:
     started_at: datetime.datetime | None = None
     completed_at: datetime.datetime | None = None
     scheduled_at: datetime.datetime | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
     error_message: str | None = None
     retry_count: int = 0
     max_retries: int = 5  # ✅ 修改：最多重试5次

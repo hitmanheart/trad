@@ -700,29 +700,89 @@ def _build_formal_reference_compare_candidate(
     trader_type: str,
     as_of_date: str,
 ) -> JsonDict | None:
-    runtime_report_path = runtime_dir / (
-        f"production_aligned_replay_runtime__research_current_incumbents_fair25d_{str(as_of_date).replace('-', '')}.json"
+    yyyymmdd = str(as_of_date).replace("-", "")
+
+    def _append_path(candidates: list[Path], raw: object) -> None:
+        resolved = _resolve_existing_path(str(raw or "").strip())
+        if isinstance(resolved, Path) and resolved.exists():
+            candidates.append(resolved)
+
+    def _append_runtime_report_path(candidates: list[Path], raw: object) -> None:
+        resolved = _resolve_existing_path(str(raw or "").strip())
+        if not isinstance(resolved, Path) or not resolved.exists():
+            return
+        payload = _read_json_dict(resolved)
+        _append_path(candidates, payload.get("report_last_path"))
+
+    replay_report_candidates: list[Path] = []
+    weights_payload = _read_json_dict(runtime_dir / "trading_plan_arbitration_weights_last.json")
+    weights_meta = _dict_value(weights_payload, "meta")
+    weights_source_meta = _dict_value(weights_meta, "source_meta")
+    if str(weights_payload.get("window_end") or weights_source_meta.get("window_end") or "") == str(as_of_date):
+        _append_path(replay_report_candidates, weights_source_meta.get("replay_last_path"))
+        _append_runtime_report_path(replay_report_candidates, weights_source_meta.get("runtime_path"))
+
+    _append_runtime_report_path(
+        replay_report_candidates,
+        runtime_dir / f"production_aligned_replay_runtime__research_current_incumbents_fair25d_{yyyymmdd}_200kacct.json",
     )
-    runtime_payload = _read_json_dict(runtime_report_path)
-    if not runtime_payload:
-        return None
-    report_path = _resolve_existing_path(str(runtime_payload.get("report_last_path") or ""))
-    report_payload = _read_json_dict(report_path) if isinstance(report_path, Path) else {}
-    if not report_payload:
-        return None
-    report_results = _dict_value(report_payload, "results")
-    offline_eval_replay = _dict_value(report_results, "offline_eval_replay")
-    replay_items = _list_value(offline_eval_replay, "items")
-    offline_eval_history_path = ""
-    if isinstance(replay_items, list):
-        for item in reversed(replay_items):
-            if not isinstance(item, dict):
-                continue
-            artifacts = _dict_value(item, "artifacts")
-            offline_eval_history_path = str(artifacts.get("history") or "").strip()
-            if offline_eval_history_path:
-                break
-    offline_eval_payload = _read_json_dict(_resolve_existing_path(offline_eval_history_path))
+    _append_path(
+        replay_report_candidates,
+        runtime_dir / f"production_aligned_replay_last__research_current_incumbents_fair25d_{yyyymmdd}_200kacct.json",
+    )
+    _append_runtime_report_path(
+        replay_report_candidates,
+        runtime_dir / f"production_aligned_replay_runtime__research_current_incumbents_fair25d_{yyyymmdd}.json",
+    )
+    _append_path(
+        replay_report_candidates,
+        runtime_dir / f"production_aligned_replay_last__research_current_incumbents_fair25d_{yyyymmdd}.json",
+    )
+
+    report_payload: JsonDict = {}
+    offline_eval_payload: JsonDict = {}
+    fairness_raw: object = {}
+    seen_report_paths: set[str] = set()
+    for replay_report_path in replay_report_candidates:
+        report_key = str(replay_report_path.as_posix())
+        if report_key in seen_report_paths:
+            continue
+        seen_report_paths.add(report_key)
+        candidate_report = _read_json_dict(replay_report_path)
+        candidate_results = _dict_value(candidate_report, "results")
+        candidate_fairness = _dict_value(candidate_results, "fairness_window_qualification")
+        if not bool(candidate_fairness.get("can_be_used_for_replace_decision")):
+            continue
+        offline_eval_replay = _dict_value(candidate_results, "offline_eval_replay")
+        replay_items = _list_value(offline_eval_replay, "items")
+        offline_eval_history_path = ""
+        if isinstance(replay_items, list):
+            for item in reversed(replay_items):
+                if not isinstance(item, dict):
+                    continue
+                artifacts = _dict_value(item, "artifacts")
+                offline_eval_history_path = str(artifacts.get("history") or "").strip()
+                if offline_eval_history_path:
+                    break
+        candidate_offline_eval = _read_json_dict(_resolve_existing_path(offline_eval_history_path))
+        if not candidate_offline_eval:
+            continue
+        result_payloads = _dict_value(candidate_offline_eval, "results")
+        result_payload_raw = candidate_offline_eval.get(f"{str(trader_type)}__25")
+        nested_result_payload_raw = result_payloads.get(f"{str(trader_type)}__25")
+        result_payload = (
+            result_payload_raw
+            if isinstance(result_payload_raw, dict)
+            else nested_result_payload_raw if isinstance(nested_result_payload_raw, dict) else {}
+        )
+        if str(result_payload.get("window_end") or candidate_offline_eval.get("window_end") or "") != str(as_of_date):
+            continue
+        if float(result_payload.get("plan_coverage_ratio") or 0.0) < 1.0:
+            continue
+        report_payload = candidate_report
+        offline_eval_payload = candidate_offline_eval
+        fairness_raw = candidate_fairness
+        break
     if not offline_eval_payload:
         return None
     registry_payload = _read_json_dict(runtime_dir / "trader_rl_incumbent_registry.json")
@@ -730,7 +790,6 @@ def _build_formal_reference_compare_candidate(
     incumbent_raw = incumbents.get(str(trader_type))
     incumbent_entry = incumbent_raw if isinstance(incumbent_raw, dict) else {}
     artifact_id = str(incumbent_entry.get("artifact_id") or "")
-    fairness_raw = report_results.get("fairness_window_qualification")
     fair_summary = _build_formal_reference_compare_summary(
         offline_eval_payload=offline_eval_payload,
         trader_type=str(trader_type),

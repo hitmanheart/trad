@@ -913,20 +913,18 @@ def _load_market_breadth_read() -> JsonDict:
 def _build_continuation_policy_v1(
     *,
     as_of_date: str,
-    signals: dict[str, dict[str, Any]],
-    shares_by_symbol: dict[str, float],
-    market_regime_evidence: dict[str, Any] | None,
-) -> dict[str, Any]:
+    signals: Mapping[str, Mapping[str, object]],
+    shares_by_symbol: Mapping[str, float],
+    market_regime_evidence: Mapping[str, object] | None,
+) -> JsonDict:
     structure_map, structure_meta = _load_structure_intent_fullscope_map()
     breadth_read = _load_market_breadth_read()
-    bucket_read = (
-        dict((market_regime_evidence or {}).get("position_cap_4_state_read") or {})
-        if isinstance((market_regime_evidence or {}).get("position_cap_4_state_read"), dict)
-        else {}
-    )
+    market_regime_payload: Mapping[str, object] = market_regime_evidence or {}
+    bucket_read = _safe_dict(market_regime_payload.get("position_cap_4_state_read"))
     breadth_value = _safe_float_or_none(breadth_read.get("breadth"))
     held_symbols = {str(sym) for sym, qty in (shares_by_symbol or {}).items() if _safe_float(qty, 0.0) > 0.0}
-    out: dict[str, Any] = {
+    per_symbol: JsonDict = {}
+    out: JsonDict = {
         "schema_version": CONTINUATION_POLICY_SCHEMA_VERSION,
         "business_strategy_version": "v3.2",
         "business_strategy_definition": (
@@ -982,7 +980,7 @@ def _build_continuation_policy_v1(
         },
         "market_breadth_read": dict(breadth_read),
         "structure_source": dict(structure_meta),
-        "per_symbol": {},
+        "per_symbol": per_symbol,
     }
     if structure_meta.get("status") not in {"ready", "partial"}:
         out["status"] = "degraded"
@@ -1067,7 +1065,7 @@ def _build_continuation_policy_v1(
             take_profit_slowdown_signal=take_profit_slowdown,
         )
         candidate_formal_behavior_eligible = bool(formal_behavior_eligible)
-        out["per_symbol"][sym] = {
+        per_symbol[str(sym)] = {
             "symbol": str(sym),
             "hold_extension_policy_signal": bool(hold_extension),
             "take_profit_slowdown_policy_signal": bool(take_profit_slowdown),
@@ -1099,7 +1097,7 @@ def _build_continuation_policy_v1(
                 "distribution_risk_score": distribution,
                 "source_trade_date": str(structure_row.get("trade_date") or structure_meta.get("trade_date") or ""),
             },
-            "current_signal_score": _pick_score(_safe_dict(signals.get(sym))),
+            "current_signal_score": _pick_score(signals.get(sym)),
         }
     out["summary"] = {
         "held_symbol_count": int(len(held_symbols)),
@@ -1118,7 +1116,7 @@ def derive_policy_params(
     market_env_evidence: dict[str, Any] | None,
     market_regime_evidence: dict[str, Any] | None = None,
     policy_config_override: dict[str, Any] | None = None,
-) -> tuple[TradingPolicyParams, dict[str, Any], dict[str, Any]]:
+) -> tuple[TradingPolicyParams, JsonDict, JsonDict]:
     if isinstance(policy_config_override, dict) and policy_config_override:
         cfg = _safe_dict(policy_config_override)
         cfg_diag: JsonDict = {"status": "success", "reason": "override"}
@@ -1154,7 +1152,7 @@ def derive_policy_params(
         policy_version=str(policy_version),
         schema_version=int(_safe_float(cfg.get("schema_version"), 1)),
     )
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "status": "success",
         "schema_version": int(params.schema_version),
         "policy_version": str(params.policy_version),
@@ -1179,17 +1177,18 @@ def derive_policy_params(
             "take_profit_ladder": list(params.take_profit_ladder),
         },
     }
-    diag["market_fact_shadow_advice"] = _build_market_fact_shadow_advice(
+    market_fact_shadow_advice = _build_market_fact_shadow_advice(
         market_regime_evidence=market_regime_evidence,
         params=params,
     )
+    diag["market_fact_shadow_advice"] = market_fact_shadow_advice
     diag["market_fact_shadow_advice_v2"] = _build_market_fact_shadow_advice_v2(
-        market_fact_shadow_advice_v1=diag.get("market_fact_shadow_advice"),
+        market_fact_shadow_advice_v1=market_fact_shadow_advice,
         params=params,
     )
     diag["market_fact_attack_quality_shadow_v3"] = _build_market_fact_attack_quality_shadow_v3(
         market_regime_evidence=market_regime_evidence,
-        market_fact_shadow_advice_v1=diag.get("market_fact_shadow_advice"),
+        market_fact_shadow_advice_v1=market_fact_shadow_advice,
         params=params,
     )
     return params, diag, cfg
@@ -1199,7 +1198,7 @@ def _compute_trend_evidence(
     short_ma_days: int,
     long_ma_days: int,
     min_bars: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Compute a simple, deterministic downtrend evidence from close series."""
     if not closes:
         return {"status": "missing", "reason": "no_close_series"}
@@ -1234,10 +1233,10 @@ def evaluate_stop_loss_signal(
     market_env: str | None = None,
     closes: list[float] | None = None,
     plan_context: str = "team",
-    policy_config_override: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    policy_config_override: Mapping[str, object] | None = None,
+) -> JsonDict:
     """Return a single-symbol, read-only TradingPolicy stop-loss fact."""
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "status": "skipped",
         "signal": "hold",
         "baseline_price": "cost_price",
@@ -1256,7 +1255,7 @@ def evaluate_stop_loss_signal(
             return out
         _params, _params_diag, raw_cfg = derive_policy_params(
             market_env_evidence={"environment": str(market_env or "unknown")},
-            policy_config_override=policy_config_override,
+            policy_config_override=dict(policy_config_override) if policy_config_override is not None else None,
         )
         sl_raw = raw_cfg.get("stop_loss_policy") if isinstance(raw_cfg, dict) else None
         if not isinstance(sl_raw, dict) or not bool(sl_raw.get("enabled", False)):
@@ -1268,7 +1267,7 @@ def evaluate_stop_loss_signal(
         short_ma_days = _safe_int(tw.get("short_ma_days"), 5)
         long_ma_days = _safe_int(tw.get("long_ma_days"), 20)
         ladders_raw = sl_raw.get("severity_ladders")
-        ladders: list[dict[str, Any]] = []
+        ladders: list[JsonDict] = []
         if isinstance(ladders_raw, list):
             for row in ladders_raw:
                 if not isinstance(row, dict):
@@ -1279,7 +1278,7 @@ def evaluate_stop_loss_signal(
                 if not name or lp <= 0.0 or not (0.0 < sf <= 1.0):
                     continue
                 ladders.append({"name": name, "loss_pct": float(lp), "sell_fraction": float(sf)})
-        ladders.sort(key=lambda r: float(r.get("loss_pct", 0.0)))
+        ladders.sort(key=lambda r: _safe_float(r.get("loss_pct"), 0.0))
         if not ladders:
             out["reason"] = "missing_ladders"
             return out
@@ -1314,10 +1313,10 @@ def evaluate_stop_loss_signal(
         sell_fraction = 0.0
         abs_loss = float(-loss_pct)
         for rule in ladders:
-            thr = float(rule.get("loss_pct", 0.0)) * float(mult)
+            thr = _safe_float(rule.get("loss_pct"), 0.0) * float(mult)
             if abs_loss >= thr:
                 severity_name = _safe_str(rule.get("name"), "")
-                sell_fraction = float(rule.get("sell_fraction", 0.0))
+                sell_fraction = _safe_float(rule.get("sell_fraction"), 0.0)
         if not severity_name or sell_fraction <= 0.0:
             out["reason"] = "below_threshold"
             out["trend_evidence"] = dict(trend)
@@ -1327,7 +1326,7 @@ def evaluate_stop_loss_signal(
             sell_fraction = 1.0 / 3.0
             for rule in ladders:
                 if _safe_str(rule.get("name"), "") == "mild":
-                    sell_fraction = float(rule.get("sell_fraction", sell_fraction))
+                    sell_fraction = _safe_float(rule.get("sell_fraction"), sell_fraction)
                     break
         out.update(
             {
@@ -1445,7 +1444,7 @@ def apply_trading_policy(
     entry_threshold_raw = float(max(0.0, float(q20) + float(params.entry_delta_score)))
     entry_threshold = float(min(float(POLICY_ENTRY_SCORE_CEILING), float(entry_threshold_raw)))
     # Pre-policy snapshot for tuning/debugging (small, replayable).
-    pre_policy_signals: list[dict[str, Any]] = []
+    pre_policy_signals: list[JsonDict] = []
     for sym, meta in (signals or {}).items():
         try:
             pre_policy_signals.append(
@@ -1640,7 +1639,7 @@ def apply_trading_policy(
             short_ma_days = _safe_int(tw.get("short_ma_days"), 5)
             long_ma_days = _safe_int(tw.get("long_ma_days"), 20)
             ladders_raw = sl_raw.get("severity_ladders")
-            ladders: list[dict[str, Any]] = []
+            ladders: list[JsonDict] = []
             if isinstance(ladders_raw, list):
                 for row in ladders_raw:
                     if not isinstance(row, dict):
@@ -1651,7 +1650,7 @@ def apply_trading_policy(
                     if not name or lp <= 0.0 or not (0.0 < sf <= 1.0):
                         continue
                     ladders.append({"name": name, "loss_pct": float(lp), "sell_fraction": float(sf)})
-            ladders.sort(key=lambda r: float(r.get("loss_pct", 0.0)))
+            ladders.sort(key=lambda r: _safe_float(r.get("loss_pct"), 0.0))
             if not ladders:
                 stop_loss_diag["status"] = "skipped"
                 stop_loss_diag["reason"] = "missing_ladders"
@@ -1687,11 +1686,11 @@ def apply_trading_policy(
                     severity_name = ""
                     sell_fraction = 0.0
                     abs_loss = float(-loss_pct)
-                    for rule in ladders:
-                        thr = float(rule.get("loss_pct", 0.0)) * float(mult)
+                    for ladder_rule in ladders:
+                        thr = _safe_float(ladder_rule.get("loss_pct"), 0.0) * float(mult)
                         if abs_loss >= thr:
-                            severity_name = _safe_str(rule.get("name"), "")
-                            sell_fraction = float(rule.get("sell_fraction", 0.0))
+                            severity_name = _safe_str(ladder_rule.get("name"), "")
+                            sell_fraction = _safe_float(ladder_rule.get("sell_fraction"), 0.0)
                     if not severity_name or sell_fraction <= 0.0:
                         continue
                     # Require downtrend evidence for stronger reductions; otherwise cap to mild.
@@ -1699,9 +1698,9 @@ def apply_trading_policy(
                         # Find mild ladder sell_fraction (fallback to 1/3).
                         severity_name = "mild"
                         sell_fraction = 1.0 / 3.0
-                        for rule in ladders:
-                            if _safe_str(rule.get("name"), "") == "mild":
-                                sell_fraction = float(rule.get("sell_fraction", sell_fraction))
+                        for ladder_rule in ladders:
+                            if _safe_str(ladder_rule.get("name"), "") == "mild":
+                                sell_fraction = _safe_float(ladder_rule.get("sell_fraction"), sell_fraction)
                                 break
                     desired_target = float(desired.get(sym, cur_weight))
                     reduced_max = float(cur_weight) * float(max(0.0, 1.0 - float(sell_fraction)))
@@ -1761,7 +1760,7 @@ def apply_trading_policy(
     qualified_buy_signals = int(sum(1 for score in buy_signal_scores if float(score) >= reserve_release_min_score))
     best_buy_score = float(max(buy_signal_scores)) if buy_signal_scores else 0.0
     reserve_release_extra = 0.0
-    reserve_release_diag: dict[str, Any] = {
+    reserve_release_diag: JsonDict = {
         "status": "skipped",
         "reason": "not_evaluated",
         "risk_level": str(params.risk_level),
@@ -1804,7 +1803,7 @@ def apply_trading_policy(
         current_weights: dict[str, float],
         cap: float,
         carry_forward_soft_symbols: set[str] | None = None,
-    ) -> tuple[dict[str, float], dict[str, Any]]:
+    ) -> tuple[dict[str, float], JsonDict]:
         cleaned_weights = {
             str(sym): float(max(0.0, float(w)))
             for sym, w in (weights or {}).items()
@@ -1839,7 +1838,7 @@ def apply_trading_policy(
             requested_buy_total > 1e-12
             and float(hard_base_total + soft_base_total + requested_buy_total) > float(cap) + 1e-12
         )
-        diag_cap: dict[str, Any] = {
+        diag_cap: JsonDict = {
             "status": "success",
             "reason": "within_cap",
             "mode": "within_cap",
@@ -1970,12 +1969,12 @@ def apply_trading_policy(
         *,
         cap: float,
         apply_behavior: bool,
-    ) -> tuple[dict[str, float], dict[str, Any]]:
+    ) -> tuple[dict[str, float], JsonDict]:
         bands = _parse_exposure_entry_score_bands(
             idle_cfg_for_budget.get("exposure_entry_score_curve_by_risk"),
             risk_level=str(params.risk_level),
         )
-        diag_curve: dict[str, Any] = {
+        diag_curve: JsonDict = {
             "status": "skipped",
             "reason": "missing_bands",
             "risk_level": str(params.risk_level),
@@ -2108,7 +2107,7 @@ def apply_trading_policy(
                 regular_sell_request_symbols.add(str(sym))
     max_buy_base = float(params.max_daily_turnover_buy)
     max_buy = float(max_buy_base)
-    cash_deployment_diag: dict[str, Any] = {
+    cash_deployment_diag: JsonDict = {
         "status": "skipped",
         "reason": "not_evaluated",
         "base_max_daily_turnover_buy": float(max_buy_base),
@@ -2192,7 +2191,7 @@ def apply_trading_policy(
     turnover_sell_budget_capped_symbols: set[str] = set()
     unclassified_override_reason_symbols: set[str] = set()
     carry_forward_without_exit_signal_symbols: set[str] = set()
-    carry_forward_age_details: list[dict[str, Any]] = []
+    carry_forward_age_details: list[JsonDict] = []
     target: dict[str, float] = {}
     for sym in sorted(union):
         d = float(deltas.get(sym, 0.0))
@@ -2406,14 +2405,16 @@ def apply_trading_policy(
         row for row in carry_forward_age_details if str((row or {}).get("status") or "") == "ok"
     ]
     latest_buy_ages = [
-        int(row["latest_buy_trading_day_age"])
+        _safe_int(value, 0)
         for row in carry_forward_ok
-        if isinstance((row or {}).get("latest_buy_trading_day_age"), int)
+        for value in [row.get("latest_buy_trading_day_age")]
+        if isinstance(value, int)
     ]
     oldest_lot_ages = [
-        int(row["oldest_lot_trading_day_age"])
+        _safe_int(value, 0)
         for row in carry_forward_ok
-        if isinstance((row or {}).get("oldest_lot_trading_day_age"), int)
+        for value in [row.get("oldest_lot_trading_day_age")]
+        if isinstance(value, int)
     ]
     out_diag["effects"]["carry_forward_aging"] = {
         "status": "diagnostic_only",

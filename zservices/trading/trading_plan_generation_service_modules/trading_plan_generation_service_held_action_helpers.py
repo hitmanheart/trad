@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -39,6 +39,8 @@ _HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST = (
 )
 _PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
 _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
+JsonRows = list[JsonDict]
+SignalsBySymbol = dict[str, JsonDict]
 
 __all__ = [
     '_try_read_json_dict',
@@ -68,12 +70,31 @@ __all__ = [
 ]
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
+
+
+def _string_items(value: object) -> list[str]:
+    return [str(item or "") for item in _list_or_empty(value) if str(item or "").strip()]
+
+
+def _int_or_zero(value: object) -> int:
+    try:
+        if isinstance(value, bool):
+            return int(value)
+        if isinstance(value, int):
+            return value
+        if isinstance(value, float):
+            return int(value)
+        if isinstance(value, str):
+            return int(value.strip() or "0")
+        return 0
+    except (TypeError, ValueError):
+        return 0
 
 
 def configure_main_module(main_module: object) -> None:
@@ -88,7 +109,7 @@ def configure_main_module(main_module: object) -> None:
         globals()[name] = getattr(main_module, name)
 
 
-def _try_read_json_dict(path: str | Path) -> dict[str, Any] | None:
+def _try_read_json_dict(path: str | Path) -> JsonDict | None:
     try:
         p = Path(path)
         if not p.exists():
@@ -107,7 +128,7 @@ def _norm_path(value: object) -> str | None:
     return s.replace("\\", "/") if s else None
 
 
-def _default_held_action_same_direction_assist_compare_summary() -> dict[str, Any]:
+def _default_held_action_same_direction_assist_compare_summary() -> JsonDict:
     return {
         "generated_at": "",
         "status": "missing",
@@ -141,7 +162,7 @@ def _default_held_action_same_direction_assist_compare_summary() -> dict[str, An
     }
 
 
-def _load_formal_capital_action_control() -> dict[str, Any]:
+def _load_formal_capital_action_control() -> JsonDict:
     promotion = _try_read_json_dict(_PROMOTION_EVIDENCE_LAST)
     if not isinstance(promotion, dict) or not promotion:
         return {
@@ -157,13 +178,11 @@ def _load_formal_capital_action_control() -> dict[str, Any]:
     rec = _dict_or_empty(promotion.get("recommendation"))
     gate = _dict_or_empty(promotion.get("profitability_gate"))
     capital_action_blockers = [
-        str(item or "")
-        for item in (rec.get("capital_action_blockers") or [])
-        if str(item or "").strip()
-        and str(item or "").strip()
-        not in {"profitability_gate_capital_block", "profitability_gate_failed"}
+        item
+        for item in _string_items(rec.get("capital_action_blockers"))
+        if item not in {"profitability_gate_capital_block", "profitability_gate_failed"}
     ]
-    warnings = [str(item or "") for item in (rec.get("warnings") or []) if str(item or "").strip()]
+    warnings = _string_items(rec.get("warnings"))
     gate_status = str(gate.get("status") or "unknown")
     gate_decision_level = str(gate.get("decision_level") or ("advisory" if gate_status == "fail" else "unknown"))
     legacy_profitability_only_block = (
@@ -192,7 +211,7 @@ def _load_formal_capital_action_control() -> dict[str, Any]:
     }
 
 
-def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str) -> dict[str, Any]:
+def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str) -> JsonDict:
     build_held_action_same_direction_assist_apply_candidate_compare_summary: Callable[..., Any] | None
     build_held_action_same_direction_assist_gate_summary: Callable[..., Any] | None
     build_same_direction_assist_consumer_summary: Callable[..., Any] | None
@@ -242,7 +261,7 @@ def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str)
         "formal_apply_candidate_allowed": False,
         "formal_capital_action_allowed": bool(capital_action_control.get("formal_capital_action_allowed")),
         "system_blockers": [],
-        "system_capital_action_blockers": list(capital_action_control.get("capital_action_blockers") or []),
+        "system_capital_action_blockers": _string_items(capital_action_control.get("capital_action_blockers")),
         "system_review_gate": {
             "profitability_gate_status": str(capital_action_control.get("profitability_gate_status") or "unknown"),
             "profitability_gate_decision_level": str(
@@ -257,12 +276,8 @@ def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str)
     by_trader = _dict_or_empty(assist_summary.get("by_trader"))
     trader_key = str(trader_type or "").strip()
     trader_row = _dict_or_empty(by_trader.get(trader_key))
-    eligible_traders = [
-        str(item or "") for item in (assist_summary.get("eligible_traders") or []) if str(item or "").strip()
-    ]
-    blocked_traders = [
-        str(item or "") for item in (assist_summary.get("blocked_traders") or []) if str(item or "").strip()
-    ]
+    eligible_traders = _string_items(assist_summary.get("eligible_traders"))
+    blocked_traders = _string_items(assist_summary.get("blocked_traders"))
     compare_formal_apply_candidate_allowed = bool(compare_summary.get("formal_apply_candidate_allowed"))
     gate_formal_apply_candidate_allowed = bool(gate_summary.get("formal_apply_candidate_allowed"))
     formal_capital_action_allowed = bool(gate_summary.get("formal_capital_action_allowed"))
@@ -281,7 +296,11 @@ def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str)
         else str(
             gate_reason
             or compare_summary.get("blocking_reason")
-            or (",".join(gate_summary.get("system_capital_action_blockers") or []) if not formal_capital_action_allowed else "")
+            or (
+                ",".join(_string_items(gate_summary.get("system_capital_action_blockers")))
+                if not formal_capital_action_allowed
+                else ""
+            )
             or ""
         )
     )
@@ -318,7 +337,7 @@ def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str)
     }
 
 
-def _is_held_action_signal(signal_row: dict[str, Any] | None) -> bool:
+def _is_held_action_signal(signal_row: Mapping[str, object] | None) -> bool:
     row = signal_row if isinstance(signal_row, dict) else {}
     seat_action_mode = str(row.get("seat_action_mode") or "").strip().lower()
     if seat_action_mode in _HELD_ACTION_SIGNAL_ACTION_MODES:
@@ -328,9 +347,9 @@ def _is_held_action_signal(signal_row: dict[str, Any] | None) -> bool:
 
 def _attach_held_action_same_direction_assist_to_signals(
     *,
-    signals_list: list[dict[str, Any]],
+    signals_list: JsonRows,
     trader_type: str,
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[JsonRows, JsonDict]:
     runtime_summary = _load_held_action_same_direction_assist_runtime_summary(trader_type=str(trader_type or "default"))
     compare_summary = runtime_summary.get("compare_summary") if isinstance(runtime_summary.get("compare_summary"), dict) else {}
     gate_summary = runtime_summary.get("gate_summary") if isinstance(runtime_summary.get("gate_summary"), dict) else {}
@@ -349,7 +368,7 @@ def _attach_held_action_same_direction_assist_to_signals(
     )
     capital_action_control = _dict_or_empty(capital_action_control)
 
-    attached_rows: list[dict[str, Any]] = []
+    attached_rows: JsonRows = []
     held_signal_count = 0
     attached_count = 0
     applied_count = 0
@@ -383,14 +402,14 @@ def _attach_held_action_same_direction_assist_to_signals(
             "trader_h2_candidate": bool(trader_h2_candidate),
             "applied_to_signal": bool(applied_to_signal),
             "reason": str(reason),
-            "source_refs": dict(runtime_summary.get("source_refs") or {}),
+            "source_refs": _dict_or_empty(runtime_summary.get("source_refs")),
         }
         attached_rows.append(row_out)
         attached_count += 1
         if applied_to_signal:
             applied_count += 1
 
-    summary = {
+    summary: JsonDict = {
         "status": "ready" if attached_count > 0 else str(runtime_summary.get("status") or "missing"),
         "stage": "h2_same_direction_assist",
         "mode": "same_direction_only",
@@ -404,16 +423,18 @@ def _attach_held_action_same_direction_assist_to_signals(
         "formal_capital_action_allowed": bool(formal_capital_action_allowed),
         "formal_apply_candidate_allowed": bool(formal_apply_candidate_allowed),
         "blocking_reason": blocking_reason or None,
-        "capital_action_blockers": list(gate_summary.get("system_capital_action_blockers") or capital_action_control.get("capital_action_blockers") or []),
-        "system_blockers": list(gate_summary.get("system_blockers") or []),
+        "capital_action_blockers": _string_items(
+            gate_summary.get("system_capital_action_blockers") or capital_action_control.get("capital_action_blockers")
+        ),
+        "system_blockers": _string_items(gate_summary.get("system_blockers")),
         "profitability_gate_status": str(runtime_summary.get("profitability_gate_status") or "unknown"),
         "profitability_gate_decision_level": str(runtime_summary.get("profitability_gate_decision_level") or "unknown"),
         "trader_type": str(trader_type or "default"),
         "trader_stage": str(runtime_summary.get("trader_stage") or "h1_formal_candidate"),
         "trader_h2_candidate": bool(trader_h2_candidate),
         "trader_block_reason": trader_block_reason or None,
-        "eligible_traders": list(runtime_summary.get("eligible_traders") or []),
-        "blocked_traders": list(runtime_summary.get("blocked_traders") or []),
+        "eligible_traders": _string_items(runtime_summary.get("eligible_traders")),
+        "blocked_traders": _string_items(runtime_summary.get("blocked_traders")),
         "held_signal_count": int(held_signal_count),
         "signal_assist_attached_count": int(attached_count),
         "signal_assist_applied_count": int(applied_count),
@@ -425,9 +446,9 @@ def _attach_held_action_same_direction_assist_to_signals(
 
 def _build_held_add_experiment_compare_preview(
     *,
-    baseline_signals_list: list[dict[str, Any]],
-    experiment_signals_list: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
+    baseline_signals_list: Sequence[Mapping[str, object]],
+    experiment_signals_list: Sequence[Mapping[str, object]],
+) -> JsonRows:
     baseline_signal_by_symbol = {
         str((row or {}).get("symbol") or ""): dict(row or {})
         for row in baseline_signals_list
@@ -438,7 +459,7 @@ def _build_held_add_experiment_compare_preview(
         for row in experiment_signals_list
         if isinstance(row, dict) and str((row or {}).get("symbol") or "")
     }
-    compare_preview: list[dict[str, Any]] = []
+    compare_preview: JsonRows = []
     preview_symbols: list[str] = []
     for symbol in list(experiment_signal_by_symbol.keys()) + list(baseline_signal_by_symbol.keys()):
         if not symbol or symbol in preview_symbols:
@@ -490,7 +511,7 @@ def _build_held_add_experiment_compare_preview(
 def _should_build_held_add_experiment(
     *,
     trader_type_label: str,
-    experiment_flags: dict[str, Any],
+    experiment_flags: Mapping[str, object],
     held_add_experiment_flag: str,
 ) -> bool:
     return bool(
@@ -504,9 +525,9 @@ def _should_build_held_add_experiment(
 
 def _resolve_held_add_experiment_context(
     *,
-    plan_inputs: dict[str, Any] | None,
+    plan_inputs: Mapping[str, object] | None,
     trader_type: object,
-) -> dict[str, Any]:
+) -> JsonDict:
     tr_type_label = str(trader_type or "").strip()
     default_payload = _dict_or_empty(plan_inputs.get("default")) if isinstance(plan_inputs, dict) else {}
     portfolio_context = _dict_or_empty(default_payload.get("portfolio_context"))
@@ -526,9 +547,9 @@ def _resolve_held_add_experiment_context(
 
 def _build_held_add_experiment_plan_inputs(
     *,
-    canonical_plan_inputs: dict[str, Any] | None,
+    canonical_plan_inputs: Mapping[str, object] | None,
     held_add_experiment_flag: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     exp_plan_inputs = dict(canonical_plan_inputs) if isinstance(canonical_plan_inputs, dict) else {}
     exp_default = dict(exp_plan_inputs.get("default") or {}) if isinstance(exp_plan_inputs.get("default"), dict) else {}
     exp_portfolio_context = (
@@ -556,8 +577,8 @@ def _build_held_add_experiment_diagnostics(
     excluded_info: object | None,
     snapshot_universe_exclusions: object | None,
     canonical_path: str | Path,
-) -> dict[str, Any]:
-    diagnostics: dict[str, Any] = {"data_manager": {"reason": "ok"}, "trader": exp_trader_diag}
+) -> JsonDict:
+    diagnostics: JsonDict = {"data_manager": {"reason": "ok"}, "trader": exp_trader_diag}
     if isinstance(excluded_info, dict) and excluded_info:
         diagnostics["candidate_pool_exclusions"] = dict(excluded_info)
     if isinstance(snapshot_universe_exclusions, dict) and snapshot_universe_exclusions:
@@ -575,16 +596,18 @@ def _build_held_add_experiment_diagnostics(
 
 def _attach_held_add_experiment_runtime_diagnostics(
     *,
-    exp_plan_diagnostics: dict[str, Any],
-    baseline_signals_list: list[dict[str, Any]],
-    experiment_signals_list: list[dict[str, Any]],
-    exp_exec_diag: dict[str, Any] | None,
-) -> dict[str, Any]:
+    exp_plan_diagnostics: JsonDict,
+    baseline_signals_list: Sequence[Mapping[str, object]],
+    experiment_signals_list: Sequence[Mapping[str, object]],
+    exp_exec_diag: Mapping[str, object] | None,
+) -> JsonDict:
     compare_preview = _build_held_add_experiment_compare_preview(
         baseline_signals_list=list(baseline_signals_list),
         experiment_signals_list=list(experiment_signals_list),
     )
-    exp_plan_diagnostics["held_add_experiment"]["target_position_compare_preview"] = list(compare_preview)
+    held_add_diag = _dict_or_empty(exp_plan_diagnostics.get("held_add_experiment"))
+    held_add_diag["target_position_compare_preview"] = list(compare_preview)
+    exp_plan_diagnostics["held_add_experiment"] = held_add_diag
     try:
         exp_plan_diagnostics["executable_orders"] = dict(exp_exec_diag or {})
     except (AttributeError, ImportError, KeyError, OSError, RuntimeError, TypeError, ValueError):
@@ -598,23 +621,23 @@ def _build_held_add_experiment_full_plan(
     trader_type_label: str,
     cfg: object,
     generated_at: str,
-    market_env_metadata: dict[str, Any],
-    stock_selection_metadata: dict[str, Any],
-    rl_runtime_metadata: dict[str, Any],
-    exp_trading_plan: dict[str, Any],
-    exp_signals: dict[str, dict[str, Any]],
-    exp_signals_list: list[dict[str, Any]],
-    exp_plan_diagnostics: dict[str, Any],
-    exp_plan_inputs: dict[str, Any],
-    governance: dict[str, Any] | None,
+    market_env_metadata: Mapping[str, object],
+    stock_selection_metadata: Mapping[str, object],
+    rl_runtime_metadata: Mapping[str, object],
+    exp_trading_plan: JsonDict,
+    exp_signals: SignalsBySymbol,
+    exp_signals_list: JsonRows,
+    exp_plan_diagnostics: JsonDict,
+    exp_plan_inputs: JsonDict,
+    governance: JsonDict | None,
     build_trader_evidence_snapshot: Callable[..., Any],
     build_trade_gate_fact: Callable[..., Any],
     build_signals_summary_func: Callable[..., Any],
     build_plan_summary_func: Callable[..., Any],
     to_jsonable_func: Callable[[object], Any],
     attach_contract_validation_func: AttachContractValidation,
-) -> dict[str, Any]:
-    held_add_experiment_full_plan = {
+) -> JsonDict:
+    held_add_experiment_full_plan: JsonDict = {
         "plan_metadata": build_plan_metadata(
             as_of_date=str(as_of_date),
             trader_type=str(trader_type_label),
@@ -654,12 +677,12 @@ def _build_held_add_experiment_full_plan(
     jsonable_plan = to_jsonable_func(held_add_experiment_full_plan)
     if isinstance(jsonable_plan, dict):
         held_add_experiment_full_plan = dict(jsonable_plan)
-    attach_contract_validation_func(cast(JsonDict, held_add_experiment_full_plan))
+    attach_contract_validation_func(held_add_experiment_full_plan)
     return held_add_experiment_full_plan
 
 
-def _load_held_action_h3_formal_owner_handoff_runtime_summary() -> dict[str, Any]:
-    build_h3_independent_override_readiness_summary: Callable[[dict[str, Any] | None], dict[str, Any]] | None
+def _load_held_action_h3_formal_owner_handoff_runtime_summary() -> JsonDict:
+    build_h3_independent_override_readiness_summary: Callable[[JsonDict | None], JsonDict] | None
     try:
         from zservices.preflight.held_action_h3_independent_override_readiness_service import (
             build_h3_independent_override_readiness_summary,
@@ -676,7 +699,7 @@ def _load_held_action_h3_formal_owner_handoff_runtime_summary() -> dict[str, Any
     readiness = _dict_or_empty(readiness)
     admission = _dict_or_empty(readiness.get("responsibility_handoff_admission_review"))
     precheck = _dict_or_empty(admission.get("formal_apply_precheck_minimal_checklist"))
-    open_items = [str(item) for item in list(precheck.get("open_items") or []) if str(item).strip()]
+    open_items = _string_items(precheck.get("open_items"))
     all_required_items_closed = bool(precheck.get("all_required_items_closed"))
     checklist_status = str(precheck.get("status") or "")
     h3_formal_owner_handoff_allowed = bool(
@@ -694,7 +717,7 @@ def _load_held_action_h3_formal_owner_handoff_runtime_summary() -> dict[str, Any
         "formal_holding_decision_override": False,
         "checklist_status": checklist_status,
         "all_required_items_closed": bool(all_required_items_closed),
-        "closed_item_count": int(precheck.get("closed_item_count") or 0),
+        "closed_item_count": _int_or_zero(precheck.get("closed_item_count")),
         "open_items": open_items,
         "manual_recovery_policy": "user_manual_project_backup_restore",
         "source_refs": {
@@ -705,7 +728,7 @@ def _load_held_action_h3_formal_owner_handoff_runtime_summary() -> dict[str, Any
     }
 
 
-def _infer_held_action_mode(row: dict[str, Any]) -> str:
+def _infer_held_action_mode(row: Mapping[str, object]) -> str:
     seat_action_mode = str(row.get("seat_action_mode") or "").strip()
     if seat_action_mode in _HELD_ACTION_SIGNAL_ACTION_MODES:
         return seat_action_mode
@@ -721,7 +744,7 @@ def _infer_held_action_mode(row: dict[str, Any]) -> str:
     return ""
 
 
-def _infer_h3_candidate_held_action(row: dict[str, Any]) -> str:
+def _infer_h3_candidate_held_action(row: Mapping[str, object]) -> str:
     candidate = str(
         row.get("h3_candidate_held_action")
         or row.get("h3_held_action_candidate")
@@ -731,25 +754,24 @@ def _infer_h3_candidate_held_action(row: dict[str, Any]) -> str:
     return candidate if candidate in _HELD_ACTION_SIGNAL_ACTION_MODES else ""
 
 
-def _infer_h3_candidate_target_position(row: dict[str, Any]) -> float | None:
+def _infer_h3_candidate_target_position(row: Mapping[str, object]) -> float | None:
     if "h3_candidate_target_position" not in row:
         return None
     raw_value = row.get("h3_candidate_target_position")
     if raw_value is None:
         return None
-    try:
-        value = float(raw_value)
-    except (TypeError, ValueError, OverflowError):
+    value = _try_float01(raw_value)
+    if value is None:
         return None
     return max(0.0, min(1.0, value))
 
 
-def _learning_intent_successor_outputs_for_h3(row: dict[str, Any]) -> dict[str, Any]:
+def _learning_intent_successor_outputs_for_h3(row: Mapping[str, object]) -> JsonDict:
     sample = row.get("learning_intent_independent_producer_shadow_sample")
     if not isinstance(sample, dict):
         return {}
     outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
-    return outputs if isinstance(outputs, dict) else {}
+    return dict(outputs) if isinstance(outputs, dict) else {}
 
 
 def _candidate_held_action_from_local_intent(intent: str) -> str:
@@ -774,11 +796,11 @@ def _try_float01(value: object) -> float | None:
     return max(0.0, min(1.0, float(parsed)))
 
 
-def _ensure_h3_candidate_fields(row: dict[str, Any], *, held_action: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    row_out = dict(row)
+def _ensure_h3_candidate_fields(row: Mapping[str, object], *, held_action: str) -> tuple[JsonDict, JsonDict]:
+    row_out: JsonDict = dict(row)
     existing_action = _infer_h3_candidate_held_action(row_out)
     existing_target = _infer_h3_candidate_target_position(row_out)
-    generated: dict[str, Any] = {
+    generated: JsonDict = {
         "generated": False,
         "source": "",
         "reason": "",
@@ -812,7 +834,7 @@ def _ensure_h3_candidate_fields(row: dict[str, Any], *, held_action: str) -> tup
     row_out["h3_candidate_source"] = "learning_intent_independent_producer_shadow_v1"
     row_out["h3_candidate_reason"] = "auto_generated_from_learning_intent_independent_producer_shadow"
     row_out["h3_candidate_confidence"] = float(
-        max(0.0, min(1.0, float(row_out.get("confidence") or row_out.get("policy_entry_score") or 0.0)))
+        _try_float01(row_out.get("confidence")) or _try_float01(row_out.get("policy_entry_score")) or 0.0
     )
     generated.update(
         {
@@ -841,15 +863,15 @@ def _action_hint_for_h3_candidate(candidate_held_action: str) -> str:
 
 def _attach_held_action_h3_formal_owner_handoff_to_signals(
     *,
-    signals_list: list[dict[str, Any]],
+    signals_list: JsonRows,
     h3_formal_apply_mode: str = "off",
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[JsonRows, JsonDict]:
     runtime_summary = _load_held_action_h3_formal_owner_handoff_runtime_summary()
     allowed = bool(runtime_summary.get("h3_formal_owner_handoff_allowed"))
     apply_mode = str(h3_formal_apply_mode or "off").strip().lower()
     if apply_mode not in {"off", "single_stable_signal", "stable_held_signals", "all_held_signals"}:
         apply_mode = "off"
-    attached_rows: list[dict[str, Any]] = []
+    attached_rows: JsonRows = []
     held_signal_count = 0
     applied_count = 0
     dry_run_candidate_count = 0
@@ -892,7 +914,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
             if h3_behavior_delta_candidate_detected:
                 dry_run_changed_candidate_count += 1
             formal_apply_applied = False
-            formal_apply_contract: dict[str, Any] = {}
+            formal_apply_contract: JsonDict = {}
             if h3_behavior_delta_candidate_detected and apply_mode in {
                 "single_stable_signal",
                 "stable_held_signals",
@@ -988,7 +1010,7 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
                 "manual_recovery_policy": "user_manual_project_backup_restore",
                 "h3_formal_apply_contract": dict(formal_apply_contract),
                 "auto_candidate": dict(auto_candidate),
-                "source_refs": dict(runtime_summary.get("source_refs") or {}),
+                "source_refs": _dict_or_empty(runtime_summary.get("source_refs")),
             }
             allowed_formal_apply_fields = [
                 "seat_action_mode",
@@ -1129,10 +1151,10 @@ def _attach_held_action_h3_formal_owner_handoff_to_signals(
         "rename_allowed": False,
         "checklist_status": str(runtime_summary.get("checklist_status") or ""),
         "all_required_items_closed": bool(runtime_summary.get("all_required_items_closed")),
-        "closed_item_count": int(runtime_summary.get("closed_item_count") or 0),
-        "open_items": list(runtime_summary.get("open_items") or []),
+        "closed_item_count": _int_or_zero(runtime_summary.get("closed_item_count")),
+        "open_items": _list_or_empty(runtime_summary.get("open_items")),
         "manual_recovery_policy": "user_manual_project_backup_restore",
-        "source_refs": dict(runtime_summary.get("source_refs") or {}),
+        "source_refs": _dict_or_empty(runtime_summary.get("source_refs")),
     }
     return attached_rows, summary
 

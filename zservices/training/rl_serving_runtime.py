@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, SupportsFloat, SupportsIndex, SupportsInt
@@ -91,7 +92,7 @@ _STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS: dict[str, set[str]] = {
     "ranked_symbols": set(),
 }
 _EFFECTIVE_SCORES_RANK_BASED_POLICY = "rank_based_effective_score_v1"
-_SERVING_BUNDLE_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
+_SERVING_BUNDLE_CACHE: dict[tuple[Any, ...], JsonDict] = {}
 _SERVING_BUNDLE_CACHE_MAX_SIZE = 16
 _SAFE_FLOAT_EXCEPTIONS = (TypeError, ValueError)
 _READ_JSON_DICT_EXCEPTIONS = (
@@ -113,6 +114,7 @@ _RESEARCH_CANDIDATE_BEHAVIOR_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+JsonDict = dict[str, object]
 
 
 def _safe_float(value: object, default: float = 0.0) -> float:
@@ -126,8 +128,12 @@ def _safe_float(value: object, default: float = 0.0) -> float:
         return float(default)
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _safe_int_or_none(value: object) -> int | None:
@@ -137,6 +143,15 @@ def _safe_int_or_none(value: object) -> int | None:
         return int(value)
     except _SIGNATURE_VALUE_PARSE_EXCEPTIONS:
         return None
+
+
+def _safe_int_or_default(value: object, default: int = 0) -> int:
+    parsed = _safe_int_or_none(value)
+    return int(parsed) if parsed is not None else int(default)
+
+
+def _nested_mapping_dict(value: Mapping[str, Mapping[str, object]] | None) -> dict[str, JsonDict]:
+    return {str(key): dict(row) for key, row in dict(value or {}).items() if isinstance(row, Mapping)}
 
 
 def _clamp01(value: object) -> float:
@@ -189,9 +204,9 @@ def _attach_distribution_risk_candidate_features_for_serving(
     return out
 
 
-def sanitize_portfolio_context_for_rl(portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
-    payload = portfolio_context if isinstance(portfolio_context, dict) else {}
-    out: dict[str, Any] = {}
+def sanitize_portfolio_context_for_rl(portfolio_context: Mapping[str, object] | None) -> JsonDict:
+    payload = portfolio_context if isinstance(portfolio_context, Mapping) else {}
+    out: JsonDict = {}
     seat_state_snapshot = payload.get("seat_state_snapshot")
     if isinstance(seat_state_snapshot, dict):
         out["seat_state_snapshot"] = deepcopy(seat_state_snapshot)
@@ -199,14 +214,14 @@ def sanitize_portfolio_context_for_rl(portfolio_context: dict[str, Any] | None) 
 
 
 def build_portfolio_context_guard_summary(
-    portfolio_context: dict[str, Any] | None,
-    sanitized_portfolio_context: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    raw = portfolio_context if isinstance(portfolio_context, dict) else {}
+    portfolio_context: Mapping[str, object] | None,
+    sanitized_portfolio_context: Mapping[str, object] | None = None,
+) -> JsonDict:
+    raw = portfolio_context if isinstance(portfolio_context, Mapping) else {}
     safe = (
         sanitized_portfolio_context
-        if isinstance(sanitized_portfolio_context, dict)
-        else sanitize_portfolio_context_for_rl(raw)
+        if isinstance(sanitized_portfolio_context, Mapping)
+        else sanitize_portfolio_context_for_rl(dict(raw))
     )
     input_keys = sorted(str(key) for key in raw.keys())
     kept_keys = sorted(str(key) for key in safe.keys())
@@ -249,16 +264,16 @@ def build_portfolio_context_guard_summary(
     }
 
 
-def _normalize_step_c_shadow_row(row: dict[str, Any] | None) -> dict[str, Any]:
-    payload = dict(row or {}) if isinstance(row, dict) else {}
+def _normalize_step_c_shadow_row(row: Mapping[str, object] | None) -> JsonDict:
+    payload = dict(row or {}) if isinstance(row, Mapping) else {}
     return {
         str(key): _round_shadow_value(payload.get(key))
         for key in _STEP_C_SHADOW_ROW_COMPARE_FIELDS
     }
 
 
-def _normalize_step_c_shadow_projection(projection: dict[str, Any] | None) -> dict[str, Any]:
-    payload = dict(projection or {}) if isinstance(projection, dict) else {}
+def _normalize_step_c_shadow_projection(projection: Mapping[str, object] | None) -> JsonDict:
+    payload = dict(projection or {}) if isinstance(projection, Mapping) else {}
     keys = (
         "status",
         "reason",
@@ -283,7 +298,7 @@ def _derive_ranked_symbols_shadow_order(
     *,
     effective_scores: dict[str, float] | None,
     selection_scores_raw: dict[str, float] | None,
-    symbol_to_df: dict[str, Any] | None,
+    symbol_to_df: Mapping[str, object] | None,
 ) -> list[str]:
     effective = {str(sym): float(value or 0.0) for sym, value in dict(effective_scores or {}).items() if str(sym).strip()}
     raw_scores = {
@@ -311,7 +326,7 @@ def derive_ranked_symbols_candidate_order(
     *,
     effective_scores: dict[str, float] | None,
     selection_scores_raw: dict[str, float] | None,
-    symbol_to_df: dict[str, Any] | None,
+    symbol_to_df: Mapping[str, object] | None,
 ) -> list[str]:
     return _derive_ranked_symbols_shadow_order(
         effective_scores=dict(effective_scores or {}),
@@ -346,8 +361,8 @@ def derive_effective_scores_rank_based_candidate_scores(
 
 
 def _diff_step_c_shadow_row_fields(
-    left: dict[str, Any] | None,
-    right: dict[str, Any] | None,
+    left: Mapping[str, object] | None,
+    right: Mapping[str, object] | None,
 ) -> list[str]:
     left_row = _normalize_step_c_shadow_row(left)
     right_row = _normalize_step_c_shadow_row(right)
@@ -417,7 +432,7 @@ def _derive_urgency(
     return float(_clamp01(base))
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
+def _read_json_dict(path: Path) -> JsonDict:
     try:
         if not path.exists():
             return {}
@@ -454,20 +469,20 @@ def _resolve_filesystem_model_path(*, artifact_id: str) -> Path:
     return Path("models") / f"{str(artifact_id)}.zip"
 
 
-def _clone_serving_bundle_for_use(bundle: dict[str, Any], *, cache_hit: bool) -> dict[str, Any]:
+def _clone_serving_bundle_for_use(bundle: Mapping[str, object], *, cache_hit: bool) -> JsonDict:
     cloned = dict(bundle)
-    cloned["entry"] = dict(bundle.get("entry") or {})
-    cloned["manifest"] = dict(bundle.get("manifest") or {})
-    cloned["meta"] = dict(bundle.get("meta") or {})
-    cloned["signature"] = dict(bundle.get("signature") or {})
-    cloned["signature_summary"] = dict(bundle.get("signature_summary") or {})
-    cloned["observation_contract"] = dict(bundle.get("observation_contract") or {})
-    cloned["seat_target_position_buckets"] = list(bundle.get("seat_target_position_buckets") or [])
+    cloned["entry"] = _as_dict(bundle.get("entry"))
+    cloned["manifest"] = _as_dict(bundle.get("manifest"))
+    cloned["meta"] = _as_dict(bundle.get("meta"))
+    cloned["signature"] = _as_dict(bundle.get("signature"))
+    cloned["signature_summary"] = _as_dict(bundle.get("signature_summary"))
+    cloned["observation_contract"] = _as_dict(bundle.get("observation_contract"))
+    cloned["seat_target_position_buckets"] = _list_or_empty(bundle.get("seat_target_position_buckets"))
     cloned["serving_bundle_cache_hit"] = bool(cache_hit)
     return cloned
 
 
-def _load_incumbent_entry(*, trader_type: str, registry_path: Path) -> dict[str, Any]:
+def _load_incumbent_entry(*, trader_type: str, registry_path: Path) -> JsonDict:
     payload = _read_json_dict(registry_path)
     incumbents = payload.get("incumbents") if isinstance(payload.get("incumbents"), dict) else {}
     row = incumbents.get(str(trader_type)) if isinstance(incumbents, dict) else None
@@ -476,13 +491,16 @@ def _load_incumbent_entry(*, trader_type: str, registry_path: Path) -> dict[str,
     return dict(row)
 
 
-def _resolve_observation_contract(*, meta: dict[str, Any], signature: dict[str, Any]) -> dict[str, Any]:
+def _resolve_observation_contract(*, meta: Mapping[str, object], signature: Mapping[str, object]) -> JsonDict:
     raw_contract = meta.get("observation_contract")
     if isinstance(raw_contract, dict) and int(raw_contract.get("feature_count") or 0) > 0:
         return dict(raw_contract)
     profile = _resolve_observation_profile(meta)
     env_meta = _resolve_env_family(meta)
-    seat_symbol_count = int(signature.get("seat_symbol_count") or env_meta.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
+    seat_symbol_count = _safe_int_or_default(
+        signature.get("seat_symbol_count") or env_meta.get("seat_symbol_count"),
+        _DEFAULT_SEAT_SYMBOL_COUNT,
+    )
     target_buckets = _normalize_seat_target_position_buckets(meta.get("seat_target_position_buckets"))
     return _build_runtime_observation_contract(
         enable_fundamental=bool(profile.get("enable_fundamental")),
@@ -504,17 +522,21 @@ def _resolve_observation_contract(*, meta: dict[str, Any], signature: dict[str, 
     )
 
 
-def _resolve_serving_observation_switches(*, meta: dict[str, Any], observation_contract: dict[str, Any]) -> dict[str, bool]:
+def _resolve_serving_observation_switches(
+    *,
+    meta: Mapping[str, object],
+    observation_contract: Mapping[str, object],
+) -> dict[str, bool]:
     profile = _resolve_observation_profile(meta)
     contract = dict(observation_contract or {})
-    group_counts = contract.get("feature_group_counts") if isinstance(contract.get("feature_group_counts"), dict) else {}
+    group_counts = _as_dict(contract.get("feature_group_counts"))
 
     def _contract_or_profile_bool(key: str, *, group_count_key: str | None = None) -> bool:
         if key in contract:
             return bool(contract.get(key))
         if group_count_key:
             try:
-                if int((group_counts or {}).get(group_count_key) or 0) > 0:
+                if _safe_int_or_default(group_counts.get(group_count_key), 0) > 0:
                     return True
             except _GROUP_COUNT_PARSE_EXCEPTIONS:
                 pass
@@ -551,10 +573,15 @@ def _normalize_signature_value(key: str, value: object) -> int | str | None:
     return text or None
 
 
-def _validate_serving_signature(*, registry_signature: dict[str, Any], meta: dict[str, Any], manifest_signature: dict[str, Any]) -> dict[str, Any]:
+def _validate_serving_signature(
+    *,
+    registry_signature: Mapping[str, object],
+    meta: Mapping[str, object],
+    manifest_signature: Mapping[str, object],
+) -> JsonDict:
     registry_sig = dict(registry_signature or {})
     manifest_sig = dict(manifest_signature or {})
-    summary: dict[str, Any] = {}
+    summary: JsonDict = {}
     for key in _STRICT_SIGNATURE_KEYS:
         registry_value = _normalize_signature_value(key, registry_sig.get(key))
         manifest_value = _normalize_signature_value(
@@ -646,11 +673,11 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> dict[str, 
     model = ModelPersistenceFactory.get_filesystem_persistence().load_model(artifact_id)
     observation_contract = _resolve_observation_contract(meta=dict(meta), signature=dict(signature))
     if signature.get("seat_symbol_count") is not None:
-        seat_symbol_count = int(signature.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
+        seat_symbol_count = _safe_int_or_default(signature.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
         seat_symbol_count_source = "incumbent_signature"
         seat_symbol_count_source_semantics = "formal_signature"
     elif meta.get("seat_symbol_count") is not None:
-        seat_symbol_count = int(meta.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT)
+        seat_symbol_count = _safe_int_or_default(meta.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
         seat_symbol_count_source = "manifest_metadata_degraded_read"
         seat_symbol_count_source_semantics = "manifest_readback_only"
     else:
@@ -839,7 +866,7 @@ def predict_trader_rl_target_rows(
     )
     if str(live_state.get("status") or "") != "ready":
         raise TraderRlServingRuntimeError(str(live_state.get("reason") or "live_state_not_ready"))
-    active_symbols = list(live_state.get("active_symbols") or [])
+    active_symbols = [str(sym) for sym in _list_or_empty(live_state.get("active_symbols")) if str(sym).strip()]
     missing_frames = [str(sym) for sym in active_symbols if str(sym) not in safe_symbol_to_df]
     if missing_frames:
         raise TraderRlServingRuntimeError(f"missing_symbol_frames:{','.join(missing_frames)}")
@@ -849,8 +876,10 @@ def predict_trader_rl_target_rows(
         live_state=dict(live_state),
         symbol_to_df={str(sym): safe_symbol_to_df[str(sym)] for sym in active_symbols},
     )
-    projection = dict(live_state.get("projection") or {})
-    dropped_ranked_symbols = [str(sym) for sym in (projection.get("dropped_ranked_symbols") or []) if str(sym).strip()]
+    projection = _as_dict(live_state.get("projection"))
+    dropped_ranked_symbols = [
+        str(sym) for sym in _list_or_empty(projection.get("dropped_ranked_symbols")) if str(sym).strip()
+    ]
     projection["dropped_ranked_score_sum"] = float(
         round(sum(float(effective_scores.get(str(sym), 0.0) or 0.0) for sym in dropped_ranked_symbols), 6)
     )
@@ -868,16 +897,18 @@ def predict_trader_rl_target_rows(
     rows: list[dict[str, Any]] = []
     manifest_path = str(bundle.get("manifest_path") or "")
     training_run_id = str(Path(manifest_path).parent.name) if manifest_path else ""
-    for slot_row in list(prediction.get("slot_rows") or []):
+    position_rows = _as_dict(live_state.get("position_rows"))
+    for slot_row_raw in _list_or_empty(prediction.get("slot_rows")):
+        slot_row = _as_dict(slot_row_raw)
         sym = str(slot_row.get("symbol") or "")
-        position_row = (live_state.get("position_rows") or {}).get(sym) if isinstance(live_state.get("position_rows"), dict) else {}
-        current_position = float((position_row or {}).get("current_position_ratio") or 0.0)
-        target_position = float(slot_row.get("target_position") or 0.0)
+        position_row = _as_dict(position_rows.get(sym))
+        current_position = _safe_float(position_row.get("current_position_ratio"), 0.0)
+        target_position = _safe_float(slot_row.get("target_position"), 0.0)
         delta_target = float(target_position - current_position)
-        sellable_shares = float((position_row or {}).get("sellable_shares") or 0.0)
-        has_position = bool((position_row or {}).get("has_position"))
-        approved_buying_power = float(live_state.get("approved_buying_power") or 0.0)
-        deployable_cash = float(live_state.get("deployable_cash") or 0.0)
+        sellable_shares = _safe_float(position_row.get("sellable_shares"), 0.0)
+        has_position = bool(position_row.get("has_position"))
+        approved_buying_power = _safe_float(live_state.get("approved_buying_power"), 0.0)
+        deployable_cash = _safe_float(live_state.get("deployable_cash"), 0.0)
         seat_budget_ok = bool(
             approved_buying_power > 0.0
             and deployable_cash > 0.0
@@ -888,7 +919,7 @@ def predict_trader_rl_target_rows(
             action_hint = "reduce" if target_position > 0.0 and sellable_shares > 0.0 else ("sell" if sellable_shares > 0.0 else "hold")
         else:
             action_hint = "hold"
-        runtime_cap = float(max(1e-6, float(slot_row.get("runtime_max_position_size") or 0.0)))
+        runtime_cap = float(max(1e-6, _safe_float(slot_row.get("runtime_max_position_size"), 0.0)))
         target_raw = float(min(1.0, max(0.0, target_position / runtime_cap)))
         current_raw = float(min(1.0, max(0.0, current_position / runtime_cap)))
         delta_raw = float(min(1.0, abs(delta_target) / runtime_cap))
@@ -921,7 +952,7 @@ def predict_trader_rl_target_rows(
         candidate_b_hit = False
         if research_candidate_a_enabled:
             try:
-                purchase_lots = list((position_row or {}).get("purchase_lots") or [])
+                purchase_lots = _list_or_empty(position_row.get("purchase_lots"))
             except _RESEARCH_CANDIDATE_PURCHASE_LOTS_EXCEPTIONS:
                 purchase_lots = []
             held_days_estimate = 10**9
@@ -933,7 +964,8 @@ def predict_trader_rl_target_rows(
                 as_of_dt = None
             for lot in purchase_lots:
                 try:
-                    buy_date = _date.fromisoformat(str((lot or {}).get("buy_date") or ""))
+                    lot_row = _as_dict(lot)
+                    buy_date = _date.fromisoformat(str(lot_row.get("buy_date") or ""))
                 except _RESEARCH_CANDIDATE_DATE_PARSE_EXCEPTIONS:
                     continue
                 if as_of_dt is None:
@@ -977,9 +1009,9 @@ def predict_trader_rl_target_rows(
         rows.append(
             {
                 "symbol": str(sym),
-                "slot_index": int(slot_row.get("slot_index") or 0),
+                "slot_index": _safe_int_or_default(slot_row.get("slot_index"), 0),
                 "target_position": float(target_position),
-                "target_position_ratio_raw": float(slot_row.get("target_position_ratio_raw") or 0.0),
+                "target_position_ratio_raw": _safe_float(slot_row.get("target_position_ratio_raw"), 0.0),
                 "target_bucket_id": slot_row.get("target_bucket_id"),
                 "current_position": float(current_position),
                 "delta_target_position": float(delta_target),
@@ -997,10 +1029,13 @@ def predict_trader_rl_target_rows(
                 "selection_score_raw": float(selection_scores_raw.get(sym, 0.0) or 0.0),
                 "effective_selection_score": float(effective_scores.get(sym, 0.0) or 0.0),
                 "has_position": bool(has_position),
-                "sellable_shares": float((position_row or {}).get("sellable_shares") or 0.0),
-                "locked_shares_today": float((position_row or {}).get("locked_shares_today") or 0.0),
-                "avg_cost": float((position_row or {}).get("avg_cost") or 0.0),
-                "reasoning": f"rl_incumbent_target(slot={int(slot_row.get('slot_index') or 0)},delta={float(delta_target):.4f})",
+                "sellable_shares": _safe_float(position_row.get("sellable_shares"), 0.0),
+                "locked_shares_today": _safe_float(position_row.get("locked_shares_today"), 0.0),
+                "avg_cost": _safe_float(position_row.get("avg_cost"), 0.0),
+                "reasoning": (
+                    f"rl_incumbent_target(slot={_safe_int_or_default(slot_row.get('slot_index'), 0)},"
+                    f"delta={float(delta_target):.4f})"
+                ),
                 "training_run_id": str(training_run_id or ""),
                 "training_manifest_path": str(manifest_path or ""),
                 "decision_source": "trader_rl_incumbent_serving",
@@ -1036,10 +1071,10 @@ def predict_trader_rl_target_rows(
             "portfolio_context_guard": dict(portfolio_context_guard),
             "research_experiment_flags": dict(safe_research_experiment_flags),
             "active_symbols": list(active_symbols),
-            "live_total_capital_estimate": float(live_state.get("total_capital_estimate") or 0.0),
-            "live_balance_cash": float(live_state.get("balance_cash") or 0.0),
-            "deployable_cash": float(live_state.get("deployable_cash") or 0.0),
-            "approved_buying_power": float(live_state.get("approved_buying_power") or 0.0),
+            "live_total_capital_estimate": _safe_float(live_state.get("total_capital_estimate"), 0.0),
+            "live_balance_cash": _safe_float(live_state.get("balance_cash"), 0.0),
+            "deployable_cash": _safe_float(live_state.get("deployable_cash"), 0.0),
+            "approved_buying_power": _safe_float(live_state.get("approved_buying_power"), 0.0),
             "observation_feature_count": int(prediction.get("observation_feature_count") or 0),
             "action_counts": {
                 "buy": int(sum(1 for row in rows if str(row.get("action_hint")) == "buy")),
@@ -1072,12 +1107,12 @@ def build_readonly_candidate_shadow_summary(
     effective_scores: dict[str, float],
     selection_scores_raw: dict[str, float],
     symbol_to_df: dict[str, pd.DataFrame],
-    portfolio_context: dict[str, Any] | None,
-    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    portfolio_context: Mapping[str, object] | None,
+    owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
     registry_path: str | Path,
-    baseline_result: dict[str, Any] | None = None,
+    baseline_result: Mapping[str, object] | None = None,
     effective_scores_replacement_policy: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     field_name = str(field_under_test or "").strip().lower()
     if field_name not in _STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS:
         raise TraderRlServingRuntimeError(f"unsupported_step_c_shadow_field:{field_name or 'missing'}")
@@ -1093,7 +1128,7 @@ def build_readonly_candidate_shadow_summary(
             selection_scores_raw=dict(selection_scores_raw or {}),
             symbol_to_df=dict(symbol_to_df or {}),
             portfolio_context=dict(safe_portfolio_context),
-            owned_symbol_positions=dict(owned_symbol_positions or {}),
+            owned_symbol_positions=_nested_mapping_dict(owned_symbol_positions),
             registry_path=registry_path,
         )
 
@@ -1125,26 +1160,26 @@ def build_readonly_candidate_shadow_summary(
         selection_scores_raw=dict(shadow_selection_scores_raw),
         symbol_to_df=dict(symbol_to_df or {}),
         portfolio_context=dict(safe_portfolio_context),
-        owned_symbol_positions=dict(owned_symbol_positions or {}),
+        owned_symbol_positions=_nested_mapping_dict(owned_symbol_positions),
         registry_path=registry_path,
     )
 
     baseline_rows = {
-        str((row or {}).get("symbol") or ""): _normalize_step_c_shadow_row(row if isinstance(row, dict) else {})
-        for row in list(baseline.get("rows") or [])
-        if str((row or {}).get("symbol") or "").strip()
+        str(row.get("symbol") or ""): _normalize_step_c_shadow_row(row)
+        for row in (_as_dict(item) for item in _list_or_empty(baseline.get("rows")))
+        if str(row.get("symbol") or "").strip()
     }
     shadow_rows = {
-        str((row or {}).get("symbol") or ""): _normalize_step_c_shadow_row(row if isinstance(row, dict) else {})
-        for row in list(shadow.get("rows") or [])
-        if str((row or {}).get("symbol") or "").strip()
+        str(row.get("symbol") or ""): _normalize_step_c_shadow_row(row)
+        for row in (_as_dict(item) for item in _list_or_empty(shadow.get("rows")))
+        if str(row.get("symbol") or "").strip()
     }
     all_symbols = sorted(set(baseline_rows.keys()) | set(shadow_rows.keys()))
     allowed_diff_fields = set(_STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS.get(field_name) or set())
     differing_symbols: list[str] = []
     allowed_difference_symbols: list[str] = []
     unexpected_difference_symbols: list[str] = []
-    differing_examples: list[dict[str, Any]] = []
+    differing_examples: list[JsonDict] = []
     for sym in all_symbols:
         left = baseline_rows.get(sym)
         right = shadow_rows.get(sym)
@@ -1168,14 +1203,14 @@ def build_readonly_candidate_shadow_summary(
                 }
             )
 
-    baseline_diag = dict(baseline.get("diagnostics") or {})
-    shadow_diag = dict(shadow.get("diagnostics") or {})
-    projection_stable = _normalize_step_c_shadow_projection(baseline_diag.get("projection")) == _normalize_step_c_shadow_projection(
-        shadow_diag.get("projection")
-    )
-    action_counts_stable = dict(baseline_diag.get("action_counts") or {}) == dict(shadow_diag.get("action_counts") or {})
-    seat_action_mode_counts_stable = dict(baseline_diag.get("seat_action_mode_counts") or {}) == dict(
-        shadow_diag.get("seat_action_mode_counts") or {}
+    baseline_diag = _as_dict(baseline.get("diagnostics"))
+    shadow_diag = _as_dict(shadow.get("diagnostics"))
+    projection_stable = _normalize_step_c_shadow_projection(
+        _as_dict(baseline_diag.get("projection"))
+    ) == _normalize_step_c_shadow_projection(_as_dict(shadow_diag.get("projection")))
+    action_counts_stable = _as_dict(baseline_diag.get("action_counts")) == _as_dict(shadow_diag.get("action_counts"))
+    seat_action_mode_counts_stable = _as_dict(baseline_diag.get("seat_action_mode_counts")) == _as_dict(
+        shadow_diag.get("seat_action_mode_counts")
     )
     row_contract_stable = not unexpected_difference_symbols
     local_shadow_passed = bool(
@@ -1212,7 +1247,7 @@ def build_readonly_candidate_shadow_summary(
             if local_shadow_passed
             else "ranked_symbols_shadow_difference_requires_projection_review"
         )
-    summary: dict[str, Any] = {
+    summary: JsonDict = {
         "status": "ready" if local_shadow_passed else "attention",
         "field_under_test": str(field_name),
         "shadow_mode": "drop_input_visibility_only",
@@ -1255,11 +1290,11 @@ def build_selection_scores_raw_shadow_summary(
     effective_scores: dict[str, float],
     selection_scores_raw: dict[str, float],
     symbol_to_df: dict[str, pd.DataFrame],
-    portfolio_context: dict[str, Any] | None,
-    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    portfolio_context: Mapping[str, object] | None,
+    owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
     registry_path: str | Path,
-    baseline_result: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    baseline_result: Mapping[str, object] | None = None,
+) -> JsonDict:
     return build_readonly_candidate_shadow_summary(
         field_under_test="selection_scores_raw",
         trader_type=str(trader_type),
@@ -1268,10 +1303,10 @@ def build_selection_scores_raw_shadow_summary(
         effective_scores=dict(effective_scores or {}),
         selection_scores_raw=dict(selection_scores_raw or {}),
         symbol_to_df=dict(symbol_to_df or {}),
-        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
+        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, Mapping) else None),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
         registry_path=registry_path,
-        baseline_result=(dict(baseline_result) if isinstance(baseline_result, dict) else baseline_result),
+        baseline_result=(dict(baseline_result) if isinstance(baseline_result, Mapping) else baseline_result),
     )
 
 
@@ -1283,11 +1318,11 @@ def build_effective_scores_shadow_summary(
     effective_scores: dict[str, float],
     selection_scores_raw: dict[str, float],
     symbol_to_df: dict[str, pd.DataFrame],
-    portfolio_context: dict[str, Any] | None,
-    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    portfolio_context: Mapping[str, object] | None,
+    owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
     registry_path: str | Path,
-    baseline_result: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    baseline_result: Mapping[str, object] | None = None,
+) -> JsonDict:
     return build_readonly_candidate_shadow_summary(
         field_under_test="effective_scores",
         trader_type=str(trader_type),
@@ -1296,10 +1331,10 @@ def build_effective_scores_shadow_summary(
         effective_scores=dict(effective_scores or {}),
         selection_scores_raw=dict(selection_scores_raw or {}),
         symbol_to_df=dict(symbol_to_df or {}),
-        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
+        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, Mapping) else None),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
         registry_path=registry_path,
-        baseline_result=(dict(baseline_result) if isinstance(baseline_result, dict) else baseline_result),
+        baseline_result=(dict(baseline_result) if isinstance(baseline_result, Mapping) else baseline_result),
     )
 
 
@@ -1311,11 +1346,11 @@ def build_effective_scores_rank_based_shadow_summary(
     effective_scores: dict[str, float],
     selection_scores_raw: dict[str, float],
     symbol_to_df: dict[str, pd.DataFrame],
-    portfolio_context: dict[str, Any] | None,
-    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    portfolio_context: Mapping[str, object] | None,
+    owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
     registry_path: str | Path,
-    baseline_result: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    baseline_result: Mapping[str, object] | None = None,
+) -> JsonDict:
     return build_readonly_candidate_shadow_summary(
         field_under_test="effective_scores",
         trader_type=str(trader_type),
@@ -1324,10 +1359,10 @@ def build_effective_scores_rank_based_shadow_summary(
         effective_scores=dict(effective_scores or {}),
         selection_scores_raw=dict(selection_scores_raw or {}),
         symbol_to_df=dict(symbol_to_df or {}),
-        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
+        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, Mapping) else None),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
         registry_path=registry_path,
-        baseline_result=(dict(baseline_result) if isinstance(baseline_result, dict) else baseline_result),
+        baseline_result=(dict(baseline_result) if isinstance(baseline_result, Mapping) else baseline_result),
         effective_scores_replacement_policy=_EFFECTIVE_SCORES_RANK_BASED_POLICY,
     )
 
@@ -1340,11 +1375,11 @@ def build_ranked_symbols_shadow_summary(
     effective_scores: dict[str, float],
     selection_scores_raw: dict[str, float],
     symbol_to_df: dict[str, pd.DataFrame],
-    portfolio_context: dict[str, Any] | None,
-    owned_symbol_positions: dict[str, dict[str, Any]] | None,
+    portfolio_context: Mapping[str, object] | None,
+    owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
     registry_path: str | Path,
-    baseline_result: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    baseline_result: Mapping[str, object] | None = None,
+) -> JsonDict:
     return build_readonly_candidate_shadow_summary(
         field_under_test="ranked_symbols",
         trader_type=str(trader_type),
@@ -1353,8 +1388,8 @@ def build_ranked_symbols_shadow_summary(
         effective_scores=dict(effective_scores or {}),
         selection_scores_raw=dict(selection_scores_raw or {}),
         symbol_to_df=dict(symbol_to_df or {}),
-        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, dict) else None),
+        portfolio_context=(dict(portfolio_context) if isinstance(portfolio_context, Mapping) else None),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
         registry_path=registry_path,
-        baseline_result=(dict(baseline_result) if isinstance(baseline_result, dict) else baseline_result),
+        baseline_result=(dict(baseline_result) if isinstance(baseline_result, Mapping) else baseline_result),
     )

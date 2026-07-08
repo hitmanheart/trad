@@ -153,6 +153,7 @@ def test_selected_readout_consumers_use_canonical_preflight_entries() -> None:
                 "zservices.preflight.review_case_pack_service",
                 "zservices.preflight.review_memory_service",
                 "zservices.preflight.strategy_quality_service",
+                "zservices.preflight.trading_plan_briefing_service",
             },
         ),
         (
@@ -314,10 +315,6 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
             "zservices.preflight.held_action_h3_independent_override_readiness_service",
         ),
         (
-            "tools/diagnostics/cognitive_review_smoke.py",
-            "zservices.preflight.trading_plan_briefing_service",
-        ),
-        (
             "tools/diagnostics/weekly_governance_review.py",
             "zservices.preflight.weekly_governance_review_service",
         ),
@@ -343,9 +340,6 @@ def test_remaining_preflight_direct_service_consumers_are_explicitly_allowlisted
         ),
         "tools/diagnostics/build_held_action_h3_independent_override_readiness.py": (
             "formal candidate adjacent 入口，迁移前需单独复核 override readiness 语义。"
-        ),
-        "tools/diagnostics/cognitive_review_smoke.py": (
-            "交易简报 smoke 入口，依赖 briefing 输出口径，暂不按普通 readout 强迁。"
         ),
         "tools/diagnostics/weekly_governance_review.py": (
             "周治理聚合会写 last/history 并触发多项治理产物，暂不纳入普通 readout 收口。"

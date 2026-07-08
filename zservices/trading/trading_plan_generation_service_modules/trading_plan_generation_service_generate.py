@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import cache
 from importlib import import_module
 from pathlib import Path
@@ -74,6 +74,8 @@ _HELD_ACTION_H3_INDEPENDENT_OVERRIDE_READINESS_LAST = (
 )
 _PROMOTION_EVIDENCE_LAST = Path("runtime_data") / "promotion_evidence_last.json"
 _HELD_ACTION_SIGNAL_ACTION_MODES = {"held_keep", "held_reduce", "held_exit", "held_add"}
+JsonDict = dict[str, object]
+SignalsBySymbol = dict[str, JsonDict]
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -89,7 +91,7 @@ if TYPE_CHECKING:  # pragma: no cover
 
 
 class _RiskManagerLike(Protocol):
-    def get_hard_risk_limits(self, risk_inputs: dict[str, Any]) -> dict[str, Any]: ...
+    def get_hard_risk_limits(self, risk_inputs: Mapping[str, object]) -> JsonDict: ...
 
 
 class _CandidateLookbackConfigLike(Protocol):
@@ -182,12 +184,12 @@ def _apply_reentry_governance_to_risk_hard_limits(
     *,
     as_of_date: str,
     cfg: object,
-    base_risk_hard_limits: dict[str, Any] | None,
-    market_env_evidence: dict[str, Any] | None,
-    account_config: dict[str, Any] | None,
-    snapshot: dict[str, Any] | None,
+    base_risk_hard_limits: Mapping[str, object] | None,
+    market_env_evidence: Mapping[str, object] | None,
+    account_config: Mapping[str, object] | None,
+    snapshot: Mapping[str, object] | None,
     trader_type: str,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if not isinstance(base_risk_hard_limits, dict):
         return base_risk_hard_limits
     status = str(base_risk_hard_limits.get("status") or "").strip().lower()
@@ -286,8 +288,8 @@ def _get_shared_risk_manager() -> _RiskManagerLike:
 def _resolve_base_risk_hard_limits(
     *,
     account_config: object | None,
-    portfolio_diag: dict[str, Any],
-) -> dict[str, Any] | None:
+    portfolio_diag: JsonDict,
+) -> JsonDict | None:
     if not isinstance(account_config, dict):
         return None
     ri = account_config.get("risk_inputs")
@@ -344,7 +346,7 @@ def _try_build_policy_closes_by_symbol(
 
 
 def _resolve_per_name_cap_from_risk_hard_limits(
-    risk_hard_limits: dict[str, Any] | None,
+    risk_hard_limits: Mapping[str, object] | None,
 ) -> float | None:
     if not isinstance(risk_hard_limits, dict):
         return None
@@ -360,7 +362,7 @@ def _resolve_per_name_cap_from_risk_hard_limits(
     return per_name_cap if per_name_cap >= 0.0 else None
 
 
-def _resolve_market_regime_evidence_for_trading_policy(as_of_date: str) -> dict[str, Any] | None:
+def _resolve_market_regime_evidence_for_trading_policy(as_of_date: str) -> JsonDict | None:
     try:
         evidence = _position_sizing().resolve_market_regime_position_cap_for_trading_policy(str(as_of_date))
         return dict(evidence) if isinstance(evidence, dict) else None
@@ -372,18 +374,18 @@ def _apply_trading_policy_to_canonical_default_team_signals(
     *,
     as_of_date: str,
     cfg_effective: object,
-    signals: dict[str, dict[str, Any]],
-    market_env_evidence: dict[str, Any] | None,
-    portfolio: dict[str, Any],
+    signals: SignalsBySymbol,
+    market_env_evidence: Mapping[str, object] | None,
+    portfolio: Mapping[str, object],
     shares_by_symbol: dict[str, float] | None,
-    account_config: dict[str, Any] | None,
-    risk_hard_limits: dict[str, Any] | None,
-    plan_diagnostics: dict[str, Any] | None,
-    policy_override: dict[str, Any] | None,
+    account_config: Mapping[str, object] | None,
+    risk_hard_limits: Mapping[str, object] | None,
+    plan_diagnostics: JsonDict | None,
+    policy_override: Mapping[str, object] | None,
     policy_override_source: str | None,
     try_load_local_ohlcv: Callable[..., Any],
     get_unified_data_manager: Callable[..., Any],
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+) -> tuple[SignalsBySymbol, JsonDict]:
     try:
         from zservices.trading.trading_policy_service import apply_trading_policy
 
@@ -406,7 +408,7 @@ def _apply_trading_policy_to_canonical_default_team_signals(
             per_name_cap=_resolve_per_name_cap_from_risk_hard_limits(risk_hard_limits),
             policy_config_override=policy_override,
         )
-        return adjusted_signals, _attach_apply_mode_diagnostics(
+        return cast(SignalsBySymbol, adjusted_signals), _attach_apply_mode_diagnostics(
             plan_diagnostics=plan_diagnostics,
             bucket="trading_policy",
             diag=policy_diag,
@@ -427,13 +429,13 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
     as_of_date: str,
     cfg: object,
     cfg_effective: object,
-    signals: dict[str, dict[str, Any]],
-    plan_diagnostics: dict[str, Any] | None,
+    signals: SignalsBySymbol,
+    plan_diagnostics: JsonDict | None,
     get_unified_data_manager: Callable[..., Any],
     compute_local_volatility_evidence: Callable[..., Any],
     apply_position_sizing_to_signals: Callable[..., Any],
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
-    out_signals = dict(signals or {})
+) -> tuple[SignalsBySymbol, JsonDict]:
+    out_signals: SignalsBySymbol = dict(signals or {})
     out_diag = plan_diagnostics
 
     try:
@@ -454,7 +456,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
         ps_apply_req = "shadow"
 
     if str(ps_mode_req or "").strip().lower() != "off":
-        vol_evidence_for_ps: dict[str, Any] | None = None
+        vol_evidence_for_ps: JsonDict | None = None
         try:
             dm_ps = get_unified_data_manager()
         except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS:
@@ -476,7 +478,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
                 vol_evidence_for_ps = None
 
         try:
-            out_signals, ps_diag = apply_position_sizing_to_signals(
+            out_signals_raw, ps_diag = apply_position_sizing_to_signals(
                 as_of_date=str(as_of_date),
                 cfg=cfg_effective,
                 signals=dict(out_signals or {}),
@@ -484,6 +486,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
                 mode_requested=str(ps_mode_req),
                 apply_mode_requested=str(ps_apply_req),
             )
+            out_signals = cast(SignalsBySymbol, out_signals_raw)
         except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
             ps_diag = {
                 "status": "error",
@@ -545,7 +548,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
             degradation_prefix="exit_policy",
         )
         if str((ep_diag or {}).get("apply_mode_effective") or "") == "enforce":
-            out_signals = dict(signals2 or {})
+            out_signals = cast(SignalsBySymbol, dict(signals2 or {}))
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
         out_diag = _ensure_plan_diagnostics_dict(out_diag)
         out_diag["exit_policy"] = {
@@ -562,17 +565,17 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
 def _build_canonical_order_builder_plan_inputs(
     *,
     trader_type: str | None,
-    plan_inputs_payload: dict[str, Any] | None,
+    plan_inputs_payload: Mapping[str, object] | None,
     as_of_date: str,
     trader_types: list[str] | None,
-    signals: dict[str, dict[str, Any]],
-    account_config: dict[str, Any] | None,
+    signals: SignalsBySymbol,
+    account_config: Mapping[str, object] | None,
     cfg_effective: object,
-    risk_hard_limits: dict[str, Any] | None,
+    risk_hard_limits: Mapping[str, object] | None,
     load_json: Callable[..., Any],
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if not _is_canonical_default_team_plan(trader_type):
-        return plan_inputs_payload
+        return dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None
     result = _plan_inputs_helper("_build_default_order_builder_plan_inputs_with_live_team_budget")(
         plan_inputs_payload=plan_inputs_payload,
         as_of_date=str(as_of_date),
@@ -716,21 +719,21 @@ def generate_trading_plan_for_date(
         dm_for_fresh = None
 
     # Cache auto-exclusions per snapshot_path to avoid repeated local IO across per-trader artifacts.
-    snapshot_auto_exclusions_cache: dict[str, tuple[set[str], dict[str, Any]]] = {}
+    snapshot_auto_exclusions_cache: dict[str, tuple[set[str], JsonDict]] = {}
 
     for tr_type in targets:
         risk_hard_limits = dict(base_risk_hard_limits) if isinstance(base_risk_hard_limits, dict) else base_risk_hard_limits
-        payload: dict[str, Any] = {}
+        payload: JsonDict = {}
         symbols_for_orders: list[str] = []
-        team_signals: dict[str, dict[str, Any]] = {}
-        team_diagnostics: dict[str, Any] | None = None
-        governance: dict[str, Any] | None = None
-        excluded_info: dict[str, Any] | None = None
+        team_signals: SignalsBySymbol = {}
+        team_diagnostics: JsonDict | None = None
+        governance: JsonDict | None = None
+        excluded_info: JsonDict | None = None
         snapshot_path: str = ""
-        snapshot: dict[str, Any] | None = None
-        snapshot_universe_exclusions: dict[str, Any] | None = None
+        snapshot: JsonDict | None = None
+        snapshot_universe_exclusions: JsonDict | None = None
         # Facts-only: local SSOT preflight summary for UI/ops explainability.
-        local_market_data_preflight_diag: dict[str, Any] | None = None
+        local_market_data_preflight_diag: JsonDict | None = None
         if plan_inputs:
             payload = _plan_inputs_helper("_build_generation_payload_for_target")(
                 plan_inputs_payload=plan_inputs if isinstance(plan_inputs, dict) else None,
@@ -860,7 +863,7 @@ def generate_trading_plan_for_date(
         # - Default plan: fused team plan (Phase B1 deterministic baseline).
         if tr_type is None:
             signals = dict(team_signals or {})
-            plan_diagnostics: dict[str, Any] | None = team_diagnostics
+            plan_diagnostics: JsonDict | None = team_diagnostics
             if snapshot_universe_exclusions and isinstance(plan_diagnostics, dict):
                 plan_diagnostics.setdefault(
                     "universe_exclusions",
@@ -991,10 +994,10 @@ def generate_trading_plan_for_date(
             # Phase B3-2: per-trader evidence must be derivable from local SSOT snapshot paths.
             # Important: even if symbols_for_orders is empty (plan_inputs missing candidates), we still try
             # to build per-trader signals from the stock selection snapshot; this enables offline eval.
-            trader_diag: dict[str, Any] | None = None
+            trader_diag: JsonDict | None = None
             signals = {}
             dm = None
-            history_cache: dict[str, Any] = {}
+            history_cache: JsonDict = {}
             if snapshot is not None:
                 try:
                     dm = _get_unified_data_manager()
@@ -1277,7 +1280,7 @@ def generate_trading_plan_for_date(
         cap = _resolve_governance_cap_factor(governance)
         should_govern = _should_build_governed_plan_artifact(governance)
 
-        held_add_experiment_full_plan: dict[str, Any] | None = None
+        held_add_experiment_full_plan: JsonDict | None = None
         held_add_experiment_path: str | None = None
         held_add_context = _resolve_held_add_experiment_context(
             plan_inputs=plan_inputs if isinstance(plan_inputs, dict) else None,
@@ -1309,9 +1312,9 @@ def generate_trading_plan_for_date(
                 snapshot_universe_exclusions=snapshot_universe_exclusions,
                 canonical_path=canonical_path,
             )
-            exp_orders: list[dict[str, Any]] = []
-            exp_exec_diag: dict[str, Any] = {"status": "skipped", "reason": "no_signals"}
-            exp_trading_plan: dict[str, Any]
+            exp_orders: list[JsonDict] = []
+            exp_exec_diag: JsonDict = {"status": "skipped", "reason": "no_signals"}
+            exp_trading_plan: JsonDict
             if not exp_signals:
                 exp_trading_plan = _build_trading_plan_result(
                     cfg_effective=cfg_effective,
@@ -1378,7 +1381,7 @@ def generate_trading_plan_for_date(
                 attach_contract_validation_func=attach_contract_validation,
             )
 
-        governed_full_plan: dict[str, Any] | None = None
+        governed_full_plan: JsonDict | None = None
         if should_govern:
             gov_cfg = TradingPlanGenerationConfig(
                 total_value_default=float(cfg.total_value_default),
@@ -1397,7 +1400,7 @@ def generate_trading_plan_for_date(
             )
 
             if tr_type is None:
-                vol_evidence: dict[str, Any] = {}
+                vol_evidence: JsonDict = {}
                 try:
                     vol_evidence = dict((plan_diagnostics or {}).get("position_sizing_preview") or {})
                 except (TypeError, ValueError):

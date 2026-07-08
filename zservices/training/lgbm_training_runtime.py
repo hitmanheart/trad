@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
+from typing import Any, Protocol, SupportsFloat, SupportsIndex, SupportsInt, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -150,6 +150,12 @@ _STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES = ("relative_strength_20d", "volume_ratio
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+
+class _FutureReturnSliceBucket(TypedDict):
+    future_returns: list[float]
+    future_excess_returns: list[float]
+    valid_group_count: int
 
 
 class _SharedDatasetRequestLike(Protocol):
@@ -284,7 +290,7 @@ def _compute_ranker_future_return_diagnostics(
             continue
         picked_returns: list[float] = []
         picked_excess_returns: list[float] = []
-        slice_acc: dict[str, dict[str, dict[str, Any]]] = {
+        slice_acc: dict[str, dict[str, _FutureReturnSliceBucket]] = {
             "market_env_probability_top1": {},
             "market_env_probability_confidence_bucket": {},
         }
@@ -675,15 +681,15 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     training_profile_id: str | None = None,
     excluded_feature_groups: list[str] | None = None,
     excluded_features: list[str] | None = None,
-    feature_scope_spec_by_trader: dict[str, Any] | None = None,
-    label_spec_overrides_by_trader: dict[str, Any] | None = None,
+    feature_scope_spec_by_trader: Mapping[str, object] | None = None,
+    label_spec_overrides_by_trader: Mapping[str, object] | None = None,
     new_feature_coverage_gate_mode: str = "strict",
     allow_experimental_research_label_families: bool = False,
     max_date_yyyymmdd_override: str | None = None,
     feature_set_version_override: str | None = None,
     feature_cols_override: list[str] | tuple[str, ...] | None = None,
-    lgbm_ranker_overrides: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    lgbm_ranker_overrides: Mapping[str, object] | None = None,
+) -> JsonDict:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
     try:
         from lightgbm.sklearn import LGBMRanker
@@ -808,7 +814,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         market_state_weight_profile=str(market_state_weight_profile or ""),
         feature_scope_signature="",
     )
-    normalized_label_spec_overrides_by_trader: dict[str, dict[str, Any]] = {}
+    normalized_label_spec_overrides_by_trader: dict[str, JsonDict] = {}
     training_parameter_snapshot = _build_lgbm_training_parameter_snapshot(
         resolved_training_profile_id=str(resolved_training_profile_id),
         training_profile_source=str(training_profile_source),
@@ -840,7 +846,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     total_started_at = time.time()
     paired_control_run_id = str(feature_scope_tracking.get("paired_control_run_id") or "").strip()
     paired_control_role = str(feature_scope_tracking.get("paired_control_role") or "").strip()
-    shared_dataset_build_reuse: dict[str, Any] = {
+    shared_dataset_group_hits: JsonRows = []
+    shared_dataset_group_misses: JsonRows = []
+    shared_dataset_group_writes: JsonRows = []
+    shared_dataset_build_reuse: JsonDict = {
         "enabled": bool(paired_control_run_id),
         "paired_control_run_id": paired_control_run_id,
         "cache_root": (
@@ -848,17 +857,17 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             if paired_control_run_id
             else ""
         ),
-        "group_hits": [],
-        "group_misses": [],
-        "group_writes": [],
+        "group_hits": shared_dataset_group_hits,
+        "group_misses": shared_dataset_group_misses,
+        "group_writes": shared_dataset_group_writes,
     }
 
     def _failure_payload(
         error: str,
         *,
-        stock_behavior_preflight: dict[str, Any] | None = None,
-        extra: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        stock_behavior_preflight: JsonDict | None = None,
+        extra: JsonDict | None = None,
+    ) -> JsonDict:
         return _build_lgbm_ranker_failure_payload(
             error=error,
             design_version=design_version,
@@ -876,8 +885,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             extra=extra,
         )
 
-    raw_label_change_hints_by_trader = {
-        str(trader_type): dict((label_spec_overrides_by_trader or {}).get(trader_type) or {})
+    raw_label_change_hints_by_trader: dict[str, JsonDict] = {
+        str(trader_type): _dict_or_empty((label_spec_overrides_by_trader or {}).get(trader_type))
         for trader_type in list(trader_types or [])
         if str(trader_type or "").strip()
     }
@@ -920,8 +929,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     if missing_frozen_traders:
         return _failure_payload(f"paired_control_baseline_incomplete:{','.join(missing_frozen_traders)}")
 
-    trader_runtime_specs: dict[str, dict[str, Any]] = {}
-    shared_request_groups: dict[tuple[str, ...], dict[str, Any]] = {}
+    trader_runtime_specs: dict[str, JsonDict] = {}
+    shared_request_groups: dict[tuple[str, ...], JsonDict] = {}
     for tt in list(trader_types):
         tt = str(tt or "").lower().strip() or "stable"
         horizon_days = int(TRADER_HORIZON.get(tt, 5))
@@ -932,8 +941,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             epsilon=float(risk_adjusted_epsilon),
         )
         raw_label_overrides = (
-            dict((label_spec_overrides_by_trader or {}).get(tt) or {})
-            if isinstance(label_spec_overrides_by_trader, dict)
+            _dict_or_empty((label_spec_overrides_by_trader or {}).get(tt))
+            if isinstance(label_spec_overrides_by_trader, Mapping)
             else {}
         )
         normalized_label_overrides = _apply_lgbm_label_spec_overrides(
@@ -1027,7 +1036,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "requests": [],
             },
         )
-        group_payload["requests"].append(
+        group_requests = group_payload.get("requests")
+        if not isinstance(group_requests, list):
+            group_requests = []
+            group_payload["requests"] = group_requests
+        group_requests.append(
             SharedTraderDatasetRequest(
                 trader_type=str(tt),
                 cfg=cfg,
@@ -1052,8 +1065,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             stock_behavior_preflight=stock_behavior_preflight,
         )
 
-    def _shared_progress_cb(evt: dict[str, Any]) -> None:
-        phase_pct = float(evt.get("phase_progress_pct") or 0.0)
+    def _shared_progress_cb(evt: Mapping[str, object]) -> None:
+        phase_pct = _float_or_default(evt.get("phase_progress_pct"), 0.0)
         total_elapsed = max(0.0, float(time.time() - total_started_at))
         overall_completion = max(0.0, min(0.70, float(phase_pct / 100.0 * 0.70)))
         total_eta = (
@@ -1069,10 +1082,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "trader_index": 0,
                 "trader_total": int(total_traders),
                 "phase": str(evt.get("phase") or "shared_dataset_build"),
-                "snapshot_day_index": int(evt.get("snapshot_day_index") or 0),
-                "snapshot_day_total": int(evt.get("snapshot_day_total") or 0),
+                "snapshot_day_index": _int_or_default(evt.get("snapshot_day_index"), 0),
+                "snapshot_day_total": _int_or_default(evt.get("snapshot_day_total"), 0),
                 "snapshot_date": str(evt.get("snapshot_date") or ""),
-                "groups_emitted": int(evt.get("groups_emitted") or 0),
+                "groups_emitted": _int_or_default(evt.get("groups_emitted"), 0),
                 "phase_progress_pct": round(float(phase_pct), 2),
                 "overall_progress_pct_est": round(float(overall_completion * 100.0), 2),
                 "elapsed_min": round(float(total_elapsed / 60.0), 2),
@@ -1094,14 +1107,14 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             "eta_min_est": None,
         }
     )
-    shared_parts_by_trader: dict[str, Any] = {}
-    shared_stats_by_trader: dict[str, Any] = {}
+    shared_parts_by_trader: dict[str, object] = {}
+    shared_stats_by_trader: dict[str, object] = {}
     total_scope_groups = max(1, int(len(shared_request_groups)))
 
-    def _make_group_progress_cb(group_index_snapshot: int) -> Callable[[dict[str, Any]], None]:
-        def _group_progress_cb(evt: dict[str, Any]) -> None:
+    def _make_group_progress_cb(group_index_snapshot: int) -> Callable[[Mapping[str, object]], None]:
+        def _group_progress_cb(evt: Mapping[str, object]) -> None:
             evt_payload = dict(evt or {})
-            base_pct = float(evt_payload.get("phase_progress_pct") or 0.0)
+            base_pct = _float_or_default(evt_payload.get("phase_progress_pct"), 0.0)
             group_completion = (float(group_index_snapshot) - 1.0 + float(base_pct / 100.0)) / max(
                 1.0, float(total_scope_groups)
             )
@@ -1111,9 +1124,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         return _group_progress_cb
 
     for group_index, group_payload in enumerate(list(shared_request_groups.values()), start=1):
+        raw_group_requests = group_payload.get("requests")
         group_requests = [
             item
-            for item in list(group_payload.get("requests") or [])
+            for item in (raw_group_requests if isinstance(raw_group_requests, list) else [])
             if isinstance(item, SharedTraderDatasetRequest)
         ]
         group_progress_cb = _make_group_progress_cb(int(group_index))
@@ -1123,11 +1137,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             paired_control_run_id=paired_control_run_id,
             requests=group_requests,
         )
-        group_parts: dict[str, Any]
-        group_stats: dict[str, Any]
+        group_parts: Mapping[str, object]
+        group_stats: dict[str, object]
         if cache_hit is not None:
-            group_parts, group_stats, cache_event = cache_hit
-            shared_dataset_build_reuse["group_hits"].append(dict(cache_event))
+            cached_group_parts, cached_group_stats, cache_event = cache_hit
+            group_parts = dict(cached_group_parts or {})
+            group_stats = dict(cached_group_stats or {})
+            shared_dataset_group_hits.append(dict(cache_event))
             _shared_progress_cb(
                 {
                     "phase": "shared_dataset_build_reuse_hit",
@@ -1139,10 +1155,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 }
             )
         else:
-            group_parts, group_stats = build_ssot_ranker_datasets_shared_scan(
+            built_group_parts, built_group_stats = build_ssot_ranker_datasets_shared_scan(
                 requests=group_requests,
                 progress_callback=group_progress_cb,
             )
+            group_parts = dict(built_group_parts or {})
+            group_stats = dict(built_group_stats or {})
             integrity = _validate_shared_dataset_stats_integrity(
                 stats_by_trader=dict(group_stats or {}),
                 trader_types=[str(req.trader_type) for req in group_requests],
@@ -1161,7 +1179,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     node["shared_dataset_build_validation"] = dict(invalid_map.get(trader_key) or {})
                     group_stats[trader_key] = node
             if paired_control_run_id:
-                shared_dataset_build_reuse["group_misses"].append(
+                shared_dataset_group_misses.append(
                     {
                         "status": "miss_rebuilt",
                         "paired_control_run_id": paired_control_run_id,
@@ -1173,16 +1191,16 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                         runtime_dir=Path(runtime_dir),
                         paired_control_run_id=paired_control_run_id,
                         requests=group_requests,
-                        parts_by_trader=cast(dict[str, object], group_parts),
-                        stats_by_trader=cast(dict[str, object], group_stats),
+                        parts_by_trader=dict(group_parts),
+                        stats_by_trader=dict(group_stats),
                     )
                     if isinstance(cache_write, dict):
-                        shared_dataset_build_reuse["group_writes"].append(dict(cache_write))
+                        shared_dataset_group_writes.append(dict(cache_write))
         shared_parts_by_trader.update(dict(group_parts or {}))
         shared_stats_by_trader.update(dict(group_stats or {}))
-    shared_dataset_build_reuse["hit_group_count"] = int(len(shared_dataset_build_reuse["group_hits"]))
-    shared_dataset_build_reuse["miss_group_count"] = int(len(shared_dataset_build_reuse["group_misses"]))
-    shared_dataset_build_reuse["written_group_count"] = int(len(shared_dataset_build_reuse["group_writes"]))
+    shared_dataset_build_reuse["hit_group_count"] = int(len(shared_dataset_group_hits))
+    shared_dataset_build_reuse["miss_group_count"] = int(len(shared_dataset_group_misses))
+    shared_dataset_build_reuse["written_group_count"] = int(len(shared_dataset_group_writes))
 
     def _train_one(*, trader_type: str, trader_index: int) -> tuple[JsonDict, JsonDict | None, JsonDict]:
         tt = str(trader_type or "").lower().strip() or "stable"
@@ -1194,24 +1212,24 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         tail_risk_threshold = _float_or_default(spec.get("tail_risk_threshold"), 0.08)
         horizon_days = _int_or_default(spec.get("horizon_days"), int(TRADER_HORIZON.get(tt, 5)))
         label_spec = _dict_or_empty(spec.get("label_spec"))
-        ds_stats = shared_stats_by_trader.get(tt)
+        ds_stats = _dict_or_empty(shared_stats_by_trader.get(tt))
         shared_parts = _dict_or_empty(shared_parts_by_trader.get(tt))
         parts_X = _array_parts_or_empty(shared_parts.get("parts_X"))
         parts_y = _array_parts_or_empty(shared_parts.get("parts_y"))
         group_sizes = _int_list_parts_or_empty(shared_parts.get("group_sizes"))
         group_as_of_dates = _str_list_parts_or_empty(shared_parts.get("group_as_of_dates"))
         future_return_parts = _dict_or_empty(shared_parts.get("future_return_parts"))
-        if not bool((ds_stats or {}).get("success", True)):
+        if not bool(ds_stats.get("success", True)):
             return (
                 {
                     "trader_type": tt,
                     "success": False,
-                    "error": str((ds_stats or {}).get("error") or "dataset_build_failed"),
+                    "error": str(ds_stats.get("error") or "dataset_build_failed"),
                     "label_version": label_version,
                     "label_family": label_family,
                     "horizon_days": int(horizon_days),
                 },
-                _dict_or_empty(ds_stats) if isinstance(ds_stats, Mapping) else None,
+                ds_stats,
                 {},
             )
 
@@ -1537,7 +1555,7 @@ def _iter_selection_snapshot_paths(runtime_dir: Path) -> list[Path]:
     return uniq
 
 
-def _load_selection_samples(*, runtime_dir: Path, window_days: int) -> tuple[list[_SelectionSample], dict[str, Any]]:
+def _load_selection_samples(*, runtime_dir: Path, window_days: int) -> tuple[list[_SelectionSample], JsonDict]:
     """从历史快照中构造训练样本列表（仅使用真实落盘的选股结果）。"""
     cutoff = date.today() - timedelta(days=int(window_days))
 
@@ -1678,7 +1696,7 @@ def _train_supervised_baseline_models(
     model_dir: Path,
     as_of_date: str,
     job_id: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     """训练每个 trader_type 一套可解释 baseline（Ridge）。"""
     if not samples:
         return {"success": False, "error": "no_selection_samples", "models": []}
@@ -1701,11 +1719,11 @@ def _train_supervised_baseline_models(
     for s in samples:
         by_trader.setdefault(s.trader_type, []).append(s)
 
-    trained: list[dict[str, Any]] = []
+    trained: JsonRows = []
     total_samples = 0
 
     for trader_type, items in sorted(by_trader.items()):
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         y_list: list[float] = []
 
         drop_reasons: dict[str, int] = {}
@@ -1722,7 +1740,7 @@ def _train_supervised_baseline_models(
                 drop_reasons["missing_data"] = drop_reasons.get("missing_data", 0) + 1
                 continue
             feats, y = built
-            row: dict[str, Any] = dict(feats)
+            row: JsonDict = dict(feats)
             row["as_of_date"] = str(it.as_of_date)
             row["symbol"] = str(it.symbol)
             rows.append(row)
@@ -1872,7 +1890,7 @@ def _train_lgbm_ranker_models_from_selection_history(
     as_of_date: str,
     job_id: str,
     window_days: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     """从 stock_selection_history 快照训练 LGBMRanker（截面排序，按交易日分组）。"""
     try:
         from lightgbm.sklearn import LGBMRanker
@@ -1927,14 +1945,14 @@ def _train_lgbm_ranker_models_from_selection_history(
 
     groups.sort(key=lambda x: x[0])
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     y_list: list[int] = []
     group_sizes: list[int] = []
     drop_reasons: dict[str, int] = {}
 
     for as_of, syms in groups:
         n0 = 0
-        tmp_rows: list[dict[str, Any]] = []
+        tmp_rows: JsonRows = []
         tmp_y_float: list[float] = []
         base_dt = datetime.strptime(as_of, "%Y-%m-%d").date()
         start = (base_dt - timedelta(days=120)).isoformat()
@@ -1966,7 +1984,7 @@ def _train_lgbm_ranker_models_from_selection_history(
                 drop_reasons["missing_label"] = drop_reasons.get("missing_label", 0) + 1
                 continue
 
-            row: dict[str, Any] = dict(feats)
+            row: JsonDict = dict(feats)
             row["as_of_date"] = str(as_of)
             row["symbol"] = str(sym)
             tmp_rows.append(row)

@@ -45,6 +45,7 @@ def _as_str(v: Any) -> str:
     except (TypeError, ValueError, OverflowError):
         return ""
 
+
 def _float_bucket(v: Any, *, ndigits: int = 4) -> str:
     try:
         x = float(v)
@@ -62,7 +63,7 @@ def _iter_plan_files(root: Path) -> list[Path]:
     return sorted(root.rglob("trading_plan*.json"))
 
 
-def main() -> int:
+def _parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(
         description="Observe trading plan artifacts and summarize risk hard limits (read-only)."
     )
@@ -88,19 +89,31 @@ def main() -> int:
         action="store_true",
         help="Output machine-readable JSON summary to stdout.",
     )
-    args = ap.parse_args()
+    return ap.parse_args()
 
-    root = Path(str(args.root))
-    files = _iter_plan_files(root)[: max(0, int(args.max_files))]
-    if not files:
-        out = {
-            "status": "no_data",
-            "reason": f"no trading_plan*.json under {str(root)}",
-            "root": str(root),
-        }
-        print(json.dumps(out, ensure_ascii=False, indent=2))
-        return 0
 
+def _no_data_summary(root: Path) -> dict[str, Any]:
+    return {
+        "status": "no_data",
+        "reason": f"no trading_plan*.json under {str(root)}",
+        "root": str(root),
+    }
+
+
+def _risk_hard_limits_from_doc(doc: dict[str, Any]) -> dict[str, Any] | None:
+    diag = _dict_or_empty(doc.get("diagnostics"))
+    rh = _get_nested(diag, ["portfolio", "risk_hard_limits"])
+    if not isinstance(rh, dict):
+        rh = _get_nested(diag, ["executable_orders", "risk_hard_limits"])
+    return rh if isinstance(rh, dict) else None
+
+
+def _build_risk_observation_summary(
+    *,
+    files: list[Path],
+    examples: int,
+    root: Path,
+) -> dict[str, Any]:
     plan_status_ctr: Counter[str] = Counter()
     risk_status_ctr: Counter[str] = Counter()
     reason_ctr: Counter[str] = Counter()
@@ -126,12 +139,8 @@ def main() -> int:
         plan_status = _as_str(tp.get("status") or "missing")
         plan_status_ctr[f"{trader_type}:{plan_status}"] += 1
 
-        diag = _dict_or_empty(doc.get("diagnostics"))
-        # Prefer portfolio-level risk facts, fall back to executable_orders diag.
-        rh = _get_nested(diag, ["portfolio", "risk_hard_limits"])
-        if not isinstance(rh, dict):
-            rh = _get_nested(diag, ["executable_orders", "risk_hard_limits"])
-        if not isinstance(rh, dict):
+        rh = _risk_hard_limits_from_doc(doc)
+        if rh is None:
             continue
 
         rstatus = _as_str(rh.get("status") or "missing")
@@ -144,7 +153,7 @@ def main() -> int:
                 if not rs:
                     continue
                 reason_ctr[rs] += 1
-                if len(reason_examples[rs]) < int(args.examples):
+                if len(reason_examples[rs]) < int(examples):
                     reason_examples[rs].append(f"{as_of_date} {trader_type} {p}")
 
         ev = _dict_or_empty(rh.get("evidence"))
@@ -155,6 +164,7 @@ def main() -> int:
             # keep one sample per unique thresholds blob
             thresholds_samples.setdefault(key, {"thresholds": th, "example": f"{as_of_date} {trader_type} {p}"})
 
+        diag = _dict_or_empty(doc.get("diagnostics"))
         rr = _dict_or_empty(diag.get("risk_recommendations"))
         if rr:
             cap_k = _float_bucket(rr.get("market_env_cap_factor"))
@@ -167,7 +177,7 @@ def main() -> int:
             if eff_k:
                 rec_eff_max_pos_ctr[eff_k] += 1
 
-    summary: dict[str, Any] = {
+    return {
         "status": "ok",
         "root": str(root),
         "files_scanned": int(len(files)),
@@ -187,23 +197,40 @@ def main() -> int:
         "examples": {k: v for k, v in list(reason_examples.items())[: min(20, len(reason_examples))]},
     }
 
+
+def _print_text_summary(summary: dict[str, Any]) -> None:
+    print("files_scanned:", summary["files_scanned"])
+    print("risk_status:", summary["risk_status"])
+    print("top_risk_reasons:")
+    for r, c in summary["risk_reason_top"][:12]:
+        print(f"- {r}: {c}")
+    print("top_plan_status:")
+    for s, c in summary["plan_status_top"][:12]:
+        print(f"- {s}: {c}")
+    print("threshold_profiles_unique:", summary["threshold_profiles"]["unique"])
+    for item in summary["threshold_profiles"]["samples"]:
+        th = item.get("thresholds")
+        ex = item.get("example")
+        print(f"- thresholds={th} example={ex}")
+
+
+def main() -> int:
+    args = _parse_args()
+    root = Path(str(args.root))
+    files = _iter_plan_files(root)[: max(0, int(args.max_files))]
+    if not files:
+        print(json.dumps(_no_data_summary(root), ensure_ascii=False, indent=2))
+        return 0
+
+    summary = _build_risk_observation_summary(
+        files=files,
+        examples=int(args.examples),
+        root=root,
+    )
     if args.json:
         print(json.dumps(summary, ensure_ascii=False, indent=2))
     else:
-        print("files_scanned:", summary["files_scanned"])
-        print("risk_status:", summary["risk_status"])
-        print("top_risk_reasons:")
-        for r, c in summary["risk_reason_top"][:12]:
-            print(f"- {r}: {c}")
-        print("top_plan_status:")
-        for s, c in summary["plan_status_top"][:12]:
-            print(f"- {s}: {c}")
-        print("threshold_profiles_unique:", summary["threshold_profiles"]["unique"])
-        for item in summary["threshold_profiles"]["samples"]:
-            th = item.get("thresholds")
-            ex = item.get("example")
-            print(f"- thresholds={th} example={ex}")
-
+        _print_text_summary(summary)
     return 0
 
 

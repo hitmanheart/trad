@@ -8,13 +8,19 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from .context_utils import CompletedTaskLike, dedup_keep_order, find_completed_task_metadata
+from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .snapshot_utils import get_runtime_dir, write_json
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType
 
 if TYPE_CHECKING:
-    pass
+    from .context_utils import CompletedTaskLike
+else:
+    try:
+        from .context_utils import CompletedTaskLike as CompletedTaskLike
+    except ImportError:
+        # A long-running scheduler may still hold an older context_utils module in memory.
+        CompletedTaskLike = Any
 
 BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS = (
     ImportError,
@@ -79,7 +85,7 @@ class _GenerateTradingPlanForDateFn(Protocol):
         trader_types: list[str] | None,
         account_config: object | None,
         output_dir: str,
-        plan_inputs: dict[str, Any] | None,
+        plan_inputs: Mapping[str, object] | None,
         prefer_governed_output: bool,
     ) -> object: ...
 
@@ -639,7 +645,10 @@ def _refresh_held_action_formal_candidate_evidence_after_plan_export(
         )
         if reports_root.exists():
             reports_roots = [reports_root, *[item for item in reports_roots if item.as_posix() != reports_root.as_posix()]]
-        max_dates_per_root = int(task.metadata.get("held_formal_candidate_max_dates_per_root") or 30)
+        max_dates_per_root = _safe_int(
+            task.metadata.get("held_formal_candidate_max_dates_per_root"),
+            30,
+        )
         evidence = generate_held_action_formal_candidate_evidence(
             input_root=runtime_dir,
             output_root=runtime_dir,
@@ -1347,9 +1356,14 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
 
         logger.info("[%s] 开始 Trader 计划导出任务...", trace_id)
 
-        requested_as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
+        requested_as_of_date = str(task.metadata.get("as_of_date") or datetime.date.today().isoformat())
         as_of_date: str = str(requested_as_of_date)
-        trader_types: list[str] | None = task.metadata.get("trader_types")
+        trader_types_raw = task.metadata.get("trader_types")
+        trader_types: list[str] | None = (
+            [str(item) for item in trader_types_raw if str(item)]
+            if isinstance(trader_types_raw, list)
+            else None
+        )
         generation_cfg = _dict_or_empty(task.metadata.get("plan_generation"))
         mode = generation_cfg.get("mode", "generate_if_missing")
 
@@ -1549,7 +1563,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         preflight_symbols = deduped
 
         try:
-            max_h = int(task.metadata.get("offline_eval_max_horizon_trading_days", 60) or 60)
+            max_h = _safe_int(task.metadata.get("offline_eval_max_horizon_trading_days"), 60)
             # Plan-generation signal evidence uses a calendar-day lookback (local OHLCV window).
             # Keep preflight conservative: require local stock_daily to cover the earliest of:
             # - trading-day horizon window (offline eval replay)
@@ -1566,16 +1580,17 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     )
                 except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
                     cal_lb = 0
-            cal_lb = int(cal_lb or 0)
+            cal_lb = _safe_int(cal_lb, 0)
             preflight_diag = ensure_local_stock_daily_covers_trading_day_window(
                 symbols=preflight_symbols,
                 window_end=str(as_of_date),
                 horizon_trading_days=max_h,
                 calendar_lookback_days=cal_lb,
-                max_insufficient_history_symbols=int(
-                    task.metadata.get("local_market_data_preflight_max_insufficient_history_symbols", 2) or 2
+                max_insufficient_history_symbols=_safe_int(
+                    task.metadata.get("local_market_data_preflight_max_insufficient_history_symbols"),
+                    2,
                 ),
-                max_behind_symbols=int(task.metadata.get("local_market_data_preflight_max_behind_symbols", 2) or 2),
+                max_behind_symbols=_safe_int(task.metadata.get("local_market_data_preflight_max_behind_symbols"), 2),
                 sample_limit=200,
                 use_cache=True,
                 write_report=True,
@@ -1679,7 +1694,10 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     "dataset_diag_by_key": gate_summary.get("dataset_diag_by_key") or {},
                     "hint": hint,
                 }
-                if str(task.metadata["trade_executability_snapshot_gate"].get("status") or "") != "success":
+                trade_executability_snapshot_gate = _dict_or_empty(
+                    task.metadata.get("trade_executability_snapshot_gate")
+                )
+                if str(trade_executability_snapshot_gate.get("status") or "") != "success":
                     raise RuntimeError("trade_executability_snapshot_gate_error")
                 if missing_latest_total > 0:
                     raise RuntimeError(

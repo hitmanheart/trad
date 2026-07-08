@@ -16,6 +16,8 @@ _TEAM_SIGNALS_TOP_LEVEL_FUNCTIONS = [
     "_int_or_zero",
     "_safe_float",
     "_json_rows",
+    "_string_list",
+    "_meta_matches_trader",
     "_verify_module",
     "_load_team_learned_fields_verify_summary",
     "_attach_phase25_observation_context",

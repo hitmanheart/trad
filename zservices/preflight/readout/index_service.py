@@ -3,7 +3,7 @@
 文件名：index_service.py
 文件职责：
 - 作为 preflight/readout 子域的 canonical 入口；
-- 统一收口 review / cloud_review / held_action_score / rl_attribution / rl_step_c / weekly evidence progress 的 import surface；
+- 统一收口 review / cloud_review / held_action_score / rl_attribution / rl_step_c / trading_plan_brief / weekly evidence progress 的 import surface；
 - 不改变任何读板语义、输出路径或事实字段。
 """
 
@@ -87,6 +87,9 @@ from zservices.preflight.style_fit_shadow_report_service import (
     DEFAULT_SCAN_LIMIT as STYLE_FIT_DEFAULT_SCAN_LIMIT,
     generate_style_fit_shadow_report,
 )
+from zservices.preflight.trading_plan_briefing_service import (
+    generate_trading_plan_briefing_report,
+)
 from zservices.preflight.weekly_evidence_progress_service import (
     OUT_HIST_DIR as WEEKLY_EVIDENCE_PROGRESS_OUT_HIST_DIR,
     OUT_LAST as WEEKLY_EVIDENCE_PROGRESS_OUT_LAST,
@@ -113,6 +116,8 @@ def generate_review_readout_artifact(*, artifact_kind: str, **kwargs: Any) -> An
         return generate_rl_attribution(**kwargs)
     if kind == "rl_step_c_system_review":
         return generate_rl_step_c_system_review(**kwargs)
+    if kind in {"trading_plan_brief", "trading_plan_briefing"}:
+        return generate_trading_plan_briefing_report(**kwargs)
     raise ValueError(f"unsupported_review_readout_artifact_kind:{artifact_kind}")
 
 
@@ -159,6 +164,7 @@ __all__ = [
     "generate_review_readout_artifact",
     "generate_strategy_quality_report",
     "generate_style_fit_shadow_report",
+    "generate_trading_plan_briefing_report",
     "generate_weekly_evidence_progress_report",
     "generate_weekly_s1_s3_readonly_probe_report",
     "get_cloud_review_scene_catalog",
