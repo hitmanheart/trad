@@ -100,6 +100,16 @@ def _float_or_none(value: object) -> float | None:
         return None
 
 
+def _int_or_zero(value: object) -> int:
+    parsed = _float_or_none(value)
+    if parsed is None:
+        return 0
+    try:
+        return int(parsed)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _run_backtest_via_unified(
     ue: UnifiedTrainingEvaluator,
     *,
@@ -359,8 +369,8 @@ def _build_window_end_plan_diagnostics_snapshot(
             kept_diag["h3_order_attribution_summary"] = h3_order_attribution_summary
             executable_orders = _dict_or_empty(kept_diag.get("executable_orders"))
             if executable_orders and "h3_formal_apply_contract_order_count" not in executable_orders:
-                executable_orders["h3_formal_apply_contract_order_count"] = int(
-                    h3_order_attribution_summary.get("h3_order_attributed_count") or 0
+                executable_orders["h3_formal_apply_contract_order_count"] = _int_or_zero(
+                    h3_order_attribution_summary.get("h3_order_attributed_count")
                 )
                 kept_diag["executable_orders"] = executable_orders
         order_change_attribution_summary = _build_order_change_attribution_summary_from_plan_payload(payload)

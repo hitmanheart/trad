@@ -11,7 +11,7 @@ import math
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
@@ -31,6 +31,19 @@ _LOW_VOL_ENVS = {"low_volatility", "calm_sideways"}
 _NEUTRAL_ENVS = {"neutral", "range_bound"}
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+
+class _TurnOverlapConfigLike(Protocol):
+    @property
+    def turn_tolerance_days(self) -> int: ...
+
+
+class _TurnDetectionConfigLike(Protocol):
+    @property
+    def trend_short_ma(self) -> int: ...
+
+    @property
+    def trend_mid_ma(self) -> int: ...
 
 
 def _utc_now_iso() -> str:
@@ -271,7 +284,7 @@ def _build_turn_overlap_mask(
     frame: pd.DataFrame,
     *,
     actual_turn_dates: list[pd.Timestamp],
-    config: Any,
+    config: _TurnOverlapConfigLike,
 ) -> pd.Series:
     turn_overlap_mask = pd.Series(False, index=frame.index, dtype=bool)
     if not actual_turn_dates:
@@ -286,7 +299,7 @@ def _build_turn_overlap_mask(
     return turn_overlap_mask
 
 
-def _detect_actual_turn_dates(frame: pd.DataFrame, config: Any) -> list[pd.Timestamp]:
+def _detect_actual_turn_dates(frame: pd.DataFrame, config: _TurnDetectionConfigLike) -> list[pd.Timestamp]:
     close = pd.to_numeric(frame["close"], errors="coerce")
     ma_short = close.rolling(config.trend_short_ma, min_periods=config.trend_short_ma).mean()
     ma_mid = close.rolling(config.trend_mid_ma, min_periods=config.trend_mid_ma).mean()

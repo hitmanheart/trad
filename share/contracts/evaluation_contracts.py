@@ -23,6 +23,9 @@ import pandas as pd
 from .evaluation_enums import EvaluationMode, EvaluatorType, MetricType
 from .unified_evaluator_schema import PerformanceMetrics
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 def _coerce_performance_metrics(value: object) -> PerformanceMetrics | None:
     if value is None or isinstance(value, PerformanceMetrics):
@@ -35,6 +38,28 @@ def _coerce_performance_metrics(value: object) -> PerformanceMetrics | None:
         }
         return PerformanceMetrics(**metric_values)
     raise TypeError("performance_metrics must be PerformanceMetrics, mapping, or None")
+
+
+def _json_dict(value: object) -> JsonDict:
+    return {str(k): v for k, v in value.items()} if isinstance(value, Mapping) else {}
+
+
+def _str_or_default(value: object, default: str) -> str:
+    return str(value) if isinstance(value, str) else default
+
+
+def _float_or_default(value: object, default: float) -> float:
+    try:
+        return float(value) if isinstance(value, (str, int, float)) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _int_or_default(value: object, default: int) -> int:
+    try:
+        return int(value) if isinstance(value, (str, int, float)) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 @dataclass
@@ -77,10 +102,10 @@ class EvaluationConfig:
     slippage: float = 0.0002
 
     # 策略配置
-    strategy_config: dict[str, Any] = field(default_factory=dict)
+    strategy_config: JsonDict = field(default_factory=dict)
 
     # 评估器特定配置
-    evaluator_specific_config: dict[str, Any] = field(default_factory=dict)
+    evaluator_specific_config: JsonDict = field(default_factory=dict)
 
     # 输出配置
     save_portfolio_history: bool = True
@@ -88,7 +113,7 @@ class EvaluationConfig:
     generate_report: bool = True
 
     # 元数据
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """后处理验证"""
@@ -126,8 +151,8 @@ class EvaluationResult:
     overall_fitness: float = 0.0
 
     # 历史数据
-    portfolio_history: list[dict[str, Any]] = field(default_factory=list)
-    trade_history: list[dict[str, Any]] = field(default_factory=list)
+    portfolio_history: JsonRows = field(default_factory=list)
+    trade_history: JsonRows = field(default_factory=list)
 
     # 时间信息
     timestamp: datetime | None = None
@@ -136,8 +161,8 @@ class EvaluationResult:
     evaluation_duration_seconds: float = 0.0
 
     # 元数据和调试信息
-    metadata: dict[str, Any] = field(default_factory=dict)
-    debug_info: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
+    debug_info: JsonDict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """后处理计算"""
@@ -185,7 +210,7 @@ class EvaluationResult:
 
     # ==================== 原有方法保持不变 ====================
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         metrics_payload = None
         categorized_metrics = None
@@ -258,7 +283,7 @@ class EvaluationRequest:
     timestamp: datetime | None = None
     strategy_instance: Any | None = None
     market_data: pd.DataFrame | None = None
-    population_phenotypes: list[dict[str, Any]] = field(default_factory=list)
+    population_phenotypes: JsonRows = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.population_phenotypes:
@@ -276,7 +301,7 @@ class EvaluationResponse:
     timestamp: datetime | None = None
     processing_time: float = 0.0
     status: str = "completed"
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.timestamp is None:
@@ -306,8 +331,8 @@ class EvaluationResponse:
 
 
 # I/O 对齐矩阵类型定义
-EvaluationInput = EvaluationRequest | dict[str, Any]
-EvaluationOutput = EvaluationResponse | dict[str, Any]
+EvaluationInput = EvaluationRequest | JsonDict
+EvaluationOutput = EvaluationResponse | JsonDict
 
 
 @dataclass
@@ -334,7 +359,7 @@ class EnhancedIndividualConfig:
     model_type: str = "PPO"
     learning_rate: float = 3e-4
     batch_size: int = 64
-    policy_kwargs: dict[str, Any] = field(
+    policy_kwargs: JsonDict = field(
         default_factory=lambda: {
             "net_arch": [64, 64],
             "activation_fn": "tanh",
@@ -345,7 +370,7 @@ class EnhancedIndividualConfig:
             "optimizer_kwargs": {},
         }
     )
-    algorithm_kwargs: dict[str, Any] = field(
+    algorithm_kwargs: JsonDict = field(
         default_factory=lambda: {
             "gamma": 0.99,
             "gae_lambda": 0.95,
@@ -358,7 +383,7 @@ class EnhancedIndividualConfig:
             "n_steps": 2048,
         }
     )
-    network_arch: dict[str, Any] = field(
+    network_arch: JsonDict = field(
         default_factory=lambda: {
             "hidden_sizes": [64, 64],
             "activation": "tanh",
@@ -367,7 +392,7 @@ class EnhancedIndividualConfig:
             "shared_layers": True,
         }
     )
-    hyperparams: dict[str, Any] = field(default_factory=dict)
+    hyperparams: JsonDict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         valid_models = ["PPO", "A2C", "DQN", "TD3", "DDPG"]
@@ -389,7 +414,7 @@ class EnhancedIndividualConfig:
                 elif key in ["hidden_sizes", "activation", "dropout_rate"]:
                     self.network_arch[key] = value
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "model_type": self.model_type,
             "learning_rate": self.learning_rate,
@@ -401,8 +426,8 @@ class EnhancedIndividualConfig:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "EnhancedIndividualConfig":
-        hyperparams = data.get("hyperparams", {})
+    def from_dict(cls, data: Mapping[str, object]) -> "EnhancedIndividualConfig":
+        hyperparams = _json_dict(data.get("hyperparams"))
 
         learning_rate = data.get("learning_rate")
         if learning_rate is None:
@@ -413,12 +438,12 @@ class EnhancedIndividualConfig:
             batch_size = hyperparams.get("batch_size", 64)
 
         return cls(
-            model_type=data.get("model_type", "PPO"),
-            learning_rate=learning_rate,
-            batch_size=batch_size,
-            policy_kwargs=data.get("policy_kwargs", {}),
-            algorithm_kwargs=data.get("algorithm_kwargs", {}),
-            network_arch=data.get("network_arch", {}),
+            model_type=_str_or_default(data.get("model_type"), "PPO"),
+            learning_rate=_float_or_default(learning_rate, 3e-4),
+            batch_size=_int_or_default(batch_size, 64),
+            policy_kwargs=_json_dict(data.get("policy_kwargs")),
+            algorithm_kwargs=_json_dict(data.get("algorithm_kwargs")),
+            network_arch=_json_dict(data.get("network_arch")),
             hyperparams=hyperparams,
         )
 

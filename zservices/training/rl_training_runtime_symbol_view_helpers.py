@@ -7,14 +7,17 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
+JsonDict = dict[str, object]
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _safe_float(value: object) -> float:
@@ -52,7 +55,7 @@ class _SeatSymbolRuntimeView:
             else []
         )
         self.risk_manager = None
-        self.risk_params: dict[str, Any] = {}
+        self.risk_params: JsonDict = {}
         self.risk_manager_runtime_state_status = "unknown"
         self.risk_manager_runtime_state_error = None
         self._fundamental_cache: dict[str, tuple[np.ndarray, float]] = {}
@@ -76,7 +79,7 @@ class _SeatSymbolRuntimeView:
     def _get_fundamental_analysis_for_trade_date(
         self,
         trade_date: Any | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> Mapping[str, object] | None:
         if not self.enable_fundamental or self.fundamental_analyzer is None:
             return None
         try:
@@ -87,7 +90,8 @@ class _SeatSymbolRuntimeView:
                 )
             else:
                 result = self.fundamental_analyzer.comprehensive_analysis(self.symbol)
-            return result if isinstance(result, dict) else None
+            payload = _as_dict(result)
+            return payload if payload else None
         except self._diagnostic_exceptions as exc:
             self._logger.warning("Seat symbol fundamental analyzer read failed: %s", exc)
             return None

@@ -244,6 +244,7 @@ class SeatStateActionSummary(TypedDict, total=False):
 
 class HeldActionScoreRefreshSummary(TypedDict, total=False):
     status: str
+    trigger_reason: str
     as_of_date: str
     generated_at: str
     evidence_mode: str
@@ -257,6 +258,8 @@ class HeldActionScoreRefreshSummary(TypedDict, total=False):
     available_trader_count: int
     held_action_count: int
     latest_plan_dir: str
+    plan_files: int
+    reports_root: str
 
 
 class FormalActionSemanticsSummary(TypedDict):

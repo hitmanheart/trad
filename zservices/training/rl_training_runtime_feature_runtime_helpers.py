@@ -6,8 +6,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import TypedDict
 
 from share.utils.runtime_parse_utils import safe_int
 from zservices.training.rl_training_runtime_eval import _build_eval_summary_payload
@@ -27,27 +27,43 @@ _RL_RUNTIME_FEATURE_DIAGNOSTIC_EXCEPTIONS = (
     ValueError,
 )
 
+JsonDict = dict[str, object]
+
+
+class SectorFeatureRuntime(TypedDict):
+    enable_sector_features: bool
+    enable_sector_weak_moneyflow_features: bool
+    enable_sector_raw_facts: bool
+    sector_provider: object | None
+    sector_disabled_reason: str | None
+    sector_calibration_snapshot: JsonDict | None
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
 
 def _initialize_sector_feature_runtime(
     *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
-) -> dict[str, Any]:
+    meta: JsonDict,
+    observation_profile_diag: Mapping[str, object],
+) -> SectorFeatureRuntime:
+    requested_switches = _dict_or_empty(observation_profile_diag.get("requested_switches"))
     enable_sector_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_features", True)
+        requested_switches.get("enable_sector_features", True)
     )
     enable_sector_features = bool(enable_sector_features_requested)
     enable_sector_weak_moneyflow_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_weak_moneyflow_features", False)
+        requested_switches.get("enable_sector_weak_moneyflow_features", False)
     )
     enable_sector_raw_facts_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_sector_raw_facts", False)
+        requested_switches.get("enable_sector_raw_facts", False)
     )
     enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features_requested)
     enable_sector_raw_facts = bool(enable_sector_raw_facts_requested and enable_sector_features)
     sector_provider = None
     sector_disabled_reason: str | None = None
-    sector_calibration_snapshot: dict[str, Any] | None = None
+    sector_calibration_snapshot: JsonDict | None = None
     if enable_sector_features:
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
@@ -57,7 +73,7 @@ def _initialize_sector_feature_runtime(
             )
 
             sector_provider = SectorFeatureProvider(get_local_unified_data_manager())
-            sector_calibration_snapshot = load_sector_env_calibration_snapshot()
+            sector_calibration_snapshot = _dict_or_empty(load_sector_env_calibration_snapshot())
         except _RL_RUNTIME_FEATURE_DIAGNOSTIC_EXCEPTIONS as exc:
             enable_sector_features = False
             sector_provider = None
@@ -72,17 +88,17 @@ def _initialize_sector_feature_runtime(
                 "source": "runtime_data/sector_env_model_last.json",
             }
 
-    meta.setdefault(
-        "sector_features",
-        {
+    sector_features = _dict_or_empty(meta.get("sector_features"))
+    if not sector_features:
+        sector_features = {
             "enabled_requested": bool(enable_sector_features_requested),
             "enabled_effective": bool(enable_sector_features),
             "disabled_reason": sector_disabled_reason,
             "coverage": {},
-        },
-    )
-    if isinstance(sector_calibration_snapshot, dict):
-        meta["sector_features"]["calibration"] = {
+        }
+    meta["sector_features"] = sector_features
+    if sector_calibration_snapshot:
+        sector_features["calibration"] = {
             "ready": bool(sector_calibration_snapshot.get("ready")),
             "status": str(sector_calibration_snapshot.get("status") or "default"),
             "reason": str(sector_calibration_snapshot.get("reason") or ""),
@@ -112,20 +128,36 @@ def _initialize_sector_feature_runtime(
 
 def _initialize_market_env_feature_runtime(
     *,
-    meta: dict[str, Any],
-    observation_profile_diag: dict[str, Any],
-) -> tuple[bool, bool, bool, bool, bool, bool, bool, bool, Any | None, Any | None, str | None, str, int, list[str]]:
+    meta: JsonDict,
+    observation_profile_diag: Mapping[str, object],
+) -> tuple[
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+    bool,
+    object | None,
+    object | None,
+    str | None,
+    str,
+    int,
+    list[str],
+]:
+    requested_switches = _dict_or_empty(observation_profile_diag.get("requested_switches"))
     enable_market_env_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_features", False)
+        requested_switches.get("enable_market_env_features", False)
     )
     enable_market_env_probe_features_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_probe_features", False)
+        requested_switches.get("enable_market_env_probe_features", False)
     )
     enable_market_env_raw_facts_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_raw_facts", False)
+        requested_switches.get("enable_market_env_raw_facts", False)
     )
     enable_market_env_raw_breadth_requested = bool(
-        (observation_profile_diag.get("requested_switches") or {}).get("enable_market_env_raw_breadth", False)
+        requested_switches.get("enable_market_env_raw_breadth", False)
     )
     enable_market_env_features = bool(enable_market_env_features_requested)
     enable_market_env_probe_features = bool(enable_market_env_probe_features_requested)
@@ -158,9 +190,9 @@ def _initialize_market_env_feature_runtime(
             market_env_data_manager = None
             market_env_disabled_reason = f"market_env_service_init_failed:{exc}"
 
-    meta.setdefault(
-        "market_env_features",
-        {
+    market_env_features = _dict_or_empty(meta.get("market_env_features"))
+    if not market_env_features:
+        market_env_features = {
             "enabled_requested": bool(enable_market_env_features_requested),
             "enabled_effective": bool(enable_market_env_features),
             "raw_facts_requested": bool(enable_market_env_raw_facts_requested),
@@ -171,17 +203,17 @@ def _initialize_market_env_feature_runtime(
             "index_symbol": str(market_env_index_symbol),
             "lookback_days": int(market_env_lookback_days),
             "coverage": {},
-        },
-    )
-    meta.setdefault(
-        "market_env_probe_features",
-        {
+        }
+    meta["market_env_features"] = market_env_features
+    market_env_probe_features = _dict_or_empty(meta.get("market_env_probe_features"))
+    if not market_env_probe_features:
+        market_env_probe_features = {
             "enabled_requested": bool(enable_market_env_probe_features_requested),
             "enabled_effective": bool(enable_market_env_probe_features),
             "feature_names": [],
             "coverage": {},
-        },
-    )
+        }
+    meta["market_env_probe_features"] = market_env_probe_features
     market_env_probe_feature_names: list[str] = []
     if enable_market_env_probe_features:
         try:
@@ -192,7 +224,7 @@ def _initialize_market_env_feature_runtime(
             ]
         except _RL_RUNTIME_FEATURE_DIAGNOSTIC_EXCEPTIONS:
             market_env_probe_feature_names = []
-        meta["market_env_probe_features"]["feature_names"] = list(market_env_probe_feature_names)
+        market_env_probe_features["feature_names"] = list(market_env_probe_feature_names)
     meta["market_env_model_version_id"] = ""
     meta["market_env_daily_facts_path"] = ""
     meta["market_env_daily_facts_trade_date_max"] = ""
@@ -218,18 +250,18 @@ def _initialize_market_env_feature_runtime(
 
 def _build_post_eval_gate_and_compare_payloads(
     *,
-    eval_metrics: dict[str, Any],
-    recent_eval_metrics: dict[str, Any] | None,
-    trader_window_eval_metrics: dict[str, dict[str, Any]] | None,
-    trader_window_band_eval_metrics: dict[str, dict[str, Any]] | None = None,
+    eval_metrics: Mapping[str, object],
+    recent_eval_metrics: Mapping[str, object] | None,
+    trader_window_eval_metrics: Mapping[str, object] | None,
+    trader_window_band_eval_metrics: Mapping[str, object] | None = None,
     trader_type: str | None,
-    meta: dict[str, Any],
-    compare_cfg: dict[str, Any],
+    meta: Mapping[str, object],
+    compare_cfg: Mapping[str, object],
     min_profitability: float,
     min_win_rate: float,
-    build_eval_summary_payload_fn: Callable[..., dict[str, Any]] | None = None,
-    curriculum_plan: dict[str, Any] | None = None,
-) -> tuple[bool, list[str], dict[str, Any], dict[str, Any], bool, bool, dict[str, Any], float]:
+    build_eval_summary_payload_fn: Callable[..., JsonDict] | None = None,
+    curriculum_plan: Mapping[str, object] | None = None,
+) -> tuple[bool, list[str], JsonDict, JsonDict, bool, bool, JsonDict, float]:
     return _eval_diagnostics_build_post_eval_gate_and_compare_payloads(
         eval_metrics=eval_metrics,
         recent_eval_metrics=recent_eval_metrics,

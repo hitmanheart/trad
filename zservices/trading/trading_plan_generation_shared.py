@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -26,6 +26,7 @@ from zservices.trading.trading_plan_generation_runtime import RuntimeDependencyC
 
 FORMAL_DEFAULT_PLAN_FILE = "trading_plan_default.json"
 JsonDict = dict[str, object]
+AttachContractValidation = Callable[[JsonDict], object]
 
 # 当前正式语义：只保留 baseline -> final 两层。
 FORMAL_FINAL_PLAN_FILE = "trading_plan_final.json"
@@ -457,7 +458,7 @@ class GenerationRuntimeHelpers:
     coordinator_cls: type[Any]
     apply_inverse_vol_governance_to_signals: RuntimeDependencyCallable
     apply_position_sizing_to_signals: RuntimeDependencyCallable
-    attach_contract_validation: Callable[[dict[str, Any]], object]
+    attach_contract_validation: AttachContractValidation
     attach_snapshot_universe_exclusions_to_plan_diagnostics: RuntimeDependencyCallable
     build_executable_orders_from_signals: RuntimeDependencyCallable
     build_executable_orders_summary: RuntimeDependencyCallable
@@ -1090,7 +1091,7 @@ def build_official_full_plan(
     governance: dict[str, Any] | None,
     build_trader_evidence_snapshot: RuntimeDependencyCallable,
     to_jsonable_func: Callable[[object], Any],
-    attach_contract_validation_func: Callable[[dict[str, Any]], object],
+    attach_contract_validation_func: AttachContractValidation,
 ) -> dict[str, Any]:
     full_plan = {
         "plan_metadata": build_plan_metadata(
@@ -1144,7 +1145,7 @@ def build_governed_full_plan(
     build_signals_summary_func: RuntimeDependencyCallable,
     build_plan_summary_func: RuntimeDependencyCallable,
     to_jsonable_func: Callable[[object], Any],
-    attach_contract_validation_func: Callable[[dict[str, Any]], object],
+    attach_contract_validation_func: AttachContractValidation,
 ) -> dict[str, Any]:
     governed_full_plan = {
         "plan_metadata": build_plan_metadata(
@@ -1831,20 +1832,20 @@ def extract_excluded_symbols_from_plan_inputs_payload(payload: Mapping[str, obje
     return out
 
 
-def attach_contract_validation(plan: dict[str, Any]) -> None:
+def attach_contract_validation(plan: JsonDict) -> None:
     """Attach minimal contract validation issues into plan.diagnostics (facts-only)."""
     diag = plan.get("diagnostics")
     gov = plan.get("governance")
-    diag_container = diag if isinstance(diag, dict) else None
-    gov_container = gov if isinstance(gov, dict) else None
-    containers: list[dict[str, Any]] = [
-        c for c in [diag_container, gov_container] if isinstance(c, dict)
+    diag_container = cast(MutableMapping[str, object], diag) if isinstance(diag, dict) else None
+    gov_container = cast(MutableMapping[str, object], gov) if isinstance(gov, dict) else None
+    containers: list[MutableMapping[str, object]] = [
+        c for c in [diag_container, gov_container] if c is not None
     ]
 
     try:
         from zservices.trading.contracts import TradingPlanArtifact
     except (ImportError, ModuleNotFoundError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
-        payload = {"ok": False, "issues": [f"contract_import_error:{exc}"]}
+        payload: JsonDict = {"ok": False, "issues": [f"contract_import_error:{exc}"]}
         for c in containers:
             c["contract_validation"] = payload
         return

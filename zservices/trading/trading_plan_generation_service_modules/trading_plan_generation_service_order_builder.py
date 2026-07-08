@@ -8,7 +8,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
 
 from share.contracts.trading_signal_contracts import MarketSnapshot
@@ -25,6 +25,8 @@ _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+JsonDict = dict[str, object]
 
 
 class _SignalConverterLike(Protocol):
@@ -51,8 +53,14 @@ class _OrderRequestLike(Protocol):
     side: object
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _list_value(value: object) -> list[object]:
+    if isinstance(value, (str, bytes)):
+        return []
+    return list(value) if isinstance(value, Sequence) else []
 
 
 def _safe_float_default(value: object, default: float = 0.0) -> float:
@@ -184,9 +192,9 @@ def _safe_float(value: object) -> float | None:
 
 
 def _build_seat_budget_state(
-    seat_state_snapshot: dict[str, Any] | None,
+    seat_state_snapshot: Mapping[str, object] | None,
 ) -> tuple[dict[str, float], dict[str, float], dict[str, str], dict[str, str], dict[str, SeatBudgetDiagnosticsRow]]:
-    snapshot = seat_state_snapshot if isinstance(seat_state_snapshot, dict) else {}
+    snapshot = seat_state_snapshot if isinstance(seat_state_snapshot, Mapping) else {}
     raw_seats = _dict_or_empty(snapshot.get("seats"))
     budgets: dict[str, float] = {}
     negative_offsets: dict[str, float] = {}
@@ -196,7 +204,7 @@ def _build_seat_budget_state(
 
     for seat_id_raw, row_raw in raw_seats.items():
         seat_id = str(seat_id_raw or "").strip()
-        row = row_raw if isinstance(row_raw, dict) else {}
+        row = _dict_or_empty(row_raw)
         if not seat_id:
             continue
         owner_trader = str(row.get("owner_trader") or "").strip()
@@ -240,7 +248,7 @@ def _build_seat_budget_state(
             "negative_cash_offset": float(max(0.0, -(cash or 0.0))),
             "deployable_cash": deployable,
             "reserved_cash": reserved,
-            "constraints_applied": list(row.get("constraints_applied") or []),
+            "constraints_applied": _list_value(row.get("constraints_applied")),
         }
 
     return budgets, negative_offsets, sources, owner_alias, diag
@@ -248,11 +256,11 @@ def _build_seat_budget_state(
 
 def _resolve_signal_seat_id(
     *,
-    signal_meta: dict[str, Any] | None,
+    signal_meta: Mapping[str, object] | None,
     seat_budget_remaining: dict[str, float],
     seat_owner_alias: dict[str, str],
 ) -> str | None:
-    meta = signal_meta if isinstance(signal_meta, dict) else {}
+    meta = signal_meta if isinstance(signal_meta, Mapping) else {}
     direct = str(meta.get("seat_id") or "").strip()
     if direct and direct in seat_budget_remaining:
         return direct
@@ -264,8 +272,8 @@ def _resolve_signal_seat_id(
     return None
 
 
-def _extract_risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> RiskTradePermissions:
-    if not isinstance(risk_hard_limits, dict) or not risk_hard_limits:
+def _extract_risk_trade_permissions(risk_hard_limits: Mapping[str, object] | None) -> RiskTradePermissions:
+    if not isinstance(risk_hard_limits, Mapping) or not risk_hard_limits:
         return {
             "allow_new_buy": True,
             "allow_reduce_sell": True,
@@ -304,7 +312,7 @@ def _extract_risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> 
     }
 
 
-def _build_executable_orders_summary(diag: dict[str, Any]) -> ExecutableOrdersSummary:
+def _build_executable_orders_summary(diag: Mapping[str, object]) -> ExecutableOrdersSummary:
     """Build a stable, facts-only summary for executable order conversion diagnostics.
 
     This is intended for UI display and quick debugging. It MUST NOT affect behavior.
@@ -527,11 +535,9 @@ def _build_executable_orders_from_signals(
         # Evidence-only snapshot for debugging/offline compare.
         try:
             evidence_obj = risk_hard_limits.get("evidence")
-            evidence: dict[str, Any] = evidence_obj if isinstance(evidence_obj, dict) else {}
+            evidence: JsonDict = _dict_or_empty(evidence_obj)
             thresholds_obj = evidence.get("thresholds")
-            thresholds: dict[str, Any] = (
-                dict(thresholds_obj) if isinstance(thresholds_obj, dict) else {}
-            )
+            thresholds: JsonDict = _dict_or_empty(thresholds_obj)
             diag["risk_hard_limits"] = {
                 "status": str(risk_hard_limits.get("status") or ""),
                 "effective_position_limit": _safe_float_default(
@@ -1042,16 +1048,8 @@ def _build_executable_orders_from_signals(
             seat_id = str(signal_meta.get("seat_id") or "").strip()
             policy_scope = str(signal_meta.get("policy_scope") or "").strip()
             override_reason = str(signal_meta.get("override_reason") or "").strip()
-            h3_formal_apply_contract = (
-                signal_meta.get("h3_formal_apply_contract")
-                if isinstance(signal_meta.get("h3_formal_apply_contract"), dict)
-                else {}
-            )
-            h3_held_main_decision = (
-                signal_meta.get("h3_held_main_decision")
-                if isinstance(signal_meta.get("h3_held_main_decision"), dict)
-                else {}
-            )
+            h3_formal_apply_contract = _dict_or_empty(signal_meta.get("h3_formal_apply_contract"))
+            h3_held_main_decision = _dict_or_empty(signal_meta.get("h3_held_main_decision"))
             order_row: dict[str, object] = {
                 "symbol": sym,
                 "action": action,

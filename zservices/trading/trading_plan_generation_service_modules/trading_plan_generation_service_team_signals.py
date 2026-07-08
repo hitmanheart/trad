@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
@@ -26,17 +27,31 @@ _RECOVERABLE_TEAM_SIGNAL_DIAGNOSTIC_EXCEPTIONS = (
     ValueError,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(k): v for k, v in value.items()} if isinstance(value, Mapping) else {}
 
 
-def _optional_dict(value: object) -> dict[str, Any] | None:
-    return dict(value) if isinstance(value, dict) else None
+def _optional_dict(value: object) -> JsonDict | None:
+    return _dict_or_empty(value) if isinstance(value, Mapping) else None
 
 
 def _string_or_empty(value: object) -> str:
     return str(value or "")
+
+
+def _int_or_zero(value: object) -> int:
+    if value is None:
+        return 0
+    if not isinstance(value, (str, int, float)):
+        value = str(value)
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _safe_float(value: object, default: float = 0.0) -> float:
@@ -53,6 +68,12 @@ def _safe_float(value: object, default: float = 0.0) -> float:
         return float(default)
 
 
+def _json_rows(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [_dict_or_empty(row) for row in value if isinstance(row, Mapping)]
+
+
 def _verify_module() -> ModuleType:
     return import_module(
         "zservices.trading.trading_plan_generation_service_modules."
@@ -60,12 +81,12 @@ def _verify_module() -> ModuleType:
     )
 
 
-def _load_team_learned_fields_verify_summary(*args: object, **kwargs: object) -> dict[str, Any]:
+def _load_team_learned_fields_verify_summary(*args: object, **kwargs: object) -> JsonDict:
     helper = _verify_module()._load_team_learned_fields_verify_summary
     return _dict_or_empty(helper(*args, **kwargs))
 
 
-def _attach_phase25_observation_context(*args: object, **kwargs: object) -> dict[str, Any]:
+def _attach_phase25_observation_context(*args: object, **kwargs: object) -> JsonDict:
     helper = _verify_module()._attach_phase25_observation_context
     return _dict_or_empty(helper(*args, **kwargs))
 
@@ -80,37 +101,37 @@ def _append_business_note(*args: object, **kwargs: object) -> str:
     return _string_or_empty(helper(*args, **kwargs))
 
 
-def _build_phase25_verify_business_readout(*args: object, **kwargs: object) -> dict[str, Any]:
+def _build_phase25_verify_business_readout(*args: object, **kwargs: object) -> JsonDict:
     helper = _verify_module()._build_phase25_verify_business_readout
     return _dict_or_empty(helper(*args, **kwargs))
 
 
-def _load_team_promotion_verify_summary(*args: object, **kwargs: object) -> dict[str, Any]:
+def _load_team_promotion_verify_summary(*args: object, **kwargs: object) -> JsonDict:
     helper = _verify_module()._load_team_promotion_verify_summary
     return _dict_or_empty(helper(*args, **kwargs))
 
 
-def _build_promotion_verify_readout(*args: object, **kwargs: object) -> dict[str, Any]:
+def _build_promotion_verify_readout(*args: object, **kwargs: object) -> JsonDict:
     helper = _verify_module()._build_promotion_verify_readout
     return _dict_or_empty(helper(*args, **kwargs))
 
 
-def _load_team_training_sufficiency_summary(*args: object, **kwargs: object) -> dict[str, Any]:
+def _load_team_training_sufficiency_summary(*args: object, **kwargs: object) -> JsonDict:
     helper = _verify_module()._load_team_training_sufficiency_summary
     return _dict_or_empty(helper(*args, **kwargs))
 
 
-def _build_training_sufficiency_readout(*args: object, **kwargs: object) -> dict[str, Any]:
+def _build_training_sufficiency_readout(*args: object, **kwargs: object) -> JsonDict:
     helper = _verify_module()._build_training_sufficiency_readout
     return _dict_or_empty(helper(*args, **kwargs))
 
 
-def _build_verify_business_readout_from_counts(*args: object, **kwargs: object) -> dict[str, Any]:
+def _build_verify_business_readout_from_counts(*args: object, **kwargs: object) -> JsonDict:
     helper = _verify_module()._build_verify_business_readout_from_counts
     return _dict_or_empty(helper(*args, **kwargs))
 
 
-def _read_json_dict(*args: object, **kwargs: object) -> dict[str, Any] | None:
+def _read_json_dict(*args: object, **kwargs: object) -> JsonDict | None:
     helper = _verify_module()._read_json_dict
     return _optional_dict(helper(*args, **kwargs))
 
@@ -132,7 +153,7 @@ def _quantile_nearest_rank(sorted_vals: list[float], q: float) -> float | None:
         return None
 
 
-def _raw_strength_stats_from_signals(signals: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _raw_strength_stats_from_signals(signals: Mapping[str, Mapping[str, object]]) -> JsonDict:
     """监控口径：统计单 trader 输出 signals 的 raw_strength 分布（facts-only）。"""
     vals: list[float] = []
     for row in (signals or {}).values():
@@ -164,40 +185,34 @@ def _raw_strength_stats_from_signals(signals: dict[str, dict[str, Any]]) -> dict
     }
 
 
-def _is_rank_based_effective_score_signal(row: dict[str, Any]) -> bool:
+def _is_rank_based_effective_score_signal(row: Mapping[str, object]) -> bool:
     return str(row.get("effective_selection_score_source") or "").strip() == "rank_based_effective_score_v1"
 
 
-def _resolve_team_behavior_strength(row: dict[str, Any]) -> float:
+def _resolve_team_behavior_strength(row: Mapping[str, object]) -> float:
     if _is_rank_based_effective_score_signal(row) and row.get("team_behavior_strength") is not None:
         source_value = row.get("team_behavior_strength")
     else:
         source_value = row.get("raw_strength", 0.0)
-    try:
-        return float(max(0.0, float(source_value or 0.0)))
-    except (TypeError, ValueError):
-        return 0.0
+    return float(max(0.0, _safe_float(source_value)))
 
 
-def _resolve_team_policy_entry_score(row: dict[str, Any]) -> float:
+def _resolve_team_policy_entry_score(row: Mapping[str, object]) -> float:
     if _is_rank_based_effective_score_signal(row) and row.get("team_behavior_confidence") is not None:
         source_value = row.get("team_behavior_confidence")
     else:
         source_value = row.get("confidence", 0.0)
-    try:
-        return float(min(1.0, max(0.0, float(source_value or 0.0))))
-    except (TypeError, ValueError):
-        return 0.0
+    return float(min(1.0, max(0.0, _safe_float(source_value))))
 
 
-def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> dict[str, Any]:
+def _aggregate_team_learned_fields_summary(per_trader_diag: Mapping[str, object]) -> JsonDict:
     """聚合 team/default 视角的 learning-fields 摘要（facts-only）。"""
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_signals_snapshot import (
         _increment_counter,
         _select_dominant_counter_key,
     )
 
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     traders_total = 0
     traders_with_hook = 0
     traders_with_learning_fields_emitted = 0
@@ -241,22 +256,22 @@ def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> d
         item = diag if isinstance(diag, dict) else {}
         lfs = _dict_or_empty(item.get("learned_fields_summary"))
         hook_present = bool(lfs.get("hook_present"))
-        emitted = int(lfs.get("learning_fields_emitted_symbol_count") or 0)
-        learned_tp = int(lfs.get("local_intended_target_position_before_position_sizing_count") or 0)
-        urgency = int(lfs.get("local_urgency_before_rebalance_scheduler_count") or 0)
-        training_ref = int(lfs.get("training_reference_count") or 0)
-        ready = int(lfs.get("training_evidence_ready_count") or 0)
-        shadow = int(lfs.get("shadow_symbol_count") or 0)
-        technical_feature_snapshot = int(lfs.get("technical_feature_snapshot_count") or 0)
-        sector_feature_snapshot = int(lfs.get("sector_feature_snapshot_count") or 0)
-        sector_feature_snapshot_missing = int(lfs.get("sector_feature_snapshot_missing_count") or 0)
-        d1_sector_moneyflow_snapshot = int(lfs.get("d1_sector_moneyflow_snapshot_count") or 0)
-        d1_sector_moneyflow_snapshot_missing = int(lfs.get("d1_sector_moneyflow_snapshot_missing_count") or 0)
-        d1_cyq_feature_snapshot = int(lfs.get("d1_cyq_feature_snapshot_count") or 0)
-        d1_cyq_feature_snapshot_missing = int(lfs.get("d1_cyq_feature_snapshot_missing_count") or 0)
-        d1_observation_context_ready = int(lfs.get("d1_observation_context_ready_count") or 0)
-        d1_preflight_success = int(lfs.get("d1_preflight_success_count") or 0)
-        d1_preflight_blocked = int(lfs.get("d1_preflight_blocked_count") or 0)
+        emitted = _int_or_zero(lfs.get("learning_fields_emitted_symbol_count"))
+        learned_tp = _int_or_zero(lfs.get("local_intended_target_position_before_position_sizing_count"))
+        urgency = _int_or_zero(lfs.get("local_urgency_before_rebalance_scheduler_count"))
+        training_ref = _int_or_zero(lfs.get("training_reference_count"))
+        ready = _int_or_zero(lfs.get("training_evidence_ready_count"))
+        shadow = _int_or_zero(lfs.get("shadow_symbol_count"))
+        technical_feature_snapshot = _int_or_zero(lfs.get("technical_feature_snapshot_count"))
+        sector_feature_snapshot = _int_or_zero(lfs.get("sector_feature_snapshot_count"))
+        sector_feature_snapshot_missing = _int_or_zero(lfs.get("sector_feature_snapshot_missing_count"))
+        d1_sector_moneyflow_snapshot = _int_or_zero(lfs.get("d1_sector_moneyflow_snapshot_count"))
+        d1_sector_moneyflow_snapshot_missing = _int_or_zero(lfs.get("d1_sector_moneyflow_snapshot_missing_count"))
+        d1_cyq_feature_snapshot = _int_or_zero(lfs.get("d1_cyq_feature_snapshot_count"))
+        d1_cyq_feature_snapshot_missing = _int_or_zero(lfs.get("d1_cyq_feature_snapshot_missing_count"))
+        d1_observation_context_ready = _int_or_zero(lfs.get("d1_observation_context_ready_count"))
+        d1_preflight_success = _int_or_zero(lfs.get("d1_preflight_success_count"))
+        d1_preflight_blocked = _int_or_zero(lfs.get("d1_preflight_blocked_count"))
         d1_preflight_reason_counts = _dict_or_empty(lfs.get("d1_preflight_reason_counts"))
         observation_schema_version_counts = _dict_or_empty(lfs.get("observation_schema_version_counts"))
         feature_set_id_counts = _dict_or_empty(lfs.get("feature_set_id_counts"))
@@ -348,46 +363,46 @@ def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> d
         d1_preflight_success_count_total += int(d1_preflight_success)
         d1_preflight_blocked_count_total += int(d1_preflight_blocked)
         for key, value in d1_preflight_reason_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(d1_preflight_reason_counts_total, key)
         for key, value in observation_schema_version_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(observation_schema_version_counts_total, key)
         for key, value in feature_set_id_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(feature_set_id_counts_total, key)
         for key, value in shadow_observation_builder_id_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(shadow_observation_builder_id_counts_total, key)
         for key, value in seat_target_bucket_count_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(seat_target_bucket_count_counts_total, key)
         for key, value in bucket_experiment_label_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(bucket_experiment_label_counts_total, key)
         for key, value in action_space_family_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(action_space_family_counts_total, key)
         for key, value in action_space_version_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(action_space_version_counts_total, key)
         for key, value in action_space_projection_mode_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(action_space_projection_mode_counts_total, key)
         for key, value in action_space_summary_line_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(action_space_summary_line_counts_total, key)
         for key, value in optimization_lane_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(optimization_lane_counts_total, key)
         for key, value in optimization_pack_id_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(optimization_pack_id_counts_total, key)
         for key, value in compare_baseline_run_id_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(compare_baseline_run_id_counts_total, key)
         for key, value in optimization_summary_line_counts.items():
-            for _ in range(int(value or 0)):
+            for _ in range(_int_or_zero(value)):
                 _increment_counter(optimization_summary_line_counts_total, key)
         if dominant_observation_schema_version or dominant_feature_set_id:
             traders_with_observation_contract += 1
@@ -454,7 +469,7 @@ def _aggregate_team_learned_fields_summary(per_trader_diag: dict[str, Any]) -> d
     }
 
 
-def _build_offline_eval_verify_readout(*, report_found: bool, status: str, traders_total: int, beat_eq_count: int) -> dict[str, Any]:
+def _build_offline_eval_verify_readout(*, report_found: bool, status: str, traders_total: int, beat_eq_count: int) -> JsonDict:
     if not report_found:
         return {
             "facts_only": True,
@@ -516,13 +531,13 @@ def _load_trader_c2_gate_snapshot(
     candidate_max_drawdown: float | None,
     candidate_turnover: float | None,
     promotion_evidence_path: Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     trader_key = str(trader_type or "").strip().lower()
     report_path = Path(promotion_evidence_path) if promotion_evidence_path is not None else (Path("runtime_data") / "promotion_evidence_last.json")
     payload = _read_json_dict(report_path)
     required_windows = 3
     required_trading_days = 60
-    out = {
+    out: JsonDict = {
         "facts_only": True,
         "scope": f"{trader_key}_held_add_c2",
         "report_found": False,
@@ -531,7 +546,7 @@ def _load_trader_c2_gate_snapshot(
         "required_trading_days": int(required_trading_days),
         "observed_project_real_weekly_windows": 0,
         "observed_project_unique_windows": 0,
-        "project_preferred_horizon": int(preferred_horizon or 0),
+        "project_preferred_horizon": _int_or_zero(preferred_horizon),
         "sample_gate_status": "evidence_missing",
         "sample_gate_scope": "project_level_only",
         "risk_gate_status": "baseline_compare_missing",
@@ -556,9 +571,9 @@ def _load_trader_c2_gate_snapshot(
     if trader_gate:
         out.update({k: v for k, v in trader_gate.items() if k not in {"facts_only", "scope"}})
 
-    real_weekly = int(weekly.get("real_weekly_unique_window_ends") or 0)
-    total_windows = int(weekly.get("unique_window_ends_total") or 0)
-    project_horizon = int(inputs.get("preferred_horizon") or preferred_horizon or 0)
+    real_weekly = _int_or_zero(weekly.get("real_weekly_unique_window_ends"))
+    total_windows = _int_or_zero(weekly.get("unique_window_ends_total"))
+    project_horizon = _int_or_zero(inputs.get("preferred_horizon") or preferred_horizon)
     sample_gate_status = "project_level_ready"
     if real_weekly < required_windows:
         sample_gate_status = "insufficient_project_windows"
@@ -603,7 +618,9 @@ def _resolve_promotion_evidence_path_from_offline_eval(*, offline_eval_report_pa
 
 
 
-def _resolve_trader_c2_gate_readout(*, trader_type: str, c2_gate_snapshot: dict[str, Any] | None, trader_decision: str) -> tuple[str, str, str, str, str]:
+def _resolve_trader_c2_gate_readout(
+    *, trader_type: str, c2_gate_snapshot: Mapping[str, object] | None, trader_decision: str
+) -> tuple[str, str, str, str, str]:
     trader_key = str(trader_type or "").strip().lower()
     trader_label = _trader_held_add_label(trader_key)
     snapshot = c2_gate_snapshot if isinstance(c2_gate_snapshot, dict) else {}
@@ -640,9 +657,9 @@ def _resolve_trader_c2_gate_readout(*, trader_type: str, c2_gate_snapshot: dict[
 
 
 
-def _build_trader_held_add_compare_note(compare_preview: list[dict[str, Any]] | None) -> str:
+def _build_trader_held_add_compare_note(compare_preview: JsonRows | None) -> str:
     rows = compare_preview if isinstance(compare_preview, list) else []
-    selected: dict[str, Any] | None = None
+    selected: JsonDict | None = None
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -704,9 +721,9 @@ def _build_offline_eval_trader_verify_readout(
     candidate_sharpe_ratio: float | None = None,
     candidate_win_rate: float | None = None,
     candidate_profit_factor: float | None = None,
-    held_add_compare_preview: list[dict[str, Any]] | None = None,
+    held_add_compare_preview: JsonRows | None = None,
     promotion_evidence_path: Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     trader_label = {
         "stable": "稳健席位",
         "trend": "趋势席位",
@@ -771,7 +788,11 @@ def _build_offline_eval_trader_verify_readout(
     show_c2_note = bool(is_explorer or (supports_held_add_gate and isinstance(c2_gate_snapshot, dict) and bool(c2_gate_snapshot.get("report_found")) and bool(c2_gate_snapshot.get("gate_headline"))))
     if show_c2_note:
         if isinstance(c2_gate_snapshot, dict) and bool(c2_gate_snapshot.get("report_found")):
-            note_bits.append(f"C2样本(项目级)={int(c2_gate_snapshot.get('observed_project_real_weekly_windows') or 0)}/{int(c2_gate_snapshot.get('required_windows') or 0)}")
+            note_bits.append(
+                "C2样本(项目级)="
+                f"{_int_or_zero(c2_gate_snapshot.get('observed_project_real_weekly_windows'))}/"
+                f"{_int_or_zero(c2_gate_snapshot.get('required_windows'))}"
+            )
         elif is_explorer:
             note_bits.append("C2样本=promotion_evidence缺失")
         compare_summary = str((c2_gate_snapshot or {}).get("compare_summary") or "").strip()
@@ -867,7 +888,7 @@ def _build_offline_eval_trader_verify_readout(
     }
 
 
-def _extract_trader_bucket_contract_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
+def _extract_trader_bucket_contract_context(per_trader_diag_item: Mapping[str, object] | None) -> JsonDict:
     item = per_trader_diag_item if isinstance(per_trader_diag_item, dict) else {}
     lfs = _dict_or_empty(item.get("learned_fields_summary"))
     bucket_count = str(lfs.get("dominant_seat_target_bucket_count") or "").strip()
@@ -894,7 +915,7 @@ def _extract_trader_bucket_contract_context(per_trader_diag_item: dict[str, Any]
     }
 
 
-def _extract_trader_action_space_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
+def _extract_trader_action_space_context(per_trader_diag_item: Mapping[str, object] | None) -> JsonDict:
     item = per_trader_diag_item if isinstance(per_trader_diag_item, dict) else {}
     lfs = _dict_or_empty(item.get("learned_fields_summary"))
     family = str(lfs.get("dominant_action_space_family") or "").strip() or None
@@ -913,7 +934,7 @@ def _extract_trader_action_space_context(per_trader_diag_item: dict[str, Any] | 
     }
 
 
-def _extract_trader_optimization_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
+def _extract_trader_optimization_context(per_trader_diag_item: Mapping[str, object] | None) -> JsonDict:
     item = per_trader_diag_item if isinstance(per_trader_diag_item, dict) else {}
     lfs = _dict_or_empty(item.get("learned_fields_summary"))
     lane = str(lfs.get("dominant_optimization_lane") or "").strip() or None
@@ -932,9 +953,9 @@ def _extract_trader_optimization_context(per_trader_diag_item: dict[str, Any] | 
 
 def _build_d1_v2_gate_context(
     *,
-    bucket_contract_context: dict[str, Any] | None,
+    bucket_contract_context: Mapping[str, object] | None,
     delta_total_return: float | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     payload = bucket_contract_context if isinstance(bucket_contract_context, dict) else {}
     if not bool(payload.get("bucket_contract_found")):
         return {
@@ -981,8 +1002,8 @@ def _build_d1_v2_gate_context(
 def _load_team_offline_eval_verify_summary(
     *,
     cfg: TradingPlanGenerationConfig,
-    per_trader_diag: dict[str, Any],
-) -> dict[str, Any]:
+    per_trader_diag: Mapping[str, object],
+) -> JsonDict:
     trader_types = [str(k) for k in (per_trader_diag or {}).keys() if str(k) != "data_manager"]
     report_path = Path(str(cfg.offline_eval_report_path or "").strip() or "runtime_data/trading_plan_offline_eval_last.json")
     payload = _read_json_dict(report_path)
@@ -1010,7 +1031,7 @@ def _load_team_offline_eval_verify_summary(
         }
 
     results = _dict_or_empty(payload.get("results"))
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     success_count = 0
     beat_eq_count = 0
     lagging: list[str] = []
@@ -1093,7 +1114,7 @@ def _load_team_offline_eval_verify_summary(
         except (TypeError, ValueError, OverflowError):
             cand_profit_factor = None
         held_add_experiment = _dict_or_empty(item.get("candidate_held_add_experiment"))
-        held_add_compare_preview = held_add_experiment.get("target_position_compare_preview") if isinstance(held_add_experiment.get("target_position_compare_preview"), list) else []
+        held_add_compare_preview = _json_rows(held_add_experiment.get("target_position_compare_preview"))
         trader_readout = _build_offline_eval_trader_verify_readout(
             trader_type=str(tt),
             preferred_horizon=int(preferred_horizon),
@@ -1150,7 +1171,7 @@ def _load_team_offline_eval_verify_summary(
             "evidence_snapshot": (
                 dict(
                     dict(
-                        dict(dict(trader_readout.get("evidence_snapshot") or {}), **bucket_contract_context),
+                        dict(_dict_or_empty(trader_readout.get("evidence_snapshot")), **bucket_contract_context),
                         **action_space_context,
                     ),
                     **dict(dict(d1_v2_gate_context), **optimization_context),
@@ -1196,8 +1217,8 @@ def _load_team_offline_eval_verify_summary(
 def _load_team_phase25_verify_summary(
     *,
     cfg: TradingPlanGenerationConfig,
-    per_trader_diag: dict[str, Any],
-) -> dict[str, Any]:
+    per_trader_diag: Mapping[str, object],
+) -> JsonDict:
     training_summary = _load_team_training_sufficiency_summary(per_trader_diag)
     shadow_summary = _load_team_learned_fields_verify_summary(per_trader_diag)
     offline_summary = _load_team_offline_eval_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag)
@@ -1237,7 +1258,7 @@ def _pick_owner_and_supporting_traders(items: list[tuple[str, float, float]]) ->
     return owner, list(dict.fromkeys(supporting))
 
 
-def _build_seat_ownership_summary(*, signals: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _build_seat_ownership_summary(*, signals: Mapping[str, Mapping[str, object]]) -> JsonDict:
     owned_symbols: list[str] = []
     shared_symbols: list[str] = []
     for sym, row in (signals or {}).items():
@@ -1258,7 +1279,7 @@ def _build_seat_ownership_summary(*, signals: dict[str, dict[str, Any]]) -> dict
     }
 
 
-def _copy_rl_owner_metadata(*, target: dict[str, Any], source: dict[str, Any] | None) -> None:
+def _copy_rl_owner_metadata(*, target: JsonDict, source: Mapping[str, object] | None) -> None:
     src = source if isinstance(source, dict) else {}
     if str(src.get("decision_source") or "").strip():
         target["decision_source"] = str(src.get("decision_source") or "").strip()
@@ -1309,7 +1330,7 @@ def _copy_rl_owner_metadata(*, target: dict[str, Any], source: dict[str, Any] | 
 
 def _ensure_team_local_intent_for_owner_action(
     *,
-    target: dict[str, Any],
+    target: JsonDict,
     action: str,
     target_position: float,
 ) -> None:
@@ -1330,7 +1351,7 @@ def _ensure_team_local_intent_for_owner_action(
         target["local_action_intent_source"] = source
 
 
-def _extract_trader_rl_serving_context(per_trader_diag_item: dict[str, Any] | None) -> dict[str, Any]:
+def _extract_trader_rl_serving_context(per_trader_diag_item: Mapping[str, object] | None) -> JsonDict:
     item = per_trader_diag_item if isinstance(per_trader_diag_item, dict) else {}
     rl_summary = _dict_or_empty(item.get("rl_serving_summary"))
     decision_source = str(
@@ -1361,10 +1382,10 @@ def _extract_trader_rl_serving_context(per_trader_diag_item: dict[str, Any] | No
     }
 
 
-def _build_trader_rl_serving_summary(per_trader_diag: dict[str, Any]) -> dict[str, Any]:
+def _build_trader_rl_serving_summary(per_trader_diag: Mapping[str, object]) -> JsonDict:
     per_trader_decision_source: dict[str, str | None] = {}
     per_trader_rl_artifact_id: dict[str, str | None] = {}
-    per_trader_signature_summary: dict[str, dict[str, Any]] = {}
+    per_trader_signature_summary: dict[str, JsonDict] = {}
     decision_source_counts: dict[str, int] = {}
 
     for trader_type, diag in (per_trader_diag or {}).items():
@@ -1849,10 +1870,10 @@ def _build_team_signals_from_trader_models(
         "learned_fields_verify_summary": _load_team_learned_fields_verify_summary(per_trader_diag),
         "phase25_verify_summary": _load_team_phase25_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag),
         "trader_rl_serving_summary": dict(rl_serving_summary),
-        "per_trader_decision_source": dict(rl_serving_summary.get("per_trader_decision_source") or {}),
-        "per_trader_rl_artifact_id": dict(rl_serving_summary.get("per_trader_rl_artifact_id") or {}),
-        "per_trader_signature_summary": dict(rl_serving_summary.get("per_trader_signature_summary") or {}),
-        "decision_source_counts": dict(rl_serving_summary.get("decision_source_counts") or {}),
+        "per_trader_decision_source": _dict_or_empty(rl_serving_summary.get("per_trader_decision_source")),
+        "per_trader_rl_artifact_id": _dict_or_empty(rl_serving_summary.get("per_trader_rl_artifact_id")),
+        "per_trader_signature_summary": _dict_or_empty(rl_serving_summary.get("per_trader_signature_summary")),
+        "decision_source_counts": _dict_or_empty(rl_serving_summary.get("decision_source_counts")),
         "arbitration_weights": weights_diag,
         # Team gate (facts-only): a compact, stable view of "why we listened to whom".
         # Scope guard: it only affects the fused default/team plan; per-trader plans remain untouched.

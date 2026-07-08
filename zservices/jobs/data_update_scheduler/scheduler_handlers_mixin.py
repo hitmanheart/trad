@@ -5,9 +5,10 @@
 """
 import os
 import threading
+from collections.abc import Iterable, Mapping
 from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
 from zoneinfo import ZoneInfo
 
 from share.tasks.task_scheduler import TaskContext
@@ -39,10 +40,60 @@ SCHEDULER_MARGIN_RETRY_TZ = ZoneInfo("Asia/Shanghai")
 SCHEDULER_MARGIN_RETRY_FIRST_ATTEMPT_TIME = dt_time(hour=8, minute=45)
 SCHEDULER_MARGIN_RETRY_SECOND_ATTEMPT_DELAY = timedelta(hours=1)
 SCHEDULER_MARGIN_RETRY_MIN_DELAY = timedelta(minutes=15)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+class _Closeable(Protocol):
+    def close(self) -> object: ...
+
+
+def _as_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _as_rows(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [_as_dict(row) for row in value if isinstance(row, Mapping)]
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    try:
+        if value is None:
+            return int(default)
+        return int(cast(str | bytes | bytearray | SupportsInt | SupportsIndex, value))
+    except (TypeError, ValueError):
+        return int(default)
+
+
+def _float_or_default(value: object, default: float) -> float:
+    try:
+        if value is None:
+            return float(default)
+        return float(cast(str | bytes | bytearray | SupportsFloat | SupportsIndex, value))
+    except (TypeError, ValueError):
+        return float(default)
+
+
+def _string_set(value: object) -> set[str]:
+    if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Iterable):
+        return set()
+    return {str(item) for item in value if str(item).strip()}
+
+
+def _string_list(value: object) -> list[str]:
+    if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Iterable):
+        return []
+    return [str(item) for item in value]
+
+
+def _download_day_completed(result: Mapping[str, object]) -> bool:
+    return str(result.get("status") or "") == "completed" and all(
+        str(row.get("status") or "") == "success" for row in _as_rows(result.get("results"))
+    )
 
 
 class DataUpdateSchedulerHandlersMixin:
@@ -63,7 +114,7 @@ class DataUpdateSchedulerHandlersMixin:
         *,
         task: DataUpdateTask,
         today: str,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         from zservices.data.stock_behavior_runtime import ensure_stock_behavior_ready
 
         refresh_result = ensure_stock_behavior_ready(
@@ -71,7 +122,9 @@ class DataUpdateSchedulerHandlersMixin:
             allow_refresh=True,
             refresh_reason="post_stock_price_update",
         )
-        refresh_meta = dict(refresh_result) if isinstance(refresh_result, dict) else {"status": "invalid_stock_behavior_refresh_result"}
+        refresh_meta = _as_dict(refresh_result)
+        if not refresh_meta:
+            refresh_meta = {"status": "invalid_stock_behavior_refresh_result"}
         task.metadata["stock_behavior_refresh"] = refresh_meta
         status = str(refresh_meta.get("status") or "").strip()
         if status != "ready" or not bool(refresh_meta.get("success")):
@@ -86,14 +139,16 @@ class DataUpdateSchedulerHandlersMixin:
         task: DataUpdateTask,
         today: str,
         strict: bool = True,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         from zservices.data.trad_data_snapshot_runtime import ensure_snapshot_ready
 
         sync_result = ensure_snapshot_ready(
             required_end_date=str(today),
             refresh_reason="post_stock_price_update",
         )
-        sync_meta = dict(sync_result) if isinstance(sync_result, dict) else {"status": "invalid_snapshot_sync_result"}
+        sync_meta = _as_dict(sync_result)
+        if not sync_meta:
+            sync_meta = {"status": "invalid_snapshot_sync_result"}
         task.metadata["trad_data_snapshot_sync"] = sync_meta
         status = str(sync_meta.get("status") or "").strip()
         is_ready = status in {"ready", "ready_after_refresh", "ready_after_wait"}
@@ -110,8 +165,8 @@ class DataUpdateSchedulerHandlersMixin:
         *,
         task: DataUpdateTask,
         today: str,
-    ) -> dict[str, Any]:
-        dispatch_meta = {
+    ) -> JsonDict:
+        dispatch_meta: JsonDict = {
             "status": "scheduled",
             "blocking_scope": "post_success_best_effort",
             "non_blocking_for_downstream": True,
@@ -160,7 +215,7 @@ class DataUpdateSchedulerHandlersMixin:
         *,
         task: DataUpdateTask,
         today: str,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         try:
             from zservices.data.trad_data_asset_index.index_service import (
                 get_trad_data_asset_index_collection,
@@ -177,8 +232,8 @@ class DataUpdateSchedulerHandlersMixin:
                     include_derived=True,
                 )
             finally:
-                client.close()
-            refresh_meta = dict(refresh_result)
+                cast(_Closeable, client).close()
+            refresh_meta = _as_dict(refresh_result)
         except SCHEDULER_TRAD_DATA_ASSET_INDEX_REFRESH_EXCEPTIONS as exc:  # pragma: no cover - best-effort
             refresh_meta = {
                 "status": "skipped",
@@ -195,14 +250,16 @@ class DataUpdateSchedulerHandlersMixin:
         self,
         *,
         task: DataUpdateTask,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         from zservices.data.trad_data_snapshot_runtime import ensure_snapshot_ready
 
         sync_result = ensure_snapshot_ready(
             required_end_date=None,
             refresh_reason="post_trading_calendar_update",
         )
-        sync_meta = dict(sync_result) if isinstance(sync_result, dict) else {"status": "invalid_snapshot_sync_result"}
+        sync_meta = _as_dict(sync_result)
+        if not sync_meta:
+            sync_meta = {"status": "invalid_snapshot_sync_result"}
         task.metadata["trad_data_snapshot_sync"] = sync_meta
         status = str(sync_meta.get("status") or "").strip()
         if status not in {"ready", "ready_after_refresh", "ready_after_wait"}:
@@ -256,26 +313,24 @@ class DataUpdateSchedulerHandlersMixin:
                         "do not run formal write/download tasks in scheduler_iofast/heavy"
                     )
 
-            def _extract_failed_rows(result: dict[str, Any] | None) -> list[dict[str, Any]]:
-                rows = result.get("results") if isinstance(result, dict) else None
-                if not isinstance(rows, list):
-                    return []
+            def _extract_failed_rows(result: object) -> JsonRows:
+                rows = _as_rows(_as_dict(result).get("results"))
                 return [
                     row for row in rows
-                    if isinstance(row, dict) and str(row.get("status") or "").strip().lower() == "failed"
+                    if str(row.get("status") or "").strip().lower() == "failed"
                 ]
 
             def _blocking_failed_rows(
-                rows: list[dict[str, Any]],
+                rows: JsonRows,
                 *,
                 non_blocking_values: set[str],
-            ) -> list[dict[str, Any]]:
+            ) -> JsonRows:
                 return [
                     row for row in rows
                     if str(row.get("data_type") or "").strip().lower() not in non_blocking_values
                 ]
 
-            def _find_retryable_margin_failure(result: dict[str, Any] | None) -> dict[str, Any] | None:
+            def _find_retryable_margin_failure(result: object) -> JsonDict | None:
                 for row in _extract_failed_rows(result):
                     if str(row.get("data_type") or "").strip().lower() != DataType.MARGIN.value:
                         continue
@@ -290,7 +345,7 @@ class DataUpdateSchedulerHandlersMixin:
                 next_attempt: int,
                 reason: str,
                 trace_id: str | None,
-            ) -> dict[str, Any]:
+            ) -> JsonDict:
                 from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request
 
                 retry_plan = _resolve_margin_retry_plan(
@@ -330,7 +385,7 @@ class DataUpdateSchedulerHandlersMixin:
                 *,
                 trade_date: str,
                 next_attempt: int,
-            ) -> dict[str, Any]:
+            ) -> JsonDict:
                 now_utc = datetime.now(timezone.utc)
                 now_local = now_utc.astimezone(SCHEDULER_MARGIN_RETRY_TZ)
                 publish_ready_local = (
@@ -402,9 +457,9 @@ class DataUpdateSchedulerHandlersMixin:
                     tzinfo=SCHEDULER_MARGIN_RETRY_TZ,
                 )
 
-            def _required_raw_snapshot_complete(day: str) -> tuple[bool, dict[str, Any]]:
+            def _required_raw_snapshot_complete(day: str) -> tuple[bool, JsonDict]:
                 ymd = str(day or "").replace("-", "")[:8]
-                evidence: dict[str, Any] = {
+                evidence: JsonDict = {
                     "checked": False,
                     "date": str(day),
                     "yyyymmdd": ymd,
@@ -424,7 +479,10 @@ class DataUpdateSchedulerHandlersMixin:
                     )
                     summ = _as_dict(rep.get("summary"))
                     latest_expected = str(summ.get("latest_expected_open_day") or "")
-                    missing_latest = int(summ.get("missing_required_latest_expected_total", 1) or 0)
+                    missing_latest = _int_or_default(
+                        summ.get("missing_required_latest_expected_total"),
+                        1,
+                    )
                     complete = (
                         str(rep.get("status") or "") == "success"
                         and latest_expected == ymd
@@ -436,8 +494,8 @@ class DataUpdateSchedulerHandlersMixin:
                             "status": str(rep.get("status") or ""),
                             "latest_expected_open_day": latest_expected,
                             "missing_required_latest_expected_total": missing_latest,
-                            "datasets_missing_latest_expected": list(
-                                summ.get("datasets_missing_latest_expected") or []
+                            "datasets_missing_latest_expected": _string_list(
+                                summ.get("datasets_missing_latest_expected")
                             ),
                             "complete": bool(complete),
                         }
@@ -463,7 +521,7 @@ class DataUpdateSchedulerHandlersMixin:
                 if not selected_types:
                     raise ValueError("global_snapshot has no valid data types")
 
-                years = float(task.metadata.get("years", 0.01) or 0.01)
+                years = _float_or_default(task.metadata.get("years"), 0.01)
                 if years <= 0:
                     years = 0.01
 
@@ -499,7 +557,7 @@ class DataUpdateSchedulerHandlersMixin:
                 task.max_retries = 0
                 _ensure_write_download_env()
 
-                years = float(task.metadata.get("years", 3.0) or 3.0)
+                years = _float_or_default(task.metadata.get("years"), 3.0)
                 if years <= 0:
                     raise ValueError("years must be positive for initial_download")
 
@@ -565,7 +623,10 @@ class DataUpdateSchedulerHandlersMixin:
 
             if mode == "weekly_redownload":
                 _ensure_write_download_env()
-                lookback = int(task.metadata.get("weekly_lookback_trading_days", 5) or 5)
+                lookback = _int_or_default(
+                    task.metadata.get("weekly_lookback_trading_days"),
+                    5,
+                )
                 if lookback <= 0:
                     raise ValueError("weekly_lookback_trading_days must be positive")
 
@@ -577,7 +638,7 @@ class DataUpdateSchedulerHandlersMixin:
                 if not last_days:
                     raise RuntimeError("no trading days found for weekly_redownload")
 
-                weekly_results: list[dict[str, Any]] = []
+                weekly_results: JsonRows = []
                 ok = 0
                 for d in last_days:
                     r = svc.download_single_day(
@@ -586,10 +647,9 @@ class DataUpdateSchedulerHandlersMixin:
                         force=True,
                         post_process_symbol=True,
                     )
-                    weekly_results.append(r)
-                    if r.get("status") == "completed" and all(
-                        x.get("status") == "success" for x in r.get("results", [])
-                    ):
+                    r_meta = _as_dict(r)
+                    weekly_results.append(r_meta)
+                    if _download_day_completed(r_meta):
                         ok += 1
 
                 task.metadata.setdefault("data_collection", {})
@@ -618,7 +678,7 @@ class DataUpdateSchedulerHandlersMixin:
                 if not targeted_daily_retry
                 else set()
             )
-            margin_retry_attempt = int(task.metadata.get("margin_retry_attempt") or 0)
+            margin_retry_attempt = _int_or_default(task.metadata.get("margin_retry_attempt"), 0)
             today_raw = task.metadata.get("date")
             today = (
                 str(today_raw).strip()
@@ -644,8 +704,8 @@ class DataUpdateSchedulerHandlersMixin:
 
             _ensure_write_download_env()
 
-            prev_retry: dict[str, Any] = {"attempted": False}
-            auto_weekly: dict[str, Any] = {"attempted": False}
+            prev_retry: JsonDict = {"attempted": False}
+            auto_weekly: JsonDict = {"attempted": False}
             if not targeted_daily_retry:
                 try:
                     start = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=30)).strftime(
@@ -683,13 +743,13 @@ class DataUpdateSchedulerHandlersMixin:
                     from zservices.data.download_status_manager import DownloadStatusManager
 
                     status_mgr = DownloadStatusManager()
-                    raw_snapshot_coverage_overrides: dict[str, dict[str, Any]] = {}
+                    raw_snapshot_coverage_overrides: dict[str, JsonDict] = {}
 
                     def _is_incomplete(day: str) -> bool:
                         st = status_mgr.get_today_status(day)
                         if not isinstance(st, dict) or not st:
                             return True
-                        failed = int(st.get("failed_types") or 0) > 0
+                        failed = _int_or_default(st.get("failed_types"), 0) > 0
                         if not failed:
                             return False
                         raw_complete, raw_evidence = _required_raw_snapshot_complete(day)
@@ -711,7 +771,7 @@ class DataUpdateSchedulerHandlersMixin:
                         lookback = 5
                         days = prev_candidates[-lookback:] if prev_candidates else []
                         ok = 0
-                        results: list[dict[str, Any]] = []
+                        results: JsonRows = []
                         for d in days:
                             rr = svc.download_single_day(
                                 date=d,
@@ -719,10 +779,9 @@ class DataUpdateSchedulerHandlersMixin:
                                 force=True,
                                 post_process_symbol=True,
                             )
-                            results.append(rr)
-                            if rr.get("status") == "completed" and all(
-                                x.get("status") == "success" for x in rr.get("results", [])
-                            ):
+                            rr_meta = _as_dict(rr)
+                            results.append(rr_meta)
+                            if _download_day_completed(rr_meta):
                                 ok += 1
                         auto_weekly.update(
                             {
@@ -755,9 +814,9 @@ class DataUpdateSchedulerHandlersMixin:
                     st = status_mgr.get_today_status(prev_day)
                     prev_failed = True
                     if isinstance(st, dict):
-                        prev_failed = int(st.get("failed_types") or 0) > 0
+                        prev_failed = _int_or_default(st.get("failed_types"), 0) > 0
                     raw_complete = False
-                    raw_evidence: dict[str, Any] = {"checked": False}
+                    raw_evidence: JsonDict = {"checked": False}
                     if bool(prev_failed):
                         raw_complete, raw_evidence = _required_raw_snapshot_complete(prev_day)
                         if raw_complete:
@@ -778,9 +837,7 @@ class DataUpdateSchedulerHandlersMixin:
                             force=True,
                             post_process_symbol=True,
                         )
-                        prev_ok = r_prev.get("status") == "completed" and all(
-                            x.get("status") == "success" for x in r_prev.get("results", [])
-                        )
+                        prev_ok = _download_day_completed(_as_dict(r_prev))
                         prev_retry.update(
                             {
                                 "attempted": True,
@@ -850,8 +907,14 @@ class DataUpdateSchedulerHandlersMixin:
             # - Default is bounded to recent trading days only.
             if not targeted_daily_retry:
                 try:
-                    lookback_td = int(task.metadata.get("auto_repair_stock_daily_lookback_trading_days", 10) or 10)
-                    max_repair = int(task.metadata.get("auto_repair_stock_daily_max_repair_days", 5) or 5)
+                    lookback_td = _int_or_default(
+                        task.metadata.get("auto_repair_stock_daily_lookback_trading_days"),
+                        10,
+                    )
+                    max_repair = _int_or_default(
+                        task.metadata.get("auto_repair_stock_daily_max_repair_days"),
+                        5,
+                    )
                     enabled = task.metadata.get("auto_repair_stock_daily_enabled")
                     if enabled is None:
                         enabled = True
@@ -867,7 +930,8 @@ class DataUpdateSchedulerHandlersMixin:
                     )
                     task.metadata["stock_daily_snapshot_gap_repair"] = gap_diag
 
-                    if enabled and isinstance(gap_diag, dict) and str(today) in set(gap_diag.get("still_missing_after") or []):
+                    gap_diag_meta = _as_dict(gap_diag)
+                    if enabled and str(today) in _string_set(gap_diag_meta.get("still_missing_after")):
                         day_ok = False
                         raise RuntimeError(f"stock_daily snapshot still missing for today={today}")
                 except SCHEDULER_AUTO_REFRESH_BEST_EFFORT_EXCEPTIONS as exc:
@@ -890,8 +954,14 @@ class DataUpdateSchedulerHandlersMixin:
                     if enabled is None:
                         enabled = True
                     enabled = bool(enabled)
-                    max_repair = int(task.metadata.get("auto_repair_required_open_day_max_repair_days", 3) or 3)
-                    lookback_years = float(task.metadata.get("auto_repair_required_open_day_lookback_years", 0.2) or 0.2)
+                    max_repair = _int_or_default(
+                        task.metadata.get("auto_repair_required_open_day_max_repair_days"),
+                        3,
+                    )
+                    lookback_years = _float_or_default(
+                        task.metadata.get("auto_repair_required_open_day_lookback_years"),
+                        0.2,
+                    )
 
                     req_diag = svc.repair_recent_required_open_day_snapshot_gaps(
                         end_date=str(today),
@@ -903,7 +973,8 @@ class DataUpdateSchedulerHandlersMixin:
                     )
                     task.metadata["required_open_day_snapshot_gap_repair"] = req_diag
 
-                    miss_keys = set((req_diag or {}).get("missing_required_end_day_keys") or [])
+                    req_diag_meta = _as_dict(req_diag)
+                    miss_keys = _string_set(req_diag_meta.get("missing_required_end_day_keys"))
                     if enabled and miss_keys:
                         day_ok = False
                         raise RuntimeError(f"required open-day snapshots still missing for today={today}: {sorted(list(miss_keys))}")

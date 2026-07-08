@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from functools import lru_cache
@@ -49,6 +50,10 @@ _FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES = {
     "default_team_canonical": "team",
     "canonical_default_team": "team",
 }
+
+JsonDict = dict[str, object]
+
+
 def _safe_float(value: object, default: float) -> float:
     try:
         if not isinstance(value, (str, bytes, bytearray, int, float)):
@@ -58,8 +63,8 @@ def _safe_float(value: object, default: float) -> float:
         return float(default)
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return cast(dict[str, Any], value) if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> JsonDict:
+    return cast(JsonDict, value) if isinstance(value, dict) else {}
 
 
 def _safe_list(value: object) -> list[object]:
@@ -136,7 +141,7 @@ def _quantile(sorted_values: list[int], p: float) -> int | None:
     idx = int(round((len(sorted_values) - 1) * float(p)))
     idx = max(0, min(len(sorted_values) - 1, idx))
     return int(sorted_values[idx])
-def _summarize_int_distribution(values: list[int]) -> dict[str, Any]:
+def _summarize_int_distribution(values: list[int]) -> JsonDict:
     ordered = sorted(int(v) for v in values)
     if not ordered:
         return {"count": 0}
@@ -149,9 +154,11 @@ def _summarize_int_distribution(values: list[int]) -> dict[str, Any]:
         "max": int(ordered[-1]),
         "mean": float(sum(ordered) / len(ordered)),
     }
-def _collect_purchase_lots_from_position_detail(position_detail: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _collect_purchase_lots_from_position_detail(
+    position_detail: Mapping[str, object] | None,
+) -> list[JsonDict]:
     row = _safe_dict(position_detail)
-    out: list[dict[str, Any]] = []
+    out: list[JsonDict] = []
     purchase_lots = _safe_list(row.get("purchase_lots"))
     for lot in purchase_lots:
         if isinstance(lot, dict):
@@ -193,8 +200,8 @@ def _build_carry_forward_age_detail(
     *,
     as_of_date: str,
     symbol: str,
-    position_detail: dict[str, Any] | None,
-) -> dict[str, Any]:
+    position_detail: Mapping[str, object] | None,
+) -> JsonDict:
     lots = _collect_purchase_lots_from_position_detail(position_detail)
     if not lots:
         return {
@@ -233,7 +240,7 @@ def _build_carry_forward_age_detail(
             sum(_safe_float((lot or {}).get("quantity"), 0.0) for lot in lots if isinstance(lot, dict))
         ),
     }
-def _try_read_json(path: Path) -> dict[str, Any] | None:
+def _try_read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -241,11 +248,11 @@ def _try_read_json(path: Path) -> dict[str, Any] | None:
         return payload if isinstance(payload, dict) else None
     except TRADING_POLICY_READONLY_EXCEPTIONS:
         return None
-def _pick_score(meta: dict[str, Any] | None) -> float:
+def _pick_score(meta: Mapping[str, object] | None) -> float:
     """Pick a deterministic, comparable score from signal metadata."""
     picked = _pick_score_or_none(meta)
     return float(picked) if picked is not None else 0.0
-def _pick_score_or_none(meta: dict[str, Any] | None) -> float | None:
+def _pick_score_or_none(meta: Mapping[str, object] | None) -> float | None:
     """Pick a comparable score when the signal explicitly provides one."""
     m = meta or {}
     # Contract: `policy_entry_score` is the canonical score for TradingPolicy entry threshold
@@ -263,7 +270,7 @@ def _is_continuation_take_profit_slowdown_eligible(
     take_profit_slowdown_signal: bool,
 ) -> bool:
     return str(tier) == CONTINUATION_POLICY_STRONG_TIER and bool(take_profit_slowdown_signal)
-def _default_policy_config() -> dict[str, Any]:
+def _default_policy_config() -> JsonDict:
     """Built-in deterministic baseline used when no override is supplied."""
     return {
         "schema_version": 1,
@@ -311,9 +318,9 @@ def _default_policy_config() -> dict[str, Any]:
             },
         },
     }
-def _load_policy_config() -> tuple[dict[str, Any], dict[str, Any]]:
+def _load_policy_config() -> tuple[JsonDict, JsonDict]:
     """Load policy config from SSOT json. Missing file uses built-in baseline defaults."""
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "status": "skipped",
         "path": str(SSOT_POLICY_CONFIG_PATH).replace("\\", "/"),
     }
@@ -331,8 +338,8 @@ def _load_policy_config() -> tuple[dict[str, Any], dict[str, Any]]:
         diag["reason"] = f"load_error:{exc}"
         return _default_policy_config(), diag
 def _infer_risk_level_from_market_regime(
-    market_regime_evidence: dict[str, Any] | None,
-) -> tuple[str | None, str | None, dict[str, Any]]:
+    market_regime_evidence: Mapping[str, object] | None,
+) -> tuple[str | None, str | None, JsonDict]:
     evidence = market_regime_evidence if isinstance(market_regime_evidence, dict) else {}
     read = (
         dict(evidence.get("position_cap_4_state_read") or {})
@@ -358,11 +365,11 @@ def _infer_risk_level_from_market_regime(
     }
     return risk_level, "market_regime_4state", diag
 def _infer_risk_level(
-    market_env: dict[str, Any] | None,
+    market_env: Mapping[str, object] | None,
     *,
-    behavior_gate: dict[str, Any] | None = None,
-    market_regime_evidence: dict[str, Any] | None = None,
-) -> tuple[str, str, dict[str, Any]]:
+    behavior_gate: Mapping[str, object] | None = None,
+    market_regime_evidence: Mapping[str, object] | None = None,
+) -> tuple[str, str, JsonDict]:
     e = market_env or {}
     gate = behavior_gate if isinstance(behavior_gate, dict) else evaluate_market_env_behavior_gate(e)
     regime_risk_level, regime_source, regime_diag = _infer_risk_level_from_market_regime(market_regime_evidence)
@@ -390,18 +397,14 @@ class TradingPolicyExecutionConfig(Protocol):
 
 def _build_market_fact_shadow_advice(
     *,
-    market_regime_evidence: dict[str, Any] | None,
+    market_regime_evidence: Mapping[str, object] | None,
     params: TradingPolicyParams,
-) -> dict[str, Any]:
-    evidence = market_regime_evidence if isinstance(market_regime_evidence, dict) else {}
-    multi = (
-        dict(evidence.get("multi_index_readonly_state") or {})
-        if isinstance(evidence.get("multi_index_readonly_state"), dict)
-        else {}
-    )
+) -> JsonDict:
+    evidence = _safe_dict(market_regime_evidence)
+    multi = _safe_dict(evidence.get("multi_index_readonly_state"))
     if not multi and isinstance(evidence.get("multi_index_read"), dict):
-        multi = dict(evidence.get("multi_index_read") or {})
-    base: dict[str, Any] = {
+        multi = _safe_dict(evidence.get("multi_index_read"))
+    base: JsonDict = {
         "schema_version": "trading_policy_market_fact_shadow_advice_v1",
         "status": "skipped",
         "reason": "market_index_risk_facts_missing",
@@ -413,23 +416,11 @@ def _build_market_fact_shadow_advice(
     }
     if not multi:
         return base
-    avg_returns = dict(multi.get("avg_returns") or {}) if isinstance(multi.get("avg_returns"), dict) else {}
-    avg_drawdowns = (
-        dict(multi.get("avg_drawdowns") or {})
-        if isinstance(multi.get("avg_drawdowns"), dict)
-        else {}
-    )
-    avg_volatility = (
-        dict(multi.get("avg_volatility") or {})
-        if isinstance(multi.get("avg_volatility"), dict)
-        else {}
-    )
-    avg_amount_percentiles = (
-        dict(multi.get("avg_amount_percentiles") or {})
-        if isinstance(multi.get("avg_amount_percentiles"), dict)
-        else {}
-    )
-    fact_values = {
+    avg_returns = _safe_dict(multi.get("avg_returns"))
+    avg_drawdowns = _safe_dict(multi.get("avg_drawdowns"))
+    avg_volatility = _safe_dict(multi.get("avg_volatility"))
+    avg_amount_percentiles = _safe_dict(multi.get("avg_amount_percentiles"))
+    fact_values: JsonDict = {
         "ret_3d": _safe_float_or_none(avg_returns.get("ret_3d")),
         "ret_10d": _safe_float_or_none(avg_returns.get("ret_10d")),
         "ret_20d": _safe_float_or_none(avg_returns.get("ret_20d")),
@@ -546,11 +537,11 @@ def _build_market_fact_shadow_advice(
     }
 def _build_market_fact_shadow_advice_v2(
     *,
-    market_fact_shadow_advice_v1: dict[str, Any] | None,
+    market_fact_shadow_advice_v1: Mapping[str, object] | None,
     params: TradingPolicyParams,
-) -> dict[str, Any]:
-    v1 = market_fact_shadow_advice_v1 if isinstance(market_fact_shadow_advice_v1, dict) else {}
-    base: dict[str, Any] = {
+) -> JsonDict:
+    v1 = _safe_dict(market_fact_shadow_advice_v1)
+    base: JsonDict = {
         "schema_version": "trading_policy_market_fact_shadow_advice_v2",
         "status": "skipped",
         "reason": "market_index_risk_facts_missing",
@@ -569,11 +560,11 @@ def _build_market_fact_shadow_advice_v2(
             }
         )
         if isinstance(v1.get("missing_fields"), list):
-            base["missing_fields"] = list(v1.get("missing_fields") or [])
+            base["missing_fields"] = _safe_list(v1.get("missing_fields"))
         if isinstance(v1.get("input_facts"), dict):
-            base["input_facts"] = dict(v1.get("input_facts") or {})
+            base["input_facts"] = _safe_dict(v1.get("input_facts"))
         return base
-    fact_values = dict(v1.get("input_facts") or {}) if isinstance(v1.get("input_facts"), dict) else {}
+    fact_values = _safe_dict(v1.get("input_facts"))
     required = {
         "ret_3d",
         "ret_10d",
@@ -597,16 +588,16 @@ def _build_market_fact_shadow_advice_v2(
             }
         )
         return base
-    ret3 = float(fact_values["ret_3d"])
-    ret10 = float(fact_values["ret_10d"])
-    ret20 = float(fact_values["ret_20d"])
-    ret60 = float(fact_values["ret_60d"])
-    drawdown20 = float(fact_values["drawdown_20d"])
-    drawdown60 = float(fact_values["drawdown_60d"])
-    volatility20 = float(fact_values["volatility_20d"])
-    volatility60 = float(fact_values["volatility_60d"])
-    amount20 = float(fact_values["amount_percentile_20d"])
-    amount60 = float(fact_values["amount_percentile_60d"])
+    ret3 = _safe_float(fact_values.get("ret_3d"), 0.0)
+    ret10 = _safe_float(fact_values.get("ret_10d"), 0.0)
+    ret20 = _safe_float(fact_values.get("ret_20d"), 0.0)
+    ret60 = _safe_float(fact_values.get("ret_60d"), 0.0)
+    drawdown20 = _safe_float(fact_values.get("drawdown_20d"), 0.0)
+    drawdown60 = _safe_float(fact_values.get("drawdown_60d"), 0.0)
+    volatility20 = _safe_float(fact_values.get("volatility_20d"), 0.0)
+    volatility60 = _safe_float(fact_values.get("volatility_60d"), 0.0)
+    amount20 = _safe_float(fact_values.get("amount_percentile_20d"), 0.0)
+    amount60 = _safe_float(fact_values.get("amount_percentile_60d"), 0.0)
     recovery_support = bool(ret20 >= 0.03 and drawdown20 >= -0.02 and amount20 >= 0.60)
     repair_guard = bool(recovery_support or (ret60 > 0.03 and volatility20 < 0.018 and volatility60 < 0.020))
     severe_trend = bool(ret3 <= -0.01 and ret10 <= -0.03 and ret20 <= -0.04 and ret60 <= 0.0)
@@ -682,13 +673,13 @@ def _build_market_fact_shadow_advice_v2(
     }
 def _build_market_fact_attack_quality_shadow_v3(
     *,
-    market_regime_evidence: dict[str, Any] | None,
-    market_fact_shadow_advice_v1: dict[str, Any] | None,
+    market_regime_evidence: Mapping[str, object] | None,
+    market_fact_shadow_advice_v1: Mapping[str, object] | None,
     params: TradingPolicyParams,
-) -> dict[str, Any]:
-    evidence = market_regime_evidence if isinstance(market_regime_evidence, dict) else {}
-    v1 = market_fact_shadow_advice_v1 if isinstance(market_fact_shadow_advice_v1, dict) else {}
-    base: dict[str, Any] = {
+) -> JsonDict:
+    evidence = _safe_dict(market_regime_evidence)
+    v1 = _safe_dict(market_fact_shadow_advice_v1)
+    base: JsonDict = {
         "schema_version": "trading_policy_market_fact_attack_quality_shadow_v3",
         "status": "skipped",
         "reason": "market_index_risk_facts_missing",
@@ -707,11 +698,11 @@ def _build_market_fact_attack_quality_shadow_v3(
             }
         )
         if isinstance(v1.get("missing_fields"), list):
-            base["missing_fields"] = list(v1.get("missing_fields") or [])
+            base["missing_fields"] = _safe_list(v1.get("missing_fields"))
         if isinstance(v1.get("input_facts"), dict):
-            base["input_facts"] = dict(v1.get("input_facts") or {})
+            base["input_facts"] = _safe_dict(v1.get("input_facts"))
         return base
-    fact_values = dict(v1.get("input_facts") or {}) if isinstance(v1.get("input_facts"), dict) else {}
+    fact_values = _safe_dict(v1.get("input_facts"))
     required = {
         "ret_3d",
         "ret_10d",
@@ -733,29 +724,21 @@ def _build_market_fact_attack_quality_shadow_v3(
             }
         )
         return base
-    position_read = (
-        dict(evidence.get("position_cap_4_state_read") or {})
-        if isinstance(evidence.get("position_cap_4_state_read"), dict)
-        else {}
-    )
-    multi = (
-        dict(evidence.get("multi_index_readonly_state") or {})
-        if isinstance(evidence.get("multi_index_readonly_state"), dict)
-        else {}
-    )
+    position_read = _safe_dict(evidence.get("position_cap_4_state_read"))
+    multi = _safe_dict(evidence.get("multi_index_readonly_state"))
     if not multi and isinstance(evidence.get("multi_index_read"), dict):
-        multi = dict(evidence.get("multi_index_read") or {})
+        multi = _safe_dict(evidence.get("multi_index_read"))
     bucket_4_state = _safe_str(position_read.get("bucket_4_state"), _safe_str(multi.get("bucket_4_state"), "unknown")).lower()
     if bucket_4_state not in {"strong", "normal", "short_risk", "extreme_risk"}:
         bucket_4_state = "unknown"
-    ret3 = float(fact_values["ret_3d"])
-    ret10 = float(fact_values["ret_10d"])
-    ret20 = float(fact_values["ret_20d"])
-    ret60 = float(fact_values["ret_60d"])
-    drawdown20 = float(fact_values["drawdown_20d"])
-    volatility20 = float(fact_values["volatility_20d"])
-    amount20 = float(fact_values["amount_percentile_20d"])
-    amount60 = float(fact_values["amount_percentile_60d"])
+    ret3 = _safe_float(fact_values.get("ret_3d"), 0.0)
+    ret10 = _safe_float(fact_values.get("ret_10d"), 0.0)
+    ret20 = _safe_float(fact_values.get("ret_20d"), 0.0)
+    ret60 = _safe_float(fact_values.get("ret_60d"), 0.0)
+    drawdown20 = _safe_float(fact_values.get("drawdown_20d"), 0.0)
+    volatility20 = _safe_float(fact_values.get("volatility_20d"), 0.0)
+    amount20 = _safe_float(fact_values.get("amount_percentile_20d"), 0.0)
+    amount60 = _safe_float(fact_values.get("amount_percentile_60d"), 0.0)
     amount_best = float(max(amount20, amount60))
     attack_support = bool(
         bucket_4_state in {"strong", "normal"}
@@ -880,7 +863,7 @@ def _build_market_fact_attack_quality_shadow_v3(
             "stop_condition": "v3_must_improve_cash_deployment_without_material_drawdown_or_turnover_harm",
         },
     }
-def _load_structure_intent_fullscope_map() -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+def _load_structure_intent_fullscope_map() -> tuple[dict[str, JsonDict], JsonDict]:
     payload = _try_read_json(STRUCTURE_INTENT_FULLSCOPE_LAST_PATH)
     if not isinstance(payload, dict):
         return {}, {
@@ -899,7 +882,7 @@ def _load_structure_intent_fullscope_map() -> tuple[dict[str, dict[str, Any]], d
     latest = _safe_dict(windows[-1])
     symbol_map = _safe_dict(latest.get("symbol_readout_map"))
     return (
-        {str(sym): dict(row) for sym, row in symbol_map.items() if isinstance(row, dict)},
+        {str(sym): _safe_dict(row) for sym, row in symbol_map.items() if isinstance(row, dict)},
         {
             "status": str(latest.get("status") or payload.get("status") or ""),
             "trade_date": str(latest.get("trade_date") or ""),
@@ -909,7 +892,7 @@ def _load_structure_intent_fullscope_map() -> tuple[dict[str, dict[str, Any]], d
             "formal_use_allowed": bool(payload.get("formal_use_allowed", False)),
         },
     )
-def _load_market_breadth_read() -> dict[str, Any]:
+def _load_market_breadth_read() -> JsonDict:
     payload = _try_read_json(MARKET_BREADTH_LAST_PATH)
     if not isinstance(payload, dict):
         return {
@@ -1137,8 +1120,8 @@ def derive_policy_params(
     policy_config_override: dict[str, Any] | None = None,
 ) -> tuple[TradingPolicyParams, dict[str, Any], dict[str, Any]]:
     if isinstance(policy_config_override, dict) and policy_config_override:
-        cfg = dict(policy_config_override)
-        cfg_diag = {"status": "success", "reason": "override"}
+        cfg = _safe_dict(policy_config_override)
+        cfg_diag: JsonDict = {"status": "success", "reason": "override"}
     else:
         cfg, cfg_diag = _load_policy_config()
     policy_version = _safe_str(cfg.get("policy_version"), "tp_policy_v1_formal_20260522")
@@ -1148,9 +1131,8 @@ def derive_policy_params(
         behavior_gate=behavior_gate,
         market_regime_evidence=market_regime_evidence,
     )
-    defaults = cfg.get("risk_level_defaults") if isinstance(cfg.get("risk_level_defaults"), dict) else {}
-    bucket = defaults.get(risk_level) if isinstance(defaults, dict) else None
-    bucket = bucket if isinstance(bucket, dict) else {}
+    defaults = _safe_dict(cfg.get("risk_level_defaults"))
+    bucket = _safe_dict(defaults.get(risk_level))
     ladder_raw = cfg.get("take_profit_ladder")
     ladder: list[dict[str, float]] = []
     if isinstance(ladder_raw, list):
@@ -1743,27 +1725,24 @@ def apply_trading_policy(
         for sym in list((stop_loss_diag.get("applied_symbols") if isinstance(stop_loss_diag, dict) else []) or [])
         if str(sym).strip()
     }
-    idle_cfg_for_budget = raw_cfg.get("idle_cash_deployment") if isinstance(raw_cfg, dict) else None
-    if not isinstance(idle_cfg_for_budget, dict):
-        idle_cfg_for_budget = (_default_policy_config().get("idle_cash_deployment") or {})
+    idle_cfg_raw = raw_cfg.get("idle_cash_deployment") if isinstance(raw_cfg, dict) else None
+    idle_cfg_for_budget: JsonDict = (
+        _safe_dict(idle_cfg_raw)
+        if isinstance(idle_cfg_raw, dict)
+        else _safe_dict(_default_policy_config().get("idle_cash_deployment"))
+    )
     # Exposure budget derived from target cash ratio and hard safety buffers.
     cfg_target_exposure = _safe_float(getattr(cfg, "target_gross_exposure", 1.0), 1.0)
     min_cash_buffer = float(
         min(0.95, max(0.0, _safe_float(idle_cfg_for_budget.get("min_cash_buffer_ratio"), 0.10)))
     )
     target_cash_ratio_effective = float(max(float(params.target_cash_ratio), float(min_cash_buffer)))
-    exposure_caps_raw = (
-        idle_cfg_for_budget.get("max_gross_exposure_by_risk")
-        if isinstance(idle_cfg_for_budget.get("max_gross_exposure_by_risk"), dict)
-        else {}
-    )
+    exposure_caps_raw = _safe_dict(idle_cfg_for_budget.get("max_gross_exposure_by_risk"))
     exposure_cap_by_risk = float(
         min(1.0, max(0.0, _safe_float((exposure_caps_raw or {}).get(params.risk_level), 1.0)))
     )
-    reserve_release_raw = (
+    reserve_release_raw = _safe_dict(
         idle_cfg_for_budget.get("reserve_release_extra_gross_exposure_by_risk")
-        if isinstance(idle_cfg_for_budget.get("reserve_release_extra_gross_exposure_by_risk"), dict)
-        else {}
     )
     reserve_release_extra_cap = float(
         min(1.0, max(0.0, _safe_float((reserve_release_raw or {}).get(params.risk_level), 0.0)))
@@ -2142,11 +2121,7 @@ def apply_trading_policy(
         enabled = bool(idle_cfg.get("enabled", True))
         min_gap = float(min(1.0, max(0.0, _safe_float(idle_cfg.get("min_cash_ratio_above_target"), 0.15))))
         deploy_fraction = float(min(1.0, max(0.0, _safe_float(idle_cfg.get("deployment_fraction"), 0.50))))
-        max_buy_cap_by_risk_raw = (
-            idle_cfg.get("max_daily_turnover_buy_cap_by_risk")
-            if isinstance(idle_cfg.get("max_daily_turnover_buy_cap_by_risk"), dict)
-            else {}
-        )
+        max_buy_cap_by_risk_raw = _safe_dict(idle_cfg.get("max_daily_turnover_buy_cap_by_risk"))
         max_buy_cap_default = _safe_float(idle_cfg.get("max_daily_turnover_buy_cap"), 0.50)
         max_buy_cap_raw = _safe_float(
             (max_buy_cap_by_risk_raw or {}).get(params.risk_level),

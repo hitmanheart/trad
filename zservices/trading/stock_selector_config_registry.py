@@ -12,10 +12,10 @@ from __future__ import annotations
 import json
 import os
 import pickle
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from functools import cache
 from pathlib import Path
-from typing import Any
 
 from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_DESIGN_VERSION,
@@ -42,6 +42,7 @@ _SELECTOR_EXPLANATION_METADATA_KEYS = (
     "feature_scope_details_by_trader",
     "effective_feature_cols_by_trader",
 )
+JsonDict = dict[str, object]
 
 
 def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
@@ -53,7 +54,7 @@ def _is_valid_style_fit_shadow_status(status: str | None) -> bool:
     )
 
 
-def _extract_valid_style_fit_shadow_metadata(metadata: dict[str, Any] | None) -> dict[str, str] | None:
+def _extract_valid_style_fit_shadow_metadata(metadata: Mapping[str, object] | None) -> dict[str, str] | None:
     meta = dict(metadata or {})
     source_mode = str(meta.get("style_fit_source_mode") or "").strip().lower()
     if source_mode != "supervised":
@@ -80,7 +81,7 @@ def _extract_valid_style_fit_shadow_metadata(metadata: dict[str, Any] | None) ->
     }
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
+def _read_json_dict(path: Path) -> JsonDict:
     try:
         if not path.exists() or not path.is_file():
             return {}
@@ -90,11 +91,15 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _as_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -150,7 +155,7 @@ def _runtime_relative_path(*, base_dir: str | Path, path: Path) -> str:
         return path.as_posix()
 
 
-def _resolve_style_fit_shadow_metadata(*, manifest: dict[str, Any], selector_version_id: str) -> dict[str, str]:
+def _resolve_style_fit_shadow_metadata(*, manifest: Mapping[str, object], selector_version_id: str) -> dict[str, str]:
     source_mode = str(manifest.get("style_fit_source_mode") or _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE).strip().lower() or _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE
     if source_mode != "supervised":
         source_mode = _STYLE_FIT_SHADOW_DEFAULT_SOURCE_MODE
@@ -188,11 +193,11 @@ def _resolve_style_fit_shadow_metadata(*, manifest: dict[str, Any], selector_ver
     }
 
 
-def _style_fit_shadow_metadata_complete(metadata: dict[str, Any]) -> bool:
+def _style_fit_shadow_metadata_complete(metadata: Mapping[str, object]) -> bool:
     return all(str(metadata.get(key) or "").strip() for key in _STYLE_FIT_SHADOW_METADATA_KEYS)
 
 
-def _selector_model_matrix_metadata_complete(metadata: dict[str, Any]) -> bool:
+def _selector_model_matrix_metadata_complete(metadata: Mapping[str, object]) -> bool:
     return (
         isinstance(metadata.get("shared_selector_base"), dict)
         and isinstance(metadata.get("per_trader_overrides"), dict)
@@ -200,7 +205,7 @@ def _selector_model_matrix_metadata_complete(metadata: dict[str, Any]) -> bool:
     )
 
 
-def _selector_explanation_metadata_complete(metadata: dict[str, Any]) -> bool:
+def _selector_explanation_metadata_complete(metadata: Mapping[str, object]) -> bool:
     return all(isinstance(metadata.get(key), dict) for key in _SELECTOR_EXPLANATION_METADATA_KEYS)
 
 
@@ -234,17 +239,17 @@ def _load_model_feature_cols(
 def _build_selector_explanation_metadata(
     *,
     base_dir: str | Path,
-    manifest: dict[str, Any],
-    model_paths_by_trader: dict[str, Any],
-    feature_scope_by_trader: dict[str, Any],
-    feature_scope_signature_by_trader: dict[str, Any],
-    current_metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    manifest: Mapping[str, object],
+    model_paths_by_trader: Mapping[str, object],
+    feature_scope_by_trader: Mapping[str, object],
+    feature_scope_signature_by_trader: Mapping[str, object],
+    current_metadata: Mapping[str, object] | None = None,
+) -> JsonDict:
     current_meta = dict(current_metadata or {})
     raw_manifest_details = _as_dict(manifest.get("feature_scope_details_by_trader"))
     current_details = _as_dict(current_meta.get("feature_scope_details_by_trader"))
     current_effective = _as_dict(current_meta.get("effective_feature_cols_by_trader"))
-    feature_scope_details_by_trader: dict[str, dict[str, Any]] = {}
+    feature_scope_details_by_trader: dict[str, JsonDict] = {}
     effective_feature_cols_by_trader: dict[str, list[str]] = {}
     for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
         trader_key = str(trader_type)
@@ -252,16 +257,17 @@ def _build_selector_explanation_metadata(
         current_detail = dict(_as_dict(current_details.get(trader_key)))
         detail = dict(current_detail)
         detail.update(manifest_detail)
+        model_path_value = model_paths_by_trader.get(trader_key)
         feature_cols = _load_model_feature_cols(
             base_dir=base_dir,
-            model_path=model_paths_by_trader.get(trader_key),
+            model_path=model_path_value if isinstance(model_path_value, (str, Path)) else None,
         )
         if not feature_cols:
-            feature_cols = [str(col) for col in list(detail.get("feature_cols") or []) if str(col)]
+            feature_cols = [str(col) for col in _as_list(detail.get("feature_cols")) if str(col)]
         if not feature_cols:
             feature_cols = [
                 str(col)
-                for col in list(current_effective.get(trader_key) or [])
+                for col in _as_list(current_effective.get(trader_key))
                 if str(col)
             ]
         detail["scope_id"] = str(
@@ -273,13 +279,13 @@ def _build_selector_explanation_metadata(
             or STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID
         )
         detail["excluded_feature_groups"] = [
-            str(item) for item in list(detail.get("excluded_feature_groups") or []) if str(item)
+            str(item) for item in _as_list(detail.get("excluded_feature_groups")) if str(item)
         ]
         detail["excluded_features"] = [
-            str(item) for item in list(detail.get("excluded_features") or []) if str(item)
+            str(item) for item in _as_list(detail.get("excluded_features")) if str(item)
         ]
         detail["resolved_excluded_feature_names"] = [
-            str(item) for item in list(detail.get("resolved_excluded_feature_names") or []) if str(item)
+            str(item) for item in _as_list(detail.get("resolved_excluded_feature_names")) if str(item)
         ]
         detail["feature_cols"] = list(feature_cols)
         detail["fit_reason"] = str(detail.get("fit_reason") or "").strip()
@@ -295,25 +301,25 @@ def _build_selector_explanation_metadata(
 
 def _build_selector_model_matrix_metadata(
     *,
-    model_paths_by_trader: dict[str, Any],
-    feature_scope_by_trader: dict[str, Any],
-    feature_scope_signature_by_trader: dict[str, Any],
-    label_version_by_trader: dict[str, Any],
+    model_paths_by_trader: Mapping[str, object],
+    feature_scope_by_trader: Mapping[str, object],
+    feature_scope_signature_by_trader: Mapping[str, object],
+    label_version_by_trader: Mapping[str, object],
     training_profile_id: str,
     feature_set_version: str,
     label_family_version: str,
     target_traders: set[str] | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     targets = set(target_traders or set())
-    shared_selector_base: dict[str, Any] = {
+    shared_selector_base: JsonDict = {
         "selector_engine": "lgbm_ranker",
         "feature_scope_id": STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
         "training_profile_id": str(training_profile_id or ""),
         "feature_set_version": str(feature_set_version or ""),
         "label_family_version": str(label_family_version or ""),
     }
-    selector_model_matrix_by_trader: dict[str, dict[str, Any]] = {}
-    per_trader_overrides: dict[str, dict[str, Any]] = {}
+    selector_model_matrix_by_trader: dict[str, JsonDict] = {}
+    per_trader_overrides: dict[str, JsonDict] = {}
     shared_traders: list[str] = []
     for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
         trader_key = str(trader_type)
@@ -391,7 +397,7 @@ def _write_style_fit_shadow_metadata_to_manifest(
     *,
     base_dir: str | Path,
     manifest_path: str | Path | None,
-    shadow_metadata: dict[str, Any],
+    shadow_metadata: Mapping[str, object],
 ) -> None:
     path = _resolve_path_from_base(base_dir=base_dir, raw=manifest_path)
     if path is None or not path.exists() or not path.is_file():
@@ -421,13 +427,13 @@ def _write_style_fit_shadow_metadata_to_manifest(
 
 
 def _resolve_current_style_fit_shadow_metadata(
-    current: dict[str, Any],
+    current: Mapping[str, object],
     *,
     base_dir: str | Path,
-    history: list[dict[str, Any]] | None = None,
+    history: Sequence[Mapping[str, object]] | None = None,
 ) -> dict[str, str]:
     metadata = _as_dict(current.get("metadata"))
-    seed: dict[str, Any] = {}
+    seed: JsonDict = {}
     manifest_path = str(metadata.get("manifest_path") or "").strip()
     if manifest_path:
         resolved_manifest = _resolve_path_from_base(base_dir=base_dir, raw=manifest_path)
@@ -454,7 +460,7 @@ def _resolve_current_style_fit_shadow_metadata(
         fallback = _extract_valid_style_fit_shadow_metadata(metadata)
         if not fallback:
             for row in list(history or [])[::-1]:
-                row_meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+                row_meta = _as_dict(row.get("metadata"))
                 fallback = _extract_valid_style_fit_shadow_metadata(row_meta)
                 if fallback:
                     break
@@ -466,7 +472,7 @@ def _resolve_current_style_fit_shadow_metadata(
     return resolved
 
 
-def _target_traders_from_metadata(metadata: dict[str, Any]) -> set[str]:
+def _target_traders_from_metadata(metadata: Mapping[str, object]) -> set[str]:
     raw = metadata.get("targeted_adopt_trader_types")
     if not isinstance(raw, list):
         return set()
@@ -482,7 +488,7 @@ class StockSelectorConfigRegistry:
         safe = (env_tag or "global").replace("/", "_")
         return os.path.join(self.base_dir, f"stock_selector_registry__{safe}.json")
 
-    def _load(self, env_tag: str) -> dict[str, Any]:
+    def _load(self, env_tag: str) -> JsonDict:
         path = self._get_registry_path(env_tag)
         if not os.path.exists(path):
             return {}
@@ -490,7 +496,7 @@ class StockSelectorConfigRegistry:
             data = json.load(f)
         return data if isinstance(data, dict) else {}
 
-    def _save(self, env_tag: str, data: dict[str, Any]) -> None:
+    def _save(self, env_tag: str, data: Mapping[str, object]) -> None:
         path = self._get_registry_path(env_tag)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
@@ -514,7 +520,10 @@ class StockSelectorConfigRegistry:
         current = data.get("current")
         if isinstance(current, dict):
             metadata = _as_dict(current.get("metadata"))
-            history = data.get("history") if isinstance(data.get("history"), list) else []
+            history_raw = data.get("history")
+            history: list[JsonDict] = [
+                dict(row) for row in history_raw if isinstance(row, dict)
+            ] if isinstance(history_raw, list) else []
             resolved_shadow = _resolve_current_style_fit_shadow_metadata(
                 current,
                 base_dir=self.base_dir,
@@ -581,12 +590,12 @@ class StockSelectorConfigRegistry:
         if changed:
             self._save(env_tag, data)
 
-    def get_current(self, env_tag: str) -> dict[str, Any] | None:
+    def get_current(self, env_tag: str) -> JsonDict | None:
         data = self._load(env_tag)
         current = data.get("current")
         return current if isinstance(current, dict) else None
 
-    def get_history(self, env_tag: str) -> list[dict[str, Any]]:
+    def get_history(self, env_tag: str) -> list[JsonDict]:
         data = self._load(env_tag)
         history = data.get("history")
         if not isinstance(history, list):
@@ -598,9 +607,9 @@ class StockSelectorConfigRegistry:
         *,
         env_tag: str,
         version_id: str,
-        config: dict[str, Any],
-        metadata: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        config: Mapping[str, object],
+        metadata: Mapping[str, object] | None = None,
+    ) -> JsonDict:
         data = self._load(env_tag)
         history = data.get("history")
         if not isinstance(history, list):
@@ -610,7 +619,7 @@ class StockSelectorConfigRegistry:
             history.append(dict(current))
             if len(history) > 20:
                 history = history[-20:]
-        next_current = {
+        next_current: JsonDict = {
             "version_id": str(version_id),
             "config": dict(config or {}),
             "updated_at": datetime.now().isoformat(),
@@ -625,12 +634,12 @@ class StockSelectorConfigRegistry:
         self,
         *,
         env_tag: str,
-        manifest: dict[str, Any],
+        manifest: Mapping[str, object],
         manifest_path: str | None = None,
         version_id: str | None = None,
         note: str | None = None,
         target_trader_types: list[str] | tuple[str, ...] | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         if not isinstance(manifest, dict):
             raise ValueError("invalid_manifest")
         raw_models = manifest.get("models")
@@ -786,11 +795,11 @@ class StockSelectorConfigRegistry:
             "label_version_by_trader": dict(label_version_by_trader),
             "feature_scope_by_trader": dict(feature_scope_by_trader),
             "feature_scope_signature_by_trader": dict(feature_scope_signature_by_trader),
-            "shared_selector_base": dict(selector_matrix_metadata.get("shared_selector_base") or {}),
-            "per_trader_overrides": dict(selector_matrix_metadata.get("per_trader_overrides") or {}),
-            "selector_model_matrix_by_trader": dict(selector_matrix_metadata.get("selector_model_matrix_by_trader") or {}),
-            "feature_scope_details_by_trader": dict(selector_explanation_metadata.get("feature_scope_details_by_trader") or {}),
-            "effective_feature_cols_by_trader": dict(selector_explanation_metadata.get("effective_feature_cols_by_trader") or {}),
+            "shared_selector_base": _as_dict(selector_matrix_metadata.get("shared_selector_base")),
+            "per_trader_overrides": _as_dict(selector_matrix_metadata.get("per_trader_overrides")),
+            "selector_model_matrix_by_trader": _as_dict(selector_matrix_metadata.get("selector_model_matrix_by_trader")),
+            "feature_scope_details_by_trader": _as_dict(selector_explanation_metadata.get("feature_scope_details_by_trader")),
+            "effective_feature_cols_by_trader": _as_dict(selector_explanation_metadata.get("effective_feature_cols_by_trader")),
             "targeted_adopt_trader_types": sorted(target_traders),
             "scope_evidence_run_ids": list(scope_evidence_run_ids),
             "scope_decision_note": str(scope_decision_note),
@@ -831,14 +840,14 @@ def get_stock_selector_config_registry(*, bootstrap: bool = False) -> StockSelec
 
 
 def load_effective_stock_selector_config(
-    base_config: dict[str, Any], *, env_tag: str | None = None
-) -> tuple[dict[str, Any], str | None]:
+    base_config: Mapping[str, object], *, env_tag: str | None = None
+) -> tuple[JsonDict, str | None]:
     reg = get_stock_selector_config_registry(bootstrap=True)
     tag = str(env_tag or "global")
     reg.ensure_bootstrap_defaults(env_tag=tag)
     current = reg.get_current(tag) or {}
     version_id = current.get("version_id")
-    cfg = dict(base_config) if isinstance(base_config, dict) else {}
+    cfg = dict(base_config) if isinstance(base_config, Mapping) else {}
     current_cfg = current.get("config")
     if isinstance(current_cfg, dict):
         cfg.update(current_cfg)

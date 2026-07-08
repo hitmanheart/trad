@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any, SupportsIndex, SupportsInt
@@ -39,6 +40,8 @@ READONLY_MARKET_ENV_EXCEPTIONS = (
     KeyError,
     IndexError,
 )
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _int_or_default(value: object, default: int = 0) -> int:
@@ -104,8 +107,8 @@ def _resolve_active_market_env_version_id() -> str:
 def _load_market_env_service_for_version(
     *,
     version_id: str | None,
-    cache: dict[str, Any],
-) -> Any:
+    cache: dict[str, object],
+) -> object:
     cache_key = str(version_id or "__missing_active_model__")
     if cache_key in cache:
         return cache[cache_key]
@@ -131,9 +134,9 @@ def _build_market_env_preflight_summary(
     symbol_map: dict[str, pd.DataFrame],
     index_symbol: str,
     lookback_days: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     pointer_path = str(MARKET_ENV_DAILY_FACTS_LAST_PATH).replace("\\", "/")
-    summary = {
+    summary: JsonDict = {
         "ready": False,
         "status": "symbol_map_empty",
         "reason": "symbol_map_empty",
@@ -197,9 +200,9 @@ def _build_market_env_preflight_summary(
 
 def _reconcile_market_env_preflight_effective_state(
     *,
-    preflight: dict[str, Any] | None,
-    frame_diag: dict[str, Any] | None,
-) -> dict[str, Any]:
+    preflight: Mapping[str, object] | None,
+    frame_diag: Mapping[str, object] | None,
+) -> JsonDict:
     out = dict(preflight or {})
     diag = frame_diag if isinstance(frame_diag, dict) else {}
 
@@ -249,9 +252,9 @@ def _resolve_fine_market_env_feature_frame(
     market_env_lookback_days: int,
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
-) -> tuple[pd.DataFrame | None, dict[str, Any]]:
+) -> tuple[pd.DataFrame | None, JsonDict]:
     fine_frame = broad_market_env_frame
-    fine_frame_diag: dict[str, Any] = {"reused_broad_frame": False}
+    fine_frame_diag: JsonDict = {"reused_broad_frame": False}
     valid_fine_frames = [df for df in fine_map.values() if isinstance(df, pd.DataFrame) and not df.empty]
     fine_min_dt = (
         min(pd.Timestamp(df.index.min()).normalize() for df in valid_fine_frames if isinstance(df.index, pd.DatetimeIndex))
@@ -343,7 +346,7 @@ def _predict_market_env_feature_row(
         return dict(default_row)
 
 
-def _parse_market_env_probability_distribution(value: Any) -> dict[str, float] | None:
+def _parse_market_env_probability_distribution(value: object) -> dict[str, float] | None:
     raw = value
     if isinstance(raw, str):
         try:
@@ -447,7 +450,7 @@ def _ensure_raw_market_feature_columns(frame: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def _parse_market_breadth_history_day(path: Path, payload: dict[str, Any] | None = None) -> str:
+def _parse_market_breadth_history_day(path: Path, payload: Mapping[str, object] | None = None) -> str:
     payload = payload if isinstance(payload, dict) else {}
     raw = str(payload.get("source_trade_date") or payload.get("as_of_date") or "").strip()
     if not raw:
@@ -461,7 +464,7 @@ def _parse_market_breadth_history_day(path: Path, payload: dict[str, Any] | None
 def _load_raw_breadth_feature_frame(
     *,
     history_dir: str | Path = Path("runtime_data") / "market_breadth_daily_history",
-) -> tuple[pd.DataFrame, dict[str, Any]]:
+) -> tuple[pd.DataFrame, JsonDict]:
     from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_BREADTH_FEATURE_NAMES
 
     root = Path(history_dir)
@@ -471,7 +474,7 @@ def _load_raw_breadth_feature_frame(
             "raw_breadth_history_dir": root.as_posix(),
             "raw_breadth_rows": 0,
         }
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for path in sorted(root.glob("*_market_breadth_daily.json")):
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -589,7 +592,7 @@ def _build_market_env_feature_frame(
     index_df: pd.DataFrame,
     market_env_service: Any,
     lookback_days: int,
-) -> tuple[pd.DataFrame, dict[str, Any]]:
+) -> tuple[pd.DataFrame, JsonDict]:
     work = index_df.copy()
     trade_dates = _coerce_trade_date_series(work)
     work = work.assign(__trade_date__=trade_dates.values)
@@ -607,11 +610,11 @@ def _build_market_env_feature_frame(
             "active_model_loaded": False,
         }
     work = work.sort_values("__trade_date__").drop_duplicates(subset="__trade_date__", keep="last")
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     lookback = max(20, int(lookback_days))
     default_row = _build_market_env_default_feature_row()
     active_version_id = _resolve_active_market_env_version_id()
-    service_cache: dict[str, Any] = {}
+    service_cache: dict[str, object] = {}
     active_service = _load_market_env_service_for_version(
         version_id=active_version_id or None,
         cache=service_cache,
@@ -680,7 +683,7 @@ def _attach_market_env_feature_frame_to_symbol_map(
     probe_feature_names: list[str] | tuple[str, ...] | None = None,
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
-) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
+) -> tuple[dict[str, pd.DataFrame], JsonDict]:
     from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
         D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES,
@@ -690,7 +693,7 @@ def _attach_market_env_feature_frame_to_symbol_map(
     market_env_frame = _ensure_market_env_probability_feature_columns(market_env_frame)
     if bool(enable_market_env_raw_facts):
         market_env_frame = _ensure_raw_market_feature_columns(market_env_frame)
-    raw_breadth_diag: dict[str, Any] = {}
+    raw_breadth_diag: JsonDict = {}
     if bool(enable_market_env_raw_breadth):
         raw_breadth_frame, raw_breadth_diag = _load_raw_breadth_feature_frame()
         market_env_frame = _attach_raw_breadth_features(
@@ -768,7 +771,7 @@ def _build_market_env_feature_frame_for_symbol_map(
     lookback_days: int,
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
-) -> tuple[pd.DataFrame, dict[str, Any]]:
+) -> tuple[pd.DataFrame, JsonDict]:
     raw_fact_mode = bool(enable_market_env_raw_facts or enable_market_env_raw_breadth)
     valid_frames = [
         df for df in (symbol_map or {}).values() if isinstance(df, pd.DataFrame) and not df.empty

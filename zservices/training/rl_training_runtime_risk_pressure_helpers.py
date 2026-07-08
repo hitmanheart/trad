@@ -6,9 +6,23 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, SupportsFloat, SupportsIndex
 
 RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY = "formal_trading_policy_v1"
+
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _float_or_zero(value: object) -> float:
+    raw = value or 0.0
+    if isinstance(raw, str | SupportsFloat | SupportsIndex):
+        return float(raw)
+    raise TypeError(f"expected numeric risk pressure value, got {type(value).__name__}")
 
 
 def normalize_risk_pressure_semantics(value: object) -> str:
@@ -33,16 +47,16 @@ def build_risk_pressure_summary(
     positions: dict[str, float],
     avg_costs: dict[str, float],
     current_step: int,
-    slot_action_plans: list[dict[str, Any]],
+    slot_action_plans: Sequence[Mapping[str, object]],
     get_or_create_symbol_env_fn: Any,
     get_step_price_fn: Any,
     risk_pressure_semantics: str = RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY,
     evaluate_stop_loss_signal_fn: Any | None = None,
     get_close_series_fn: Any | None = None,
     get_market_env_label_fn: Any | None = None,
-) -> tuple[dict[str, Any], float]:
+) -> tuple[JsonDict, float]:
     semantics = normalize_risk_pressure_semantics(risk_pressure_semantics)
-    per_symbol: dict[str, Any] = {}
+    per_symbol: JsonDict = {}
     stop_loss_count = 0
     take_profit_count = 0
     reward_adjustment = 0.0
@@ -55,14 +69,14 @@ def build_risk_pressure_summary(
         current_price = get_step_price_fn(env=env, current_step=int(current_step), for_trade=True)
         if current_price <= 0.0:
             continue
-        formal_stop_loss: dict[str, Any] = {}
+        formal_stop_loss: JsonDict = {}
         if callable(evaluate_stop_loss_signal_fn):
             closes = (
                 get_close_series_fn(env=env, current_step=int(current_step), for_trade=True, lookback_days=60)
                 if callable(get_close_series_fn)
                 else None
             )
-            formal_stop_loss = dict(
+            formal_stop_loss = _dict_or_empty(
                 evaluate_stop_loss_signal_fn(
                     symbol=str(sym),
                     cost_price=float(avg_cost),
@@ -80,13 +94,13 @@ def build_risk_pressure_summary(
         else:
             signal = "hold"
         pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost)) if avg_cost > 0.0 else 0.0
-        action_plan = dict(slot_action_plans[slot_idx] or {}) if slot_idx < len(slot_action_plans) else {}
+        action_plan = _dict_or_empty(slot_action_plans[slot_idx]) if slot_idx < len(slot_action_plans) else {}
         slot_kind = str(action_plan.get("slot_action_kind") or "hold")
         current_position_ratio_raw = action_plan.get("current_position_ratio")
-        current_position_ratio = float(0.0 if current_position_ratio_raw is None else current_position_ratio_raw)
+        current_position_ratio = _float_or_zero(current_position_ratio_raw)
         target_position_ratio_raw = action_plan.get("target_position_ratio")
-        target_position_ratio = float(
-            current_position_ratio if target_position_ratio_raw is None else target_position_ratio_raw
+        target_position_ratio = (
+            current_position_ratio if target_position_ratio_raw is None else _float_or_zero(target_position_ratio_raw)
         )
         if current_position_ratio > 0.0:
             de_risk_ratio = float(
@@ -107,7 +121,7 @@ def build_risk_pressure_summary(
             response_quality = "holding_risk"
         else:
             response_quality = "adding_risk"
-        per_symbol[str(sym)] = {
+        symbol_summary: JsonDict = {
             "signal": str(signal),
             "avg_cost": float(avg_cost),
             "current_price": float(current_price),
@@ -120,7 +134,8 @@ def build_risk_pressure_summary(
             "risk_pressure_semantics": str(semantics),
         }
         if formal_stop_loss:
-            per_symbol[str(sym)]["formal_stop_loss"] = dict(formal_stop_loss)
+            symbol_summary["formal_stop_loss"] = dict(formal_stop_loss)
+        per_symbol[str(sym)] = symbol_summary
         if str(signal) == "stop_loss":
             stop_loss_count += 1
             if slot_kind == "sell":

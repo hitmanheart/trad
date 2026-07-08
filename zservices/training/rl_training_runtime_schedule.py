@@ -10,12 +10,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
 
 from share.utils.runtime_parse_utils import normalize_trader_type, safe_int, safe_str
 
 READONLY_SCHEDULE_EXCEPTIONS = (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _safe_int_value(value: object, default: int = 0) -> int:
@@ -23,18 +25,18 @@ def _safe_int_value(value: object, default: int = 0) -> int:
     return int(default if parsed is None else parsed)
 
 
-def _dict_at(row: object, key: str) -> dict[str, Any]:
-    if not isinstance(row, dict):
+def _dict_at(row: object, key: str) -> JsonDict:
+    if not isinstance(row, Mapping):
         return {}
     value = row.get(key)
-    return value if isinstance(value, dict) else {}
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
-def _list_at(row: object, key: str) -> list[Any]:
-    if not isinstance(row, dict):
+def _list_at(row: object, key: str) -> list[object]:
+    if not isinstance(row, Mapping):
         return []
     value = row.get(key)
-    return value if isinstance(value, list) else []
+    return list(value) if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)) else []
 
 
 def normalize_training_schedule_mode(raw: object) -> str:
@@ -46,8 +48,8 @@ def normalize_training_schedule_mode(raw: object) -> str:
     return "formal"
 
 
-def resolve_training_repeat_runs(*, metadata: dict[str, Any] | None, mode: str | None = None) -> int:
-    meta = metadata if isinstance(metadata, dict) else {}
+def resolve_training_repeat_runs(*, metadata: Mapping[str, object] | None, mode: str | None = None) -> int:
+    meta = metadata if isinstance(metadata, Mapping) else {}
     normalized_mode = normalize_training_schedule_mode(mode or meta.get("schedule_mode") or meta.get("mode"))
     mode_key = f"{normalized_mode}_repeat_runs"
     fallback = _safe_int_value(meta.get("repeat_runs"), 1)
@@ -55,8 +57,8 @@ def resolve_training_repeat_runs(*, metadata: dict[str, Any] | None, mode: str |
     return max(1, min(16, int(value)))
 
 
-def resolve_training_repeat_seed_stride(metadata: dict[str, Any] | None) -> int:
-    meta = metadata if isinstance(metadata, dict) else {}
+def resolve_training_repeat_seed_stride(metadata: Mapping[str, object] | None) -> int:
+    meta = metadata if isinstance(metadata, Mapping) else {}
     value = _safe_int_value(meta.get("repeat_seed_stride"), 1)
     return max(1, min(100_000, int(value)))
 
@@ -68,7 +70,7 @@ def normalize_repeat_selection_mode(raw: object) -> str:
     return "new_pool"
 
 
-def _has_explicit_same_pool_reuse_metadata(meta: dict[str, Any], normalized_mode: str) -> bool:
+def _has_explicit_same_pool_reuse_metadata(meta: Mapping[str, object], normalized_mode: str) -> bool:
     mode_key = f"{normalized_mode}_repeat_selection_mode"
     requested_mode = meta.get(mode_key)
     if requested_mode is None:
@@ -82,11 +84,11 @@ def _has_explicit_same_pool_reuse_metadata(meta: dict[str, Any], normalized_mode
 
 def resolve_training_repeat_selection_mode(
     *,
-    metadata: dict[str, Any] | None,
+    metadata: Mapping[str, object] | None,
     mode: str | None = None,
     repeat_index: int | None = None,
 ) -> str:
-    meta = metadata if isinstance(metadata, dict) else {}
+    meta = metadata if isinstance(metadata, Mapping) else {}
     normalized_mode = normalize_training_schedule_mode(mode or meta.get("schedule_mode") or meta.get("mode"))
     normalized_repeat_index = _safe_int_value(repeat_index, 1)
     if normalized_repeat_index <= 1 and _has_explicit_same_pool_reuse_metadata(meta, normalized_mode):
@@ -123,14 +125,14 @@ def build_training_repeat_metadata(
     *,
     trader_type: str,
     normalized_mode: str,
-    base_metadata: dict[str, Any],
+    base_metadata: Mapping[str, object],
     base_seed: int,
     repeat_index: int,
     repeat_total: int,
     repeat_seed_stride: int,
     repeat_selection_mode: str,
     repeat_group_id: str,
-) -> tuple[int, dict[str, Any]]:
+) -> tuple[int, JsonDict]:
     seed_offset = int((repeat_index - 1) * repeat_seed_stride)
     seed = int(base_seed + seed_offset)
     goal_summary = safe_str(base_metadata.get("schedule_goal_summary") or base_metadata.get("training_arrangement_goal"))
@@ -172,14 +174,14 @@ def build_training_repeat_plan(
     trader_type: str,
     mode: str,
     base_seed: int,
-    metadata: dict[str, Any] | None,
+    metadata: Mapping[str, object] | None,
     repeat_group_id: str,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     meta = dict(metadata or {})
     normalized_mode = normalize_training_schedule_mode(mode or meta.get("schedule_mode") or meta.get("mode"))
     repeat_runs = resolve_training_repeat_runs(metadata=meta, mode=normalized_mode)
     repeat_seed_stride = resolve_training_repeat_seed_stride(meta)
-    plan: list[dict[str, Any]] = []
+    plan: JsonRows = []
     for index in range(repeat_runs):
         repeat_selection_mode = resolve_training_repeat_selection_mode(
             metadata=meta,
@@ -201,7 +203,7 @@ def build_training_repeat_plan(
             {
                 "repeat_index": int(index + 1),
                 "repeat_total": int(repeat_runs),
-                "repeat_seed_offset": int(run_meta.get("repeat_seed_offset") or 0),
+                "repeat_seed_offset": _safe_int_value(run_meta.get("repeat_seed_offset"), 0),
                 "repeat_seed_stride": int(repeat_seed_stride),
                 "seed": int(seed),
                 "repeat_selection_mode": str(repeat_selection_mode),
@@ -222,8 +224,8 @@ def _coerce_float(v: object) -> float | None:
         return None
 
 
-def _extract_compare_summary(result: dict[str, Any] | None) -> dict[str, Any]:
-    payload = result if isinstance(result, dict) else {}
+def _extract_compare_summary(result: Mapping[str, object] | None) -> JsonDict:
+    payload = result if isinstance(result, Mapping) else {}
     metrics = _dict_at(payload, "metrics")
     compare = _dict_at(metrics, "compare")
     challenger = _dict_at(compare, "challenger_summary")
@@ -234,7 +236,7 @@ def _extract_compare_summary(result: dict[str, Any] | None) -> dict[str, Any]:
     return dict(fallback)
 
 
-def _read_manifest_metadata(manifest_path: str) -> dict[str, Any]:
+def _read_manifest_metadata(manifest_path: str) -> JsonDict:
     raw = str(safe_str(manifest_path))
     if not raw:
         return {}
@@ -253,7 +255,7 @@ def _read_manifest_metadata(manifest_path: str) -> dict[str, Any]:
     return dict(meta) if isinstance(meta, dict) else {}
 
 
-def _read_manifest_payload(manifest_path: str) -> dict[str, Any]:
+def _read_manifest_payload(manifest_path: str) -> JsonDict:
     raw = str(safe_str(manifest_path))
     if not raw:
         return {}
@@ -269,8 +271,8 @@ def _read_manifest_payload(manifest_path: str) -> dict[str, Any]:
     return dict(payload) if isinstance(payload, dict) else {}
 
 
-def _rehydrate_result_from_manifest(result: dict[str, Any] | None) -> dict[str, Any]:
-    payload = dict(result) if isinstance(result, dict) else {}
+def _rehydrate_result_from_manifest(result: Mapping[str, object] | None) -> JsonDict:
+    payload = dict(result) if isinstance(result, Mapping) else {}
     manifest_path = str(payload.get("manifest_path") or "")
     manifest = _read_manifest_payload(manifest_path)
     if not manifest:
@@ -321,9 +323,9 @@ def _rehydrate_result_from_manifest(result: dict[str, Any] | None) -> dict[str, 
 def build_repeat_candidate_report_from_training_result(
     *,
     trader_type: str,
-    result: dict[str, Any] | None,
+    result: Mapping[str, object] | None,
     continue_source_label: str = "repeat_previous_result",
-) -> dict[str, Any]:
+) -> JsonDict:
     payload = _rehydrate_result_from_manifest(result)
     compare_summary = _extract_compare_summary(payload)
     promotion = _dict_at(payload, "promotion_decision")
@@ -352,8 +354,8 @@ def build_repeat_candidate_report_from_training_result(
     }
 
 
-def extract_repeat_quality_gate_passed(result: dict[str, Any] | None) -> bool | None:
-    if not isinstance(result, dict):
+def extract_repeat_quality_gate_passed(result: Mapping[str, object] | None) -> bool | None:
+    if not isinstance(result, Mapping):
         return None
     result = _rehydrate_result_from_manifest(result)
     compare = _dict_at(_dict_at(result, "metrics"), "compare")
@@ -367,8 +369,8 @@ def extract_repeat_quality_gate_passed(result: dict[str, Any] | None) -> bool | 
     return None
 
 
-def extract_repeat_evidence_gate_passed(result: dict[str, Any] | None) -> bool | None:
-    if not isinstance(result, dict):
+def extract_repeat_evidence_gate_passed(result: Mapping[str, object] | None) -> bool | None:
+    if not isinstance(result, Mapping):
         return None
     result = _rehydrate_result_from_manifest(result)
     evidence = _dict_at(result, "evidence_gate")
@@ -381,15 +383,15 @@ def extract_repeat_evidence_gate_passed(result: dict[str, Any] | None) -> bool |
     return None
 
 
-def _repeat_result_payload(item: dict[str, Any]) -> dict[str, Any]:
+def _repeat_result_payload(item: Mapping[str, object]) -> JsonDict:
     result = _dict_at(item, "result")
     return _rehydrate_result_from_manifest(result if isinstance(result, dict) else {})
 
 
 def _build_repeat_candidate_rank(
     *,
-    item: dict[str, Any],
-    result: dict[str, Any],
+    item: Mapping[str, object],
+    result: Mapping[str, object],
 ) -> tuple[tuple[int, int, int, float, float, float], int, str, float | None]:
     run_id = str(safe_str(result.get("run_id")))
     candidate = build_repeat_candidate_report_from_training_result(
@@ -410,7 +412,7 @@ def _build_repeat_candidate_rank(
     )
     return (
         rank,
-        int(item.get("repeat_index") or 0),
+        _safe_int_value(item.get("repeat_index"), 0),
         str(run_id or ""),
         float(profitability_after_fee) if isinstance(profitability_after_fee, (int, float)) else None,
     )
@@ -418,12 +420,12 @@ def _build_repeat_candidate_rank(
 
 def summarize_training_repeat_results(
     *,
-    repeat_plan: list[dict[str, Any]] | None,
-    repeat_results: list[dict[str, Any]] | None,
+    repeat_plan: Sequence[Mapping[str, object]] | None,
+    repeat_results: Sequence[Mapping[str, object]] | None,
     primary_repeat_index: int = 1,
-) -> dict[str, Any]:
-    plan = [item for item in list(repeat_plan or []) if isinstance(item, dict)]
-    results = [item for item in list(repeat_results or []) if isinstance(item, dict)]
+) -> JsonDict:
+    plan = [item for item in list(repeat_plan or []) if isinstance(item, Mapping)]
+    results = [item for item in list(repeat_results or []) if isinstance(item, Mapping)]
     planned = int(len(plan))
     completed = int(len(results))
     first_plan = plan[0] if plan else {}
@@ -432,7 +434,7 @@ def summarize_training_repeat_results(
         (
             item
             for item in results
-            if int(item.get("repeat_index") or 0) == int(primary_repeat_index)
+            if _safe_int_value(item.get("repeat_index"), 0) == int(primary_repeat_index)
         ),
         (results[0] if results else {}),
     )
@@ -475,14 +477,17 @@ def summarize_training_repeat_results(
     return {
         "repeat_runs_planned": int(planned),
         "repeat_runs_completed": int(completed),
-        "repeat_seed_stride": int(first_plan.get("repeat_seed_stride") or 0),
+        "repeat_seed_stride": _safe_int_value(first_plan.get("repeat_seed_stride"), 0),
         "repeat_group_id": str(first_plan.get("repeat_group_id") or ""),
-        "base_seed": int(first_plan.get("seed") or 0) if first_plan else None,
-        "primary_repeat_index": int(primary.get("repeat_index") or (1 if results else primary_repeat_index)),
+        "base_seed": _safe_int_value(first_plan.get("seed"), 0) if first_plan else None,
+        "primary_repeat_index": _safe_int_value(
+            primary.get("repeat_index"),
+            1 if results else int(primary_repeat_index),
+        ),
         "primary_run_id": str(_dict_at(primary, "result").get("run_id") or "") if primary else "",
         "primary_repeat_selection_mode": normalize_repeat_selection_mode(primary.get("repeat_selection_mode")),
         "latest_run_id": str(_dict_at(latest, "result").get("run_id") or "") if latest else "",
-        "latest_repeat_index": int(latest.get("repeat_index") or 0) if latest else 0,
+        "latest_repeat_index": _safe_int_value(latest.get("repeat_index"), 0) if latest else 0,
         "latest_repeat_selection_mode": normalize_repeat_selection_mode(latest.get("repeat_selection_mode")),
         "best_repeat_index": int(best_repeat_index),
         "best_repeat_run_id": str(best_repeat_run_id),
@@ -498,9 +503,9 @@ def summarize_training_repeat_results(
 
 def resolve_canonical_repeat_result(
     *,
-    batch_node: dict[str, Any] | None,
-) -> dict[str, Any]:
-    node = batch_node if isinstance(batch_node, dict) else {}
+    batch_node: Mapping[str, object] | None,
+) -> JsonDict:
+    node = batch_node if isinstance(batch_node, Mapping) else {}
     result = _dict_at(node, "result")
     repeat_summary = _dict_at(node, "repeat_summary")
     repeat_results = _list_at(node, "repeat_results")
@@ -515,7 +520,7 @@ def resolve_canonical_repeat_result(
     return _rehydrate_result_from_manifest(result if isinstance(result, dict) else {})
 
 
-def _rank_repeat_candidate_report(node: dict[str, Any]) -> tuple[int, int, int, float, float, float, float]:
+def _rank_repeat_candidate_report(node: Mapping[str, object]) -> tuple[int, int, int, float, float, float, float]:
     metrics = _dict_at(node, "metrics")
     compare_score = _coerce_float(node.get("compare_score"))
     profitability_after_fee = _coerce_float(metrics.get("profitability_after_fee"))
@@ -534,11 +539,11 @@ def _rank_repeat_candidate_report(node: dict[str, Any]) -> tuple[int, int, int, 
 
 def merge_best_repeat_candidate_reports(
     *,
-    current_best: dict[str, dict[str, Any]],
-    candidate_reports: dict[str, dict[str, Any]],
+    current_best: Mapping[str, Mapping[str, object]],
+    candidate_reports: Mapping[str, Mapping[str, object]],
     best_source_label: str = "repeat_best_so_far",
-) -> dict[str, dict[str, Any]]:
-    merged: dict[str, dict[str, Any]] = {str(k): dict(v) for k, v in current_best.items() if isinstance(v, dict)}
+) -> dict[str, JsonDict]:
+    merged: dict[str, JsonDict] = {str(k): dict(v) for k, v in current_best.items() if isinstance(v, Mapping)}
     for trader, node in candidate_reports.items():
         if not isinstance(node, dict):
             continue
@@ -552,11 +557,11 @@ def merge_best_repeat_candidate_reports(
 
 def build_continue_overrides_from_candidate_reports(
     *,
-    trader_reports: dict[str, dict[str, Any]],
+    trader_reports: Mapping[str, Mapping[str, object]],
     repeat_selection_mode: str | None = None,
-) -> dict[str, dict[str, Any]]:
+) -> dict[str, JsonDict]:
     normalized_selection_mode = normalize_repeat_selection_mode(repeat_selection_mode)
-    overrides: dict[str, dict[str, Any]] = {}
+    overrides: dict[str, JsonDict] = {}
     for trader, node in trader_reports.items():
         if not isinstance(node, dict):
             continue
@@ -586,9 +591,9 @@ def build_continue_overrides_from_candidate_reports(
 def build_repeat_search_signature(
     *,
     repeat_seed: int,
-    continue_overrides: dict[str, dict[str, Any]],
+    continue_overrides: Mapping[str, Mapping[str, object]],
     repeat_selection_mode: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     artifact_map = {
         str(trader): str((node or {}).get("force_continue_artifact_id") or "")
         for trader, node in sorted((continue_overrides or {}).items())
@@ -617,8 +622,8 @@ def build_repeat_search_signature(
 
 def build_repeat_search_reuse_diagnostics(
     *,
-    repeat_reports: list[dict[str, Any]],
-) -> dict[str, Any]:
+    repeat_reports: Sequence[Mapping[str, object]],
+) -> JsonDict:
     if not repeat_reports:
         return {
             "duplicate_signature_count": 0,
@@ -628,7 +633,7 @@ def build_repeat_search_reuse_diagnostics(
             "summary_line": "当前没有 repeat 级搜索签名可分析。",
         }
     seen: dict[str, int] = {}
-    duplicate_signatures: list[dict[str, Any]] = []
+    duplicate_signatures: JsonRows = []
     same_seed_groups: dict[str, list[int]] = {}
     for node in repeat_reports:
         signature = _dict_at(node, "search_signature")

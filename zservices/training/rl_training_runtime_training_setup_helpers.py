@@ -6,17 +6,113 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, TypedDict
+
+import pandas as pd
+
+JsonDict = dict[str, object]
+
+
+class TrainingSetupContext(TypedDict):
+    meta: JsonDict
+    selection_fact: JsonDict
+    curriculum_plan: JsonDict
+    observation_contract: JsonDict
+    action_space_identity: JsonDict
+    broad_train_map_effective: dict[str, object]
+    fine_map_effective: dict[str, object]
+    holdout_map_effective: dict[str, object]
+
+
+class _BuildCurriculumWindowPlanFn(Protocol):
+    def __call__(
+        self,
+        *,
+        meta: Mapping[str, object],
+        window_days: int,
+        min_rows_required: int,
+    ) -> Mapping[str, object]: ...
+
+
+class _ClipSymbolMapToRecentWindowFn(Protocol):
+    def __call__(
+        self,
+        symbol_to_df: dict[str, pd.DataFrame],
+        *,
+        keep_days: int,
+        min_rows_required: int,
+    ) -> tuple[dict[str, pd.DataFrame], Mapping[str, object]]: ...
+
+
+class _BuildRuntimeObservationContractFn(Protocol):
+    def __call__(
+        self,
+        *,
+        enable_fundamental: bool,
+        enable_sector_features: bool,
+        enable_sector_weak_moneyflow_features: bool,
+        enable_sector_raw_facts: bool,
+        enable_cyq_features: bool,
+        enable_market_env_features: bool,
+        enable_market_env_probe_features: bool,
+        enable_market_env_raw_facts: bool,
+        enable_market_env_raw_breadth: bool,
+        enable_stock_behavior_features: bool,
+        enable_distribution_risk_candidate_features: bool,
+        env_family: str | None,
+        seat_symbol_count: int | None,
+        seat_target_position_buckets: list[float] | tuple[float, ...] | None,
+    ) -> Mapping[str, object]: ...
+
+
+class _BuildActionSpaceIdentityFn(Protocol):
+    def __call__(
+        self,
+        *,
+        env_family: str | None,
+        action_space_family: str | None,
+        target_position_buckets: list[float] | tuple[float, ...] | None,
+    ) -> Mapping[str, object]: ...
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, Iterable) and not isinstance(value, str | bytes | bytearray) else []
+
+
+def _int_or_default(value: object, default: int) -> int:
+    if isinstance(value, str | bytes | bytearray | SupportsInt | SupportsIndex):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return int(default)
+    return int(default)
+
+
+def _float_list_or_empty(value: object) -> list[float]:
+    out: list[float] = []
+    for item in _list_or_empty(value):
+        if not isinstance(item, str | SupportsFloat | SupportsIndex):
+            continue
+        try:
+            out.append(float(item))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    return out
 
 
 def build_training_setup_context(
     *,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     data_root: Path,
     runtime_dir: Path,
     tt: str,
-    fine_map: dict[str, Any],
+    fine_map: dict[str, pd.DataFrame],
     enable_fundamental: bool,
     enable_sector_features: bool,
     enable_sector_weak_moneyflow_features: bool,
@@ -32,16 +128,16 @@ def build_training_setup_context(
     universe_symbols: list[str],
     candidate_symbols_full: list[str],
     broad_symbols: list[str],
-    broad_train_map: dict[str, Any],
-    holdout_map: dict[str, Any],
+    broad_train_map: dict[str, pd.DataFrame],
+    holdout_map: dict[str, pd.DataFrame],
     fine_symbols: list[str],
-    broad_stats: dict[str, Any],
-    fine_stats: dict[str, Any],
-    candidate_snapshot_facts: dict[str, Any],
+    broad_stats: Mapping[str, object],
+    fine_stats: Mapping[str, object],
+    candidate_snapshot_facts: Mapping[str, object],
     selection_mode: str,
     selection_reuse_run_id: str,
     selection_artifact_path: Path,
-    fine_selection_policy: dict[str, Any],
+    fine_selection_policy: Mapping[str, object],
     seed: int,
     max_broad: int,
     max_fine: int,
@@ -57,13 +153,13 @@ def build_training_setup_context(
     git_commit: str,
     trigger: str,
     run_id: str,
-    strategy_snapshot: dict[str, Any],
-    build_curriculum_window_plan_fn: Any,
-    clip_symbol_map_to_recent_window_fn: Any,
-    build_runtime_observation_contract_fn: Any,
-    build_action_space_identity_fn: Any,
-    hash_symbols_fn: Any,
-) -> dict[str, Any]:
+    strategy_snapshot: Mapping[str, object],
+    build_curriculum_window_plan_fn: _BuildCurriculumWindowPlanFn,
+    clip_symbol_map_to_recent_window_fn: _ClipSymbolMapToRecentWindowFn,
+    build_runtime_observation_contract_fn: _BuildRuntimeObservationContractFn,
+    build_action_space_identity_fn: _BuildActionSpaceIdentityFn,
+    hash_symbols_fn: Callable[[list[str]], str],
+) -> TrainingSetupContext:
     meta = {
         **dict(meta),
         "data_root": str(data_root.as_posix()),
@@ -94,11 +190,11 @@ def build_training_setup_context(
         "candidate_snapshot_path": str(candidate_snapshot_facts.get("candidate_snapshot_path") or ""),
         "candidate_snapshot_name": str(candidate_snapshot_facts.get("candidate_snapshot_name") or ""),
         "candidate_snapshot_as_of_date": str(candidate_snapshot_facts.get("candidate_snapshot_as_of_date") or ""),
-        "candidate_snapshot_requested_traders": list(
-            candidate_snapshot_facts.get("candidate_snapshot_requested_traders") or []
+        "candidate_snapshot_requested_traders": _list_or_empty(
+            candidate_snapshot_facts.get("candidate_snapshot_requested_traders")
         ),
-        "candidate_snapshot_trader_counts": dict(
-            candidate_snapshot_facts.get("candidate_snapshot_trader_counts") or {}
+        "candidate_snapshot_trader_counts": _dict_or_empty(
+            candidate_snapshot_facts.get("candidate_snapshot_trader_counts")
         ),
         "candidate_snapshot_history_suffix": str(candidate_snapshot_facts.get("candidate_snapshot_history_suffix") or ""),
         "candidate_snapshot_is_partial": bool(candidate_snapshot_facts.get("candidate_snapshot_is_partial")),
@@ -126,24 +222,26 @@ def build_training_setup_context(
             "error": str(exc),
         }
 
-    curriculum_plan = build_curriculum_window_plan_fn(
-        meta=meta,
-        window_days=int(window),
-        min_rows_required=int(min_rows_required),
+    curriculum_plan = _dict_or_empty(
+        build_curriculum_window_plan_fn(
+            meta=meta,
+            window_days=int(window),
+            min_rows_required=int(min_rows_required),
+        )
     )
     broad_train_map_effective, broad_curriculum_stats = clip_symbol_map_to_recent_window_fn(
         broad_train_map,
-        keep_days=int(curriculum_plan.get("long_cycle_window_days") or window),
+        keep_days=_int_or_default(curriculum_plan.get("long_cycle_window_days"), int(window)),
         min_rows_required=int(min_rows_required),
     )
     fine_map_effective, fine_curriculum_stats = clip_symbol_map_to_recent_window_fn(
         fine_map,
-        keep_days=int(curriculum_plan.get("recent_adaptation_window_days") or window),
+        keep_days=_int_or_default(curriculum_plan.get("recent_adaptation_window_days"), int(window)),
         min_rows_required=int(min_rows_required),
     )
     holdout_map_effective, holdout_curriculum_stats = clip_symbol_map_to_recent_window_fn(
         holdout_map if holdout_map else {},
-        keep_days=int(curriculum_plan.get("current_market_window_days") or window),
+        keep_days=_int_or_default(curriculum_plan.get("current_market_window_days"), int(window)),
         min_rows_required=int(min_rows_required),
     )
     if not broad_train_map_effective:
@@ -156,21 +254,23 @@ def build_training_setup_context(
         "eval": dict(holdout_curriculum_stats),
     }
     meta["curriculum_window_plan"] = dict(curriculum_plan)
-    observation_contract = build_runtime_observation_contract_fn(
-        enable_fundamental=bool(enable_fundamental),
-        enable_sector_features=bool(enable_sector_features),
-        enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-        enable_sector_raw_facts=bool(enable_sector_raw_facts),
-        enable_cyq_features=bool(enable_cyq_features),
-        enable_market_env_features=bool(enable_market_env_features),
-        enable_market_env_probe_features=bool(enable_market_env_probe_features),
-        enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-        enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-        enable_stock_behavior_features=bool(enable_stock_behavior_features),
-        enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
-        env_family=str(env_family),
-        seat_symbol_count=int(seat_symbol_count),
-        seat_target_position_buckets=list(seat_target_position_buckets_eff),
+    observation_contract = _dict_or_empty(
+        build_runtime_observation_contract_fn(
+            enable_fundamental=bool(enable_fundamental),
+            enable_sector_features=bool(enable_sector_features),
+            enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+            enable_sector_raw_facts=bool(enable_sector_raw_facts),
+            enable_cyq_features=bool(enable_cyq_features),
+            enable_market_env_features=bool(enable_market_env_features),
+            enable_market_env_probe_features=bool(enable_market_env_probe_features),
+            enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+            enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+            enable_stock_behavior_features=bool(enable_stock_behavior_features),
+            enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
+            env_family=str(env_family),
+            seat_symbol_count=int(seat_symbol_count),
+            seat_target_position_buckets=list(seat_target_position_buckets_eff),
+        )
     )
     meta["observation_contract"] = dict(observation_contract)
     meta["observation_schema_version"] = str(observation_contract.get("schema_version") or "")
@@ -179,14 +279,24 @@ def build_training_setup_context(
         observation_contract.get("observation_builder_id") or observation_builder_fallback_id or ""
     )
     meta["env_family_effective"] = str(observation_contract.get("env_family") or env_family)
-    meta["seat_symbol_count_effective"] = int(observation_contract.get("seat_symbol_count") or seat_symbol_count)
-    meta["seat_target_position_buckets_effective"] = list(observation_contract.get("seat_target_position_buckets") or [])
-    meta["seat_target_bucket_count_effective"] = int(observation_contract.get("seat_target_bucket_count") or 0)
+    meta["seat_symbol_count_effective"] = _int_or_default(
+        observation_contract.get("seat_symbol_count"),
+        int(seat_symbol_count),
+    )
+    meta["seat_target_position_buckets_effective"] = _list_or_empty(
+        observation_contract.get("seat_target_position_buckets")
+    )
+    meta["seat_target_bucket_count_effective"] = _int_or_default(
+        observation_contract.get("seat_target_bucket_count"),
+        0,
+    )
     meta["observation_runtime_consistency"] = {"status": "pending", "failure_reason": None, "entries": []}
-    action_space_identity = build_action_space_identity_fn(
-        env_family=str(observation_contract.get("env_family") or env_family),
-        action_space_family=str(action_space_family),
-        target_position_buckets=list(observation_contract.get("seat_target_position_buckets") or []),
+    action_space_identity = _dict_or_empty(
+        build_action_space_identity_fn(
+            env_family=str(observation_contract.get("env_family") or env_family),
+            action_space_family=str(action_space_family),
+            target_position_buckets=_float_list_or_empty(observation_contract.get("seat_target_position_buckets")),
+        )
     )
     meta["action_space_family"] = str(action_space_identity.get("family") or "")
     meta["action_space_version"] = str(action_space_identity.get("version") or "")
@@ -223,11 +333,11 @@ def build_training_setup_context(
             "candidate_snapshot_path": str(candidate_snapshot_facts.get("candidate_snapshot_path") or ""),
             "candidate_snapshot_name": str(candidate_snapshot_facts.get("candidate_snapshot_name") or ""),
             "candidate_snapshot_as_of_date": str(candidate_snapshot_facts.get("candidate_snapshot_as_of_date") or ""),
-            "candidate_snapshot_requested_traders": list(
-                candidate_snapshot_facts.get("candidate_snapshot_requested_traders") or []
+            "candidate_snapshot_requested_traders": _list_or_empty(
+                candidate_snapshot_facts.get("candidate_snapshot_requested_traders")
             ),
-            "candidate_snapshot_trader_counts": dict(
-                candidate_snapshot_facts.get("candidate_snapshot_trader_counts") or {}
+            "candidate_snapshot_trader_counts": _dict_or_empty(
+                candidate_snapshot_facts.get("candidate_snapshot_trader_counts")
             ),
             "candidate_snapshot_history_suffix": str(candidate_snapshot_facts.get("candidate_snapshot_history_suffix") or ""),
             "candidate_snapshot_is_partial": bool(candidate_snapshot_facts.get("candidate_snapshot_is_partial")),

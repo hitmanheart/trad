@@ -10,14 +10,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol
 
 from zinfra.logging import get_logger
 
 from ..state_store import DataUpdateTask
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
 
 MARKET_ENV_DAILY_FACTS_REFRESH_EXCEPTIONS = (
     ImportError,
@@ -53,11 +55,33 @@ class _TrainingFailureHost(Protocol):
     ) -> None: ...
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _refresh_market_breadth_daily_facts(*, as_of_date: object) -> dict[str, Any]:
+def _int_or_default(value: object, default: int) -> int:
+    try:
+        if value is None or value == "":
+            return int(default)
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _str_or_none(value: object) -> str | None:
+    text = str(value or "").strip()
+    return text or None
+
+
+def _string_list(value: object) -> list[str]:
+    if isinstance(value, str):
+        return [s.strip() for s in value.split(",") if s.strip()]
+    if isinstance(value, Iterable):
+        return [str(s).strip() for s in value if str(s).strip()]
+    return []
+
+
+def _refresh_market_breadth_daily_facts(*, as_of_date: object) -> JsonDict:
     try:
         from zservices.market_env.market_breadth_service import generate_market_breadth_daily_report
 
@@ -87,7 +111,7 @@ def _refresh_market_breadth_daily_facts(*, as_of_date: object) -> dict[str, Any]
         }
 
 
-def _refresh_sector_resonance_daily_facts(*, as_of_date: object) -> dict[str, Any]:
+def _refresh_sector_resonance_daily_facts(*, as_of_date: object) -> JsonDict:
     try:
         from zservices.sector.sector_resonance_daily_service import generate_sector_resonance_daily_report
 
@@ -139,19 +163,14 @@ def _execute_market_env_training_task(
         from zservices.market_env.sector_env_training_runtime import run_scheduled_sector_env_training_job
         from zservices.market_env.training_runtime import run_scheduled_market_env_training_job
 
-        meta: dict[str, Any] = dict(task.metadata or {})
+        meta: JsonDict = dict(task.metadata or {})
         if bool(meta.get("facts_refresh_only")):
-            refresh_index_universe = meta.get("index_universe") or ["000001.SH"]
-            if not isinstance(refresh_index_universe, list):
-                if isinstance(refresh_index_universe, str):
-                    refresh_index_universe = [s.strip() for s in refresh_index_universe.split(",") if s.strip()]
-                else:
-                    refresh_index_universe = list(refresh_index_universe)
-            refresh_lookback_days = max(20, int(meta.get("market_env_lookback_days", 120) or 120))
-            refresh_as_of_date = meta.get("as_of_date")
+            refresh_index_universe = _string_list(meta.get("index_universe")) or ["000001.SH"]
+            refresh_lookback_days = max(20, _int_or_default(meta.get("market_env_lookback_days"), 120))
+            refresh_as_of_date = _str_or_none(meta.get("as_of_date"))
             result = ensure_active_market_env_daily_facts_ready(
-                index_symbols=list(refresh_index_universe or ["000001.SH"]),
-                as_of_date=str(refresh_as_of_date or "") or None,
+                index_symbols=list(refresh_index_universe),
+                as_of_date=refresh_as_of_date,
                 lookback_days=int(refresh_lookback_days),
                 allow_refresh=True,
             )
@@ -202,8 +221,8 @@ def _execute_market_env_training_task(
                 result.get("source"),
             )
             return True
-        cadence_weeks = max(1, int(meta.get("cadence_weeks", 1) or 1))
-        as_of_date = meta.get("as_of_date")
+        cadence_weeks = max(1, _int_or_default(meta.get("cadence_weeks"), 1))
+        as_of_date = _str_or_none(meta.get("as_of_date"))
         as_of_ts = datetime.strptime(str(as_of_date), "%Y-%m-%d") if isinstance(as_of_date, str) and len(str(as_of_date)) == 10 else datetime.now()
         if cadence_weeks > 1 and int(as_of_ts.isocalendar().week) % cadence_weeks != 0:
             result = {
@@ -217,20 +236,13 @@ def _execute_market_env_training_task(
             task.metadata["market_env_training_handling"] = {"ok": True, "decision": "skipped"}
             logger.info("[%s] 环境训练任务按 cadence_weeks=%s 跳过", trace_id, cadence_weeks)
             return True
-        window_days = int(meta.get("window_days", 365))
-        index_universe = meta.get("index_universe") or []
-        if not isinstance(index_universe, list):
-            # 容忍逗号分隔字符串等简单形式
-            if isinstance(index_universe, str):
-                index_universe = [s.strip() for s in index_universe.split(",") if s.strip()]
-            else:
-                index_universe = list(index_universe)
-
-        sampling_strategy = meta.get("sampling_strategy")
-        as_of_date = meta.get("as_of_date")
+        window_days = _int_or_default(meta.get("window_days"), 365)
+        index_universe = _string_list(meta.get("index_universe"))
+        sampling_strategy = _str_or_none(meta.get("sampling_strategy"))
+        as_of_date = _str_or_none(meta.get("as_of_date"))
         model_scope = str(meta.get("model_scope") or "market").strip().lower()
 
-        extra_meta: dict[str, Any] = dict(meta)
+        extra_meta: JsonDict = dict(meta)
         extra_meta.setdefault("trace_id", trace_id)
         extra_meta.setdefault("workflow_id", meta.get("workflow_id"))
         extra_meta.setdefault("data_update_task_id", task.task_id)

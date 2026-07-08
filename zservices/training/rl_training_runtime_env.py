@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, SupportsIndex, SupportsInt
 
 import gymnasium as gym
@@ -31,6 +31,7 @@ from zservices.training.rl_training_runtime_observation import (
 
 _VECTOR_ENV_ALLOWED_BACKENDS = ("dummy", "subproc")
 _VECTOR_ENV_ALLOWED_MODES = ("disabled", "diagnostic_only", "active")
+JsonDict = dict[str, object]
 READONLY_RUNTIME_ENV_EXCEPTIONS = (
     RuntimeError,
     TypeError,
@@ -274,11 +275,11 @@ def _normalize_vector_env_mode(value: object, *, enabled_requested: bool) -> str
 
 def _resolve_vector_env_runtime_config(
     *,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     env_family: str,
     enable_fundamental: bool,
     fundamental_analyzer: object | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     enabled_requested = bool(meta.get("vector_env_enabled", False))
     backend_requested_raw = str(meta.get("vector_env_backend") or "dummy").strip().lower() or "dummy"
     backend_requested = _normalize_vector_env_backend(backend_requested_raw)
@@ -286,7 +287,7 @@ def _resolve_vector_env_runtime_config(
     mode = _normalize_vector_env_mode(meta.get("vector_env_mode"), enabled_requested=enabled_requested)
     family_effective = _normalize_env_family_id(env_family)
 
-    cfg: dict[str, Any] = {
+    cfg: JsonDict = {
         "enabled_requested": bool(enabled_requested),
         "enabled_effective": False,
         "backend_requested": str(backend_requested_raw),

@@ -16,10 +16,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
 
 from zcore.position_sizing.bayes_posterior import (
     BayesPosteriorConfig,
@@ -36,33 +36,55 @@ OUT_LAST = RUNTIME_DIR / "position_sizing_posterior_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "position_sizing_posterior_history"
 
 OFFLINE_EVAL_HIST_DIR = RUNTIME_DIR / "trading_plan_offline_eval_history"
+JsonDict = dict[str, object]
 
 
-def _load_json_dict(path: Path) -> dict[str, Any] | None:
+def _load_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
-        return obj if isinstance(obj, dict) else None
+        return dict(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
-def _dict_at(row: dict[str, Any], key: str) -> dict[str, Any]:
+def _float_or_none(value: object) -> float | None:
+    if value is None or not isinstance(value, (str, bytes, bytearray, int, float)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _int_or_zero(value: object) -> int:
+    parsed = _float_or_none(value)
+    if parsed is None:
+        return 0
+    try:
+        return int(parsed)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _dict_at(row: Mapping[str, object] | None, key: str) -> JsonDict:
+    if not isinstance(row, Mapping):
+        return {}
     return _as_dict(row.get(key))
 
 
-def _nested_dict_at(row: dict[str, Any], *path: str) -> dict[str, Any]:
-    cur: dict[str, Any] = row
+def _nested_dict_at(row: Mapping[str, object], *path: str) -> JsonDict:
+    cur: JsonDict = dict(row)
     for key in path:
         cur = _dict_at(cur, key)
     return cur
@@ -88,7 +110,7 @@ def _list_offline_eval_history_files(history_dir: Path) -> list[Path]:
         return []
 
 
-def _infer_evidence_mode(payload: dict[str, Any]) -> str:
+def _infer_evidence_mode(payload: Mapping[str, object]) -> str:
     md = _dict_at(payload, "inputs")
     # Discipline aligned with score_return_calibration_service:
     # - missing => real_weekly (legacy scheduled jobs may omit the field)
@@ -97,16 +119,16 @@ def _infer_evidence_mode(payload: dict[str, Any]) -> str:
     return str(em)
 
 
-def _get_generated_at(payload: dict[str, Any]) -> str:
+def _get_generated_at(payload: Mapping[str, object]) -> str:
     # ISO-ish string; used only for deterministic tie-break.
     return str(payload.get("generated_at") or "").strip()
 
 
 def _pick_best_payload_by_mode(
     *,
-    candidates: list[tuple[Path, dict[str, Any], str]],
+    candidates: list[tuple[Path, JsonDict, str]],
     prefer_modes: list[str] | None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if not candidates:
         return None
 
@@ -118,7 +140,7 @@ def _pick_best_payload_by_mode(
             pool = pool_pref
 
     # Deterministic: choose max(generated_at, filename).
-    def _key(t: tuple[Path, dict[str, Any], str]) -> tuple[str, str]:
+    def _key(t: tuple[Path, JsonDict, str]) -> tuple[str, str]:
         p, payload, _em = t
         return (_get_generated_at(payload), str(p.name))
 
@@ -151,7 +173,7 @@ class PositionSizingPosteriorInputs:
     bayes_cfg: BayesPosteriorConfig = BayesPosteriorConfig()
 
 
-def _extract_edge_sample_from_result(entry: dict[str, Any], *, edge_definition: str) -> float | None:
+def _extract_edge_sample_from_result(entry: Mapping[str, object], *, edge_definition: str) -> float | None:
     """
     Edge sample definition (facts-only; controlled by edge_definition):
     - excess_vs_equal_weight (explicit research v1): candidate.total_return - equal_weight.total_return
@@ -167,18 +189,20 @@ def _extract_edge_sample_from_result(entry: dict[str, Any], *, edge_definition: 
         if not bool(c_m.get("success", True)):
             return None
         c_ret = c_m.get("total_return")
-        if c_ret is None:
+        c_ret_float = _float_or_none(c_ret)
+        if c_ret_float is None:
             return None
         ed = str(edge_definition or "").strip().lower() or "excess_vs_equal_weight"
         if ed == "excess_vs_equal_weight":
             if not bool(b_m.get("success", True)):
                 return None
             b_ret = b_m.get("total_return")
-            if b_ret is None:
+            b_ret_float = _float_or_none(b_ret)
+            if b_ret_float is None:
                 return None
-            return float(c_ret) - float(b_ret)
+            return float(c_ret_float) - float(b_ret_float)
         if ed == "absolute_total_return":
-            return float(c_ret)
+            return float(c_ret_float)
         # Unknown definition -> be conservative (no sample).
         return None
     except (TypeError, ValueError, OverflowError):
@@ -197,12 +221,12 @@ def _mean(values: list[float]) -> float | None:
     return float(sum(float(v) for v in values) / float(len(values)))
 
 
-def _extract_market_regime_label(payload: dict[str, Any]) -> str | None:
+def _extract_market_regime_label(payload: Mapping[str, object]) -> str | None:
     try:
         inputs = _dict_at(payload, "inputs")
         trader_ev = _dict_at(inputs, "trader_evidence_window_end")
         for item in trader_ev.values():
-            if not isinstance(item, dict):
+            if not isinstance(item, Mapping):
                 continue
             diag = _dict_at(item, "diagnostics")
             market_env = _dict_at(diag, "market_env")
@@ -214,28 +238,25 @@ def _extract_market_regime_label(payload: dict[str, Any]) -> str | None:
     return None
 
 
-def _safe_posterior_float(row: dict[str, Any], *path: str) -> float | None:
-    cur: Any = row
+def _safe_posterior_float(row: Mapping[str, object], *path: str) -> float | None:
+    cur: object = row
     for key in path:
-        if not isinstance(cur, dict):
+        if not isinstance(cur, Mapping):
             return None
         cur = cur.get(key)
-    try:
-        return float(cur)
-    except (TypeError, ValueError, OverflowError):
-        return None
+    return _float_or_none(cur)
 
 
 def _build_trader_credibility_summary(
     *,
-    posteriors: dict[str, Any],
+    posteriors: Mapping[str, object],
     trader_types: list[str],
     horizons: list[int],
     min_windows_per_trader: int,
-) -> dict[str, Any]:
-    by_trader: dict[str, Any] = {}
+) -> JsonDict:
+    by_trader: JsonDict = {}
     for trader_type in trader_types:
-        horizon_rows: dict[str, Any] = {}
+        horizon_rows: JsonDict = {}
         edge_lcbs: list[float] = []
         p_win_means: list[float] = []
         sample_count = 0
@@ -243,7 +264,7 @@ def _build_trader_credibility_summary(
         for horizon in horizons:
             row = _nested_dict_at(posteriors, str(trader_type), str(horizon))
             edge = _dict_at(row, "edge")
-            n = int(edge.get("n") or 0)
+            n = _int_or_zero(edge.get("n"))
             lcb = _safe_posterior_float(row, "edge", "lcb")
             p_mean = _safe_posterior_float(row, "p_win", "mean")
             sample_count += n
@@ -280,7 +301,13 @@ def _build_trader_credibility_summary(
         }
     return {
         "schema_version": "trader_credibility_summary_v0",
-        "status": "ready" if any(v.get("ready_horizons", 0) for v in by_trader.values()) else "insufficient",
+        "status": "ready"
+        if any(
+            int(v.get("ready_horizons") or 0) > 0
+            for v in by_trader.values()
+            if isinstance(v, Mapping)
+        )
+        else "insufficient",
         "min_windows_per_trader": int(min_windows_per_trader),
         "by_trader": by_trader,
     }
@@ -288,18 +315,18 @@ def _build_trader_credibility_summary(
 
 def _build_rebalance_evidence_thresholds(
     *,
-    posteriors: dict[str, Any],
+    posteriors: Mapping[str, object],
     trader_types: list[str],
     horizons: list[int],
     min_windows_per_trader: int,
-) -> dict[str, Any]:
-    by_trader: dict[str, Any] = {}
+) -> JsonDict:
+    by_trader: JsonDict = {}
     for trader_type in trader_types:
-        horizon_rows: dict[str, Any] = {}
+        horizon_rows: JsonDict = {}
         for horizon in horizons:
             row = _nested_dict_at(posteriors, str(trader_type), str(horizon))
             edge = _dict_at(row, "edge")
-            n = int(edge.get("n") or 0)
+            n = _int_or_zero(edge.get("n"))
             lcb = _safe_posterior_float(row, "edge", "lcb")
             ready = bool(n >= int(min_windows_per_trader))
             horizon_rows[str(horizon)] = {
@@ -323,18 +350,18 @@ def generate_position_sizing_posterior_report(
     *,
     inputs: PositionSizingPosteriorInputs,
     write: bool = True,
-) -> dict[str, Any]:
+) -> JsonDict:
     hist_dir = Path(str(inputs.offline_eval_history_dir))
     files = _list_offline_eval_history_files(hist_dir)
     today = datetime.now(tz=timezone.utc).date()
     keep_after = today - timedelta(days=int(max(1, inputs.retention_days)))
 
     # Group files by window_end and collect evidence modes (for governed-safe selection).
-    by_window_end: dict[str, list[tuple[Path, dict[str, Any], str]]] = {}
+    by_window_end: dict[str, list[tuple[Path, JsonDict, str]]] = {}
     window_end_modes_seen: dict[str, set[str]] = {}
     window_ends_all: list[str] = []
     evidence_modes_all: list[str] = []
-    source_policy_reports: list[dict[str, Any]] = []
+    source_policy_reports: list[JsonDict] = []
 
     for p in files:
         d = _parse_day_prefix(p.name)
@@ -381,7 +408,7 @@ def generate_position_sizing_posterior_report(
     # reset archives may contain the four single-trader keys. Whole-payload selection
     # would let a thin default-only refresh erase existing trader evidence for the
     # same window_end.
-    def _payload_for_window_end(we: str, *, kind: str) -> dict[str, Any] | None:
+    def _payload_for_window_end(we: str, *, kind: str) -> JsonDict | None:
         cands = by_window_end.get(str(we), [])
         if kind == "governed":
             formal_cands = [
@@ -390,23 +417,24 @@ def generate_position_sizing_posterior_report(
             return _pick_best_payload_by_mode(candidates=list(formal_cands), prefer_modes=["real_weekly", "replay_weekly"])
         return _pick_best_payload_by_mode(candidates=list(cands), prefer_modes=None)
 
-    def _payload_for_window_end_result_key(we: str, *, kind: str, result_key: str) -> dict[str, Any] | None:
+    def _payload_for_window_end_result_key(we: str, *, kind: str, result_key: str) -> JsonDict | None:
         cands = by_window_end.get(str(we), [])
-        with_key: list[tuple[Path, dict[str, Any], str]] = []
+        with_key: list[tuple[Path, JsonDict, str]] = []
         for item in cands:
             payload = item[1]
             res = _dict_at(payload, "results")
-            if isinstance(res.get(str(result_key)), dict):
+            if isinstance(res.get(str(result_key)), Mapping):
                 with_key.append(item)
         if kind == "governed":
             with_key = [
                 t for t in with_key if bool(_dict_at(t[1], "_source_policy").get("formal_like"))
             ]
-        with_sample: list[tuple[Path, dict[str, Any], str]] = []
+        with_sample: list[tuple[Path, JsonDict, str]] = []
         for item in with_key:
             payload = item[1]
             res = _dict_at(payload, "results")
-            entry = res.get(str(result_key)) if isinstance(res.get(str(result_key)), dict) else None
+            raw_entry = res.get(str(result_key))
+            entry = dict(raw_entry) if isinstance(raw_entry, Mapping) else None
             if entry and _extract_edge_sample_from_result(entry, edge_definition=str(inputs.edge_definition)) is not None:
                 with_sample.append(item)
         if with_sample:
@@ -444,7 +472,8 @@ def generate_position_sizing_posterior_report(
                     if not payload:
                         continue
                     res = _dict_at(payload, "results")
-                    entry = res.get(key) if isinstance(res.get(key), dict) else None
+                    raw_entry = res.get(key)
+                    entry = dict(raw_entry) if isinstance(raw_entry, Mapping) else None
                     if not entry:
                         continue
                     edge = _extract_edge_sample_from_result(entry, edge_definition=str(inputs.edge_definition))
@@ -470,7 +499,8 @@ def generate_position_sizing_posterior_report(
                         continue
                     res = _dict_at(payload, "results")
                     regime_bucket = out.setdefault(str(regime), {tt: {str(hh): [] for hh in horizons} for tt in trader_types})
-                    entry = res.get(key) if isinstance(res.get(key), dict) else None
+                    raw_entry = res.get(key)
+                    entry = dict(raw_entry) if isinstance(raw_entry, Mapping) else None
                     if not entry:
                         continue
                     edge = _extract_edge_sample_from_result(entry, edge_definition=str(inputs.edge_definition))
@@ -481,12 +511,12 @@ def generate_position_sizing_posterior_report(
     samples_by_regime_governed = _collect_regime_samples(window_ends_governed, kind="governed")
     samples_by_regime_paper = _collect_regime_samples(window_ends_paper, kind="paper")
 
-    def _build_regime_summary(regime_samples: dict[str, dict[str, dict[str, list[float]]]]) -> dict[str, Any]:
-        by_regime: dict[str, Any] = {}
+    def _build_regime_summary(regime_samples: dict[str, dict[str, dict[str, list[float]]]]) -> JsonDict:
+        by_regime: JsonDict = {}
         for regime, trader_map in sorted(regime_samples.items()):
-            by_trader: dict[str, Any] = {}
+            by_trader: JsonDict = {}
             for t in trader_types:
-                horizons_out: dict[str, Any] = {}
+                horizons_out: JsonDict = {}
                 for h in horizons:
                     xs = list(((trader_map.get(str(t)) or {}).get(str(h))) or [])
                     wins = sum(1 for edge in xs if float(edge) > 0.0)
@@ -507,7 +537,12 @@ def generate_position_sizing_posterior_report(
             "by_regime": by_regime,
         }
 
-    def _build(kind: str, window_ends: list[str], samples: dict[str, dict[str, list[float]]], regime_samples: dict[str, dict[str, dict[str, list[float]]]]) -> dict[str, Any]:
+    def _build(
+        kind: str,
+        window_ends: list[str],
+        samples: dict[str, dict[str, list[float]]],
+        regime_samples: dict[str, dict[str, dict[str, list[float]]]],
+    ) -> JsonDict:
         latest_we = window_ends[0] if window_ends else None
         # Use UTC "today" for age computation; consumers can recompute age vs as_of_date.
         age_days = None
@@ -518,9 +553,9 @@ def generate_position_sizing_posterior_report(
             except ValueError:
                 age_days = None
 
-        posteriors: dict[str, Any] = {}
+        posteriors: JsonDict = {}
         for t in trader_types:
-            posteriors[str(t)] = {}
+            trader_posteriors: JsonDict = {}
             for h in horizons:
                 xs = samples.get(str(t), {}).get(str(h), [])
                 wins = 0
@@ -533,10 +568,11 @@ def generate_position_sizing_posterior_report(
                         wins += 1
                     else:
                         losses += 1
-                posteriors[str(t)][str(h)] = {
+                trader_posteriors[str(h)] = {
                     "edge": compute_edge_posterior(edges=list(xs), cfg=inputs.bayes_cfg),
                     "p_win": compute_win_posterior(wins=int(wins), losses=int(losses), cfg=inputs.bayes_cfg),
                 }
+            posteriors[str(t)] = trader_posteriors
 
         # Readiness: at least one trader/horizon must have enough mature windows.
         # Insufficient trader/horizon pairs remain diagnostics, but a missing 60d horizon must not block
@@ -546,7 +582,9 @@ def generate_position_sizing_posterior_report(
         ready_pairs: list[str] = []
         for t in trader_types:
             for h in horizons:
-                n = int((((posteriors.get(str(t)) or {}).get(str(h)) or {}).get("edge") or {}).get("n") or 0)
+                row = _nested_dict_at(posteriors, str(t), str(h))
+                edge = _dict_at(row, "edge")
+                n = _int_or_zero(edge.get("n"))
                 if n < min_n:
                     missing.append(f"{t}__{h}:{n}<{min_n}")
                 else:
@@ -622,11 +660,15 @@ def generate_position_sizing_posterior_report(
     governed_trader_credibility = _dict_at(governed_out, "trader_credibility_summary")
     governed_trader_rows = _dict_at(governed_trader_credibility, "by_trader")
     governed_traders_ready_count = sum(
-        int(isinstance(row, dict) and int(row.get("ready_horizons") or 0) > 0)
+        int(isinstance(row, Mapping) and int(row.get("ready_horizons") or 0) > 0)
         for row in governed_trader_rows.values()
     )
 
-    out: dict[str, Any] = {
+    governed_diagnostics = _dict_at(governed_out, "diagnostics")
+    paper_diagnostics = _dict_at(paper_out, "diagnostics")
+    governed_window_ends = _as_list(governed_out.get("window_ends_used"))
+
+    out: JsonDict = {
         "schema_id": "position_sizing_posterior_v1",
         "schema_version": 1,
         "generated_at": datetime.now(tz=timezone.utc).isoformat(),
@@ -657,11 +699,11 @@ def generate_position_sizing_posterior_report(
         "governed": dict(governed_out),
         "paper": dict(paper_out),
         "diagnostics": {
-            "status": "success" if bool(governed_out.get("diagnostics", {}).get("ready")) else "insufficient_posterior_data",
-            "reason": str(governed_out.get("diagnostics", {}).get("reason") or ""),
-            "ready_for_governed_enforce": bool(governed_out.get("diagnostics", {}).get("ready")),
-            "ready_for_paper_enforce": bool(paper_out.get("diagnostics", {}).get("ready")),
-            "windows_used": int(len(governed_out.get("window_ends_used") or [])),
+            "status": "success" if bool(governed_diagnostics.get("ready")) else "insufficient_posterior_data",
+            "reason": str(governed_diagnostics.get("reason") or ""),
+            "ready_for_governed_enforce": bool(governed_diagnostics.get("ready")),
+            "ready_for_paper_enforce": bool(paper_diagnostics.get("ready")),
+            "windows_used": int(len(governed_window_ends)),
             "traders_ready_count": int(governed_traders_ready_count),
             "min_windows_per_trader": int(inputs.min_windows_per_trader),
         },
@@ -672,12 +714,11 @@ def generate_position_sizing_posterior_report(
     return out
 
 
-def write_position_sizing_posterior_ssot(*, payload: dict[str, Any]) -> None:
+def write_position_sizing_posterior_ssot(*, payload: JsonDict) -> None:
     OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
-    try:
-        window_end = str(payload.get("governed", {}).get("window_end_latest") or payload.get("paper", {}).get("window_end_latest") or "")
-    except (AttributeError, TypeError, ValueError):
-        window_end = ""
+    governed = _dict_at(payload, "governed")
+    paper = _dict_at(payload, "paper")
+    window_end = str(governed.get("window_end_latest") or paper.get("window_end_latest") or "")
     run_id = str(payload.get("generated_at") or "na").replace(":", "").replace("-", "")[:12]
     out_hist = OUT_HIST_DIR / f"{window_end}_{run_id}_position_sizing_posterior.json"
     OUT_LAST.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

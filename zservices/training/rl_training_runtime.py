@@ -1339,7 +1339,7 @@ def run_scheduled_trader_rl_training_job(
                 min_rows_required=int(min_rows_required),
                 load_symbol_window=_load_symbol_window_with_session_cache,
                 preserve_candidate_order=bool(fine_selection_policy.get("preserve_candidate_order")),
-                ordered_prefix_target=int(fine_selection_policy.get("ordered_prefix_target") or 0),
+                ordered_prefix_target=_safe_int(fine_selection_policy.get("ordered_prefix_target"), 0),
                 backfill_shuffle=bool(fine_selection_policy.get("backfill_shuffle", True)),
             )
             _record_timing("fine_load", fine_load_started, selection_mode=str(selection_mode), fine_loaded=int(len(fine_map)))
@@ -1419,6 +1419,10 @@ def run_scheduled_trader_rl_training_job(
     meta["trader_type"] = str(tt)
 
     selection_artifact_path = run_dir / "selection_symbols.json"
+    requested_traders_raw = candidate_snapshot_facts.get("candidate_snapshot_requested_traders")
+    candidate_snapshot_requested_traders = list(requested_traders_raw) if isinstance(requested_traders_raw, list) else []
+    trader_counts_raw = candidate_snapshot_facts.get("candidate_snapshot_trader_counts")
+    candidate_snapshot_trader_counts = dict(trader_counts_raw) if isinstance(trader_counts_raw, dict) else {}
     selection_artifact_payload = {
         "schema_version": 1,
         "run_id": run_id,
@@ -1431,8 +1435,8 @@ def run_scheduled_trader_rl_training_job(
         "candidate_snapshot_path": str(candidate_snapshot_facts.get("candidate_snapshot_path") or ""),
         "candidate_snapshot_name": str(candidate_snapshot_facts.get("candidate_snapshot_name") or ""),
         "candidate_snapshot_as_of_date": str(candidate_snapshot_facts.get("candidate_snapshot_as_of_date") or ""),
-        "candidate_snapshot_requested_traders": list(candidate_snapshot_facts.get("candidate_snapshot_requested_traders") or []),
-        "candidate_snapshot_trader_counts": dict(candidate_snapshot_facts.get("candidate_snapshot_trader_counts") or {}),
+        "candidate_snapshot_requested_traders": candidate_snapshot_requested_traders,
+        "candidate_snapshot_trader_counts": candidate_snapshot_trader_counts,
         "candidate_generation_version_id": str(candidate_snapshot_facts.get("candidate_generation_version_id") or ""),
         "candidate_snapshot_history_suffix": str(candidate_snapshot_facts.get("candidate_snapshot_history_suffix") or ""),
         "candidate_snapshot_is_partial": bool(candidate_snapshot_facts.get("candidate_snapshot_is_partial")),
@@ -1716,8 +1720,8 @@ def run_scheduled_trader_rl_training_job(
             build_training_env_common_kwargs_fn=_env_build_training_env_common_kwargs,
             build_learning_env_fn=_build_learning_env,
             vector_env_config=dict(vector_env_config),
-            broad_train_map_effective=dict(broad_train_map_effective),
-            fine_map_effective=dict(fine_map_effective),
+            broad_train_map_effective=cast(dict[str, pd.DataFrame], dict(broad_train_map_effective)),
+            fine_map_effective=cast(dict[str, pd.DataFrame], dict(fine_map_effective)),
             seed=int(seed),
             observation_contract=dict(observation_contract),
             action_space_identity=dict(action_space_identity),
@@ -1747,7 +1751,7 @@ def run_scheduled_trader_rl_training_job(
             copy_policy_state_fn=_copy_policy_state,
         )
         meta = dict(training_flow_result["meta"])
-        manifest = training_flow_result["manifest"]
+        manifest = cast(TraderRLTrainingRunManifest, training_flow_result["manifest"])
         risk_params_override = dict(training_flow_result["risk_params_override"])
         training_env_common_kwargs = dict(training_flow_result["training_env_common_kwargs"])
         model = training_flow_result["model"]
@@ -1770,9 +1774,10 @@ def run_scheduled_trader_rl_training_job(
         challenger_compare_summary = dict(eval_flow_result["challenger_compare_summary"])
         challenger_compare_score = float(eval_flow_result["challenger_compare_score"])
         optimization_context = dict(eval_flow_result.get("optimization_context") or optimization_context)
+        eval_compare_incumbent_candidate = eval_flow_result["compare_incumbent_candidate"]
         compare_incumbent_candidate = (
-            dict(eval_flow_result["compare_incumbent_candidate"])
-            if isinstance(eval_flow_result.get("compare_incumbent_candidate"), dict)
+            dict(eval_compare_incumbent_candidate)
+            if isinstance(eval_compare_incumbent_candidate, dict)
             else compare_incumbent_candidate
         )
         promotion_decision = dict(eval_flow_result["promotion_decision"])

@@ -13,12 +13,14 @@ from zinfra.logging import get_logger
 import datetime
 import json
 import os
+from collections.abc import Mapping
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from pandas import DataFrame
 
+    from .context_utils import CompletedTaskLike
     from .scheduler_d1d2_evidence_check import _D1D2EvidenceCheckScheduler
     from .scheduler_trader_plan_export import _SchedulerLike as _TraderPlanExportSchedulerLike
     from .scheduler_trading_account_reset import _TradingAccountResetScheduler
@@ -36,6 +38,7 @@ from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
 
 SIGNAL_GENERATION_AS_OF_DATE_RESOLUTION_EXCEPTIONS = (
     ImportError,
@@ -64,6 +67,12 @@ SIGNAL_GENERATION_TASK_EXCEPTIONS = (
     RuntimeError,
     json.JSONDecodeError,
 )
+
+
+def _as_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 
@@ -104,7 +113,7 @@ def _build_trade_gate_post_signal_paths(
 
 class DataUpdateSchedulerSelectionMixin:
     if TYPE_CHECKING:
-        completed_tasks: dict[str, Any]
+        completed_tasks: dict[object, CompletedTaskLike]
 
         def _json_safe(self, payload: object) -> object: ...
 
@@ -121,7 +130,7 @@ class DataUpdateSchedulerSelectionMixin:
         *,
         runtime_dir: Path,
         as_of_date: str,
-        payload: dict[str, Any],
+        payload: Mapping[str, object],
         update_latest: bool = True,
         history_suffix: str | None = None,
     ) -> dict[str, str]:
@@ -162,7 +171,7 @@ class DataUpdateSchedulerSelectionMixin:
         *,
         runtime_dir: Path,
         as_of_date: str,
-        payload: dict[str, Any],
+        payload: Mapping[str, object],
         update_latest: bool = True,
         history_suffix: str | None = None,
     ) -> dict[str, str]:
@@ -184,10 +193,10 @@ class DataUpdateSchedulerSelectionMixin:
         task: DataUpdateTask,
         *,
         expected_task_type: DataUpdateTaskType,
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
+    ) -> tuple[JsonDict, JsonDict]:
         """在 daily_workflow 场景下，从已完成任务中回填上游 metadata。"""
-        selection_meta = task.metadata.get("stock_selection", {}) or {}
-        selection_by_trader = task.metadata.get("stock_selection_by_trader") or {}
+        selection_meta = _as_dict(task.metadata.get("stock_selection"))
+        selection_by_trader = _as_dict(task.metadata.get("stock_selection_by_trader"))
 
         if selection_meta or selection_by_trader:
             return selection_meta, selection_by_trader
@@ -202,8 +211,8 @@ class DataUpdateSchedulerSelectionMixin:
             task_type=expected_task_type,
         )
         if completed_meta:
-            selection_meta = completed_meta.get("stock_selection", {}) or {}
-            selection_by_trader = completed_meta.get("stock_selection_by_trader") or {}
+            selection_meta = _as_dict(completed_meta.get("stock_selection"))
+            selection_by_trader = _as_dict(completed_meta.get("stock_selection_by_trader"))
 
         return selection_meta, selection_by_trader
 
@@ -321,7 +330,7 @@ class DataUpdateSchedulerSelectionMixin:
                 export_signals_dataframe_from_trading_plan,
             )
 
-            def _signals_df_from_plan(full_plan: dict[str, Any]) -> "DataFrame":
+            def _signals_df_from_plan(full_plan: Mapping[str, object]) -> "DataFrame":
                 return export_signals_dataframe_from_trading_plan(
                     full_plan=full_plan,
                     analysis_date=str(as_of_date),
@@ -352,7 +361,7 @@ class DataUpdateSchedulerSelectionMixin:
             )
 
             # 2) 新路径：按 Trader 拆分输出（从 per-trader TraderPlan artifacts 导出）
-            signal_by_trader: dict[str, Any] = {}
+            signal_by_trader: JsonDict = {}
             if os.path.isdir(plan_dir):
                 for name in sorted(os.listdir(plan_dir)):
                     if not (name.startswith("trading_plan_") and name.endswith(".json")):
@@ -394,7 +403,7 @@ class DataUpdateSchedulerSelectionMixin:
                         gov_grade=gov_grade,
                         gov_cap=gov_cap,
                     )
-                    per_meta: dict[str, Any] = {
+                    per_meta: JsonDict = {
                         "generated": True,
                         "plan_path": str(plan_path).replace("\\", "/"),
                         "output_path": per_path,
@@ -413,7 +422,7 @@ class DataUpdateSchedulerSelectionMixin:
                         }
                     signal_by_trader[str(tr_type)] = per_meta
 
-            meta: dict[str, Any] = {
+            meta: JsonDict = {
                 "generated": True,
                 "output_path": output_path,
                 "output_history_path": output_history_path,
@@ -426,9 +435,9 @@ class DataUpdateSchedulerSelectionMixin:
                     "governed_output_path": governed_output_path,
                 }
             if governed_history_path is not None:
-                meta.setdefault("governance", {})
-                if isinstance(meta["governance"], dict):
-                    meta["governance"]["governed_output_history_path"] = governed_history_path
+                governance = _as_dict(meta.get("governance"))
+                governance["governed_output_history_path"] = governed_history_path
+                meta["governance"] = governance
             if signal_by_trader:
                 meta["signal_generation_by_trader"] = signal_by_trader
 
@@ -453,7 +462,7 @@ class DataUpdateSchedulerSelectionMixin:
                 gross_exposure = float(pos.abs().sum()) if pos is not None else None
                 max_abs_position = float(pos.abs().max()) if pos is not None else None
 
-                signals_summary: dict[str, Any] = {
+                signals_summary: JsonDict = {
                     "as_of_date": str(as_of_date),
                     "workflow_id": workflow_id_str,
                     "signal_count": int(len(signals_df)),

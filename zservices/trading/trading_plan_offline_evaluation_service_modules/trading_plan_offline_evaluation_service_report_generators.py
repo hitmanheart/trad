@@ -12,7 +12,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex, cast
+from typing import Any, SupportsFloat, SupportsIndex, TypedDict, cast
 
 import pandas as pd
 
@@ -49,6 +49,31 @@ _FAIR25D_MIN_EFFECTIVE_SIGNAL_RATIO = 0.80
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+
+class TeamArbitrationMarketEnvBiasPayload(TypedDict):
+    mode: str
+    status: str
+    reason: object
+    policy_path: object
+    env_key: object
+    apply_candidate: bool
+    apply_candidate_delta_max: object
+    apply_candidate_how_to_enable: object
+
+
+class TeamArbitrationWeightPolicyComparePayload(TypedDict):
+    status: str
+    as_of_date: str
+    plan_path: str
+    weights_effective: JsonDict
+    market_env_bias: TeamArbitrationMarketEnvBiasPayload
+    weights_base: JsonDict
+    weights_shadow: JsonDict
+    weights_apply: JsonDict
+    delta_shadow_minus_base: dict[str, float]
+    delta_shadow_minus_base_abs_max: float
+    facts_only: bool
 
 
 def _svc_helper(name: str) -> Callable[..., Any]:
@@ -359,13 +384,13 @@ def generate_paper_trading_last_report(
     retention_days: int = 90,
     apply_epoch_reset: bool = True,
     initial_account_snapshot_path: str | None = None,
-    initial_account_snapshot: dict[str, Any] | None = None,
+    initial_account_snapshot: Mapping[str, object] | None = None,
     market_data_min_bars: int | None = None,
     available_plan_days: list[str] | None = None,
     lightweight: bool = False,
     write: bool = True,
     allow_account_ledger_write: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Generate paper_trading replay artifacts from trading plans (monitoring-only).
 
     This is a *local SSOT only* replay:
@@ -434,41 +459,43 @@ def generate_paper_trading_last_report(
     run_id = uuid.uuid4().hex[:12]
     generated_at = _svc_helper("_utc_now_iso")()
 
-    out: dict[str, Any] = {
+    inputs: JsonDict = {
+        "plan_root": str(plan_root_path).replace("\\", "/"),
+        "trader_type": str(trader_type),
+        "horizon": int(hz),
+        "initial_capital": float(getattr(bt, "initial_capital", 0.0) or 0.0),
+        "initial_account_snapshot_path": str(initial_account_snapshot_path or ""),
+        "market_data_min_bars": normalized_market_data_min_bars,
+        "commission": float(cost.commission),
+        "slippage": float(cost.slippage),
+        "cost_model_source": str(cost.source),
+    }
+    reasons: list[str] = []
+    out: JsonDict = {
         "run_id": run_id,
         "generated_at": generated_at,
         "status": "no_data",
-        "reasons": [],
+        "reasons": reasons,
         "window_end": window_end,
-        "inputs": {
-            "plan_root": str(plan_root_path).replace("\\", "/"),
-            "trader_type": str(trader_type),
-            "horizon": int(hz),
-            "initial_capital": float(getattr(bt, "initial_capital", 0.0) or 0.0),
-            "initial_account_snapshot_path": str(initial_account_snapshot_path or ""),
-            "market_data_min_bars": normalized_market_data_min_bars,
-            "commission": float(cost.commission),
-            "slippage": float(cost.slippage),
-            "cost_model_source": str(cost.source),
-        },
+        "inputs": inputs,
         "result": {},
     }
 
     plan_days_iso = [d.isoformat() for d in days if d.isoformat() <= window_end]
     if not plan_days_iso:
-        out["reasons"].append("no_plan_days_for_window_end")
+        reasons.append("no_plan_days_for_window_end")
         return out
 
     # Calendar is required; paper trading must not infer trading windows from plan directories.
     trading_days: list[str] = []
-    calendar_meta: dict[str, Any] = {}
+    calendar_meta: JsonDict = {}
     try:
         cal = _svc_helper("get_calendar_service")()
         start_guess = (window_end_day - timedelta(days=400)).isoformat()
         effective_plan_days = plan_days_iso[-hz:] if len(plan_days_iso) > hz else list(plan_days_iso)
         start_guess = str(effective_plan_days[0])
-        out["inputs"]["calendar_start_guess_source"] = "plan_window_start"
-        out["inputs"]["calendar_start_guess"] = str(start_guess)
+        inputs["calendar_start_guess_source"] = "plan_window_start"
+        inputs["calendar_start_guess"] = str(start_guess)
         cal_result = cal.get_trading_days(start_date=start_guess, end_date=window_end)
         calendar_meta = {
             "source": getattr(cal_result.source, "value", str(cal_result.source)),
@@ -483,14 +510,14 @@ def generate_paper_trading_last_report(
 
     if not trading_days:
         out["calendar"] = calendar_meta
-        out["reasons"].append("trading_calendar_unavailable")
+        reasons.append("trading_calendar_unavailable")
         return out
 
     out["calendar"] = calendar_meta
 
     days2 = [d for d in trading_days if d <= window_end]
     if not days2:
-        out["reasons"].append("calendar_empty_for_window_end")
+        reasons.append("calendar_empty_for_window_end")
         return out
     days2 = days2[-hz:] if len(days2) > hz else list(days2)
 
@@ -498,17 +525,16 @@ def generate_paper_trading_last_report(
     # use the available plan-day window to avoid "pre-system-start" cash dilution.
     # We keep calendar_meta for observability, but the effective evaluation window becomes plan-based.
     if plan_days_iso and len(plan_days_iso) < hz:
-        out["inputs"]["window_mode"] = "available_plan_days_window"
-        out["inputs"]["plan_days_available"] = int(len(plan_days_iso))
-        out["inputs"]["calendar_days_available"] = int(len(days2))
-        if isinstance(out.get("calendar"), dict):
-            out["calendar"]["effective_window_mode"] = "available_plan_days_window"
+        inputs["window_mode"] = "available_plan_days_window"
+        inputs["plan_days_available"] = int(len(plan_days_iso))
+        inputs["calendar_days_available"] = int(len(days2))
+        calendar_meta["effective_window_mode"] = "available_plan_days_window"
         days2 = list(plan_days_iso)
     else:
-        out["inputs"]["window_mode"] = "calendar_trading_days"
+        inputs["window_mode"] = "calendar_trading_days"
 
-    initial_snapshot_payload: dict[str, Any] | None = None
-    if isinstance(initial_account_snapshot, dict):
+    initial_snapshot_payload: JsonDict | None = None
+    if isinstance(initial_account_snapshot, Mapping):
         initial_snapshot_payload = dict(initial_account_snapshot)
     else:
         snapshot_path_text = str(initial_account_snapshot_path or "").strip()
@@ -516,10 +542,10 @@ def generate_paper_trading_last_report(
             snapshot_payload = _svc_helper("_try_read_json_dict")(Path(snapshot_path_text))
             if isinstance(snapshot_payload, dict):
                 initial_snapshot_payload = dict(snapshot_payload)
-                out["inputs"]["initial_account_snapshot_loaded"] = True
+                inputs["initial_account_snapshot_loaded"] = True
             else:
-                out["inputs"]["initial_account_snapshot_loaded"] = False
-                out["inputs"]["initial_account_snapshot_load_error"] = "snapshot_not_found_or_invalid"
+                inputs["initial_account_snapshot_loaded"] = False
+                inputs["initial_account_snapshot_load_error"] = "snapshot_not_found_or_invalid"
 
     window_start = days2[0]
     window_end2 = days2[-1]
@@ -532,13 +558,13 @@ def generate_paper_trading_last_report(
     if reset_day:
         if reset_day > window_end2:
             out["status"] = "no_data"
-            out["reasons"].append("epoch_reset_after_window_end")
+            reasons.append("epoch_reset_after_window_end")
             out["epoch"] = {"epoch_id": epoch.get("epoch_id"), "reset_day": reset_day}
             return out
         days2 = [d for d in days2 if d >= reset_day]
         if not days2:
             out["status"] = "no_data"
-            out["reasons"].append("epoch_window_empty_after_reset")
+            reasons.append("epoch_window_empty_after_reset")
             out["epoch"] = {"epoch_id": epoch.get("epoch_id"), "reset_day": reset_day}
             return out
         window_start = days2[0]
@@ -549,7 +575,7 @@ def generate_paper_trading_last_report(
         except (TypeError, ValueError, OverflowError):
             ic = 0.0
         if ic > 0.0:
-            out["inputs"]["initial_capital"] = float(ic)
+            inputs["initial_capital"] = float(ic)
         if len(days2) < 2:
             missing_days_before_replay: list[str] = []
             uni_syms_before_replay: list[str] = []
@@ -584,9 +610,9 @@ def generate_paper_trading_last_report(
             )
             out["universe"] = universe_before_replay
             out["universe_size"] = int(len(universe_before_replay))
-            out["inputs"]["effective_window_trading_days"] = expected_days
-            out["inputs"]["min_effective_window_trading_days_for_replay"] = 2
-            seed_capital = float(out["inputs"].get("initial_capital") or 0.0)
+            inputs["effective_window_trading_days"] = expected_days
+            inputs["min_effective_window_trading_days_for_replay"] = 2
+            seed_capital = _safe_float_for_snapshot_seed(inputs.get("initial_capital"))
             cold_start_portfolio_history = [
                 {
                     "date": str(days2[-1]),
@@ -632,14 +658,14 @@ def generate_paper_trading_last_report(
         epoch=epoch if isinstance(epoch, dict) else None,
     )
     if initial_snapshot_ignore_reason:
-        out["inputs"]["initial_account_snapshot_ignored"] = True
-        out["inputs"]["initial_account_snapshot_ignored_reason"] = str(initial_snapshot_ignore_reason)
+        inputs["initial_account_snapshot_ignored"] = True
+        inputs["initial_account_snapshot_ignored_reason"] = str(initial_snapshot_ignore_reason)
         initial_snapshot_payload = None
 
     if _is_official_team_paper_replay(plan_root=plan_root_path, trader_type=str(trader_type)):
         if isinstance(initial_snapshot_payload, dict):
-            out["inputs"]["initial_account_snapshot_ignored"] = True
-            out["inputs"]["initial_account_snapshot_ignored_reason"] = (
+            inputs["initial_account_snapshot_ignored"] = True
+            inputs["initial_account_snapshot_ignored_reason"] = (
                 "official_team_paper_replay_forbids_external_initial_snapshot"
             )
         initial_snapshot_payload = None
@@ -650,9 +676,9 @@ def generate_paper_trading_last_report(
     # - Missing plan file != "all cash" in reality. Most operators would keep holdings if no new plan is generated.
     # - For monitoring correctness, we carry-forward the most recent available plan signals on missing days.
     # - We still record missing_days as a *decision-chain gap* (needs operator action), and expose coverage stats.
-    signals_by_date: dict[str, list[dict[str, Any]]] = {}
-    raw_signals_by_date: dict[str, list[dict[str, Any]]] = {}
-    execution_meta_by_date: dict[str, dict[str, Any]] = {}
+    signals_by_date: dict[str, JsonRows] = {}
+    raw_signals_by_date: dict[str, JsonRows] = {}
+    execution_meta_by_date: dict[str, JsonDict] = {}
     uni_syms: list[str] = []
     missing_days: list[str] = []
     carried_forward_days: list[str] = []
@@ -660,8 +686,8 @@ def generate_paper_trading_last_report(
     # and allow the replay engine to generate sell orders. Without this, holdings can only grow
     # because absent symbols would never be sold (signals are target positions, not buy-only hints).
     tracked_symbols: set[str] = set()
-    last_known_signals: list[dict[str, Any]] | None = None
-    last_known_raw_signals: list[dict[str, Any]] | None = None
+    last_known_signals: JsonRows | None = None
+    last_known_raw_signals: JsonRows | None = None
     next_trading_day_by_plan_day: dict[str, str] = {}
     for idx, day_value in enumerate(days2[:-1]):
         next_trading_day_by_plan_day[str(day_value)] = str(days2[idx + 1])
@@ -706,7 +732,7 @@ def generate_paper_trading_last_report(
         snapshot_symbols = [str(sym).strip() for sym in positions.keys() if str(sym).strip()]
         if snapshot_symbols:
             universe = _svc_helper("_dedup_keep_order")([*universe, *snapshot_symbols])
-            out["inputs"]["initial_account_snapshot_position_symbols"] = list(snapshot_symbols)
+            inputs["initial_account_snapshot_position_symbols"] = list(snapshot_symbols)
     out["missing_days"] = list(missing_days)
     # Plan coverage (facts-only): missing_days here means missing *plan files*,
     # not missing market data. This is critical for interpreting metrics.
@@ -725,8 +751,8 @@ def generate_paper_trading_last_report(
     if not universe:
         # Cash-only report: still useful as an account SSOT (e.g., right after reset).
         cash_events_by_date = _svc_helper("_load_cash_events_by_date")(start_date=str(window_start), end_date=str(window_end2))
-        cash = float(out["inputs"].get("initial_capital") or 0.0)
-        cash_only_portfolio_history: list[dict[str, Any]] = []
+        cash = _safe_float_for_snapshot_seed(inputs.get("initial_capital"))
+        cash_only_portfolio_history: JsonRows = []
         prev_value: float | None = None
         daily_returns: list[float] = []
         for d in days2:
@@ -791,7 +817,7 @@ def generate_paper_trading_last_report(
     # partial local data, while still being explicit (status=partial_data).
     #
     # Important: we do NOT silently fill gaps; dropped symbols are recorded in SSOT.
-    dropped: list[dict[str, Any]] = []
+    dropped: JsonRows = []
     try:
         from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
         from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
@@ -861,24 +887,25 @@ def generate_paper_trading_last_report(
             out["universe"] = universe
             out["universe_size"] = int(len(universe))
             if not universe:
-                out["reasons"].append("universe_empty_after_drop_missing_data")
+                reasons.append("universe_empty_after_drop_missing_data")
                 return out
     except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
         # Best-effort: do not block report generation due to filter issues;
         # the engine will fail-fast later if needed.
         out["universe_filter_error"] = str(exc)
 
-    portfolio_history: list[dict[str, Any]]
-    trade_history: list[dict[str, Any]]
-    order_history: list[dict[str, Any]]
-    result_raw: dict[str, Any]
-    execution_diagnostics_source: dict[str, Any]
+    portfolio_history: JsonRows
+    trade_history: JsonRows
+    order_history: JsonRows
+    result_raw: JsonDict
+    result_payload: JsonDict
+    execution_diagnostics_source: JsonDict
 
     if is_official_order_ssot:
         replay = _svc_helper("_build_official_order_based_paper_replay")(
             execution_meta_by_date=execution_meta_by_date,
             days=list(days2),
-            initial_capital=float(out["inputs"].get("initial_capital") or 0.0),
+            initial_capital=_safe_float_for_snapshot_seed(inputs.get("initial_capital")),
         )
         portfolio_history = replay.get("portfolio_history") if isinstance(replay.get("portfolio_history"), list) else []
         trade_history = replay.get("trade_history") if isinstance(replay.get("trade_history"), list) else []
@@ -895,7 +922,7 @@ def generate_paper_trading_last_report(
             "engine_facts": {},
         }
         out["status"] = "partial_data" if dropped else "ok"
-        out["result"] = {
+        result_payload = {
             "raw": result_raw,
             "metrics_basic": compute_basic_metrics(execution_diagnostics_source),
             "portfolio_history": portfolio_history,
@@ -906,6 +933,7 @@ def generate_paper_trading_last_report(
             "blocked_order_count": int(replay.get("blocked_order_count") or 0),
             "blocked_orders_preview": list(replay.get("blocked_orders") or [])[:10],
         }
+        out["result"] = result_payload
     else:
         cfg = EvaluationConfig(
             evaluator_type=EvaluatorType.BACKTEST,
@@ -913,7 +941,7 @@ def generate_paper_trading_last_report(
             symbol=universe[0],
             start_date=window_start,
             end_date=window_end2,
-            initial_capital=float(out["inputs"].get("initial_capital") or 0.0),
+            initial_capital=_safe_float_for_snapshot_seed(inputs.get("initial_capital")),
             commission=float(cost.commission),
             slippage=float(cost.slippage),
             evaluator_specific_config={
@@ -957,16 +985,16 @@ def generate_paper_trading_last_report(
                 from zservices.preflight.data_readiness_service import DataReadinessError
 
                 if isinstance(exc, DataReadinessError):
-                    out["reasons"].append(f"data_readiness:{exc.issue.code}")
+                    reasons.append(f"data_readiness:{exc.issue.code}")
                     out["data_readiness_issue"] = {
                         "code": str(exc.issue.code),
                         "message": str(exc.issue.message),
                         "details": dict(exc.issue.details or {}),
                     }
                 else:
-                    out["reasons"].append(f"paper_trading_error:{exc}")
+                    reasons.append(f"paper_trading_error:{exc}")
             except (ImportError, AttributeError):
-                out["reasons"].append(f"paper_trading_error:{exc}")
+                reasons.append(f"paper_trading_error:{exc}")
 
             out["result"] = {"metrics": {"success": False, "reason": str(exc)}}
             if write:
@@ -991,7 +1019,7 @@ def generate_paper_trading_last_report(
             "engine_facts": dict(ef),
         }
         out["status"] = "partial_data" if dropped else "ok"
-        out["result"] = {
+        result_payload = {
             "raw": result_raw,
             "metrics_basic": compute_basic_metrics(res),
             "portfolio_history": portfolio_history,
@@ -999,8 +1027,9 @@ def generate_paper_trading_last_report(
             "order_history": order_history,
             "facts_only": True,
         }
+        out["result"] = result_payload
     if not bool(lightweight):
-        out["result"]["metrics_periodic"] = _svc_helper("_compute_periodic_return_summaries_from_portfolio_history")(portfolio_history)
+        result_payload["metrics_periodic"] = _svc_helper("_compute_periodic_return_summaries_from_portfolio_history")(portfolio_history)
 
     try:
         diag = _svc_helper("_extract_execution_diagnostics")(
@@ -1009,8 +1038,7 @@ def generate_paper_trading_last_report(
             window_end=str(window_end2),
         )
         if isinstance(diag, dict) and bool(lightweight):
-            if isinstance(out.get("result"), dict):
-                out["result"]["execution_diagnostics"] = dict(diag)
+            result_payload["execution_diagnostics"] = dict(diag)
         elif isinstance(diag, dict):
             diag["plan_coverage"] = {
                 "horizon_requested": int(hz),
@@ -1019,12 +1047,12 @@ def generate_paper_trading_last_report(
                 "plan_days_expected": int(expected_days),
                 "plan_days_present": int(present_days),
                 "plan_missing_days_count": int(missing_cnt),
-                "plan_coverage_ratio": float(out.get("plan_coverage_ratio") or 0.0),
+                "plan_coverage_ratio": _safe_float_for_snapshot_seed(out.get("plan_coverage_ratio")),
                 "missing_days_sample": list(missing_days[:10]),
                 "missing_days_handling": "carry_forward_last_plan",
                 "carried_forward_days_count": int(len(carried_forward_days)),
                 "carried_forward_days_sample": list(carried_forward_days[:10]),
-                "window_mode": str((out.get("inputs") or {}).get("window_mode") or ""),
+                "window_mode": str(inputs.get("window_mode") or ""),
                 "facts_only": True,
             }
             # Attach last-day market/policy context (facts-only) so UI can explain "why light/cash is ok".
@@ -1140,9 +1168,9 @@ def generate_paper_trading_last_report(
         window_end=str(window_end2),
         allow_account_ledger_write=bool(allow_account_ledger_write),
     )
-    out.setdefault("accounting", {})
-    if isinstance(out.get("accounting"), dict):
-        out["accounting"]["paper_fill_source"] = dict(fill_source_context)
+    accounting_payload: JsonDict = {}
+    out["accounting"] = accounting_payload
+    accounting_payload["paper_fill_source"] = dict(fill_source_context)
 
     ingest_trade_history = trade_history
 
@@ -1167,16 +1195,14 @@ def generate_paper_trading_last_report(
                     "source_plan_identity": str(fill_source_context.get("source_plan_identity") or ""),
                     "facts_only": True,
                 }
-            if isinstance(out.get("accounting"), dict) and isinstance(ingest, dict):
-                out["accounting"]["paper_fill_ingest"] = dict(ingest)
+            if isinstance(ingest, dict):
+                accounting_payload["paper_fill_ingest"] = dict(ingest)
         except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover
-            out.setdefault("accounting", {})
-            if isinstance(out.get("accounting"), dict):
-                out["accounting"]["paper_fill_ingest"] = {
-                    "status": "error",
-                    "reason": str(exc),
-                    "facts_only": True,
-                }
+            accounting_payload["paper_fill_ingest"] = {
+                "status": "error",
+                "reason": str(exc),
+                "facts_only": True,
+            }
         _svc_helper("_cleanup_paper_history")(retention_days=int(retention_days))
         _svc_helper("_safe_write_json")(svc.PAPER_OUT_LAST, out)
         svc.PAPER_OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
@@ -1209,7 +1235,7 @@ def generate_trading_plan_offline_evaluation_report(
     evidence_mode: str | None = None,
     pandera_enabled: bool | None = None,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
-) -> dict[str, Any]:
+) -> JsonDict:
     plan_root_path = Path(plan_root)
     days_all = _svc_helper("_list_plan_days")(plan_root_path)
     if not days_all:
@@ -1264,39 +1290,42 @@ def generate_trading_plan_offline_evaluation_report(
         slippage=slippage,
     )
 
-    out: dict[str, Any] = {
+    inputs: JsonDict = {
+        "plan_root": str(plan_root_path).replace("\\", "/"),
+        "available_days": [d.isoformat() for d in days],
+        "window_end_resolution": dict(window_end_resolution),
+        "pandera_readonly_alerts_path": str(
+            get_pandera_readonly_alerts_path(runtime_root=svc.OUT_LAST.parent)
+        ).replace("\\", "/"),
+        "pandera_validation_strictness": _normalize_pandera_strictness(pandera_strictness),
+    }
+    config_payload: JsonDict = {
+        "initial_capital": float(initial_capital),
+        "commission": float(cost.commission),
+        "slippage": float(cost.slippage),
+        "cost_model_source": str(cost.source),
+        "execution_snapshot": _svc_helper("_build_execution_snapshot")(
+            commission=float(cost.commission),
+            slippage=float(cost.slippage),
+        ),
+        "equal_weight": {
+            "enabled": bool(ew_cfg.enabled),
+            "diagnostic_only": True,
+            "target_gross_exposure": float(ew_cfg.target_gross_exposure),
+            "max_position_size": float(ew_cfg.max_position_size),
+        },
+        "horizons": horizons_norm,
+        "trader_types": trader_types_norm,
+        "retention_days": int(retention_days),
+    }
+    results_payload: JsonDict = {}
+    out: JsonDict = {
         "run_id": run_id,
         "generated_at": generated_at,
         "window_end": window_end,
-        "inputs": {
-            "plan_root": str(plan_root_path).replace("\\", "/"),
-            "available_days": [d.isoformat() for d in days],
-            "window_end_resolution": dict(window_end_resolution),
-            "pandera_readonly_alerts_path": str(
-                get_pandera_readonly_alerts_path(runtime_root=svc.OUT_LAST.parent)
-            ).replace("\\", "/"),
-            "pandera_validation_strictness": _normalize_pandera_strictness(pandera_strictness),
-        },
-        "config": {
-            "initial_capital": float(initial_capital),
-            "commission": float(cost.commission),
-            "slippage": float(cost.slippage),
-            "cost_model_source": str(cost.source),
-            "execution_snapshot": _svc_helper("_build_execution_snapshot")(
-                commission=float(cost.commission),
-                slippage=float(cost.slippage),
-            ),
-            "equal_weight": {
-                "enabled": bool(ew_cfg.enabled),
-                "diagnostic_only": True,
-                "target_gross_exposure": float(ew_cfg.target_gross_exposure),
-                "max_position_size": float(ew_cfg.max_position_size),
-            },
-            "horizons": horizons_norm,
-            "trader_types": trader_types_norm,
-            "retention_days": int(retention_days),
-        },
-        "results": {},
+        "inputs": inputs,
+        "config": config_payload,
+        "results": results_payload,
     }
     pandera_mode = _normalize_pandera_strictness(pandera_strictness)
 
@@ -1306,10 +1335,10 @@ def generate_trading_plan_offline_evaluation_report(
     # inventing a new backtest tool/口径. We *only* read the already-generated plan SSOT.
     def _build_team_arbitration_weight_policy_compare(
         *,
-        arbitration_weights_diag: dict[str, Any],
+        arbitration_weights_diag: Mapping[str, object],
         plan_path: str,
         as_of_date: str,
-    ) -> dict[str, Any]:
+    ) -> TeamArbitrationWeightPolicyComparePayload:
         aw = dict(arbitration_weights_diag or {})
         me = _dict_or_empty(aw.get("market_env_bias"))
         weights_effective = _dict_or_empty(aw.get("weights"))
@@ -1372,13 +1401,13 @@ def generate_trading_plan_offline_evaluation_report(
         )
         aw = (diag.get("arbitration_weights") if isinstance(diag, dict) else None) if diag else None
         if isinstance(aw, dict) and aw:
-            out["inputs"]["team_arbitration_weight_policy_compare"] = _build_team_arbitration_weight_policy_compare(
+            inputs["team_arbitration_weight_policy_compare"] = _build_team_arbitration_weight_policy_compare(
                 arbitration_weights_diag=aw,
                 plan_path=str(team_plan_path),
                 as_of_date=str(window_end),
             )
         else:
-            out["inputs"]["team_arbitration_weight_policy_compare"] = {
+            inputs["team_arbitration_weight_policy_compare"] = {
                 "status": "missing",
                 "as_of_date": str(window_end),
                 "plan_path": str(team_plan_path).replace("\\", "/"),
@@ -1386,7 +1415,7 @@ def generate_trading_plan_offline_evaluation_report(
                 "facts_only": True,
             }
     except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover (best-effort)
-        out["inputs"]["team_arbitration_weight_policy_compare"] = {
+        inputs["team_arbitration_weight_policy_compare"] = {
             "status": "error",
             "as_of_date": str(window_end),
             "error": str(exc),
@@ -1397,7 +1426,7 @@ def generate_trading_plan_offline_evaluation_report(
     # for governance and to prevent "invisible mainline" drift. Missing evidence is a
     # strong signal that offline metrics may not be replayable.
     missing_evidence: list[str] = []
-    ev_by_trader: dict[str, Any] = {}
+    ev_by_trader: JsonDict = {}
     for tr in trader_types_norm:
         try:
             p = _svc_helper("_plan_path_for")(plan_root=plan_root_path, as_of=window_end_day, trader_type=str(tr))
@@ -1413,30 +1442,29 @@ def generate_trading_plan_offline_evaluation_report(
         except (OSError, TypeError, ValueError, AttributeError):
             missing_evidence.append(str(tr))
 
-    if isinstance(out.get("inputs"), dict):
-        out["inputs"]["trader_evidence_window_end"] = ev_by_trader
-        out["inputs"]["trader_evidence_missing_traders"] = missing_evidence
-        out["inputs"]["trader_evidence_complete"] = bool(not missing_evidence)
-        if evidence_mode is not None:
-            out["inputs"]["evidence_mode"] = str(evidence_mode)
+    inputs["trader_evidence_window_end"] = ev_by_trader
+    inputs["trader_evidence_missing_traders"] = missing_evidence
+    inputs["trader_evidence_complete"] = bool(not missing_evidence)
+    if evidence_mode is not None:
+        inputs["evidence_mode"] = str(evidence_mode)
 
-        # Plan diagnostics snapshot (facts-only): keep a compact, operator-readable evidence
-        # of exclusions/executable conversion on window_end (helps interpret under-exposure).
-        out["inputs"]["plan_diagnostics_window_end"] = _svc_helper("_build_window_end_plan_diagnostics_snapshot")(
-            plan_root=plan_root_path,
-            window_end_day=window_end_day,
-            trader_types=trader_types_norm,
-        )
-        out["inputs"]["plan_input_consistency_window_end"] = _svc_helper("_build_window_end_plan_input_consistency_snapshot")(
-            plan_root=plan_root_path,
-            window_end_day=window_end_day,
-            trader_types=["default", *trader_types_norm],
-        )
+    # Plan diagnostics snapshot (facts-only): keep a compact, operator-readable evidence
+    # of exclusions/executable conversion on window_end (helps interpret under-exposure).
+    inputs["plan_diagnostics_window_end"] = _svc_helper("_build_window_end_plan_diagnostics_snapshot")(
+        plan_root=plan_root_path,
+        window_end_day=window_end_day,
+        trader_types=trader_types_norm,
+    )
+    inputs["plan_input_consistency_window_end"] = _svc_helper("_build_window_end_plan_input_consistency_snapshot")(
+        plan_root=plan_root_path,
+        window_end_day=window_end_day,
+        trader_types=["default", *trader_types_norm],
+    )
 
     # Prefer calendar-trading-day windows when available, but fall back to plan-day windows
     # when calendar facts are unavailable so historical replay/reporting remains usable.
     trading_days: list[str] = []
-    calendar_meta: dict[str, Any] = {}
+    calendar_meta: JsonDict = {}
     try:
         cal = _svc_helper("get_calendar_service")()
         # ask for more than needed to guarantee coverage
@@ -1498,13 +1526,13 @@ def generate_trading_plan_offline_evaluation_report(
                 "held_add_experiment_days_present": 0,
             }
 
-            signals_by_date: dict[str, list[dict[str, Any]]] = {}
-            signals_by_date_governed: dict[str, list[dict[str, Any]]] = {}
-            signals_by_date_held_add_experiment: dict[str, list[dict[str, Any]]] = {}
+            signals_by_date: dict[str, JsonRows] = {}
+            signals_by_date_governed: dict[str, JsonRows] = {}
+            signals_by_date_held_add_experiment: dict[str, JsonRows] = {}
             tracked_symbols_candidate: set[str] = set()
             tracked_symbols_governed: set[str] = set()
             tracked_symbols_held_add_experiment: set[str] = set()
-            held_add_compare_preview_latest: list[dict[str, Any]] = []
+            held_add_compare_preview_latest: JsonRows = []
             uni_syms: list[str] = []
             for d in days2:
                 p = _svc_helper("_plan_path_for")(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=trader_type)
@@ -1649,7 +1677,7 @@ def generate_trading_plan_offline_evaluation_report(
                         "metrics": {"success": False, "reason": "equal_weight_diagnostic_disabled"},
                     }
                 per["candidate"] = {"metrics": {"success": False, "reason": "empty_universe"}}
-                out["results"][key] = per
+                results_payload[key] = per
                 continue
 
             cfg = EvaluationConfig(
@@ -1670,20 +1698,20 @@ def generate_trading_plan_offline_evaluation_report(
                 },
             )
 
-            cash_by_date: dict[str, list[dict[str, Any]]] = {d: [] for d in days2}
-            eq_by_date: dict[str, list[dict[str, Any]]] = {}
+            cash_by_date: dict[str, JsonRows] = {d: [] for d in days2}
+            eq_by_date: dict[str, JsonRows] = {}
             if bool(ew_cfg.enabled):
                 eq_one_day = _svc_helper("_build_equal_weight_signals")(universe=universe, cfg=ew_cfg)
                 eq_by_date = {d: list(eq_one_day) for d in days2}
 
             def _run_safe(
                 name: str,
-                sbd: dict[str, list[dict[str, Any]]],
+                sbd: dict[str, JsonRows],
                 *,
                 cfg_local: EvaluationConfig = cfg,
                 window_start_local: str = window_start,
                 window_end_local: str = window_end2,
-            ) -> dict[str, Any]:
+            ) -> JsonDict:
                 try:
                     res = _svc_helper("_run_backtest_via_unified")(
                         ue,
@@ -1826,31 +1854,29 @@ def generate_trading_plan_offline_evaluation_report(
                     ),
                 }
 
-            out["results"][key] = per
+            results_payload[key] = per
 
-    results_payload = _dict_or_empty(out.get("results"))
     _emit_offline_eval_pandera_alert(
         window_end=str(window_end or ""),
         results=results_payload,
         enabled=pandera_enabled,
         strictness=pandera_mode,
     )
-    out["summary"] = f"trading_plan_offline_eval: window_end={window_end}, results={len(out.get('results') or {})}"
+    out["summary"] = f"trading_plan_offline_eval: window_end={window_end}, results={len(results_payload)}"
 
     if write:
         if cleanup_history:
             _svc_helper("_cleanup_history")(retention_days=int(retention_days))
-        out.setdefault("artifacts", {})
+        artifacts_payload: JsonDict = {}
+        out["artifacts"] = artifacts_payload
         if bool(write_last):
             _svc_helper("_safe_write_json")(svc.OUT_LAST, out)
-            if isinstance(out["artifacts"], dict):
-                out["artifacts"]["last"] = str(svc.OUT_LAST).replace("\\", "/")
+            artifacts_payload["last"] = str(svc.OUT_LAST).replace("\\", "/")
         if bool(write_history):
             svc.OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
             hist_path = svc.OUT_HIST_DIR / f"{window_end}_{run_id}_trading_plan_offline_eval.json"
             _svc_helper("_safe_write_json")(hist_path, out)
-            if isinstance(out["artifacts"], dict):
-                out["artifacts"]["history"] = str(hist_path).replace("\\", "/")
+            artifacts_payload["history"] = str(hist_path).replace("\\", "/")
 
     return out
 
@@ -1862,7 +1888,7 @@ def generate_trading_policy_tuning_report(
     window_end: str | None = None,
     write: bool = True,
     tuning: Any | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Generate a facts-only TradingPolicy tuning report (composite score grid scan).
 
     The report does NOT automatically modify production parameters.
@@ -1900,39 +1926,40 @@ def generate_trading_policy_tuning_report(
     window_start = window_days[0].isoformat()
 
     run_id = uuid.uuid4().hex[:12]
-    out: dict[str, Any] = {
+    inputs: JsonDict = {
+        "plan_root": str(plan_root),
+        "window_start": str(window_start),
+        "window_end": str(window_end),
+        "horizon_trading_days": int(hz),
+    }
+    results: JsonRows = []
+    out: JsonDict = {
         "run_id": run_id,
         "generated_at": _svc_helper("_utc_now_iso")(),
         "window_end": window_end,
-        "inputs": {
-            "plan_root": str(plan_root),
-            "window_start": str(window_start),
-            "window_end": str(window_end),
-            "horizon_trading_days": int(hz),
-        },
+        "inputs": inputs,
         "scoring": {
             "objective": "composite",
             "score_formula": "total_return - drawdown_penalty*abs(max_drawdown) - turnover_penalty*(turnover/avg_nav)",
             "drawdown_penalty": float(cfg_t.drawdown_penalty),
             "turnover_penalty": float(cfg_t.turnover_penalty),
         },
-        "results": [],
+        "results": results,
         "best": None,
         "facts_only": True,
     }
-    if isinstance(out.get("inputs"), dict):
-        out["inputs"]["tuning_grid_options"] = {
-            "cash_shift_options": [float(x) for x in (cfg_t.cash_shift_options or ())],
-            "turnover_scale_options": [float(x) for x in (cfg_t.turnover_scale_options or ())],
-            "entry_delta_shift_options": [float(x) for x in (cfg_t.entry_delta_shift_options or ())],
-            "drawdown_penalty": float(cfg_t.drawdown_penalty),
-            "turnover_penalty": float(cfg_t.turnover_penalty),
-            "max_candidates": int(cfg_t.max_candidates),
-        }
+    inputs["tuning_grid_options"] = {
+        "cash_shift_options": [float(x) for x in (cfg_t.cash_shift_options or ())],
+        "turnover_scale_options": [float(x) for x in (cfg_t.turnover_scale_options or ())],
+        "entry_delta_shift_options": [float(x) for x in (cfg_t.entry_delta_shift_options or ())],
+        "drawdown_penalty": float(cfg_t.drawdown_penalty),
+        "turnover_penalty": float(cfg_t.turnover_penalty),
+        "max_candidates": int(cfg_t.max_candidates),
+    }
 
     # Load per-day raw signals and market_env evidence from plan SSOT.
-    signals_by_date: dict[str, list[dict[str, Any]]] = {}
-    market_env_by_date: dict[str, dict[str, Any]] = {}
+    signals_by_date: dict[str, JsonRows] = {}
+    market_env_by_date: dict[str, JsonDict] = {}
     universe_set: set[str] = set()
 
     for d in window_days:
@@ -1950,7 +1977,7 @@ def generate_trading_policy_tuning_report(
         if isinstance(tp_diag, dict):
             pre_obj = tp_diag.get("pre_policy_signals")
             if isinstance(pre_obj, list):
-                rows: list[dict[str, Any]] = []
+                rows: JsonRows = []
                 for it in pre_obj:
                     if isinstance(it, dict):
                         rows.append(dict(it))
@@ -1959,17 +1986,14 @@ def generate_trading_policy_tuning_report(
         rows2 = pre if isinstance(pre, list) else _svc_helper("_extract_signals_list")(payload)
         if not rows2:
             continue
-        rows3: list[dict[str, Any]] = []
+        rows3: JsonRows = []
         for row in rows2:
             if not isinstance(row, dict):
                 continue
             sym = str(row.get("symbol") or "").strip()
             if not sym:
                 continue
-            try:
-                tp = float(row.get("target_position") or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                tp = 0.0
+            tp = _safe_float_for_snapshot_seed(row.get("target_position"))
             if tp < 0.0:
                 tp = 0.0
             r = dict(row)
@@ -1980,7 +2004,7 @@ def generate_trading_policy_tuning_report(
         signals_by_date[key] = rows3
 
     universe = sorted(universe_set)
-    out["inputs"]["universe_size_raw"] = int(len(universe))
+    inputs["universe_size_raw"] = int(len(universe))
     if not universe:
         out["status"] = "error"
         out["reason"] = "no_universe_from_plans"
@@ -2002,20 +2026,21 @@ def generate_trading_policy_tuning_report(
     base_n = int(len(universe))
     # Default threshold: max(2, ceil(25% of universe)).
     max_drop = max(2, (base_n + 3) // 4)
-    out["universe_filter"] = {
+    universe_filter: JsonDict = {
         "universe_original_size": base_n,
         "universe_filtered_size": int(len(filtered_universe)),
         "dropped": list(dropped or []),
         "dropped_count": int(len(dropped_sym)),
         "max_dropped_symbols": int(max_drop),
     }
+    out["universe_filter"] = universe_filter
     if any(str(x.get("reason") or "").startswith("universe_filter_error") for x in (dropped or []) if isinstance(x, dict)):
         out["status"] = "error"
         out["reason"] = "universe_filter_error"
         if write:
             _svc_helper("_safe_write_json")(svc.POLICY_TUNING_OUT_LAST, out)
         return out
-    if int(out["universe_filter"]["dropped_count"] or 0) > int(out["universe_filter"]["max_dropped_symbols"] or 0):
+    if _int_or_zero(universe_filter.get("dropped_count")) > _int_or_zero(universe_filter.get("max_dropped_symbols")):
         out["status"] = "error"
         out["reason"] = "universe_dropped_too_many"
         if write:
@@ -2023,8 +2048,8 @@ def generate_trading_policy_tuning_report(
         return out
 
     universe2 = list(filtered_universe)
-    out["inputs"]["universe"] = universe2
-    out["inputs"]["universe_size"] = int(len(universe2))
+    inputs["universe"] = universe2
+    inputs["universe_size"] = int(len(universe2))
     if not universe2:
         out["status"] = "error"
         out["reason"] = "universe_empty_after_filter"
@@ -2050,10 +2075,9 @@ def generate_trading_policy_tuning_report(
             for ds in cfg_t.entry_delta_shift_options:
                 candidates.append((float(cs), float(ts), float(ds)))
     candidates = candidates[: int(max(1, cfg_t.max_candidates))]
-    if isinstance(out.get("inputs"), dict):
-        out["inputs"]["tuning_grid_n_candidates_effective"] = int(len(candidates))
+    inputs["tuning_grid_n_candidates_effective"] = int(len(candidates))
 
-    best_row: dict[str, Any] | None = None
+    best_row: JsonDict | None = None
     best_score: float | None = None
 
     for cash_shift, turn_scale, delta_shift in candidates:
@@ -2100,12 +2124,12 @@ def generate_trading_policy_tuning_report(
                     ),
                 )
         except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
-            row = {
+            error_row: JsonDict = {
                 "candidate": {"cash_shift": cash_shift, "turnover_scale": turn_scale, "entry_delta_shift": delta_shift},
                 "status": "error",
                 "reason": str(exc),
             }
-            out["results"].append(row)
+            results.append(error_row)
             continue
 
         portfolio_history = res.portfolio_history if isinstance(getattr(res, "portfolio_history", None), list) else []
@@ -2137,7 +2161,7 @@ def generate_trading_policy_tuning_report(
             except (TypeError, ValueError, OverflowError):
                 score = None
 
-        row = {
+        candidate_row: JsonDict = {
             "candidate": {"cash_shift": cash_shift, "turnover_scale": turn_scale, "entry_delta_shift": delta_shift},
             "status": "ok",
             "score": score,
@@ -2147,15 +2171,15 @@ def generate_trading_policy_tuning_report(
             "turnover_ratio": float(turnover_ratio) if turnover_ratio is not None else None,
             "facts_only": True,
         }
-        out["results"].append(row)
+        results.append(candidate_row)
 
         if score is not None and (best_score is None or score > best_score):
             best_score = float(score)
-            best_row = row
+            best_row = candidate_row
 
     out["best"] = dict(best_row) if isinstance(best_row, dict) else None
     out["status"] = "ok"
-    out["summary"] = f"trading_policy_tuning: window_end={window_end}, candidates={len(out.get('results') or [])}"
+    out["summary"] = f"trading_policy_tuning: window_end={window_end}, candidates={len(results)}"
 
     if write:
         svc.POLICY_TUNING_OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)

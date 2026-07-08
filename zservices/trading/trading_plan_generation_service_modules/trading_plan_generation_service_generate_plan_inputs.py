@@ -10,8 +10,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
-from typing import Any, cast
+from collections.abc import Callable, Mapping
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 
@@ -25,23 +24,25 @@ READONLY_PLAN_INPUTS_EXCEPTIONS = (
     KeyError,
 )
 
+JsonDict = dict[str, object]
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    if not isinstance(value, dict):
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
         return {}
-    return dict(cast(dict[str, Any], value))
+    return {str(k): v for k, v in value.items()}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     if isinstance(value, (list, tuple, set)):
         return list(value)
     return []
 
 
-def _jsonable_dict(value: object) -> dict[str, Any]:
-    if not isinstance(value, dict):
+def _jsonable_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
         return {}
-    loaded = json.loads(json.dumps(value, ensure_ascii=False))
+    loaded = json.loads(json.dumps(dict(value), ensure_ascii=False))
     return _dict_or_empty(loaded)
 
 
@@ -77,8 +78,8 @@ def _int_or_none(value: object) -> int | None:
 
 
 def build_seat_ownership_summary_from_signals_list(
-    signals_list: list[dict[str, Any]] | None,
-) -> dict[str, Any] | None:
+    signals_list: list[Mapping[str, object]] | None,
+) -> JsonDict | None:
     if not isinstance(signals_list, list) or not signals_list:
         return None
 
@@ -113,13 +114,13 @@ def build_plan_input_seat_state_snapshot(
     *,
     as_of_date: str,
     trader_type: str | None,
-    account_config: dict[str, Any] | None,
-    diagnostics: dict[str, Any] | None,
-    load_json: Callable[[str], dict[str, Any] | None],
-) -> dict[str, Any] | None:
-    if not isinstance(account_config, dict) or not isinstance(diagnostics, dict):
-        diagnostics = diagnostics if isinstance(diagnostics, dict) else {}
-        if not isinstance(account_config, dict):
+    account_config: Mapping[str, object] | None,
+    diagnostics: Mapping[str, object] | None,
+    load_json: Callable[[str], Mapping[str, object] | None],
+) -> JsonDict | None:
+    if not isinstance(account_config, Mapping) or not isinstance(diagnostics, Mapping):
+        diagnostics = diagnostics if isinstance(diagnostics, Mapping) else {}
+        if not isinstance(account_config, Mapping):
             return None
 
     diagnostics_payload = _dict_or_empty(diagnostics)
@@ -133,7 +134,7 @@ def build_plan_input_seat_state_snapshot(
     ledger_seats = _dict_or_empty(seat_ledger.get("seats"))
     evidence = _dict_or_empty(budget.get("evidence_source_summary"))
 
-    seats_out: dict[str, Any] = {}
+    seats_out: JsonDict = {}
     for seat_id, budget_row_raw in list(seats_budget.items()):
         budget_row = _dict_or_empty(budget_row_raw)
         ledger_row = _dict_or_empty(ledger_seats.get(str(seat_id)))
@@ -278,13 +279,13 @@ def build_plan_input_seat_state_snapshot(
 
 def with_plan_input_seat_state_snapshot(
     *,
-    plan_inputs: dict[str, Any] | None,
+    plan_inputs: Mapping[str, object] | None,
     as_of_date: str,
     trader_type: str | None,
-    account_config: dict[str, Any] | None,
-    diagnostics: dict[str, Any] | None,
-    load_json: Callable[[str], dict[str, Any] | None],
-) -> dict[str, Any] | None:
+    account_config: Mapping[str, object] | None,
+    diagnostics: Mapping[str, object] | None,
+    load_json: Callable[[str], Mapping[str, object] | None],
+) -> JsonDict | None:
     snapshot = build_plan_input_seat_state_snapshot(
         as_of_date=str(as_of_date),
         trader_type=str(trader_type or "").strip() or None,
@@ -293,7 +294,7 @@ def with_plan_input_seat_state_snapshot(
         load_json=load_json,
     )
     if not isinstance(snapshot, dict) or not snapshot:
-        return plan_inputs if isinstance(plan_inputs, dict) else None
+        return _jsonable_dict(plan_inputs) if isinstance(plan_inputs, Mapping) else None
 
     out = _jsonable_dict(plan_inputs)
     default_payload = _dict_or_empty(out.get("default"))
@@ -318,10 +319,10 @@ def with_plan_input_seat_state_snapshot(
 
 def without_held_add_experiment_flag_for_trader(
     *,
-    plan_inputs: dict[str, Any] | None,
+    plan_inputs: Mapping[str, object] | None,
     trader_type: str | None,
-) -> dict[str, Any] | None:
-    if not isinstance(plan_inputs, dict):
+) -> JsonDict | None:
+    if not isinstance(plan_inputs, Mapping):
         return None
     trader_label = str(trader_type or "").strip()
     if not trader_label:
@@ -346,9 +347,9 @@ def without_held_add_experiment_flag_for_trader(
 
 def _build_generation_payload_for_target(
     *,
-    plan_inputs_payload: dict[str, Any] | None,
+    plan_inputs_payload: Mapping[str, object] | None,
     trader_type: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     payload_root = _dict_or_empty(plan_inputs_payload)
     if trader_type is None:
         return _dict_or_empty(payload_root.get("default"))
@@ -370,21 +371,21 @@ def _build_generation_payload_for_target(
 
 def _prepare_payload_snapshot_context(
     *,
-    payload: dict[str, Any] | None,
-    snapshot_auto_exclusions_cache: dict[str, tuple[set[str], dict[str, Any]]],
+    payload: Mapping[str, object] | None,
+    snapshot_auto_exclusions_cache: dict[str, tuple[set[str], JsonDict]],
     as_of_date: str,
     cfg: object,
     data_manager: object,
-    extract_excluded_symbols_from_plan_inputs_payload: Callable[..., Any],
-    extract_stock_selection_snapshot_path: Callable[..., Any],
-    try_load_json: Callable[..., Any],
-    filter_stock_selection_snapshot_excluding_symbols: Callable[..., Any],
-    compute_auto_exclusions_for_snapshot: Callable[..., Any],
-) -> dict[str, Any]:
+    extract_excluded_symbols_from_plan_inputs_payload: Callable[..., object],
+    extract_stock_selection_snapshot_path: Callable[..., object],
+    try_load_json: Callable[..., object],
+    filter_stock_selection_snapshot_excluding_symbols: Callable[..., object],
+    compute_auto_exclusions_for_snapshot: Callable[..., object],
+) -> JsonDict:
     payload_dict = _dict_or_empty(payload)
     excluded_symbols_raw = extract_excluded_symbols_from_plan_inputs_payload(payload_dict)
     excluded_symbols = set(excluded_symbols_raw) if isinstance(excluded_symbols_raw, (set, list, tuple)) else set()
-    excluded_info: dict[str, Any] | None = None
+    excluded_info: JsonDict | None = None
     if excluded_symbols:
         cp = _dict_or_empty(payload_dict.get("candidate_pool"))
         excluded_info = {
@@ -395,41 +396,50 @@ def _prepare_payload_snapshot_context(
 
     snapshot_path = str(extract_stock_selection_snapshot_path(payload_dict) or "")
     snapshot_loaded = try_load_json(snapshot_path)
-    snapshot = _dict_or_empty(snapshot_loaded) if isinstance(snapshot_loaded, dict) else None
-    snapshot_universe_exclusions: dict[str, Any] | None = None
-    local_market_data_preflight_diag: dict[str, Any] | None = None
+    snapshot = _dict_or_empty(snapshot_loaded) if isinstance(snapshot_loaded, Mapping) else None
+    snapshot_universe_exclusions: JsonDict | None = None
+    local_market_data_preflight_diag: JsonDict | None = None
     if snapshot is not None:
         try:
             ue = snapshot.get("universe_exclusions")
-            snapshot_universe_exclusions = dict(ue) if isinstance(ue, dict) else None
+            snapshot_universe_exclusions = _dict_or_empty(ue) if isinstance(ue, Mapping) else None
         except (TypeError, ValueError):
             snapshot_universe_exclusions = None
 
         if excluded_symbols:
-            snapshot = filter_stock_selection_snapshot_excluding_symbols(
+            filtered_snapshot = filter_stock_selection_snapshot_excluding_symbols(
                 snapshot,
                 excluded_symbols=excluded_symbols,
             )
-            snapshot = _dict_or_empty(snapshot) if isinstance(snapshot, dict) else None
+            snapshot = _dict_or_empty(filtered_snapshot) if isinstance(filtered_snapshot, Mapping) else None
 
         if snapshot_path and bool(getattr(cfg, "enable_local_market_data_preflight", True)):
             cached = snapshot_auto_exclusions_cache.get(snapshot_path)
             if cached is None:
-                auto_excluded, auto_diag = compute_auto_exclusions_for_snapshot(
+                auto_result = compute_auto_exclusions_for_snapshot(
                     snapshot=snapshot,
                     as_of_date=str(as_of_date),
                     cfg=cfg,
                     data_manager=data_manager,
                 )
-                auto_excluded_set = set(auto_excluded) if isinstance(auto_excluded, (set, list, tuple)) else set()
-                snapshot_auto_exclusions_cache[snapshot_path] = (auto_excluded_set, _dict_or_empty(auto_diag))
+                auto_excluded_raw: object = set()
+                auto_diag_raw: object = {}
+                if isinstance(auto_result, tuple) and len(auto_result) >= 2:
+                    auto_excluded_raw = auto_result[0]
+                    auto_diag_raw = auto_result[1]
+                auto_excluded_set = (
+                    {str(x) for x in auto_excluded_raw}
+                    if isinstance(auto_excluded_raw, (set, list, tuple))
+                    else set()
+                )
+                snapshot_auto_exclusions_cache[snapshot_path] = (auto_excluded_set, _dict_or_empty(auto_diag_raw))
                 cached = snapshot_auto_exclusions_cache.get(snapshot_path)
             auto_excluded, auto_diag = cached if cached is not None else (set(), {})
             auto_diag_dict = _dict_or_empty(auto_diag)
             if auto_diag_dict:
                 local_market_data_preflight_diag = dict(auto_diag_dict)
             if str(auto_diag_dict.get("status") or "") == "error":
-                reason = str(auto_diag.get("reason") or "local_market_data_preflight_failed")
+                reason = str(auto_diag_dict.get("reason") or "local_market_data_preflight_failed")
                 detail = ""
                 pf = _dict_or_empty(auto_diag_dict.get("preflight_error"))
                 for key in ("error", "reason", "message"):
@@ -441,11 +451,11 @@ def _prepare_payload_snapshot_context(
                 raise RuntimeError(f"local_market_data_preflight_failed: {reason}")
             if auto_excluded:
                 excluded_symbols |= set(auto_excluded)
-                snapshot = filter_stock_selection_snapshot_excluding_symbols(
+                filtered_snapshot = filter_stock_selection_snapshot_excluding_symbols(
                     snapshot,
                     excluded_symbols=excluded_symbols,
                 )
-                snapshot = _dict_or_empty(snapshot) if isinstance(snapshot, dict) else None
+                snapshot = _dict_or_empty(filtered_snapshot) if isinstance(filtered_snapshot, Mapping) else None
                 if excluded_info is None:
                     excluded_info = {"count": 0, "preview": [], "reason": None}
                 excluded_info = dict(excluded_info)
@@ -472,14 +482,14 @@ def _prepare_payload_snapshot_context(
 
 
 def _build_local_market_data_preflight_team_diagnostics(
-    local_market_data_preflight_diag: dict[str, Any] | None,
-) -> dict[str, Any] | None:
-    if not isinstance(local_market_data_preflight_diag, dict) or not local_market_data_preflight_diag:
+    local_market_data_preflight_diag: Mapping[str, object] | None,
+) -> JsonDict | None:
+    if not isinstance(local_market_data_preflight_diag, Mapping) or not local_market_data_preflight_diag:
         return None
     pf = _dict_or_empty(local_market_data_preflight_diag.get("preflight"))
     pfe_obj = local_market_data_preflight_diag.get("preflight_error")
-    pfe: dict[str, Any] | None = dict(pfe_obj) if isinstance(pfe_obj, dict) else None
-    pfe_out: dict[str, Any] | None = None
+    pfe = _dict_or_empty(pfe_obj) if isinstance(pfe_obj, Mapping) else None
+    pfe_out: JsonDict | None = None
     if isinstance(pfe, dict):
         pfe_out = {
             k: pfe.get(k)
@@ -535,9 +545,9 @@ def _build_local_market_data_preflight_team_diagnostics(
 
 
 def _extract_plan_input_seat_state_snapshot(
-    plan_inputs_payload: dict[str, Any] | None,
+    plan_inputs_payload: Mapping[str, object] | None,
     trader_type: str,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     payload = _dict_or_empty(plan_inputs_payload)
     trader_keys = [str(trader_type or "").strip(), "default"]
     for key in trader_keys:
@@ -553,13 +563,13 @@ def _extract_plan_input_seat_state_snapshot(
 
 def _build_order_builder_seat_state_snapshot(
     *,
-    plan_inputs_payload: dict[str, Any] | None,
+    plan_inputs_payload: Mapping[str, object] | None,
     as_of_date: str,
     trader_type: str,
-    account_config: dict[str, Any] | None,
-    diagnostics: dict[str, Any] | None,
-    load_json: Callable[..., Any],
-) -> dict[str, Any] | None:
+    account_config: Mapping[str, object] | None,
+    diagnostics: Mapping[str, object] | None,
+    load_json: Callable[[str], Mapping[str, object] | None],
+) -> JsonDict | None:
     enriched = with_plan_input_seat_state_snapshot(
         plan_inputs=plan_inputs_payload,
         as_of_date=str(as_of_date),
@@ -573,29 +583,29 @@ def _build_order_builder_seat_state_snapshot(
 
 def _build_default_order_builder_plan_inputs_with_live_team_budget(
     *,
-    plan_inputs_payload: dict[str, Any] | None,
+    plan_inputs_payload: Mapping[str, object] | None,
     as_of_date: str,
     trader_types: list[str] | None,
-    signals: dict[str, dict[str, Any]] | None,
-    account_config: dict[str, Any] | None,
+    signals: Mapping[str, Mapping[str, object]] | None,
+    account_config: Mapping[str, object] | None,
     cfg: object,
-    risk_hard_limits: dict[str, Any] | None,
-    load_json: Callable[..., Any],
-) -> dict[str, Any] | None:
-    if not isinstance(account_config, dict):
-        return plan_inputs_payload
+    risk_hard_limits: Mapping[str, object] | None,
+    load_json: Callable[[str], Mapping[str, object] | None],
+) -> JsonDict | None:
+    if not isinstance(account_config, Mapping):
+        return _jsonable_dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None
     signals_list = [
-        {"symbol": str(sym), **(row if isinstance(row, dict) else {})}
+        {"symbol": str(sym), **_dict_or_empty(row)}
         for sym, row in list((signals or {}).items())
         if str(sym or "").strip()
     ]
     if not signals_list:
-        return plan_inputs_payload
+        return _jsonable_dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None
     try:
         from zservices.trading.team_account_exposure_service import build_team_account_exposure_snapshot
         from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
     except (ImportError, AttributeError):
-        return plan_inputs_payload
+        return _jsonable_dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None
 
     budget_trader_types = [str(x) for x in (trader_types or []) if str(x).strip()]
     if not budget_trader_types:
@@ -628,30 +638,30 @@ def _build_default_order_builder_plan_inputs_with_live_team_budget(
             load_json=load_json,
         )
     except READONLY_PLAN_INPUTS_EXCEPTIONS:
-        return plan_inputs_payload
+        return _jsonable_dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None
 
 
 def _maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
     *,
-    plan_inputs_payload: dict[str, Any] | None,
+    plan_inputs_payload: Mapping[str, object] | None,
     as_of_date: str,
     trader_type: str | None,
     trader_types: list[str] | None,
-    snapshot: dict[str, Any] | None,
-    account_config: dict[str, Any] | None,
+    snapshot: Mapping[str, object] | None,
+    account_config: Mapping[str, object] | None,
     cfg: object,
-    risk_hard_limits: dict[str, Any] | None,
-    load_json: Callable[..., Any],
-) -> dict[str, Any] | None:
+    risk_hard_limits: Mapping[str, object] | None,
+    load_json: Callable[[str], Mapping[str, object] | None],
+) -> JsonDict | None:
     target_label = str(trader_type or "default")
-    if not isinstance(account_config, dict):
-        return plan_inputs_payload
+    if not isinstance(account_config, Mapping):
+        return _jsonable_dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None
     if isinstance(_extract_plan_input_seat_state_snapshot(plan_inputs_payload, target_label), dict):
-        return plan_inputs_payload
+        return _jsonable_dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None
 
     preview_trader_types: list[str] = []
-    by_trader = snapshot.get("stock_selection_by_trader") if isinstance(snapshot, dict) else {}
-    if isinstance(by_trader, dict):
+    by_trader = snapshot.get("stock_selection_by_trader") if isinstance(snapshot, Mapping) else {}
+    if isinstance(by_trader, Mapping):
         preview_trader_types.extend(sorted(str(k) for k in by_trader.keys() if str(k).strip()))
     if isinstance(trader_types, list):
         preview_trader_types.extend(
@@ -684,4 +694,4 @@ def _maybe_preseed_plan_inputs_with_preview_seat_state_snapshot(
             load_json=load_json,
         )
     except READONLY_PLAN_INPUTS_EXCEPTIONS:
-        return plan_inputs_payload
+        return _jsonable_dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None

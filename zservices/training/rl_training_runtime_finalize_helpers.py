@@ -6,14 +6,31 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, cast
 
 import pandas as pd
 
 from zinfra.utils.run_receipts import RunReceiptWriter
+
+JsonDict = dict[str, object]
+
+
+class _CompletedManifest(Protocol):
+    status: str
+    finished_at_utc: str | None
+    metadata: JsonDict
+    stages: JsonDict
+    metrics: JsonDict
+
+
+class _FailedManifest(Protocol):
+    status: str
+    finished_at_utc: str | None
+    error: str | None
+    metadata: JsonDict
 
 
 def _write_rl_training_prepared_cache_pickle(
@@ -41,8 +58,8 @@ def _write_rl_training_prepared_cache_pickle(
 
 def _finalize_completed_training_run(
     *,
-    manifest: Any,
-    runtime_metadata: dict[str, Any],
+    manifest: _CompletedManifest,
+    runtime_metadata: Mapping[str, object],
     started_at_dt: datetime,
     started_at_utc: str,
     run_id: str,
@@ -53,11 +70,11 @@ def _finalize_completed_training_run(
     manifest_path: Path,
     history_path: Path,
     artifact_id: str,
-    eval_metrics: dict[str, Any],
-    evidence_gate: dict[str, Any],
-    promotion_decision: dict[str, Any],
-    bootstrap_incumbent_decision: dict[str, Any],
-    selection_fact: dict[str, Any] | None,
+    eval_metrics: Mapping[str, object],
+    evidence_gate: Mapping[str, object],
+    promotion_decision: Mapping[str, object],
+    bootstrap_incumbent_decision: Mapping[str, object],
+    selection_fact: Mapping[str, object] | None,
     receipt_id: str,
     progress_path: Path | None,
     write_progress: Callable[..., None],
@@ -65,16 +82,16 @@ def _finalize_completed_training_run(
     stage2_steps: int,
     eval_episodes: int,
     quality_passed: bool,
-    write_manifest_fn: Callable[..., Any],
-    build_completed_history_entry_from_context_fn: Callable[..., dict[str, Any]],
-    append_history_fn: Callable[..., Any],
+    write_manifest_fn: Callable[..., None],
+    build_completed_history_entry_from_context_fn: Callable[..., JsonDict],
+    append_history_fn: Callable[..., None],
     resolve_training_finish_timing_fn: Callable[..., tuple[str | None, int | None]],
     best_effort_write_run_receipt_fn: RunReceiptWriter,
-    build_run_receipt_finish_payload_fn: Callable[..., dict[str, Any]],
-    build_training_progress_finish_payload_fn: Callable[..., dict[str, Any]],
-    build_completed_training_result_payload_fn: Callable[..., dict[str, Any]],
-    build_completed_training_history_entry_fn: Callable[..., dict[str, Any]],
-) -> dict[str, Any]:
+    build_run_receipt_finish_payload_fn: Callable[..., JsonDict],
+    build_training_progress_finish_payload_fn: Callable[..., JsonDict],
+    build_completed_training_result_payload_fn: Callable[..., JsonDict],
+    build_completed_training_history_entry_fn: Callable[..., JsonDict],
+) -> JsonDict:
     write_manifest_fn(manifest=manifest, manifest_path=manifest_path)
 
     hist_entry = build_completed_history_entry_from_context_fn(
@@ -150,56 +167,56 @@ def _finalize_completed_training_run(
 
 def apply_completed_run_artifacts_and_publish(
     *,
-    manifest: Any,
-    runtime_metadata: dict[str, Any],
-    runtime_timing: dict[str, Any],
+    manifest: _CompletedManifest,
+    runtime_metadata: JsonDict,
+    runtime_timing: JsonDict,
     stage1_actual_steps: int,
     stage2_actual_steps: int,
     stage1_budget_steps: int,
     stage2_budget_steps: int,
-    broad_stats: dict[str, Any],
-    fine_stats: dict[str, Any],
+    broad_stats: Mapping[str, object],
+    fine_stats: Mapping[str, object],
     model_key: str,
     artifact_id: str,
-    eval_metrics: dict[str, Any],
-    quality_gate_payload: dict[str, Any],
-    evidence_gate: dict[str, Any],
-    challenger_compare_summary: dict[str, Any],
+    eval_metrics: Mapping[str, object],
+    quality_gate_payload: Mapping[str, object],
+    evidence_gate: Mapping[str, object],
+    challenger_compare_summary: Mapping[str, object],
     challenger_compare_score: float,
-    compare_incumbent_candidate: dict[str, Any] | None,
-    optimization_context: dict[str, Any],
-    promotion_decision: dict[str, Any],
-    bootstrap_incumbent_decision: dict[str, Any],
+    compare_incumbent_candidate: Mapping[str, object] | None,
+    optimization_context: Mapping[str, object],
+    promotion_decision: Mapping[str, object],
+    bootstrap_incumbent_decision: Mapping[str, object],
     learning_fields_shadow_path: Path,
-    learning_fields_shadow_summary: dict[str, Any],
+    learning_fields_shadow_summary: Mapping[str, object],
     training_mode: str,
     parent_artifact_id: str | None,
     parent_trader_type: str | None,
     incumbent_artifact_id_before_run: str,
-    compatibility_signature: dict[str, Any],
+    compatibility_signature: Mapping[str, object],
     disable_incumbent_resolution: bool,
     run_total_started: float,
     record_timing: Callable[..., None],
-    apply_completed_vector_runtime_timing_metadata_fn: Callable[..., Any],
-    apply_completed_manifest_metadata_fn: Callable[..., Any],
-    build_completed_manifest_stages_fn: Callable[..., dict[str, Any]],
-    build_completed_manifest_metrics_fn: Callable[..., dict[str, Any]],
-    registry_publish_completed_incumbent_and_serving_snapshots_fn: Callable[..., Any],
-    evaluate_registry_write_gate_fn: Callable[..., Any],
+    apply_completed_vector_runtime_timing_metadata_fn: Callable[..., None],
+    apply_completed_manifest_metadata_fn: Callable[..., None],
+    build_completed_manifest_stages_fn: Callable[..., JsonDict],
+    build_completed_manifest_metrics_fn: Callable[..., JsonDict],
+    registry_publish_completed_incumbent_and_serving_snapshots_fn: Callable[..., tuple[JsonDict, JsonDict | None]],
+    evaluate_registry_write_gate_fn: Callable[..., JsonDict],
     build_incumbent_registry_path_fn: Callable[..., Path],
     build_bootstrap_incumbent_registry_path_fn: Callable[..., Path],
     build_incumbent_registry_lock_path_fn: Callable[..., Path],
     build_bootstrap_incumbent_registry_lock_path_fn: Callable[..., Path],
-    acquire_runtime_process_lock_with_retry_fn: Callable[..., Any],
-    load_incumbent_registry_fn: Callable[..., Any],
-    load_bootstrap_incumbent_registry_fn: Callable[..., Any],
-    write_incumbent_registry_fn: Callable[..., Any],
-    write_bootstrap_incumbent_registry_fn: Callable[..., Any],
-    build_incumbent_registry_entry_payload_fn: Callable[..., dict[str, Any]],
-    emit_registry_write_gate_audit_fn: Callable[..., Any],
-    sync_rl_serving_model_snapshots_for_trader_fn: Callable[..., Any],
-    build_serving_model_snapshots_metadata_fn: Callable[..., dict[str, Any]],
-    apply_serving_model_snapshots_metadata_fn: Callable[..., Any],
+    acquire_runtime_process_lock_with_retry_fn: Callable[..., object],
+    load_incumbent_registry_fn: Callable[..., JsonDict],
+    load_bootstrap_incumbent_registry_fn: Callable[..., JsonDict],
+    write_incumbent_registry_fn: Callable[..., None],
+    write_bootstrap_incumbent_registry_fn: Callable[..., None],
+    build_incumbent_registry_entry_payload_fn: Callable[..., JsonDict],
+    emit_registry_write_gate_audit_fn: Callable[..., None],
+    sync_rl_serving_model_snapshots_for_trader_fn: Callable[..., JsonDict],
+    build_serving_model_snapshots_metadata_fn: Callable[..., JsonDict],
+    apply_serving_model_snapshots_metadata_fn: Callable[..., None],
     runtime_dir: Path,
     run_dir: Path,
     trader_type: str,
@@ -207,7 +224,7 @@ def apply_completed_run_artifacts_and_publish(
     registry_write_enabled: bool,
     utc_now_iso_fn: Callable[[], str],
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     manifest.status = "completed"
     manifest.finished_at_utc = utc_now_iso_fn()
     manifest.stages = build_completed_manifest_stages_fn(
@@ -300,9 +317,9 @@ def apply_completed_run_artifacts_and_publish(
 def _finalize_failed_training_run(
     *,
     exc: Exception,
-    manifest: Any,
-    runtime_metadata: dict[str, Any],
-    runtime_timing: dict[str, Any],
+    manifest: _FailedManifest,
+    runtime_metadata: JsonDict,
+    runtime_timing: JsonDict,
     record_timing: Callable[..., None],
     run_total_started: float,
     started_at_dt: datetime,
@@ -313,24 +330,24 @@ def _finalize_failed_training_run(
     as_of_date: str,
     run_dir: Path,
     history_path: Path,
-    selection_fact: dict[str, Any] | None,
+    selection_fact: Mapping[str, object] | None,
     receipt_id: str,
     progress_path: Path | None,
     write_progress: Callable[..., None],
     stage1_steps: int,
     stage2_steps: int,
     apply_failed_manifest_state_fn: Callable[..., Path],
-    write_manifest_fn: Callable[..., Any],
-    build_failed_history_entry_from_context_fn: Callable[..., dict[str, Any]],
-    append_history_fn: Callable[..., Any],
+    write_manifest_fn: Callable[..., None],
+    build_failed_history_entry_from_context_fn: Callable[..., JsonDict],
+    append_history_fn: Callable[..., None],
     resolve_training_finish_timing_fn: Callable[..., tuple[str | None, int | None]],
     best_effort_write_run_receipt_fn: RunReceiptWriter,
-    build_run_receipt_exception_payload_fn: Callable[..., dict[str, Any]],
-    build_training_progress_exception_payload_fn: Callable[..., dict[str, Any]],
-    build_failed_training_result_payload_fn: Callable[..., dict[str, Any]],
-    build_failed_training_history_entry_fn: Callable[..., dict[str, Any]],
+    build_run_receipt_exception_payload_fn: Callable[..., JsonDict],
+    build_training_progress_exception_payload_fn: Callable[..., JsonDict],
+    build_failed_training_result_payload_fn: Callable[..., JsonDict],
+    build_failed_training_history_entry_fn: Callable[..., JsonDict],
     utc_now_iso_fn: Callable[[], str],
-) -> dict[str, Any]:
+) -> JsonDict:
     manifest_path = apply_failed_manifest_state_fn(
         exc=exc,
         manifest=manifest,
@@ -414,126 +431,272 @@ def close_training_envs(*, envs: list[Any]) -> None:
             pass
 
 
+def _runtime_value(runtime_context: Mapping[str, object], key: str) -> object:
+    return runtime_context[key]
+
+
+def _runtime_callable(runtime_context: Mapping[str, object], key: str) -> Callable[..., object]:
+    value = _runtime_value(runtime_context, key)
+    if not callable(value):
+        raise TypeError(f"runtime_context[{key!r}] must be callable")
+    return cast(Callable[..., object], value)
+
+
+def _runtime_json_dict(runtime_context: Mapping[str, object], key: str) -> JsonDict:
+    value = _runtime_value(runtime_context, key)
+    if not isinstance(value, Mapping):
+        raise TypeError(f"runtime_context[{key!r}] must be a mapping")
+    return dict(value)
+
+
+def _runtime_mutable_json_dict(runtime_context: Mapping[str, object], key: str) -> JsonDict:
+    value = _runtime_value(runtime_context, key)
+    if not isinstance(value, dict):
+        raise TypeError(f"runtime_context[{key!r}] must be a dict")
+    return cast(JsonDict, value)
+
+
+def _runtime_optional_json_dict(runtime_context: Mapping[str, object], key: str) -> JsonDict:
+    value = _runtime_value(runtime_context, key)
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise TypeError(f"runtime_context[{key!r}] must be a mapping or None")
+    return dict(value)
+
+
+def _runtime_mapping(runtime_context: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = _runtime_value(runtime_context, key)
+    if not isinstance(value, Mapping):
+        raise TypeError(f"runtime_context[{key!r}] must be a mapping")
+    return cast(Mapping[str, object], value)
+
+
+def _runtime_optional_mapping(runtime_context: Mapping[str, object], key: str) -> Mapping[str, object] | None:
+    value = _runtime_value(runtime_context, key)
+    if value is None:
+        return None
+    if not isinstance(value, Mapping):
+        raise TypeError(f"runtime_context[{key!r}] must be a mapping or None")
+    return cast(Mapping[str, object], value)
+
+
+def _runtime_path(runtime_context: Mapping[str, object], key: str) -> Path:
+    value = _runtime_value(runtime_context, key)
+    if not isinstance(value, Path):
+        raise TypeError(f"runtime_context[{key!r}] must be a Path")
+    return value
+
+
+def _runtime_optional_path(runtime_context: Mapping[str, object], key: str) -> Path | None:
+    value = _runtime_value(runtime_context, key)
+    if value is None:
+        return None
+    if not isinstance(value, Path):
+        raise TypeError(f"runtime_context[{key!r}] must be a Path or None")
+    return value
+
+
+def _runtime_int(runtime_context: Mapping[str, object], key: str) -> int:
+    value = _runtime_value(runtime_context, key)
+    if not isinstance(value, (str, int, float)):
+        raise TypeError(f"runtime_context[{key!r}] must be int-like")
+    return int(value)
+
+
+def _runtime_float(runtime_context: Mapping[str, object], key: str) -> float:
+    value = _runtime_value(runtime_context, key)
+    if not isinstance(value, (str, int, float)):
+        raise TypeError(f"runtime_context[{key!r}] must be float-like")
+    return float(value)
+
+
+def _runtime_bool(runtime_context: Mapping[str, object], key: str) -> bool:
+    return bool(_runtime_value(runtime_context, key))
+
+
+def _runtime_exception_types(runtime_context: Mapping[str, object], key: str) -> tuple[type[BaseException], ...]:
+    value = _runtime_value(runtime_context, key)
+    if not isinstance(value, tuple) or not all(isinstance(item, type) and issubclass(item, BaseException) for item in value):
+        raise TypeError(f"runtime_context[{key!r}] must be exception types")
+    return cast(tuple[type[BaseException], ...], value)
+
+
 def finalize_completed_run_from_runtime_context(
     *,
-    runtime_context: dict[str, Any],
-    emit_registry_write_gate_audit_fn: Callable[..., Any],
-) -> dict[str, Any]:
-    manifest_path = runtime_context["run_dir"] / "manifest.json"
+    runtime_context: Mapping[str, object],
+    emit_registry_write_gate_audit_fn: Callable[..., None],
+) -> JsonDict:
+    run_dir = _runtime_path(runtime_context, "run_dir")
+    manifest_path = run_dir / "manifest.json"
+    runtime_metadata = _runtime_mutable_json_dict(runtime_context, "meta")
+    runtime_timing = _runtime_mutable_json_dict(runtime_context, "runtime_timing")
     completed_publish_result = apply_completed_run_artifacts_and_publish(
-        manifest=runtime_context["manifest"],
-        runtime_metadata=runtime_context["meta"],
-        runtime_timing=runtime_context["runtime_timing"],
-        stage1_actual_steps=int(runtime_context["stage1_actual_steps"]),
-        stage2_actual_steps=int(runtime_context["stage2_actual_steps"]),
-        stage1_budget_steps=int(runtime_context["stage1_budget_steps"]),
-        stage2_budget_steps=int(runtime_context["stage2_budget_steps"]),
-        broad_stats=runtime_context["broad_stats"],
-        fine_stats=runtime_context["fine_stats"],
-        model_key=str(runtime_context["model_key"]),
-        artifact_id=str(runtime_context["artifact_id"]),
-        eval_metrics=dict(runtime_context["eval_metrics"]),
-        quality_gate_payload=dict(runtime_context["quality_gate_payload"]),
-        evidence_gate=dict(runtime_context["evidence_gate"]),
-        challenger_compare_summary=dict(runtime_context["challenger_compare_summary"]),
-        challenger_compare_score=float(runtime_context["challenger_compare_score"]),
-        compare_incumbent_candidate=runtime_context["compare_incumbent_candidate"],
-        optimization_context=dict(runtime_context["optimization_context"]),
-        promotion_decision=dict(runtime_context["promotion_decision"]),
-        bootstrap_incumbent_decision=dict(runtime_context["bootstrap_incumbent_decision"]),
-        learning_fields_shadow_path=runtime_context["learning_fields_shadow_path"],
-        learning_fields_shadow_summary=dict(runtime_context["learning_fields_shadow_summary"] or {}),
-        training_mode=str(runtime_context["training_mode"]),
-        parent_artifact_id=runtime_context["parent_artifact_id"],
-        parent_trader_type=runtime_context["parent_trader_type"],
-        incumbent_artifact_id_before_run=runtime_context["incumbent_artifact_id_before_run"],
-        compatibility_signature=dict(runtime_context["compatibility_signature"]),
-        disable_incumbent_resolution=bool(runtime_context["disable_incumbent_resolution"]),
-        run_total_started=float(runtime_context["run_total_started"]),
-        record_timing=runtime_context["_record_timing"],
-        apply_completed_vector_runtime_timing_metadata_fn=runtime_context["_apply_completed_vector_runtime_timing_metadata"],
-        apply_completed_manifest_metadata_fn=runtime_context["_apply_completed_manifest_metadata"],
-        build_completed_manifest_stages_fn=runtime_context["_build_completed_manifest_stages"],
-        build_completed_manifest_metrics_fn=runtime_context["_build_completed_manifest_metrics"],
-        registry_publish_completed_incumbent_and_serving_snapshots_fn=runtime_context[
-            "_registry_publish_completed_incumbent_and_serving_snapshots"
-        ],
-        evaluate_registry_write_gate_fn=runtime_context["_evaluate_registry_write_gate"],
-        build_incumbent_registry_path_fn=runtime_context["_build_incumbent_registry_path"],
-        build_bootstrap_incumbent_registry_path_fn=runtime_context["_build_bootstrap_incumbent_registry_path"],
-        build_incumbent_registry_lock_path_fn=runtime_context["_build_incumbent_registry_lock_path"],
-        build_bootstrap_incumbent_registry_lock_path_fn=runtime_context[
-            "_build_bootstrap_incumbent_registry_lock_path"
-        ],
-        acquire_runtime_process_lock_with_retry_fn=runtime_context["_acquire_runtime_process_lock_with_retry"],
-        load_incumbent_registry_fn=runtime_context["_load_incumbent_registry"],
-        load_bootstrap_incumbent_registry_fn=runtime_context["_load_bootstrap_incumbent_registry"],
-        write_incumbent_registry_fn=runtime_context["_write_incumbent_registry"],
-        write_bootstrap_incumbent_registry_fn=runtime_context["_write_bootstrap_incumbent_registry"],
-        build_incumbent_registry_entry_payload_fn=runtime_context["_build_incumbent_registry_entry_payload"],
+        manifest=cast(_CompletedManifest, _runtime_value(runtime_context, "manifest")),
+        runtime_metadata=runtime_metadata,
+        runtime_timing=runtime_timing,
+        stage1_actual_steps=_runtime_int(runtime_context, "stage1_actual_steps"),
+        stage2_actual_steps=_runtime_int(runtime_context, "stage2_actual_steps"),
+        stage1_budget_steps=_runtime_int(runtime_context, "stage1_budget_steps"),
+        stage2_budget_steps=_runtime_int(runtime_context, "stage2_budget_steps"),
+        broad_stats=_runtime_mapping(runtime_context, "broad_stats"),
+        fine_stats=_runtime_mapping(runtime_context, "fine_stats"),
+        model_key=str(_runtime_value(runtime_context, "model_key")),
+        artifact_id=str(_runtime_value(runtime_context, "artifact_id")),
+        eval_metrics=_runtime_json_dict(runtime_context, "eval_metrics"),
+        quality_gate_payload=_runtime_json_dict(runtime_context, "quality_gate_payload"),
+        evidence_gate=_runtime_json_dict(runtime_context, "evidence_gate"),
+        challenger_compare_summary=_runtime_json_dict(runtime_context, "challenger_compare_summary"),
+        challenger_compare_score=_runtime_float(runtime_context, "challenger_compare_score"),
+        compare_incumbent_candidate=_runtime_optional_mapping(runtime_context, "compare_incumbent_candidate"),
+        optimization_context=_runtime_json_dict(runtime_context, "optimization_context"),
+        promotion_decision=_runtime_json_dict(runtime_context, "promotion_decision"),
+        bootstrap_incumbent_decision=_runtime_json_dict(runtime_context, "bootstrap_incumbent_decision"),
+        learning_fields_shadow_path=_runtime_path(runtime_context, "learning_fields_shadow_path"),
+        learning_fields_shadow_summary=_runtime_optional_json_dict(runtime_context, "learning_fields_shadow_summary"),
+        training_mode=str(_runtime_value(runtime_context, "training_mode")),
+        parent_artifact_id=cast(str | None, _runtime_value(runtime_context, "parent_artifact_id")),
+        parent_trader_type=cast(str | None, _runtime_value(runtime_context, "parent_trader_type")),
+        incumbent_artifact_id_before_run=str(_runtime_value(runtime_context, "incumbent_artifact_id_before_run")),
+        compatibility_signature=_runtime_json_dict(runtime_context, "compatibility_signature"),
+        disable_incumbent_resolution=_runtime_bool(runtime_context, "disable_incumbent_resolution"),
+        run_total_started=_runtime_float(runtime_context, "run_total_started"),
+        record_timing=cast(Callable[..., None], _runtime_callable(runtime_context, "_record_timing")),
+        apply_completed_vector_runtime_timing_metadata_fn=cast(
+            Callable[..., None],
+            _runtime_callable(runtime_context, "_apply_completed_vector_runtime_timing_metadata"),
+        ),
+        apply_completed_manifest_metadata_fn=cast(
+            Callable[..., None],
+            _runtime_callable(runtime_context, "_apply_completed_manifest_metadata"),
+        ),
+        build_completed_manifest_stages_fn=cast(
+            Callable[..., JsonDict],
+            _runtime_callable(runtime_context, "_build_completed_manifest_stages"),
+        ),
+        build_completed_manifest_metrics_fn=cast(
+            Callable[..., JsonDict],
+            _runtime_callable(runtime_context, "_build_completed_manifest_metrics"),
+        ),
+        registry_publish_completed_incumbent_and_serving_snapshots_fn=cast(
+            Callable[..., tuple[JsonDict, JsonDict | None]],
+            _runtime_callable(runtime_context, "_registry_publish_completed_incumbent_and_serving_snapshots"),
+        ),
+        evaluate_registry_write_gate_fn=cast(
+            Callable[..., JsonDict],
+            _runtime_callable(runtime_context, "_evaluate_registry_write_gate"),
+        ),
+        build_incumbent_registry_path_fn=cast(
+            Callable[..., Path],
+            _runtime_callable(runtime_context, "_build_incumbent_registry_path"),
+        ),
+        build_bootstrap_incumbent_registry_path_fn=cast(
+            Callable[..., Path],
+            _runtime_callable(runtime_context, "_build_bootstrap_incumbent_registry_path"),
+        ),
+        build_incumbent_registry_lock_path_fn=cast(
+            Callable[..., Path],
+            _runtime_callable(runtime_context, "_build_incumbent_registry_lock_path"),
+        ),
+        build_bootstrap_incumbent_registry_lock_path_fn=cast(
+            Callable[..., Path],
+            _runtime_callable(runtime_context, "_build_bootstrap_incumbent_registry_lock_path"),
+        ),
+        acquire_runtime_process_lock_with_retry_fn=_runtime_callable(
+            runtime_context, "_acquire_runtime_process_lock_with_retry"
+        ),
+        load_incumbent_registry_fn=cast(
+            Callable[..., JsonDict],
+            _runtime_callable(runtime_context, "_load_incumbent_registry"),
+        ),
+        load_bootstrap_incumbent_registry_fn=cast(
+            Callable[..., JsonDict],
+            _runtime_callable(runtime_context, "_load_bootstrap_incumbent_registry"),
+        ),
+        write_incumbent_registry_fn=cast(
+            Callable[..., None],
+            _runtime_callable(runtime_context, "_write_incumbent_registry"),
+        ),
+        write_bootstrap_incumbent_registry_fn=cast(
+            Callable[..., None],
+            _runtime_callable(runtime_context, "_write_bootstrap_incumbent_registry"),
+        ),
+        build_incumbent_registry_entry_payload_fn=cast(
+            Callable[..., JsonDict],
+            _runtime_callable(runtime_context, "_build_incumbent_registry_entry_payload"),
+        ),
         emit_registry_write_gate_audit_fn=emit_registry_write_gate_audit_fn,
-        sync_rl_serving_model_snapshots_for_trader_fn=runtime_context["sync_rl_serving_model_snapshots_for_trader"],
-        build_serving_model_snapshots_metadata_fn=runtime_context["_build_serving_model_snapshots_metadata"],
-        apply_serving_model_snapshots_metadata_fn=runtime_context["_apply_serving_model_snapshots_metadata"],
-        runtime_dir=runtime_context["runtime_dir"],
-        run_dir=runtime_context["run_dir"],
-        trader_type=str(runtime_context["tt"]),
-        as_of_date=str(runtime_context["as_of_date"]),
-        registry_write_enabled=bool(runtime_context["registry_write_enabled"]),
-        utc_now_iso_fn=runtime_context["_utc_now_iso"],
-        diagnostic_exceptions=runtime_context["RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS"],
+        sync_rl_serving_model_snapshots_for_trader_fn=cast(
+            Callable[..., JsonDict],
+            _runtime_callable(runtime_context, "sync_rl_serving_model_snapshots_for_trader"),
+        ),
+        build_serving_model_snapshots_metadata_fn=cast(
+            Callable[..., JsonDict],
+            _runtime_callable(runtime_context, "_build_serving_model_snapshots_metadata"),
+        ),
+        apply_serving_model_snapshots_metadata_fn=cast(
+            Callable[..., None],
+            _runtime_callable(runtime_context, "_apply_serving_model_snapshots_metadata"),
+        ),
+        runtime_dir=_runtime_path(runtime_context, "runtime_dir"),
+        run_dir=run_dir,
+        trader_type=str(_runtime_value(runtime_context, "tt")),
+        as_of_date=str(_runtime_value(runtime_context, "as_of_date")),
+        registry_write_enabled=_runtime_bool(runtime_context, "registry_write_enabled"),
+        utc_now_iso_fn=cast(Callable[[], str], _runtime_callable(runtime_context, "_utc_now_iso")),
+        diagnostic_exceptions=_runtime_exception_types(runtime_context, "RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS"),
     )
-    manifest = completed_publish_result["manifest"]
-    result = runtime_context["_finalize_completed_training_run"](
+    manifest = cast(_CompletedManifest, completed_publish_result["manifest"])
+    result = cast(Callable[..., JsonDict], _runtime_callable(runtime_context, "_finalize_completed_training_run"))(
         manifest=manifest,
-        runtime_metadata=runtime_context["meta"],
-        started_at_dt=runtime_context["started_at_dt"],
-        started_at_utc=runtime_context["started_at"],
-        run_id=runtime_context["run_id"],
-        trader_type=runtime_context["tt"],
-        window_days=int(runtime_context["window"]),
-        as_of_date=runtime_context["as_of_date"],
-        run_dir=runtime_context["run_dir"],
-        artifact_id=str(runtime_context["artifact_id"]),
+        runtime_metadata=runtime_metadata,
+        started_at_dt=cast(datetime, _runtime_value(runtime_context, "started_at_dt")),
+        started_at_utc=str(_runtime_value(runtime_context, "started_at")),
+        run_id=str(_runtime_value(runtime_context, "run_id")),
+        trader_type=str(_runtime_value(runtime_context, "tt")),
+        window_days=_runtime_int(runtime_context, "window"),
+        as_of_date=str(_runtime_value(runtime_context, "as_of_date")),
+        run_dir=run_dir,
+        artifact_id=str(_runtime_value(runtime_context, "artifact_id")),
         manifest_path=manifest_path,
-        history_path=runtime_context["history_path"],
-        eval_metrics=dict(runtime_context["eval_metrics"]),
-        evidence_gate=dict(runtime_context["evidence_gate"]),
-        promotion_decision=dict(runtime_context["promotion_decision"]),
-        bootstrap_incumbent_decision=dict(runtime_context["bootstrap_incumbent_decision"]),
-        selection_fact=runtime_context["selection_fact"],
-        receipt_id=runtime_context["receipt_id"],
-        progress_path=runtime_context["progress_path"],
-        write_progress=runtime_context["_best_effort_write_progress"],
-        stage1_steps=int(runtime_context["stage1_steps"]),
-        stage2_steps=int(runtime_context["stage2_steps"]),
-        eval_episodes=int(runtime_context["eval_episodes"]),
-        quality_passed=bool(runtime_context["quality_passed"]),
+        history_path=_runtime_path(runtime_context, "history_path"),
+        eval_metrics=_runtime_json_dict(runtime_context, "eval_metrics"),
+        evidence_gate=_runtime_json_dict(runtime_context, "evidence_gate"),
+        promotion_decision=_runtime_json_dict(runtime_context, "promotion_decision"),
+        bootstrap_incumbent_decision=_runtime_json_dict(runtime_context, "bootstrap_incumbent_decision"),
+        selection_fact=_runtime_optional_mapping(runtime_context, "selection_fact"),
+        receipt_id=str(_runtime_value(runtime_context, "receipt_id")),
+        progress_path=_runtime_optional_path(runtime_context, "progress_path"),
+        write_progress=cast(Callable[..., None], _runtime_callable(runtime_context, "_best_effort_write_progress")),
+        stage1_steps=_runtime_int(runtime_context, "stage1_steps"),
+        stage2_steps=_runtime_int(runtime_context, "stage2_steps"),
+        eval_episodes=_runtime_int(runtime_context, "eval_episodes"),
+        quality_passed=_runtime_bool(runtime_context, "quality_passed"),
     )
     return dict(result) if isinstance(result, dict) else {}
 
 
-def finalize_failed_run_from_runtime_context(*, runtime_context: dict[str, Any], exc: Exception) -> dict[str, Any]:
-    result = runtime_context["_finalize_failed_training_run"](
+def finalize_failed_run_from_runtime_context(*, runtime_context: Mapping[str, object], exc: Exception) -> JsonDict:
+    result = cast(Callable[..., JsonDict], _runtime_callable(runtime_context, "_finalize_failed_training_run"))(
         exc=exc,
-        manifest=runtime_context["manifest"],
-        runtime_metadata=runtime_context["meta"],
-        runtime_timing=runtime_context["runtime_timing"],
-        record_timing=runtime_context["_record_timing"],
-        run_total_started=float(runtime_context["run_total_started"]),
-        started_at_dt=runtime_context["started_at_dt"],
-        started_at_utc=runtime_context["started_at"],
-        run_id=runtime_context["run_id"],
-        trader_type=runtime_context["tt"],
-        window_days=int(runtime_context["window"]),
-        as_of_date=runtime_context["as_of_date"],
-        run_dir=runtime_context["run_dir"],
-        history_path=runtime_context["history_path"],
-        selection_fact=runtime_context["selection_fact"],
-        receipt_id=runtime_context["receipt_id"],
-        progress_path=runtime_context["progress_path"],
-        write_progress=runtime_context["_best_effort_write_progress"],
-        stage1_steps=int(runtime_context["stage1_steps"]),
-        stage2_steps=int(runtime_context["stage2_steps"]),
+        manifest=cast(_FailedManifest, _runtime_value(runtime_context, "manifest")),
+        runtime_metadata=_runtime_mutable_json_dict(runtime_context, "meta"),
+        runtime_timing=_runtime_mutable_json_dict(runtime_context, "runtime_timing"),
+        record_timing=cast(Callable[..., None], _runtime_callable(runtime_context, "_record_timing")),
+        run_total_started=_runtime_float(runtime_context, "run_total_started"),
+        started_at_dt=cast(datetime, _runtime_value(runtime_context, "started_at_dt")),
+        started_at_utc=str(_runtime_value(runtime_context, "started_at")),
+        run_id=str(_runtime_value(runtime_context, "run_id")),
+        trader_type=str(_runtime_value(runtime_context, "tt")),
+        window_days=_runtime_int(runtime_context, "window"),
+        as_of_date=str(_runtime_value(runtime_context, "as_of_date")),
+        run_dir=_runtime_path(runtime_context, "run_dir"),
+        history_path=_runtime_path(runtime_context, "history_path"),
+        selection_fact=_runtime_optional_mapping(runtime_context, "selection_fact"),
+        receipt_id=str(_runtime_value(runtime_context, "receipt_id")),
+        progress_path=_runtime_optional_path(runtime_context, "progress_path"),
+        write_progress=cast(Callable[..., None], _runtime_callable(runtime_context, "_best_effort_write_progress")),
+        stage1_steps=_runtime_int(runtime_context, "stage1_steps"),
+        stage2_steps=_runtime_int(runtime_context, "stage2_steps"),
     )
     return dict(result) if isinstance(result, dict) else {}

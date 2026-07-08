@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zservices.accounting.seat_ledger_service import LEGACY_UNASSIGNED_SEAT
+
+JsonDict = dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -37,7 +39,7 @@ class TeamSeatBudgetPaths:
 
 
 def _resolve_paths_from_account_config(account_config: object | None) -> TeamSeatBudgetPaths:
-    if not isinstance(account_config, dict):
+    if not isinstance(account_config, Mapping):
         return TeamSeatBudgetPaths.default()
     seat_ledger_meta = _dict_at(account_config, "seat_ledger")
     raw_path = str(seat_ledger_meta.get("path") or "").strip()
@@ -66,7 +68,7 @@ def _write_json_atomic(path: Path, payload: object) -> None:
     tmp.replace(path)
 
 
-def _read_json_dict(path: Path | None) -> dict[str, Any] | None:
+def _read_json_dict(path: Path | None) -> JsonDict | None:
     if path is None:
         return None
     try:
@@ -74,20 +76,22 @@ def _read_json_dict(path: Path | None) -> dict[str, Any] | None:
             raw = json.load(f)
     except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError):
         return None
-    return dict(raw) if isinstance(raw, dict) else None
+    return _as_dict(raw) if isinstance(raw, Mapping) else None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
-def _dict_at(row: object, key: str) -> dict[str, Any]:
-    if not isinstance(row, dict):
+def _dict_at(row: object, key: str) -> JsonDict:
+    if not isinstance(row, Mapping):
         return {}
     return _as_dict(row.get(key))
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -122,15 +126,15 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _load_seat_ledger(account_config: object) -> tuple[dict[str, Any], str | None]:
-    if not isinstance(account_config, dict):
+def _load_seat_ledger(account_config: object) -> tuple[JsonDict, str | None]:
+    if not isinstance(account_config, Mapping):
         return {}, None
     seat_ledger_meta = _dict_at(account_config, "seat_ledger")
     seat_ledger_path_raw = str(seat_ledger_meta.get("path") or "").strip()
     if not seat_ledger_path_raw:
         return {}, None
     payload = _read_json_dict(Path(seat_ledger_path_raw))
-    return (dict(payload) if isinstance(payload, dict) else {}), seat_ledger_path_raw
+    return (dict(payload) if isinstance(payload, Mapping) else {}), seat_ledger_path_raw
 
 
 def _load_offline_eval_performance_evidence(
@@ -139,10 +143,10 @@ def _load_offline_eval_performance_evidence(
     report_path: str | None = None,
     horizons: tuple[int, ...] = (25,),
     allow_legacy_research_coverage: bool = False,
-) -> tuple[dict[str, Any], str | None]:
+) -> tuple[JsonDict, str | None]:
     target_path = Path(str(report_path or "").strip() or "runtime_data/trading_plan_offline_eval_last.json")
     payload = _read_json_dict(target_path)
-    if not isinstance(payload, dict):
+    if not isinstance(payload, Mapping):
         return {
             "status": "missing",
             "reason": "offline_eval_missing",
@@ -153,13 +157,13 @@ def _load_offline_eval_performance_evidence(
         }, str(target_path.as_posix())
 
     results = _dict_at(payload, "results")
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     for trader in [str(x) for x in (trader_types or []) if str(x)]:
-        horizons_out: dict[str, Any] = {}
+        horizons_out: JsonDict = {}
         available: list[int] = []
         for horizon in horizons:
             item = results.get(f"{trader}__{int(horizon)}")
-            if not isinstance(item, dict):
+            if not isinstance(item, Mapping):
                 continue
             if int(horizon) == 25:
                 effective_gate = _dict_at(item, "effective_25d_evidence")
@@ -190,7 +194,7 @@ def _load_offline_eval_performance_evidence(
             eq_metrics = _dict_at(eq_blk, "metrics")
             if not bool(metrics.get("success")):
                 continue
-            row: dict[str, Any] = {
+            row: JsonDict = {
                 "total_return": metrics.get("total_return"),
                 "max_drawdown": metrics.get("max_drawdown"),
                 "sharpe_ratio": metrics.get("sharpe_ratio"),
@@ -235,10 +239,7 @@ def _normalize_weight_map(raw: object, *, seat_ids: list[str]) -> dict[str, floa
     weights: dict[str, float] = {}
     raw_dict = _as_dict(raw)
     for seat_id in seat_ids:
-        try:
-            weights[str(seat_id)] = max(0.0, float(raw_dict.get(str(seat_id), 0.0) or 0.0))
-        except (TypeError, ValueError, OverflowError):
-            weights[str(seat_id)] = 0.0
+        weights[str(seat_id)] = max(0.0, _to_float(raw_dict.get(str(seat_id)), 0.0))
     total = float(sum(weights.values()))
     if total <= 0.0:
         n = max(1, len(seat_ids))
@@ -246,7 +247,7 @@ def _normalize_weight_map(raw: object, *, seat_ids: list[str]) -> dict[str, floa
     return {str(seat_id): float(value) / total for seat_id, value in weights.items()}
 
 
-def _payload_digest(payload: dict[str, Any]) -> str:
+def _payload_digest(payload: Mapping[str, object]) -> str:
     try:
         body = json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
         return hashlib.sha256(body).hexdigest()[:16]
@@ -259,10 +260,10 @@ def _load_team_budget_arbitration_weights(
     cfg: object,
     seat_ids: list[str],
     as_of_date: str,
-) -> tuple[dict[str, float], dict[str, Any]]:
+) -> tuple[dict[str, float], JsonDict]:
     equal = _normalize_weight_map({}, seat_ids=seat_ids)
     path = _arbitration_weights_last_path(cfg)
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "mode_effective": "equal",
         "status": "missing",
         "path": str(path.as_posix()),
@@ -273,7 +274,7 @@ def _load_team_budget_arbitration_weights(
     }
 
     payload = _read_json_dict(path)
-    if not isinstance(payload, dict) or not payload:
+    if not isinstance(payload, Mapping) or not payload:
         diag["reason"] = "arbitration_weights_last_missing"
         return equal, diag
 
@@ -318,13 +319,15 @@ def _load_team_budget_arbitration_weights(
     return normalized, diag
 
 
-def _collect_signal_facts(signals_list: list[dict[str, Any]] | None) -> tuple[dict[str, list[str]], dict[str, list[str]], list[str], list[str]]:
+def _collect_signal_facts(
+    signals_list: Sequence[Mapping[str, object]] | None,
+) -> tuple[dict[str, list[str]], dict[str, list[str]], list[str], list[str]]:
     owner_symbols_by_seat: dict[str, list[str]] = {}
     shared_symbols_by_seat: dict[str, list[str]] = {}
     owners_present: list[str] = []
     shared_symbols_all: list[str] = []
     for row in signals_list or []:
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             continue
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
@@ -348,20 +351,22 @@ def _collect_signal_facts(signals_list: list[dict[str, Any]] | None) -> tuple[di
     )
 
 
-def _extract_crowded_symbols(account_exposure: dict[str, Any] | None) -> tuple[set[str], dict[str, list[str]], dict[str, list[str]]]:
+def _extract_crowded_symbols(
+    account_exposure: Mapping[str, object] | None,
+) -> tuple[set[str], dict[str, list[str]], dict[str, list[str]]]:
     crowded_symbols: set[str] = set()
     industry_symbols: dict[str, list[str]] = {}
     theme_symbols: dict[str, list[str]] = {}
-    if not isinstance(account_exposure, dict):
+    if not isinstance(account_exposure, Mapping):
         return crowded_symbols, industry_symbols, theme_symbols
 
     same_symbol = _dict_at(account_exposure, "same_symbol")
-    crowded_symbols |= {str(x) for x in (same_symbol.get("multi_seat_symbols") or []) if str(x)}
-    crowded_symbols |= {str(x) for x in (same_symbol.get("shared_signal_symbols") or []) if str(x)}
+    crowded_symbols |= {str(x) for x in _as_list(same_symbol.get("multi_seat_symbols")) if str(x)}
+    crowded_symbols |= {str(x) for x in _as_list(same_symbol.get("shared_signal_symbols")) if str(x)}
 
     industry_exposure = _dict_at(account_exposure, "industry_exposure")
     industry_index = _dict_at(industry_exposure, "symbol_index")
-    crowded_industries = {str(x) for x in (industry_exposure.get("crowded") or []) if str(x)}
+    crowded_industries = {str(x) for x in _as_list(industry_exposure.get("crowded")) if str(x)}
     for symbol, industries in industry_index.items():
         vals = [str(x) for x in (industries if isinstance(industries, list) else [industries]) if str(x)]
         hit = [x for x in vals if x in crowded_industries]
@@ -370,7 +375,7 @@ def _extract_crowded_symbols(account_exposure: dict[str, Any] | None) -> tuple[s
 
     theme_exposure = _dict_at(account_exposure, "theme_exposure")
     theme_index = _dict_at(theme_exposure, "symbol_index")
-    crowded_themes = {str(x) for x in (theme_exposure.get("crowded") or []) if str(x)}
+    crowded_themes = {str(x) for x in _as_list(theme_exposure.get("crowded")) if str(x)}
     for symbol, themes in theme_index.items():
         vals = [str(x) for x in (themes if isinstance(themes, list) else [themes]) if str(x)]
         hit = [x for x in vals if x in crowded_themes]
@@ -399,17 +404,17 @@ def build_team_seat_budget_snapshot(
     *,
     as_of_date: str,
     trader_types: list[str] | None,
-    signals_list: list[dict[str, Any]] | None,
+    signals_list: Sequence[Mapping[str, object]] | None,
     account_config: object | None,
     cfg: object,
-    risk_hard_limits: dict[str, Any] | None = None,
-    account_exposure: dict[str, Any] | None = None,
+    risk_hard_limits: Mapping[str, object] | None = None,
+    account_exposure: Mapping[str, object] | None = None,
     offline_eval_report_path: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     seat_ledger, seat_ledger_path = _load_seat_ledger(account_config)
     owner_symbols_by_seat, shared_symbols_by_seat, owners_present, shared_symbols_all = _collect_signal_facts(signals_list)
     crowded_symbols, crowded_industry_symbols, crowded_theme_symbols = _extract_crowded_symbols(account_exposure)
-    account_exposure_row = account_exposure if isinstance(account_exposure, dict) else {}
+    account_exposure_row = _as_dict(account_exposure)
 
     ledger_seats = _dict_at(seat_ledger, "seats")
     named_ledger_seats = [str(k) for k in ledger_seats.keys() if str(k) and str(k) != LEGACY_UNASSIGNED_SEAT]
@@ -419,7 +424,7 @@ def build_team_seat_budget_snapshot(
     total_value = None
     available_cash = None
     account_source = None
-    if isinstance(account_config, dict):
+    if isinstance(account_config, Mapping):
         account_source = str(account_config.get("source") or "").strip() or None
         try:
             total_value = _try_float(account_config.get("total_value"))
@@ -467,7 +472,7 @@ def build_team_seat_budget_snapshot(
         for seat_id in seat_ids
     }
 
-    risk_hard_limits_row = risk_hard_limits if isinstance(risk_hard_limits, dict) else {}
+    risk_hard_limits_row = _as_dict(risk_hard_limits)
     hard_limits_status = str(risk_hard_limits_row.get("status") or "").strip().lower()
     raw_trade_permissions = _dict_at(risk_hard_limits_row, "trade_permissions")
     allow_new_buy = raw_trade_permissions.get("allow_new_buy")
@@ -516,7 +521,7 @@ def build_team_seat_budget_snapshot(
         allow_legacy_research_coverage=allow_legacy_research_coverage,
     )
 
-    seats_out: dict[str, Any] = {}
+    seats_out: JsonDict = {}
     status_reason_counts: dict[str, int] = {}
     constraint_reason_counts: dict[str, int] = {}
     for seat_id in seat_ids:
@@ -589,7 +594,9 @@ def build_team_seat_budget_snapshot(
             "reserved_cash": float(current_reserved_cash),
             "deployable_cash": float(current_deployable_cash),
             "constraints_applied": list(dict.fromkeys(constraints)),
-            "performance_evidence": dict(seat_perf) if isinstance(seat_perf, dict) else {"status": "missing", "available_horizons": [], "horizons": {}},
+            "performance_evidence": _as_dict(seat_perf)
+            if isinstance(seat_perf, Mapping)
+            else {"status": "missing", "available_horizons": [], "horizons": {}},
         }
 
     top_constraint_reasons = sorted(
@@ -620,9 +627,9 @@ def build_team_seat_budget_snapshot(
         },
     }
     change_reason_summary = {
-        "frozen_seat_count": int(len([1 for row in seats_out.values() if isinstance(row, dict) and str(row.get("status") or "") == "frozen"])),
-        "limited_seat_count": int(len([1 for row in seats_out.values() if isinstance(row, dict) and str(row.get("status") or "") == "limited"])),
-        "active_seat_count": int(len([1 for row in seats_out.values() if isinstance(row, dict) and str(row.get("status") or "") == "active"])),
+        "frozen_seat_count": int(len([1 for row in seats_out.values() if isinstance(row, Mapping) and str(row.get("status") or "") == "frozen"])),
+        "limited_seat_count": int(len([1 for row in seats_out.values() if isinstance(row, Mapping) and str(row.get("status") or "") == "limited"])),
+        "active_seat_count": int(len([1 for row in seats_out.values() if isinstance(row, Mapping) and str(row.get("status") or "") == "active"])),
         "status_reason_counts": dict(status_reason_counts),
         "top_constraint_reasons": top_constraint_reasons,
         "legacy_unassigned_present": bool(legacy_unassigned_symbols) or bool(legacy_unassigned_ledger_present),
@@ -690,14 +697,14 @@ def build_and_persist_team_seat_budget_snapshot(
     *,
     as_of_date: str,
     trader_types: list[str] | None,
-    signals_list: list[dict[str, Any]] | None,
+    signals_list: Sequence[Mapping[str, object]] | None,
     account_config: object | None,
     cfg: object,
-    risk_hard_limits: dict[str, Any] | None = None,
-    account_exposure: dict[str, Any] | None = None,
+    risk_hard_limits: Mapping[str, object] | None = None,
+    account_exposure: Mapping[str, object] | None = None,
     paths: TeamSeatBudgetPaths | None = None,
     offline_eval_report_path: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     budget_paths = paths or _resolve_paths_from_account_config(account_config)
     resolved_offline_eval_report_path = str(offline_eval_report_path or "").strip() or str((budget_paths.base_dir / "trading_plan_offline_eval_last.json").as_posix())
     out = build_team_seat_budget_snapshot(

@@ -22,7 +22,7 @@ from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import FunctionType
-from typing import Any, SupportsFloat, SupportsIndex, TypedDict, cast
+from typing import SupportsFloat, SupportsIndex, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -144,9 +144,40 @@ class FeatureCoverageGateResult(TypedDict):
 
 
 def _dict_str_any(value: object) -> JsonDict:
-    if not isinstance(value, dict):
+    if not isinstance(value, Mapping):
         return {}
     return {str(k): v for k, v in value.items()}
+
+
+def _mutable_json_child(payload: JsonDict, key: str) -> JsonDict:
+    raw = payload.get(str(key))
+    if isinstance(raw, dict):
+        return raw
+    child: JsonDict = {}
+    payload[str(key)] = child
+    return child
+
+
+def _increment_stats_counter(stats: JsonDict, section: str, key: str, amount: int = 1) -> None:
+    node = _mutable_json_child(stats, str(section))
+    node[str(key)] = _int_or_zero(node.get(str(key))) + int(amount)
+
+
+def _append_split_payload(parts: JsonDict, section: str, split: str, value: object) -> None:
+    section_node = _mutable_json_child(parts, str(section))
+    raw_items = section_node.get(str(split))
+    items = raw_items if isinstance(raw_items, list) else []
+    items.append(value)
+    section_node[str(split)] = items
+
+
+def _append_nested_split_payload(parts: JsonDict, section: str, split: str, key: str, value: object) -> None:
+    section_node = _mutable_json_child(parts, str(section))
+    split_node = _mutable_json_child(section_node, str(split))
+    raw_items = split_node.get(str(key))
+    items = raw_items if isinstance(raw_items, list) else []
+    items.append(value)
+    split_node[str(key)] = items
 
 
 def _list_any(value: object) -> list[object]:
@@ -682,9 +713,9 @@ def _safe_float(v: object) -> float:
 def _calc_features_from_state_v3(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     """v3 = v2 + (fundamental + industry + margin).
 
@@ -732,10 +763,10 @@ def _calc_features_from_state_v3(
 def _calc_features_from_state_v4(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
-    fina_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
+    fina_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     """v4 = v3 + fina_indicator(PIT). Missing optional sources produce NaN columns."""
     feats = _calc_features_from_state_v3(
@@ -795,13 +826,13 @@ def _resolve_market_env_feature_row(market_env_row: Mapping[str, object] | None)
 def _calc_features_from_state_v5(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
-    fina_row: dict[str, Any] | None,
-    sector_row: dict[str, Any] | None,
-    market_env_row: dict[str, Any] | None,
-    stock_behavior_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
+    fina_row: Mapping[str, object] | None,
+    sector_row: Mapping[str, object] | None,
+    market_env_row: Mapping[str, object] | None,
+    stock_behavior_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     feats = _calc_features_from_state_v4(
         st=st,
@@ -892,13 +923,13 @@ def _calc_features_from_state_v5(
 def _calc_features_from_state_v6(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
-    fina_row: dict[str, Any] | None,
-    sector_row: dict[str, Any] | None,
-    market_env_row: dict[str, Any] | None,
-    stock_behavior_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
+    fina_row: Mapping[str, object] | None,
+    sector_row: Mapping[str, object] | None,
+    market_env_row: Mapping[str, object] | None,
+    stock_behavior_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     feats = _calc_features_from_state_v5(
         st=st,
@@ -920,13 +951,13 @@ def _calc_features_from_state_v6(
 def _calc_features_from_state_v7_sector_resonance_candidate(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
-    fina_row: dict[str, Any] | None,
-    sector_row: dict[str, Any] | None,
-    market_env_row: dict[str, Any] | None,
-    stock_behavior_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
+    fina_row: Mapping[str, object] | None,
+    sector_row: Mapping[str, object] | None,
+    market_env_row: Mapping[str, object] | None,
+    stock_behavior_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     feats = _calc_features_from_state_v6(
         st=st,
@@ -980,14 +1011,14 @@ def _resolve_large_order_flow_features(fund_flow_row: Mapping[str, object] | Non
 def _calc_features_from_state_v8_large_order_flow_candidate(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
-    fina_row: dict[str, Any] | None,
-    sector_row: dict[str, Any] | None,
-    market_env_row: dict[str, Any] | None,
-    stock_behavior_row: dict[str, Any] | None,
-    fund_flow_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
+    fina_row: Mapping[str, object] | None,
+    sector_row: Mapping[str, object] | None,
+    market_env_row: Mapping[str, object] | None,
+    stock_behavior_row: Mapping[str, object] | None,
+    fund_flow_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     feats = _calc_features_from_state_v6(
         st=st,
@@ -1018,14 +1049,14 @@ def _resolve_structure_intent_features(structure_intent_row: Mapping[str, object
 def _calc_features_from_state_v9_structure_intent_candidate(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
-    fina_row: dict[str, Any] | None,
-    sector_row: dict[str, Any] | None,
-    market_env_row: dict[str, Any] | None,
-    stock_behavior_row: dict[str, Any] | None,
-    structure_intent_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
+    fina_row: Mapping[str, object] | None,
+    sector_row: Mapping[str, object] | None,
+    market_env_row: Mapping[str, object] | None,
+    stock_behavior_row: Mapping[str, object] | None,
+    structure_intent_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     feats = _calc_features_from_state_v6(
         st=st,
@@ -1046,14 +1077,14 @@ def _calc_features_from_state_v9_structure_intent_candidate(
 def _calc_features_from_state_v10_1_market_heat_plus_structure_candidate(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
-    fina_row: dict[str, Any] | None,
-    sector_row: dict[str, Any] | None,
-    market_env_row: dict[str, Any] | None,
-    stock_behavior_row: dict[str, Any] | None,
-    structure_intent_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
+    fina_row: Mapping[str, object] | None,
+    sector_row: Mapping[str, object] | None,
+    market_env_row: Mapping[str, object] | None,
+    stock_behavior_row: Mapping[str, object] | None,
+    structure_intent_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     feats = _calc_features_from_state_v6(
         st=st,
@@ -1077,13 +1108,13 @@ def _calc_features_from_state_v10_1_market_heat_plus_structure_candidate(
 def _calc_features_from_state_v10_2a_market_heat_candidate(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
-    fina_row: dict[str, Any] | None,
-    sector_row: dict[str, Any] | None,
-    market_env_row: dict[str, Any] | None,
-    stock_behavior_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
+    fina_row: Mapping[str, object] | None,
+    sector_row: Mapping[str, object] | None,
+    market_env_row: Mapping[str, object] | None,
+    stock_behavior_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     feats = _calc_features_from_state_v6(
         st=st,
@@ -1106,14 +1137,14 @@ def _calc_features_from_state_v10_2a_market_heat_candidate(
 def _calc_features_from_state_v10_2b_structure_candidate(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
-    fina_row: dict[str, Any] | None,
-    sector_row: dict[str, Any] | None,
-    market_env_row: dict[str, Any] | None,
-    stock_behavior_row: dict[str, Any] | None,
-    structure_intent_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
+    fina_row: Mapping[str, object] | None,
+    sector_row: Mapping[str, object] | None,
+    market_env_row: Mapping[str, object] | None,
+    stock_behavior_row: Mapping[str, object] | None,
+    structure_intent_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     return _calc_features_from_state_v9_structure_intent_candidate(
         st=st,
@@ -1131,14 +1162,14 @@ def _calc_features_from_state_v10_2b_structure_candidate(
 def _calc_features_from_state_v11_1_energy_profile_candidate(
     *,
     st: _SymbolState,
-    fund_row: dict[str, Any] | None,
+    fund_row: Mapping[str, object] | None,
     industry_code: float | None,
-    margin_row: dict[str, Any] | None,
-    fina_row: dict[str, Any] | None,
-    sector_row: dict[str, Any] | None,
-    market_env_row: dict[str, Any] | None,
-    stock_behavior_row: dict[str, Any] | None,
-    structure_intent_row: dict[str, Any] | None,
+    margin_row: Mapping[str, object] | None,
+    fina_row: Mapping[str, object] | None,
+    sector_row: Mapping[str, object] | None,
+    market_env_row: Mapping[str, object] | None,
+    stock_behavior_row: Mapping[str, object] | None,
+    structure_intent_row: Mapping[str, object] | None,
 ) -> dict[str, float] | None:
     feats = _calc_features_from_state_v10_1_market_heat_plus_structure_candidate(
         st=st,
@@ -1214,7 +1245,7 @@ def _init_ranker_dataset_stats(
     lookahead: int,
     purge_set_days: int,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "success": True,
         "error": "",
@@ -1468,7 +1499,7 @@ def _coerce_feature_value_as_float(value: object) -> float:
     return float(out) if math.isfinite(out) else float("nan")
 
 
-def _build_feature_matrix_from_rows(group_rows: list[dict[str, Any]], feature_cols: tuple[str, ...] | list[str]) -> np.ndarray:
+def _build_feature_matrix_from_rows(group_rows: list[JsonDict], feature_cols: tuple[str, ...] | list[str]) -> np.ndarray:
     cols = [str(col) for col in list(feature_cols or [])]
     if not cols:
         return np.empty((len(group_rows), 0), dtype=float)
@@ -1505,11 +1536,11 @@ def _finalize_build_profile(profile: dict[str, dict[str, float]], *, total_secon
 def build_ssot_ranker_datasets_shared_scan(
     *,
     requests: list[SharedTraderDatasetRequest],
-    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    progress_callback: Callable[[JsonDict], None] | None = None,
     progress_interval_days: int = 20,
     max_symbols_per_day: int | None = None,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, JsonDict], dict[str, JsonDict]]:
     """单次扫描全历史，为多个 trader 同步构建 ranker 数据集。
 
     人话：共享一次最重的数据读取和滚动特征拼装，避免 4 个 trader 各自重扫整段历史。
@@ -1520,7 +1551,7 @@ def build_ssot_ranker_datasets_shared_scan(
     pandera_mode = _normalize_pandera_strictness(pandera_strictness)
 
     daily_dir = _resolve_stock_daily_daily_snapshot_dir()
-    preflight_stats: dict[str, Any] = {}
+    preflight_stats: dict[str, JsonDict] = {}
     for req in reqs:
         preflight_error = _validate_label_family_preflight(cfg=req.cfg)
         if not preflight_error:
@@ -1562,7 +1593,7 @@ def build_ssot_ranker_datasets_shared_scan(
         end_yyyymmdd=end_ref,
     )
     if not paths:
-        out_stats: dict[str, Any] = {}
+        out_stats: dict[str, JsonDict] = {}
         for req in reqs:
             s = _init_ranker_dataset_stats(
                 cfg=req.cfg,
@@ -1604,8 +1635,8 @@ def build_ssot_ranker_datasets_shared_scan(
 
     req_by_trader = {str(req.trader_type): req for req in reqs}
     purge_set_by_trader: dict[str, set[str]] = {}
-    stats_by_trader: dict[str, Any] = {}
-    parts_by_trader: dict[str, Any] = {}
+    stats_by_trader: dict[str, JsonDict] = {}
+    parts_by_trader: dict[str, JsonDict] = {}
     for req in reqs:
         tt = str(req.trader_type)
         cfg = req.cfg
@@ -1783,7 +1814,7 @@ def build_ssot_ranker_datasets_shared_scan(
         sector_summary_row = daily_aux["sector_summary_row"]
         sector_feature_map = daily_aux["sector_feature_map"]
         kept_set = daily_aux["kept_set"]
-        market_env_row: dict[str, Any] | None = market_env_row_by_date.get(str(as_of_date))
+        market_env_row: Mapping[str, object] | None = market_env_row_by_date.get(str(as_of_date))
         structure_intent_map_for_date = structure_intent_by_date.get(str(as_of_date)) or {}
         fund_map_get = fund_map.get
         margin_map_get = margin_map.get
@@ -1794,7 +1825,7 @@ def build_ssot_ranker_datasets_shared_scan(
         industry_code_map_get = industry_code_map.get
         sector_feature_map_get = sector_feature_map.get if isinstance(sector_feature_map, dict) else (lambda _sym: None)
 
-        group_rows_by_trader: dict[str, list[dict[str, Any]]] = {tt: [] for tt in req_by_trader}
+        group_rows_by_trader: dict[str, list[JsonDict]] = {tt: [] for tt in req_by_trader}
         group_y_float_by_trader: dict[str, list[float]] = {tt: [] for tt in req_by_trader}
         group_symbols_by_trader: dict[str, list[str]] = {tt: [] for tt in req_by_trader}
         group_future_returns_by_trader: dict[str, dict[int, list[float]]] = {
@@ -1915,11 +1946,11 @@ def build_ssot_ranker_datasets_shared_scan(
                     )
                 stats = stats_by_trader[tt]
                 if y is None:
-                    stats["dropped_rows"]["missing_label"] = int(stats["dropped_rows"]["missing_label"]) + 1
+                    _increment_stats_counter(stats, "dropped_rows", "missing_label")
                 elif not bool(pending.is_tradable):
-                    stats["dropped_rows"]["not_tradable"] = int(stats["dropped_rows"]["not_tradable"]) + 1
+                    _increment_stats_counter(stats, "dropped_rows", "not_tradable")
                 elif pending.feats is None:
-                    stats["dropped_rows"]["missing_features"] = int(stats["dropped_rows"]["missing_features"]) + 1
+                    _increment_stats_counter(stats, "dropped_rows", "missing_features")
                 else:
                     group_rows_by_trader[tt].append(dict(pending.feats))
                     group_y_float_by_trader[tt].append(float(y))
@@ -1966,7 +1997,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 margin_row = margin_map_get(sym)
                 fina_row = fina_map_get(sym)
                 sf = sector_feature_map_get(sym)
-                sector_row: dict[str, Any] | None = None
+                sector_row: Mapping[str, object] | None = None
                 if sf is not None:
                     sector_row = _sector_feature_to_ranker_row(sf)
                 sector_row = _merge_sector_summary_row(sector_row, sector_summary_row)
@@ -2036,7 +2067,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 ind_code = float(industry_code_map_get(str(industry), industry_code_map_get("unknown", 0)))
                 margin_row = margin_map_get(sym)
                 fina_row = fina_map_get(sym)
-                branch_sector_row: dict[str, Any] | None = None
+                branch_sector_row: Mapping[str, object] | None = None
                 sector_feature = sector_feature_map_get(sym)
                 if sector_feature is not None:
                     branch_sector_row = _sector_feature_to_ranker_row(sector_feature)
@@ -2181,11 +2212,11 @@ def build_ssot_ranker_datasets_shared_scan(
                 continue
             stats = stats_by_trader[tt]
             if emit_date in purge_set_by_trader[tt]:
-                stats["dropped_groups"]["purged"] = int(stats["dropped_groups"]["purged"]) + 1
+                _increment_stats_counter(stats, "dropped_groups", "purged")
                 continue
             split = _split_of_as_of_date(req.cfg, emit_date)
             if split is None:
-                stats["dropped_groups"]["unknown_split"] = int(stats["dropped_groups"]["unknown_split"]) + 1
+                _increment_stats_counter(stats, "dropped_groups", "unknown_split")
                 continue
             if split not in set(req.include_splits):
                 continue
@@ -2195,7 +2226,7 @@ def build_ssot_ranker_datasets_shared_scan(
             group_future_returns = group_future_returns_by_trader[tt]
             group_future_max_drawdowns = group_future_max_drawdowns_by_trader[tt]
             if len(group_rows) < 2:
-                stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
+                _increment_stats_counter(stats, "dropped_groups", "too_small")
                 continue
             pre_neutral_group_y_float = [float(v) for v in list(group_y_float or []) if math.isfinite(float(v))]
             if bool(getattr(req.cfg, "industry_neutral_label", False)):
@@ -2208,22 +2239,32 @@ def build_ssot_ranker_datasets_shared_scan(
                     pass
             y_int = req.encode_relevance(list(group_y_float))
             if len(y_int) != len(group_rows):
-                stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
+                _increment_stats_counter(stats, "dropped_groups", "too_small")
                 continue
             X2 = _build_feature_matrix_from_rows(group_rows, req.cfg.feature_cols)
             y_array = np.asarray([int(x) for x in y_int], dtype=int)
-            parts_by_trader[tt]["parts_X"][split].append(X2)
-            parts_by_trader[tt]["parts_y"][split].append(y_array)
-            parts_by_trader[tt]["group_symbols"][split].append([str(item) for item in list(group_symbols)])
-            parts_by_trader[tt]["group_sizes"][split].append(int(X2.shape[0]))
-            parts_by_trader[tt]["group_as_of_dates"][split].append(str(emit_date))
+            trader_parts = _dict_str_any(parts_by_trader.get(tt))
+            _append_split_payload(trader_parts, "parts_X", str(split), X2)
+            _append_split_payload(trader_parts, "parts_y", str(split), y_array)
+            _append_split_payload(trader_parts, "group_symbols", str(split), [str(item) for item in list(group_symbols)])
+            _append_split_payload(trader_parts, "group_sizes", str(split), int(X2.shape[0]))
+            _append_split_payload(trader_parts, "group_as_of_dates", str(split), str(emit_date))
+            parts_by_trader[tt] = trader_parts
             for horizon in _R1_FUTURE_RETURN_HORIZONS:
                 vals = group_future_returns.get(int(horizon)) or []
-                parts_by_trader[tt]["future_return_parts"][split][f"{int(horizon)}d"].append(
+                _append_nested_split_payload(
+                    trader_parts,
+                    "future_return_parts",
+                    str(split),
+                    f"{int(horizon)}d",
                     np.asarray([float(v) for v in vals], dtype=float)
                 )
                 dd_vals = group_future_max_drawdowns.get(int(horizon)) or []
-                parts_by_trader[tt]["future_max_drawdown_parts"][split][f"{int(horizon)}d"].append(
+                _append_nested_split_payload(
+                    trader_parts,
+                    "future_max_drawdown_parts",
+                    str(split),
+                    f"{int(horizon)}d",
                     np.asarray([float(v) for v in dd_vals], dtype=float)
                 )
             _update_label_distribution_acc(
@@ -2237,7 +2278,7 @@ def build_ssot_ranker_datasets_shared_scan(
                 split=str(split),
                 future_returns_by_horizon=group_future_returns,
             )
-            stats["splits"][split] = int(stats["splits"][split]) + 1
+            _increment_stats_counter(stats, "splits", str(split))
             groups_emitted_total += 1
         _add_build_profile_elapsed(build_profile, "group_finalize_numpy", time.perf_counter() - stage_started_at)
 
@@ -2260,10 +2301,10 @@ def iter_ssot_cross_section_ranker_groups(
     include_splits: tuple[str, ...] = ("train", "val", "test"),
     max_groups: int | None = None,
     max_symbols_per_day: int | None = None,
-    progress_callback: Callable[[dict[str, Any]], None] | None = None,
+    progress_callback: Callable[[JsonDict], None] | None = None,
     progress_interval_days: int = 20,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
-) -> tuple[Iterator[dict[str, Any]], dict[str, Any]]:
+) -> tuple[Iterator[JsonDict], JsonDict]:
     """Yield per-day cross-section groups with features and encoded relevance labels.
 
     Returns (iterator, stats). The iterator yields dicts:
@@ -2295,7 +2336,7 @@ def iter_ssot_cross_section_ranker_groups(
     purge2 = _build_purge_set(calendar_iso=calendar_iso, boundary_month=int(cfg.test_month_start), embargo_trading_days=int(cfg.embargo_trading_days))
     purge_set = set(purge1) | set(purge2)
 
-    stats: dict[str, Any] = _init_ranker_dataset_stats(
+    stats: JsonDict = _init_ranker_dataset_stats(
         cfg=cfg,
         daily_dir=daily_dir,
         snapshot_days=len(paths),
@@ -2351,7 +2392,7 @@ def iter_ssot_cross_section_ranker_groups(
     want_v11 = bool(feature_flags["want_v11"])
     want_v11_1 = bool(feature_flags["want_v11_1"])
 
-    def _iter() -> Iterator[dict[str, Any]]:
+    def _iter() -> Iterator[JsonDict]:
         states: dict[str, _SymbolState] = {}
         groups_emitted = 0
         build_started_at = time.time()
@@ -2466,7 +2507,7 @@ def iter_ssot_cross_section_ranker_groups(
 
             # Emit group for day_idx - lookahead (label becomes available today).
             emit_date = calendar_iso[day_idx - lookahead] if day_idx >= lookahead else None
-            group_rows: list[dict[str, Any]] = []
+            group_rows: list[JsonDict] = []
             group_y_float: list[float] = []
             group_symbols: list[str] = []
             group_future_returns: dict[int, list[float]] = {int(h): [] for h in _R1_FUTURE_RETURN_HORIZONS}
@@ -2583,13 +2624,13 @@ def iter_ssot_cross_section_ranker_groups(
                             slippage=float(cfg.slippage),
                             epsilon=float(getattr(cfg, "risk_adjusted_epsilon", 0.005) or 0.005),
                             tail_risk_threshold=float(getattr(cfg, "tail_risk_threshold", 0.08) or 0.08),
-                        )
+                    )
                     if y is None:
-                        stats["dropped_rows"]["missing_label"] = int(stats["dropped_rows"]["missing_label"]) + 1
+                        _increment_stats_counter(stats, "dropped_rows", "missing_label")
                     elif not bool(pending.is_tradable):
-                        stats["dropped_rows"]["not_tradable"] = int(stats["dropped_rows"]["not_tradable"]) + 1
+                        _increment_stats_counter(stats, "dropped_rows", "not_tradable")
                     elif pending.feats is None:
-                        stats["dropped_rows"]["missing_features"] = int(stats["dropped_rows"]["missing_features"]) + 1
+                        _increment_stats_counter(stats, "dropped_rows", "missing_features")
                     else:
                         group_rows.append(dict(pending.feats))
                         group_y_float.append(float(y))
@@ -2654,7 +2695,7 @@ def iter_ssot_cross_section_ranker_groups(
                         )
                     if isinstance(sector_summary_row, dict) and sector_summary_row:
                         sector_row.update(sector_summary_row)
-                    branch_market_env_row: dict[str, Any] | None = None
+                    branch_market_env_row: Mapping[str, object] | None = None
                     if isinstance(market_env_frame, pd.DataFrame) and not market_env_frame.empty:
                         try:
                             exact = market_env_frame.loc[market_env_frame.index == pd.Timestamp(as_of_date).normalize()]
@@ -2795,7 +2836,7 @@ def iter_ssot_cross_section_ranker_groups(
                     ind_code = float(industry_code_map.get(str(industry), industry_code_map.get("unknown", 0)))
                     margin_row = margin_map.get(sym)
                     fina_row = fina_map.get(sym)
-                    branch_sector_row: dict[str, Any] | None = None
+                    branch_sector_row: Mapping[str, object] | None = None
                     if sector_provider is not None:
                         try:
                             sector_feature = sector_provider.get_stock_sector_features(con_code=str(sym), trade_date=as_of_yyyymmdd)
@@ -2917,18 +2958,18 @@ def iter_ssot_cross_section_ranker_groups(
 
             # Purge/embargo around split boundaries (Gate TS1).
             if emit_date in purge_set:
-                stats["dropped_groups"]["purged"] = int(stats["dropped_groups"]["purged"]) + 1
+                _increment_stats_counter(stats, "dropped_groups", "purged")
                 continue
 
             split = _split_of_as_of_date(cfg, emit_date)
             if split is None:
-                stats["dropped_groups"]["unknown_split"] = int(stats["dropped_groups"]["unknown_split"]) + 1
+                _increment_stats_counter(stats, "dropped_groups", "unknown_split")
                 continue
             if split not in set(include_splits):
                 continue
 
             if len(group_rows) < 2:
-                stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
+                _increment_stats_counter(stats, "dropped_groups", "too_small")
                 continue
 
             # C1: industry-neutral label (best-effort; facts-only). Apply before relevance encoding.
@@ -2948,7 +2989,7 @@ def iter_ssot_cross_section_ranker_groups(
             y_int = encode_relevance(list(group_y_float))
             if len(y_int) != len(group_rows):
                 # Defensive: treat as group drop (avoid silent mismatch).
-                stats["dropped_groups"]["too_small"] = int(stats["dropped_groups"]["too_small"]) + 1
+                _increment_stats_counter(stats, "dropped_groups", "too_small")
                 continue
 
             X = pd.DataFrame(group_rows)
@@ -2967,7 +3008,7 @@ def iter_ssot_cross_section_ranker_groups(
             X2 = feature_frame.to_numpy(dtype=float)
             y_array = np.asarray([int(x) for x in y_int], dtype=int)
 
-            stats["splits"][split] = int(stats["splits"][split]) + 1
+            _increment_stats_counter(stats, "splits", str(split))
             _update_label_distribution_acc(
                 stats=stats,
                 split=str(split),
@@ -2981,7 +3022,7 @@ def iter_ssot_cross_section_ranker_groups(
             )
             groups_emitted += 1
             if max_groups is not None and int(max_groups) > 0 and groups_emitted > int(max_groups):
-                stats["dropped_groups"]["max_groups"] = int(stats["dropped_groups"]["max_groups"]) + 1
+                _increment_stats_counter(stats, "dropped_groups", "max_groups")
                 break
 
             yield {

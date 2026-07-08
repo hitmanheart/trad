@@ -7,12 +7,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
+
+JsonDict = dict[str, object]
 
 
 class _SchedulerLogger(Protocol):
@@ -49,7 +52,11 @@ def _parse_iso_date(value: str) -> date | None:
         return None
 
 
-def _resolve_initial_export_snapshot(*, reset_at: str) -> dict[str, Any]:
+def _json_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _resolve_initial_export_snapshot(*, reset_at: str) -> JsonDict:
     snapshot_dir = Path("runtime_data") / "stock_selection_history"
     if not snapshot_dir.exists():
         return {
@@ -75,7 +82,8 @@ def _resolve_initial_export_snapshot(*, reset_at: str) -> dict[str, Any]:
     snapshot_as_of, diag = resolve_effective_as_of_date_from_snapshot_paths(
         snapshot_paths={"runtime_history": snapshot_path.as_posix()},
     )
-    if isinstance(diag, dict) and str(diag.get("status") or "").lower() == "error":
+    diag_payload = _json_dict(diag)
+    if str(diag_payload.get("status") or "").lower() == "error":
         raise RuntimeError(f"stock_selection_snapshot_as_of_date_mismatch:{diag}")
     if not snapshot_as_of:
         return {
@@ -83,7 +91,7 @@ def _resolve_initial_export_snapshot(*, reset_at: str) -> dict[str, Any]:
             "reason": "stock_selection_snapshot_missing_as_of_date",
             "reset_at": str(reset_at),
             "snapshot_path": snapshot_path.as_posix(),
-            "snapshot_resolution": dict(diag),
+            "snapshot_resolution": diag_payload,
         }
 
     reset_day = _parse_iso_date(str(reset_at))
@@ -95,7 +103,7 @@ def _resolve_initial_export_snapshot(*, reset_at: str) -> dict[str, Any]:
             "reset_at": str(reset_at),
             "latest_snapshot_as_of_date": str(snapshot_as_of),
             "latest_snapshot_path": snapshot_path.as_posix(),
-            "snapshot_resolution": dict(diag),
+            "snapshot_resolution": diag_payload,
         }
 
     return {
@@ -104,7 +112,7 @@ def _resolve_initial_export_snapshot(*, reset_at: str) -> dict[str, Any]:
         "export_as_of_date": str(snapshot_as_of),
         "snapshot_as_of_date": str(snapshot_as_of),
         "snapshot_path": snapshot_path.as_posix(),
-        "snapshot_resolution": dict(diag),
+        "snapshot_resolution": diag_payload,
     }
 
 

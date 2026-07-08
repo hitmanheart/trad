@@ -6,34 +6,46 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
 
 
+def _float_or_zero(value: object) -> float:
+    raw = value or 0.0
+    if isinstance(raw, str | SupportsFloat | SupportsIndex):
+        return float(raw)
+    raise TypeError(f"expected numeric observation value, got {type(value).__name__}")
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
 def build_slot_position_context_features_from_view(
     *,
-    symbol_view: dict[str, Any],
+    symbol_view: Mapping[str, object],
     total_portfolio_value: float,
     slot_position_context_feature_count: int,
 ) -> np.ndarray:
     view = dict(symbol_view or {})
-    shares = float(view.get("shares") or 0.0)
+    shares = _float_or_zero(view.get("shares"))
     if shares <= 0.0:
         return np.zeros(int(slot_position_context_feature_count), dtype=np.float32)
-    current_price = float(view.get("current_price") or 0.0)
+    current_price = _float_or_zero(view.get("current_price"))
     if current_price <= 0.0:
         return np.zeros(int(slot_position_context_feature_count), dtype=np.float32)
-    sellable_shares = float(view.get("sellable_shares") or 0.0)
-    locked_shares = float(view.get("locked_shares") or 0.0)
+    sellable_shares = _float_or_zero(view.get("sellable_shares"))
+    locked_shares = _float_or_zero(view.get("locked_shares"))
     pv = float(max(0.0, float(total_portfolio_value or 0.0)))
     sellable_position_ratio = float((sellable_shares * current_price) / pv) if pv > 0.0 else 0.0
     locked_position_ratio = float((locked_shares * current_price) / pv) if pv > 0.0 else 0.0
-    unrealized_pnl_ratio = float(view.get("pnl_ratio") or 0.0)
+    unrealized_pnl_ratio = _float_or_zero(view.get("pnl_ratio"))
     signal = str(view.get("signal") or "hold")
-    stop_loss_progress_ratio = float(view.get("stop_loss_progress_ratio") or 0.0)
-    take_profit_progress_ratio = float(view.get("take_profit_progress_ratio") or 0.0)
+    stop_loss_progress_ratio = _float_or_zero(view.get("stop_loss_progress_ratio"))
+    take_profit_progress_ratio = _float_or_zero(view.get("take_profit_progress_ratio"))
     return np.asarray(
         [
             float(max(0.0, min(1.0, sellable_position_ratio))),
@@ -154,7 +166,7 @@ def build_symbol_block(
     current_step: int,
     cash: float,
     total_portfolio_value: float,
-    symbol_view: dict[str, Any] | None,
+    symbol_view: Mapping[str, object] | None,
     market_state_cache: dict[tuple[str, int], np.ndarray],
     window_size: int,
     symbol_to_df: dict[str, pd.DataFrame],
@@ -210,13 +222,17 @@ def build_symbol_block(
         market_state_cache[cache_key] = market_state.copy()
     view = dict(symbol_view or {})
     close0 = (
-        float(view.get("current_price") or 0.0)
+        _float_or_zero(view.get("current_price"))
         if view
         else float(get_step_price_fn(env=env, current_step=int(current_step), for_trade=False))
     )
-    shares = float(view.get("shares") or 0.0) if view else float(positions.get(str(symbol), 0.0) or 0.0)
-    runtime_risk_meta = dict(view.get("runtime_risk_meta") or {}) if view else extract_runtime_risk_meta_from_env_fn(env)
-    max_position_size = float(runtime_risk_meta.get("max_position_size") or 0.8)
+    shares = _float_or_zero(view.get("shares")) if view else float(positions.get(str(symbol), 0.0) or 0.0)
+    runtime_risk_meta = (
+        _mapping_or_empty(view.get("runtime_risk_meta"))
+        if view
+        else _mapping_or_empty(extract_runtime_risk_meta_from_env_fn(env))
+    )
+    max_position_size = _float_or_zero(runtime_risk_meta.get("max_position_size") or 0.8)
     portfolio_state = build_portfolio_observation_features_fn(
         cash=float(cash),
         shares_held=float(shares),

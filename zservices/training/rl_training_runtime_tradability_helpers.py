@@ -11,6 +11,8 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+JsonDict = dict[str, object]
+
 
 def build_tradability_market_snapshot(
     *,
@@ -75,11 +77,11 @@ def build_tradability_market_snapshot(
 def get_tradability_snapshot_bundle(
     *,
     current_date: pd.Timestamp | None,
-    tradability_snapshot_cache: dict[str, dict[str, Any]],
+    tradability_snapshot_cache: dict[str, JsonDict],
     load_suspend_snapshot_fn: Any,
     load_stk_limit_snapshot_fn: Any,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     dt = pd.Timestamp(current_date).strftime("%Y%m%d") if current_date is not None else ""
     if not dt:
         return {"as_of_date": "", "suspended": None, "stk_limit": None}
@@ -111,7 +113,7 @@ def check_symbol_tradability(
     build_tradability_market_snapshot_fn: Any,
     get_tradability_snapshot_bundle_fn: Any,
     check_tradability_from_snapshot_fn: Any,
-) -> dict[str, Any]:
+) -> JsonDict:
     snapshot = build_tradability_market_snapshot_fn(
         symbol=str(symbol),
         current_step=int(current_step),

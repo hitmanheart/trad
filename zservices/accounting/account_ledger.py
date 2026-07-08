@@ -11,12 +11,14 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal, cast
 
 AccountEventType = Literal["deposit", "withdraw", "fill"]
+JsonDict = dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -38,7 +40,7 @@ class AccountLedger:
     def __init__(self, *, paths: AccountLedgerPaths | None = None) -> None:
         self.paths = paths or AccountLedgerPaths.default()
 
-    def append_event(self, event: dict[str, Any]) -> None:
+    def append_event(self, event: Mapping[str, object]) -> None:
         """Append one event as a JSON line (UTF-8, no BOM)."""
         norm = self._normalize_event(event)
         self.paths.base_dir.mkdir(parents=True, exist_ok=True)
@@ -47,12 +49,12 @@ class AccountLedger:
             f.write(line)
             f.write("\n")
 
-    def load_events(self) -> list[dict[str, Any]]:
+    def load_events(self) -> list[JsonDict]:
         """Load all events (strict)."""
         p = self.paths.events_path
         if not p.exists():
             return []
-        out: list[dict[str, Any]] = []
+        out: list[JsonDict] = []
         with p.open("r", encoding="utf-8") as f:
             for idx, raw in enumerate(f, start=1):
                 s = raw.strip()
@@ -67,7 +69,7 @@ class AccountLedger:
                 out.append(self._normalize_event(obj))
         return out
 
-    def _normalize_event(self, event: dict[str, Any]) -> dict[str, Any]:
+    def _normalize_event(self, event: Mapping[str, object]) -> JsonDict:
         if not isinstance(event, dict):
             raise TypeError("event must be a dict")
 
@@ -92,11 +94,12 @@ class AccountLedger:
         if not isinstance(payload, dict):
             raise ValueError("payload must be a dict")
 
-        normalized: dict[str, Any] = {
+        payload_out: JsonDict = dict(cast(JsonDict, payload))
+        normalized: JsonDict = {
             "event_id": event_id,
             "event_time": event_time,
             "type": typ,
-            "payload": dict(payload),
+            "payload": payload_out,
         }
         if "timezone" in event and str(event.get("timezone") or "").strip():
             normalized["timezone"] = str(event.get("timezone"))
@@ -105,7 +108,7 @@ class AccountLedger:
             if "amount" not in payload:
                 raise ValueError("payload.amount is required for deposit/withdraw")
             try:
-                normalized["payload"]["amount"] = float(payload.get("amount") or 0.0)
+                payload_out["amount"] = float(payload.get("amount") or 0.0)
             except (TypeError, ValueError, OverflowError) as exc:
                 raise ValueError("payload.amount must be a number") from exc
 
@@ -127,16 +130,16 @@ class AccountLedger:
             if qty <= 0 or px <= 0:
                 raise ValueError("payload.quantity/price must be > 0")
 
-            normalized["payload"]["symbol"] = sym
-            normalized["payload"]["side"] = side
-            normalized["payload"]["quantity"] = float(qty)
-            normalized["payload"]["price"] = float(px)
+            payload_out["symbol"] = sym
+            payload_out["side"] = side
+            payload_out["quantity"] = float(qty)
+            payload_out["price"] = float(px)
 
             # fees_total: strongly recommended. If missing, upper layer may choose
             # to fail-fast (no snapshot) to avoid fake cash.
             if "fees_total" in payload and payload.get("fees_total") is not None:
                 try:
-                    normalized["payload"]["fees_total"] = float(payload.get("fees_total") or 0.0)
+                    payload_out["fees_total"] = float(payload.get("fees_total") or 0.0)
                 except (TypeError, ValueError, OverflowError) as exc:
                     raise ValueError("payload.fees_total must be a number") from exc
 
@@ -146,15 +149,15 @@ class AccountLedger:
             policy_scope = str(payload.get("policy_scope") or "").strip()
             override_reason = str(payload.get("override_reason") or "").strip()
             if owner_trader:
-                normalized["payload"]["owner_trader"] = owner_trader
+                payload_out["owner_trader"] = owner_trader
             if seat_id:
-                normalized["payload"]["seat_id"] = seat_id
+                payload_out["seat_id"] = seat_id
             if policy_scope:
                 if policy_scope not in {"seat", "global"}:
                     raise ValueError("payload.policy_scope must be seat/global")
-                normalized["payload"]["policy_scope"] = policy_scope
+                payload_out["policy_scope"] = policy_scope
             if override_reason:
-                normalized["payload"]["override_reason"] = override_reason
+                payload_out["override_reason"] = override_reason
 
         return normalized
 

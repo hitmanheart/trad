@@ -7,10 +7,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -18,13 +18,30 @@ from config.path_manager import PathManager
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
+JsonDict = dict[str, object]
 
-def _safe_dict(raw: object) -> dict[str, Any]:
+
+def _safe_dict(raw: object) -> JsonDict:
     return dict(raw) if isinstance(raw, dict) else {}
 
 
 def _safe_list(raw: object) -> list[object]:
     return list(raw) if isinstance(raw, list) else []
+
+
+def _int_or_zero(value: object) -> int:
+    try:
+        if not isinstance(value, int | float | str):
+            return 0
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _append_str_list_value(node: JsonDict, key: str, value: str) -> None:
+    current = [str(item) for item in _safe_list(node.get(key)) if str(item)]
+    current.append(str(value))
+    node[key] = current
 
 
 @dataclass(frozen=True)
@@ -77,7 +94,7 @@ def _write_json_atomic(path: Path, payload: object) -> None:
     tmp.replace(path)
 
 
-def _read_json_dict(path: Path | None) -> dict[str, Any] | None:
+def _read_json_dict(path: Path | None) -> JsonDict | None:
     if path is None:
         return None
     try:
@@ -103,7 +120,7 @@ def _normalize_yyyymmdd(value: str | None) -> str | None:
     return None
 
 
-def _load_seat_ledger(account_config: object) -> tuple[dict[str, Any], str | None]:
+def _load_seat_ledger(account_config: object) -> tuple[JsonDict, str | None]:
     if not isinstance(account_config, dict):
         return {}, None
     seat_ledger_meta = _safe_dict(account_config.get("seat_ledger"))
@@ -114,7 +131,10 @@ def _load_seat_ledger(account_config: object) -> tuple[dict[str, Any], str | Non
     return (dict(payload) if isinstance(payload, dict) else {}), raw_path
 
 
-def _collect_used_symbols(account_config: object, signals_list: list[dict[str, Any]] | None) -> tuple[list[str], list[str], list[str]]:
+def _collect_used_symbols(
+    account_config: object,
+    signals_list: Sequence[Mapping[str, object]] | None,
+) -> tuple[list[str], list[str], list[str]]:
     current_symbols = []
     if isinstance(account_config, dict):
         positions = _safe_dict(account_config.get("positions"))
@@ -132,14 +152,15 @@ def _collect_used_symbols(account_config: object, signals_list: list[dict[str, A
     return current_symbols, signal_symbols, used_symbols
 
 
-def _load_latest_stock_basic_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFrame, dict[str, Any]]:
+def _load_latest_stock_basic_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFrame, JsonDict]:
     pm = PathManager()
     basic_dir = pm.get_data_dir("raw") / "stock" / "basic"
-    return load_latest_stock_basic_snapshot(as_of_yyyymmdd=str(as_of_yyyymmdd), basic_dir=basic_dir)
+    df, diag = load_latest_stock_basic_snapshot(as_of_yyyymmdd=str(as_of_yyyymmdd), basic_dir=basic_dir)
+    return df, _safe_dict(diag)
 
 
-def _load_theme_membership_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFrame, dict[str, Any]]:
-    diag: dict[str, Any] = {
+def _load_theme_membership_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFrame, JsonDict]:
+    diag: JsonDict = {
         "status": "missing",
         "as_of_yyyymmdd": str(as_of_yyyymmdd),
         "source": "local_ssot(ths_member)",
@@ -168,9 +189,13 @@ def _load_theme_membership_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFram
     return member, diag
 
 
-def _build_same_symbol_exposure(*, seat_ledger: dict[str, Any], signals_list: list[dict[str, Any]] | None) -> dict[str, Any]:
+def _build_same_symbol_exposure(
+    *,
+    seat_ledger: Mapping[str, object],
+    signals_list: Sequence[Mapping[str, object]] | None,
+) -> JsonDict:
     symbol_ownership = _safe_dict(seat_ledger.get("symbol_ownership"))
-    by_symbol: dict[str, Any] = {}
+    by_symbol: JsonDict = {}
     multi_seat_symbols: list[str] = []
     for symbol, owner_map_raw in symbol_ownership.items():
         owner_map = owner_map_raw if isinstance(owner_map_raw, dict) else {}
@@ -230,12 +255,12 @@ def _aggregate_category_exposure(
     mapping_by_symbol: dict[str, list[str]],
     current_symbols: list[str],
     signal_symbols: list[str],
-) -> dict[str, Any]:
+) -> JsonDict:
     current_set = set(str(x) for x in current_symbols if str(x))
     signal_set = set(str(x) for x in signal_symbols if str(x))
     symbols_union = sorted(list(dict.fromkeys(list(current_set) + list(signal_set))))
 
-    by_category: dict[str, dict[str, Any]] = {}
+    by_category: dict[str, JsonDict] = {}
     symbol_index: dict[str, list[str]] = {}
     missing_symbols: list[str] = []
     for symbol in symbols_union:
@@ -253,17 +278,17 @@ def _aggregate_category_exposure(
                     "signal_symbols": [],
                 },
             )
-            row["symbols"].append(str(symbol))
+            _append_str_list_value(row, "symbols", str(symbol))
             if symbol in current_set:
-                row["current_position_symbols"].append(str(symbol))
+                _append_str_list_value(row, "current_position_symbols", str(symbol))
             if symbol in signal_set:
-                row["signal_symbols"].append(str(symbol))
+                _append_str_list_value(row, "signal_symbols", str(symbol))
 
-    top: list[dict[str, Any]] = []
+    top: list[JsonDict] = []
     for category, row in by_category.items():
-        all_symbols = sorted(list(dict.fromkeys(row["symbols"])))
-        held_symbols = sorted(list(dict.fromkeys(row["current_position_symbols"])))
-        sig_symbols = sorted(list(dict.fromkeys(row["signal_symbols"])))
+        all_symbols = sorted(list(dict.fromkeys(str(item) for item in _safe_list(row.get("symbols")) if str(item))))
+        held_symbols = sorted(list(dict.fromkeys(str(item) for item in _safe_list(row.get("current_position_symbols")) if str(item))))
+        sig_symbols = sorted(list(dict.fromkeys(str(item) for item in _safe_list(row.get("signal_symbols")) if str(item))))
         top.append(
             {
                 category_name: str(category),
@@ -273,8 +298,8 @@ def _aggregate_category_exposure(
                 "symbols_preview": list(all_symbols[:10]),
             }
         )
-    top.sort(key=lambda row: (int(row.get("symbol_count") or 0), int(row.get("signal_count") or 0)), reverse=True)
-    crowded = [str(row.get(category_name) or "") for row in top if int(row.get("symbol_count") or 0) >= 2 and str(row.get(category_name) or "")]
+    top.sort(key=lambda row: (_int_or_zero(row.get("symbol_count")), _int_or_zero(row.get("signal_count"))), reverse=True)
+    crowded = [str(row.get(category_name) or "") for row in top if _int_or_zero(row.get("symbol_count")) >= 2 and str(row.get(category_name) or "")]
     return {
         "status": "ok",
         "mapped_symbol_count": int(len(symbol_index)),
@@ -290,8 +315,8 @@ def build_team_account_exposure_snapshot(
     *,
     as_of_date: str,
     account_config: object | None,
-    signals_list: list[dict[str, Any]] | None,
-) -> dict[str, Any]:
+    signals_list: Sequence[Mapping[str, object]] | None,
+) -> JsonDict:
     as_of_yyyymmdd = _normalize_yyyymmdd(str(as_of_date)) or str(as_of_date).replace("-", "")
     seat_ledger, seat_ledger_path = _load_seat_ledger(account_config)
     current_symbols, signal_symbols, used_symbols = _collect_used_symbols(account_config, signals_list)
@@ -357,10 +382,10 @@ def build_team_account_exposure_snapshot(
         "industry_exposure": dict(industry_exposure),
         "theme_exposure": dict(theme_exposure),
         "summary": {
-            "same_symbol_multi_seat_count": int(same_symbol.get("multi_seat_symbol_count") or 0),
-            "same_symbol_shared_signal_count": int(same_symbol.get("shared_signal_symbol_count") or 0),
-            "crowded_industry_count": int(len(industry_exposure.get("crowded") or [])),
-            "crowded_theme_count": int(len(theme_exposure.get("crowded") or [])),
+            "same_symbol_multi_seat_count": _int_or_zero(same_symbol.get("multi_seat_symbol_count")),
+            "same_symbol_shared_signal_count": _int_or_zero(same_symbol.get("shared_signal_symbol_count")),
+            "crowded_industry_count": int(len(_safe_list(industry_exposure.get("crowded")))),
+            "crowded_theme_count": int(len(_safe_list(theme_exposure.get("crowded")))),
         },
     }
     return snapshot
@@ -370,9 +395,9 @@ def build_and_persist_team_account_exposure_snapshot(
     *,
     as_of_date: str,
     account_config: object | None,
-    signals_list: list[dict[str, Any]] | None,
+    signals_list: Sequence[Mapping[str, object]] | None,
     paths: TeamAccountExposurePaths | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     out = build_team_account_exposure_snapshot(
         as_of_date=str(as_of_date),
         account_config=account_config,

@@ -17,11 +17,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
+JsonDict = dict[str, object]
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
 
 
 def _clip01(x: float) -> float:
@@ -40,9 +43,9 @@ def _try_float(v: object) -> float | None:
         return None
 
 
-def _lookup_nested_float(data: dict[str, Any], paths: list[tuple[str, ...]]) -> float | None:
+def _lookup_nested_float(data: Mapping[str, object], paths: list[tuple[str, ...]]) -> float | None:
     for path in paths:
-        cur: Any = data
+        cur: object = data
         for key in path:
             if not isinstance(cur, dict):
                 cur = None
@@ -67,8 +70,8 @@ _LOCAL_LEARNING_INTENT_BEHAVIOR_SOURCES = {
 }
 
 
-def _resolve_learning_intent_trader_style(source: dict[str, Any]) -> tuple[str | None, str | None, dict[str, float] | None]:
-    candidates: list[tuple[str, Any]] = [
+def _resolve_learning_intent_trader_style(source: Mapping[str, object]) -> tuple[str | None, str | None, dict[str, float] | None]:
+    candidates: list[tuple[str, object]] = [
         ("owner_trader", source.get("owner_trader")),
         ("seat_id", source.get("seat_id")),
         ("trader_type", source.get("trader_type")),
@@ -112,7 +115,7 @@ def _apply_learning_intent_trader_style(
     return styled_target, styled_urgency
 
 
-def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any], *, consumer: str) -> dict[str, Any]:
+def _learning_intent_independent_shadow_trace_from_signal(sig: Mapping[str, object], *, consumer: str) -> JsonDict:
     sample = sig.get("learning_intent_independent_producer_shadow_sample")
     if not isinstance(sample, dict):
         return {
@@ -196,7 +199,7 @@ def _learning_intent_independent_shadow_trace_from_signal(sig: dict[str, Any], *
     }
 
 
-def _strength_explanation_contract_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+def _strength_explanation_contract_from_signal(sig: Mapping[str, object]) -> JsonDict:
     required_fields = [
         "strength_explanation_owner",
         "strength_explanation_owner_status",
@@ -215,7 +218,7 @@ def _strength_explanation_contract_from_signal(sig: dict[str, Any]) -> dict[str,
     }
 
 
-def _learning_intent_candidate_readonly_trace_from_signal(sig: dict[str, Any]) -> dict[str, Any]:
+def _learning_intent_candidate_readonly_trace_from_signal(sig: Mapping[str, object]) -> JsonDict:
     sample = sig.get("learning_intent_successor_candidate_readonly_sample")
     if not isinstance(sample, dict):
         return {
@@ -673,7 +676,7 @@ def apply_rebalance_scheduler(
     )
 
 
-def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, Any]:
+def build_rebalance_scheduler_intent_adapter_candidate_contract() -> JsonDict:
     """Return the candidate-only contract for a future learning-intent successor."""
     return {
         "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
@@ -847,16 +850,16 @@ def build_rebalance_scheduler_intent_adapter_candidate_contract() -> dict[str, A
 
 def build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
     *,
-    signal: dict[str, Any] | None,
-) -> dict[str, Any]:
+    signal: Mapping[str, object] | None,
+) -> JsonDict:
     """Build a readonly sample for the candidate learning-intent adapter."""
-    row = signal if isinstance(signal, dict) else {}
+    row = signal if isinstance(signal, Mapping) else {}
     local_target = _try_float(row.get("local_intended_target_position_before_position_sizing"))
     local_urgency = _try_float(row.get("local_urgency_before_rebalance_scheduler"))
     local_action_intent = row.get("local_action_intent_before_h3_team_gate_orders")
     if local_action_intent is None:
         local_action_intent = row.get("action_hint")
-    candidate_outputs: dict[str, Any] = {
+    candidate_outputs: JsonDict = {
         "local_intended_target_position_before_position_sizing": (
             float(local_target) if local_target is not None else None
         ),
@@ -867,7 +870,7 @@ def build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
             str(local_action_intent) if local_action_intent is not None else None
         ),
     }
-    sample: dict[str, Any] = {
+    sample: JsonDict = {
         "status": "local_learning_intent_sample_readout",
         "contract_id": "rebalance_scheduler_intent_adapter_candidate_v1",
         "release_allowed_now": True,
@@ -922,10 +925,10 @@ def build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
 
 def build_learning_intent_independent_producer_shadow_sample(
     *,
-    source: dict[str, Any] | None,
-) -> dict[str, Any]:
+    source: Mapping[str, object] | None,
+) -> JsonDict:
     """Build a shadow-only local-intent sample without reading current RL intent fields."""
-    src = source if isinstance(source, dict) else {}
+    src = source if isinstance(source, Mapping) else {}
     forbidden_present = [
         key
         for key in [
@@ -1004,7 +1007,7 @@ def build_learning_intent_independent_producer_shadow_sample(
         ]
         if key in src
     ]
-    candidate_outputs = {
+    candidate_outputs: JsonDict = {
         "local_intended_target_position_before_position_sizing": (
             float(max(0.0, min(1.0, styled_local_target))) if styled_local_target is not None else None
         ),
@@ -1013,7 +1016,7 @@ def build_learning_intent_independent_producer_shadow_sample(
         ),
         "local_action_intent_before_h3_team_gate_orders": local_action_intent,
     }
-    sample = {
+    sample: JsonDict = {
         "status": "independent_producer_shadow_sample_not_released",
         "contract_id": "learning_intent_independent_producer_shadow_v1",
         "producer_candidate": "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only",

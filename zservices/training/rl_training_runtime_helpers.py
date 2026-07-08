@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -26,6 +26,17 @@ from zservices.training.rl_training_runtime_metadata import _build_runtime_risk_
 from zservices.training.rl_training_runtime_registry import (
     _acquire_runtime_process_lock_with_retry as _registry_acquire_runtime_process_lock_with_retry,
 )
+
+JsonDict = dict[str, object]
+
+
+class BroadSplitResult(TypedDict):
+    broad_train_symbols: list[str]
+    broad_train_map: dict[str, pd.DataFrame]
+    holdout_symbols: list[str]
+    holdout_map: dict[str, pd.DataFrame]
+    holdout_ratio: float
+    holdout_strategy: str
 
 _BROAD_HOLDOUT_RATIO = 0.2
 _BROAD_HOLDOUT_STRATEGY = "seeded_ratio_split_v1"
@@ -143,7 +154,7 @@ def _split_broad_symbols_for_training(
     broad_map: dict[str, pd.DataFrame],
     seed: int,
     holdout_ratio: float = _BROAD_HOLDOUT_RATIO,
-) -> dict[str, Any]:
+) -> BroadSplitResult:
     symbols = [str(sym) for sym in list(broad_symbols or []) if str(sym).strip()]
     ratio_eff = float(max(0.0, min(0.5, float(holdout_ratio or 0.0))))
     if not symbols:
@@ -177,7 +188,7 @@ def _split_broad_symbols_for_training(
     }
 
 
-def _extract_runtime_risk_meta_from_env(env: Any) -> dict[str, Any]:
+def _extract_runtime_risk_meta_from_env(env: Any) -> JsonDict:
     cached = getattr(env, "_seat_runtime_risk_meta", None)
     if isinstance(cached, dict):
         return _build_runtime_risk_metadata_view(

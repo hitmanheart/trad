@@ -326,6 +326,7 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
         exposure_cap=0.9,
         max_position_size=0.1,
         max_orders_per_trader=3,
+        arbitration_weights_last_path_override=str((runtime_dir / "missing_arbitration_weights.json").as_posix()),
     )
 
     offline_eval_path = runtime_dir / "trading_plan_offline_eval_last.json"
@@ -335,9 +336,9 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
                 "generated_at": "2026-01-09T00:00:00Z",
                 "window_end": "2026-01-08",
                 "results": {
-                    "stable__25": {"candidate": {"metrics": {"success": True, "total_return": 0.10, "max_drawdown": -0.03, "sharpe_ratio": 1.2, "trade_count": 3}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.06}}}},
+                    "stable__25": {"candidate": {"metrics": {"success": True, "total_return": 0.10, "max_drawdown": -0.03, "sharpe_ratio": 1.2, "trade_count": 3}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.06}}}, "effective_25d_evidence": {"status": "ok"}},
                     "stable__20": {"candidate": {"metrics": {"success": True, "total_return": 0.20, "max_drawdown": -0.05, "sharpe_ratio": 1.5, "trade_count": 8}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.12}}}},
-                    "trend__25": {"candidate": {"metrics": {"success": True, "total_return": 0.04, "max_drawdown": -0.02, "sharpe_ratio": 0.8, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}},
+                    "trend__25": {"candidate": {"metrics": {"success": True, "total_return": 0.04, "max_drawdown": -0.02, "sharpe_ratio": 0.8, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}, "effective_25d_evidence": {"status": "ok"}},
                 },
             },
             ensure_ascii=False,
@@ -596,7 +597,7 @@ def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_p
                 "generated_at": "2026-01-09T00:00:00Z",
                 "window_end": "2026-01-08",
                 "results": {
-                    "stable__25": {"candidate": {"metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.03, "sharpe_ratio": 1.0, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}},
+                    "stable__25": {"candidate": {"metrics": {"success": True, "total_return": 0.08, "max_drawdown": -0.03, "sharpe_ratio": 1.0, "trade_count": 2}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.05}}}, "effective_25d_evidence": {"status": "ok"}},
                     "trend__20": {"candidate": {"metrics": {"success": True, "total_return": 0.11, "max_drawdown": -0.04, "sharpe_ratio": 1.1, "trade_count": 5}}, "baselines": {"equal_weight": {"metrics": {"success": True, "total_return": 0.09}}}},
                 },
             },

@@ -22,6 +22,8 @@ from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_
 from .account_ledger import AccountLedger, AccountLedgerPaths
 from .seat_ledger_service import LEGACY_UNASSIGNED_SEAT, SeatLedgerPaths, SeatLedgerService
 
+JsonDict = dict[str, object]
+
 
 @dataclass(frozen=True)
 class AccountSnapshotPaths:
@@ -73,7 +75,7 @@ def _write_json_atomic(path: Path, payload: object) -> None:
     tmp.replace(path)
 
 
-def _load_account_epoch(base_dir: Path) -> dict[str, Any] | None:
+def _load_account_epoch(base_dir: Path) -> JsonDict | None:
     try:
         path = base_dir / "account_epoch.json"
         raw = _json_load(path)
@@ -104,7 +106,7 @@ def _to_int(v: object, default: int = 0) -> int:
         return int(default)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
@@ -121,7 +123,7 @@ def _get_trading_plan_seed_value(path: str, default: object) -> object:
         return default
 
 
-def _build_reset_formal_seat_cash_seed(*, total_value: float) -> tuple[dict[str, float], dict[str, Any]]:
+def _build_reset_formal_seat_cash_seed(*, total_value: float) -> tuple[dict[str, float], JsonDict]:
     formal_traders = [str(item) for item in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES if str(item)]
     if total_value <= 0.0 or not formal_traders:
         return {}, {}
@@ -411,7 +413,7 @@ class AccountSnapshotService:
         reset_day = _try_parse_date(reset_at[:10])
         return reset_day
 
-    def _resolve_epoch_seed_for_events(self, *, as_of_day: date) -> tuple[float, date | None, dict[str, Any]]:
+    def _resolve_epoch_seed_for_events(self, *, as_of_day: date) -> tuple[float, date | None, JsonDict]:
         raw = _load_account_epoch(self.paths.base_dir)
         if not isinstance(raw, dict):
             return 0.0, None, {}
@@ -436,7 +438,7 @@ class AccountSnapshotService:
     def _extract_formal_seat_cash_seed_from_ledger(
         self,
         *,
-        raw: dict[str, Any],
+        raw: JsonDict,
     ) -> tuple[dict[str, float], dict[str, float]] | None:
         seats = _dict_or_empty(raw.get("seats"))
         seat_cash_by_id: dict[str, float] = {}
@@ -475,8 +477,8 @@ class AccountSnapshotService:
     def _carry_forward_formal_seat_cash_for_empty_snapshot(
         self,
         *,
-        snapshot: dict[str, Any],
-    ) -> dict[str, Any]:
+        snapshot: JsonDict,
+    ) -> JsonDict:
         if not isinstance(snapshot, dict):
             return snapshot
         if not _is_empty_positions_payload(snapshot.get("positions")):
@@ -1020,19 +1022,13 @@ class AccountSnapshotService:
         if picked is None:
             return None
 
-        try:
-            cash = float(picked.get("cash") or 0.0)
-            current_value = float(picked.get("portfolio_value") or 0.0)
-        except (TypeError, ValueError):
-            return None
+        cash = _to_float(picked.get("cash"), 0.0)
+        current_value = _to_float(picked.get("portfolio_value"), 0.0)
 
         pos_raw = _dict_or_empty(picked.get("positions"))
         positions: dict[str, Any] = {}
         for sym, qty in pos_raw.items():
-            try:
-                q = float(qty or 0.0)
-            except (TypeError, ValueError):
-                q = 0.0
+            q = _to_float(qty, 0.0)
             if q <= 0.0:
                 continue
             # cost_price is best-effort only; plan sizing uses local close prices.
@@ -1182,24 +1178,24 @@ class AccountSnapshotService:
                 continue
 
             typ = str(ev.get("type") or "")
-            payload = ev.get("payload") or {}
+            payload = _dict_or_empty(ev.get("payload"))
             if typ == "deposit":
                 processed_event_count += 1
-                pt.cash += float(payload.get("amount") or 0.0)
+                pt.cash += _to_float(payload.get("amount"), 0.0)
             elif typ == "withdraw":
                 processed_event_count += 1
-                pt.cash -= float(payload.get("amount") or 0.0)
+                pt.cash -= _to_float(payload.get("amount"), 0.0)
             elif typ == "fill":
                 processed_event_count += 1
                 sym = str(payload.get("symbol") or "")
                 side = str(payload.get("side") or "").lower()
-                qty = float(payload.get("quantity") or 0.0)
-                px = float(payload.get("price") or 0.0)
+                qty = _to_float(payload.get("quantity"), 0.0)
+                px = _to_float(payload.get("price"), 0.0)
                 fees = payload.get("fees_total")
                 if fees is None:
                     missing_fees.append(str(ev.get("event_id") or ""))
                     continue
-                fee_v = float(fees or 0.0)
+                fee_v = _to_float(fees, 0.0)
                 owner_trader, _seat_id = _resolve_fill_seat_fields(
                     payload if isinstance(payload, dict) else {}
                 )

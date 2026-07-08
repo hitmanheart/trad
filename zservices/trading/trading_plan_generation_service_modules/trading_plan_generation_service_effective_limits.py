@@ -10,12 +10,15 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
+
+JsonDict = dict[str, object]
 
 _RECOVERABLE_POLICY_PARAM_EXCEPTIONS = (
     AttributeError,
@@ -28,21 +31,21 @@ _RECOVERABLE_POLICY_PARAM_EXCEPTIONS = (
 
 
 def _read_generation_limits_override(
-    policy_config_override: dict[str, Any] | None,
-) -> dict[str, Any]:
-    if not isinstance(policy_config_override, dict) or not policy_config_override:
+    policy_config_override: Mapping[str, object] | None,
+) -> JsonDict:
+    if not isinstance(policy_config_override, Mapping) or not policy_config_override:
         return {}
     raw = policy_config_override.get("generation_limits_override")
-    return dict(raw) if isinstance(raw, dict) else {}
+    return _dict_or_empty(raw)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    if not isinstance(value, dict):
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
         return {}
-    return dict(cast(dict[str, Any], value))
+    return {str(key): item for key, item in value.items()}
 
 
-def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | None, str | None]:
+def _try_load_paper_active_trading_policy_override() -> tuple[JsonDict | None, str | None]:
     """Best-effort: load paper-active TradingPolicy override (runtime-only SSOT).
 
     This enables weekly auto-evolution for paper trading without touching git-tracked configs.
@@ -52,9 +55,9 @@ def _try_load_paper_active_trading_policy_override() -> tuple[dict[str, Any] | N
         if not p.exists():
             return None, None
         raw = json.loads(p.read_text(encoding="utf-8"))
-        if not isinstance(raw, dict) or not raw:
+        if not isinstance(raw, Mapping) or not raw:
             return None, None
-        return dict(raw), str(p).replace("\\", "/")
+        return _dict_or_empty(raw), str(p).replace("\\", "/")
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None, None
 
@@ -63,11 +66,11 @@ def _compute_effective_generation_config_for_day(
     *,
     cfg: TradingPlanGenerationConfig,
     as_of_date: str,
-    market_env_evidence: dict[str, Any] | None,
+    market_env_evidence: Mapping[str, object] | None,
     market_env_cap_factor: float,
-    policy_config_override: dict[str, Any] | None,
+    policy_config_override: Mapping[str, object] | None,
     policy_config_override_source: str | None,
-) -> tuple[TradingPlanGenerationConfig, dict[str, Any]]:
+) -> tuple[TradingPlanGenerationConfig, JsonDict]:
     """Compute per-day effective generation limits (facts-only), used by plan generation.
 
     Core business intent (profitability gate):
@@ -76,8 +79,10 @@ def _compute_effective_generation_config_for_day(
 
     NOTE: This applies to both team/default plan and per-trader plans to keep the system unified.
     """
-    policy_source = "override" if isinstance(policy_config_override, dict) and policy_config_override else "ssot"
-    out: dict[str, Any] = {
+    policy_override_payload = _dict_or_empty(policy_config_override)
+    market_env_payload = _dict_or_empty(market_env_evidence)
+    policy_source = "override" if policy_override_payload else "ssot"
+    out: JsonDict = {
         "facts_only": True,
         "status": "success",
         "as_of_date": str(as_of_date),
@@ -115,8 +120,8 @@ def _compute_effective_generation_config_for_day(
         from zservices.trading.trading_policy_service import derive_policy_params
 
         params, policy_diag, _cfg_used = derive_policy_params(
-            market_env_evidence=market_env_evidence,
-            policy_config_override=policy_config_override,
+            market_env_evidence=dict(market_env_payload) if market_env_payload else None,
+            policy_config_override=dict(policy_override_payload) if policy_override_payload else None,
         )
         target_cash_ratio = float(params.target_cash_ratio)
         risk_level = str(params.risk_level)
@@ -179,8 +184,8 @@ def _compute_effective_generation_config_for_day(
     return cfg_out, out
 
 
-def _risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str, Any]:
-    if not isinstance(risk_hard_limits, dict) or not risk_hard_limits:
+def _risk_trade_permissions(risk_hard_limits: Mapping[str, object] | None) -> JsonDict:
+    if not isinstance(risk_hard_limits, Mapping) or not risk_hard_limits:
         return {
             "allow_new_buy": True,
             "allow_reduce_sell": True,
@@ -219,6 +224,6 @@ def _risk_trade_permissions(risk_hard_limits: dict[str, Any] | None) -> dict[str
     }
 
 
-def _risk_blocks_all_order_building(risk_hard_limits: dict[str, Any] | None) -> bool:
+def _risk_blocks_all_order_building(risk_hard_limits: Mapping[str, object] | None) -> bool:
     permissions = _risk_trade_permissions(risk_hard_limits)
     return not bool(permissions.get("allow_new_buy") or permissions.get("allow_reduce_sell"))

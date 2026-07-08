@@ -9,7 +9,10 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
+
+JsonDict = dict[str, object]
+SignalMap = dict[str, JsonDict]
 
 
 class _InverseVolConfigLike(Protocol):
@@ -20,10 +23,10 @@ class _InverseVolConfigLike(Protocol):
     def target_gross_exposure(self) -> float: ...
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     if not isinstance(value, dict):
         return {}
-    return dict(cast(dict[str, Any], value))
+    return dict(cast(JsonDict, value))
 
 
 def _float_or_none(value: object) -> float | None:
@@ -59,11 +62,11 @@ def _int_or_none(value: object) -> int | None:
 
 def _apply_inverse_vol_governance_to_signals(
     *,
-    signals: dict[str, dict[str, Any]],
-    vol_evidence: dict[str, Any],
+    signals: SignalMap,
+    vol_evidence: JsonDict,
     cfg: _InverseVolConfigLike,
     cap: float,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+) -> tuple[SignalMap, JsonDict]:
     """Apply a deterministic inverse-vol sizing governance to signals (governed artifacts only).
 
     This must NOT affect canonical output by itself; caller should only use it for governed artifacts.
@@ -77,7 +80,7 @@ def _apply_inverse_vol_governance_to_signals(
     except (TypeError, ValueError, OverflowError):
         target_exposure_after_cap = float(cfg.target_gross_exposure)
 
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "status": "skipped",
         "method": "inverse_vol_preserve_total_exposure",
         "cap_factor": float(cap),
@@ -135,10 +138,7 @@ def _apply_inverse_vol_governance_to_signals(
     max_pos = float(max_pos_after_cap)
     baseline: dict[str, float] = {}
     for sym, sig in (signals or {}).items():
-        try:
-            tp = float((sig or {}).get("target_position") or 0.0)
-        except (AttributeError, TypeError, ValueError, OverflowError):
-            tp = 0.0
+        tp = _float_or_none((sig or {}).get("target_position")) or 0.0
         tp2 = min(float(max_pos), max(0.0, float(tp) * float(cap)))
         if tp2 <= 0.0:
             continue
@@ -271,10 +271,10 @@ def _apply_inverse_vol_governance_to_signals(
     diag["iterations"] = int(iterations)
 
     # Build signals dict with evidence fields.
-    out_signals: dict[str, dict[str, Any]] = {}
+    out_signals: SignalMap = {}
     for sym, tp2 in final_tp.items():
         base = dict((signals or {}).get(sym) or {})
-        base["original_target_position"] = float((signals or {}).get(sym, {}).get("target_position", 0.0) or 0.0)
+        base["original_target_position"] = float(_float_or_none((signals or {}).get(sym, {}).get("target_position")) or 0.0)
         base["target_position"] = float(tp2)
         base["position_sizing_governed"] = True
         base["position_sizing_method"] = str(diag.get("vol_mode") or "unknown")

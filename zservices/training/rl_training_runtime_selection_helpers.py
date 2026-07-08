@@ -6,14 +6,46 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
+
+import pandas as pd
+
+JsonDict = dict[str, object]
+
+
+class SelectionAndBroadLoadResult(TypedDict):
+    selection_reuse_run_id: str
+    selection_mode: str
+    selection_reuse_effective_path: Path | None
+    selection_requested_holdout_symbols: list[str]
+    selection_requested_broad_train_symbols: list[str]
+    selection_requested_fine_symbols: list[str]
+    fine_selection_policy: JsonDict
+    load_symbol_window_with_session_cache: Any
+    broad_symbols: list[str]
+    broad_map: dict[str, pd.DataFrame]
+    broad_stats: JsonDict
+    pool_filters: JsonDict
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _list_value(value: object) -> list[object]:
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
+        return list(value)
+    return []
 
 
 def resolve_selection_and_broad_load(
     *,
     trader_type: str,
-    meta: dict[str, Any],
+    meta: JsonDict,
     runtime_dir: Path,
     stock_pool_symbols: list[str],
     universe_symbols: list[str],
@@ -24,7 +56,7 @@ def resolve_selection_and_broad_load(
     data_root: Path,
     window_days: int,
     as_of_date: str,
-    pool_filters: dict[str, Any],
+    pool_filters: JsonDict,
     resolve_fine_selection_policy_fn: Any,
     build_session_ohlcv_window_loader_fn: Any,
     resolve_selection_artifact_path_fn: Any,
@@ -32,7 +64,7 @@ def resolve_selection_and_broad_load(
     restrict_symbols_to_formal_universe_fn: Any,
     load_fixed_symbols_with_data_fn: Any,
     pick_symbols_with_data_fn: Any,
-) -> dict[str, Any]:
+) -> SelectionAndBroadLoadResult:
     selection_reuse_run_id = str(meta.get("selection_reuse_run_id") or "").strip()
     selection_artifact_hint = str(meta.get("selection_artifact_path") or "").strip()
     selection_mode = "sampled"
@@ -54,31 +86,32 @@ def resolve_selection_and_broad_load(
         min_rows_required=int(min_rows_required),
     )
 
-    selection_artifact_obj: dict[str, Any] | None = None
+    selection_artifact_obj: JsonDict | None = None
     selection_reuse_effective_path = resolve_selection_artifact_path_fn(
         selection_artifact_hint=selection_artifact_hint,
         selection_reuse_run_id=selection_reuse_run_id,
         runtime_dir=runtime_dir,
     )
     if selection_reuse_effective_path is not None:
-        selection_artifact_obj = read_json_dict_fn(selection_reuse_effective_path)
-        if not isinstance(selection_artifact_obj, dict):
+        raw_selection_artifact = read_json_dict_fn(selection_reuse_effective_path)
+        if not isinstance(raw_selection_artifact, Mapping):
             raise RuntimeError("selection_artifact_invalid")
+        selection_artifact_obj = _json_dict(raw_selection_artifact)
         art_tt = str(selection_artifact_obj.get("trader_type") or "").strip().lower()
         if art_tt and art_tt != str(trader_type):
             raise RuntimeError("selection_artifact_trader_type_mismatch")
         selection_mode = "reused_artifact"
         selection_requested_holdout_symbols = [
-            str(s).strip() for s in (selection_artifact_obj.get("holdout_symbols") or []) if str(s).strip()
+            str(s).strip() for s in _list_value(selection_artifact_obj.get("holdout_symbols")) if str(s).strip()
         ]
         selection_requested_broad_train_symbols = [
-            str(s).strip() for s in (selection_artifact_obj.get("broad_train_symbols") or []) if str(s).strip()
+            str(s).strip() for s in _list_value(selection_artifact_obj.get("broad_train_symbols")) if str(s).strip()
         ]
         selection_requested_fine_symbols = [
-            str(s).strip() for s in (selection_artifact_obj.get("fine_symbols") or []) if str(s).strip()
+            str(s).strip() for s in _list_value(selection_artifact_obj.get("fine_symbols")) if str(s).strip()
         ]
         broad_symbols_src = [
-            str(s).strip() for s in (selection_artifact_obj.get("broad_symbols") or []) if str(s).strip()
+            str(s).strip() for s in _list_value(selection_artifact_obj.get("broad_symbols")) if str(s).strip()
         ]
         if stock_pool_symbols:
             broad_symbols_src, reuse_broad_diag = restrict_symbols_to_formal_universe_fn(
@@ -86,13 +119,13 @@ def resolve_selection_and_broad_load(
                 allowed_symbols=stock_pool_symbols,
                 label="reused_broad_formal_stock_pool",
             )
-            pool_filters["reused_broad_formal_stock_pool"] = dict(reuse_broad_diag)
+            pool_filters["reused_broad_formal_stock_pool"] = _json_dict(reuse_broad_diag)
             selection_requested_holdout_symbols, reuse_holdout_diag = restrict_symbols_to_formal_universe_fn(
                 symbols=selection_requested_holdout_symbols,
                 allowed_symbols=stock_pool_symbols,
                 label="reused_holdout_formal_stock_pool",
             )
-            pool_filters["reused_holdout_formal_stock_pool"] = dict(reuse_holdout_diag)
+            pool_filters["reused_holdout_formal_stock_pool"] = _json_dict(reuse_holdout_diag)
             selection_requested_broad_train_symbols, reuse_broad_train_diag = (
                 restrict_symbols_to_formal_universe_fn(
                     symbols=selection_requested_broad_train_symbols,
@@ -100,13 +133,13 @@ def resolve_selection_and_broad_load(
                     label="reused_broad_train_formal_stock_pool",
                 )
             )
-            pool_filters["reused_broad_train_formal_stock_pool"] = dict(reuse_broad_train_diag)
+            pool_filters["reused_broad_train_formal_stock_pool"] = _json_dict(reuse_broad_train_diag)
             selection_requested_fine_symbols, reuse_fine_diag = restrict_symbols_to_formal_universe_fn(
                 symbols=selection_requested_fine_symbols,
                 allowed_symbols=stock_pool_symbols,
                 label="reused_fine_formal_stock_pool",
             )
-            pool_filters["reused_fine_formal_stock_pool"] = dict(reuse_fine_diag)
+            pool_filters["reused_fine_formal_stock_pool"] = _json_dict(reuse_fine_diag)
         if not broad_symbols_src:
             raise RuntimeError("selection_artifact_missing_broad_symbols")
         broad_symbols, broad_map, broad_stats = load_fixed_symbols_with_data_fn(

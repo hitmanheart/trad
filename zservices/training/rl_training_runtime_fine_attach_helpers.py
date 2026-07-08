@@ -6,24 +6,153 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
 
 import pandas as pd
+
+JsonDict = dict[str, object]
+
+
+class _SectorFeatureProvider(Protocol):
+    def prepare_range(self, *, start_date: str, end_date: str, member_date: str) -> object: ...
+
+    def attach_sector_features_to_stock_df(
+        self,
+        *,
+        stock_df: pd.DataFrame,
+        con_code: str,
+        member_date: str,
+    ) -> pd.DataFrame: ...
+
+
+class _CyqFeatureProvider(Protocol):
+    def attach_cyq_features_to_stock_df(
+        self,
+        *,
+        stock_df: pd.DataFrame,
+        symbol: str,
+    ) -> pd.DataFrame: ...
+
+
+class _StockBehaviorFeatureProvider(Protocol):
+    def attach_stock_behavior_features_to_stock_df(
+        self,
+        *,
+        stock_df: pd.DataFrame,
+        symbol: str,
+    ) -> pd.DataFrame: ...
+
+
+class _DistributionRiskFeatureProvider(Protocol):
+    def attach_distribution_risk_features_to_stock_df(
+        self,
+        *,
+        stock_df: pd.DataFrame,
+        symbol: str,
+    ) -> pd.DataFrame: ...
+
+
+class _BuildNonnullCoveragePayloadFn(Protocol):
+    def __call__(
+        self,
+        *,
+        symbol_map: dict[str, pd.DataFrame],
+        column_ratio_keys: Mapping[str, str],
+    ) -> Mapping[str, object]: ...
+
+
+class _AttachSectorFeaturesToFineMapFn(Protocol):
+    def __call__(
+        self,
+        *,
+        fine_map: dict[str, pd.DataFrame],
+        sector_provider: _SectorFeatureProvider,
+        as_of_date: str,
+        meta: JsonDict,
+    ) -> dict[str, pd.DataFrame]: ...
+
+
+class _AttachCyqFeaturesToFineMapFn(Protocol):
+    def __call__(
+        self,
+        *,
+        fine_map: dict[str, pd.DataFrame],
+        cyq_provider: _CyqFeatureProvider,
+    ) -> dict[str, pd.DataFrame]: ...
+
+
+class _ResolveFineMarketEnvFeatureFrameFn(Protocol):
+    def __call__(
+        self,
+        *,
+        fine_map: dict[str, pd.DataFrame],
+        broad_market_env_frame: pd.DataFrame | None,
+        market_env_data_manager: object,
+        market_env_service: object,
+        market_env_index_symbol: str,
+        market_env_lookback_days: int,
+        enable_market_env_raw_facts: bool,
+        enable_market_env_raw_breadth: bool,
+    ) -> tuple[pd.DataFrame | None, Mapping[str, object]]: ...
+
+
+class _AttachMarketEnvFeatureFrameToSymbolMapFn(Protocol):
+    def __call__(
+        self,
+        *,
+        symbol_map: dict[str, pd.DataFrame],
+        market_env_frame: pd.DataFrame,
+        probe_feature_names: list[str],
+        enable_market_env_raw_facts: bool,
+        enable_market_env_raw_breadth: bool,
+    ) -> tuple[dict[str, pd.DataFrame], Mapping[str, object]]: ...
+
+
+class _RecordTimingFn(Protocol):
+    def __call__(self, name: str, started_perf: float, **extra: object) -> None: ...
+
+
+def _json_bucket(payload: JsonDict, key: str) -> JsonDict:
+    value = payload.get(key)
+    if isinstance(value, dict):
+        return cast(JsonDict, value)
+    bucket: JsonDict = {}
+    payload[key] = bucket
+    return bucket
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    if isinstance(value, str | bytes | bytearray | SupportsInt | SupportsIndex):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return int(default)
+    return int(default)
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    if isinstance(value, str | SupportsFloat | SupportsIndex):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return float(default)
+    return float(default)
 
 
 def attach_fine_feature_layers(
     *,
     fine_map: dict[str, pd.DataFrame],
-    meta: dict[str, Any],
+    meta: JsonDict,
     selection_mode: str,
     as_of_date: str,
     enable_sector_features: bool,
-    sector_provider: Any,
+    sector_provider: object | None,
     enable_cyq_features: bool,
-    cyq_provider: Any,
+    cyq_provider: object | None,
     enable_market_env_features: bool,
-    market_env_service: Any,
-    market_env_data_manager: Any,
+    market_env_service: object | None,
+    market_env_data_manager: object | None,
     market_env_index_symbol: str,
     market_env_lookback_days: int,
     market_env_feature_frame: pd.DataFrame | None,
@@ -31,23 +160,23 @@ def attach_fine_feature_layers(
     enable_market_env_raw_breadth: bool,
     market_env_probe_feature_names: list[str],
     enable_stock_behavior_features: bool,
-    stock_behavior_provider: Any,
+    stock_behavior_provider: object | None,
     enable_distribution_risk_candidate_features: bool,
-    distribution_risk_feature_provider: Any,
-    build_nonnull_coverage_payload_fn: Any,
-    attach_sector_features_to_fine_map_fn: Any,
-    attach_cyq_features_to_fine_map_fn: Any,
-    resolve_fine_market_env_feature_frame_fn: Any,
-    attach_market_env_feature_frame_to_symbol_map_fn: Any,
+    distribution_risk_feature_provider: object | None,
+    build_nonnull_coverage_payload_fn: _BuildNonnullCoveragePayloadFn,
+    attach_sector_features_to_fine_map_fn: _AttachSectorFeaturesToFineMapFn,
+    attach_cyq_features_to_fine_map_fn: _AttachCyqFeaturesToFineMapFn,
+    resolve_fine_market_env_feature_frame_fn: _ResolveFineMarketEnvFeatureFrameFn,
+    attach_market_env_feature_frame_to_symbol_map_fn: _AttachMarketEnvFeatureFrameToSymbolMapFn,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-    record_timing_fn: Any,
+    record_timing_fn: _RecordTimingFn,
 ) -> dict[str, pd.DataFrame]:
     if enable_sector_features and sector_provider is not None and fine_map:
         fine_sector_started = __import__("time").perf_counter()
         try:
             fine_map = attach_sector_features_to_fine_map_fn(
                 fine_map=fine_map,
-                sector_provider=sector_provider,
+                sector_provider=cast(_SectorFeatureProvider, sector_provider),
                 as_of_date=as_of_date,
                 meta=meta,
             )
@@ -64,7 +193,10 @@ def attach_fine_feature_layers(
     if enable_cyq_features and cyq_provider is not None and fine_map:
         fine_cyq_started = __import__("time").perf_counter()
         try:
-            fine_map = attach_cyq_features_to_fine_map_fn(fine_map=fine_map, cyq_provider=cyq_provider)
+            fine_map = attach_cyq_features_to_fine_map_fn(
+                fine_map=fine_map,
+                cyq_provider=cast(_CyqFeatureProvider, cyq_provider),
+            )
         except diagnostic_exceptions:
             pass
         finally:
@@ -97,22 +229,24 @@ def attach_fine_feature_layers(
                 enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
                 enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
             )
-            meta.setdefault("market_env_features", {}).setdefault("coverage", {}).update(
+            _json_bucket(_json_bucket(meta, "market_env_features"), "coverage").update(
                 {
                     "fine_reused_broad_frame": bool(fine_frame_diag.get("reused_broad_frame", False)),
-                    "fine_rows_total": int(fine_attach_diag.get("rows_total") or 0),
-                    "fine_confidence_nonnull_ratio": float(fine_attach_diag.get("confidence_nonnull_ratio") or 0.0),
+                    "fine_rows_total": _int_or_default(fine_attach_diag.get("rows_total"), 0),
+                    "fine_confidence_nonnull_ratio": _float_or_default(
+                        fine_attach_diag.get("confidence_nonnull_ratio"),
+                        0.0,
+                    ),
                 }
             )
-            meta.setdefault("market_env_probe_features", {}).setdefault("coverage", {}).update(
+            _json_bucket(_json_bucket(meta, "market_env_probe_features"), "coverage").update(
                 {
-                    "fine_rows_total": int(fine_attach_diag.get("rows_total") or 0),
-                    "fine_probe_nonnull_ratio": float(fine_attach_diag.get("probe_nonnull_ratio") or 0.0),
+                    "fine_rows_total": _int_or_default(fine_attach_diag.get("rows_total"), 0),
+                    "fine_probe_nonnull_ratio": _float_or_default(fine_attach_diag.get("probe_nonnull_ratio"), 0.0),
                 }
             )
         except diagnostic_exceptions as exc:
-            meta.setdefault("market_env_features", {}).setdefault("coverage", {})
-            meta["market_env_features"]["coverage"]["fine_attach_error"] = str(exc)
+            _json_bucket(_json_bucket(meta, "market_env_features"), "coverage")["fine_attach_error"] = str(exc)
         finally:
             record_timing_fn(
                 "fine_market_env_attach",
@@ -124,14 +258,14 @@ def attach_fine_feature_layers(
     if enable_stock_behavior_features and stock_behavior_provider is not None and fine_map:
         fine_stock_behavior_started = __import__("time").perf_counter()
         try:
+            stock_behavior_feature_provider = cast(_StockBehaviorFeatureProvider, stock_behavior_provider)
             for sym, df in list(fine_map.items()):
-                fine_map[sym] = stock_behavior_provider.attach_stock_behavior_features_to_stock_df(
+                fine_map[sym] = stock_behavior_feature_provider.attach_stock_behavior_features_to_stock_df(
                     stock_df=df,
                     symbol=str(sym),
                 )
         except diagnostic_exceptions as exc:
-            meta.setdefault("stock_behavior_features", {}).setdefault("coverage", {})
-            meta["stock_behavior_features"]["coverage"]["fine_attach_error"] = str(exc)
+            _json_bucket(_json_bucket(meta, "stock_behavior_features"), "coverage")["fine_attach_error"] = str(exc)
         finally:
             record_timing_fn(
                 "fine_stock_behavior_attach",
@@ -143,12 +277,13 @@ def attach_fine_feature_layers(
     if enable_distribution_risk_candidate_features and distribution_risk_feature_provider is not None and fine_map:
         fine_distribution_risk_started = __import__("time").perf_counter()
         try:
+            distribution_feature_provider = cast(_DistributionRiskFeatureProvider, distribution_risk_feature_provider)
             for sym, df in list(fine_map.items()):
-                fine_map[sym] = distribution_risk_feature_provider.attach_distribution_risk_features_to_stock_df(
+                fine_map[sym] = distribution_feature_provider.attach_distribution_risk_features_to_stock_df(
                     stock_df=df,
                     symbol=str(sym),
                 )
-            meta.setdefault("distribution_risk_candidate_features", {}).setdefault("coverage", {}).update(
+            _json_bucket(_json_bucket(meta, "distribution_risk_candidate_features"), "coverage").update(
                 build_nonnull_coverage_payload_fn(
                     symbol_map=fine_map,
                     column_ratio_keys={
@@ -166,8 +301,9 @@ def attach_fine_feature_layers(
                 )
             )
         except diagnostic_exceptions as exc:
-            meta.setdefault("distribution_risk_candidate_features", {}).setdefault("coverage", {})
-            meta["distribution_risk_candidate_features"]["coverage"]["fine_attach_error"] = str(exc)
+            _json_bucket(_json_bucket(meta, "distribution_risk_candidate_features"), "coverage")[
+                "fine_attach_error"
+            ] = str(exc)
         finally:
             record_timing_fn(
                 "fine_distribution_risk_attach",

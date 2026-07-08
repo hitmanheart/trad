@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, SupportsFloat, SupportsIndex
 
@@ -53,12 +54,14 @@ _OPTIMIZATION_LANE_LABELS = {
     "reward_candidate": "奖励候选",
 }
 
+JsonDict = dict[str, object]
+
 
 def _build_effective_selection_scores(
     *,
     symbols: list[str],
     scores_by_symbol: dict[str, float],
-) -> tuple[dict[str, float], dict[str, Any]]:
+) -> tuple[dict[str, float], JsonDict]:
     """Normalize ranker raw scores into positive execution weights.
 
     人话：
@@ -116,26 +119,30 @@ def _increment_counter(bucket: dict[str, int], key: object) -> None:
 def _held_learning_fields_current_position_ratio(
     *,
     trader_type: str,
-    portfolio_context: dict[str, Any] | None,
-    symbol_position: dict[str, Any] | None,
-    held_reasoning_snapshot: dict[str, Any] | None,
+    portfolio_context: Mapping[str, object] | None,
+    symbol_position: Mapping[str, object] | None,
+    held_reasoning_snapshot: Mapping[str, object] | None,
     last_price: float,
 ) -> float:
-    snapshot = held_reasoning_snapshot if isinstance(held_reasoning_snapshot, dict) else {}
+    snapshot = dict(held_reasoning_snapshot) if isinstance(held_reasoning_snapshot, Mapping) else {}
     try:
         current_ratio = snapshot.get("current_position_ratio")
-        if current_ratio is not None:
-            return float(min(1.0, max(0.0, float(current_ratio))))
+        parsed_current_ratio = _try_float_or_none(current_ratio)
+        if parsed_current_ratio is not None:
+            return float(min(1.0, max(0.0, parsed_current_ratio)))
     except (TypeError, ValueError, OverflowError):
         pass
-    seat_state = extract_named_seat_state(portfolio_context, str(trader_type))
+    seat_state = extract_named_seat_state(
+        dict(portfolio_context) if isinstance(portfolio_context, Mapping) else {},
+        str(trader_type),
+    )
     return float(
         min(
             1.0,
             max(
                 0.0,
                 compute_named_seat_current_position_ratio(
-                    current_symbol_position=(dict(symbol_position) if isinstance(symbol_position, dict) else {}),
+                    current_symbol_position=(dict(symbol_position) if isinstance(symbol_position, Mapping) else {}),
                     seat_state=(dict(seat_state) if isinstance(seat_state, dict) else {}),
                     last_price=float(max(0.0, float(last_price or 0.0))),
                 ),
@@ -147,20 +154,20 @@ def _held_learning_fields_current_position_ratio(
 def _build_held_learning_fields_override(
     *,
     trader_type: str,
-    portfolio_context: dict[str, Any] | None,
-    symbol_position: dict[str, Any] | None,
-    held_reasoning_snapshot: dict[str, Any] | None,
+    portfolio_context: Mapping[str, object] | None,
+    symbol_position: Mapping[str, object] | None,
+    held_reasoning_snapshot: Mapping[str, object] | None,
     last_price: float,
     intended_target_position: float | None,
     confidence: float,
     urgency: float | None,
-    training_evidence: dict[str, Any] | None,
-    raw_payload: dict[str, Any] | None,
+    training_evidence: Mapping[str, object] | None,
+    raw_payload: Mapping[str, object] | None,
     base_reasoning: str,
-) -> dict[str, Any] | None:
-    if not isinstance(symbol_position, dict) or not bool(symbol_position.get("has_position")):
+) -> JsonDict | None:
+    if not isinstance(symbol_position, Mapping) or not bool(symbol_position.get("has_position")):
         return None
-    if not isinstance(training_evidence, dict) or not bool(training_evidence.get("ready_for_learned_fields")):
+    if not isinstance(training_evidence, Mapping) or not bool(training_evidence.get("ready_for_learned_fields")):
         return None
     intended = _try_float_or_none(intended_target_position)
     if intended is None:
@@ -186,7 +193,10 @@ def _build_held_learning_fields_override(
             ),
         }
 
-    seat_state = extract_named_seat_state(portfolio_context, str(trader_type))
+    seat_state = extract_named_seat_state(
+        dict(portfolio_context) if isinstance(portfolio_context, Mapping) else {},
+        str(trader_type),
+    )
     approved_buying_power = float((seat_state or {}).get("approved_buying_power") or 0.0)
     deployable_cash = float((seat_state or {}).get("deployable_cash") or 0.0)
     confidence_effective = float(min(1.0, max(0.0, max(float(confidence or 0.0), float(urgency or 0.0)))))
@@ -198,7 +208,7 @@ def _build_held_learning_fields_override(
     )
     if base_reasoning:
         reasoning = f"{reasoning}|fallback={str(base_reasoning)}"
-    override_snapshot = {
+    override_snapshot: JsonDict = {
         "reasoning_key": "learning_fields_ready_override",
         "style_metrics": {
             "current_position_ratio": float(current_ratio),
@@ -210,17 +220,17 @@ def _build_held_learning_fields_override(
             ("intended_target_position", float(intended), ".4f"),
             ("local_urgency_before_rebalance_scheduler", float(urgency or 0.0), ".4f"),
         ],
-        "sellable_shares": float(symbol_position.get("sellable_shares") or 0.0),
-        "locked_shares_today": float(symbol_position.get("locked_shares_today") or 0.0),
+        "sellable_shares": float(_try_float_or_none(symbol_position.get("sellable_shares")) or 0.0),
+        "locked_shares_today": float(_try_float_or_none(symbol_position.get("locked_shares_today")) or 0.0),
         "current_position_ratio": float(current_ratio),
-        "avg_cost": float(symbol_position.get("avg_cost") or 0.0),
+        "avg_cost": float(_try_float_or_none(symbol_position.get("avg_cost")) or 0.0),
         "target_position_label": "intended_target_position",
         "target_position": float(intended),
         "approved_buying_power": float(max(0.0, approved_buying_power)),
         "deployable_cash": float(max(0.0, deployable_cash)),
         "fallback_reasoning_key": (
             str((held_reasoning_snapshot or {}).get("reasoning_key") or "").strip()
-            if isinstance(held_reasoning_snapshot, dict)
+            if isinstance(held_reasoning_snapshot, Mapping)
             else None
         ),
     }
@@ -260,6 +270,17 @@ def _try_float_or_none(v: object) -> float | None:
         return None
 
 
+def _int_or_zero(value: object) -> int:
+    try:
+        if value is None:
+            return 0
+        if isinstance(value, (int, float, str, bytes, bytearray, SupportsIndex)):
+            return int(value or 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return 0
+
+
 def _clamp01_or_none(v: object) -> float | None:
     value = _try_float_or_none(v)
     if value is None:
@@ -267,11 +288,11 @@ def _clamp01_or_none(v: object) -> float | None:
     return float(max(0.0, min(1.0, value)))
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
@@ -315,7 +336,7 @@ def _build_optimization_summary_line(
     return "｜".join(parts)
 
 
-def _load_json_dict(path: Path) -> dict[str, Any] | None:
+def _load_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -339,7 +360,7 @@ def _resolve_training_manifest_path(*, training_run_id: str | None, training_man
     return None
 
 
-def _resolve_learning_fields_shadow_path(*, manifest: dict[str, Any], manifest_path: Path) -> Path:
+def _resolve_learning_fields_shadow_path(*, manifest: Mapping[str, object], manifest_path: Path) -> Path:
     meta = _dict_or_empty(manifest.get("metadata"))
     hinted = str(meta.get("learned_fields_artifact_path") or "").strip()
     p = Path(hinted) if hinted else (manifest_path.parent / "learning_fields_shadow.json")
@@ -350,12 +371,13 @@ def _resolve_learning_fields_shadow_path(*, manifest: dict[str, Any], manifest_p
 
 def _summarize_required_open_day_repair_alignment(
     *,
-    observation_preflight: dict[str, Any],
-) -> dict[str, Any]:
-    out: dict[str, Any] = {
+    observation_preflight: Mapping[str, object],
+) -> JsonDict:
+    last_path = str((Path.cwd() / "runtime_data" / "required_open_day_snapshot_gap_repair_last.json").as_posix())
+    out: JsonDict = {
         "status": "not_needed",
         "last_found": False,
-        "last_path": str((Path.cwd() / "runtime_data" / "required_open_day_snapshot_gap_repair_last.json").as_posix()),
+        "last_path": last_path,
         "target_trade_date": None,
         "relevant_dataset_keys": [],
         "relevant_source_names": [],
@@ -377,7 +399,7 @@ def _summarize_required_open_day_repair_alignment(
     out["relevant_dataset_keys"] = list(dataset_keys)
     out["relevant_source_names"] = list(source_names)
 
-    repair_last = _load_json_dict(Path(out["last_path"]))
+    repair_last = _load_json_dict(Path(last_path))
     if not isinstance(repair_last, dict):
         out["status"] = "repair_evidence_missing"
         return out
@@ -420,8 +442,8 @@ def _summarize_training_evidence(
     symbol: str | None,
     training_run_id: str | None,
     training_manifest_path: str | None,
-    cache: dict[str, dict[str, Any]],
-) -> dict[str, Any] | None:
+    cache: dict[str, JsonDict],
+) -> JsonDict | None:
     rid = _try_str_or_none(training_run_id)
     mp = _resolve_training_manifest_path(training_run_id=rid, training_manifest_path=training_manifest_path)
     if rid is None and mp is None:
@@ -431,7 +453,8 @@ def _summarize_training_evidence(
     if key in cache:
         return dict(cache[key])
 
-    out: dict[str, Any] = {
+    blocked_reasons: list[str] = []
+    out: JsonDict = {
         "facts_only": True,
         "training_run_id": str(rid) if rid else None,
         "training_manifest_path": str(mp.as_posix()) if mp is not None else None,
@@ -542,24 +565,24 @@ def _summarize_training_evidence(
         "sell_take_profit_realized_pnl_ratio_mean": None,
         "sell_rebalance_realized_pnl_ratio_mean": None,
         "sell_execution_summary_line": None,
-        "blocked_reasons": [],
+        "blocked_reasons": blocked_reasons,
     }
 
     if mp is None:
-        out["blocked_reasons"].append("missing_training_manifest_reference")
+        blocked_reasons.append("missing_training_manifest_reference")
         cache[key] = dict(out)
         return dict(out)
 
     manifest = _load_json_dict(mp)
     if not isinstance(manifest, dict):
-        out["blocked_reasons"].append("training_manifest_not_found")
+        blocked_reasons.append("training_manifest_not_found")
         cache[key] = dict(out)
         return dict(out)
 
     out["manifest_found"] = True
     out["manifest_status"] = str(manifest.get("status") or "") or None
     if rid and str(manifest.get("run_id") or "") and str(manifest.get("run_id")) != str(rid):
-        out["blocked_reasons"].append("training_run_id_mismatch")
+        blocked_reasons.append("training_run_id_mismatch")
 
     metrics = _dict_or_empty(manifest.get("metrics"))
     eval_metrics = _dict_or_empty(metrics.get("eval"))
@@ -579,11 +602,11 @@ def _summarize_training_evidence(
     if isinstance(quality_reasons, list):
         out["quality_gate_reasons"] = [str(x).strip() for x in quality_reasons if str(x).strip()]
     out["evidence_gate_passed"] = bool(evidence_gate.get("passed")) if evidence_gate else False
-    out["eval_episodes"] = int(eval_metrics.get("episodes") or 0)
+    out["eval_episodes"] = _int_or_zero(eval_metrics.get("episodes"))
     epm = eval_metrics.get("episode_metrics")
     out["episode_metrics_count"] = int(len(epm)) if isinstance(epm, list) else 0
-    out["stage1_timesteps"] = int(stage1.get("timesteps") or 0)
-    out["stage2_timesteps"] = int(stage2.get("timesteps") or 0)
+    out["stage1_timesteps"] = _int_or_zero(stage1.get("timesteps"))
+    out["stage2_timesteps"] = _int_or_zero(stage2.get("timesteps"))
     action_diagnostics = _dict_or_empty(eval_metrics.get("action_diagnostics"))
     bucket_usage = _dict_or_empty(action_diagnostics.get("bucket_action_usage"))
     risk_response_diagnostics = _dict_or_empty(eval_metrics.get("risk_response_diagnostics"))
@@ -608,7 +631,7 @@ def _summarize_training_evidence(
     if not resolution_status:
         latest_complete = _try_str_or_none(meta.get("latest_complete_trade_date"))
         latest_date_based = _try_str_or_none(observation_preflight.get("latest_date_based_complete_trade_date"))
-        suspend_exempt_count = int(observation_preflight.get("cyq_suspend_exempt_symbol_count") or 0)
+        suspend_exempt_count = _int_or_zero(observation_preflight.get("cyq_suspend_exempt_symbol_count"))
         if latest_complete and latest_date_based and latest_complete != latest_date_based:
             resolution_status = "rolled_back_for_cyq_gap"
         elif suspend_exempt_count > 0 and latest_complete and latest_complete == latest_date_based:
@@ -626,8 +649,8 @@ def _summarize_training_evidence(
             for k, v in src_latest.items()
             if str(k).strip()
         }
-    out["observation_cyq_missing_symbols_count"] = int(
-        observation_preflight.get("cyq_missing_symbols_count") or 0
+    out["observation_cyq_missing_symbols_count"] = _int_or_zero(
+        observation_preflight.get("cyq_missing_symbols_count")
     )
     cyq_missing_sample = observation_preflight.get("cyq_missing_symbols_sample")
     if isinstance(cyq_missing_sample, list):
@@ -641,8 +664,8 @@ def _summarize_training_evidence(
             for k, v in cyq_missing_cols.items()
             if str(k).strip()
         }
-    out["observation_cyq_suspend_exempt_symbol_count"] = int(
-        observation_preflight.get("cyq_suspend_exempt_symbol_count") or 0
+    out["observation_cyq_suspend_exempt_symbol_count"] = _int_or_zero(
+        observation_preflight.get("cyq_suspend_exempt_symbol_count")
     )
     cyq_suspend_exempt_sample = observation_preflight.get("cyq_suspend_exempt_symbols_sample")
     if isinstance(cyq_suspend_exempt_sample, list):
@@ -767,17 +790,17 @@ def _summarize_training_evidence(
         out["enable_cyq_features_effective"] = bool(cyq_meta.get("enabled_effective"))
 
     if str(out.get("manifest_status") or "") != "completed":
-        out["blocked_reasons"].append("training_manifest_not_completed")
+        blocked_reasons.append("training_manifest_not_completed")
     if not bool(out.get("quality_gate_passed")):
-        out["blocked_reasons"].append("training_quality_gate_failed")
+        blocked_reasons.append("training_quality_gate_failed")
     if not bool(out.get("evidence_gate_passed")):
-        out["blocked_reasons"].append("training_evidence_gate_failed")
-    if int(out.get("eval_episodes") or 0) < int(MIN_TRAINING_EVAL_EPISODES):
-        out["blocked_reasons"].append("training_eval_episodes_insufficient")
-    if int(out.get("episode_metrics_count") or 0) < int(MIN_TRAINING_EPISODE_METRICS):
-        out["blocked_reasons"].append("training_episode_metrics_missing")
-    if int(out.get("stage1_timesteps") or 0) <= 0 or int(out.get("stage2_timesteps") or 0) <= 0:
-        out["blocked_reasons"].append("training_stage_timesteps_missing")
+        blocked_reasons.append("training_evidence_gate_failed")
+    if _int_or_zero(out.get("eval_episodes")) < int(MIN_TRAINING_EVAL_EPISODES):
+        blocked_reasons.append("training_eval_episodes_insufficient")
+    if _int_or_zero(out.get("episode_metrics_count")) < int(MIN_TRAINING_EPISODE_METRICS):
+        blocked_reasons.append("training_episode_metrics_missing")
+    if _int_or_zero(out.get("stage1_timesteps")) <= 0 or _int_or_zero(out.get("stage2_timesteps")) <= 0:
+        blocked_reasons.append("training_stage_timesteps_missing")
 
     shadow_path = _resolve_learning_fields_shadow_path(manifest=manifest, manifest_path=mp)
     shadow_payload = _load_json_dict(shadow_path)
@@ -795,14 +818,13 @@ def _summarize_training_evidence(
             if not out.get("feature_set_id"):
                 out["feature_set_id"] = _try_str_or_none(row.get("feature_set_id"))
         else:
-            out["blocked_reasons"].append("shadow_symbol_not_found")
+            blocked_reasons.append("shadow_symbol_not_found")
     else:
-        out["blocked_reasons"].append("shadow_artifact_not_found")
+        blocked_reasons.append("shadow_artifact_not_found")
 
-    out["blocked_reasons"] = list(
-        dict.fromkeys([str(x) for x in _list_or_empty(out.get("blocked_reasons")) if str(x)])
-    )
-    out["ready_for_learned_fields"] = not bool(out["blocked_reasons"])
+    blocked_reasons = list(dict.fromkeys([str(x) for x in blocked_reasons if str(x)]))
+    out["blocked_reasons"] = blocked_reasons
+    out["ready_for_learned_fields"] = not bool(blocked_reasons)
     cache[key] = dict(out)
     return dict(out)
 
@@ -827,7 +849,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
     _try_load_local_ohlcv = svc.try_load_local_ohlcv
     _date_minus_days = svc.date_minus_days
 
-    def _load_owned_symbol_positions() -> dict[str, dict[str, Any]]:
+    def _load_owned_symbol_positions() -> dict[str, JsonDict]:
         if not isinstance(account_config, dict):
             return {}
         seat_ledger_meta = _dict_or_empty(account_config.get("seat_ledger"))
@@ -838,7 +860,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
         seats = _dict_or_empty(_dict_or_empty(payload).get("seats"))
         seat_row = _dict_or_empty(seats.get(str(trader_type)))
         positions = _dict_or_empty(seat_row.get("positions"))
-        out: dict[str, dict[str, Any]] = {}
+        out: dict[str, JsonDict] = {}
         for symbol, row in positions.items():
             if not isinstance(row, dict):
                 continue
@@ -855,7 +877,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
             }
         return out
 
-    def _zero_learned_fields_summary() -> dict[str, Any]:
+    def _zero_learned_fields_summary() -> JsonDict:
         return {
             "hook_present": False,
             "learning_fields_emitted_symbol_count": 0,
@@ -891,14 +913,14 @@ def _build_trader_signals_from_stock_selection_snapshot(
             "d1_preflight_reason_counts": {},
         }
 
-    shadow_rl_serving_summary: dict[str, Any] | None = None
+    shadow_rl_serving_summary: JsonDict | None = None
 
-    def _attach_shadow_rl_serving_summary(diag: dict[str, Any]) -> dict[str, Any]:
+    def _attach_shadow_rl_serving_summary(diag: Mapping[str, object]) -> JsonDict:
         if isinstance(shadow_rl_serving_summary, dict) and shadow_rl_serving_summary:
             out_diag = dict(diag)
             out_diag["rl_serving_shadow"] = dict(shadow_rl_serving_summary)
             return out_diag
-        return diag
+        return dict(diag)
 
     symbols = _extract_candidate_symbols_from_stock_selection_snapshot(snapshot, trader_type=trader_type)
     scores = _extract_scores_from_stock_selection_snapshot(snapshot, trader_type=trader_type)

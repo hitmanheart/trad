@@ -6,7 +6,26 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, SupportsFloat, SupportsIndex
+
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _float_or_default(value: object, default: float) -> float:
+    raw = value or default
+    try:
+        if isinstance(raw, str | SupportsFloat | SupportsIndex):
+            out = float(raw)
+        else:
+            out = float(default)
+    except (TypeError, ValueError, OverflowError):
+        out = float(default)
+    return float(out if out > 0.0 else default)
 
 
 def resolve_runtime_risk_params(
@@ -14,7 +33,7 @@ def resolve_runtime_risk_params(
     risk_manager: Any,
     trader_id: str,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[JsonDict, JsonDict]:
     getter = getattr(risk_manager, "get_trader_risk_params", None)
     if not callable(getter):
         return {}, {
@@ -28,7 +47,7 @@ def resolve_runtime_risk_params(
             "status": "error",
             "error": str(exc),
         }
-    if not isinstance(latest_risk_params, dict):
+    if not isinstance(latest_risk_params, Mapping):
         return {}, {
             "status": "error",
             "error": "invalid_risk_params_payload",
@@ -36,34 +55,30 @@ def resolve_runtime_risk_params(
     return dict(latest_risk_params), {"status": "updated", "error": None}
 
 
-def get_symbol_asset_risk_params(*, risk_manager: Any, symbol: str) -> dict[str, Any]:
+def get_symbol_asset_risk_params(*, risk_manager: Any, symbol: str) -> JsonDict:
     raw_asset_specific_risk = getattr(risk_manager, "asset_specific_risk", {})
-    if not isinstance(raw_asset_specific_risk, dict):
+    if not isinstance(raw_asset_specific_risk, Mapping):
         return {}
     raw_entry = raw_asset_specific_risk.get(str(symbol), {})
-    return dict(raw_entry) if isinstance(raw_entry, dict) else {}
+    return _dict_or_empty(raw_entry)
 
 
 def resolve_symbol_risk_threshold(
     *,
     risk_manager: Any,
     symbol: str,
-    env_risk_params: dict[str, Any],
+    env_risk_params: Mapping[str, object],
     key: str,
     default: float,
 ) -> float:
     asset_risk_params = get_symbol_asset_risk_params(risk_manager=risk_manager, symbol=symbol)
     raw_config = getattr(risk_manager, "config", {})
-    config_map = raw_config if isinstance(raw_config, dict) else {}
+    config_map = raw_config if isinstance(raw_config, Mapping) else {}
     raw_value = asset_risk_params.get(
         key,
         config_map.get(key, env_risk_params.get(key, default)),
     )
-    try:
-        value = float(raw_value or default)
-    except (TypeError, ValueError, OverflowError):
-        value = float(default)
-    return float(value if value > 0.0 else default)
+    return _float_or_default(raw_value, default)
 
 
 def refresh_symbol_env_runtime_state(
@@ -71,7 +86,7 @@ def refresh_symbol_env_runtime_state(
     env: Any,
     risk_manager: Any,
     trader_id: str,
-    risk_params_override: dict[str, Any],
+    risk_params_override: Mapping[str, object],
     diagnostic_exceptions: tuple[type[BaseException], ...],
     build_runtime_risk_metadata_view_fn: Any,
 ) -> Any:
@@ -82,7 +97,7 @@ def refresh_symbol_env_runtime_state(
         diagnostic_exceptions=diagnostic_exceptions,
     )
     env.risk_params = dict(latest_risk_params)
-    env.risk_params.update(risk_params_override)
+    env.risk_params.update(dict(risk_params_override))
     required_threshold_keys = ("stop_loss_threshold", "take_profit_threshold")
     missing_threshold_keys = [
         str(key)

@@ -4,19 +4,74 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Container, Mapping
+from typing import TYPE_CHECKING, Protocol, cast
 
 if TYPE_CHECKING:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
+JsonDict = dict[str, object]
+
+
+class _DataManagerLike(Protocol):
+    def get_stock_data(self, *, symbol: str, start_date: str, end_date: str) -> object: ...
+
+
+class _IndexableLike(Protocol):
+    def __getitem__(self, index: int) -> object: ...
+
+
+class _SeriesLike(Protocol):
+    iloc: _IndexableLike
+
+
+class _VolumeFrameLike(Protocol):
+    columns: Container[str]
+
+    def __getitem__(self, key: str) -> _SeriesLike: ...
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return dict(cast(JsonDict, value))
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
+def _float_or_none(value: object) -> float | None:
+    if value is None or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _last_volume_or_none(frame: object) -> float | None:
+    frame_like = cast(_VolumeFrameLike, frame)
+    try:
+        columns = frame_like.columns
+    except AttributeError:
+        return None
+    if "volume" not in columns:
+        return None
+    try:
+        series = frame_like["volume"]
+        return _float_or_none(series.iloc[-1])
+    except (TypeError, ValueError, OverflowError, IndexError, AttributeError):
+        return None
+
 
 def _compute_auto_exclusions_for_snapshot(
     *,
-    snapshot: dict[str, Any],
+    snapshot: Mapping[str, object],
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    data_manager: Any | None,
-) -> tuple[set[str], dict[str, Any]]:
+    data_manager: object | None,
+) -> tuple[set[str], JsonDict]:
     """Compute local-only, facts-only symbol exclusions for a stock-selection snapshot.
 
     Goals (long-term clean path):
@@ -30,7 +85,7 @@ def _compute_auto_exclusions_for_snapshot(
     _dedup_keep_order = svc.dedup_keep_order
     _extract_scores_from_stock_selection_snapshot = svc.extract_scores_from_stock_selection_snapshot
 
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "status": "skipped",
         "as_of_date": str(as_of_date),
         "candidate_symbols_checked": 0,
@@ -55,7 +110,7 @@ def _compute_auto_exclusions_for_snapshot(
         return set(), diag
 
     # Collect a bounded set of symbols that could realistically become orders.
-    by_trader = snapshot.get("stock_selection_by_trader") or {}
+    by_trader = snapshot.get("stock_selection_by_trader")
     if not isinstance(by_trader, dict) or not by_trader:
         diag["status"] = "skipped"
         diag["reason"] = "empty_snapshot"
@@ -65,13 +120,14 @@ def _compute_auto_exclusions_for_snapshot(
     for tr, payload in by_trader.items():
         if not isinstance(payload, dict):
             continue
-        syms_obj = payload.get("selected_symbols") or []
-        if not isinstance(syms_obj, list) or not syms_obj:
+        payload_map = _dict_or_empty(payload)
+        syms_obj = _list_or_empty(payload_map.get("selected_symbols"))
+        if not syms_obj:
             continue
-        scores_map = _extract_scores_from_stock_selection_snapshot(snapshot, trader_type=str(tr))
+        scores_map = _extract_scores_from_stock_selection_snapshot(dict(snapshot), trader_type=str(tr))
         syms = [str(s).strip() for s in syms_obj if str(s).strip()]
         if scores_map:
-            syms = [s for s in syms if float(scores_map.get(s, 0.0) or 0.0) > 0.0]
+            syms = [s for s in syms if (_float_or_none(scores_map.get(s, 0.0)) or 0.0) > 0.0]
         eval_syms = _select_eval_candidates(syms, scores_map, cap=int(cfg.max_candidate_eval_per_trader))
         preflight_candidates.extend(eval_syms)
 
@@ -92,7 +148,7 @@ def _compute_auto_exclusions_for_snapshot(
                 ensure_local_stock_daily_covers_trading_day_window,
             )
 
-            pre = ensure_local_stock_daily_covers_trading_day_window(
+            pre_raw = ensure_local_stock_daily_covers_trading_day_window(
                 symbols=list(candidates),
                 window_end=str(as_of_iso),
                 horizon_trading_days=int(cfg.offline_eval_horizon),
@@ -103,17 +159,16 @@ def _compute_auto_exclusions_for_snapshot(
                 use_cache=True,
                 write_report=True,
             )
-            excluded_insuf = pre.get("excluded_symbols_insufficient_history") or []
-            excluded_behind = pre.get("excluded_symbols_behind") or []
+            pre = _dict_or_empty(pre_raw)
+            excluded_insuf = _list_or_empty(pre.get("excluded_symbols_insufficient_history"))
+            excluded_behind = _list_or_empty(pre.get("excluded_symbols_behind"))
             excl_set: set[str] = set()
-            if isinstance(excluded_insuf, list):
-                s1 = {str(s).strip() for s in excluded_insuf if str(s).strip()}
-                excl_set |= s1
-                diag["excluded_insufficient_history"] = int(len(s1))
-            if isinstance(excluded_behind, list):
-                s2 = {str(s).strip() for s in excluded_behind if str(s).strip()}
-                excl_set |= s2
-                diag["excluded_behind"] = int(len(s2))
+            s1 = {str(s).strip() for s in excluded_insuf if str(s).strip()}
+            excl_set |= s1
+            diag["excluded_insufficient_history"] = int(len(s1))
+            s2 = {str(s).strip() for s in excluded_behind if str(s).strip()}
+            excl_set |= s2
+            diag["excluded_behind"] = int(len(s2))
             if excl_set:
                 excluded.update(excl_set)
             # Keep a small, stable preflight summary for explainability.
@@ -132,7 +187,7 @@ def _compute_auto_exclusions_for_snapshot(
             # Fail-fast: missing/behind/too-many-short-history must block plan export.
             diag["status"] = "error"
             diag["reason"] = "local_market_data_preflight_failed"
-            diag["preflight_error"] = getattr(exc, "diag", {"error": str(exc)})
+            diag["preflight_error"] = _dict_or_empty(getattr(exc, "diag", {"error": str(exc)}))
             return set(), diag
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             diag["status"] = "error"
@@ -145,19 +200,18 @@ def _compute_auto_exclusions_for_snapshot(
         if sym in excluded:
             continue
         try:
-            df = data_manager.get_stock_data(symbol=str(sym), start_date=str(as_of_iso), end_date=str(as_of_iso))
+            df = cast(_DataManagerLike, data_manager).get_stock_data(
+                symbol=str(sym),
+                start_date=str(as_of_iso),
+                end_date=str(as_of_iso),
+            )
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
             df = None
         if df is None or getattr(df, "empty", True):
             not_tradable.append(str(sym))
             continue
-        vol = None
-        try:
-            if hasattr(df, "columns") and "volume" in df.columns:
-                # UnifiedDataManager returns trade_date indexed data; single-row window is expected here.
-                vol = float(df["volume"].iloc[-1])
-        except (TypeError, ValueError, OverflowError, IndexError):
-            vol = None
+        # UnifiedDataManager returns trade_date indexed data; single-row window is expected here.
+        vol = _last_volume_or_none(df)
         if vol is not None and vol <= 0.0:
             not_tradable.append(str(sym))
     if not_tradable:
@@ -207,9 +261,9 @@ def _compute_auto_exclusions_for_symbol_list(
     symbols: list[str],
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    data_manager: Any | None,
-    context: dict[str, Any],
-) -> tuple[set[str], dict[str, Any]]:
+    data_manager: object | None,
+    context: Mapping[str, object],
+) -> tuple[set[str], JsonDict]:
     """Local-only, facts-only exclusions for a plain symbol list.
 
     Reuse the same D1/D2 semantics as snapshot preflight:
@@ -221,7 +275,7 @@ def _compute_auto_exclusions_for_symbol_list(
     _normalize_iso_ymd = svc.normalize_iso_ymd
     _dedup_keep_order = svc.dedup_keep_order
 
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "status": "skipped",
         "as_of_date": str(as_of_date),
         "symbols_checked": 0,
@@ -263,7 +317,7 @@ def _compute_auto_exclusions_for_symbol_list(
                 ensure_local_stock_daily_covers_trading_day_window,
             )
 
-            pre = ensure_local_stock_daily_covers_trading_day_window(
+            pre_raw = ensure_local_stock_daily_covers_trading_day_window(
                 symbols=list(candidates),
                 window_end=str(as_of_iso),
                 horizon_trading_days=int(cfg.offline_eval_horizon),
@@ -274,17 +328,16 @@ def _compute_auto_exclusions_for_symbol_list(
                 use_cache=True,
                 write_report=True,
             )
-            excluded_insuf = pre.get("excluded_symbols_insufficient_history") or []
-            excluded_behind = pre.get("excluded_symbols_behind") or []
+            pre = _dict_or_empty(pre_raw)
+            excluded_insuf = _list_or_empty(pre.get("excluded_symbols_insufficient_history"))
+            excluded_behind = _list_or_empty(pre.get("excluded_symbols_behind"))
             excl_set: set[str] = set()
-            if isinstance(excluded_insuf, list):
-                s1 = {str(s).strip() for s in excluded_insuf if str(s).strip()}
-                excl_set |= s1
-                diag["excluded_insufficient_history"] = int(len(s1))
-            if isinstance(excluded_behind, list):
-                s2 = {str(s).strip() for s in excluded_behind if str(s).strip()}
-                excl_set |= s2
-                diag["excluded_behind"] = int(len(s2))
+            s1 = {str(s).strip() for s in excluded_insuf if str(s).strip()}
+            excl_set |= s1
+            diag["excluded_insufficient_history"] = int(len(s1))
+            s2 = {str(s).strip() for s in excluded_behind if str(s).strip()}
+            excl_set |= s2
+            diag["excluded_behind"] = int(len(s2))
             if excl_set:
                 excluded.update(excl_set)
             diag["preflight"] = {
@@ -301,7 +354,7 @@ def _compute_auto_exclusions_for_symbol_list(
         except LocalMarketDataCoverageError as exc:
             diag["status"] = "error"
             diag["reason"] = "local_market_data_preflight_failed"
-            diag["preflight_error"] = getattr(exc, "diag", {"error": str(exc)})
+            diag["preflight_error"] = _dict_or_empty(getattr(exc, "diag", {"error": str(exc)}))
             return set(), diag
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as exc:
             diag["status"] = "error"
@@ -314,18 +367,17 @@ def _compute_auto_exclusions_for_symbol_list(
         if sym in excluded:
             continue
         try:
-            df = data_manager.get_stock_data(symbol=str(sym), start_date=str(as_of_iso), end_date=str(as_of_iso))
+            df = cast(_DataManagerLike, data_manager).get_stock_data(
+                symbol=str(sym),
+                start_date=str(as_of_iso),
+                end_date=str(as_of_iso),
+            )
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
             df = None
         if df is None or getattr(df, "empty", True):
             not_tradable.append(str(sym))
             continue
-        vol = None
-        try:
-            if hasattr(df, "columns") and "volume" in df.columns:
-                vol = float(df["volume"].iloc[-1])
-        except (TypeError, ValueError, OverflowError, IndexError):
-            vol = None
+        vol = _last_volume_or_none(df)
         if vol is not None and vol <= 0.0:
             not_tradable.append(str(sym))
     if not_tradable:

@@ -15,9 +15,10 @@ import pickle
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import Protocol, SupportsFloat, SupportsIndex, TypeGuard, cast
 
 import numpy as np
+import numpy.typing as npt
 import pandas as pd
 
 from share.contracts.market_env_contracts import build_market_env_axis_probability_read
@@ -28,6 +29,11 @@ from zservices.market_env.model_feature_contract import (
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+FloatArray = npt.NDArray[np.float64]
+
+
+class _ScalerLike(Protocol):
+    def transform(self, values: FloatArray) -> FloatArray: ...
 
 SCHEMA_VERSION = "market_env_regime_similarity_v1"
 FEATURE_SOURCE_VERSION = "market_env_daily_facts_model_features_v1"
@@ -92,6 +98,10 @@ def _safe_float(value: object) -> float | None:
     return parsed
 
 
+def _is_scaler_like(value: object) -> TypeGuard[_ScalerLike]:
+    return callable(getattr(value, "transform", None))
+
+
 def _parse_probability_distribution(value: object) -> dict[str, float]:
     raw = value
     if isinstance(raw, str):
@@ -142,7 +152,7 @@ def _pick_index_symbol(*, files_by_symbol: Mapping[str, object], preferred: str 
     raise RuntimeError("market_env_daily_facts_no_available_symbol")
 
 
-def _load_scaler(model_version_id: str) -> tuple[Any | None, str]:
+def _load_scaler(model_version_id: str) -> tuple[_ScalerLike | None, str]:
     model_path = Path("models/registry/models") / f"{model_version_id}.pkl"
     if not model_path.exists():
         return None, f"missing:{model_path.as_posix()}"
@@ -150,7 +160,7 @@ def _load_scaler(model_version_id: str) -> tuple[Any | None, str]:
         with model_path.open("rb") as fh:
             state = pickle.load(fh)
         scaler = state.get("scaler") if isinstance(state, dict) else None
-        if scaler is None:
+        if not _is_scaler_like(scaler):
             return None, f"missing_scaler:{model_path.as_posix()}"
         return scaler, model_path.as_posix()
     except (OSError, pickle.PickleError, TypeError, ValueError, AttributeError) as exc:
@@ -229,8 +239,12 @@ def generate_market_env_regime_similarity_report(
     model_version_id = str(target_row.get("market_env_model_version_id") or pointer.get("model_version_id") or "")
     scaler, scaler_source = _load_scaler(model_version_id)
 
-    target_vector = eligible.loc[[eligible.index[-1]], feature_names].to_numpy(dtype=float)
-    history_matrix = history[feature_names].to_numpy(dtype=float) if not history.empty else np.zeros((0, len(feature_names)))
+    target_vector = cast(FloatArray, eligible.loc[[eligible.index[-1]], feature_names].to_numpy(dtype=float))
+    history_matrix = (
+        cast(FloatArray, history[feature_names].to_numpy(dtype=float))
+        if not history.empty
+        else np.zeros((0, len(feature_names)), dtype=float)
+    )
     if scaler is not None:
         try:
             target_vector = np.clip(scaler.transform(target_vector), -5, 5)

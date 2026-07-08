@@ -119,6 +119,7 @@ class StyleFitPrediction(TypedDict, total=False):
 class StyleFitShadowRefreshSummary(TypedDict, total=False):
     status: str
     formal_use_allowed: bool
+    trigger_reason: str
     as_of_date: str
     generated_at: str
     style_fit_source_mode: str
@@ -126,6 +127,7 @@ class StyleFitShadowRefreshSummary(TypedDict, total=False):
     style_fit_shadow_status: str
     style_fit_shadow_refreshed_at: str
     stock_selector_version_id: str
+    selector_version_id: str
     source_manifest_path: str
     producer_task_type: str
     producer_trace_id: str

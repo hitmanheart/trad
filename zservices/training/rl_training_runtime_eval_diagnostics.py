@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 import numpy as np
 
@@ -48,6 +48,15 @@ def _float_or_default(value: object, default: float = 0.0) -> float:
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return float(default)
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    if not isinstance(value, str | bytes | int | float):
+        return int(default)
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 def _json_dict(value: object) -> JsonDict:
@@ -163,20 +172,20 @@ def _build_sector_evidence_gate_payload(*, meta: Mapping[str, object]) -> tuple[
 
 def _build_post_eval_gate_and_compare_payloads(
     *,
-    eval_metrics: dict[str, Any],
-    recent_eval_metrics: dict[str, Any] | None,
-    trader_window_eval_metrics: dict[str, dict[str, Any]] | None,
-    trader_window_band_eval_metrics: dict[str, dict[str, Any]] | None = None,
+    eval_metrics: Mapping[str, object],
+    recent_eval_metrics: Mapping[str, object] | None,
+    trader_window_eval_metrics: Mapping[str, object] | None,
+    trader_window_band_eval_metrics: Mapping[str, object] | None = None,
     trader_type: str | None,
-    meta: dict[str, Any],
-    compare_cfg: dict[str, Any],
+    meta: Mapping[str, object],
+    compare_cfg: Mapping[str, object],
     min_profitability: float,
     min_win_rate: float,
-    build_eval_compare_summary_fn: Callable[..., dict[str, Any]],
-    compute_compare_score_fn: Callable[[dict[str, Any], dict[str, Any]], float],
-    build_eval_summary_payload_fn: Callable[..., dict[str, Any]],
-    curriculum_plan: dict[str, Any] | None = None,
-) -> tuple[bool, list[str], dict[str, Any], dict[str, Any], bool, bool, dict[str, Any], float]:
+    build_eval_compare_summary_fn: Callable[..., JsonDict],
+    compute_compare_score_fn: Callable[..., float],
+    build_eval_summary_payload_fn: Callable[..., JsonDict],
+    curriculum_plan: Mapping[str, object] | None = None,
+) -> tuple[bool, list[str], JsonDict, JsonDict, bool, bool, JsonDict, float]:
     quality_passed, quality_reasons, quality_gate_payload = _build_quality_gate_payload(
         eval_metrics=eval_metrics,
         min_profitability=float(min_profitability),
@@ -217,7 +226,7 @@ def _build_post_eval_gate_and_compare_payloads(
     }
     challenger_compare_summary["trader_type"] = str(trader_type or meta.get("trader_type") or "")
     recent_compare_summary = build_eval_compare_summary_fn(
-        eval_metrics=(recent_eval_metrics if isinstance(recent_eval_metrics, dict) else eval_metrics),
+        eval_metrics=(recent_eval_metrics if isinstance(recent_eval_metrics, Mapping) else eval_metrics),
         quality_passed=bool(quality_passed),
         evidence_gate=dict(evidence_gate),
     )
@@ -232,37 +241,39 @@ def _build_post_eval_gate_and_compare_payloads(
     challenger_compare_summary["recent_compare_status"] = str(recent_compare_summary.get("status") or "")
     trader_window_eval_metrics = (
         dict(trader_window_eval_metrics)
-        if isinstance(trader_window_eval_metrics, dict)
+        if isinstance(trader_window_eval_metrics, Mapping)
         else {}
     )
-    trader_window_eval_summaries: dict[str, Any] = {}
+    trader_window_eval_summaries: JsonDict = {}
     for key, payload in trader_window_eval_metrics.items():
-        if not isinstance(payload, dict):
+        if not isinstance(payload, Mapping):
             continue
         trader_window_eval_summaries[str(key)] = build_eval_summary_payload_fn(
-            eval_metrics=dict(payload.get("metrics") or {}) if isinstance(payload.get("metrics"), dict) else {},
-            window_days=int(payload.get("window_days") or 0),
+            eval_metrics=_json_dict(payload.get("metrics")),
+            window_days=_int_or_default(payload.get("window_days")),
             label=str(payload.get("label") or str(key)),
         )
     challenger_compare_summary["trader_window_eval_summaries"] = dict(trader_window_eval_summaries)
     trader_window_band_eval_metrics = (
         dict(trader_window_band_eval_metrics)
-        if isinstance(trader_window_band_eval_metrics, dict)
+        if isinstance(trader_window_band_eval_metrics, Mapping)
         else {}
     )
-    trader_window_band_eval_summaries: dict[str, Any] = {}
+    trader_window_band_eval_summaries: JsonDict = {}
     for key, payload in trader_window_band_eval_metrics.items():
-        if not isinstance(payload, dict):
+        if not isinstance(payload, Mapping):
             continue
         trader_window_band_eval_summaries[str(key)] = build_eval_summary_payload_fn(
-            eval_metrics=dict(payload.get("metrics") or {}) if isinstance(payload.get("metrics"), dict) else {},
-            window_days=int(payload.get("window_days") or 0),
+            eval_metrics=_json_dict(payload.get("metrics")),
+            window_days=_int_or_default(payload.get("window_days")),
             label=str(payload.get("label") or str(key)),
         )
-        if isinstance(trader_window_band_eval_summaries[str(key)], dict):
-            trader_window_band_eval_summaries[str(key)]["min_window_days"] = int(payload.get("min_window_days") or 0)
-            trader_window_band_eval_summaries[str(key)]["max_window_days"] = int(payload.get("max_window_days") or 0)
-            trader_window_band_eval_summaries[str(key)]["member_window_days"] = list(payload.get("member_window_days") or [])
+        band_summary = _json_dict(trader_window_band_eval_summaries.get(str(key)))
+        if band_summary:
+            band_summary["min_window_days"] = _int_or_default(payload.get("min_window_days"))
+            band_summary["max_window_days"] = _int_or_default(payload.get("max_window_days"))
+            band_summary["member_window_days"] = _json_list(payload.get("member_window_days"))
+            trader_window_band_eval_summaries[str(key)] = band_summary
     challenger_compare_summary["trader_window_band_eval_summaries"] = dict(trader_window_band_eval_summaries)
     raw_band_20d_summary = trader_window_band_eval_summaries.get("band_20d")
     band_20d_summary = dict(raw_band_20d_summary) if isinstance(raw_band_20d_summary, dict) else {}
@@ -285,14 +296,14 @@ def _build_post_eval_gate_and_compare_payloads(
     raw_rolling_20d_payload = eval_metrics.get("rolling_20d_profitability_after_fee")
     rolling_20d_payload = (
         dict(raw_rolling_20d_payload)
-        if isinstance(raw_rolling_20d_payload, dict)
+        if isinstance(raw_rolling_20d_payload, Mapping)
         else {}
     )
     if not rolling_20d_payload:
         episode_metrics = eval_metrics.get("episode_metrics")
         if isinstance(episode_metrics, list):
             rolling_20d_payload = _build_rolling_20d_profitability_after_fee_payload(
-                metrics_list=[dict(item) for item in episode_metrics if isinstance(item, dict)]
+                metrics_list=[_json_dict(item) for item in episode_metrics if isinstance(item, Mapping)]
             )
     challenger_compare_summary["rolling_20d_profitability_after_fee"] = dict(rolling_20d_payload or {})
     rolling_20d_p50 = rolling_20d_payload.get("p50")
@@ -306,22 +317,22 @@ def _build_post_eval_gate_and_compare_payloads(
     )
     position_holding_days_payload = (
         eval_metrics.get("position_holding_days")
-        if isinstance(eval_metrics.get("position_holding_days"), dict)
+        if isinstance(eval_metrics.get("position_holding_days"), Mapping)
         else {}
     )
     if not position_holding_days_payload:
         episode_metrics = eval_metrics.get("episode_metrics")
         if isinstance(episode_metrics, list):
             position_holding_days_payload = _build_position_holding_days_payload(
-                metrics_list=[dict(item) for item in episode_metrics if isinstance(item, dict)]
+                metrics_list=[_json_dict(item) for item in episode_metrics if isinstance(item, Mapping)]
             )
-    challenger_compare_summary["position_holding_days"] = dict(position_holding_days_payload or {})
+    challenger_compare_summary["position_holding_days"] = _json_dict(position_holding_days_payload)
     if str(recent_compare_summary.get("status") or "") != "ready":
         challenger_compare_summary["status"] = "degraded"
-        errors = list(challenger_compare_summary.get("errors") or [])
+        errors = _json_list(challenger_compare_summary.get("errors"))
         errors.append("recent_compare_summary_not_ready")
         challenger_compare_summary["errors"] = errors
-        notes = list(challenger_compare_summary.get("notes") or [])
+        notes = _json_list(challenger_compare_summary.get("notes"))
         notes.append(f"recent_compare_status={recent_compare_summary.get('status')}")
         challenger_compare_summary["notes"] = notes
     challenger_compare_score = compute_compare_score_fn(challenger_compare_summary, compare_cfg)
@@ -709,22 +720,20 @@ def _build_learning_fields_shadow_artifact(
 
 def _build_reward_decomposition_report_payload(
     *,
-    eval_metrics: dict[str, Any],
+    eval_metrics: Mapping[str, object],
     reward_mode_effective: str,
     state_standardization_mode_effective: str,
     turnover_penalty_coef: float,
     invalid_action_penalty: float,
     utc_now_iso_fn: Callable[[], str],
     reward_mode_uses_rate_only_fee_reward_fn: Callable[[str], bool],
-) -> dict[str, Any]:
-    ad0 = eval_metrics.get("action_diagnostics") if isinstance(eval_metrics, dict) else None
-    ad0 = ad0 if isinstance(ad0, dict) else {}
+) -> JsonDict:
+    ad0 = _json_dict(eval_metrics.get("action_diagnostics"))
     raw_ad0_state = ad0.get("diagnostics_state")
-    ad0_state = dict(raw_ad0_state) if isinstance(raw_ad0_state, dict) else {}
-    te0 = ad0.get("trade_execution") if isinstance(ad0, dict) else None
-    te0 = te0 if isinstance(te0, dict) else {}
+    ad0_state = _json_dict(raw_ad0_state)
+    te0 = _json_dict(ad0.get("trade_execution"))
     raw_cost_diag0 = eval_metrics.get("cost_diagnostics")
-    cost_diag0 = dict(raw_cost_diag0) if isinstance(raw_cost_diag0, dict) else {}
+    cost_diag0 = _json_dict(raw_cost_diag0)
     cost_diag_status = str(cost_diag0.get("status") or ("missing" if not cost_diag0 else "ready"))
     action_diag_status = str(ad0_state.get("status") or ad0.get("status") or ("missing" if not ad0 else "ready"))
     reward_report_notes: list[str] = []
@@ -740,6 +749,9 @@ def _build_reward_decomposition_report_payload(
     )
     reward_mode_eff = str(reward_mode_effective)
     fee_reward_enabled = bool(reward_mode_uses_rate_only_fee_reward_fn(reward_mode_eff))
+    buy_execution = _json_dict(te0.get("buy"))
+    sell_execution = _json_dict(te0.get("sell"))
+    sell_block_reasons = _json_dict(sell_execution.get("block_reasons"))
     return {
         "facts_only": True,
         "status": ("degraded" if reward_report_notes else "ready"),
@@ -753,8 +765,8 @@ def _build_reward_decomposition_report_payload(
         },
         "cost_proxy": {
             "turnover_proxy": {
-                "executed_total": int((te0.get("buy") or {}).get("executed", 0) or 0)
-                + int((te0.get("sell") or {}).get("executed", 0) or 0),
+                "executed_total": _int_or_default(buy_execution.get("executed"))
+                + _int_or_default(sell_execution.get("executed")),
                 "coef": float(turnover_penalty_coef),
             },
             "fee_proxy": {
@@ -762,31 +774,31 @@ def _build_reward_decomposition_report_payload(
                 "model": "rate_only_min0" if fee_reward_enabled else "disabled",
             },
             "invalid_action": {
-                "blocked_total": int((te0.get("buy") or {}).get("blocked", 0) or 0)
-                + int((te0.get("sell") or {}).get("blocked", 0) or 0),
-                "sell_no_position_count": int(((te0.get("sell") or {}).get("block_reasons") or {}).get("no_position", 0) or 0),
+                "blocked_total": _int_or_default(buy_execution.get("blocked"))
+                + _int_or_default(sell_execution.get("blocked")),
+                "sell_no_position_count": _int_or_default(sell_block_reasons.get("no_position")),
                 "coef": float(invalid_action_penalty),
             },
         },
         "eval_summary": {
-            "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
-            "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
-            "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
-            "win_rate_mean": float(eval_metrics.get("win_rate_mean") or 0.0),
+            "profitability_mean": _float_or_default(eval_metrics.get("profitability_mean")),
+            "risk_adjusted_return_mean": _float_or_default(eval_metrics.get("risk_adjusted_return_mean")),
+            "max_drawdown_mean": _float_or_default(eval_metrics.get("max_drawdown_mean")),
+            "win_rate_mean": _float_or_default(eval_metrics.get("win_rate_mean")),
             "positive_day_rate_mean": float(positive_day_rate_mean),
-            "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
-            "episodes": int(eval_metrics.get("episodes") or 0),
-            "collected": int(eval_metrics.get("collected") or 0),
+            "trade_win_rate_mean": _float_or_default(eval_metrics.get("trade_win_rate_mean")),
+            "episodes": _int_or_default(eval_metrics.get("episodes")),
+            "collected": _int_or_default(eval_metrics.get("collected")),
         },
         "gate_aligned_metrics": {
-            "profitability_mean": float(eval_metrics.get("profitability_mean") or 0.0),
-            "risk_adjusted_return_mean": float(eval_metrics.get("risk_adjusted_return_mean") or 0.0),
-            "max_drawdown_mean": float(eval_metrics.get("max_drawdown_mean") or 0.0),
+            "profitability_mean": _float_or_default(eval_metrics.get("profitability_mean")),
+            "risk_adjusted_return_mean": _float_or_default(eval_metrics.get("risk_adjusted_return_mean")),
+            "max_drawdown_mean": _float_or_default(eval_metrics.get("max_drawdown_mean")),
             "positive_day_rate_mean": float(positive_day_rate_mean),
-            "trade_win_rate_mean": float(eval_metrics.get("trade_win_rate_mean") or 0.0),
+            "trade_win_rate_mean": _float_or_default(eval_metrics.get("trade_win_rate_mean")),
             "notes": "facts-only: risk_adjusted_return_mean is Sharpe-like; used as gate-aligned proxy",
         },
-        "realistic_cost_estimate": eval_metrics.get("cost_diagnostics") if isinstance(eval_metrics, dict) else None,
+        "realistic_cost_estimate": eval_metrics.get("cost_diagnostics"),
         "limits": {
             "note": "Phase1 minimal report: based on eval metrics + trade_execution counts; not a full per-step reward component trace.",
         },
@@ -795,30 +807,30 @@ def _build_reward_decomposition_report_payload(
 
 def _build_reward_knob_influence_audit_payload(
     *,
-    reward_decomposition_report: dict[str, Any],
-    eval_metrics: dict[str, Any],
-    reward_params_effective: dict[str, Any],
-    algo_cfg_effective: dict[str, Any],
+    reward_decomposition_report: Mapping[str, object],
+    eval_metrics: Mapping[str, object],
+    reward_params_effective: Mapping[str, object],
+    algo_cfg_effective: Mapping[str, object],
     utc_now_iso_fn: Callable[[], str],
-) -> dict[str, Any]:
-    reward_report0 = dict(reward_decomposition_report or {}) if isinstance(reward_decomposition_report, dict) else {}
-    reward_params0 = dict(reward_params_effective or {}) if isinstance(reward_params_effective, dict) else {}
-    algo_cfg0 = dict(algo_cfg_effective or {}) if isinstance(algo_cfg_effective, dict) else {}
+) -> JsonDict:
+    reward_report0 = _json_dict(reward_decomposition_report)
+    reward_params0 = _json_dict(reward_params_effective)
+    algo_cfg0 = _json_dict(algo_cfg_effective)
     raw_cost_proxy0 = reward_report0.get("cost_proxy")
-    cost_proxy0 = dict(raw_cost_proxy0) if isinstance(raw_cost_proxy0, dict) else {}
+    cost_proxy0 = _json_dict(raw_cost_proxy0)
     raw_turnover_proxy0 = cost_proxy0.get("turnover_proxy")
-    turnover_proxy0 = dict(raw_turnover_proxy0) if isinstance(raw_turnover_proxy0, dict) else {}
+    turnover_proxy0 = _json_dict(raw_turnover_proxy0)
     raw_invalid_proxy0 = cost_proxy0.get("invalid_action")
-    invalid_proxy0 = dict(raw_invalid_proxy0) if isinstance(raw_invalid_proxy0, dict) else {}
+    invalid_proxy0 = _json_dict(raw_invalid_proxy0)
     raw_episode_metrics0 = eval_metrics.get("episode_metrics")
     episode_metrics0 = list(raw_episode_metrics0) if isinstance(raw_episode_metrics0, list) else []
     raw_risk_response0 = eval_metrics.get("risk_response_diagnostics")
-    risk_response0 = dict(raw_risk_response0) if isinstance(raw_risk_response0, dict) else {}
+    risk_response0 = _json_dict(raw_risk_response0)
 
     def _episode_metric_mean(metric_key: str) -> float | None:
         vals: list[float] = []
         for row in episode_metrics0:
-            if not isinstance(row, dict):
+            if not isinstance(row, Mapping):
                 continue
             try:
                 val = row.get(metric_key)
@@ -844,14 +856,14 @@ def _build_reward_knob_influence_audit_payload(
         except (TypeError, ValueError, OverflowError):
             return "-"
 
-    profitability_mean_anchor = float(eval_metrics.get("profitability_mean") or 0.0)
+    profitability_mean_anchor = _float_or_default(eval_metrics.get("profitability_mean"))
     profitability_mean_abs = float(abs(profitability_mean_anchor))
-    ent_coef_eff = float(algo_cfg0.get("ent_coef") or 0.0)
-    turnover_proxy_estimate = float(turnover_proxy0.get("executed_total") or 0.0) * float(
-        turnover_proxy0.get("coef") or 0.0
+    ent_coef_eff = _float_or_default(algo_cfg0.get("ent_coef"))
+    turnover_proxy_estimate = _float_or_default(turnover_proxy0.get("executed_total")) * _float_or_default(
+        turnover_proxy0.get("coef")
     )
-    invalid_action_proxy_estimate = float(invalid_proxy0.get("blocked_total") or 0.0) * float(
-        invalid_proxy0.get("coef") or 0.0
+    invalid_action_proxy_estimate = _float_or_default(invalid_proxy0.get("blocked_total")) * _float_or_default(
+        invalid_proxy0.get("coef")
     )
     holding_penalty_last_mean = _episode_metric_mean("holding_style_last_penalty")
     risk_pressure_last_reward_adjustment_mean = _episode_metric_mean("risk_pressure_last_reward_adjustment")
@@ -901,15 +913,15 @@ def _build_reward_knob_influence_audit_payload(
             "name": "profitability_mean_abs",
             "profitability_mean": float(profitability_mean_anchor),
             "anchor_abs": float(profitability_mean_abs),
-            "episodes": int(eval_metrics.get("episodes") or 0),
-            "collected": int(eval_metrics.get("collected") or 0),
+            "episodes": _int_or_default(eval_metrics.get("episodes")),
+            "collected": _int_or_default(eval_metrics.get("collected")),
         },
         "knob_snapshot": {
             "ent_coef": float(ent_coef_eff),
-            "turnover_penalty_coef": float(reward_params0.get("turnover_penalty_coef") or 0.0),
-            "invalid_action_penalty": float(reward_params0.get("invalid_action_penalty") or 0.0),
-            "holding_count_penalty_coef": float(reward_params0.get("holding_count_penalty_coef") or 0.0),
-            "risk_pressure_reward_scale": float(reward_params0.get("risk_pressure_reward_scale") or 0.0),
+            "turnover_penalty_coef": _float_or_default(reward_params0.get("turnover_penalty_coef")),
+            "invalid_action_penalty": _float_or_default(reward_params0.get("invalid_action_penalty")),
+            "holding_count_penalty_coef": _float_or_default(reward_params0.get("holding_count_penalty_coef")),
+            "risk_pressure_reward_scale": _float_or_default(reward_params0.get("risk_pressure_reward_scale")),
         },
         "influence_estimates": {
             "turnover_proxy_estimate": float(turnover_proxy_estimate),
@@ -946,17 +958,17 @@ def _build_reward_knob_influence_audit_payload(
 
 def _build_post_eval_reward_diagnostic_payloads(
     *,
-    eval_metrics: dict[str, Any],
+    eval_metrics: Mapping[str, object],
     reward_mode_effective: str,
     state_standardization_mode_effective: str,
     turnover_penalty_coef: float,
     invalid_action_penalty: float,
-    reward_params_effective: dict[str, Any],
-    algo_cfg_effective: dict[str, Any],
+    reward_params_effective: Mapping[str, object],
+    algo_cfg_effective: Mapping[str, object],
     utc_now_iso_fn: Callable[[], str],
     reward_mode_uses_rate_only_fee_reward_fn: Callable[[str], bool],
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[JsonDict, JsonDict]:
     try:
         reward_decomposition_report = _build_reward_decomposition_report_payload(
             eval_metrics=eval_metrics,
@@ -977,10 +989,10 @@ def _build_post_eval_reward_diagnostic_payloads(
 
     try:
         reward_knob_influence_audit = _build_reward_knob_influence_audit_payload(
-            reward_decomposition_report=dict(reward_decomposition_report or {}),
+            reward_decomposition_report=reward_decomposition_report,
             eval_metrics=eval_metrics,
-            reward_params_effective=dict(reward_params_effective or {}),
-            algo_cfg_effective=dict(algo_cfg_effective or {}),
+            reward_params_effective=reward_params_effective,
+            algo_cfg_effective=algo_cfg_effective,
             utc_now_iso_fn=utc_now_iso_fn,
         )
     except diagnostic_exceptions as exc:
@@ -993,35 +1005,35 @@ def _build_post_eval_reward_diagnostic_payloads(
                 "reward_knob_influence_audit 生成失败；请先检查 reward_decomposition_report / episode_metrics 是否完整。"
             ],
         }
-    return dict(reward_decomposition_report or {}), dict(reward_knob_influence_audit or {})
+    return _json_dict(reward_decomposition_report), _json_dict(reward_knob_influence_audit)
 
 
 def _apply_post_eval_reward_diagnostics_metadata(
     *,
-    manifest_metadata: dict[str, Any],
-    eval_metrics: dict[str, Any],
+    manifest_metadata: JsonDict,
+    eval_metrics: Mapping[str, object],
     reward_mode_effective: str,
     state_standardization_mode_effective: str,
     turnover_penalty_coef: float,
     invalid_action_penalty: float,
-    reward_params_effective: dict[str, Any],
-    algo_cfg_effective: dict[str, Any],
+    reward_params_effective: Mapping[str, object],
+    algo_cfg_effective: Mapping[str, object],
     utc_now_iso_fn: Callable[[], str],
     reward_mode_uses_rate_only_fee_reward_fn: Callable[[str], bool],
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[JsonDict, JsonDict]:
     reward_decomposition_report, reward_knob_influence_audit = _build_post_eval_reward_diagnostic_payloads(
         eval_metrics=eval_metrics,
         reward_mode_effective=str(reward_mode_effective),
         state_standardization_mode_effective=str(state_standardization_mode_effective),
         turnover_penalty_coef=float(turnover_penalty_coef),
         invalid_action_penalty=float(invalid_action_penalty),
-        reward_params_effective=dict(reward_params_effective or {}),
-        algo_cfg_effective=dict(algo_cfg_effective or {}),
+        reward_params_effective=reward_params_effective,
+        algo_cfg_effective=algo_cfg_effective,
         utc_now_iso_fn=utc_now_iso_fn,
         reward_mode_uses_rate_only_fee_reward_fn=reward_mode_uses_rate_only_fee_reward_fn,
         diagnostic_exceptions=diagnostic_exceptions,
     )
-    manifest_metadata["reward_decomposition_report"] = dict(reward_decomposition_report or {})
-    manifest_metadata["reward_knob_influence_audit"] = dict(reward_knob_influence_audit or {})
-    return dict(reward_decomposition_report or {}), dict(reward_knob_influence_audit or {})
+    manifest_metadata["reward_decomposition_report"] = dict(reward_decomposition_report)
+    manifest_metadata["reward_knob_influence_audit"] = dict(reward_knob_influence_audit)
+    return dict(reward_decomposition_report), dict(reward_knob_influence_audit)

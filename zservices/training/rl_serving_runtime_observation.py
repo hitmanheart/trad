@@ -9,12 +9,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import timedelta
-from typing import Any
+from typing import Protocol
 
 import pandas as pd
 
-from strategies.ai_traders.trader_runtime_support import extract_named_seat_state
 from zservices.training.rl_training_runtime_observation import _DEFAULT_SEAT_SYMBOL_COUNT
 
 READONLY_SERVING_OBSERVATION_EXCEPTIONS = (
@@ -25,25 +25,40 @@ READONLY_SERVING_OBSERVATION_EXCEPTIONS = (
     KeyError,
     IndexError,
 )
+JsonDict = dict[str, object]
 
 
-def _safe_float(value: Any, default: float = 0.0) -> float:
+class _LiveStateSeatEnv(Protocol):
+    def apply_live_runtime_state(
+        self,
+        *,
+        balance_cash: float,
+        positions: dict[str, float],
+        avg_costs: dict[str, float],
+        purchase_dates: dict[str, list[object]],
+        current_step: int,
+    ) -> None: ...
+
+
+def _safe_float(value: object, default: float = 0.0) -> float:
     try:
         if value in {None, ""}:
             return float(default)
-        return float(value)
+        if isinstance(value, (int, float, str)):
+            return float(value)
     except (TypeError, ValueError, OverflowError):
-        return float(default)
+        pass
+    return float(default)
 
 
 def _build_position_row(
     *,
     symbol: str,
-    row: dict[str, Any] | None,
+    row: Mapping[str, object] | None,
     last_price: float,
     total_capital_estimate: float,
-) -> dict[str, Any]:
-    payload = dict(row or {}) if isinstance(row, dict) else {}
+) -> JsonDict:
+    payload = _as_dict(row)
     shares_total = float(max(0.0, _safe_float(payload.get("shares_total"), 0.0)))
     sellable_shares = float(max(0.0, _safe_float(payload.get("sellable_shares"), shares_total)))
     sellable_shares = float(min(shares_total, sellable_shares))
@@ -75,14 +90,14 @@ def _build_position_row(
 def _build_purchase_lots(
     *,
     as_of_date: str,
-    purchase_lots: list[dict[str, Any]] | None = None,
+    purchase_lots: list[object] | None = None,
     sellable_shares: float,
     locked_shares_today: float,
 ) -> list[tuple[pd.Timestamp, float]]:
     normalized_lots: list[tuple[pd.Timestamp, float]] = []
     if isinstance(purchase_lots, list) and purchase_lots:
         for lot in purchase_lots:
-            if not isinstance(lot, dict):
+            if not isinstance(lot, Mapping):
                 continue
             qty = float(max(0.0, _safe_float(lot.get("quantity"), 0.0)))
             if qty <= 0.0:
@@ -113,7 +128,7 @@ def _project_active_symbols(
     held_symbols: list[str],
     available_symbols: set[str],
     seat_symbol_count: int,
-) -> tuple[list[str], dict[str, Any]]:
+) -> tuple[list[str], JsonDict]:
     held = [str(sym) for sym in held_symbols if str(sym) in available_symbols]
     ranked_available: list[str] = []
     seen_ranked: set[str] = set()
@@ -163,26 +178,37 @@ def _project_active_symbols(
     }
 
 
+def _extract_named_seat_state(portfolio_context: Mapping[str, object] | None, seat_id: str) -> JsonDict:
+    payload = _as_dict(portfolio_context)
+    snapshot = _as_dict(payload.get("seat_state_snapshot"))
+    seats = _as_dict(snapshot.get("seats"))
+    return _as_dict(seats.get(str(seat_id)))
+
+
 def build_live_seat_runtime_state(
     *,
     trader_type: str,
     as_of_date: str,
-    symbol_to_df: dict[str, Any] | None,
+    symbol_to_df: Mapping[str, pd.DataFrame] | None,
     ranked_symbols: list[str] | None,
-    owned_symbol_positions: dict[str, dict[str, Any]] | None,
-    portfolio_context: dict[str, Any] | None,
+    owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
+    portfolio_context: Mapping[str, object] | None,
     seat_symbol_count: int | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     frames = dict(symbol_to_df or {})
     seat_slots = max(1, int(seat_symbol_count or _DEFAULT_SEAT_SYMBOL_COUNT))
-    seat_state = extract_named_seat_state(portfolio_context, str(trader_type))
+    seat_state = _extract_named_seat_state(portfolio_context, str(trader_type))
     deployable_cash = float(max(0.0, _safe_float(seat_state.get("deployable_cash"), 0.0)))
     reserved_cash = float(max(0.0, _safe_float(seat_state.get("reserved_cash"), 0.0)))
     approved_buying_power = float(max(0.0, _safe_float(seat_state.get("approved_buying_power"), 0.0)))
     committed_capital = float(max(0.0, _safe_float(seat_state.get("committed_capital"), 0.0)))
 
     available_symbols = {str(sym) for sym in frames.keys() if str(sym)}
-    position_rows_raw = dict(owned_symbol_positions or {})
+    position_rows_raw = {
+        str(symbol): _as_dict(row)
+        for symbol, row in (owned_symbol_positions or {}).items()
+        if str(symbol) and isinstance(row, Mapping)
+    }
     last_prices: dict[str, float] = {}
     for sym, df in frames.items():
         try:
@@ -203,14 +229,14 @@ def build_live_seat_runtime_state(
         )
     )
 
-    normalized_positions: dict[str, dict[str, Any]] = {}
+    normalized_positions: dict[str, JsonDict] = {}
     for sym, row in position_rows_raw.items():
         sym0 = str(sym)
         if sym0 not in available_symbols:
             continue
         normalized_positions[sym0] = _build_position_row(
             symbol=sym0,
-            row=(dict(row) if isinstance(row, dict) else None),
+            row=row,
             last_price=float(last_prices.get(sym0, 0.0)),
             total_capital_estimate=float(total_capital_estimate),
         )
@@ -240,12 +266,15 @@ def build_live_seat_runtime_state(
         str(sym): _build_purchase_lots(
             as_of_date=str(as_of_date),
             purchase_lots=(
-                list((normalized_positions.get(str(sym)) or {}).get("purchase_lots") or [])
-                if isinstance((normalized_positions.get(str(sym)) or {}).get("purchase_lots"), list)
+                list(raw_lots)
+                if isinstance(raw_lots := (normalized_positions.get(str(sym)) or {}).get("purchase_lots"), list)
                 else None
             ),
-            sellable_shares=float((normalized_positions.get(str(sym)) or {}).get("sellable_shares") or 0.0),
-            locked_shares_today=float((normalized_positions.get(str(sym)) or {}).get("locked_shares_today") or 0.0),
+            sellable_shares=_safe_float((normalized_positions.get(str(sym)) or {}).get("sellable_shares"), 0.0),
+            locked_shares_today=_safe_float(
+                (normalized_positions.get(str(sym)) or {}).get("locked_shares_today"),
+                0.0,
+            ),
         )
         for sym in active_symbols
     }
@@ -261,11 +290,11 @@ def build_live_seat_runtime_state(
         "active_symbols": list(active_symbols),
         "projection": dict(projection_diag),
         "positions": {
-            str(sym): float((normalized_positions.get(str(sym)) or {}).get("shares_total") or 0.0)
+            str(sym): _safe_float((normalized_positions.get(str(sym)) or {}).get("shares_total"), 0.0)
             for sym in active_symbols
         },
         "avg_costs": {
-            str(sym): float((normalized_positions.get(str(sym)) or {}).get("avg_cost") or 0.0)
+            str(sym): _safe_float((normalized_positions.get(str(sym)) or {}).get("avg_cost"), 0.0)
             for sym in active_symbols
         },
         "purchase_dates": dict(purchase_dates),
@@ -273,7 +302,13 @@ def build_live_seat_runtime_state(
     }
 
 
-def apply_live_state_to_seat_env(*, env: Any, live_state: dict[str, Any]) -> None:
+def _as_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def apply_live_state_to_seat_env(*, env: _LiveStateSeatEnv, live_state: Mapping[str, object]) -> None:
     apply_runtime_state = getattr(env, "apply_live_runtime_state", None)
     if not callable(apply_runtime_state):
         raise AttributeError("env must provide apply_live_runtime_state")
@@ -281,15 +316,15 @@ def apply_live_state_to_seat_env(*, env: Any, live_state: dict[str, Any]) -> Non
         balance_cash=float(max(0.0, _safe_float(live_state.get("balance_cash"), 0.0))),
         positions={
             str(sym): float(max(0.0, _safe_float(shares, 0.0)))
-            for sym, shares in dict(live_state.get("positions") or {}).items()
+            for sym, shares in _as_dict(live_state.get("positions")).items()
         },
         avg_costs={
             str(sym): float(max(0.0, _safe_float(avg_cost, 0.0)))
-            for sym, avg_cost in dict(live_state.get("avg_costs") or {}).items()
+            for sym, avg_cost in _as_dict(live_state.get("avg_costs")).items()
         },
         purchase_dates={
             str(sym): list(lots if isinstance(lots, list) else [])
-            for sym, lots in dict(live_state.get("purchase_dates") or {}).items()
+            for sym, lots in _as_dict(live_state.get("purchase_dates")).items()
         },
         current_step=0,
     )

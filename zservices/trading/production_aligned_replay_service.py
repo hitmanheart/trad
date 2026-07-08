@@ -13,10 +13,10 @@ import hashlib
 import json
 import time
 import uuid
+from collections.abc import Mapping, MutableMapping
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zservices.trading.calendar_service import get_calendar_service
@@ -36,6 +36,8 @@ from zservices.trading.trading_plan_offline_evaluation_service import (
     generate_trading_plan_offline_evaluation_report,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "production_aligned_replay_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "production_aligned_replay_history"
@@ -88,14 +90,14 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
+def _read_json_dict(path: Path) -> JsonDict:
     try:
         if not path.exists():
             return {}
@@ -105,20 +107,24 @@ def _read_json_dict(path: Path) -> dict[str, Any]:
         return {}
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _dict_value_or_empty(mapping: dict[str, Any], key: str) -> dict[str, Any]:
+def _dict_value_or_empty(mapping: Mapping[str, object], key: str) -> JsonDict:
     value = mapping.get(key)
     return dict(value) if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, (list, tuple)) else []
 
 
 def _load_research_trading_policy_override(
     *,
     override_path: str | None,
     runtime_channel: str,
-) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+) -> tuple[JsonDict | None, JsonDict]:
     path_text = str(override_path or "").strip()
     channel = _normalize_runtime_channel(runtime_channel)
     if not path_text:
@@ -151,7 +157,7 @@ def _load_research_offline_eval_override(
     *,
     override_path: str | None,
     runtime_channel: str,
-) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+) -> tuple[JsonDict | None, JsonDict]:
     path_text = str(override_path or "").strip()
     channel = _normalize_runtime_channel(runtime_channel)
     if not path_text:
@@ -248,12 +254,14 @@ def _normalize_readonly_candidate_shadow_field(raw: str | None) -> str:
 
 
 def _extract_research_max_orders_override(
-    trading_policy_override: dict[str, Any] | None,
+    trading_policy_override: Mapping[str, object] | None,
 ) -> int | None:
-    if not isinstance(trading_policy_override, dict) or not trading_policy_override:
+    if not isinstance(trading_policy_override, Mapping) or not trading_policy_override:
         return None
     raw = trading_policy_override.get("max_orders_per_trader_override")
     if raw is None:
+        return None
+    if not isinstance(raw, (str, int, float)):
         return None
     try:
         value = int(raw)
@@ -268,7 +276,7 @@ def _build_replay_plan_generation_config(
     offline_eval_horizon_override: int | None = None,
     generated_plan_root: Path | None = None,
     trader_rl_serving_registry_path: str | None = None,
-    trading_policy_override: dict[str, Any] | None = None,
+    trading_policy_override: Mapping[str, object] | None = None,
 ) -> TradingPlanGenerationConfig | None:
     field = _normalize_readonly_candidate_shadow_field(readonly_candidate_shadow_field)
     try:
@@ -315,9 +323,9 @@ def _build_replay_plan_generation_config(
 def _seed_replay_offline_eval_report(
     *,
     plan_root: Path,
-    payload: dict[str, Any] | None,
-) -> dict[str, Any]:
-    if not isinstance(payload, dict) or not payload:
+    payload: Mapping[str, object] | None,
+) -> JsonDict:
+    if not isinstance(payload, Mapping) or not payload:
         return {
             "status": "not_requested",
             "facts_only": True,
@@ -360,8 +368,17 @@ def _plan_exists_for_all_traders(*, plan_root: Path, as_of: str, trader_types: l
     return True
 
 
-def _inspect_plan_coverage(*, plan_root: Path, trading_days: list[str], trader_types: list[str]) -> dict[str, Any]:
-    per_trader: dict[str, Any] = {}
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, (str, int, float)):
+        try:
+            return int(value)
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    return 0
+
+
+def _inspect_plan_coverage(*, plan_root: Path, trading_days: list[str], trader_types: list[str]) -> JsonDict:
+    per_trader: JsonDict = {}
     missing_days_union: set[str] = set()
     total_expected = int(len(trading_days))
     for trader_type in trader_types:
@@ -405,11 +422,11 @@ def _build_fairness_window_qualification(
     alignment_mode: str,
     window_sampling: str,
     horizons: list[int],
-    coverage_after: dict[str, Any],
-) -> dict[str, Any]:
-    expected_days = int(coverage_after.get("trading_days_expected") or 0)
-    complete_days = int(coverage_after.get("trading_days_complete_for_all_traders") or 0)
-    missing_days = int(coverage_after.get("missing_days_union_count") or 0)
+    coverage_after: Mapping[str, object],
+) -> JsonDict:
+    expected_days = _int_or_zero(coverage_after.get("trading_days_expected"))
+    complete_days = _int_or_zero(coverage_after.get("trading_days_complete_for_all_traders"))
+    missing_days = _int_or_zero(coverage_after.get("missing_days_union_count"))
     required_for_replace = bool(
         alignment_mode == "formal-current"
         and window_sampling == "latest_only"
@@ -450,7 +467,7 @@ def _build_fairness_window_qualification(
     }
 
 
-def _summarize_backfill_result(*, result: object, replay_mode: str, dry_run: bool) -> dict[str, Any]:
+def _summarize_backfill_result(*, result: object, replay_mode: str, dry_run: bool) -> JsonDict:
     if result is None:
         return {
             "status": "skipped",
@@ -472,8 +489,8 @@ def _summarize_backfill_result(*, result: object, replay_mode: str, dry_run: boo
     }
 
 
-def _refresh_derived_reports() -> dict[str, Any]:
-    out: dict[str, Any] = {"facts_only": True}
+def _refresh_derived_reports() -> JsonDict:
+    out: JsonDict = {"facts_only": True}
     try:
         from zservices.preflight.weekly_evidence_progress_service import (
             OUT_LAST as WEEKLY_PROGRESS_LAST,
@@ -518,7 +535,7 @@ def _refresh_derived_reports() -> dict[str, Any]:
     return out
 
 
-def _build_stock_selector_snapshot() -> dict[str, Any]:
+def _build_stock_selector_snapshot() -> JsonDict:
     registry = get_stock_selector_config_registry(bootstrap=True)
     current = _dict_or_empty(registry.get_current("global"))
     config = _dict_value_or_empty(current, "config")
@@ -552,11 +569,11 @@ def _build_stock_selector_snapshot() -> dict[str, Any]:
     }
 
 
-def _build_rl_incumbents_snapshot(*, trader_types: list[str]) -> dict[str, Any]:
+def _build_rl_incumbents_snapshot(*, trader_types: list[str]) -> JsonDict:
     payload = _read_json_dict(RL_INCIDENCE_REGISTRY_PATH)
     incumbents = _dict_value_or_empty(payload, "incumbents")
     requested = [item for item in trader_types if str(item) != "default"]
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     missing_traders: list[str] = []
     for trader_type in requested:
         node = _dict_value_or_empty(incumbents, str(trader_type))
@@ -586,7 +603,7 @@ def _build_rl_incumbents_snapshot(*, trader_types: list[str]) -> dict[str, Any]:
     }
 
 
-def _build_current_incumbents_snapshot(*, trader_types: list[str]) -> dict[str, Any]:
+def _build_current_incumbents_snapshot(*, trader_types: list[str]) -> JsonDict:
     return {
         "generated_at": _utc_now_iso(),
         "stock_selector": _build_stock_selector_snapshot(),
@@ -599,7 +616,7 @@ def _load_current_incumbents_snapshot_override(
     *,
     override_path: str | None,
     runtime_channel: str,
-) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+) -> tuple[JsonDict | None, JsonDict]:
     path_text = str(override_path or "").strip()
     channel = _normalize_runtime_channel(runtime_channel)
     if not path_text:
@@ -631,7 +648,7 @@ def _resolve_trader_rl_serving_registry_path(
     *,
     override_path: str | None,
     runtime_channel: str,
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[str, JsonDict]:
     path_text = str(override_path or "").strip()
     channel = _normalize_runtime_channel(runtime_channel)
     if not path_text:
@@ -660,7 +677,7 @@ def _resolve_trader_rl_serving_registry_path(
     }
 
 
-def _validate_current_incumbents(snapshot: dict[str, Any]) -> list[str]:
+def _validate_current_incumbents(snapshot: Mapping[str, object]) -> list[str]:
     issues: list[str] = []
     stock_selector = _dict_value_or_empty(snapshot, "stock_selector")
     rl_incumbents = _dict_value_or_empty(snapshot, "rl_incumbents")
@@ -672,21 +689,21 @@ def _validate_current_incumbents(snapshot: dict[str, Any]) -> list[str]:
         if str(stock_selector.get("manifest_path") or "").strip() and not bool(stock_selector.get("manifest_exists")):
             issues.append("stock_selector_manifest_missing")
     if str(rl_incumbents.get("status") or "") != "ok":
-        for trader_type in list(rl_incumbents.get("missing_traders") or []):
+        for trader_type in _list_or_empty(rl_incumbents.get("missing_traders")):
             issues.append(f"rl_incumbent_missing:{str(trader_type)}")
     return issues
 
 
 def build_request_fingerprint(
     *,
-    request_payload: dict[str, Any],
-    current_incumbents_snapshot: dict[str, Any] | None,
+    request_payload: Mapping[str, object],
+    current_incumbents_snapshot: Mapping[str, object] | None,
 ) -> str:
     compact_request = {
         "start_date": str(request_payload.get("start_date") or ""),
         "end_date": str(request_payload.get("end_date") or ""),
-        "trader_types": list(request_payload.get("trader_types") or []),
-        "horizons": list(request_payload.get("horizons") or []),
+        "trader_types": _list_or_empty(request_payload.get("trader_types")),
+        "horizons": _list_or_empty(request_payload.get("horizons")),
         "replay_mode": str(request_payload.get("replay_mode") or ""),
         "window_sampling": str(request_payload.get("window_sampling") or ""),
         "plan_root": str(request_payload.get("plan_root") or ""),
@@ -709,7 +726,7 @@ def build_request_fingerprint(
         ),
     }
     incumbents_digest = None
-    if isinstance(current_incumbents_snapshot, dict) and current_incumbents_snapshot:
+    if isinstance(current_incumbents_snapshot, Mapping) and current_incumbents_snapshot:
         selector = _dict_value_or_empty(current_incumbents_snapshot, "stock_selector")
         rl = _dict_value_or_empty(current_incumbents_snapshot, "rl_incumbents")
         rl_by_trader = _dict_value_or_empty(rl, "by_trader")
@@ -735,16 +752,16 @@ def build_plan_inputs_for_snapshot(
     snapshot_path: Path,
     trader_types: list[str],
     *,
-    research_experiment_flags: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    payload: dict[str, Any] = {
+    research_experiment_flags: Mapping[str, object] | None = None,
+) -> dict[str, JsonDict]:
+    payload: JsonDict = {
         "candidate_pool": {
             "stock_selection_snapshot_paths": {
                 "runtime_history": str(snapshot_path).replace("\\", "/"),
             }
         }
     }
-    if isinstance(research_experiment_flags, dict) and research_experiment_flags:
+    if isinstance(research_experiment_flags, Mapping) and research_experiment_flags:
         payload["research_experiment_flags"] = {
             str(key): value for key, value in research_experiment_flags.items()
         }
@@ -783,7 +800,7 @@ def _to_float(value: object, default: float = 0.0) -> float:
         return float(default)
 
 
-def _snapshot_has_effective_account_context(snapshot: dict[str, Any]) -> bool:
+def _snapshot_has_effective_account_context(snapshot: Mapping[str, object]) -> bool:
     cash = float(_to_float(snapshot.get("cash"), 0.0))
     total_value = float(_to_float(snapshot.get("current_portfolio_value"), 0.0))
     positions = _dict_value_or_empty(snapshot, "positions")
@@ -806,7 +823,7 @@ def build_historical_account_config_for_replay_day(
     *,
     as_of_date: str,
     account_snapshot_root: Path | None = None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     accounting_dir = _resolve_accounting_dir(account_snapshot_root=account_snapshot_root)
     snapshot_history_dir = _resolve_account_snapshot_history_dir(account_snapshot_root=account_snapshot_root)
     snapshot_path = snapshot_history_dir / f"{as_of_date}_account_snapshot.json"
@@ -817,7 +834,7 @@ def build_historical_account_config_for_replay_day(
         return None
 
     positions_raw = _dict_value_or_empty(snapshot, "positions")
-    positions: dict[str, Any] = {}
+    positions: JsonDict = {}
     for symbol, row in positions_raw.items():
         symbol_text = str(symbol or "").strip()
         if not symbol_text:
@@ -830,7 +847,7 @@ def build_historical_account_config_for_replay_day(
             continue
         positions[symbol_text] = {"shares": float(qty), "cost_price": 0.0}
 
-    account_config: dict[str, Any] = {
+    account_config: JsonDict = {
         "as_of_date": str(as_of_date),
         "timezone": str(snapshot.get("timezone") or "Asia/Shanghai"),
         "source": f"ssot({snapshot_history_dir.as_posix()})",
@@ -852,7 +869,7 @@ def build_historical_account_config_for_replay_day(
     seat_ledger_path = accounting_dir / "seat_ledger_history" / f"{as_of_date}_seat_ledger.json"
     seat_ledger = _read_json_dict(seat_ledger_path)
     if isinstance(seat_ledger, dict) and seat_ledger:
-        summary = dict(seat_ledger.get("summary") or {})
+        summary = _dict_or_empty(seat_ledger.get("summary"))
         account_config["seat_ledger"] = {
             "path": str(seat_ledger_path).replace("\\", "/"),
             "summary": summary,
@@ -910,13 +927,13 @@ def _resolve_runtime_paths(runtime_channel: str | None) -> dict[str, Path]:
     }
 
 
-def _write_runtime_state(payload: dict[str, Any]) -> None:
+def _write_runtime_state(payload: Mapping[str, object]) -> None:
     public_payload = dict(payload)
     raw_path = str(public_payload.pop("_runtime_status_path", "") or "").strip()
     _safe_write_json(Path(raw_path) if raw_path else RUNTIME_STATUS_PATH, public_payload)
 
 
-def _load_resume_items(*, request_fingerprint: str, history_dir: Path | None = None) -> dict[str, dict[str, Any]]:
+def _load_resume_items(*, request_fingerprint: str, history_dir: Path | None = None) -> dict[str, JsonDict]:
     source_dir = history_dir or OUT_HIST_DIR
     if not source_dir.exists():
         return {}
@@ -925,13 +942,14 @@ def _load_resume_items(*, request_fingerprint: str, history_dir: Path | None = N
         payload = _read_json_dict(path)
         if str(payload.get("request_fingerprint") or "") != str(request_fingerprint):
             continue
-        replay = payload.get("results", {}).get("offline_eval_replay")
+        results = _dict_or_empty(payload.get("results"))
+        replay = _dict_or_empty(results.get("offline_eval_replay"))
         if not isinstance(replay, dict):
             continue
         items = replay.get("items")
         if not isinstance(items, list):
             continue
-        out: dict[str, dict[str, Any]] = {}
+        out: dict[str, JsonDict] = {}
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -956,15 +974,15 @@ def _rebuild_all_plans_with_current_incumbents(
     trader_types: list[str],
     use_resume: bool,
     started_monotonic: float,
-    runtime_state: dict[str, Any],
+    runtime_state: MutableMapping[str, object],
     readonly_candidate_shadow_field: str = "off",
-    research_experiment_flags: dict[str, Any] | None = None,
-    trading_policy_override: dict[str, Any] | None = None,
+    research_experiment_flags: Mapping[str, object] | None = None,
+    trading_policy_override: Mapping[str, object] | None = None,
     trading_policy_override_source: str | None = None,
     trader_rl_serving_registry_path: str | None = None,
-    offline_eval_report_override: dict[str, Any] | None = None,
+    offline_eval_report_override: Mapping[str, object] | None = None,
     offline_eval_horizon_override: int | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     files_written = 0
     days_with_missing_snapshot = 0
     days_with_missing_account_snapshot = 0
@@ -973,7 +991,7 @@ def _rebuild_all_plans_with_current_incumbents(
     generated_days = 0
     missing_files_by_trader: dict[str, int] = {str(trader): 0 for trader in trader_types}
     error_type_counts: dict[str, int] = {}
-    error_samples: list[dict[str, Any]] = []
+    error_samples: JsonRows = []
     replay_plan_generation_config = _build_replay_plan_generation_config(
         readonly_candidate_shadow_field=readonly_candidate_shadow_field,
         offline_eval_horizon_override=offline_eval_horizon_override,
@@ -1127,7 +1145,7 @@ def _rebuild_all_plans_with_current_incumbents(
     }
 
 
-def _write_report_artifacts(*, report: dict[str, Any], request: ProductionAlignedReplayRequest) -> None:
+def _write_report_artifacts(*, report: MutableMapping[str, object], request: ProductionAlignedReplayRequest) -> None:
     if not request.write_reports:
         return
     runtime_paths = _resolve_runtime_paths(request.runtime_channel)
@@ -1137,9 +1155,10 @@ def _write_report_artifacts(*, report: dict[str, Any], request: ProductionAligne
     _safe_write_json(out_last, report)
     hist_path = out_hist_dir / f"{request.end_date}_{str(report.get('request_fingerprint') or 'na')}_{str(report.get('run_id') or 'run')}.json"
     _safe_write_json(hist_path, report)
-    report.setdefault("artifacts", {})
-    report["artifacts"]["last"] = str(out_last).replace("\\", "/")
-    report["artifacts"]["history"] = str(hist_path).replace("\\", "/")
+    artifacts = _dict_or_empty(report.get("artifacts"))
+    artifacts["last"] = str(out_last).replace("\\", "/")
+    artifacts["history"] = str(hist_path).replace("\\", "/")
+    report["artifacts"] = artifacts
 
 
 @dataclass(frozen=True)
@@ -1167,7 +1186,7 @@ class ProductionAlignedReplayRequest:
     runtime_channel: str = DEFAULT_RUNTIME_CHANNEL
     alignment_mode: str = "historical-baseline"
     readonly_candidate_shadow_field: str = "off"
-    research_experiment_flags: dict[str, Any] | None = None
+    research_experiment_flags: JsonDict | None = None
     trading_policy_override_path: str | None = None
     offline_eval_report_override_path: str | None = None
     offline_eval_horizon_override: int | None = None
@@ -1177,7 +1196,7 @@ class ProductionAlignedReplayRequest:
     parent_trace_id: str = ""
 
 
-def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> dict[str, Any]:
+def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> JsonDict:
     started_monotonic = time.monotonic()
     trader_types = _normalize_trader_types(request.trader_types)
     horizons = _normalize_horizons(request.horizons)
@@ -1275,11 +1294,28 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
     trader_rl_serving_registry_override_digest = str(
         trader_rl_serving_registry_diag.get("content_digest") or ""
     )
-    current_incumbents_snapshot: dict[str, Any] | None = None
+    current_incumbents_snapshot: JsonDict | None = None
     run_id = f"production_aligned_replay_{uuid.uuid4().hex[:12]}"
     trace_id = str(request.trace_id or "").strip() or run_id
 
-    out: dict[str, Any] = {
+    request_payload: JsonDict = {
+        **asdict(request),
+        "trader_types": list(trader_types),
+        "horizons": list(horizons),
+        "plan_root": str(base_plan_root).replace("\\", "/"),
+        "snapshot_root": str(snapshot_root).replace("\\", "/"),
+        "alignment_mode": alignment_mode,
+        "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
+        "offline_eval_horizon_override": request.offline_eval_horizon_override,
+    }
+    artifacts_payload: JsonDict = {
+        "runtime_status": str(runtime_status_path).replace("\\", "/"),
+        "lock_path": str(lock_path).replace("\\", "/"),
+        "last": str(out_last_path).replace("\\", "/"),
+        "history_dir": str(out_hist_dir).replace("\\", "/"),
+    }
+    results_payload: JsonDict = {}
+    out: JsonDict = {
         "run_id": run_id,
         "trace_id": trace_id,
         "parent_trace_id": str(request.parent_trace_id or "").strip(),
@@ -1290,41 +1326,26 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         "generated_at": _utc_now_iso(),
         "status": "ok",
         "facts_only": True,
-        "request": {
-            **asdict(request),
-            "trader_types": list(trader_types),
-            "horizons": list(horizons),
-            "plan_root": str(base_plan_root).replace("\\", "/"),
-            "snapshot_root": str(snapshot_root).replace("\\", "/"),
-            "alignment_mode": alignment_mode,
-            "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
-            "offline_eval_horizon_override": request.offline_eval_horizon_override,
-        },
-        "artifacts": {
-            "runtime_status": str(runtime_status_path).replace("\\", "/"),
-            "lock_path": str(lock_path).replace("\\", "/"),
-            "last": str(out_last_path).replace("\\", "/"),
-            "history_dir": str(out_hist_dir).replace("\\", "/"),
-        },
-        "results": {},
+        "request": request_payload,
+        "artifacts": artifacts_payload,
+        "results": results_payload,
     }
-    out["results"]["trading_policy_override"] = dict(trading_policy_override_diag)
-    out["results"]["offline_eval_report_override"] = dict(offline_eval_report_override_diag)
-    out["results"]["current_incumbents_snapshot_override"] = dict(
+    results_payload["trading_policy_override"] = dict(trading_policy_override_diag)
+    results_payload["offline_eval_report_override"] = dict(offline_eval_report_override_diag)
+    results_payload["current_incumbents_snapshot_override"] = dict(
         current_incumbents_snapshot_override_diag
     )
-    out["results"]["trader_rl_serving_registry_override"] = dict(
+    results_payload["trader_rl_serving_registry_override"] = dict(
         trader_rl_serving_registry_diag
     )
-    if isinstance(out.get("request"), dict):
-        out["request"]["trading_policy_override_digest"] = trading_policy_override_digest
-        out["request"]["offline_eval_report_override_digest"] = offline_eval_report_override_digest
-        out["request"][
-            "current_incumbents_snapshot_override_digest"
-        ] = current_incumbents_snapshot_override_digest
-        out["request"][
-            "trader_rl_serving_registry_override_digest"
-        ] = trader_rl_serving_registry_override_digest
+    request_payload["trading_policy_override_digest"] = trading_policy_override_digest
+    request_payload["offline_eval_report_override_digest"] = offline_eval_report_override_digest
+    request_payload[
+        "current_incumbents_snapshot_override_digest"
+    ] = current_incumbents_snapshot_override_digest
+    request_payload[
+        "trader_rl_serving_registry_override_digest"
+    ] = trader_rl_serving_registry_override_digest
 
     if replay_mode not in SUPPORTED_REPLAY_MODES:
         raise ValueError(f"unsupported_replay_mode:{replay_mode}")
@@ -1336,7 +1357,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
     if alignment_mode == "formal-current" and replay_mode == "historical_artifacts_only":
         out["status"] = "error"
         out["reason"] = "formal_current_requires_current_aligned_replay_mode"
-        out["results"]["alignment_guard"] = {
+        results_payload["alignment_guard"] = {
             "status": "blocked",
             "alignment_mode": alignment_mode,
             "replay_mode": replay_mode,
@@ -1367,7 +1388,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             guard_payload["formal_plan_root"] = protected_root["formal_root"]
         elif protected_root["root_kind"] == "formal_accounting_root":
             guard_payload["formal_accounting_root"] = protected_root["formal_root"]
-        out["results"]["generated_plan_root_guard"] = guard_payload
+        results_payload["generated_plan_root_guard"] = guard_payload
         _write_report_artifacts(report=out, request=request)
         return out
 
@@ -1376,7 +1397,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         if not account_snapshot_root_raw:
             out["status"] = "error"
             out["reason"] = "account_snapshot_root_required_for_rebuild_all_with_current_incumbents"
-            out["results"]["account_snapshot_root_guard"] = {
+            results_payload["account_snapshot_root_guard"] = {
                 "status": "blocked",
                 "replay_mode": replay_mode,
                 "alignment_mode": alignment_mode,
@@ -1409,22 +1430,22 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         if replay_mode == "rebuild_all_with_current_incumbents"
         else base_plan_root
     )
-    out["results"]["effective_plan_root"] = str(effective_plan_root).replace("\\", "/")
+    results_payload["effective_plan_root"] = str(effective_plan_root).replace("\\", "/")
 
     lock = try_acquire_process_lock(path=str(lock_path))
     if lock is None:
         busy_payload = _read_json_dict(runtime_status_path)
         return {
-            **out,
-            "status": "busy",
-            "reason": "process_lock_busy",
-            "results": {
-                **dict(out.get("results") or {}),
-                "busy_runtime_state": busy_payload,
-            },
-        }
+                **out,
+                "status": "busy",
+                "reason": "process_lock_busy",
+                "results": {
+                    **dict(results_payload),
+                    "busy_runtime_state": busy_payload,
+                },
+            }
 
-    runtime_state: dict[str, Any] = {
+    runtime_state: JsonDict = {
         "_runtime_status_path": str(runtime_status_path),
         "run_id": str(out["run_id"]),
         "trace_id": str(trace_id),
@@ -1435,7 +1456,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         "status": "running",
         "phase": "initializing",
         "started_at": out["generated_at"],
-        "request": dict(out["request"]),
+        "request": dict(request_payload),
         "effective_plan_root": str(effective_plan_root).replace("\\", "/"),
         "progress": {},
         "facts_only": True,
@@ -1444,7 +1465,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
 
     try:
         trading_days = _load_trading_days(start_date=str(request.start_date), end_date=str(request.end_date))
-        out["results"]["trading_days"] = {
+        results_payload["trading_days"] = {
             "count": int(len(trading_days)),
             "first": trading_days[0],
             "last": trading_days[-1],
@@ -1453,9 +1474,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         }
 
         if current_incumbents_snapshot is not None:
-            out["results"]["current_incumbents_snapshot"] = current_incumbents_snapshot
+            results_payload["current_incumbents_snapshot"] = current_incumbents_snapshot
             incumbent_issues = _validate_current_incumbents(current_incumbents_snapshot)
-            out["results"]["current_incumbents_validation"] = {
+            results_payload["current_incumbents_validation"] = {
                 "status": "ok" if not incumbent_issues else "error",
                 "issues": incumbent_issues,
                 "facts_only": True,
@@ -1471,7 +1492,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             trading_days=trading_days,
             trader_types=trader_types,
         )
-        out["results"]["plan_coverage_before"] = coverage_before
+        results_payload["plan_coverage_before"] = coverage_before
 
         runtime_state["phase"] = "preparing_plan_artifacts"
         runtime_state["progress"] = {
@@ -1481,7 +1502,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
         }
         _write_runtime_state(runtime_state)
 
-        backfill_summary: dict[str, Any]
+        backfill_summary: JsonDict
         if replay_mode == "rebuild_missing_artifacts" and not bool(request.dry_run):
             backfill_result = backfill_missing_trader_plans(
                 plan_root=str(effective_plan_root).replace("\\", "/"),
@@ -1550,15 +1571,15 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                 replay_mode=replay_mode,
                 dry_run=bool(request.dry_run),
             )
-        out["results"]["backfill"] = backfill_summary
+        results_payload["backfill"] = backfill_summary
 
         coverage_after = _inspect_plan_coverage(
             plan_root=effective_plan_root,
             trading_days=trading_days,
             trader_types=trader_types,
         )
-        out["results"]["plan_coverage_after"] = coverage_after
-        out["results"]["fairness_window_qualification"] = _build_fairness_window_qualification(
+        results_payload["plan_coverage_after"] = coverage_after
+        results_payload["fairness_window_qualification"] = _build_fairness_window_qualification(
             alignment_mode=alignment_mode,
             window_sampling=window_sampling,
             horizons=horizons,
@@ -1570,7 +1591,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             for day_str in trading_days
             if _plan_exists_for_all_traders(plan_root=effective_plan_root, as_of=day_str, trader_types=trader_types)
         ]
-        out["results"]["effective_plan_days"] = {
+        results_payload["effective_plan_days"] = {
             "count": int(len(complete_days)),
             "sample": list(complete_days[:10]),
             "last": complete_days[-1] if complete_days else None,
@@ -1589,29 +1610,29 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
             _write_report_artifacts(report=out, request=request)
             return out
 
-        if replay_mode == "historical_artifacts_only" and int(coverage_after.get("missing_days_union_count") or 0) > 0:
+        if replay_mode == "historical_artifacts_only" and _int_or_zero(coverage_after.get("missing_days_union_count")) > 0:
             out["status"] = "error"
             out["reason"] = "historical_artifacts_missing_plan_days"
-            out["results"]["selected_window_ends"] = []
+            results_payload["selected_window_ends"] = []
             _write_report_artifacts(report=out, request=request)
             return out
 
         selected_window_ends = [complete_days[-1]] if window_sampling == "latest_only" else _pick_weekly_window_ends(complete_days)
-        out["results"]["selected_window_ends"] = list(selected_window_ends)
+        results_payload["selected_window_ends"] = list(selected_window_ends)
 
         if bool(request.dry_run):
             out["status"] = "dry_run"
         elif bool(request.prepare_only):
             out["status"] = "prepare_only"
             out["reason"] = "prepare_only_stop_after_plan_artifacts"
-            out["results"]["prepare_only"] = {
+            results_payload["prepare_only"] = {
                 "status": "ok",
                 "selected_window_ends": list(selected_window_ends),
                 "effective_plan_root": str(effective_plan_root).replace("\\", "/"),
                 "facts_only": True,
             }
         else:
-            replay_items: list[dict[str, Any]] = []
+            replay_items: JsonRows = []
             latest_write_day = selected_window_ends[-1] if selected_window_ends else None
             resumed_items = (
                 _load_resume_items(request_fingerprint=request_fingerprint, history_dir=out_hist_dir)
@@ -1639,7 +1660,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                             "window_end": str(window_end),
                             "status": str(resumed.get("status") or "ok"),
                             "summary": resumed.get("summary"),
-                            "artifacts": dict(resumed.get("artifacts") or {}),
+                            "artifacts": _dict_or_empty(resumed.get("artifacts")),
                             "resumed": True,
                         }
                     )
@@ -1700,7 +1721,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                 }
                 _write_runtime_state(runtime_state)
 
-            out["results"]["offline_eval_replay"] = {
+            results_payload["offline_eval_replay"] = {
                 "mode": window_sampling,
                 "alignment_mode": alignment_mode,
                 "items": replay_items,
@@ -1713,9 +1734,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                 out["status"] = "partial_error"
             if request.refresh_derived and request.write_reports:
                 if runtime_channel == DEFAULT_RUNTIME_CHANNEL:
-                    out["results"]["derived_refresh"] = _refresh_derived_reports()
+                    results_payload["derived_refresh"] = _refresh_derived_reports()
                 else:
-                    out["results"]["derived_refresh"] = {
+                    results_payload["derived_refresh"] = {
                         "status": "skipped",
                         "reason": "research_runtime_channel_cannot_refresh_official_derived_reports",
                         "runtime_channel": runtime_channel,
@@ -1736,14 +1757,13 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> di
                     write=True,
                     write_global_last=(runtime_channel == DEFAULT_RUNTIME_CHANNEL),
                 )
-                out["results"]["profit_path_diagnostics"] = {
+                profit_artifacts = _dict_or_empty(profit_diag.get("artifacts"))
+                results_payload["profit_path_diagnostics"] = {
                     "status": str(profit_diag.get("status") or "ok"),
-                    "scene_last_path": str(
-                        ((profit_diag.get("artifacts") or {}).get("scene_last_path")) or ""
-                    ),
+                    "scene_last_path": str(profit_artifacts.get("scene_last_path") or ""),
                 }
             except DERIVED_REPORT_BEST_EFFORT_EXCEPTIONS as exc:
-                out["results"]["profit_path_diagnostics"] = {
+                results_payload["profit_path_diagnostics"] = {
                     "status": "error",
                     "error": str(exc),
                 }
@@ -1826,12 +1846,12 @@ def _kwargs_int_list(kwargs: dict[str, object], key: str) -> list[int] | None:
     return out
 
 
-def _kwargs_optional_dict(kwargs: dict[str, object], key: str) -> dict[str, Any] | None:
+def _kwargs_optional_dict(kwargs: dict[str, object], key: str) -> JsonDict | None:
     value = kwargs.get(key)
     return dict(value) if isinstance(value, dict) else None
 
 
-def generate_production_aligned_replay_report(**kwargs: object) -> dict[str, Any]:
+def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
     allowed_keys = {
         "start_date",
         "end_date",

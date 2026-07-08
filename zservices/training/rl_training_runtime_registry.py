@@ -10,13 +10,15 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol, cast
 
 from share.types.core.base_enums import AuditLevel
 from share.utils.runtime_parse_utils import read_json_dict
 from zinfra.base.audit import AuditAction
+
+JsonDict = dict[str, object]
 
 
 class _SupportsRelease(Protocol):
@@ -35,7 +37,7 @@ class _AuditLogger(Protocol):
 
 
 class _CompletedManifest(Protocol):
-    metadata: dict[str, Any]
+    metadata: JsonDict
     finished_at_utc: str | None
 
 
@@ -47,15 +49,15 @@ def _build_bootstrap_incumbent_registry_path(runtime_dir: Path) -> Path:
     return runtime_dir / "trader_rl_bootstrap_incumbent_registry.json"
 
 
-def _empty_incumbent_registry_payload() -> dict[str, Any]:
+def _empty_incumbent_registry_payload() -> JsonDict:
     return {"schema_version": 1, "updated_at_utc": None, "incumbents": {}}
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> JsonDict:
+    return cast(JsonDict, value) if isinstance(value, dict) else {}
 
 
-def _load_incumbent_registry_payload(path: Path) -> dict[str, Any]:
+def _load_incumbent_registry_payload(path: Path) -> JsonDict:
     payload = read_json_dict(path)
     if isinstance(payload, dict):
         payload.setdefault("schema_version", 1)
@@ -64,26 +66,26 @@ def _load_incumbent_registry_payload(path: Path) -> dict[str, Any]:
     return _empty_incumbent_registry_payload()
 
 
-def _load_incumbent_registry(path: Path) -> dict[str, Any]:
+def _load_incumbent_registry(path: Path) -> JsonDict:
     return _load_incumbent_registry_payload(path)
 
 
-def _load_bootstrap_incumbent_registry(path: Path) -> dict[str, Any]:
+def _load_bootstrap_incumbent_registry(path: Path) -> JsonDict:
     return _load_incumbent_registry_payload(path)
 
 
-def _write_registry_json_atomic(path: Path, payload: dict[str, Any]) -> None:
+def _write_registry_json_atomic(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
 
 
-def _write_incumbent_registry(path: Path, payload: dict[str, Any]) -> None:
+def _write_incumbent_registry(path: Path, payload: Mapping[str, object]) -> None:
     _write_registry_json_atomic(path, payload)
 
 
-def _write_bootstrap_incumbent_registry(path: Path, payload: dict[str, Any]) -> None:
+def _write_bootstrap_incumbent_registry(path: Path, payload: Mapping[str, object]) -> None:
     _write_registry_json_atomic(path, payload)
 
 
@@ -120,9 +122,9 @@ def _emit_registry_write_gate_audit(
     *,
     trader_type: str,
     artifact_id: str,
-    promotion_decision: dict[str, Any] | None,
-    challenger_summary: dict[str, Any] | None,
-    registry_write_gate: dict[str, Any] | None,
+    promotion_decision: Mapping[str, object] | None,
+    challenger_summary: Mapping[str, object] | None,
+    registry_write_gate: Mapping[str, object] | None,
     audit_logger_obj: _AuditLogger,
     generate_trace_id_fn: Callable[[], str],
     diagnostic_exceptions: tuple[type[BaseException], ...],
@@ -174,33 +176,33 @@ def _publish_completed_incumbent_and_serving_snapshots(
     runtime_dir: Path,
     run_dir: Path,
     manifest: _CompletedManifest,
-    runtime_metadata: dict[str, Any],
+    runtime_metadata: JsonDict,
     trader_type: str,
     as_of_date: str,
     artifact_id: str,
     registry_write_enabled: bool,
-    compatibility_signature: dict[str, Any],
-    challenger_compare_summary: dict[str, Any],
+    compatibility_signature: Mapping[str, object],
+    challenger_compare_summary: Mapping[str, object],
     challenger_compare_score: float,
-    promotion_decision: dict[str, Any],
-    evaluate_registry_write_gate_fn: Callable[..., dict[str, Any]],
+    promotion_decision: Mapping[str, object],
+    evaluate_registry_write_gate_fn: Callable[..., JsonDict],
     build_incumbent_registry_path_fn: Callable[[Path], Path],
     build_bootstrap_incumbent_registry_path_fn: Callable[[Path], Path],
     build_incumbent_registry_lock_path_fn: Callable[[Path], Path],
     build_bootstrap_incumbent_registry_lock_path_fn: Callable[[Path], Path],
     acquire_runtime_process_lock_with_retry_fn: Callable[..., _SupportsRelease],
-    load_incumbent_registry_fn: Callable[[Path], dict[str, Any]],
-    load_bootstrap_incumbent_registry_fn: Callable[[Path], dict[str, Any]],
-    write_incumbent_registry_fn: Callable[[Path, dict[str, Any]], None],
-    write_bootstrap_incumbent_registry_fn: Callable[[Path, dict[str, Any]], None],
-    build_incumbent_registry_entry_payload_fn: Callable[..., dict[str, Any]],
+    load_incumbent_registry_fn: Callable[[Path], JsonDict],
+    load_bootstrap_incumbent_registry_fn: Callable[[Path], JsonDict],
+    write_incumbent_registry_fn: Callable[[Path, Mapping[str, object]], None],
+    write_bootstrap_incumbent_registry_fn: Callable[[Path, Mapping[str, object]], None],
+    build_incumbent_registry_entry_payload_fn: Callable[..., JsonDict],
     emit_registry_write_gate_audit_fn: Callable[..., None],
-    sync_rl_serving_model_snapshots_for_trader_fn: Callable[..., dict[str, Any]],
-    build_serving_model_snapshots_metadata_fn: Callable[..., dict[str, Any]],
+    sync_rl_serving_model_snapshots_for_trader_fn: Callable[..., JsonDict],
+    build_serving_model_snapshots_metadata_fn: Callable[..., JsonDict],
     apply_serving_model_snapshots_metadata_fn: Callable[..., None],
     utc_now_iso_fn: Callable[[], str],
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> tuple[dict[str, Any], dict[str, Any] | None]:
+) -> tuple[JsonDict, JsonDict | None]:
     registry_write_gate = evaluate_registry_write_gate_fn(
         promotion_decision=dict(promotion_decision),
         challenger_summary=dict(challenger_compare_summary),

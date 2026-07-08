@@ -28,6 +28,8 @@ RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS = (
     IndexError,
 )
 
+JsonDict = dict[str, object]
+
 try:
     import gymnasium as gym
     from gymnasium import spaces
@@ -348,7 +350,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         self,
         *,
         target_symbol: str,
-    ) -> tuple[np.ndarray, dict[str, float], list[str]]:
+    ) -> tuple[np.ndarray, JsonDict, list[str]]:
         """Build the latest observation sample after reset fixed active symbols."""
         latest_start = min(
             max(0, int(len(self._get_or_create_symbol_env(sym).data)) - int(self._window_size))
@@ -1289,7 +1291,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             current_position_value = float(shares * current_price) if current_price > 0.0 else 0.0
             current_position_ratio = float(current_position_value / total_pv) if total_pv > 0.0 else 0.0
             runtime_risk_meta = _extract_runtime_risk_meta_from_env(env)
-            max_position_size = float(runtime_risk_meta.get("max_position_size") or 0.8)
+            max_position_size = _safe_float_default(runtime_risk_meta.get("max_position_size"), 0.8)
             target_bucket_id: int | None = None
             if self._uses_bucket_action_space():
                 action_bucket_id = int(bucket_actions[slot_idx]) if slot_idx < len(bucket_actions) else 0

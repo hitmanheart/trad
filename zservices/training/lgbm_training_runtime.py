@@ -15,7 +15,7 @@ import json
 import math
 import pickle
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -148,6 +148,9 @@ _STYLE_FIT_SHADOW_DEFAULT_ARTIFACT_PATH = "runtime_data/tmp/style_fit_shadow_rep
 _STYLE_FIT_SHADOW_PENDING_STATUS = "supervised_shadow_pending_refresh"
 _STABLE_ONLY_MARKET_HEAT_FEATURE_NAMES = ("relative_strength_20d", "volume_ratio_10d")
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 class _SharedDatasetRequestLike(Protocol):
     trader_type: str
@@ -158,11 +161,33 @@ class _SharedDatasetRequestLike(Protocol):
 
 
 class _EnsureStockBehaviorRangeReady(Protocol):
-    def __call__(self, *, start_date: str, end_date: str) -> dict[str, Any]: ...
+    def __call__(self, *, start_date: str, end_date: str) -> JsonDict: ...
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(k): v for k, v in value.items()} if isinstance(value, Mapping) else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _float_or_default(value: object, default: float) -> float:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return float(default)
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _int_or_default(value: object, default: int) -> int:
+    if not isinstance(value, (str, bytes, bytearray, SupportsInt, SupportsIndex)):
+        return int(default)
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 def _coerce_required_float(value: object, *, error_key: str) -> float:
@@ -242,11 +267,11 @@ def _compute_ranker_future_return_diagnostics(
     group_as_of_dates: list[str] | None = None,
     runtime_dir: str | Path | None = None,
     selection_ratio: float = 0.2,
-) -> dict[str, Any]:
+) -> JsonDict:
     if scores is None or not isinstance(scores, np.ndarray) or not group_sizes:
         return {}
     parts = dict(future_return_parts or {})
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "selection_policy": "pred_top20pct_vs_equal_weight_group_mean",
         "selection_ratio": float(selection_ratio),
     }
@@ -312,14 +337,14 @@ def _compute_ranker_future_return_diagnostics(
                     bucket["future_returns"].extend(float(x) for x in selected.tolist())
                     bucket["future_excess_returns"].extend(float(x - group_mean) for x in selected.tolist())
         if picked_returns:
-            horizon_payload: dict[str, Any] = {
+            horizon_payload: JsonDict = {
                 "future_return_mean": float(sum(picked_returns) / len(picked_returns)),
                 "future_return_count": int(len(picked_returns)),
                 "future_excess_return_vs_equal_weight_mean": float(sum(picked_excess_returns) / len(picked_excess_returns)),
                 "valid_group_count": int(valid_groups),
             }
             for slice_kind, grouped in slice_acc.items():
-                rows: list[dict[str, Any]] = []
+                rows: JsonRows = []
                 for slice_value, bucket in grouped.items():
                     future_vals = np.asarray(bucket.get("future_returns") or [], dtype=float)
                     excess_vals = np.asarray(bucket.get("future_excess_returns") or [], dtype=float)
@@ -403,31 +428,31 @@ def _split_scores_by_group_sizes(*, scores: np.ndarray, group_sizes: list[int]) 
     return out
 
 
-def _extract_label_distribution_by_trader(ds_by_trader: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
+def _extract_label_distribution_by_trader(ds_by_trader: Mapping[str, object]) -> JsonDict:
+    out: JsonDict = {}
     for trader_type, payload in dict(ds_by_trader or {}).items():
-        if not isinstance(payload, dict):
+        if not isinstance(payload, Mapping):
             continue
-        out[str(trader_type)] = dict(payload.get("label_distribution_by_split") or {})
+        out[str(trader_type)] = _dict_or_empty(payload.get("label_distribution_by_split"))
     return out
 
 
-def _extract_market_state_slice_diagnostics_by_trader(models: list[dict[str, Any]]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
+def _extract_market_state_slice_diagnostics_by_trader(models: Sequence[Mapping[str, object]]) -> JsonDict:
+    out: JsonDict = {}
     for item in list(models or []):
-        if not isinstance(item, dict):
+        if not isinstance(item, Mapping):
             continue
         trader_type = str(item.get("trader_type") or "").strip()
         if not trader_type:
             continue
         future_diag = _dict_or_empty(item.get("future_return_diagnostics"))
-        trader_out: dict[str, Any] = {}
+        trader_out: JsonDict = {}
         for split, split_payload in future_diag.items():
-            if not isinstance(split_payload, dict):
+            if not isinstance(split_payload, Mapping):
                 continue
-            split_out: dict[str, Any] = {}
+            split_out: JsonDict = {}
             for horizon_key, horizon_payload in split_payload.items():
-                if not isinstance(horizon_payload, dict):
+                if not isinstance(horizon_payload, Mapping):
                     continue
                 slice_payload = {
                     str(k): v
@@ -512,7 +537,7 @@ def _resolve_lgbm_training_max_date(
 
 
 
-def _default_lgbm_ranker_hyperparams() -> dict[str, Any]:
+def _default_lgbm_ranker_hyperparams() -> JsonDict:
     return {
         "objective": "lambdarank",
         "n_estimators": 400,
@@ -524,10 +549,10 @@ def _default_lgbm_ranker_hyperparams() -> dict[str, Any]:
     }
 
 
-def _resolve_lgbm_ranker_hyperparams(raw_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
+def _resolve_lgbm_ranker_hyperparams(raw_overrides: Mapping[str, object] | None = None) -> JsonDict:
     params = _default_lgbm_ranker_hyperparams()
     overrides = dict(raw_overrides or {})
-    normalized: dict[str, Any] = {}
+    normalized: JsonDict = {}
 
     def _read_float(key: str, *, min_inclusive: float | None = None, max_inclusive: float | None = None) -> None:
         if key not in overrides:
@@ -563,7 +588,7 @@ def _resolve_lgbm_ranker_hyperparams(raw_overrides: dict[str, Any] | None = None
     _read_float("feature_fraction", min_inclusive=0.05, max_inclusive=1.0)
 
     if "feature_fraction" in normalized:
-        params["colsample_bytree"] = float(normalized["feature_fraction"])
+        params["colsample_bytree"] = _float_or_default(normalized.get("feature_fraction"), 0.9)
     for key in ("learning_rate", "num_leaves", "max_depth", "min_child_samples"):
         if key in normalized:
             params[key] = normalized[key]
@@ -572,10 +597,10 @@ def _resolve_lgbm_ranker_hyperparams(raw_overrides: dict[str, Any] | None = None
 
 def _apply_lgbm_label_spec_overrides(
     *,
-    label_spec: dict[str, Any],
-    raw_label_overrides: dict[str, Any],
-) -> dict[str, Any]:
-    normalized_label_overrides: dict[str, Any] = {}
+    label_spec: JsonDict,
+    raw_label_overrides: Mapping[str, object],
+) -> JsonDict:
+    normalized_label_overrides: JsonDict = {}
     label_family_override = str(raw_label_overrides.get("label_family") or "").strip()
     if label_family_override:
         label_spec["label_family"] = label_family_override
@@ -612,7 +637,7 @@ def _resolve_lgbm_cost_assumptions() -> tuple[float, float, str]:
         raise LGBMCostAssumptionError(f"lgbm_cost_assumptions_missing:{exc}") from exc
 
 
-def _build_lgbm_ranker_formal_context() -> dict[str, Any]:
+def _build_lgbm_ranker_formal_context() -> JsonDict:
     feature_contract = _resolve_lgbm_ranker_feature_contract()
     return {
         "entry_delay_days": 1,
@@ -699,8 +724,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     except LGBMCostAssumptionError as exc:
         return {"success": False, "error": str(exc), "models": []}
     formal_context = _build_lgbm_ranker_formal_context()
-    entry_delay_days = int(formal_context["entry_delay_days"])
-    TRADER_HORIZON = dict(formal_context["trader_horizon_days"])
+    entry_delay_days = _int_or_default(formal_context.get("entry_delay_days"), 1)
+    TRADER_HORIZON = {
+        str(k): _int_or_default(v, 5)
+        for k, v in _dict_or_empty(formal_context.get("trader_horizon_days")).items()
+    }
     target_encoding = str(formal_context["target_encoding"])
     design_version = str(formal_context["design_version"])
     try:
@@ -714,8 +742,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     label_family_version = str(formal_context["label_family_version"])
     feature_cols = list(feature_contract["feature_cols"])
     feature_contract_source = str(feature_contract["feature_contract_source"])
-    _BASE_V2_FEATURE_COLS = tuple(formal_context["base_v2_feature_cols"])
-    _MIN_NEW_FEATURE_NON_NAN_RATIO = float(formal_context["min_new_feature_non_nan_ratio"])
+    _BASE_V2_FEATURE_COLS: tuple[str, ...] = tuple(str(x) for x in _list_or_empty(formal_context.get("base_v2_feature_cols")))
+    _MIN_NEW_FEATURE_NON_NAN_RATIO = _float_or_default(formal_context.get("min_new_feature_non_nan_ratio"), 0.50)
 
     trader_types = _normalize_lgbm_trader_types(trader_types)
 
@@ -740,7 +768,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     feature_supply_registry = get_stock_selection_feature_supply_registry(
         feature_set_version=feature_set_version,
     )
-    effective_feature_scope_spec_by_trader = feature_scope_spec_by_trader
+    effective_feature_scope_spec_by_trader: Mapping[str, object] | None = feature_scope_spec_by_trader
     if (
         feature_set_version in {
             STOCK_SELECTION_FEATURES_V11_STRUCTURE_STABLE_HEAT,
@@ -855,7 +883,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     }
     paired_control_target_traders = _detect_paired_control_target_traders(
         trader_types=list(trader_types),
-        feature_scope_tracking=feature_scope_tracking,
+        feature_scope_tracking=dict(feature_scope_tracking),
         normalized_label_spec_overrides_by_trader=raw_label_change_hints_by_trader,
         paired_control_role=paired_control_role,
     )
@@ -879,11 +907,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     baseline_quality_payload = _dict_or_empty((baseline_bundle or {}).get("quality_payload"))
     baseline_models_by_trader = {
         str(item.get("trader_type") or ""): dict(item)
-        for item in list(baseline_manifest.get("models") or [])
-        if isinstance(item, dict) and str(item.get("trader_type") or "").strip()
+        for item in _list_or_empty(baseline_manifest.get("models"))
+        if isinstance(item, Mapping) and str(item.get("trader_type") or "").strip()
     }
-    baseline_ds_by_trader = dict(baseline_manifest.get("dataset_stats_by_trader") or {})
-    baseline_quality_by_trader = dict(baseline_quality_payload.get("by_trader") or {})
+    baseline_ds_by_trader = _dict_or_empty(baseline_manifest.get("dataset_stats_by_trader"))
+    baseline_quality_by_trader = _dict_or_empty(baseline_quality_payload.get("by_trader"))
     missing_frozen_traders = [
         trader_type
         for trader_type in paired_control_frozen_traders
@@ -944,8 +972,14 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         embargo_days = int(entry_delay_days + horizon_days)
 
         # K7 windows (month-based) + test end clamped to local max date.
-        trader_scope = dict((feature_scope_tracking.get("feature_scope_details_by_trader") or {}).get(tt) or {})
-        trader_feature_cols = list(trader_scope.get("feature_cols") or feature_cols)
+        feature_scope_details_by_trader = feature_scope_tracking.get("feature_scope_details_by_trader") or {}
+        trader_scope = dict(feature_scope_details_by_trader.get(tt) or {})
+        trader_feature_cols_value = trader_scope.get("feature_cols")
+        trader_feature_cols = (
+            [str(item) for item in trader_feature_cols_value]
+            if isinstance(trader_feature_cols_value, (list, tuple))
+            else list(feature_cols)
+        )
         cfg = SSOTRankerDatasetConfig(
             label_version=label_version,
             label_family=label_family,
@@ -1089,6 +1123,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             paired_control_run_id=paired_control_run_id,
             requests=group_requests,
         )
+        group_parts: dict[str, Any]
+        group_stats: dict[str, Any]
         if cache_hit is not None:
             group_parts, group_stats, cache_event = cache_hit
             shared_dataset_build_reuse["group_hits"].append(dict(cache_event))
@@ -1137,8 +1173,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                         runtime_dir=Path(runtime_dir),
                         paired_control_run_id=paired_control_run_id,
                         requests=group_requests,
-                        parts_by_trader=group_parts,
-                        stats_by_trader=group_stats,
+                        parts_by_trader=cast(dict[str, object], group_parts),
+                        stats_by_trader=cast(dict[str, object], group_stats),
                     )
                     if isinstance(cache_write, dict):
                         shared_dataset_build_reuse["group_writes"].append(dict(cache_write))
@@ -1148,18 +1184,18 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     shared_dataset_build_reuse["miss_group_count"] = int(len(shared_dataset_build_reuse["group_misses"]))
     shared_dataset_build_reuse["written_group_count"] = int(len(shared_dataset_build_reuse["group_writes"]))
 
-    def _train_one(*, trader_type: str, trader_index: int) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any]]:
+    def _train_one(*, trader_type: str, trader_index: int) -> tuple[JsonDict, JsonDict | None, JsonDict]:
         tt = str(trader_type or "").lower().strip() or "stable"
-        spec = dict(trader_runtime_specs.get(tt) or {})
+        spec = _dict_or_empty(trader_runtime_specs.get(tt))
         cfg = spec.get("cfg")
         label_version = str(spec.get("label_version") or "")
         label_family = str(spec.get("label_family") or "raw_return_v1")
-        label_epsilon = float(spec.get("label_epsilon") or risk_adjusted_epsilon)
-        tail_risk_threshold = float(spec.get("tail_risk_threshold") or 0.08)
-        horizon_days = int(spec.get("horizon_days") or TRADER_HORIZON.get(tt, 5))
-        label_spec = dict(spec.get("label_spec") or {})
+        label_epsilon = _float_or_default(spec.get("label_epsilon"), float(risk_adjusted_epsilon))
+        tail_risk_threshold = _float_or_default(spec.get("tail_risk_threshold"), 0.08)
+        horizon_days = _int_or_default(spec.get("horizon_days"), int(TRADER_HORIZON.get(tt, 5)))
+        label_spec = _dict_or_empty(spec.get("label_spec"))
         ds_stats = shared_stats_by_trader.get(tt)
-        shared_parts = dict(shared_parts_by_trader.get(tt) or {})
+        shared_parts = _dict_or_empty(shared_parts_by_trader.get(tt))
         parts_X = _array_parts_or_empty(shared_parts.get("parts_X"))
         parts_y = _array_parts_or_empty(shared_parts.get("parts_y"))
         group_sizes = _int_list_parts_or_empty(shared_parts.get("group_sizes"))
@@ -1175,7 +1211,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     "label_family": label_family,
                     "horizon_days": int(horizon_days),
                 },
-                ds_stats if isinstance(ds_stats, dict) else None,
+                _dict_or_empty(ds_stats) if isinstance(ds_stats, Mapping) else None,
                 {},
             )
 
@@ -1189,7 +1225,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             label_version=str(label_version),
             label_family=str(label_family),
             horizon_days=int(horizon_days),
-            ds_stats=ds_stats if isinstance(ds_stats, dict) else None,
+            ds_stats=_dict_or_empty(ds_stats) if isinstance(ds_stats, Mapping) else None,
             sample_time_decay_enabled=bool(sample_time_decay_enabled),
             sample_time_decay_half_life_days=int(sample_time_decay_half_life_days),
             sample_time_decay_weight_min=float(sample_time_decay_weight_min),
@@ -1204,22 +1240,22 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         )
         if not bool(prepared_inputs.get("success")):
             return (
-                dict(prepared_inputs.get("model") or {}),
-                prepared_inputs.get("ds_stats") if isinstance(prepared_inputs.get("ds_stats"), dict) else None,
+                _dict_or_empty(prepared_inputs.get("model")),
+                _dict_or_empty(prepared_inputs.get("ds_stats")) if isinstance(prepared_inputs.get("ds_stats"), Mapping) else None,
                 {},
             )
         X_train = np.asarray(prepared_inputs["X_train"], dtype=float)
         y_train = np.asarray(prepared_inputs["y_train"], dtype=int)
-        g_train = list(prepared_inputs["g_train"])
+        g_train = [_int_or_default(x, 0) for x in _list_or_empty(prepared_inputs.get("g_train"))]
         X_val = np.asarray(prepared_inputs["X_val"], dtype=float)
         y_val = np.asarray(prepared_inputs["y_val"], dtype=int)
-        g_val = list(prepared_inputs["g_val"])
-        effective_feature_cols = list(prepared_inputs["effective_feature_cols"])
-        effective_parts_X = dict(prepared_inputs["effective_parts_X"])
+        g_val = [_int_or_default(x, 0) for x in _list_or_empty(prepared_inputs.get("g_val"))]
+        effective_feature_cols = [str(x) for x in _list_or_empty(prepared_inputs.get("effective_feature_cols"))]
+        effective_parts_X = _array_parts_or_empty(prepared_inputs.get("effective_parts_X"))
         w_train = prepared_inputs.get("w_train")
         w_val = prepared_inputs.get("w_val")
-        dataset_weight_summary = dict(prepared_inputs.get("dataset_weight_summary") or {})
-        data_quality = dict(prepared_inputs.get("data_quality") or {})
+        dataset_weight_summary = _dict_or_empty(prepared_inputs.get("dataset_weight_summary"))
+        data_quality = _dict_or_empty(prepared_inputs.get("data_quality"))
 
         fit_started_at = time.time()
         total_elapsed_before_fit = max(0.0, float(fit_started_at - total_started_at))
@@ -1246,7 +1282,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "val_group_count": int(len(g_val)),
             }
         )
-        model = LGBMRanker(**_resolve_lgbm_ranker_hyperparams(lgbm_ranker_overrides))
+        model = LGBMRanker(**cast(Any, _resolve_lgbm_ranker_hyperparams(lgbm_ranker_overrides)))
         model.fit(
             X_train,
             y_train,
@@ -1297,9 +1333,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             compute_future_return_diagnostics_fn=_compute_ranker_future_return_diagnostics,
             model_diagnostic_exceptions=LGBM_RUNTIME_MODEL_DIAGNOSTIC_EXCEPTIONS,
         )
-        ranking_metrics = dict(diagnostics.get("ranking_metrics") or {})
-        future_return_diagnostics = dict(diagnostics.get("future_return_diagnostics") or {})
-        quality_payload = dict(diagnostics.get("quality_payload") or {})
+        ranking_metrics = _dict_or_empty(diagnostics.get("ranking_metrics"))
+        future_return_diagnostics = _dict_or_empty(diagnostics.get("future_return_diagnostics"))
+        quality_payload = _dict_or_empty(diagnostics.get("quality_payload"))
 
         model_path = out_dir / f"{tt}__{job_id}.pkl"
         artifact_payload = _build_lgbm_ranker_model_artifact_payload(
@@ -1312,7 +1348,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             resolved_training_profile_id=str(resolved_training_profile_id),
             training_profile_source=str(training_profile_source),
             training_parameter_snapshot=dict(training_parameter_snapshot),
-            ds_stats=ds_stats if isinstance(ds_stats, dict) else None,
+            ds_stats=_dict_or_empty(ds_stats) if isinstance(ds_stats, Mapping) else None,
             label_version=str(label_version),
             label_family=str(label_family),
             risk_adjusted_label=bool(risk_adjusted_label),
@@ -1329,7 +1365,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             test_group_count=int(len(group_sizes["test"])),
             ranking_metrics=dict(ranking_metrics),
             future_return_diagnostics=dict(future_return_diagnostics),
-            data_quality=dict(data_quality) if isinstance(data_quality, dict) else {},
+            data_quality=dict(data_quality) if isinstance(data_quality, Mapping) else {},
             dataset_weight_summary=dict(dataset_weight_summary),
         )
         with model_path.open("wb") as f:
@@ -1376,28 +1412,28 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         )
         return (
             model_result,
-            ds_stats if isinstance(ds_stats, dict) else None,
+            _dict_or_empty(ds_stats) if isinstance(ds_stats, Mapping) else None,
             quality_payload,
         )
 
-    models: list[dict[str, Any]] = []
-    ds_by_trader: dict[str, Any] = {}
-    quality_inputs_by_trader: dict[str, dict[str, Any]] = {}
+    models: JsonRows = []
+    ds_by_trader: dict[str, JsonDict] = {}
+    quality_inputs_by_trader: dict[str, JsonDict] = {}
     for idx, tt in enumerate(list(trader_types), start=1):
         if str(tt) in set(paired_control_frozen_traders):
-            models.append(dict(baseline_models_by_trader.get(str(tt)) or {}))
-            if isinstance(baseline_ds_by_trader.get(str(tt)), dict):
-                ds_by_trader[str(tt)] = dict(baseline_ds_by_trader.get(str(tt)) or {})
+            models.append(_dict_or_empty(baseline_models_by_trader.get(str(tt))))
+            if isinstance(baseline_ds_by_trader.get(str(tt)), Mapping):
+                ds_by_trader[str(tt)] = _dict_or_empty(baseline_ds_by_trader.get(str(tt)))
             continue
         m, ds_stats, quality_inputs = _train_one(trader_type=str(tt), trader_index=int(idx))
         models.append(dict(m))
-        if isinstance(ds_stats, dict):
+        if isinstance(ds_stats, Mapping):
             ds_by_trader[str(tt)] = ds_stats
-        if isinstance(quality_inputs, dict) and quality_inputs:
+        if isinstance(quality_inputs, Mapping) and quality_inputs:
             quality_inputs_by_trader[str(tt)] = dict(quality_inputs)
     label_distribution_by_trader = _extract_label_distribution_by_trader(ds_by_trader)
     market_state_slice_diagnostics_by_trader = _extract_market_state_slice_diagnostics_by_trader(models)
-    data_quality_alerts: list[dict[str, Any]] = []
+    data_quality_alerts: JsonRows = []
     for model_entry in models:
         if not isinstance(model_entry, dict):
             continue
@@ -1453,14 +1489,14 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         window_cfg=dict(window_cfg),
         training_parameter_snapshot=dict(training_parameter_snapshot),
         stock_behavior_preflight=dict(stock_behavior_preflight),
-        ds_by_trader=ds_by_trader,
+        ds_by_trader=cast(JsonDict, dict(ds_by_trader)),
         label_distribution_by_trader=dict(label_distribution_by_trader),
         market_state_slice_diagnostics_by_trader=dict(market_state_slice_diagnostics_by_trader),
         feature_scope_tracking=dict(feature_scope_tracking),
         shared_dataset_build_reuse=dict(shared_dataset_build_reuse),
         normalized_label_spec_overrides_by_trader=dict(normalized_label_spec_overrides_by_trader),
-        quality_inputs_by_trader=dict(quality_inputs_by_trader),
-        baseline_quality_by_trader=dict(baseline_quality_by_trader),
+        quality_inputs_by_trader=cast(JsonDict, dict(quality_inputs_by_trader)),
+        baseline_quality_by_trader=cast(JsonDict, dict(baseline_quality_by_trader)),
         baseline_quality_payload=baseline_quality_payload,
         data_quality_alerts=list(data_quality_alerts),
         build_quality_snapshot_from_ranker_parts=build_stock_selection_quality_snapshot_from_ranker_parts,

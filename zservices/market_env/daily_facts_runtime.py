@@ -17,7 +17,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol, SupportsFloat, SupportsIndex, SupportsInt
+from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt
 
 import numpy as np
 import pandas as pd
@@ -67,7 +67,7 @@ class _MarketEnvDailyFactsServiceProtocol(Protocol):
 
     def _normalize_probability_distribution(
         self,
-        probability_distribution: Mapping[Any, Any] | None,
+        probability_distribution: Mapping[MarketEnvironment, object] | None,
         *,
         preferred_env: object | None = None,
     ) -> dict[MarketEnvironment, float]: ...

@@ -9,7 +9,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
-from zservices.trading.trading_plan_generation_shared import build_plan_metadata, safe_float
+from zservices.trading.trading_plan_generation_shared import (
+    AttachContractValidation,
+    JsonDict,
+    build_plan_metadata,
+    safe_float,
+)
 
 if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_shared import _CostModelConfigLike
@@ -607,7 +612,7 @@ def _build_held_add_experiment_full_plan(
     build_signals_summary_func: Callable[..., Any],
     build_plan_summary_func: Callable[..., Any],
     to_jsonable_func: Callable[[object], Any],
-    attach_contract_validation_func: Callable[[dict[str, Any]], object],
+    attach_contract_validation_func: AttachContractValidation,
 ) -> dict[str, Any]:
     held_add_experiment_full_plan = {
         "plan_metadata": build_plan_metadata(
@@ -649,7 +654,7 @@ def _build_held_add_experiment_full_plan(
     jsonable_plan = to_jsonable_func(held_add_experiment_full_plan)
     if isinstance(jsonable_plan, dict):
         held_add_experiment_full_plan = dict(jsonable_plan)
-    attach_contract_validation_func(held_add_experiment_full_plan)
+    attach_contract_validation_func(cast(JsonDict, held_add_experiment_full_plan))
     return held_add_experiment_full_plan
 
 

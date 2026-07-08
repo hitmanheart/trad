@@ -9,7 +9,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from collections.abc import Mapping
+from typing import Protocol
 
 import numpy as np
 from gymnasium import spaces
@@ -39,6 +40,7 @@ _SEAT_ACTION_SPACE_PROJECTION_MODE = "target_position_ratio_v1"
 _CONTINUOUS_ACTION_EDGE_EPSILON = 0.05
 _DEFAULT_SEAT_SYMBOL_COUNT = 8
 _SEAT_TARGET_POSITION_BUCKETS: tuple[float, ...] = (0.0, 0.25, 0.5, 0.75, 1.0)
+JsonDict = dict[str, object]
 _SEAT_SUMMARY_FEATURE_NAMES: tuple[str, ...] = (
     "seat_cash_ratio",
     "seat_total_position_ratio",
@@ -262,6 +264,21 @@ def _normalize_shape_tuple(shape: _HasShape | tuple[int, ...] | list[int] | None
     return tuple(int(x) for x in raw_shape)
 
 
+def _int_or_default(value: object, default: int = 0) -> int:
+    try:
+        if value is None or value == "":
+            return int(default)
+        if not isinstance(value, (str, bytes, bytearray, int, float, np.integer, np.floating)):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _tuple_from_shape_payload(value: object) -> tuple[object, ...]:
+    return tuple(value) if isinstance(value, (list, tuple)) else ()
+
+
 def _normalize_seat_target_position_buckets(raw: object) -> tuple[float, ...]:
     default_buckets = tuple(float(x) for x in _SEAT_TARGET_POSITION_BUCKETS)
     if not isinstance(raw, (list, tuple)):
@@ -324,9 +341,9 @@ def _build_action_space_identity(
     env_family: str | None,
     action_space_family: str | None = None,
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
-    bucket_action_usage: dict[str, Any] | None = None,
-    continuous_action_usage: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    bucket_action_usage: Mapping[str, object] | None = None,
+    continuous_action_usage: Mapping[str, object] | None = None,
+) -> JsonDict:
     family = _normalize_env_family_id(env_family)
     usage = bucket_action_usage if isinstance(bucket_action_usage, dict) else {}
     continuous_usage = continuous_action_usage if isinstance(continuous_action_usage, dict) else {}
@@ -424,10 +441,10 @@ def _build_action_space_identity(
 
 
 def _resolve_action_space_family(
-    meta: dict[str, Any] | None,
+    meta: Mapping[str, object] | None,
     *,
     env_family: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     meta = meta if isinstance(meta, dict) else {}
     family = _normalize_action_space_family_id(
         meta.get("action_space_family"),
@@ -443,11 +460,11 @@ def _resolve_action_space_family(
 def _build_observation_runtime_consistency_entry(
     *,
     stage: str,
-    observation_contract: dict[str, Any],
+    observation_contract: Mapping[str, object],
     observation_shape: _HasShape | tuple[int, ...] | list[int] | None,
     source: str,
-) -> dict[str, Any]:
-    expected_feature_count = int(observation_contract.get("feature_count") or 0)
+) -> JsonDict:
+    expected_feature_count = _int_or_default(observation_contract.get("feature_count"), 0)
     shape_tuple = _normalize_shape_tuple(observation_shape)
     actual_feature_count = int(shape_tuple[0]) if len(shape_tuple) == 1 else None
     status = "ok" if expected_feature_count > 0 and actual_feature_count == expected_feature_count else "mismatch"
@@ -464,9 +481,9 @@ def _build_observation_runtime_consistency_entry(
 def _assert_env_matches_observation_contract(
     *,
     stage: str,
-    observation_contract: dict[str, Any],
+    observation_contract: Mapping[str, object],
     env: _ObservationEnvLike,
-) -> dict[str, Any]:
+) -> JsonDict:
     observation_space = getattr(env, "observation_space", None)
     observation_shape = tuple(getattr(observation_space, "shape", ()) or ())
     diag = _build_observation_runtime_consistency_entry(
@@ -480,7 +497,7 @@ def _assert_env_matches_observation_contract(
             "observation_contract_env_mismatch:"
             f"stage={stage}:"
             f"expected_feature_count={diag.get('expected_feature_count')}:"
-            f"actual_observation_shape={tuple(diag.get('actual_observation_shape') or [])}"
+            f"actual_observation_shape={_tuple_from_shape_payload(diag.get('actual_observation_shape'))}"
         )
     return diag
 
@@ -488,13 +505,13 @@ def _assert_env_matches_observation_contract(
 def _assert_observation_vector_matches_contract(
     *,
     stage: str,
-    observation_contract: dict[str, Any],
+    observation_contract: Mapping[str, object],
     observation: object,
     source: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     arr = np.asarray(observation)
     observation_shape = tuple(int(x) for x in tuple(arr.shape))
-    expected_feature_count = int(observation_contract.get("feature_count") or 0)
+    expected_feature_count = _int_or_default(observation_contract.get("feature_count"), 0)
     actual_feature_count = int(observation_shape[-1]) if len(observation_shape) >= 1 else None
     status = "ok" if expected_feature_count > 0 and actual_feature_count == expected_feature_count else "mismatch"
     diag = {
@@ -518,12 +535,12 @@ def _assert_observation_vector_matches_contract(
 def _build_action_space_runtime_consistency_entry(
     *,
     stage: str,
-    action_space_identity: dict[str, Any],
+    action_space_identity: Mapping[str, object],
     action_space: object,
     env_family: str,
     seat_symbol_count: int,
     seat_target_position_buckets: list[float] | tuple[float, ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     expected_family = str(action_space_identity.get("family") or "")
     actual_family = "unknown"
     actual_shape: list[int] = []
@@ -576,12 +593,12 @@ def _build_action_space_runtime_consistency_entry(
 def _assert_env_matches_action_space_identity(
     *,
     stage: str,
-    action_space_identity: dict[str, Any],
+    action_space_identity: Mapping[str, object],
     env: _ActionSpaceEnvLike,
     env_family: str,
     seat_symbol_count: int,
     seat_target_position_buckets: list[float] | tuple[float, ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     diag = _build_action_space_runtime_consistency_entry(
         stage=str(stage),
         action_space_identity=action_space_identity,
@@ -596,7 +613,7 @@ def _assert_env_matches_action_space_identity(
             f"stage={stage}:"
             f"expected_action_space_family={diag.get('expected_action_space_family')}:"
             f"actual_action_space_family={diag.get('actual_action_space_family')}:"
-            f"actual_action_space_shape={tuple(diag.get('actual_action_space_shape') or [])}"
+            f"actual_action_space_shape={_tuple_from_shape_payload(diag.get('actual_action_space_shape'))}"
         )
     return diag
 
@@ -617,7 +634,7 @@ def _build_runtime_observation_contract(
     env_family: str | None = None,
     seat_symbol_count: int | None = None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     from strategies.ai_traders.trader_stable import (
         FUNDAMENTAL_FEATURE_NAMES,
         build_trading_env_observation_contract,
@@ -673,7 +690,7 @@ def _build_runtime_observation_contract(
     return out
 
 
-def _resolve_env_family(meta: dict[str, Any] | None) -> dict[str, Any]:
+def _resolve_env_family(meta: Mapping[str, object] | None) -> JsonDict:
     meta = meta if isinstance(meta, dict) else {}
     env_family = _normalize_env_family_id(meta.get("env_family"))
     try:
@@ -711,7 +728,7 @@ def _build_observation_profile_effective_id(
     return f"custom_from_{str(base_profile or 'unknown')}"
 
 
-def _resolve_observation_profile(meta: dict[str, Any] | None) -> dict[str, Any]:
+def _resolve_observation_profile(meta: Mapping[str, object] | None) -> JsonDict:
     meta = meta if isinstance(meta, dict) else {}
     requested_schema = _normalize_observation_profile_id(meta.get("observation_schema_version"))
     requested_profile = _normalize_observation_profile_id(meta.get("observation_profile"))
@@ -742,7 +759,7 @@ def _resolve_observation_profile(meta: dict[str, Any] | None) -> dict[str, Any]:
                 explicit_override_keys.append(str(key))
         else:
             requested_switches[key] = bool(expected_switches.get(key, False))
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "observation_profile": str(requested),
         "observation_schema_version": str(requested),
         "selector_source": str(selector_source),

@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Protocol, cast
+from typing import Any, Protocol, TypedDict, cast
 
 import numpy as np
 
@@ -93,6 +93,41 @@ class _DatetimeModule(Protocol):
 
 class _SupportsClose(Protocol):
     def close(self) -> None: ...
+
+
+class _EvalStepDiagnosticsContext(TypedDict):
+    action_space_family: str
+    bucket_action_space_family_id: str
+    continuous_action_space_family_id: str
+    seat_target_position_buckets: list[float]
+    continuous_action_edge_epsilon: float
+    fee_model_rate_only: _SupportsCalculateFee | None
+    fee_model_with_min: _SupportsCalculateFee | None
+    order_cls: _OrderFactory | None
+    trade_cls: _TradeFactory | None
+    dt_module: _DatetimeModule | None
+
+
+class _EvalDiagnosticsContexts(TypedDict):
+    metrics_list: JsonRows
+    eval_action_max_id: int
+    action_counts: dict[object, int]
+    bucket_action_state: JsonDict
+    continuous_action_state: JsonDict
+    trade_diag: JsonDict
+    fee_diag: JsonDict
+    fee_model_rate_only: _SupportsCalculateFee | None
+    fee_model_with_min: _SupportsCalculateFee | None
+    order_cls: _OrderFactory | None
+    trade_cls: _TradeFactory | None
+    dt_module: _DatetimeModule | None
+    action_diag_context: JsonDict
+    result_action_diag_context: JsonDict
+    step_info_diagnostics_context: _EvalStepDiagnosticsContext
+    episodes_with_non_hold: int
+    symbols_touched: set[str]
+    symbols_traded: set[str]
+    episodes_with_executed_trade: int
 
 
 def _mean_eval_metric(metrics_list: Sequence[Mapping[str, object]], key: str) -> float | None:
@@ -306,10 +341,23 @@ def _build_eval_fee_diagnostics_context(
     invalid_action_penalty: float,
     env_cost_proxy_notes: str,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> tuple[dict[str, Any], Any, Any, Any, Any, Any]:
+) -> tuple[JsonDict, Any, Any, Any, Any, Any]:
     fee_assumptions_rate_only = build_a_share_rate_only_fee_assumptions()
     fee_assumptions_reward = build_a_share_reward_fee_assumptions()
-    fee_diag: dict[str, Any] = {
+    assumptions: JsonDict = {
+        "commission": float(fee_assumptions_reward["commission"]),
+        "stamp_duty_rate": float(fee_assumptions_rate_only["stamp_duty_rate"]),
+        "transfer_fee_rate": float(fee_assumptions_rate_only["transfer_fee_rate"]),
+        "min_commission_rate_only": float(fee_assumptions_rate_only["min_commission"]),
+        "min_commission_default": float(fee_assumptions_reward["min_commission"]),
+        "reward_fee_model": str(fee_assumptions_reward["model_name"]),
+        "notes": "facts-only estimate; RL env reward uses broker-like min commission; slippage still disabled",
+    }
+    fee_model_payload: JsonDict = {
+        "model_name": "RealisticFeeModel",
+        "notes": "estimated from executed trades in env.step(info['trade'])",
+    }
+    fee_diag: JsonDict = {
         "env_cost_proxy": {
             **build_env_cost_proxy_snapshot(
                 reward_mode_effective=str(reward_mode_effective),
@@ -320,16 +368,8 @@ def _build_eval_fee_diagnostics_context(
             )
         },
         "slippage_model_enabled": False,
-        "fee_model": {"model_name": "RealisticFeeModel", "notes": "estimated from executed trades in env.step(info['trade'])"},
-        "assumptions": {
-            "commission": float(fee_assumptions_reward["commission"]),
-            "stamp_duty_rate": float(fee_assumptions_rate_only["stamp_duty_rate"]),
-            "transfer_fee_rate": float(fee_assumptions_rate_only["transfer_fee_rate"]),
-            "min_commission_rate_only": float(fee_assumptions_rate_only["min_commission"]),
-            "min_commission_default": float(fee_assumptions_reward["min_commission"]),
-            "reward_fee_model": str(fee_assumptions_reward["model_name"]),
-            "notes": "facts-only estimate; RL env reward uses broker-like min commission; slippage still disabled",
-        },
+        "fee_model": fee_model_payload,
+        "assumptions": assumptions,
         "executed": {
             "count_buy": 0,
             "count_sell": 0,
@@ -357,24 +397,29 @@ def _build_eval_fee_diagnostics_context(
         from zcore.execution.realistic_fee_model import RealisticFeeModel
 
         dt_module = cast(_DatetimeModule, imported_dt_module)
+        commission = _float_or_none(assumptions.get("commission")) or 0.0
+        min_commission_rate_only = _float_or_none(assumptions.get("min_commission_rate_only")) or 0.0
+        min_commission_default = _float_or_none(assumptions.get("min_commission_default")) or 0.0
+        stamp_duty_rate = _float_or_none(assumptions.get("stamp_duty_rate")) or 0.0
+        transfer_fee_rate = _float_or_none(assumptions.get("transfer_fee_rate")) or 0.0
         fee_model_rate_only = RealisticFeeModel(
             config={
-                "commission": float(fee_diag["assumptions"]["commission"]),
-                "min_commission": float(fee_diag["assumptions"]["min_commission_rate_only"]),
-                "stamp_duty_rate": float(fee_diag["assumptions"]["stamp_duty_rate"]),
-                "transfer_fee_rate": float(fee_diag["assumptions"]["transfer_fee_rate"]),
+                "commission": commission,
+                "min_commission": min_commission_rate_only,
+                "stamp_duty_rate": stamp_duty_rate,
+                "transfer_fee_rate": transfer_fee_rate,
             }
         )
         fee_model_with_min = RealisticFeeModel(
             config={
-                "commission": float(fee_diag["assumptions"]["commission"]),
-                "min_commission": float(fee_diag["assumptions"]["min_commission_default"]),
-                "stamp_duty_rate": float(fee_diag["assumptions"]["stamp_duty_rate"]),
-                "transfer_fee_rate": float(fee_diag["assumptions"]["transfer_fee_rate"]),
+                "commission": commission,
+                "min_commission": min_commission_default,
+                "stamp_duty_rate": stamp_duty_rate,
+                "transfer_fee_rate": transfer_fee_rate,
             }
         )
-        fee_diag["fee_model"]["rate_only_min0"] = fee_model_rate_only.to_dict()
-        fee_diag["fee_model"]["realistic_with_min_commission"] = fee_model_with_min.to_dict()
+        fee_model_payload["rate_only_min0"] = fee_model_rate_only.to_dict()
+        fee_model_payload["realistic_with_min_commission"] = fee_model_with_min.to_dict()
         order_cls = PaperTradingOrder
         trade_cls = PaperTradingTrade
         fee_diag["_impl"] = {
@@ -402,10 +447,10 @@ def _build_eval_action_diagnostics_context(
     bucket_action_space_family_id: str,
     continuous_action_space_family_id: str,
     seat_target_position_buckets: list[float],
-    build_action_space_identity_fn: Callable[..., Any],
+    build_action_space_identity_fn: Callable[..., Mapping[str, object]],
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    action_diag_context = {
+) -> tuple[JsonDict, JsonDict]:
+    action_diag_context: JsonDict = {
         "env_family": str(env_family),
         "action_space_family": str(action_space_family),
         "seat_env_family_id": str(seat_env_family_id),
@@ -415,7 +460,7 @@ def _build_eval_action_diagnostics_context(
         "build_action_space_identity_fn": build_action_space_identity_fn,
         "diagnostic_exceptions": diagnostic_exceptions,
     }
-    result_action_diag_context = {
+    result_action_diag_context: JsonDict = {
         key: value
         for key, value in action_diag_context.items()
         if key != "diagnostic_exceptions"
@@ -425,7 +470,7 @@ def _build_eval_action_diagnostics_context(
 
 def _record_executed_trade_fee_diagnostics(
     *,
-    fee_diag: dict[str, Any],
+    fee_diag: JsonDict,
     side: str,
     symbol: str,
     shares: float,
@@ -439,8 +484,9 @@ def _record_executed_trade_fee_diagnostics(
 ) -> None:
     if float(shares) <= 0.0 or float(price) <= 0.0 or float(value) <= 0.0:
         return
-    ex = fee_diag.get("executed") if isinstance(fee_diag.get("executed"), dict) else {}
-    if isinstance(ex, dict):
+    raw_ex = fee_diag.get("executed")
+    ex = raw_ex if isinstance(raw_ex, dict) else {}
+    if ex:
         if str(side) == "buy":
             ex["count_buy"] = int(ex.get("count_buy", 0) or 0) + 1
             ex["notional_buy"] = float(ex.get("notional_buy", 0.0) or 0.0) + float(value)
@@ -475,18 +521,19 @@ def _record_executed_trade_fee_diagnostics(
     )
     fees0 = float(fee_model_rate_only.calculate_fee(trade))
     fees1 = float(fee_model_with_min.calculate_fee(trade))
-    fee_abs = fee_diag.get("estimated_fees_abs") if isinstance(fee_diag.get("estimated_fees_abs"), dict) else {}
-    if isinstance(fee_abs, dict):
+    raw_fee_abs = fee_diag.get("estimated_fees_abs")
+    fee_abs = raw_fee_abs if isinstance(raw_fee_abs, dict) else {}
+    if fee_abs:
         fee_abs["rate_only_min0"] = float(fee_abs.get("rate_only_min0", 0.0) or 0.0) + fees0
         fee_abs["realistic_with_min_commission"] = float(fee_abs.get("realistic_with_min_commission", 0.0) or 0.0) + fees1
 
 
 def _record_eval_trade_diagnostics(
     *,
-    trade: dict[str, Any],
+    trade: Mapping[str, object],
     fallback_symbol: str,
-    trade_diag: dict[str, Any],
-    fee_diag: dict[str, Any],
+    trade_diag: JsonDict,
+    fee_diag: JsonDict,
     fee_model_rate_only: _SupportsCalculateFee | None,
     fee_model_with_min: _SupportsCalculateFee | None,
     order_cls: _OrderFactory | None,
@@ -505,9 +552,11 @@ def _record_eval_trade_diagnostics(
     if executed:
         node["executed"] = int(node.get("executed", 0) or 0) + 1
         try:
-            qty = float(trade.get("shares") or 0.0)
-            px = float(trade.get("price") or 0.0)
-            value = float(trade.get("value") or (qty * px))
+            qty = _float_or_none(trade.get("shares")) or 0.0
+            px = _float_or_none(trade.get("price")) or 0.0
+            value = _float_or_none(trade.get("value"))
+            if value is None:
+                value = float(qty * px)
             _record_executed_trade_fee_diagnostics(
                 fee_diag=fee_diag,
                 side=str(side),
@@ -534,7 +583,7 @@ def _record_eval_trade_diagnostics(
 
 def _record_eval_action_count_diagnostics(
     *,
-    action_counts: dict[Any, Any],
+    action_counts: dict[object, int],
     slot_action_kinds: object,
     action_ids: list[int],
 ) -> bool:
@@ -606,7 +655,7 @@ def _record_eval_episode_completion(
 
 def _record_eval_bucket_action_usage(
     *,
-    bucket_state: dict[str, Any],
+    bucket_state: JsonDict,
     action_space_family: str,
     bucket_action_space_family_id: str,
     seat_target_position_buckets: list[float],
@@ -630,20 +679,22 @@ def _record_eval_bucket_action_usage(
         bucket_id = int(max(0, min(bucket_id, bucket_n - 1)))
         key = f"bucket_{bucket_id}"
         counts[key] = int(counts.get(key, 0) or 0) + 1
-        bucket_state["total"] = int(bucket_state.get("total", 0) or 0) + 1
-        bucket_state["target_bucket_id_sum"] = float(bucket_state.get("target_bucket_id_sum", 0.0) or 0.0) + float(bucket_id)
+        bucket_state["total"] = _int_or_default(bucket_state.get("total")) + 1
+        bucket_state["target_bucket_id_sum"] = (
+            (_float_or_none(bucket_state.get("target_bucket_id_sum")) or 0.0) + float(bucket_id)
+        )
         try:
             ratio = float(ratios[idx]) if idx < len(ratios) else 0.0
         except (TypeError, ValueError, OverflowError):
             ratio = 0.0
         bucket_state["target_position_ratio_sum"] = float(
-            bucket_state.get("target_position_ratio_sum", 0.0) or 0.0
+            _float_or_none(bucket_state.get("target_position_ratio_sum")) or 0.0
         ) + float(max(0.0, ratio))
 
 
 def _record_eval_continuous_action_usage(
     *,
-    continuous_state: dict[str, Any],
+    continuous_state: JsonDict,
     action_space_family: str,
     continuous_action_space_family_id: str,
     continuous_action_edge_epsilon: float,
@@ -670,36 +721,36 @@ def _record_eval_continuous_action_usage(
             current_ratio = float(currents[idx]) if idx < len(currents) else 0.0
         except (TypeError, ValueError, OverflowError):
             current_ratio = 0.0
-        continuous_state["count"] = int(continuous_state.get("count", 0) or 0) + 1
+        continuous_state["count"] = _int_or_default(continuous_state.get("count")) + 1
         continuous_state["target_position_ratio_sum"] = float(
-            continuous_state.get("target_position_ratio_sum", 0.0) or 0.0
+            _float_or_none(continuous_state.get("target_position_ratio_sum")) or 0.0
         ) + float(max(0.0, target_ratio))
         continuous_state["target_position_delta_abs_sum"] = float(
-            continuous_state.get("target_position_delta_abs_sum", 0.0) or 0.0
+            _float_or_none(continuous_state.get("target_position_delta_abs_sum")) or 0.0
         ) + float(abs(target_ratio - current_ratio))
         if ratio_raw <= float(continuous_action_edge_epsilon):
-            continuous_state["boundary_hit_count"] = int(continuous_state.get("boundary_hit_count", 0) or 0) + 1
-            continuous_state["lower_boundary_hit_count"] = int(
-                continuous_state.get("lower_boundary_hit_count", 0) or 0
-            ) + 1
+            continuous_state["boundary_hit_count"] = _int_or_default(continuous_state.get("boundary_hit_count")) + 1
+            continuous_state["lower_boundary_hit_count"] = (
+                _int_or_default(continuous_state.get("lower_boundary_hit_count")) + 1
+            )
         elif ratio_raw >= float(1.0 - float(continuous_action_edge_epsilon)):
-            continuous_state["boundary_hit_count"] = int(continuous_state.get("boundary_hit_count", 0) or 0) + 1
-            continuous_state["upper_boundary_hit_count"] = int(
-                continuous_state.get("upper_boundary_hit_count", 0) or 0
-            ) + 1
+            continuous_state["boundary_hit_count"] = _int_or_default(continuous_state.get("boundary_hit_count")) + 1
+            continuous_state["upper_boundary_hit_count"] = (
+                _int_or_default(continuous_state.get("upper_boundary_hit_count")) + 1
+            )
 
 
 def _record_eval_step_info_diagnostics(
     *,
-    info: dict[str, Any],
+    info: Mapping[str, object],
     action_ids: list[int],
     fallback_symbol: str,
     symbols_touched: set[str],
-    action_counts: dict[Any, Any],
-    bucket_action_state: dict[str, Any],
-    continuous_action_state: dict[str, Any],
-    trade_diag: dict[str, Any],
-    fee_diag: dict[str, Any],
+    action_counts: dict[object, int],
+    bucket_action_state: JsonDict,
+    continuous_action_state: JsonDict,
+    trade_diag: JsonDict,
+    fee_diag: JsonDict,
     action_space_family: str,
     bucket_action_space_family_id: str,
     continuous_action_space_family_id: str,
@@ -801,19 +852,19 @@ def _build_eval_action_rate_summary(action_counts: Mapping[object, object]) -> J
 def _build_eval_diagnostics_initial_state(
     *,
     seat_target_position_buckets: list[float],
-) -> tuple[dict[Any, int], dict[str, Any], dict[str, Any], dict[str, Any]]:
-    action_counts: dict[Any, int] = {0: 0, 1: 0, 2: 0, "other": 0}
+) -> tuple[dict[object, int], JsonDict, JsonDict, JsonDict]:
+    action_counts: dict[object, int] = {0: 0, 1: 0, 2: 0, "other": 0}
     bucket_action_counts: dict[str, int] = {
         f"bucket_{idx}": 0
         for idx in range(int(len(seat_target_position_buckets)))
     }
-    bucket_action_state: dict[str, Any] = {
+    bucket_action_state: JsonDict = {
         "counts": bucket_action_counts,
         "total": 0,
         "target_bucket_id_sum": 0.0,
         "target_position_ratio_sum": 0.0,
     }
-    continuous_action_state: dict[str, Any] = {
+    continuous_action_state: JsonDict = {
         "count": 0,
         "boundary_hit_count": 0,
         "lower_boundary_hit_count": 0,
@@ -821,7 +872,7 @@ def _build_eval_diagnostics_initial_state(
         "target_position_ratio_sum": 0.0,
         "target_position_delta_abs_sum": 0.0,
     }
-    trade_diag: dict[str, Any] = {
+    trade_diag: JsonDict = {
         "buy": {"attempts": 0, "executed": 0, "blocked": 0, "block_reasons": {}},
         "sell": {"attempts": 0, "executed": 0, "blocked": 0, "block_reasons": {}},
     }
@@ -841,9 +892,9 @@ def _build_eval_diagnostics_contexts(
     bucket_action_space_family_id: str,
     continuous_action_space_family_id: str,
     continuous_action_edge_epsilon: float,
-    build_action_space_identity_fn: Callable[..., Any],
+    build_action_space_identity_fn: Callable[..., Mapping[str, object]],
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> dict[str, Any]:
+) -> _EvalDiagnosticsContexts:
     action_counts, bucket_action_state, continuous_action_state, trade_diag = _build_eval_diagnostics_initial_state(
         seat_target_position_buckets=list(seat_target_position_buckets),
     )
@@ -1022,18 +1073,20 @@ def _build_eval_summary_payload(
 
 def _record_eval_runtime_timing_metadata(
     *,
-    runtime_timing: dict[str, Any],
-    meta: dict[str, Any],
+    runtime_timing: JsonDict,
+    meta: JsonDict,
     eval_total_sec: float,
     long_eval_total_sec: float,
     recent_eval_total_sec: float,
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> None:
     try:
-        timing_node = runtime_timing.setdefault("vector_env", {})
+        raw_timing_node = runtime_timing.get("vector_env")
+        timing_node = raw_timing_node if isinstance(raw_timing_node, dict) else {}
         timing_node["eval_wall_time_sec"] = float(eval_total_sec)
         timing_node["eval_long_horizon_wall_time_sec"] = float(long_eval_total_sec)
         timing_node["eval_recent_horizon_wall_time_sec"] = float(recent_eval_total_sec)
+        runtime_timing["vector_env"] = timing_node
         meta["runtime_timing"] = runtime_timing
     except diagnostic_exceptions:
         pass
@@ -1673,43 +1726,44 @@ def _build_eval_action_diagnostics_from_rate_summary(
 
 def _apply_eval_fee_impact_diagnostics(
     *,
-    fee_diag: dict[str, Any],
+    fee_diag: Mapping[str, object],
     eval_episodes: int,
     initial_balance: float,
     profitability_mean: float | None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[JsonDict, JsonDict]:
     out_fee_diag = dict(fee_diag)
-    ex = out_fee_diag.get("executed") if isinstance(out_fee_diag.get("executed"), dict) else {}
-    fee_abs = out_fee_diag.get("estimated_fees_abs") if isinstance(out_fee_diag.get("estimated_fees_abs"), dict) else {}
-    notional_total = float(ex.get("notional_total", 0.0) or 0.0) if isinstance(ex, dict) else 0.0
-    if notional_total > 0.0 and isinstance(fee_abs, dict):
+    raw_executed = out_fee_diag.get("executed")
+    ex = dict(raw_executed) if isinstance(raw_executed, Mapping) else {}
+    raw_fee_abs = out_fee_diag.get("estimated_fees_abs")
+    fee_abs = dict(raw_fee_abs) if isinstance(raw_fee_abs, Mapping) else {}
+    notional_total = _float_or_none(ex.get("notional_total")) or 0.0
+    if notional_total > 0.0:
         out_fee_diag["estimated_fees_ratio_of_notional"] = {
-            "rate_only_min0": float(fee_abs.get("rate_only_min0", 0.0) or 0.0) / notional_total,
-            "realistic_with_min_commission": float(fee_abs.get("realistic_with_min_commission", 0.0) or 0.0) / notional_total,
+            "rate_only_min0": (_float_or_none(fee_abs.get("rate_only_min0")) or 0.0) / notional_total,
+            "realistic_with_min_commission": (
+                (_float_or_none(fee_abs.get("realistic_with_min_commission")) or 0.0) / notional_total
+            ),
         }
 
     n_ep = max(1, int(eval_episodes))
     ib = float(initial_balance or 0.0)
-    if ib > 0.0 and isinstance(fee_abs, dict):
-        avg_fee_min0 = float(fee_abs.get("rate_only_min0", 0.0) or 0.0) / float(n_ep)
-        avg_fee_min5 = float(fee_abs.get("realistic_with_min_commission", 0.0) or 0.0) / float(n_ep)
+    if ib > 0.0:
+        avg_fee_min0 = (_float_or_none(fee_abs.get("rate_only_min0")) or 0.0) / float(n_ep)
+        avg_fee_min5 = (_float_or_none(fee_abs.get("realistic_with_min_commission")) or 0.0) / float(n_ep)
         out_fee_diag["estimated_fee_impact_on_profitability"] = {
             "notes": "approx: avg_fees_per_episode / initial_balance",
             "rate_only_min0": float(avg_fee_min0) / float(ib),
             "realistic_with_min_commission": float(avg_fee_min5) / float(ib),
         }
 
-    net_prof: dict[str, Any] = {
+    net_prof: JsonDict = {
         "rate_only_min0": None,
         "realistic_with_min_commission": None,
         "notes": "approx: profitability_mean - (avg_fees_per_episode / initial_balance)",
     }
-    imp = (
-        out_fee_diag.get("estimated_fee_impact_on_profitability")
-        if isinstance(out_fee_diag.get("estimated_fee_impact_on_profitability"), dict)
-        else {}
-    )
-    if isinstance(imp, dict) and isinstance(profitability_mean, (int, float)):
+    raw_impact = out_fee_diag.get("estimated_fee_impact_on_profitability")
+    imp = dict(raw_impact) if isinstance(raw_impact, Mapping) else {}
+    if isinstance(profitability_mean, (int, float)):
         a = imp.get("rate_only_min0")
         b = imp.get("realistic_with_min_commission")
         if isinstance(a, (int, float)):
@@ -1721,12 +1775,12 @@ def _apply_eval_fee_impact_diagnostics(
 
 def _safe_apply_eval_fee_impact_diagnostics(
     *,
-    fee_diag: dict[str, Any],
+    fee_diag: Mapping[str, object],
     eval_episodes: int,
     initial_balance: float,
     profitability_mean: float | None,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> tuple[JsonDict, JsonDict]:
     try:
         return _apply_eval_fee_impact_diagnostics(
             fee_diag=dict(fee_diag),
@@ -1764,21 +1818,21 @@ def _build_eval_result_payload_from_state(
     *,
     env_eval: _SupportsClose,
     eval_episodes: int,
-    metrics_list: list[dict[str, Any]],
+    metrics_list: Sequence[Mapping[str, object]],
     initial_balance: float,
-    fee_diag: dict[str, Any],
-    action_rate_summary: dict[str, Any],
-    bucket_action_state: dict[str, Any],
-    continuous_action_state: dict[str, Any],
+    fee_diag: Mapping[str, object],
+    action_rate_summary: Mapping[str, object],
+    bucket_action_state: Mapping[str, object],
+    continuous_action_state: Mapping[str, object],
     action_counts: dict[Any, Any],
-    trade_diag: dict[str, Any],
+    trade_diag: Mapping[str, object],
     symbols_touched: set[str],
     symbols_traded: set[str],
     episodes_with_executed_trade: int,
     episodes_with_non_hold: int,
     diagnostic_exceptions: tuple[type[BaseException], ...],
     **action_diag_context: object,
-) -> dict[str, Any]:
+) -> JsonDict:
     action_diag_context = {
         key: value
         for key, value in dict(action_diag_context).items()
@@ -1837,23 +1891,23 @@ def _build_eval_result_payload_from_state(
 
 def _build_eval_result_payload_from_context(
     *,
-    action_diag_context: dict[str, Any],
-    result_action_diag_context: dict[str, Any],
+    action_diag_context: Mapping[str, object],
+    result_action_diag_context: Mapping[str, object],
     env_eval: _SupportsClose,
     eval_episodes: int,
-    metrics_list: list[dict[str, Any]],
+    metrics_list: Sequence[Mapping[str, object]],
     initial_balance: float,
-    fee_diag: dict[str, Any],
+    fee_diag: Mapping[str, object],
     action_counts: dict[Any, Any],
-    bucket_action_state: dict[str, Any],
-    continuous_action_state: dict[str, Any],
-    trade_diag: dict[str, Any],
+    bucket_action_state: Mapping[str, object],
+    continuous_action_state: Mapping[str, object],
+    trade_diag: Mapping[str, object],
     symbols_touched: set[str],
     symbols_traded: set[str],
     episodes_with_executed_trade: int,
     episodes_with_non_hold: int,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     action_rate_summary = _build_eval_action_rate_summary(action_counts)
     if not metrics_list:
         return _build_empty_eval_result_payload_from_state(
@@ -1892,13 +1946,13 @@ def _build_eval_result_payload_from_context(
 def _build_eval_result_payload(
     *,
     eval_episodes: int,
-    metrics_list: list[dict[str, Any]],
+    metrics_list: Sequence[Mapping[str, object]],
     profitability_mean: float | None,
-    profitability_after_fee_estimate: dict[str, Any],
-    risk_response_diagnostics: dict[str, Any],
-    cost_diagnostics: dict[str, Any],
-    action_diagnostics: dict[str, Any],
-) -> dict[str, Any]:
+    profitability_after_fee_estimate: Mapping[str, object],
+    risk_response_diagnostics: Mapping[str, object],
+    cost_diagnostics: Mapping[str, object],
+    action_diagnostics: Mapping[str, object],
+) -> JsonDict:
     return {
         "schema_version": 1,
         "episodes": int(eval_episodes),

@@ -10,8 +10,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _try_parse_non_negative_float(value: object) -> tuple[float | None, bool]:
@@ -27,20 +30,20 @@ def _try_parse_non_negative_float(value: object) -> tuple[float | None, bool]:
     return float(parsed), True
 
 
-def _learning_intent_successor_outputs_from_signal(row: dict[str, Any]) -> dict[str, Any]:
-    if not isinstance(row, dict):
+def _learning_intent_successor_outputs_from_signal(row: object) -> JsonDict:
+    if not isinstance(row, Mapping):
         return {}
     sample = row.get("learning_intent_independent_producer_shadow_sample")
-    if not isinstance(sample, dict):
+    if not isinstance(sample, Mapping):
         sample = row.get("learning_intent_successor_candidate_readonly_sample")
-    if not isinstance(sample, dict):
+    if not isinstance(sample, Mapping):
         return {}
-    outputs = sample.get("candidate_outputs") if isinstance(sample.get("candidate_outputs"), dict) else {}
-    return outputs if isinstance(outputs, dict) else {}
+    outputs = sample.get("candidate_outputs")
+    return dict(outputs) if isinstance(outputs, Mapping) else {}
 
 
-def _has_learning_intent_successor_target(row: dict[str, Any]) -> bool:
-    if not isinstance(row, dict):
+def _has_learning_intent_successor_target(row: object) -> bool:
+    if not isinstance(row, Mapping):
         return False
     if "local_intended_target_position_before_position_sizing" in row:
         return True
@@ -48,8 +51,8 @@ def _has_learning_intent_successor_target(row: dict[str, Any]) -> bool:
     return "local_intended_target_position_before_position_sizing" in outputs
 
 
-def _has_learning_intent_successor_urgency(row: dict[str, Any]) -> bool:
-    if not isinstance(row, dict):
+def _has_learning_intent_successor_urgency(row: object) -> bool:
+    if not isinstance(row, Mapping):
         return False
     if "local_urgency_before_rebalance_scheduler" in row:
         return True
@@ -57,14 +60,14 @@ def _has_learning_intent_successor_urgency(row: dict[str, Any]) -> bool:
     return "local_urgency_before_rebalance_scheduler" in outputs
 
 
-def _validate_signal_learning_fields_minimal(signals: list[dict[str, Any]] | None) -> list[str]:
+def _validate_signal_learning_fields_minimal(signals: Sequence[object] | None) -> list[str]:
     """校验 signals 中可选学习字段的最小稳定口径。"""
     issues: list[str] = []
     if not isinstance(signals, list):
         return issues
 
     for i, row in enumerate(signals[:10]):
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             continue
         has_learning_fields = any(
             key in row
@@ -89,7 +92,7 @@ def _validate_signal_learning_fields_minimal(signals: list[dict[str, Any]] | Non
         evidence = row.get("training_evidence")
         if evidence is None:
             continue
-        if not isinstance(evidence, dict):
+        if not isinstance(evidence, Mapping):
             issues.append(f"signals_training_evidence_not_dict:{i}")
             continue
         for key in ("ready_for_learned_fields", "blocked_reasons"):
@@ -99,7 +102,7 @@ def _validate_signal_learning_fields_minimal(signals: list[dict[str, Any]] | Non
     return issues
 
 
-def _validate_signal_seat_action_mode_minimal(signals: list[dict[str, Any]] | None) -> list[str]:
+def _validate_signal_seat_action_mode_minimal(signals: Sequence[object] | None) -> list[str]:
     """校验 signals 中 seat_action_mode 的最小稳定口径。"""
     issues: list[str] = []
     if not isinstance(signals, list):
@@ -109,7 +112,7 @@ def _validate_signal_seat_action_mode_minimal(signals: list[dict[str, Any]] | No
     held_modes = {"held_keep", "held_reduce", "held_exit"}
     allowed_modes = buy_modes | held_modes
     for i, row in enumerate(signals[:10]):
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             continue
         seat_state_applied = bool(row.get("seat_state_applied"))
         seat_action_mode = row.get("seat_action_mode")
@@ -198,14 +201,14 @@ def _validate_signal_seat_action_mode_minimal(signals: list[dict[str, Any]] | No
     return issues
 
 
-def _validate_signal_seat_fields_minimal(signals: list[dict[str, Any]] | None) -> list[str]:
+def _validate_signal_seat_fields_minimal(signals: Sequence[object] | None) -> list[str]:
     """校验 signals 中 seat/owner 相关字段的最小稳定口径。"""
     issues: list[str] = []
     if not isinstance(signals, list):
         return issues
 
     for i, row in enumerate(signals[:10]):
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             continue
         has_seat_fields = any(key in row for key in ("owner_trader", "seat_id", "supporting_traders"))
         if not has_seat_fields:
@@ -225,9 +228,9 @@ def _validate_signal_seat_fields_minimal(signals: list[dict[str, Any]] | None) -
     return issues
 
 
-def _signal_is_rl_mainline_minimal(row: dict[str, Any]) -> bool:
+def _signal_is_rl_mainline_minimal(row: object) -> bool:
     """判断 signal 是否已进入 RL incumbent 主链最小契约范围。"""
-    if not isinstance(row, dict):
+    if not isinstance(row, Mapping):
         return False
     decision_source = str(row.get("decision_source") or "").strip()
     if decision_source == "trader_rl_incumbent_serving":
@@ -236,17 +239,17 @@ def _signal_is_rl_mainline_minimal(row: dict[str, Any]) -> bool:
         return True
     if str(row.get("rl_artifact_id") or "").strip():
         return True
-    return isinstance(row.get("rl_signature_summary"), dict)
+    return isinstance(row.get("rl_signature_summary"), Mapping)
 
 
-def _validate_rl_signal_contract_minimal(signals: list[dict[str, Any]] | None) -> list[str]:
+def _validate_rl_signal_contract_minimal(signals: Sequence[object] | None) -> list[str]:
     """校验 RL incumbent 主链 signal 的最小稳定字段。"""
     issues: list[str] = []
     if not isinstance(signals, list):
         return issues
 
     for i, row in enumerate(signals[:10]):
-        if not isinstance(row, dict) or not _signal_is_rl_mainline_minimal(row):
+        if not isinstance(row, Mapping) or not _signal_is_rl_mainline_minimal(row):
             continue
 
         for key in ("seat_budget_ok", "current_position", "delta_target_position"):
@@ -270,7 +273,7 @@ def _validate_rl_signal_contract_minimal(signals: list[dict[str, Any]] | None) -
         rl_signature_summary = row.get("rl_signature_summary")
         if rl_signature_summary is None:
             issues.append(f"signals_missing:rl_signature_summary:{i}")
-        elif not isinstance(rl_signature_summary, dict):
+        elif not isinstance(rl_signature_summary, Mapping):
             issues.append(f"signals_invalid:rl_signature_summary:{i}")
 
         try:
@@ -283,10 +286,10 @@ def _validate_rl_signal_contract_minimal(signals: list[dict[str, Any]] | None) -
     return issues
 
 
-def _validate_order_seat_fields_minimal(trading_plan: dict[str, Any] | None) -> list[str]:
+def _validate_order_seat_fields_minimal(trading_plan: Mapping[str, object] | None) -> list[str]:
     """校验 orders 中 owner/policy_scope 相关字段的最小稳定口径。"""
     issues: list[str] = []
-    if not isinstance(trading_plan, dict):
+    if not isinstance(trading_plan, Mapping):
         return issues
 
     orders = trading_plan.get("orders")
@@ -294,7 +297,7 @@ def _validate_order_seat_fields_minimal(trading_plan: dict[str, Any] | None) -> 
         return issues
 
     for i, row in enumerate(orders[:10]):
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             continue
         has_seat_fields = any(key in row for key in ("owner_trader", "seat_id", "policy_scope", "override_reason"))
         if not has_seat_fields:
@@ -319,14 +322,14 @@ def _validate_order_seat_fields_minimal(trading_plan: dict[str, Any] | None) -> 
     return issues
 
 
-def _validate_seat_ownership_summary_minimal(diagnostics: dict[str, Any] | None) -> list[str]:
+def _validate_seat_ownership_summary_minimal(diagnostics: Mapping[str, object] | None) -> list[str]:
     """校验 diagnostics.seat_ownership_summary 的最小稳定字段。"""
     issues: list[str] = []
-    if not isinstance(diagnostics, dict):
+    if not isinstance(diagnostics, Mapping):
         return issues
 
     summary = diagnostics.get("seat_ownership_summary")
-    if not isinstance(summary, dict) or not summary:
+    if not isinstance(summary, Mapping) or not summary:
         return issues
 
     for key in ("owned_symbols", "shared_symbols", "legacy_unassigned_symbols", "owner_assignment_method"):
@@ -340,14 +343,14 @@ def _validate_seat_ownership_summary_minimal(diagnostics: dict[str, Any] | None)
     return issues
 
 
-def _validate_team_seat_budget_minimal(diagnostics: dict[str, Any] | None) -> list[str]:
+def _validate_team_seat_budget_minimal(diagnostics: Mapping[str, object] | None) -> list[str]:
     """校验 diagnostics.team_seat_budget 的最小稳定字段。"""
     issues: list[str] = []
-    if not isinstance(diagnostics, dict):
+    if not isinstance(diagnostics, Mapping):
         return issues
 
     budget = diagnostics.get("team_seat_budget")
-    if not isinstance(budget, dict) or not budget:
+    if not isinstance(budget, Mapping) or not budget:
         return issues
 
     for key in (
@@ -362,12 +365,12 @@ def _validate_team_seat_budget_minimal(diagnostics: dict[str, Any] | None) -> li
             issues.append(f"team_seat_budget_missing:{key}")
 
     seats = budget.get("seats")
-    if not isinstance(seats, dict):
+    if not isinstance(seats, Mapping):
         issues.append("team_seat_budget_invalid:seats")
         return issues
 
     for seat_id, row in list(seats.items())[:10]:
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             issues.append(f"team_seat_budget_row_not_dict:{seat_id}")
             continue
         for key in (
@@ -385,14 +388,14 @@ def _validate_team_seat_budget_minimal(diagnostics: dict[str, Any] | None) -> li
     return issues
 
 
-def _validate_team_account_exposure_minimal(diagnostics: dict[str, Any] | None) -> list[str]:
+def _validate_team_account_exposure_minimal(diagnostics: Mapping[str, object] | None) -> list[str]:
     """校验 diagnostics.team_account_exposure 的最小稳定字段。"""
     issues: list[str] = []
-    if not isinstance(diagnostics, dict):
+    if not isinstance(diagnostics, Mapping):
         return issues
 
     exposure = diagnostics.get("team_account_exposure")
-    if not isinstance(exposure, dict) or not exposure:
+    if not isinstance(exposure, Mapping) or not exposure:
         return issues
 
     for key in (
@@ -407,7 +410,7 @@ def _validate_team_account_exposure_minimal(diagnostics: dict[str, Any] | None) 
             issues.append(f"team_account_exposure_missing:{key}")
 
     same_symbol = exposure.get("same_symbol")
-    if isinstance(same_symbol, dict):
+    if isinstance(same_symbol, Mapping):
         for key in ("multi_seat_symbol_count", "shared_signal_symbol_count", "by_symbol"):
             if key not in same_symbol:
                 issues.append(f"team_account_exposure_same_symbol_missing:{key}")
@@ -415,24 +418,24 @@ def _validate_team_account_exposure_minimal(diagnostics: dict[str, Any] | None) 
     return issues
 
 
-def _validate_plan_input_seat_state_snapshot_minimal(plan_inputs: dict[str, Any] | None) -> list[str]:
+def _validate_plan_input_seat_state_snapshot_minimal(plan_inputs: Mapping[str, object] | None) -> list[str]:
     """校验 plan_inputs.default.portfolio_context.seat_state_snapshot 的最小稳定字段。"""
     issues: list[str] = []
-    if not isinstance(plan_inputs, dict):
+    if not isinstance(plan_inputs, Mapping):
         return issues
 
     default_node = plan_inputs.get("default")
-    if not isinstance(default_node, dict):
+    if not isinstance(default_node, Mapping):
         return issues
 
     portfolio_context = default_node.get("portfolio_context")
-    if not isinstance(portfolio_context, dict):
+    if not isinstance(portfolio_context, Mapping):
         return issues
 
     snapshot = portfolio_context.get("seat_state_snapshot")
     if snapshot is None:
         return issues
-    if not isinstance(snapshot, dict) or not snapshot:
+    if not isinstance(snapshot, Mapping) or not snapshot:
         issues.append("plan_inputs_seat_state_snapshot_invalid:root")
         return issues
 
@@ -441,17 +444,17 @@ def _validate_plan_input_seat_state_snapshot_minimal(plan_inputs: dict[str, Any]
             issues.append(f"plan_inputs_seat_state_snapshot_missing:{key}")
 
     source_versions = snapshot.get("source_versions")
-    if source_versions is not None and not isinstance(source_versions, dict):
+    if source_versions is not None and not isinstance(source_versions, Mapping):
         issues.append("plan_inputs_seat_state_snapshot_invalid:source_versions")
-    elif isinstance(source_versions, dict):
+    elif isinstance(source_versions, Mapping):
         for key in ("seat_ledger_version", "exposure_version", "budget_version"):
             if key not in source_versions:
                 issues.append(f"plan_inputs_seat_state_snapshot_source_versions_missing:{key}")
 
     artifacts = snapshot.get("artifacts")
-    if artifacts is not None and not isinstance(artifacts, dict):
+    if artifacts is not None and not isinstance(artifacts, Mapping):
         issues.append("plan_inputs_seat_state_snapshot_invalid:artifacts")
-    elif isinstance(artifacts, dict):
+    elif isinstance(artifacts, Mapping):
         for key in (
             "seat_ledger_last_path",
             "team_account_exposure_last_path",
@@ -461,13 +464,13 @@ def _validate_plan_input_seat_state_snapshot_minimal(plan_inputs: dict[str, Any]
                 issues.append(f"plan_inputs_seat_state_snapshot_artifacts_missing:{key}")
 
     seats = snapshot.get("seats")
-    if seats is not None and not isinstance(seats, dict):
+    if seats is not None and not isinstance(seats, Mapping):
         issues.append("plan_inputs_seat_state_snapshot_invalid:seats")
         return issues
 
-    if isinstance(seats, dict):
+    if isinstance(seats, Mapping):
         for seat_id, row in list(seats.items())[:10]:
-            if not isinstance(row, dict):
+            if not isinstance(row, Mapping):
                 issues.append(f"plan_inputs_seat_state_snapshot_row_not_dict:{seat_id}")
                 continue
             for key in (
@@ -487,12 +490,12 @@ def _validate_plan_input_seat_state_snapshot_minimal(plan_inputs: dict[str, Any]
                     issues.append(f"plan_inputs_seat_state_snapshot_row_missing:{seat_id}:{key}")
             if "constraints_applied" in row and not isinstance(row.get("constraints_applied"), list):
                 issues.append(f"plan_inputs_seat_state_snapshot_row_invalid:{seat_id}:constraints_applied")
-            if "evidence_source_summary" in row and not isinstance(row.get("evidence_source_summary"), dict):
+            if "evidence_source_summary" in row and not isinstance(row.get("evidence_source_summary"), Mapping):
                 issues.append(f"plan_inputs_seat_state_snapshot_row_invalid:{seat_id}:evidence_source_summary")
             positions_summary = row.get("positions_summary")
-            if positions_summary is not None and not isinstance(positions_summary, dict):
+            if positions_summary is not None and not isinstance(positions_summary, Mapping):
                 issues.append(f"plan_inputs_seat_state_snapshot_row_invalid:{seat_id}:positions_summary")
-            elif isinstance(positions_summary, dict):
+            elif isinstance(positions_summary, Mapping):
                 for key in ("symbol_count", "sellable_symbol_count", "locked_symbol_count"):
                     if key not in positions_summary:
                         issues.append(f"plan_inputs_seat_state_snapshot_positions_summary_missing:{seat_id}:{key}")
@@ -501,7 +504,7 @@ def _validate_plan_input_seat_state_snapshot_minimal(plan_inputs: dict[str, Any]
 
 
 
-def _validate_rebalance_scheduler_minimal(diagnostics: dict[str, Any] | None) -> list[str]:
+def _validate_rebalance_scheduler_minimal(diagnostics: Mapping[str, object] | None) -> list[str]:
     """校验分批执行器诊断的最小稳定字段。
 
     说明：
@@ -510,11 +513,11 @@ def _validate_rebalance_scheduler_minimal(diagnostics: dict[str, Any] | None) ->
       `desired_delta_position` 为首选字段。
     """
     issues: list[str] = []
-    if not isinstance(diagnostics, dict):
+    if not isinstance(diagnostics, Mapping):
         return issues
 
     rs = diagnostics.get("rebalance_scheduler")
-    if not isinstance(rs, dict) or not rs:
+    if not isinstance(rs, Mapping) or not rs:
         return issues
 
     for key in ("apply_mode_requested", "apply_mode_effective", "status", "reason", "per_symbol"):
@@ -522,12 +525,12 @@ def _validate_rebalance_scheduler_minimal(diagnostics: dict[str, Any] | None) ->
             issues.append(f"rebalance_scheduler_missing:{key}")
 
     per_symbol = rs.get("per_symbol")
-    if not isinstance(per_symbol, dict):
+    if not isinstance(per_symbol, Mapping):
         issues.append("rebalance_scheduler_invalid:per_symbol")
         return issues
 
     for i, (sym, row) in enumerate(list(per_symbol.items())[:10]):
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             issues.append(f"rebalance_scheduler_row_not_dict:{sym}:{i}")
             continue
         for key in (
@@ -549,14 +552,14 @@ def _validate_rebalance_scheduler_minimal(diagnostics: dict[str, Any] | None) ->
     return issues
 
 
-def _validate_learned_fields_team_summary_minimal(diagnostics: dict[str, Any] | None) -> list[str]:
+def _validate_learned_fields_team_summary_minimal(diagnostics: Mapping[str, object] | None) -> list[str]:
     """校验团队学习字段总览读板的最小稳定字段。"""
     issues: list[str] = []
-    if not isinstance(diagnostics, dict):
+    if not isinstance(diagnostics, Mapping):
         return issues
 
     summary = diagnostics.get("learned_fields_team_summary")
-    if not isinstance(summary, dict) or not summary:
+    if not isinstance(summary, Mapping) or not summary:
         return issues
 
     for key in (
@@ -570,12 +573,12 @@ def _validate_learned_fields_team_summary_minimal(diagnostics: dict[str, Any] | 
             issues.append(f"learned_fields_team_summary_missing:{key}")
 
     by_trader = summary.get("by_trader")
-    if not isinstance(by_trader, dict):
+    if not isinstance(by_trader, Mapping):
         issues.append("learned_fields_team_summary_invalid:by_trader")
         return issues
 
     for trader_type, row in list(by_trader.items())[:10]:
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             issues.append(f"learned_fields_team_summary_row_not_dict:{trader_type}")
             continue
         for key in (
@@ -601,14 +604,14 @@ def _validate_learned_fields_team_summary_minimal(diagnostics: dict[str, Any] | 
     return issues
 
 
-def _validate_phase25_verify_summary_minimal(diagnostics: dict[str, Any] | None) -> list[str]:
+def _validate_phase25_verify_summary_minimal(diagnostics: Mapping[str, object] | None) -> list[str]:
     """校验 P2.5 统一验收读板的最小稳定字段。"""
     issues: list[str] = []
-    if not isinstance(diagnostics, dict):
+    if not isinstance(diagnostics, Mapping):
         return issues
 
     summary = diagnostics.get("phase25_verify_summary")
-    if not isinstance(summary, dict) or not summary:
+    if not isinstance(summary, Mapping) or not summary:
         return issues
 
     for key in (
@@ -629,13 +632,13 @@ def _validate_phase25_verify_summary_minimal(diagnostics: dict[str, Any] | None)
         "promotion_verify_summary",
     ):
         node = summary.get(key)
-        if node is not None and not isinstance(node, dict):
+        if node is not None and not isinstance(node, Mapping):
             issues.append(f"phase25_verify_summary_invalid:{key}")
 
     readout = summary.get("business_readout")
-    if readout is not None and not isinstance(readout, dict):
+    if readout is not None and not isinstance(readout, Mapping):
         issues.append("phase25_verify_summary_invalid:business_readout")
-    elif isinstance(readout, dict):
+    elif isinstance(readout, Mapping):
         for key in ("headline", "claim_boundary", "next_focus"):
             if key not in readout:
                 issues.append(f"phase25_verify_summary_business_readout_missing:{key}")
@@ -647,52 +650,52 @@ def _validate_phase25_verify_summary_minimal(diagnostics: dict[str, Any] | None)
 class TradingPlanArtifact:
     """落盘交易计划工件（SSOT + evidence）。"""
 
-    plan_metadata: dict[str, Any]
-    trading_plan: dict[str, Any]
-    signals: list[dict[str, Any]]
-    trade_gate: dict[str, Any] | None = None
-    diagnostics: dict[str, Any] | None = None
-    plan_inputs: dict[str, Any] | None = None
+    plan_metadata: JsonDict
+    trading_plan: JsonDict
+    signals: JsonRows
+    trade_gate: JsonDict | None = None
+    diagnostics: JsonDict | None = None
+    plan_inputs: JsonDict | None = None
 
     @staticmethod
-    def from_dict(payload: dict[str, Any]) -> TradingPlanArtifact:
-        if not isinstance(payload, dict):
+    def from_dict(payload: Mapping[str, object]) -> TradingPlanArtifact:
+        if not isinstance(payload, Mapping):
             raise TypeError("TradingPlanArtifact.from_dict expects a dict payload")
         pm = payload.get("plan_metadata") or {}
         tp = payload.get("trading_plan") or {}
         sigs = payload.get("signals") or []
-        if not isinstance(pm, dict):
+        if not isinstance(pm, Mapping):
             pm = {}
-        if not isinstance(tp, dict):
+        if not isinstance(tp, Mapping):
             tp = {}
         if not isinstance(sigs, list):
             sigs = []
         tg = payload.get("trade_gate")
-        if tg is not None and not isinstance(tg, dict):
+        if tg is not None and not isinstance(tg, Mapping):
             tg = None
         diag = payload.get("diagnostics")
-        if diag is not None and not isinstance(diag, dict):
+        if diag is not None and not isinstance(diag, Mapping):
             diag = None
         pi = payload.get("plan_inputs")
-        if pi is not None and not isinstance(pi, dict):
+        if pi is not None and not isinstance(pi, Mapping):
             pi = None
         return TradingPlanArtifact(
             plan_metadata=dict(pm),
             trading_plan=dict(tp),
-            signals=[x for x in sigs if isinstance(x, dict)],
-            trade_gate=dict(tg) if isinstance(tg, dict) else None,
-            diagnostics=dict(diag) if isinstance(diag, dict) else None,
-            plan_inputs=dict(pi) if isinstance(pi, dict) else None,
+            signals=[dict(x) for x in sigs if isinstance(x, Mapping)],
+            trade_gate=dict(tg) if isinstance(tg, Mapping) else None,
+            diagnostics=dict(diag) if isinstance(diag, Mapping) else None,
+            plan_inputs=dict(pi) if isinstance(pi, Mapping) else None,
         )
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "plan_metadata": dict(self.plan_metadata),
             "trading_plan": dict(self.trading_plan),
             "signals": [dict(x) for x in (self.signals or [])],
-            "trade_gate": dict(self.trade_gate) if isinstance(self.trade_gate, dict) else self.trade_gate,
-            "diagnostics": dict(self.diagnostics) if isinstance(self.diagnostics, dict) else self.diagnostics,
-            "plan_inputs": dict(self.plan_inputs) if isinstance(self.plan_inputs, dict) else self.plan_inputs,
+            "trade_gate": dict(self.trade_gate) if isinstance(self.trade_gate, Mapping) else self.trade_gate,
+            "diagnostics": dict(self.diagnostics) if isinstance(self.diagnostics, Mapping) else self.diagnostics,
+            "plan_inputs": dict(self.plan_inputs) if isinstance(self.plan_inputs, Mapping) else self.plan_inputs,
         }
 
     def validate_minimal(self) -> list[str]:
@@ -705,7 +708,7 @@ class TradingPlanArtifact:
                 if not self.plan_metadata.get(key):
                     issues.append(f"plan_metadata_missing:{key}")
 
-        if not isinstance(self.trading_plan, dict):
+        if not isinstance(self.trading_plan, Mapping):
             issues.append("trading_plan_not_dict")
         else:
             if "orders" not in self.trading_plan:
@@ -717,7 +720,7 @@ class TradingPlanArtifact:
             issues.append("signals_not_list")
         else:
             for i, row in enumerate(self.signals[:10]):
-                if not isinstance(row, dict):
+                if not isinstance(row, Mapping):
                     issues.append(f"signals_row_not_dict:{i}")
                     continue
                 if not row.get("symbol"):

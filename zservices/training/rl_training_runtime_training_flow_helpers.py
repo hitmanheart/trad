@@ -7,9 +7,13 @@
 from __future__ import annotations
 
 import time
-from typing import Any
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Protocol, SupportsFloat, SupportsIndex, TypedDict, cast
 
+import pandas as pd
 from stable_baselines3.common.base_class import BaseAlgorithm
+from stable_baselines3.common.type_aliases import GymEnv
 
 from zservices.training.rl_training_runtime_metadata import (
     _build_trader_style_profile,
@@ -17,21 +21,66 @@ from zservices.training.rl_training_runtime_metadata import (
     _update_observation_and_vector_env_consistency,
 )
 from zservices.training.rl_training_runtime_observation import (
+    _ActionSpaceEnvLike,
     _assert_env_matches_action_space_identity,
     _assert_env_matches_observation_contract,
+    _ObservationEnvLike,
 )
 from zservices.training.rl_training_runtime_progress import (
     _build_progress_callback_factory,
+    _ProgressWriter,
     _run_training_stage_with_progress,
+    _SupportsNumEnvs,
 )
+
+JsonDict = dict[str, object]
+
+
+class _TrainingManifest(Protocol):
+    finished_at_utc: str | None
+    status: str
+    error: str | None
+    metadata: JsonDict
+    warm_start: JsonDict
+
+
+class _ModelStore(Protocol):
+    def load_model(self, *, artifact_id: str) -> object: ...
+
+
+class _WriteTrainingRunManifestFn(Protocol):
+    def __call__(self, *, manifest: _TrainingManifest, manifest_path: Path) -> None: ...
+
+
+class TrainingFlowResult(TypedDict):
+    meta: JsonDict
+    manifest: object
+    risk_params_override: JsonDict
+    training_env_common_kwargs: JsonDict
+    model: BaseAlgorithm
+    env1: GymEnv
+    env2: GymEnv
+    stage1_actual_steps: int
+    stage2_actual_steps: int
+    stage1_budget_steps: int
+    stage2_budget_steps: int
+
+
+def _float_or_default(value: object, default: float) -> float:
+    if isinstance(value, str | SupportsFloat | SupportsIndex):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return float(default)
+    return float(default)
 
 
 def _resolve_risk_params_override(
     trader_type: str,
     *,
-    meta: dict[str, Any] | None = None,
-) -> dict[str, Any]:
-    risk_params_override: dict[str, Any] = {"buy_step_ratio": 0.15}
+    meta: Mapping[str, object] | None = None,
+) -> JsonDict:
+    risk_params_override: JsonDict = {"buy_step_ratio": 0.15}
     if str(trader_type) == "stable":
         risk_params_override["buy_step_ratio"] = 0.10
     elif str(trader_type) == "opportunistic":
@@ -67,55 +116,55 @@ def run_training_flow(
     enable_market_env_raw_breadth: bool,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool,
-    fundamental_analyzer: Any | None,
-    fundamental_config: dict[str, Any] | None,
+    fundamental_analyzer: object | None,
+    fundamental_config: JsonDict | None,
     reward_mode_eff: str,
     turnover_penalty_coef_eff: float,
     invalid_action_penalty_eff: float,
     risk_pressure_reward_scale_eff: float,
     risk_pressure_semantics_eff: str,
-    preferred_holding_count_min_eff: Any,
-    preferred_holding_count_max_eff: Any,
+    preferred_holding_count_min_eff: int | None,
+    preferred_holding_count_max_eff: int | None,
     holding_count_penalty_coef_eff: float,
     seat_target_position_buckets_eff: list[float],
     state_std_eff: str,
-    reward_shaping_config_eff: dict[str, Any],
-    fine_selection_policy: dict[str, Any],
+    reward_shaping_config_eff: JsonDict,
+    fine_selection_policy: Mapping[str, object],
     continue_stage1_scale: float,
     continue_stage2_scale: float,
-    build_training_env_common_kwargs_fn: Any,
-    build_learning_env_fn: Any,
-    vector_env_config: dict[str, Any],
-    broad_train_map_effective: dict[str, Any],
-    fine_map_effective: dict[str, Any],
+    build_training_env_common_kwargs_fn: Callable[..., Mapping[str, object]],
+    build_learning_env_fn: Callable[..., GymEnv],
+    vector_env_config: JsonDict,
+    broad_train_map_effective: dict[str, pd.DataFrame],
+    fine_map_effective: dict[str, pd.DataFrame],
     seed: int,
-    observation_contract: dict[str, Any],
-    action_space_identity: dict[str, Any],
-    meta: dict[str, Any],
-    manifest: Any,
-    run_dir: Any,
-    write_training_run_manifest_fn: Any,
+    observation_contract: Mapping[str, object],
+    action_space_identity: Mapping[str, object],
+    meta: JsonDict,
+    manifest: _TrainingManifest,
+    run_dir: Path,
+    write_training_run_manifest_fn: _WriteTrainingRunManifestFn,
     obs_builder_id: str,
     training_mode: str,
     parent_artifact_id: str | None,
-    self_bootstrap: dict[str, Any],
-    store: Any,
+    self_bootstrap: JsonDict,
+    store: _ModelStore,
     algo_cls: type[BaseAlgorithm],
     device: str,
-    algo_cfg_effective: dict[str, Any],
+    algo_cfg_effective: Mapping[str, object],
     diagnostic_exceptions: tuple[type[BaseException], ...],
     selection_mode: str,
-    write_progress: Any,
-    utc_now_iso_fn: Any,
-    record_timing: Any,
-    set_timing_segment: Any,
-    append_vector_env_note: Any,
-    record_vector_env_stage: Any,
-    early_stop_state: dict[str, Any],
+    write_progress: _ProgressWriter,
+    utc_now_iso_fn: Callable[[], str],
+    record_timing: Callable[..., None],
+    set_timing_segment: Callable[..., None],
+    append_vector_env_note: Callable[[str], None],
+    record_vector_env_stage: Callable[..., None],
+    early_stop_state: JsonDict,
     stage1_steps: int,
     stage2_steps: int,
-    copy_policy_state_fn: Any,
-) -> dict[str, Any]:
+    copy_policy_state_fn: Callable[[BaseAlgorithm, BaseAlgorithm], None],
+) -> TrainingFlowResult:
     risk_params_override = _resolve_risk_params_override(tt, meta=meta)
     training_env_common_kwargs = build_training_env_common_kwargs_fn(
         env_family=str(env_family),
@@ -158,7 +207,7 @@ def run_training_flow(
         turnover_penalty_coef=float(turnover_penalty_coef_eff),
         continue_stage1_scale=float(continue_stage1_scale),
         continue_stage2_scale=float(continue_stage2_scale),
-        buy_step_ratio=float(risk_params_override.get("buy_step_ratio") or 0.15),
+        buy_step_ratio=_float_or_default(risk_params_override.get("buy_step_ratio"), 0.15),
         fine_selection_policy=dict(fine_selection_policy),
     )
     meta["trader_style_profile"] = dict(trader_style_profile)
@@ -180,12 +229,12 @@ def run_training_flow(
     env1_consistency = _assert_env_matches_observation_contract(
         stage="stage1_train_env",
         observation_contract=observation_contract,
-        env=env1,
+        env=cast(_ObservationEnvLike, env1),
     )
     env1_action_consistency = _assert_env_matches_action_space_identity(
         stage="stage1_train_env",
         action_space_identity=action_space_identity,
-        env=env1,
+        env=cast(_ActionSpaceEnvLike, env1),
         env_family=str(env_family),
         seat_symbol_count=int(seat_symbol_count),
         seat_target_position_buckets=list(seat_target_position_buckets_eff),
@@ -210,7 +259,8 @@ def run_training_flow(
             incumbent_model = store.load_model(artifact_id=str(parent_artifact_id))
             if not isinstance(incumbent_model, algo_cls):
                 raise RuntimeError(f"incumbent_algo_mismatch:{type(incumbent_model).__name__}!={algo_cls.__name__}")
-            model = algo_cls("MlpPolicy", env1, verbose=0, seed=seed, device=device, **algo_cfg_effective)
+            algo_factory = cast(Callable[..., BaseAlgorithm], algo_cls)
+            model = algo_factory("MlpPolicy", env1, verbose=0, seed=seed, device=device, **dict(algo_cfg_effective))
             copy_policy_state_fn(incumbent_model, model)
             self_bootstrap["load_status"] = "loaded"
         except Exception as exc:
@@ -220,7 +270,8 @@ def run_training_flow(
             manifest.metadata = dict(meta)
             raise RuntimeError(f"self_bootstrap_incumbent_load_failed:{exc}") from exc
     if model is None:
-        model = algo_cls("MlpPolicy", env1, verbose=0, seed=seed, device=device, **algo_cfg_effective)
+        algo_factory = cast(Callable[..., BaseAlgorithm], algo_cls)
+        model = algo_factory("MlpPolicy", env1, verbose=0, seed=seed, device=device, **dict(algo_cfg_effective))
 
     record_timing(
         "warm_start_total",
@@ -258,12 +309,12 @@ def run_training_flow(
     env2_consistency = _assert_env_matches_observation_contract(
         stage="stage2_train_env",
         observation_contract=observation_contract,
-        env=env2,
+        env=cast(_ObservationEnvLike, env2),
     )
     env2_action_consistency = _assert_env_matches_action_space_identity(
         stage="stage2_train_env",
         action_space_identity=action_space_identity,
-        env=env2,
+        env=cast(_ActionSpaceEnvLike, env2),
         env_family=str(env_family),
         seat_symbol_count=int(seat_symbol_count),
         seat_target_position_buckets=list(seat_target_position_buckets_eff),
@@ -298,7 +349,7 @@ def run_training_flow(
         overall_total=int(overall_total),
         base_offset=0,
         selection_mode=str(selection_mode),
-        env_obj=env1,
+        env_obj=cast(_SupportsNumEnvs, env1),
         write_progress=write_progress,
         record_timing=record_timing,
         set_timing_segment=set_timing_segment,
@@ -323,7 +374,7 @@ def run_training_flow(
         overall_total=int(overall_total),
         base_offset=int(stage1_budget_steps),
         selection_mode=str(selection_mode),
-        env_obj=env2,
+        env_obj=cast(_SupportsNumEnvs, env2),
         write_progress=write_progress,
         record_timing=record_timing,
         set_timing_segment=set_timing_segment,

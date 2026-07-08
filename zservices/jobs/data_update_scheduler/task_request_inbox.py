@@ -18,6 +18,7 @@ import json
 import os
 import time
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -91,6 +92,39 @@ TASK_REQUEST_INBOX_PROCESS_EXCEPTIONS = (
     RuntimeError,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(k): v for k, v in value.items()}
+
+
+def _int_or_default(value: object, default: int) -> int:
+    if value is None or value == "":
+        return int(default)
+    if isinstance(value, (str, int, float)):
+        return int(value)
+    raise TypeError(f"invalid_int_value:{type(value).__name__}")
+
+
+def _float_or_default(value: object, default: float) -> float:
+    if value is None or value == "":
+        return float(default)
+    if isinstance(value, (str, int, float)):
+        return float(value)
+    raise TypeError(f"invalid_float_value:{type(value).__name__}")
+
+
+def _int_or_none(value: object) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, (str, int, float)):
+        return int(value)
+    return None
+
 
 class _TaskRequestScheduler(Protocol):
     def create_task(
@@ -163,13 +197,13 @@ def _build_trading_account_reset_auth_proof(
 def submit_task_request(
     *,
     request_type: str,
-    payload: dict[str, Any] | None = None,
+    payload: Mapping[str, object] | None = None,
     source: str = "unknown",
     request_id: str | None = None,
     requested_at: str | None = None,
     not_before: str | None = None,
     paths: TaskRequestPaths | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Write a task request fact into the inbox directory.
 
     This is a cross-process interface between the UI/app container and the scheduler
@@ -183,8 +217,8 @@ def submit_task_request(
     rtype = str(request_type or "").strip()
     src = str(source or "").strip() or "unknown"
 
-    body = payload if isinstance(payload, dict) else {}
-    req: dict[str, Any] = {
+    body = _dict_or_empty(payload)
+    req: JsonDict = {
         "request_id": rid,
         "request_type": rtype,
         "source": src,
@@ -212,7 +246,7 @@ def try_read_task_request_receipt(
     *,
     request_id: str,
     paths: TaskRequestPaths | None = None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     p = paths or TaskRequestPaths.default()
     rid = str(request_id or "").strip()
     if not rid:
@@ -287,7 +321,7 @@ def list_active_data_download_tasks(
     history_dir: str | None = None,
     limit: int = 50,
     stale_running_seconds: int | None = None,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     """读取当前 scheduler 进程下仍活跃的数据下载任务快照。"""
 
     from .defaults import DEFAULT_TASK_TIMEOUT, resolve_history_dir
@@ -304,7 +338,7 @@ def list_active_data_download_tasks(
         60,
         int(stale_running_seconds if stale_running_seconds is not None else DEFAULT_TASK_TIMEOUT),
     )
-    snapshots: list[dict[str, Any]] = []
+    snapshots: JsonRows = []
 
     for file in sorted(history_path.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
         data = _safe_read_json_dict(file)
@@ -318,9 +352,7 @@ def list_active_data_download_tasks(
         if status not in {"pending", "running"}:
             continue
 
-        metadata = data.get("metadata")
-        if not isinstance(metadata, dict):
-            metadata = {}
+        metadata = _dict_or_empty(data.get("metadata"))
         mode = str(metadata.get("download_mode") or "").strip()
         if mode not in _DATA_DOWNLOAD_MODES:
             continue
@@ -362,19 +394,19 @@ def _utc_now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _safe_read_json_dict(path: Path) -> JsonDict | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else None
+        return _dict_or_empty(data) if isinstance(data, Mapping) else None
     except (OSError, json.JSONDecodeError):
         return None
 
 
-def _json_dumps_stable(payload: dict[str, Any]) -> str:
-    return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+def _json_dumps_stable(payload: Mapping[str, object]) -> str:
+    return json.dumps(dict(payload), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
-def _compute_payload_hash(payload: dict[str, Any]) -> str:
+def _compute_payload_hash(payload: Mapping[str, object]) -> str:
     raw = _json_dumps_stable(payload).encode("utf-8")
     return hashlib.sha256(raw).hexdigest()
 
@@ -402,7 +434,7 @@ def _failed_marker_path(paths: TaskRequestPaths, request_id: str) -> Path:
     return paths.failed_dir / f"{request_id}.json"
 
 
-def _write_receipt(paths: TaskRequestPaths, request_id: str, receipt: dict[str, Any]) -> None:
+def _write_receipt(paths: TaskRequestPaths, request_id: str, receipt: Mapping[str, object]) -> None:
     _ensure_dirs(paths)
     AtomicFileWriter.write_text(
         _receipt_path(paths, request_id),
@@ -442,7 +474,7 @@ def _resolve_latest_stock_selection_snapshot(*, snapshot_dir: Path) -> tuple[str
         return None, None
 
 
-def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+def _normalize_request(payload: Mapping[str, object]) -> tuple[JsonDict, list[str]]:
     issues: list[str] = []
 
     req_type = str(payload.get("request_type") or "").strip()
@@ -452,14 +484,12 @@ def _normalize_request(payload: dict[str, Any]) -> tuple[dict[str, Any], list[st
     request_id = str(payload.get("request_id") or "").strip() or uuid.uuid4().hex
     source = str(payload.get("source") or "").strip() or "unknown"
 
-    body = payload.get("payload")
-    if body is None:
-        body = {}
-    if not isinstance(body, dict):
+    body_raw = payload.get("payload")
+    body = _dict_or_empty(body_raw)
+    if body_raw is not None and not isinstance(body_raw, Mapping):
         issues.append("payload_not_a_dict")
-        body = {}
 
-    normalized: dict[str, Any] = {
+    normalized: JsonDict = {
         "request_id": request_id,
         "request_type": req_type,
         "source": source,
@@ -485,7 +515,7 @@ def process_task_request_inbox(
     paths: TaskRequestPaths | None = None,
     max_per_tick: int = 20,
     dedupe_ttl_seconds: int = 600,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Consume inbox requests and create DataUpdateScheduler tasks.
 
     Returns a facts-only summary dict for logging/diagnostics.
@@ -516,8 +546,9 @@ def process_task_request_inbox(
             if not isinstance(data, dict):
                 continue
             h = str(data.get("payload_hash") or "").strip()
+            processed_at_ts = data.get("processed_at_ts")
             try:
-                t = float(data.get("processed_at_ts") or 0.0)
+                t = float(processed_at_ts) if isinstance(processed_at_ts, (str, int, float)) else 0.0
             except (TypeError, ValueError, OverflowError):
                 t = 0.0
             if h:
@@ -549,7 +580,7 @@ def process_task_request_inbox(
         rid = str(norm["request_id"])
         rtype = str(norm["request_type"])
         payload_raw = norm.get("payload")
-        payload: dict[str, Any] = dict(payload_raw) if isinstance(payload_raw, dict) else {}
+        payload = _dict_or_empty(payload_raw)
         payload_hash = str(norm.get("payload_hash") or "")
         not_before_dt = _parse_iso_datetime(norm.get("not_before"))
 
@@ -598,7 +629,7 @@ def process_task_request_inbox(
             continue
 
         created_task_ids: list[str] = []
-        resolved: dict[str, Any] = {}
+        resolved: JsonDict = {}
 
         try:
             if rtype == "data_download":
@@ -613,7 +644,7 @@ def process_task_request_inbox(
                     # NOTE: weekly_redownload 的自动 cron 已默认关闭；此模式用于应急回填或被 daily handler 自动触发。
                     "weekly_redownload": "应急回填：最近N个交易日 force 重拉（无 cron）",
                 }
-                md: dict[str, Any] = {
+                md: JsonDict = {
                     "download_mode": mode,
                     "download_mode_label": mode_label_map.get(mode, "unknown"),
                     "request_id": rid,
@@ -630,7 +661,7 @@ def process_task_request_inbox(
 
                 requested_types = _normalize_data_type_values(data_types)
                 active_downloads = list_active_data_download_tasks(limit=50)
-                conflicting_downloads: list[dict[str, Any]] = []
+                conflicting_downloads: JsonRows = []
                 for active in active_downloads:
                     active_md = active.get("metadata")
                     if not isinstance(active_md, dict):
@@ -694,7 +725,7 @@ def process_task_request_inbox(
                     )
 
                 active_downloads = list_active_data_download_tasks(limit=50)
-                daily_conflicting_downloads: list[dict[str, Any]] = []
+                daily_conflicting_downloads: JsonRows = []
                 for active in active_downloads:
                     active_md = active.get("metadata")
                     if not isinstance(active_md, dict):
@@ -799,7 +830,7 @@ def process_task_request_inbox(
                     payload.get("distribution_t_track_refresh_daily_signals", payload.get("refresh_daily_signals", False))
                 )
 
-                md2: dict[str, Any] = {
+                md2: JsonDict = {
                     "as_of_date": as_of_date,
                     "gate_version_id": gate_version_id,
                     "prefer_governed_output": prefer_governed_output,
@@ -867,7 +898,7 @@ def process_task_request_inbox(
 
             elif rtype == "trading_plan_offline_eval":
                 force = bool(payload.get("force_rerun", False))
-                md3: dict[str, Any] = {
+                md3: JsonDict = {
                     "force_rerun": force,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
@@ -889,7 +920,7 @@ def process_task_request_inbox(
 
             elif rtype == "trade_gate_offline_compare":
                 force = bool(payload.get("force_rerun", False))
-                md4: dict[str, Any] = {
+                md4: JsonDict = {
                     "force_rerun": force,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
@@ -903,12 +934,12 @@ def process_task_request_inbox(
                 )
 
             elif rtype == "team_gate_long_window_compare":
-                team_gate_metadata: dict[str, Any] = {
+                team_gate_metadata: JsonDict = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "sandbox_root": str(payload.get("sandbox_root") or "temp/team_gate_apply_18m"),
-                    "months": int(payload.get("months", 18) or 18),
-                    "update_every_trading_days": int(payload.get("update_every_trading_days", 5) or 5),
-                    "warmup_trading_days": int(payload.get("warmup_trading_days", 60) or 60),
+                    "months": _int_or_default(payload.get("months"), 18),
+                    "update_every_trading_days": _int_or_default(payload.get("update_every_trading_days"), 5),
+                    "warmup_trading_days": _int_or_default(payload.get("warmup_trading_days"), 60),
                     "mode": str(payload.get("mode") or "full_research").strip() or "full_research",
                     "resume": bool(payload.get("resume", False)),
                     "reuse_existing_artifacts": bool(payload.get("reuse_existing_artifacts", False)),
@@ -942,11 +973,11 @@ def process_task_request_inbox(
                 )
 
             elif rtype == "position_sizing_mode_offline_compare":
-                position_sizing_metadata: dict[str, Any] = {
+                position_sizing_metadata: JsonDict = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
-                    "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
+                    "eval_horizon_trading_days": _int_or_default(payload.get("eval_horizon_trading_days"), 60),
                     "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
                     "plan_root_a": str(payload.get("plan_root_a") or "reports/position_sizing_mode_compare/plans_a"),
                     "plan_root_b": str(payload.get("plan_root_b") or "reports/position_sizing_mode_compare/plans_b"),
@@ -956,10 +987,10 @@ def process_task_request_inbox(
                     "overwrite_plans": bool(payload.get("overwrite_plans", False)),
                     "skip_plan_generation": bool(payload.get("skip_plan_generation", False)),
                     "allow_long_plan_rebuild": bool(payload.get("allow_long_plan_rebuild", False)),
-                    "max_plan_build_count": int(payload.get("max_plan_build_count", 40) or 40),
+                    "max_plan_build_count": _int_or_default(payload.get("max_plan_build_count"), 40),
                     "resume": bool(payload.get("resume", False)),
                     "continue_on_error": bool(payload.get("continue_on_error", False)),
-                    "max_trade_fraction_per_day": float(payload.get("max_trade_fraction_per_day", 0.5) or 0.5),
+                    "max_trade_fraction_per_day": _float_or_default(payload.get("max_trade_fraction_per_day"), 0.5),
                     "require_evidence": bool(payload.get("require_evidence", False)),
                 }
                 window_end = payload.get("window_end")
@@ -994,11 +1025,11 @@ def process_task_request_inbox(
                 else:
                     position_sizes = ["0.10", "0.15", "0.20", "0.25", "0.30"]
 
-                max_position_metadata: dict[str, Any] = {
+                max_position_metadata: JsonDict = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
-                    "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
+                    "eval_horizon_trading_days": _int_or_default(payload.get("eval_horizon_trading_days"), 60),
                     "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
                     "plan_root_prefix": str(payload.get("plan_root_prefix") or "reports/max_position_size_compare"),
                     "position_sizes": list(position_sizes),
@@ -1008,8 +1039,8 @@ def process_task_request_inbox(
                     "skip_plan_generation": bool(payload.get("skip_plan_generation", False)),
                     "resume": bool(payload.get("resume", False)),
                     "continue_on_error": bool(payload.get("continue_on_error", False)),
-                    "max_trade_fraction_per_day": float(payload.get("max_trade_fraction_per_day", 0.5) or 0.5),
-                    "plan_generation_workers": int(payload.get("plan_generation_workers", 1) or 1),
+                    "max_trade_fraction_per_day": _float_or_default(payload.get("max_trade_fraction_per_day"), 0.5),
+                    "plan_generation_workers": _int_or_default(payload.get("plan_generation_workers"), 1),
                     "require_evidence": bool(payload.get("require_evidence", False)),
                 }
                 account_snapshot_root = payload.get("account_snapshot_root")
@@ -1017,7 +1048,7 @@ def process_task_request_inbox(
                     max_position_metadata["account_snapshot_root"] = str(account_snapshot_root).strip()
                 research_initial_cash = payload.get("research_initial_cash")
                 if research_initial_cash is not None and str(research_initial_cash).strip():
-                    max_position_metadata["research_initial_cash"] = float(research_initial_cash)
+                    max_position_metadata["research_initial_cash"] = _float_or_default(research_initial_cash, 0.0)
                 window_end = payload.get("window_end")
                 if window_end is not None and str(window_end).strip():
                     max_position_metadata["window_end"] = str(window_end).strip()
@@ -1042,13 +1073,13 @@ def process_task_request_inbox(
                 )
 
             elif rtype == "exit_policy_offline_compare":
-                exit_policy_metadata: dict[str, Any] = {
+                exit_policy_metadata: JsonDict = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
-                    "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
-                    "exit_policy_horizon_days": int(payload.get("exit_policy_horizon_days", 5) or 5),
-                    "calib_min_samples_per_bucket": int(payload.get("calib_min_samples_per_bucket", 20) or 20),
+                    "eval_horizon_trading_days": _int_or_default(payload.get("eval_horizon_trading_days"), 60),
+                    "exit_policy_horizon_days": _int_or_default(payload.get("exit_policy_horizon_days"), 5),
+                    "calib_min_samples_per_bucket": _int_or_default(payload.get("calib_min_samples_per_bucket"), 20),
                     "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
                     "plan_root_off": str(payload.get("plan_root_off") or "reports/exit_policy_compare/plans_off"),
                     "plan_root_on": str(payload.get("plan_root_on") or "reports/exit_policy_compare/plans_on"),
@@ -1080,21 +1111,21 @@ def process_task_request_inbox(
                 )
 
             elif rtype == "phase0_offline_compare":
-                phase0_metadata: dict[str, Any] = {
+                phase0_metadata: JsonDict = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                     "window_end": str(payload.get("window_end") or "").strip(),
-                    "eval_horizon_trading_days": int(payload.get("eval_horizon_trading_days", 60) or 60),
+                    "eval_horizon_trading_days": _int_or_default(payload.get("eval_horizon_trading_days"), 60),
                     "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
                     "account_snapshot_root": str(payload.get("account_snapshot_root") or "").strip(),
                     "plan_root_off": str(payload.get("plan_root_off") or "reports/phase0_compare/plans_off"),
                     "plan_root_on": str(payload.get("plan_root_on") or "reports/phase0_compare/plans_on"),
                     "overwrite_plans": bool(payload.get("overwrite_plans", False)),
                     "skip_plan_generation": bool(payload.get("skip_plan_generation", False)),
-                    "max_plan_build_count": int(payload.get("max_plan_build_count", 40) or 40),
+                    "max_plan_build_count": _int_or_default(payload.get("max_plan_build_count"), 40),
                     "allow_long_plan_rebuild": bool(payload.get("allow_long_plan_rebuild", False)),
-                    "max_trade_fraction_per_day": float(payload.get("max_trade_fraction_per_day", 0.5) or 0.5),
+                    "max_trade_fraction_per_day": _float_or_default(payload.get("max_trade_fraction_per_day"), 0.5),
                 }
                 for key in (
                     "position_sizing_mode_off",
@@ -1120,17 +1151,17 @@ def process_task_request_inbox(
                 )
 
             elif rtype == "trading_policy_tuning_batch":
-                policy_tuning_metadata: dict[str, Any] = {
+                policy_tuning_metadata: JsonDict = {
                     **RESEARCH_IOFAST_TASK_METADATA,
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                     "plan_root": str(payload.get("plan_root") or "reports/position_sizing_mode_compare/plans_b"),
                     "window_ends_file": str(payload.get("window_ends_file") or "").strip(),
-                    "horizon_trading_days": int(payload.get("horizon_trading_days", 60) or 60),
+                    "horizon_trading_days": _int_or_default(payload.get("horizon_trading_days"), 60),
                     "cash_shift_options": str(payload.get("cash_shift_options") or "-0.05,0.0,0.05"),
                     "turnover_scale_options": str(payload.get("turnover_scale_options") or "0.8,1.0,1.2"),
                     "entry_delta_shift_options": str(payload.get("entry_delta_shift_options") or "-0.03,0.0,0.03"),
-                    "max_candidates": int(payload.get("max_candidates", 27) or 27),
+                    "max_candidates": _int_or_default(payload.get("max_candidates"), 27),
                     "out_last": str(payload.get("out_last") or "runtime_data/trading_policy_tuning_batch_last.json"),
                     "out_hist_dir": str(payload.get("out_hist_dir") or "runtime_data/trading_policy_tuning_batch_history"),
                     "out_one_dir": str(payload.get("out_one_dir") or "runtime_data/trading_policy_tuning_one_history"),
@@ -1150,18 +1181,22 @@ def process_task_request_inbox(
             elif rtype == "weekly_governance_review":
                 hz = payload.get("policy_tuning_horizon_trading_days")
                 max_files = payload.get("walk_forward_max_files")
-                weekly_governance_metadata: dict[str, Any] = {
+                weekly_governance_metadata: JsonDict = {
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                 }
                 try:
                     if hz is not None:
-                        weekly_governance_metadata["policy_tuning_horizon_trading_days"] = int(hz)
+                        parsed_hz = _int_or_none(hz)
+                        if parsed_hz is not None:
+                            weekly_governance_metadata["policy_tuning_horizon_trading_days"] = parsed_hz
                 except (TypeError, ValueError, OverflowError):
                     pass
                 try:
                     if max_files is not None:
-                        weekly_governance_metadata["walk_forward_max_files"] = int(max_files)
+                        parsed_max_files = _int_or_none(max_files)
+                        if parsed_max_files is not None:
+                            weekly_governance_metadata["walk_forward_max_files"] = parsed_max_files
                 except (TypeError, ValueError, OverflowError):
                     pass
 
@@ -1180,7 +1215,7 @@ def process_task_request_inbox(
                     raise RuntimeError("trading_account_reset_requires_confirm_text")
                 if not reset_at:
                     raise RuntimeError("trading_account_reset_requires_reset_at")
-                initial_capital = float(payload.get("initial_capital", 200000.0) or 200000.0)
+                initial_capital = _float_or_default(payload.get("initial_capital"), 200000.0)
                 if initial_capital <= 0:
                     raise RuntimeError("trading_account_reset_initial_capital_must_be_positive")
                 reset_secret = _read_trading_account_reset_password()
@@ -1196,7 +1231,7 @@ def process_task_request_inbox(
                 )
                 if not auth_proof or not hmac.compare_digest(auth_proof, expected_proof):
                     raise RuntimeError("trading_account_reset_auth_failed")
-                md6: dict[str, Any] = {
+                md6: JsonDict = {
                     "request_id": rid,
                     "request_source": str(norm.get("source") or ""),
                     "reset_at": reset_at,

@@ -12,14 +12,16 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Any
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 
 LEGACY_UNASSIGNED_SEAT = "legacy_unassigned"
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 @dataclass(frozen=True)
@@ -59,12 +61,12 @@ def _json_load(path: Path) -> object | None:
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
-    return value if isinstance(value, list) else []
+def _as_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _to_float(v: object, default: float = 0.0) -> float:
@@ -85,7 +87,7 @@ def _try_parse_date(s: str) -> date | None:
         return None
 
 
-def _extract_ledger_as_of_day(ledger: dict[str, Any] | None) -> date | None:
+def _extract_ledger_as_of_day(ledger: Mapping[str, object] | None) -> date | None:
     if not isinstance(ledger, dict):
         return None
     return _try_parse_date(str(ledger.get("as_of_date") or ""))
@@ -95,19 +97,19 @@ class SeatLedgerService:
     def __init__(self, *, paths: SeatLedgerPaths | None = None) -> None:
         self.paths = paths or SeatLedgerPaths.default()
 
-    def load_last(self) -> dict[str, Any] | None:
+    def load_last(self) -> JsonDict | None:
         raw = _json_load(self.paths.last_path)
         return dict(raw) if isinstance(raw, dict) else None
 
-    def build_from_snapshot(self, *, as_of_date: str, snapshot: dict[str, Any]) -> dict[str, Any]:
+    def build_from_snapshot(self, *, as_of_date: str, snapshot: Mapping[str, object]) -> JsonDict:
         cash = _to_float(snapshot.get("cash"))
         positions_raw = _as_dict(snapshot.get("positions"))
         seat_cash_by_id = _as_dict(snapshot.get("seat_cash_by_id"))
         seat_reserved_cash_by_id = _as_dict(snapshot.get("seat_reserved_cash_by_id"))
         seat_deployable_cash_by_id = _as_dict(snapshot.get("seat_deployable_cash_by_id"))
 
-        seats: dict[str, dict[str, Any]] = {}
-        symbol_ownership: dict[str, dict[str, Any]] = {}
+        seats: dict[str, JsonDict] = {}
+        symbol_ownership: dict[str, JsonDict] = {}
 
         for sym, row in positions_raw.items():
             symbol = str(sym)
@@ -125,17 +127,19 @@ class SeatLedgerService:
                     continue
 
                 seat_row = self._ensure_seat(seats, seat_id=seat_id)
-                pos_row = seat_row["positions"].setdefault(
-                    symbol,
-                    {
+                positions = _as_dict(seat_row.get("positions"))
+                seat_row["positions"] = positions
+                pos_row = _as_dict(positions.get(symbol))
+                if not pos_row:
+                    pos_row = {
                         "owner_trader": str(owner_trader),
                         "shares_total": 0.0,
                         "sellable_shares": 0.0,
                         "locked_shares_today": 0.0,
                         "avg_cost": 0.0,
                         "purchase_lots": [],
-                    },
-                )
+                    }
+                    positions[symbol] = pos_row
                 prev_shares = _to_float(pos_row.get("shares_total"))
                 new_total_shares = float(prev_shares + shares_total)
                 prev_cost = _to_float(pos_row.get("avg_cost"))
@@ -148,11 +152,7 @@ class SeatLedgerService:
                 pos_row["avg_cost"] = float(weighted_cost / new_total_shares) if new_total_shares > 0 else 0.0
                 purchase_lots = holding.get("purchase_lots")
                 if isinstance(purchase_lots, list) and purchase_lots:
-                    existing_lots = (
-                        list(pos_row.get("purchase_lots"))
-                        if isinstance(pos_row.get("purchase_lots"), list)
-                        else []
-                    )
+                    existing_lots = _as_list(pos_row.get("purchase_lots"))
                     for lot in purchase_lots:
                         if not isinstance(lot, dict):
                             continue
@@ -169,11 +169,13 @@ class SeatLedgerService:
                     if existing_lots:
                         pos_row["purchase_lots"] = existing_lots
 
-                symbol_ownership.setdefault(symbol, {})[seat_id] = {
+                symbol_ownership_row = _as_dict(symbol_ownership.get(symbol))
+                symbol_ownership[symbol] = symbol_ownership_row
+                symbol_ownership_row[seat_id] = {
                     "owner_trader": str(owner_trader),
-                    "shares_total": float(pos_row["shares_total"]),
-                    "sellable_shares": float(pos_row["sellable_shares"]),
-                    "locked_shares_today": float(pos_row["locked_shares_today"]),
+                    "shares_total": float(_to_float(pos_row.get("shares_total"))),
+                    "sellable_shares": float(_to_float(pos_row.get("sellable_shares"))),
+                    "locked_shares_today": float(_to_float(pos_row.get("locked_shares_today"))),
                 }
 
         all_cash_seats = {str(k) for k in seat_cash_by_id.keys()} | {str(k) for k in seat_reserved_cash_by_id.keys()} | {str(k) for k in seat_deployable_cash_by_id.keys()}
@@ -193,7 +195,7 @@ class SeatLedgerService:
             legacy_row = self._ensure_seat(seats, seat_id=LEGACY_UNASSIGNED_SEAT)
             legacy_row["cash"] = float(_to_float(legacy_row.get("cash")) + remaining_cash)
             if _to_float(legacy_row.get("deployable_cash")) <= 0.0:
-                legacy_row["deployable_cash"] = float(legacy_row.get("cash") or 0.0)
+                legacy_row["deployable_cash"] = float(_to_float(legacy_row.get("cash")))
 
         for _seat_id, seat_row in seats.items():
             if _to_float(seat_row.get("deployable_cash")) <= 0.0 and _to_float(seat_row.get("cash")) > 0.0:
@@ -216,14 +218,14 @@ class SeatLedgerService:
         ledger["summary"] = self.build_summary(ledger)
         return ledger
 
-    def build_and_persist_from_snapshot(self, *, as_of_date: str, snapshot: dict[str, Any]) -> dict[str, Any]:
+    def build_and_persist_from_snapshot(self, *, as_of_date: str, snapshot: Mapping[str, object]) -> JsonDict:
         ledger = self.build_from_snapshot(as_of_date=str(as_of_date), snapshot=dict(snapshot or {}))
         if self._should_update_last(candidate_ledger=ledger):
             _write_json_atomic(self.paths.last_path, ledger)
         _write_json_atomic(self.paths.history_path(as_of_date=str(as_of_date)), ledger)
         return ledger
 
-    def build_summary(self, ledger: dict[str, Any]) -> dict[str, Any]:
+    def build_summary(self, ledger: Mapping[str, object]) -> JsonDict:
         symbol_ownership = _as_dict(ledger.get("symbol_ownership"))
         owned_symbols: list[str] = []
         shared_symbols: list[str] = []
@@ -250,7 +252,7 @@ class SeatLedgerService:
             "owner_assignment_method": "snapshot_position_rows_v1",
         }
 
-    def _ensure_seat(self, seats: dict[str, Any], *, seat_id: str) -> dict[str, Any]:
+    def _ensure_seat(self, seats: dict[str, JsonDict], *, seat_id: str) -> JsonDict:
         row = seats.setdefault(
             str(seat_id),
             {
@@ -262,11 +264,11 @@ class SeatLedgerService:
         )
         return _as_dict(row)
 
-    def _expand_position_holding_rows(self, *, symbol: str, row: object) -> list[dict[str, Any]]:
+    def _expand_position_holding_rows(self, *, symbol: str, row: object) -> JsonRows:
         if isinstance(row, dict):
             seat_holdings = row.get("seat_holdings")
             if isinstance(seat_holdings, list) and seat_holdings:
-                out: list[dict[str, Any]] = []
+                out: JsonRows = []
                 for item in seat_holdings:
                     if not isinstance(item, dict):
                         continue
@@ -290,7 +292,7 @@ class SeatLedgerService:
             ]
         return []
 
-    def _normalize_holding_row(self, *, row: dict[str, Any]) -> dict[str, Any] | None:
+    def _normalize_holding_row(self, *, row: Mapping[str, object]) -> JsonDict | None:
         shares_total = _to_float(row.get("shares_total"), _to_float(row.get("shares")))
         if shares_total <= 0.0:
             return None
@@ -310,7 +312,7 @@ class SeatLedgerService:
             "purchase_lots": list(_as_list(row.get("purchase_lots"))),
         }
 
-    def _should_update_last(self, *, candidate_ledger: dict[str, Any] | None) -> bool:
+    def _should_update_last(self, *, candidate_ledger: Mapping[str, object] | None) -> bool:
         candidate_day = _extract_ledger_as_of_day(candidate_ledger)
         if candidate_day is None:
             return True

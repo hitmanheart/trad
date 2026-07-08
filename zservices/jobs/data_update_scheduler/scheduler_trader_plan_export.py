@@ -3,7 +3,7 @@ from __future__ import annotations
 import csv
 import json
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol
@@ -45,8 +45,9 @@ TRADER_PLAN_EXPORT_TASK_EXCEPTIONS = (
     json.JSONDecodeError,
 )
 
-JsonDict = dict[str, Any]
-JsonList = list[Any]
+JsonDict = dict[str, object]
+JsonList = list[object]
+JsonRows = list[JsonDict]
 DistributionTTrackUsageBoundary = Literal["research_only", "formal_candidate", "formal_active"]
 
 
@@ -91,6 +92,10 @@ def _list_or_empty(value: object) -> JsonList:
     return list(value) if isinstance(value, list) else []
 
 
+def _json_rows(value: object) -> JsonRows:
+    return [_dict_or_empty(item) for item in value] if isinstance(value, list) else []
+
+
 def _execute_signal_generation(scheduler: _SchedulerLike, task: DataUpdateTask, trace_id: str) -> bool:
     execute = getattr(scheduler, "execute_signal_generation", None)
     if callable(execute):
@@ -98,7 +103,7 @@ def _execute_signal_generation(scheduler: _SchedulerLike, task: DataUpdateTask, 
     return bool(scheduler._execute_signal_generation(task, trace_id))  # noqa: SLF001 - compatibility with existing scheduler fakes
 
 
-def _resolve_gate_version_id(metadata: dict[str, Any]) -> str:
+def _resolve_gate_version_id(metadata: Mapping[str, object]) -> str:
     return str(metadata.get("gate_version_id") or "gate_v1_preview")
 
 
@@ -177,11 +182,21 @@ def _safe_int(raw: object, default: int = 0) -> int:
         return int(default)
 
 
+def _safe_float(raw: object, default: float = 0.0) -> float:
+    try:
+        value = raw if raw is not None else default
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
 def _summarize_trade_executability_snapshot_gate_report(
     *,
-    rep: dict[str, Any],
+    rep: Mapping[str, object],
     required_keys: set[str],
-) -> dict[str, Any]:
+) -> JsonDict:
     summ = _dict_or_empty(rep.get("summary"))
     missing_required_total = _safe_int(summ.get("missing_required_total"))
     missing_latest_total = _safe_int(
@@ -192,16 +207,16 @@ def _summarize_trade_executability_snapshot_gate_report(
 
     missing_latest_keys = [
         str(k)
-        for k in (summ.get("datasets_missing_latest_expected") or [])
+        for k in _list_or_empty(summ.get("datasets_missing_latest_expected"))
         if str(k).strip()
     ]
     missing_tail5_keys = [
         str(k)
-        for k in (summ.get("datasets_missing_tail5") or [])
+        for k in _list_or_empty(summ.get("datasets_missing_tail5"))
         if str(k).strip()
     ]
 
-    dataset_diag_by_key: dict[str, dict] = {}
+    dataset_diag_by_key: dict[str, JsonDict] = {}
     try:
         ds = _list_or_empty(rep.get("datasets"))
         for r in ds:
@@ -248,17 +263,17 @@ def _summarize_trade_executability_snapshot_gate_report(
     }
 
 
-def _resolve_prefer_governed_output(metadata: dict[str, Any]) -> bool:
+def _resolve_prefer_governed_output(metadata: Mapping[str, object]) -> bool:
     raw = metadata.get("prefer_governed_output")
     return False if raw is None else bool(raw)
 
 
-def _resolve_accounting_health_gate_enabled(metadata: dict[str, Any]) -> bool:
+def _resolve_accounting_health_gate_enabled(metadata: Mapping[str, object]) -> bool:
     raw = metadata.get("accounting_health_gate_enabled")
     return True if raw is None else bool(raw)
 
 
-def _summarize_accounting_health_report(report: dict[str, Any], *, as_of_date: str) -> dict[str, Any]:
+def _summarize_accounting_health_report(report: Mapping[str, object], *, as_of_date: str) -> JsonDict:
     summary = _dict_or_empty(report.get("summary"))
     paths = _dict_or_empty(report.get("paths"))
     return {
@@ -266,8 +281,8 @@ def _summarize_accounting_health_report(report: dict[str, Any], *, as_of_date: s
         "status": str(report.get("status") or "fail"),
         "as_of_date": str(as_of_date),
         "snapshot_as_of_date": str(summary.get("as_of_date") or ""),
-        "failures": [str(item) for item in (report.get("failures") or [])],
-        "warnings": [str(item) for item in (report.get("warnings") or [])],
+        "failures": [str(item) for item in _list_or_empty(report.get("failures"))],
+        "warnings": [str(item) for item in _list_or_empty(report.get("warnings"))],
         "cash": summary.get("cash"),
         "current_portfolio_value": summary.get("current_portfolio_value"),
         "derived_holding_value": summary.get("derived_holding_value"),
@@ -280,7 +295,7 @@ def _summarize_accounting_health_report(report: dict[str, Any], *, as_of_date: s
     }
 
 
-def _run_accounting_health_gate(*, as_of_date: str) -> dict[str, Any]:
+def _run_accounting_health_gate(*, as_of_date: str) -> JsonDict:
     from tools.checks.accounting_health_check import build_accounting_health_report
 
     report = build_accounting_health_report(Path("."))
@@ -288,7 +303,7 @@ def _run_accounting_health_gate(*, as_of_date: str) -> dict[str, Any]:
         raise RuntimeError("accounting_health_gate_failed: report_invalid")
 
     gate_summary = _summarize_accounting_health_report(report, as_of_date=str(as_of_date))
-    failures = [str(item) for item in gate_summary.get("failures") or []]
+    failures = [str(item) for item in _list_or_empty(gate_summary.get("failures"))]
     snapshot_as_of_date = str(gate_summary.get("snapshot_as_of_date") or "")
     if snapshot_as_of_date and snapshot_as_of_date != str(as_of_date):
         failures.append(
@@ -306,13 +321,13 @@ def _run_accounting_health_gate(*, as_of_date: str) -> dict[str, Any]:
     return gate_summary
 
 
-def _resolve_distribution_t_track_adjustment_enabled(metadata: dict[str, Any]) -> bool:
+def _resolve_distribution_t_track_adjustment_enabled(metadata: Mapping[str, object]) -> bool:
     raw = metadata.get("distribution_t_track_adjustment_enabled")
     return False if raw is None else bool(raw)
 
 
 def _resolve_distribution_t_track_usage_boundary(
-    metadata: dict[str, Any],
+    metadata: Mapping[str, object],
 ) -> DistributionTTrackUsageBoundary:
     raw = str(metadata.get("distribution_t_track_usage_boundary") or "research_only").strip().lower()
     if raw == "research_only":
@@ -324,22 +339,22 @@ def _resolve_distribution_t_track_usage_boundary(
     return "research_only"
 
 
-def _resolve_distribution_t_track_refresh_brief(metadata: dict[str, Any]) -> bool:
+def _resolve_distribution_t_track_refresh_brief(metadata: Mapping[str, object]) -> bool:
     raw = metadata.get("distribution_t_track_refresh_trading_plan_brief")
     return False if raw is None else bool(raw)
 
 
-def _resolve_distribution_t_track_refresh_signals(metadata: dict[str, Any]) -> bool:
+def _resolve_distribution_t_track_refresh_signals(metadata: Mapping[str, object]) -> bool:
     raw = metadata.get("distribution_t_track_refresh_daily_signals")
     return False if raw is None else bool(raw)
 
 
-def _resolve_distribution_t_track_formal_active_signoff(metadata: dict[str, Any]) -> bool:
+def _resolve_distribution_t_track_formal_active_signoff(metadata: Mapping[str, object]) -> bool:
     raw = metadata.get("distribution_t_track_formal_active_manual_signoff_approved")
     return False if raw is None else bool(raw)
 
 
-def _resolve_distribution_t_track_formal_active_auto_signoff(metadata: dict[str, Any]) -> bool:
+def _resolve_distribution_t_track_formal_active_auto_signoff(metadata: Mapping[str, object]) -> bool:
     raw = metadata.get("distribution_t_track_formal_active_auto_signoff_approved")
     return False if raw is None else bool(raw)
 
@@ -348,8 +363,8 @@ def _resolve_distribution_t_track_effective_usage_boundary(
     *,
     requested_usage_boundary: DistributionTTrackUsageBoundary,
     runtime_dir: Path,
-    metadata: dict[str, Any],
-) -> tuple[DistributionTTrackUsageBoundary, dict[str, Any]]:
+    metadata: Mapping[str, object],
+) -> tuple[DistributionTTrackUsageBoundary, JsonDict]:
     if requested_usage_boundary != "formal_active":
         return requested_usage_boundary, {
             "requested_usage_boundary": requested_usage_boundary,
@@ -359,7 +374,7 @@ def _resolve_distribution_t_track_effective_usage_boundary(
         }
 
     pre_review_path = runtime_dir / "research" / "distribution_t_track" / "distribution_t_track_formal_pre_review_last.json"
-    pre_review_payload: dict[str, Any] = {}
+    pre_review_payload: JsonDict = {}
     try:
         if pre_review_path.exists():
             loaded = json.loads(pre_review_path.read_text(encoding="utf-8"))
@@ -443,7 +458,7 @@ def _refresh_distribution_t_track_adjustment_after_plan_export(
             write=True,
         )
         adjustment = _dict_or_empty(payload.get("distribution_plan_adjustment"))
-        refresh_meta: dict[str, Any] = {
+        refresh_meta: JsonDict = {
             "status": str(payload.get("status") or ""),
             "trigger_reason": trigger_reason,
             "producer_task_type": "trader_plan_export",
@@ -651,9 +666,9 @@ def _refresh_held_action_formal_candidate_evidence_after_plan_export(
             "producer_trace_id": str(trace_id or ""),
             "formal_use_allowed": False,
             "headline": str(summary.get("headline") or ""),
-            "dates_scanned": int(totals.get("dates_scanned") or 0),
-            "held_action_count": int(totals.get("held_action_count") or 0),
-            "formal_candidate_allowed_count": int(totals.get("formal_candidate_allowed_count") or 0),
+            "dates_scanned": _safe_int(totals.get("dates_scanned")),
+            "held_action_count": _safe_int(totals.get("held_action_count")),
+            "formal_candidate_allowed_count": _safe_int(totals.get("formal_candidate_allowed_count")),
             "reports_root_count": int(len(reports_roots)),
             "reports_root_source_kind_counts": source_kind_counts,
             "max_dates_per_root": int(max_dates_per_root),
@@ -690,7 +705,7 @@ def _resolve_current_formal_team_plan_file(plan_dir: str) -> str | None:
     return str(resolved)
 
 
-def _load_default_plan_inputs_payload(plan_dir: str) -> dict[str, Any] | None:
+def _load_default_plan_inputs_payload(plan_dir: str) -> JsonDict | None:
     path = _resolve_current_formal_team_plan_file(plan_dir)
     if not path or not os.path.exists(path):
         return None
@@ -717,8 +732,8 @@ def _build_plan_inputs_for_trader(
     selected_symbols_by_trader: dict[str, list[str]] | None,
     excluded_symbols: list[str] | None = None,
     stock_selection_snapshot_paths: dict[str, str] | None = None,
-    governance_by_trader: dict[str, dict[str, Any]] | None = None,
-) -> dict[str, Any] | None:
+    governance_by_trader: Mapping[str, Mapping[str, object]] | None = None,
+) -> JsonDict | None:
     # Phase A: CandidatePool is NOT an order list. Legacy `candidate_symbols` plan_inputs
     # support is removed; trading plan generation must resolve candidates via CandidatePool facts.
     candidates: list[str] = []
@@ -736,7 +751,7 @@ def _build_plan_inputs_for_trader(
     # 关键：即使 candidates 暂时为空，只要有 stock_selection_snapshot_paths，
     # 也必须把 snapshot 路径写入 candidate_pool 以便下游按 SSOT 读取并派生信号
     # （避免 per-trader 计划落盘为空导致离线评估 empty_universe）。
-    candidate_pool: dict[str, Any] | None = None
+    candidate_pool: JsonDict | None = None
     if candidates or stock_selection_snapshot_paths:
         candidate_pool = {"count": int(len(candidates)), "preview": candidates[:10]}
         if stock_selection_snapshot_paths:
@@ -762,8 +777,8 @@ def _build_plan_inputs_default(
     selected_symbols_by_trader: dict[str, list[str]] | None,
     excluded_symbols: list[str] | None = None,
     stock_selection_snapshot_paths: dict[str, str] | None = None,
-    governance_by_trader: dict[str, dict[str, Any]] | None = None,
-) -> dict[str, Any] | None:
+    governance_by_trader: Mapping[str, Mapping[str, object]] | None = None,
+) -> JsonDict | None:
     # Phase A: CandidatePool is NOT an order list. Legacy `candidate_symbols` plan_inputs
     # support is removed; trading plan generation must resolve candidates via CandidatePool facts.
     candidates: list[str] = [str(s) for s in (selected_symbols or []) if str(s)]
@@ -777,7 +792,7 @@ def _build_plan_inputs_default(
 
     # 关键：默认计划也允许 `仅凭 snapshot paths` 生成（按 SSOT 读取），以避免因 plan_inputs
     # 合并逻辑缺失导致 default/team 计划无法定位 snapshot。
-    candidate_pool: dict[str, Any] = {"count": int(len(candidates)), "preview": candidates[:10]}
+    candidate_pool: JsonDict = {"count": int(len(candidates)), "preview": candidates[:10]}
     if stock_selection_snapshot_paths:
         candidate_pool["stock_selection_snapshot_paths"] = dict(stock_selection_snapshot_paths)
     if excluded_symbols:
@@ -805,7 +820,7 @@ def _collect_plan_files(
     selected_symbols_by_trader: dict[str, list[str]] | None,
     excluded_symbols: list[str] | None,
     stock_selection_snapshot_paths: dict[str, str] | None,
-    governance_by_trader: dict[str, dict[str, Any]] | None,
+    governance_by_trader: Mapping[str, Mapping[str, object]] | None,
     account_config: object | None,
     prefer_governed_output: bool,
     generate_trading_plan_for_date: _GenerateTradingPlanForDateFn,
@@ -924,8 +939,8 @@ def _collect_plan_files(
     return plan_files
 
 
-def _resolve_trader_type_label(full_plan: dict[str, Any], *, path: str) -> str:
-    meta = full_plan.get("plan_metadata") or {}
+def _resolve_trader_type_label(full_plan: Mapping[str, object], *, path: str) -> str:
+    meta = _dict_or_empty(full_plan.get("plan_metadata"))
     trader_type_label = meta.get("trader_type")
     if trader_type_label:
         return str(trader_type_label)
@@ -942,7 +957,7 @@ def _load_orders_from_plan_files(
     trace_id: str,
     logger: _LoggerLike,
 ) -> tuple[
-    list[tuple[str, dict[str, Any], float]],
+    list[tuple[str, JsonDict, float]],
     float,
     int,
     int,
@@ -950,7 +965,7 @@ def _load_orders_from_plan_files(
     int,
     str | None,
 ]:
-    all_orders: list[tuple[str, dict[str, Any], float]] = []
+    all_orders: list[tuple[str, JsonDict, float]] = []
     total_value = 0.0
     plan_count = 0
     empty_plan_count = 0
@@ -972,8 +987,8 @@ def _load_orders_from_plan_files(
         plan_count += 1
         trader_type_label = _resolve_trader_type_label(full_plan, path=path)
 
-        plan = full_plan.get("trading_plan") or {}
-        orders: list[dict[str, Any]] = plan.get("orders") or []
+        plan = _dict_or_empty(full_plan.get("trading_plan"))
+        orders = _json_rows(plan.get("orders"))
         if not orders:
             empty_plan_count += 1
 
@@ -986,7 +1001,7 @@ def _load_orders_from_plan_files(
             unknown_plan_status_count += 1
 
         for order in orders:
-            value = float(order.get("value", 0.0) or 0.0)
+            value = _safe_float(order.get("value"), 0.0)
             total_value += value
             all_orders.append((trader_type_label, order, value))
 
@@ -1019,9 +1034,9 @@ def _load_orders_from_plan_files(
 
 
 def _aggregate_orders(
-    all_orders: list[tuple[str, dict[str, Any], float]],
-) -> dict[tuple[str, str], dict[str, Any]]:
-    groups: dict[tuple[str, str], dict[str, Any]] = {}
+    all_orders: list[tuple[str, JsonDict, float]],
+) -> dict[tuple[str, str], JsonDict]:
+    groups: dict[tuple[str, str], JsonDict] = {}
     for trader_type_label, order, value in all_orders:
         action = order.get("action") or getattr(
             order.get("action_type"),
@@ -1039,15 +1054,15 @@ def _aggregate_orders(
                 "total_value": 0.0,
             },
         )
-        grp["orders_count"] += 1
-        grp["total_value"] += value
+        grp["orders_count"] = _safe_int(grp.get("orders_count")) + 1
+        grp["total_value"] = _safe_float(grp.get("total_value")) + float(value)
     return groups
 
 
 def _write_summary_csv(
     *,
     plan_dir: str,
-    groups: dict[tuple[str, str], dict[str, Any]],
+    groups: Mapping[tuple[str, str], Mapping[str, object]],
 ) -> str:
     summary_path = os.path.join(plan_dir, "trading_plan_summary.csv")
     with open(summary_path, "w", encoding="utf-8", newline="") as csvfile:
@@ -1059,7 +1074,7 @@ def _write_summary_csv(
                     grp["trader_type"],
                     grp["action_type"],
                     grp["orders_count"],
-                    f"{grp['total_value']:.2f}",
+                    f"{_safe_float(grp.get('total_value'), 0.0):.2f}",
                 ]
             )
     return summary_path
@@ -1106,7 +1121,7 @@ def _extract_stock_selection_from_completed_tasks(
 def _extract_signal_governance_from_completed_tasks(
     completed_tasks: dict[object, CompletedTaskLike],
     workflow_id: str,
-) -> dict[str, dict[str, Any]]:
+) -> dict[str, JsonDict]:
     completed_meta = find_completed_task_metadata(
         completed_tasks,
         workflow_id=workflow_id,
@@ -1119,7 +1134,7 @@ def _extract_signal_governance_from_completed_tasks(
     if not isinstance(meta, dict):
         return {}
 
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, JsonDict] = {}
 
     gov = meta.get("governance") or {}
     if isinstance(gov, dict) and gov.get("cap_factor") is not None:
@@ -1191,7 +1206,7 @@ def _build_trade_gate_pre_execution_paths(
     runtime_dir: object,
     as_of_date: str,
     workflow_id: str | None,
-) -> dict[str, Any]:
+) -> dict[str, Path]:
     rt = Path(str(runtime_dir))
     wid = str(workflow_id or "daily_workflow")
     latest = rt / "trade_gate_pre_execution.json"
@@ -1215,8 +1230,8 @@ def _build_trade_gate_pre_execution_paths(
 def _build_plan_summary_for_gate(
     *,
     plan_files: list[str],
-) -> dict[str, Any]:
-    summary: dict[str, Any] = {
+) -> JsonDict:
+    summary: JsonDict = {
         "plan_files": int(len(plan_files)),
         "total_orders": 0,
         "total_value": 0.0,
@@ -1230,40 +1245,38 @@ def _build_plan_summary_for_gate(
     accepted_statuses = {"success", "ok", "no_signals", "risk_blocked"}
     error_statuses = {"error", "failed", "fail"}
 
-    by_trader: list[dict[str, Any]] = []
+    by_trader: JsonRows = []
     for path in plan_files:
         try:
             with open(path, encoding="utf-8") as f:
                 full_plan = json.load(f)
         except (OSError, json.JSONDecodeError):
-            summary["error_plan_count"] += 1
+            summary["error_plan_count"] = _safe_int(summary.get("error_plan_count")) + 1
             continue
 
-        trader_type_label = _resolve_trader_type_label(full_plan, path=path)
-        plan = full_plan.get("trading_plan") or {}
-        orders: list[dict[str, Any]] = plan.get("orders") or []
+        full_plan_payload = _dict_or_empty(full_plan)
+        trader_type_label = _resolve_trader_type_label(full_plan_payload, path=path)
+        plan = _dict_or_empty(full_plan_payload.get("trading_plan"))
+        orders = _json_rows(plan.get("orders"))
         plan_status = str(plan.get("status") or "").lower()
-        plan_reason = plan.get("reason") or full_plan.get("reason") or ""
+        plan_reason = plan.get("reason") or full_plan_payload.get("reason") or ""
 
         v = 0.0
         for order in orders:
-            try:
-                v += float(order.get("value", 0.0) or 0.0)
-            except (TypeError, ValueError, OverflowError):
-                continue
+            v += _safe_float(order.get("value"), 0.0)
 
-        summary["total_orders"] += int(len(orders))
-        summary["total_value"] = float(summary["total_value"]) + float(v)
+        summary["total_orders"] = _safe_int(summary.get("total_orders")) + int(len(orders))
+        summary["total_value"] = _safe_float(summary.get("total_value")) + float(v)
 
         if not plan_status:
-            summary["unknown_plan_status_count"] += 1
+            summary["unknown_plan_status_count"] = _safe_int(summary.get("unknown_plan_status_count")) + 1
         elif plan_status in error_statuses:
-            summary["error_plan_count"] += 1
+            summary["error_plan_count"] = _safe_int(summary.get("error_plan_count")) + 1
         elif plan_status not in accepted_statuses:
-            summary["unknown_plan_status_count"] += 1
+            summary["unknown_plan_status_count"] = _safe_int(summary.get("unknown_plan_status_count")) + 1
 
         if plan_status == "risk_blocked":
-            summary["risk_blocked_count"] += 1
+            summary["risk_blocked_count"] = _safe_int(summary.get("risk_blocked_count")) + 1
 
         by_trader.append(
             {
@@ -1278,8 +1291,8 @@ def _build_plan_summary_for_gate(
 
     summary["by_trader"] = by_trader
     summary["plan_status_invalid"] = bool(
-        int(summary.get("error_plan_count", 0) or 0) > 0
-        or int(summary.get("unknown_plan_status_count", 0) or 0) > 0
+        _safe_int(summary.get("error_plan_count")) > 0
+        or _safe_int(summary.get("unknown_plan_status_count")) > 0
     )
     return summary
 
@@ -1288,7 +1301,7 @@ def _persist_trader_plan_summary_snapshot(
     scheduler: _SchedulerLike,
     *,
     as_of_date: str,
-    summary: dict[str, Any],
+    summary: Mapping[str, object],
     trace_id: str,
     logger: _LoggerLike,
 ) -> None:
@@ -1337,7 +1350,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         requested_as_of_date: str = task.metadata.get("as_of_date") or datetime.date.today().isoformat()
         as_of_date: str = str(requested_as_of_date)
         trader_types: list[str] | None = task.metadata.get("trader_types")
-        generation_cfg: dict[str, Any] = task.metadata.get("plan_generation") or {}
+        generation_cfg = _dict_or_empty(task.metadata.get("plan_generation"))
         mode = generation_cfg.get("mode", "generate_if_missing")
 
         gate_version_id = _resolve_gate_version_id(task.metadata)
@@ -1360,7 +1373,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         selected_symbols: list[str] | None = None
         selected_symbols_by_trader: dict[str, list[str]] | None = None
         stock_selection_snapshot_paths: dict[str, str] | None = None
-        governance_by_trader: dict[str, dict[str, Any]] | None = None
+        governance_by_trader: dict[str, JsonDict] | None = None
 
         # Contract-first: if the task already carries explicit snapshot paths (UI/CLI request),
         # prefer them and avoid inferring workflow_id/as_of_date from in-memory completed_tasks.
@@ -1580,7 +1593,11 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 "then retry TRADER_PLAN_EXPORT."
             )
             try:
-                if int(missing_files or 0) == 0 and int(behind_count or 0) == 0 and int(insufficient_history or 0) > 0:
+                if (
+                    _safe_int(missing_files) == 0
+                    and _safe_int(behind_count) == 0
+                    and _safe_int(insufficient_history) > 0
+                ):
                      hint = (
                          "Hint: local history is insufficient for the configured lookback window. "
                          "Consider running UI/data_download(initial_download) to backfill history "
@@ -1637,9 +1654,9 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     rep=rep if isinstance(rep, dict) else {},
                     required_keys=set(required_keys),
                 )
-                missing_total = int(gate_summary.get("missing_required_total") or 0)
-                missing_latest_total = int(gate_summary.get("missing_required_latest_expected_total") or 0)
-                missing_keys = list(gate_summary.get("missing_keys") or [])
+                missing_total = _safe_int(gate_summary.get("missing_required_total"))
+                missing_latest_total = _safe_int(gate_summary.get("missing_required_latest_expected_total"))
+                missing_keys = _list_or_empty(gate_summary.get("missing_keys"))
                 hint = (
                     "Hint: run UI/data_download(daily) to update local raw snapshots "
                     "for stk_limit/suspend, then retry TRADER_PLAN_EXPORT. "
@@ -1651,11 +1668,11 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     "status": str(rep.get("status") or "") if isinstance(rep, dict) else "error",
                     "missing_required_total": int(missing_total),
                     "missing_required_latest_expected_total": int(missing_latest_total),
-                    "missing_required_tail5_total": int(gate_summary.get("missing_required_tail5_total") or 0),
+                    "missing_required_tail5_total": _safe_int(gate_summary.get("missing_required_tail5_total")),
                     "latest_expected_open_day": gate_summary.get("latest_expected_open_day"),
                     "trailing_expected_open_days": gate_summary.get("trailing_expected_open_days"),
-                    "missing_latest_expected_keys": list(gate_summary.get("missing_latest_expected_keys") or []),
-                    "missing_tail5_keys": list(gate_summary.get("missing_tail5_keys") or []),
+                    "missing_latest_expected_keys": _list_or_empty(gate_summary.get("missing_latest_expected_keys")),
+                    "missing_tail5_keys": _list_or_empty(gate_summary.get("missing_tail5_keys")),
                     "missing_keys": missing_keys,
                     "required_keys": sorted([k for k in required_keys if k]),
                     "as_of_date": str(as_of_date),

@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from collections.abc import Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Protocol, TypedDict
+from typing import TYPE_CHECKING, Protocol, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -113,7 +113,7 @@ class _MarketEnvPredictionResult(TypedDict):
     confidence: float
     confidence_semantics: str
     legacy_cross_axis_confidence: float
-    probability_distribution: Mapping[Any, Any] | None
+    probability_distribution: Mapping[ShareMarketEnvironment, object] | None
     volatility_state: VolatilityState
     trend_direction: TrendDirection
     trend_strength: float
@@ -124,7 +124,7 @@ class _MarketEnvPredictionResult(TypedDict):
 class _MarketEnvDefaultOutput(TypedDict):
     environment: ShareMarketEnvironment
     confidence: float
-    probability_distribution: Mapping[Any, Any] | None
+    probability_distribution: Mapping[ShareMarketEnvironment, object] | None
     volatility_state: VolatilityState
     trend_direction: TrendDirection
     trend_strength: float
@@ -144,7 +144,7 @@ class MarketEnvJudgeServiceHeavyMixin:
         def _predict_with_model(self, features: MarketStateFeatures) -> _MarketEnvPredictionResult: ...
         def _normalize_probability_distribution(
             self,
-            distribution: Mapping[Any, Any] | None,
+            distribution: Mapping[ShareMarketEnvironment, object] | None,
             *,
             preferred_env: object | None = None,
         ) -> dict[ShareMarketEnvironment, float]: ...

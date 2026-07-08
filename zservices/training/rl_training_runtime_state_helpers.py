@@ -6,17 +6,31 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
+
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _float_or_zero(value: object) -> float:
+    raw = value or 0.0
+    if isinstance(raw, str | SupportsFloat | SupportsIndex):
+        return float(raw)
+    raise TypeError(f"expected numeric state view value, got {type(value).__name__}")
 
 
 def collect_state_symbol_views(
     *,
     current_step: int,
     for_trade: bool,
-    step_symbol_views_cache: dict[tuple[int, bool], tuple[float, list[dict[str, Any]]]],
+    step_symbol_views_cache: dict[tuple[int, bool], tuple[float, list[JsonDict]]],
     live_balance: float,
     seat_symbol_count: int,
     active_symbols: list[str],
@@ -31,7 +45,7 @@ def collect_state_symbol_views(
     risk_manager: Any,
     resolve_symbol_risk_threshold_fn: Any,
     resolve_risk_signal_fn: Any | None = None,
-) -> list[dict[str, Any]]:
+) -> list[JsonDict]:
     cache_key = (int(current_step), bool(for_trade))
     cached = step_symbol_views_cache.get(cache_key)
     if cached is not None:
@@ -39,14 +53,14 @@ def collect_state_symbol_views(
         if abs(float(cached_balance) - float(live_balance)) <= 1e-9:
             return [dict(view) for view in cached_views]
     total_pv = get_total_portfolio_value_fn(current_step=int(current_step), for_trade=bool(for_trade))
-    views: list[dict[str, Any]] = []
+    views: list[JsonDict] = []
     for sym in active_symbols[: int(seat_symbol_count)]:
         env = get_or_create_symbol_env_fn(sym)
         current_price = get_step_price_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade))
         current_date = get_step_date_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade))
         shares = float(positions.get(sym, 0.0) or 0.0)
         avg_cost = float(avg_costs.get(sym, 0.0) or 0.0)
-        runtime_risk_meta = dict(extract_runtime_risk_meta_from_env_fn(env) or {})
+        runtime_risk_meta = _dict_or_empty(extract_runtime_risk_meta_from_env_fn(env))
         current_position_value = float(max(0.0, shares * current_price)) if current_price > 0.0 else 0.0
         sellable_shares = 0.0
         locked_shares = 0.0
@@ -54,7 +68,7 @@ def collect_state_symbol_views(
         pnl_ratio = 0.0
         stop_loss_progress_ratio = 0.0
         take_profit_progress_ratio = 0.0
-        formal_stop_loss: dict[str, Any] = {}
+        formal_stop_loss: JsonDict = {}
         risk_pressure_semantics = ""
         suppress_take_profit_pressure = False
         if shares > 0.0 and current_price > 0.0:
@@ -76,9 +90,9 @@ def collect_state_symbol_views(
                 if callable(resolve_risk_signal_fn)
                 else None
             )
-            if isinstance(resolved_signal, dict):
+            if isinstance(resolved_signal, Mapping):
                 signal = str(resolved_signal.get("signal") or "hold")
-                formal_stop_loss = dict(resolved_signal.get("formal_stop_loss") or {})
+                formal_stop_loss = _dict_or_empty(resolved_signal.get("formal_stop_loss"))
                 risk_pressure_semantics = str(resolved_signal.get("risk_pressure_semantics") or "")
                 suppress_take_profit_pressure = str(risk_pressure_semantics) == "formal_trading_policy_v1"
             elif str(resolved_signal or "").strip():
@@ -86,7 +100,7 @@ def collect_state_symbol_views(
             else:
                 signal = "hold"
             pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost))
-            env_risk_params = dict(getattr(env, "risk_params", {}) or {})
+            env_risk_params = _dict_or_empty(getattr(env, "risk_params", {}))
             stop_loss_threshold = resolve_symbol_risk_threshold_fn(
                 symbol=str(sym),
                 env_risk_params=env_risk_params,
@@ -143,7 +157,7 @@ def collect_state_symbol_views(
 
 def build_state_vector(
     *,
-    symbol_views: list[dict[str, Any]],
+    symbol_views: list[JsonDict],
     current_step: int,
     cash_balance: float,
     per_symbol_obs_dim: int,
@@ -152,7 +166,7 @@ def build_state_vector(
     build_live_risk_pressure_summary_from_symbol_views_fn: Any,
     build_buy_side_risk_controls_fn: Any,
 ) -> np.ndarray:
-    total_pv = float(symbol_views[0].get("total_portfolio_value") or 0.0) if symbol_views else 0.0
+    total_pv = _float_or_zero(symbol_views[0].get("total_portfolio_value")) if symbol_views else 0.0
     blocks: list[np.ndarray] = []
     for view in symbol_views:
         sym = str(view.get("symbol") or "")
@@ -173,21 +187,21 @@ def build_state_vector(
     position_value = float(max(0.0, total_pv - float(cash_balance)))
     cash_ratio = float(cash_balance / total_pv) if total_pv > 0.0 else 1.0
     total_position_ratio = float(position_value / total_pv) if total_pv > 0.0 else 0.0
-    holding_count = int(sum(1 for view in symbol_views if float(view.get("shares") or 0.0) > 0.0))
-    tradable_slots = int(sum(1 for view in symbol_views if float(view.get("current_price") or 0.0) > 0.0))
+    holding_count = int(sum(1 for view in symbol_views if _float_or_zero(view.get("shares")) > 0.0))
+    tradable_slots = int(sum(1 for view in symbol_views if _float_or_zero(view.get("current_price")) > 0.0))
     seat_sellable_value = 0.0
     seat_locked_value = 0.0
     seat_position_values = [
-        float(view.get("current_position_value") or 0.0)
+        _float_or_zero(view.get("current_position_value"))
         for view in symbol_views
-        if float(view.get("current_position_value") or 0.0) > 0.0
+        if _float_or_zero(view.get("current_position_value")) > 0.0
     ]
     for view in symbol_views:
-        current_price = float(view.get("current_price") or 0.0)
+        current_price = _float_or_zero(view.get("current_price"))
         if current_price <= 0.0:
             continue
-        seat_sellable_value += float(max(0.0, float(view.get("sellable_shares") or 0.0) * current_price))
-        seat_locked_value += float(max(0.0, float(view.get("locked_shares") or 0.0) * current_price))
+        seat_sellable_value += float(max(0.0, _float_or_zero(view.get("sellable_shares")) * current_price))
+        seat_locked_value += float(max(0.0, _float_or_zero(view.get("locked_shares")) * current_price))
     seat_sellable_position_ratio = float(seat_sellable_value / total_pv) if total_pv > 0.0 else 0.0
     seat_locked_position_ratio = float(seat_locked_value / total_pv) if total_pv > 0.0 else 0.0
     seat_top_position_ratio = (
@@ -238,13 +252,13 @@ def build_state_vector(
 
 def build_holding_style_summary_from_symbol_views(
     *,
-    symbol_views: list[dict[str, Any]],
+    symbol_views: list[JsonDict],
     preferred_holding_count_min: int | None,
     preferred_holding_count_max: int | None,
     holding_count_penalty_coef: float,
     seat_symbol_count: int,
     build_payload_fn: Any,
-) -> dict[str, Any]:
+) -> JsonDict:
     result = build_payload_fn(
         symbol_views=symbol_views,
         preferred_holding_count_min=preferred_holding_count_min,
@@ -252,7 +266,7 @@ def build_holding_style_summary_from_symbol_views(
         holding_count_penalty_coef=float(holding_count_penalty_coef),
         seat_symbol_count=int(seat_symbol_count),
     )
-    return dict(result) if isinstance(result, dict) else {}
+    return _dict_or_empty(result)
 
 
 def build_live_risk_pressure_summary(
@@ -261,11 +275,11 @@ def build_live_risk_pressure_summary(
     for_trade: bool,
     collect_state_symbol_views_fn: Any,
     build_live_risk_pressure_summary_from_symbol_views_fn: Any,
-) -> dict[str, Any]:
+) -> JsonDict:
     result = build_live_risk_pressure_summary_from_symbol_views_fn(
         collect_state_symbol_views_fn(
             current_step=int(current_step),
             for_trade=bool(for_trade),
         )
     )
-    return dict(result) if isinstance(result, dict) else {}
+    return _dict_or_empty(result)

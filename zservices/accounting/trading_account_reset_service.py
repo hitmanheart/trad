@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 from zoneinfo import ZoneInfo
 
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
@@ -18,6 +18,7 @@ from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from .account_snapshot_service import AccountSnapshotService
 
 RESET_ARCHIVE_ROOT = Path("runtime_data") / "reset_archives"
+JsonDict = dict[str, object]
 
 _CORE_RESET_ARCHIVE_TARGETS: tuple[Path, ...] = (
     Path("reports") / "trader_plans",
@@ -39,15 +40,15 @@ _NON_ACCOUNT_ARTIFACT_TARGETS: tuple[Path, ...] = (
 )
 
 
-def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _safe_read_json_dict(path: Path) -> JsonDict | None:
     try:
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return dict(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     AtomicFileWriter.write_text(
         path,
@@ -57,7 +58,11 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     )
 
 
-def _copy_to_archive(src: Path, archive_root: Path) -> dict[str, Any] | None:
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _copy_to_archive(src: Path, archive_root: Path) -> JsonDict | None:
     if not src.exists():
         return None
     dst = archive_root / src.as_posix()
@@ -94,7 +99,7 @@ def _build_seed_paper_trading_payload(
     reset_at: str,
     initial_capital: float,
     timezone: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     return {
         "schema_version": 1,
         "status": "ok",
@@ -128,8 +133,8 @@ def _archive_targets(
     *,
     archive_root: Path,
     targets: tuple[Path, ...],
-) -> tuple[list[dict[str, Any]], list[str]]:
-    archived: list[dict[str, Any]] = []
+) -> tuple[list[JsonDict], list[str]]:
+    archived: list[JsonDict] = []
     removed: list[str] = []
     for target in list(dict.fromkeys(targets)):
         item = _copy_to_archive(target, archive_root)
@@ -148,7 +153,7 @@ def execute_trading_account_reset(
     reason: str,
     request_id: str | None = None,
     timezone: str = "Asia/Shanghai",
-) -> dict[str, Any]:
+) -> JsonDict:
     reset_day = str(reset_at or "").strip()
     if not reset_day:
         raise ValueError("reset_at_required")
@@ -217,8 +222,8 @@ def execute_trading_account_reset(
             "snapshot_date": snapshot.get("as_of_date"),
             "cash": snapshot.get("cash"),
             "portfolio_value": snapshot.get("current_portfolio_value"),
-            "positions_count": len(snapshot.get("positions") or {}),
-            "seat_summary": seat_ledger.get("summary") if isinstance(seat_ledger, dict) else {},
+            "positions_count": len(_dict_or_empty(snapshot.get("positions"))),
+            "seat_summary": _dict_or_empty(seat_ledger.get("summary")),
         },
     }
     _write_json(archive_root / "reset_archive_manifest.json", manifest)
@@ -233,7 +238,7 @@ def execute_non_account_artifact_cleanup(
     reason: str,
     request_id: str | None = None,
     timezone: str = "Asia/Shanghai",
-) -> dict[str, Any]:
+) -> JsonDict:
     now = datetime.now(tz=ZoneInfo(timezone))
     cleanup_id = f"trading_reset_cleanup_{now.strftime('%Y%m%d_%H%M%S')}"
     archive_root = RESET_ARCHIVE_ROOT / cleanup_id

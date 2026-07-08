@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 from zinfra.logging import get_logger
 
@@ -55,6 +56,9 @@ TRAINING_SCHEDULE_RUNNER_EXCEPTIONS = (
     json.JSONDecodeError,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 class _TrainingFailureHost(Protocol):
     def _should_skip_training_failure(self, *, error_message: str) -> tuple[bool, str]: ...
@@ -70,11 +74,20 @@ class _TrainingFailureHost(Protocol):
     ) -> None: ...
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return {str(k): v for k, v in value.items()} if isinstance(value, Mapping) else {}
 
 
-def _resolve_schedule_date(raw: Any) -> date:
+def _int_or_zero(value: object, default: int = 0) -> int:
+    try:
+        if value is None or value == "":
+            return int(default)
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _resolve_schedule_date(raw: object) -> date:
     text = str(raw or "").strip()
     if len(text) == 10:
         try:
@@ -84,9 +97,9 @@ def _resolve_schedule_date(raw: Any) -> date:
     return date.today()
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
+def _read_json_dict(path: Path) -> JsonDict:
     payload = json.loads(path.read_text(encoding="utf-8"))
-    return payload if isinstance(payload, dict) else {}
+    return _as_dict(payload)
 
 
 def _build_periodic_scratch_challenger_cycle_id(*, schedule_day: date) -> str:
@@ -98,7 +111,7 @@ def _is_periodic_scratch_challenger_due(
     schedule_day: date,
     cadence_weeks: int,
     anchor_date: str,
-) -> tuple[bool, dict[str, Any]]:
+) -> tuple[bool, JsonDict]:
     cadence = max(1, int(cadence_weeks or 1))
     anchor_day = _resolve_schedule_date(anchor_date)
     delta_days = int((schedule_day - anchor_day).days)
@@ -237,7 +250,7 @@ def _execute_periodic_scratch_challenger_schedule_task(
     stdout_raw = str(proc.stdout or "").strip()
     stdout_json = json.loads(stdout_raw) if stdout_raw else {}
     report_path = str(stdout_json.get("report_path") or "").strip()
-    report_payload: dict[str, Any] = {}
+    report_payload: JsonDict = {}
     result_path = ""
     batch_id = ""
     completed_traders: list[str] = []
@@ -252,7 +265,7 @@ def _execute_periodic_scratch_challenger_schedule_task(
     execution_stdout = str(execution.get("stdout") or "").strip()
     execution_stdout_json = json.loads(execution_stdout) if execution_stdout else {}
     result_path = str(execution_stdout_json.get("result_path") or "").strip()
-    batch_payload: dict[str, Any] = {}
+    batch_payload: JsonDict = {}
     if result_path:
         batch_path = Path(result_path)
         if batch_path.exists():
@@ -369,7 +382,7 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
         # 若未显式指定 window_days, 尝试从 training_schedule.json 中读取
         if window_days is None:
             try:
-                schedule_cfg: dict[str, Any] = {}
+                schedule_cfg: JsonDict = {}
                 schedule_path = Path("config") / "training_schedule.json"
                 if schedule_path.exists():
                     raw = schedule_path.read_text(encoding="utf-8").strip()
@@ -383,7 +396,7 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
                 window_days = None
 
         # 组装额外 metadata, 将 trace_id/任务 ID 等透传给训练服务
-        extra_meta: dict[str, Any] = dict(task.metadata or {})
+        extra_meta: JsonDict = _as_dict(task.metadata)
         extra_meta.setdefault("trace_id", trace_id)
         extra_meta.setdefault("workflow_id", task.metadata.get("workflow_id"))
         extra_meta.setdefault("data_update_task_id", task.task_id)
@@ -391,19 +404,19 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
         repeat_plan = _build_training_repeat_plan(
             trader_type=str(trader_type),
             mode=str(schedule_mode),
-            base_seed=int(extra_meta.get("seed") or 42),
+            base_seed=_int_or_zero(extra_meta.get("seed"), 42),
             metadata=extra_meta,
             repeat_group_id=f"{task.task_id}:{trader_type}:{schedule_mode}",
         )
-        repeat_results: list[dict[str, Any]] = []
-        best_repeat_candidate_reports: dict[str, dict[str, Any]] = {}
-        primary_result: dict[str, Any] | None = None
-        failed_repeat: dict[str, Any] | None = None
+        repeat_results: JsonRows = []
+        best_repeat_candidate_reports: dict[str, JsonDict] = {}
+        primary_result: JsonDict | None = None
+        failed_repeat: JsonDict | None = None
 
         for repeat_item in repeat_plan:
-            repeat_meta = dict(repeat_item.get("extra_metadata") or {})
-            repeat_index = int(repeat_item.get("repeat_index") or 0)
-            continue_overrides: dict[str, dict[str, Any]] = {}
+            repeat_meta = _as_dict(repeat_item.get("extra_metadata"))
+            repeat_index = _int_or_zero(repeat_item.get("repeat_index"))
+            continue_overrides: dict[str, JsonDict] = {}
             if repeat_index > 1:
                 continue_overrides = build_continue_overrides_from_candidate_reports(
                     trader_reports=best_repeat_candidate_reports,
@@ -411,7 +424,7 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
                 )
                 repeat_meta.update(dict(continue_overrides.get(str(trader_type)) or {}))
             repeat_search_signature = build_repeat_search_signature(
-                repeat_seed=int(repeat_item.get("seed") or 0),
+                repeat_seed=_int_or_zero(repeat_item.get("seed")),
                 continue_overrides=continue_overrides,
                 repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
             )
@@ -432,12 +445,12 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
                 },
                 best_source_label="formal_repeat_best_so_far",
             )
-            repeat_record = {
+            repeat_record: JsonDict = {
                 "repeat_index": int(repeat_index),
-                "repeat_total": int(repeat_item.get("repeat_total") or 0),
-                "seed": int(repeat_item.get("seed") or 0),
-                "repeat_seed_offset": int(repeat_item.get("repeat_seed_offset") or 0),
-                "repeat_seed_stride": int(repeat_item.get("repeat_seed_stride") or 0),
+                "repeat_total": _int_or_zero(repeat_item.get("repeat_total")),
+                "seed": _int_or_zero(repeat_item.get("seed")),
+                "repeat_seed_offset": _int_or_zero(repeat_item.get("repeat_seed_offset")),
+                "repeat_seed_stride": _int_or_zero(repeat_item.get("repeat_seed_stride")),
                 "repeat_selection_mode": str(repeat_item.get("repeat_selection_mode") or ""),
                 "repeat_group_id": str(repeat_item.get("repeat_group_id") or ""),
                 "schedule_execution_context": str(repeat_item.get("schedule_execution_context") or ""),
@@ -458,7 +471,7 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
             }
             repeat_results.append(repeat_record)
             if primary_result is None and isinstance(res, dict):
-                primary_result = dict(res)
+                primary_result = _as_dict(res)
             if failed_repeat is None and (not bool((res or {}).get("success"))):
                 failed_repeat = repeat_record
         ok = bool(repeat_results) and failed_repeat is None
@@ -474,8 +487,8 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
         if not ok:
             failed_result = _as_dict(failed_repeat.get("result") if isinstance(failed_repeat, dict) else None)
             err = str(failed_result.get("error") or "")
-            repeat_idx = int((failed_repeat or {}).get("repeat_index") or 0)
-            repeat_total = int((failed_repeat or {}).get("repeat_total") or len(repeat_plan) or 0)
+            repeat_idx = _int_or_zero((failed_repeat or {}).get("repeat_index"))
+            repeat_total = _int_or_zero((failed_repeat or {}).get("repeat_total"), len(repeat_plan))
             msg = (
                 f"RL 训练任务触发失败 [trader_type={trader_type}, repeat={repeat_idx}/{repeat_total}] {err}"
             ).strip()

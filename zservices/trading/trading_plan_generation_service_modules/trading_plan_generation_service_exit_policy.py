@@ -12,8 +12,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 CALIB_LAST = Path("runtime_data") / "score_return_calibration_last.json"
 _RECOVERABLE_ACK_EXCEPTIONS = (
@@ -31,6 +31,8 @@ EXIT_P10_THRESHOLD = -0.03
 REDUCE_TO_FRACTION = 0.50
 MIN_BUCKET_SAMPLES_FALLBACK = 20
 MIN_BUCKET_SAMPLES_REDUCE_MIN = 10
+JsonDict = dict[str, object]
+SignalMap = dict[str, JsonDict]
 
 
 def _try_float(v: object) -> float | None:
@@ -44,11 +46,13 @@ def _try_float(v: object) -> float | None:
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -67,18 +71,22 @@ def _clamp01(x: float) -> float:
     return float(max(0.0, min(1.0, float(x))))
 
 
-def _load_json_dict(path: Path) -> dict[str, Any] | None:
+def _load_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
-        return obj if isinstance(obj, dict) else None
+        return _as_dict(obj) if isinstance(obj, Mapping) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _pick_score_from_signal(signal: dict[str, Any], *, score_fields: list[str]) -> tuple[float, str] | None:
+def _pick_score_from_signal(
+    signal: Mapping[str, object],
+    *,
+    score_fields: list[str],
+) -> tuple[float, str] | None:
     for k in score_fields:
         v = _try_float(signal.get(k))
         if v is None:
@@ -110,16 +118,26 @@ def _default_ack_item_id(*, window_end: str, horizon_days: int) -> str:
     return f"exit_policy:{we}:{int(horizon_days)}"
 
 
+def _copy_signal_map(signals: Mapping[str, Mapping[str, object]] | None) -> SignalMap:
+    if not isinstance(signals, Mapping):
+        return {}
+    return {
+        str(symbol): _as_dict(row)
+        for symbol, row in signals.items()
+        if str(symbol) and isinstance(row, Mapping)
+    }
+
+
 def apply_exit_policy_to_signals(
     *,
     as_of_date: str,
-    signals: dict[str, dict[str, Any]],
+    signals: Mapping[str, Mapping[str, object]],
     apply_mode_requested: str = "enforce",
     horizon_days: int = 5,
     calibration_path: str | None = None,
     require_ack: bool = True,
     ack_item_id: str | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+) -> tuple[SignalMap, JsonDict]:
     """Apply ExitPolicy to signals (cap-down only) and return (signals_effective, diagnostics)."""
     # Fast-path: when explicitly disabled, do not touch calibration SSOT (avoid unnecessary IO / test coupling).
     req = str(apply_mode_requested or "").strip().lower()
@@ -148,11 +166,11 @@ def apply_exit_policy_to_signals(
             "effects": {"changed_symbols": [], "changed_symbols_count": 0},
             "per_symbol": {},
         }
-        return dict(signals or {}), diag
+        return _copy_signal_map(signals), diag
 
     cal_path = Path(str(calibration_path)) if calibration_path else CALIB_LAST
     cal = _load_json_dict(cal_path)
-    if not isinstance(cal, dict):
+    if not isinstance(cal, Mapping):
         diag = {
             "facts_only": True,
             "apply_mode_requested": str(apply_mode_requested),
@@ -168,7 +186,7 @@ def apply_exit_policy_to_signals(
             "per_symbol": {},
             "effects": {"changed_symbols": [], "changed_symbols_count": 0},
         }
-        return dict(signals or {}), diag
+        return _copy_signal_map(signals), diag
 
     diag0 = _as_dict(cal.get("diagnostics"))
     ready = bool(diag0.get("ready_for_governed_enforce"))
@@ -261,13 +279,13 @@ def apply_exit_policy_to_signals(
         reason = "no_horizon_samples_yet"
 
     buckets = _as_list(blk.get("buckets"))
-    by_bucket: dict[str, dict[str, Any]] = {}
+    by_bucket: dict[str, JsonDict] = {}
     for b in buckets:
-        if not isinstance(b, dict):
+        if not isinstance(b, Mapping):
             continue
         bid = str(b.get("bucket_id") or "").strip()
         if bid:
-            by_bucket[bid] = dict(b)
+            by_bucket[bid] = _as_dict(b)
 
     stale = _as_dict(cal.get("stale_policy"))
     min_bucket_samples_exit = _safe_int(stale.get("min_samples_per_bucket"), MIN_BUCKET_SAMPLES_FALLBACK)
@@ -279,12 +297,12 @@ def apply_exit_policy_to_signals(
     # Score fields: prefer stable 0..1 semantics.
     score_fields = ["policy_entry_score", "confidence", "team_score", "score", "signal_strength"]
 
-    per_symbol: dict[str, Any] = {}
-    updated: dict[str, dict[str, Any]] = {str(k): dict(v) for k, v in (signals or {}).items() if k and isinstance(v, dict)}
+    per_symbol: JsonDict = {}
+    updated = _copy_signal_map(signals)
     changed_symbols: list[str] = []
 
     for sym, s in (signals or {}).items():
-        if not sym or not isinstance(s, dict):
+        if not sym or not isinstance(s, Mapping):
             continue
         picked = _pick_score_from_signal(s, score_fields=score_fields)
         if picked is None:
@@ -348,7 +366,7 @@ def apply_exit_policy_to_signals(
             after = float(min(float(before), float(after)))
             if abs(float(after) - float(before)) > 1e-12:
                 changed_symbols.append(str(sym))
-                updated.setdefault(str(sym), dict(s))
+                updated.setdefault(str(sym), _as_dict(s))
                 updated[str(sym)]["target_position"] = float(after)
                 updated[str(sym)]["exit_policy_applied"] = True
                 updated[str(sym)]["exit_policy_action"] = str(action)
@@ -386,7 +404,7 @@ def apply_exit_policy_to_signals(
     action_counts = {"keep": 0, "reduce": 0, "exit": 0, "skipped": 0, "unknown": 0}
     examples: dict[str, list[str]] = {"exit": [], "reduce": [], "keep": []}
     for sym, row in per_symbol.items():
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             action_counts["unknown"] += 1
             continue
         st = str(row.get("status") or "").strip()
@@ -401,7 +419,7 @@ def apply_exit_policy_to_signals(
         else:
             action_counts["unknown"] += 1
 
-    out_diag = {
+    out_diag: JsonDict = {
         "facts_only": True,
         "apply_mode_requested": str(apply_mode_requested),
         "apply_mode_effective": str(effective),
@@ -458,15 +476,15 @@ def apply_exit_policy_to_signals(
 def generate_exit_policy_diagnostics(
     *,
     as_of_date: str,
-    signals: dict[str, dict[str, Any]],
+    signals: Mapping[str, Mapping[str, object]],
     apply_mode_requested: str = "enforce",
     horizon_days: int = 5,
     calibration_path: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Facts-only wrapper: generate diagnostics in shadow mode (no ack dependency, no signal changes)."""
     _sig2, diag = apply_exit_policy_to_signals(
         as_of_date=str(as_of_date),
-        signals=dict(signals or {}),
+        signals=_copy_signal_map(signals),
         # Diagnostics endpoint should be stable and not depend on global ack state.
         apply_mode_requested="shadow",
         horizon_days=int(horizon_days),

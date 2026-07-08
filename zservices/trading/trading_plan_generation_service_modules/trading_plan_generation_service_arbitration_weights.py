@@ -10,9 +10,10 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
@@ -30,11 +31,13 @@ ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
     json.JSONDecodeError,
 )
 
+JsonDict = dict[str, object]
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+
+def _dict_or_empty(value: object) -> JsonDict:
     if not isinstance(value, dict):
         return {}
-    return dict(cast(dict[str, Any], value))
+    return dict(value)
 
 
 def _as_yyyymmdd(v: object) -> str:
@@ -54,12 +57,12 @@ def _load_trader_weights_from_offline_eval(
     cfg: TradingPlanGenerationConfig,
     trader_types: list[str],
     as_of_date: str,
-    market_env_trader_suggestions: dict[str, Any] | None = None,
+    market_env_trader_suggestions: Mapping[str, object] | None = None,
     _allow_research_fair25d_fallback: bool = True,
     _evidence_source: str = "production_fair25d",
-    _source_meta: dict[str, Any] | None = None,
+    _source_meta: Mapping[str, object] | None = None,
     _persist_blocked_equal_fallback: bool = True,
-) -> tuple[dict[str, float], dict[str, Any]]:
+) -> tuple[dict[str, float], JsonDict]:
     """Phase B2: derive per-trader weights from offline evaluation SSOT (local only).
 
     Minimal rule:
@@ -68,7 +71,7 @@ def _load_trader_weights_from_offline_eval(
     - Treat equal_weight as manual diagnostic only; it must not drive money-facing weights.
     - Always return deterministic, normalized weights (no silent "equal-weight orders" fallback).
     """
-    out_diag: dict[str, Any] = {
+    out_diag: JsonDict = {
         "enabled": bool(cfg.enable_offline_eval_weights),
         "report_path": str(cfg.offline_eval_report_path),
         "horizon": int(cfg.offline_eval_horizon),
@@ -108,7 +111,7 @@ def _load_trader_weights_from_offline_eval(
         else Path("runtime_data") / "trading_plan_arbitration_weights_history"
     )
 
-    def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+    def _safe_read_json_dict(path: Path) -> JsonDict | None:
         try:
             if not path.exists():
                 return None
@@ -117,7 +120,7 @@ def _load_trader_weights_from_offline_eval(
         except (OSError, json.JSONDecodeError):
             return None
 
-    def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    def _atomic_write_json(path: Path, payload: Mapping[str, object]) -> None:
         # Keep this best-effort and local-only. Atomic write reduces partial/corrupt SSOT risk.
         try:
             from zinfra.utils.atomic_file_writer import AtomicFileWriter
@@ -136,18 +139,21 @@ def _load_trader_weights_from_offline_eval(
     def _now_utc_iso() -> str:
         return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
 
-    def _load_last_weights() -> dict[str, Any] | None:
+    def _load_last_weights() -> JsonDict | None:
         return _safe_read_json_dict(WEIGHTS_LAST)
 
     def _normalize_weights_for_traders(
-        weights_raw: dict[str, Any] | None,
+        weights_raw: Mapping[str, object] | None,
         *,
         traders: list[str],
     ) -> dict[str, float]:
         base: dict[str, float] = {}
         for tr in traders:
             try:
-                base[str(tr)] = float((weights_raw or {}).get(str(tr), 0.0) or 0.0)
+                raw_weight = (weights_raw or {}).get(str(tr), 0.0)
+                if not isinstance(raw_weight, (str, int, float)):
+                    raw_weight = 0.0
+                base[str(tr)] = float(raw_weight or 0.0)
             except (AttributeError, TypeError, ValueError, OverflowError):
                 base[str(tr)] = 0.0
         total = float(sum(base.values()))
@@ -163,12 +169,12 @@ def _load_trader_weights_from_offline_eval(
         *,
         trader_types2: list[str],
         env_key: str | None,
-        market_env_trader_suggestions2: dict[str, Any] | None,
-    ) -> tuple[dict[str, float], dict[str, Any]]:
+        market_env_trader_suggestions2: Mapping[str, object] | None,
+    ) -> tuple[dict[str, float], JsonDict]:
         """Retired MarketEnv->trader policy hook; Team Gate weights are fair25d-only."""
         mode_raw = str(getattr(cfg, "market_env_weight_policy_mode", "off") or "off").lower().strip()
         requested_mode = mode_raw if mode_raw in {"off", "shadow", "apply"} else "off"
-        diag: dict[str, Any] = {
+        diag: JsonDict = {
             "mode": "off",
             "requested_mode": requested_mode,
             "env_key": str(env_key or "") or "unknown",
@@ -212,7 +218,7 @@ def _load_trader_weights_from_offline_eval(
         mode: str,
         window_end: str | None,
         weights: dict[str, float],
-        meta: dict[str, Any],
+        meta: Mapping[str, object],
     ) -> dict[str, str]:
         generated_at = _now_utc_iso()
         payload = {
@@ -242,7 +248,7 @@ def _load_trader_weights_from_offline_eval(
                 "generated_at": str(generated_at),
             }
 
-    def _equal_weight_fallback(reason: str) -> tuple[dict[str, float], dict[str, Any]]:
+    def _equal_weight_fallback(reason: str) -> tuple[dict[str, float], JsonDict]:
         if _allow_research_fair25d_fallback and int(preferred_h) == 25:
             research_meta = _find_research_current_incumbents_fair25d_report(
                 primary_reason=str(reason or out_diag.get("reason") or "offline_eval_unusable"),
@@ -318,6 +324,8 @@ def _load_trader_weights_from_offline_eval(
             pass
 
         class _ConfigProxy:
+            offline_eval_report_path: str
+
             pass
 
         proxy = _ConfigProxy()
@@ -337,7 +345,7 @@ def _load_trader_weights_from_offline_eval(
         proxy.offline_eval_report_path = str(offline_eval_report_path)
         return proxy
 
-    def _find_research_current_incumbents_fair25d_report(*, primary_reason: str) -> dict[str, Any] | None:
+    def _find_research_current_incumbents_fair25d_report(*, primary_reason: str) -> JsonDict | None:
         runtime_root = Path("runtime_data")
         if not runtime_root.exists():
             return None
@@ -523,7 +531,7 @@ def _load_trader_weights_from_offline_eval(
         return _equal_weight_fallback("offline_eval_empty_results")
 
     raw_scores: dict[str, float] = {}
-    raw_meta: dict[str, Any] = {}
+    raw_meta: dict[str, JsonDict] = {}
 
     # Formal Team Gate weights are fair-window-only:
     # - cfg.offline_eval_horizon is the money-impacting comparison window (currently fair25d).
@@ -613,7 +621,7 @@ def _load_trader_weights_from_offline_eval(
     )
 
     for tr in trader_types:
-        per_horizon: dict[str, Any] = {}
+        per_horizon: JsonDict = {}
         score_sum = 0.0
         weight_sum = 0.0
         # Evidence quality attempted weight (per-trader):
@@ -801,7 +809,7 @@ def _load_trader_weights_from_offline_eval(
     #   the formal weight SSOT and do NOT reuse stale old weights.
     # - Use equal-weight fallback for this run only.
     try:
-        def _f(d: dict[str, Any] | None, key: str, default: float) -> float:
+        def _f(d: Mapping[str, object] | None, key: str, default: float) -> float:
             try:
                 if not isinstance(d, dict):
                     return float(default)

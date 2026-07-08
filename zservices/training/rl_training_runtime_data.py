@@ -13,9 +13,9 @@ import hashlib
 import json
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -25,6 +25,17 @@ from share.utils.runtime_parse_utils import read_json_dict, safe_int, safe_str
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+class _TrainingSelectionPools(TypedDict):
+    stock_pool_symbols: list[str]
+    universe_symbols: list[str]
+    universe_source: str
+    candidate_snapshot_facts: JsonDict
+    candidate_symbols_full: list[str]
+    pool_filters: JsonDict
 
 _RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB = {
     "ohlcv_parsed": 256,
@@ -55,12 +66,13 @@ def _safe_str(v: object) -> str:
     return str(safe_str(v))
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
+def _safe_dict(value: object) -> JsonDict:
     return value if isinstance(value, dict) else {}
 
 
-def _read_json_dict(path: Path) -> dict[str, Any] | None:
-    return read_json_dict(path)
+def _read_json_dict(path: Path) -> JsonDict | None:
+    payload = read_json_dict(path)
+    return payload if isinstance(payload, dict) else None
 
 
 def _get_rl_training_prepared_cache_dir(kind: str) -> Path:
@@ -323,8 +335,8 @@ def _normalize_window_ready_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame | None:
     return out
 
 
-def _append_history(*, history_path: Path, entry: dict[str, Any], max_keep: int = 200) -> None:
-    history: list[dict[str, Any]] = []
+def _append_history(*, history_path: Path, entry: Mapping[str, object], max_keep: int = 200) -> None:
+    history: JsonRows = []
     if history_path.exists():
         try:
             obj = json.loads(history_path.read_text(encoding="utf-8"))
@@ -337,14 +349,14 @@ def _append_history(*, history_path: Path, entry: dict[str, Any], max_keep: int 
         for x in history
         if str(x.get("trainer") or "").strip() or str(x.get("run_id") or "").strip()
     ]
-    history.append(entry)
+    history.append(dict(entry))
     if len(history) > int(max_keep):
         history = history[-int(max_keep) :]
     history_path.parent.mkdir(parents=True, exist_ok=True)
     history_path.write_text(json.dumps(history, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _load_history_entries(history_path: Path) -> list[dict[str, Any]]:
+def _load_history_entries(history_path: Path) -> JsonRows:
     if not history_path.exists():
         return []
     try:
@@ -356,13 +368,14 @@ def _load_history_entries(history_path: Path) -> list[dict[str, Any]]:
     return [x for x in obj if isinstance(x, dict)]
 
 
-def _filter_history_by_trader(history: list[dict[str, Any]], trader_type: str) -> list[dict[str, Any]]:
+def _filter_history_by_trader(history: list[JsonDict], trader_type: str) -> JsonRows:
     tt = str(trader_type or "").strip().lower()
-    out: list[dict[str, Any]] = []
+    out: JsonRows = []
     for row in history:
+        metadata = _safe_dict(row.get("metadata"))
         row_tt = str(
             row.get("trader_type")
-            or ((row.get("metadata") or {}).get("trader_type") if isinstance(row.get("metadata"), dict) else "")
+            or metadata.get("trader_type")
             or ""
         ).strip().lower()
         if row_tt == tt:
@@ -397,9 +410,9 @@ def _compute_symbol_set_overlap_ratio(left: list[str], right: list[str]) -> floa
 
 
 def _count_recent_streak(
-    history: list[dict[str, Any]],
+    history: list[JsonDict],
     *,
-    predicate: Callable[[dict[str, Any]], object],
+    predicate: Callable[[JsonDict], object],
 ) -> int:
     streak = 0
     for row in reversed(history):
@@ -415,10 +428,10 @@ def _count_recent_streak(
 
 def _build_curriculum_window_plan(
     *,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     window_days: int,
     min_rows_required: int,
-) -> dict[str, Any]:
+) -> JsonDict:
     total_window = max(int(min_rows_required), int(window_days))
     recent_default = min(int(total_window), 30)
     current_default = min(int(total_window), 30)
@@ -464,7 +477,7 @@ def _clip_symbol_map_to_recent_window(
     *,
     keep_days: int,
     min_rows_required: int,
-) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
+) -> tuple[dict[str, pd.DataFrame], JsonDict]:
     out: dict[str, pd.DataFrame] = {}
     total_before = 0
     total_after = 0
@@ -520,7 +533,7 @@ def _load_candidate_snapshot_facts(
     *,
     runtime_dir: Path,
     explicit_path: str | Path | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     path = Path(explicit_path) if explicit_path is not None else (runtime_dir / "candidate_symbols_by_trader.json")
     payload = _read_json_dict(path) or {}
     request = _safe_dict(payload.get("request"))
@@ -563,8 +576,8 @@ def _load_candidate_snapshot_facts(
         "candidate_snapshot_path": str(path.as_posix()),
         "candidate_snapshot_name": str(path.name),
         "candidate_snapshot_as_of_date": _safe_str(request.get("as_of_date")),
-        "candidate_snapshot_requested_traders": list(request.get("trader_types") or [])
-        if isinstance(request.get("trader_types"), list)
+        "candidate_snapshot_requested_traders": list(trader_types)
+        if isinstance((trader_types := request.get("trader_types")), list)
         else [],
         "candidate_snapshot_trader_counts": trader_counts,
         "candidate_generation_version_id": candidate_generation_version_id,
@@ -575,9 +588,9 @@ def _load_candidate_snapshot_facts(
 
 def _inherit_candidate_snapshot_facts_from_selection_artifact(
     *,
-    candidate_snapshot_facts: dict[str, Any],
+    candidate_snapshot_facts: Mapping[str, object],
     selection_reuse_effective_path: Path | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     facts = dict(candidate_snapshot_facts or {})
     if selection_reuse_effective_path is None:
         return facts
@@ -651,7 +664,7 @@ def _restrict_symbols_to_formal_universe(
     symbols: list[str],
     allowed_symbols: list[str],
     label: str,
-) -> tuple[list[str], dict[str, Any]]:
+) -> tuple[list[str], JsonDict]:
     ordered: list[str] = []
     seen: set[str] = set()
     for item in symbols or []:
@@ -664,7 +677,7 @@ def _restrict_symbols_to_formal_universe(
     allowed_set = {str(s).strip() for s in allowed_symbols or [] if str(s).strip()}
     kept = [sym for sym in ordered if sym in allowed_set] if allowed_set else list(ordered)
     removed = [sym for sym in ordered if sym not in set(kept)]
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "label": str(label),
         "input_count": int(len(ordered)),
         "allowed_count": int(len(allowed_set)),
@@ -704,7 +717,7 @@ def _filter_symbols_for_local_d1_features(
     raw_root: Path,
     enable_cyq_features: bool,
     label: str,
-) -> tuple[list[str], dict[str, Any]]:
+) -> tuple[list[str], JsonDict]:
     ordered: list[str] = []
     seen: set[str] = set()
     for item in symbols or []:
@@ -714,7 +727,7 @@ def _filter_symbols_for_local_d1_features(
         seen.add(sym)
         ordered.append(sym)
 
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "label": str(label),
         "input_count": int(len(ordered)),
         "output_count": int(len(ordered)),
@@ -861,18 +874,19 @@ def _load_ohlcv_df_via_session_cache(
 
 def _resolve_training_selection_pools(
     *,
-    meta: dict[str, Any],
+    meta: Mapping[str, object],
     runtime_dir: Path,
     data_root: Path,
     raw_root: Path,
     trader_type: str,
     enable_cyq_features: bool,
-) -> dict[str, Any]:
+) -> _TrainingSelectionPools:
     stock_pool_symbols = _load_universe_symbols_from_stock_pool()
     universe_symbols: list[str] = []
     universe_source = "unknown"
-    if isinstance(meta.get("universe_symbols"), list):
-        universe_symbols = [str(s).strip() for s in meta["universe_symbols"] if str(s).strip()]
+    raw_universe_symbols = meta.get("universe_symbols")
+    if isinstance(raw_universe_symbols, list):
+        universe_symbols = [str(s).strip() for s in raw_universe_symbols if str(s).strip()]
         if universe_symbols:
             universe_source = "metadata.universe_symbols"
     if not universe_symbols and stock_pool_symbols:
@@ -883,7 +897,8 @@ def _resolve_training_selection_pools(
         if universe_symbols:
             universe_source = "local_daily_dir_degraded_read"
 
-    candidate_path = meta.get("candidate_snapshot_path")
+    candidate_path_raw = meta.get("candidate_snapshot_path")
+    candidate_path = candidate_path_raw if isinstance(candidate_path_raw, str | Path) else None
     candidate_snapshot_facts = _load_candidate_snapshot_facts(
         runtime_dir=runtime_dir,
         explicit_path=candidate_path,
@@ -893,7 +908,7 @@ def _resolve_training_selection_pools(
         trader_type=trader_type,
         explicit_path=candidate_path,
     )
-    pool_filters: dict[str, Any] = {}
+    pool_filters: JsonDict = {}
     if stock_pool_symbols:
         universe_symbols, universe_formal_diag = _restrict_symbols_to_formal_universe(
             symbols=universe_symbols,
@@ -901,7 +916,7 @@ def _resolve_training_selection_pools(
             label="universe_formal_stock_pool",
         )
         pool_filters["universe_formal_stock_pool"] = dict(universe_formal_diag)
-        if str(universe_source).startswith("metadata.") and int(universe_formal_diag.get("removed_count") or 0) > 0:
+        if str(universe_source).startswith("metadata.") and _safe_int(universe_formal_diag.get("removed_count"), 0) > 0:
             universe_source = "metadata.universe_symbols_restricted_to_stock_pool"
         candidate_symbols_full, candidate_formal_diag = _restrict_symbols_to_formal_universe(
             symbols=candidate_symbols_full,
@@ -954,7 +969,7 @@ def _resolve_selection_artifact_path(
 
 def _build_session_ohlcv_window_loader(
     *,
-    meta: dict[str, Any],
+    meta: JsonDict,
     data_root: Path,
     window_days: int,
     as_of_date: str,
@@ -1007,7 +1022,7 @@ def _pick_symbols_with_data(
     preserve_candidate_order: bool = False,
     ordered_prefix_target: int = 0,
     backfill_shuffle: bool = True,
-) -> tuple[list[str], dict[str, pd.DataFrame], dict[str, Any]]:
+) -> tuple[list[str], dict[str, pd.DataFrame], JsonDict]:
     ordered = list(dict.fromkeys(str(s).strip() for s in pool if str(s).strip()))
     if not ordered:
         return [], {}, {
@@ -1110,7 +1125,7 @@ def _load_fixed_symbols_with_data(
     label: str,
     min_rows_required: int,
     load_symbol_window: Callable[[str], pd.DataFrame | None],
-) -> tuple[list[str], dict[str, pd.DataFrame], dict[str, Any]]:
+) -> tuple[list[str], dict[str, pd.DataFrame], JsonDict]:
     ordered = [str(s).strip() for s in symbols if str(s).strip()]
     if not ordered:
         return [], {}, {

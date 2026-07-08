@@ -6,40 +6,54 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping, Sequence
+from typing import Any, SupportsFloat, SupportsIndex
+
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _float_or_zero(value: object) -> float:
+    raw = value or 0.0
+    if isinstance(raw, str | SupportsFloat | SupportsIndex):
+        return float(raw)
+    raise TypeError(f"expected numeric reward shaping value, got {type(value).__name__}")
 
 
 def build_reward_candidate_shaping(
     *,
-    reward_shaping_config: dict[str, Any] | None,
+    reward_shaping_config: Mapping[str, object] | None,
     current_step: int,
-    symbol_views: list[dict[str, Any]],
+    symbol_views: Sequence[Mapping[str, object]],
     lookup_future_price_fn: Any,
-) -> dict[str, Any]:
-    cfg = dict(reward_shaping_config or {})
+) -> JsonDict:
+    cfg = _dict_or_empty(reward_shaping_config)
     if not bool(cfg.get("enabled")):
         return {"enabled": False, "reward_adjustment": 0.0, "components": {}}
-    weights = dict(cfg.get("multi_horizon_return_weights") or {})
-    h5_w = float(weights.get("h5") or 0.0)
-    h10_w = float(weights.get("h10") or 0.0)
-    h20_w = float(weights.get("h20") or 0.0)
-    h60_w = float(weights.get("h60") or 0.0)
-    retrace_penalty_coef = float(max(0.0, float(cfg.get("retrace_penalty_coef") or 0.0)))
-    extension_gate = dict(cfg.get("extension_gate") or {})
-    early_peak_decay_guard = dict(cfg.get("early_peak_decay_guard") or {})
-    false_repair_penalty = dict(cfg.get("false_repair_penalty") or {})
-    false_breakout_penalty = dict(cfg.get("false_breakout_penalty") or {})
+    weights = _dict_or_empty(cfg.get("multi_horizon_return_weights"))
+    h5_w = _float_or_zero(weights.get("h5"))
+    h10_w = _float_or_zero(weights.get("h10"))
+    h20_w = _float_or_zero(weights.get("h20"))
+    h60_w = _float_or_zero(weights.get("h60"))
+    retrace_penalty_coef = float(max(0.0, _float_or_zero(cfg.get("retrace_penalty_coef"))))
+    extension_gate = _dict_or_empty(cfg.get("extension_gate"))
+    early_peak_decay_guard = _dict_or_empty(cfg.get("early_peak_decay_guard"))
+    false_repair_penalty = _dict_or_empty(cfg.get("false_repair_penalty"))
+    false_breakout_penalty = _dict_or_empty(cfg.get("false_breakout_penalty"))
     weighted_return_sum = 0.0
     retrace_penalty_sum = 0.0
     extension_bonus_sum = 0.0
     early_peak_decay_penalty_sum = 0.0
     false_reversal_penalty_sum = 0.0
     active_count = 0
-    per_symbol: list[dict[str, Any]] = []
+    per_symbol: list[JsonDict] = []
     for view in list(symbol_views or []):
-        shares = float(view.get("shares") or 0.0)
-        current_price = float(view.get("current_price") or 0.0)
-        pnl_ratio = float(view.get("pnl_ratio") or 0.0)
+        shares = _float_or_zero(view.get("shares"))
+        current_price = _float_or_zero(view.get("current_price"))
+        pnl_ratio = _float_or_zero(view.get("pnl_ratio"))
         symbol = str(view.get("symbol") or "")
         if shares <= 0.0 or current_price <= 0.0 or not symbol:
             continue
@@ -66,27 +80,26 @@ def build_reward_candidate_shaping(
         retrace_penalty = float(max(0.0, pnl_ratio) * retrace_from_peak_ratio * retrace_penalty_coef)
         extension_bonus = 0.0
         if (
-            pnl_ratio >= float(extension_gate.get("min_unrealized_pnl_ratio") or 0.0)
-            and float(view.get("take_profit_progress_ratio") or 0.0)
-            >= float(extension_gate.get("min_take_profit_progress_ratio") or 0.0)
-            and retrace_from_peak_ratio <= float(extension_gate.get("max_retrace_from_peak_ratio") or 0.0)
+            pnl_ratio >= _float_or_zero(extension_gate.get("min_unrealized_pnl_ratio"))
+            and _float_or_zero(view.get("take_profit_progress_ratio"))
+            >= _float_or_zero(extension_gate.get("min_take_profit_progress_ratio"))
+            and retrace_from_peak_ratio <= _float_or_zero(extension_gate.get("max_retrace_from_peak_ratio"))
         ):
-            extension_bonus = float(extension_gate.get("bonus") or 0.0)
+            extension_bonus = _float_or_zero(extension_gate.get("bonus"))
         early_peak_decay_penalty = 0.0
         if (
-            peak_pnl_ratio >= float(early_peak_decay_guard.get("min_peak_pnl_ratio") or 0.0)
-            and retrace_from_peak_ratio >= float(early_peak_decay_guard.get("min_drawdown_from_peak_ratio") or 0.0)
-            and float(view.get("take_profit_progress_ratio") or 0.0) < 1.0
+            peak_pnl_ratio >= _float_or_zero(early_peak_decay_guard.get("min_peak_pnl_ratio"))
+            and retrace_from_peak_ratio >= _float_or_zero(early_peak_decay_guard.get("min_drawdown_from_peak_ratio"))
+            and _float_or_zero(view.get("take_profit_progress_ratio")) < 1.0
         ):
-            early_peak_decay_penalty = float(early_peak_decay_guard.get("penalty") or 0.0)
+            early_peak_decay_penalty = _float_or_zero(early_peak_decay_guard.get("penalty"))
         false_reversal_penalty = 0.0
         reversal_cfg = false_repair_penalty if false_repair_penalty else false_breakout_penalty
         if reversal_cfg:
-            min_peak_pnl_ratio = float(reversal_cfg.get("min_peak_pnl_ratio") or 0.0)
-            min_drawdown_from_peak_ratio = float(
+            min_peak_pnl_ratio = _float_or_zero(reversal_cfg.get("min_peak_pnl_ratio"))
+            min_drawdown_from_peak_ratio = _float_or_zero(
                 reversal_cfg.get("min_drawdown_from_peak_ratio")
                 or reversal_cfg.get("min_retrace_from_peak_ratio")
-                or 0.0
             )
             if min_drawdown_from_peak_ratio <= 0.0:
                 decay_confirm_window = str(reversal_cfg.get("decay_confirm_window") or "").strip().lower()
@@ -95,9 +108,9 @@ def build_reward_candidate_shaping(
             if (
                 peak_pnl_ratio >= min_peak_pnl_ratio
                 and retrace_from_peak_ratio >= min_drawdown_from_peak_ratio
-                and float(view.get("take_profit_progress_ratio") or 0.0) < 1.0
+                and _float_or_zero(view.get("take_profit_progress_ratio")) < 1.0
             ):
-                false_reversal_penalty = float(reversal_cfg.get("penalty") or 0.0)
+                false_reversal_penalty = _float_or_zero(reversal_cfg.get("penalty"))
         weighted_return_sum += float(weighted_return)
         retrace_penalty_sum += float(retrace_penalty)
         extension_bonus_sum += float(extension_bonus)

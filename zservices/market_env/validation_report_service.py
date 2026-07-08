@@ -13,10 +13,11 @@ import json  # noqa: F401
 import math
 import pickle
 import uuid
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 import pandas as pd
@@ -234,6 +235,10 @@ from zservices.market_env import (
 )
 
 
+class _ServiceExportModule(Protocol):
+    SERVICE_EXPORT_NAMES: tuple[str, ...]
+
+
 def _bind_service_export(function: FunctionType) -> FunctionType:
     rebound = FunctionType(
         function.__code__,
@@ -249,7 +254,7 @@ def _bind_service_export(function: FunctionType) -> FunctionType:
     return rebound
 
 
-def _install_service_exports(*modules: Any) -> None:
+def _install_service_exports(*modules: _ServiceExportModule) -> None:
     for module in modules:
         for name in module.SERVICE_EXPORT_NAMES:
             value = getattr(module, name)
@@ -2300,7 +2305,7 @@ def _build_source_traceability_gap_review(report: JsonDict) -> JsonDict:
     }
 
 
-def _consensus_pair_rows(rows: list[Any], *, pair_key: str = "pair") -> JsonRows:
+def _consensus_pair_rows(rows: Sequence[object], *, pair_key: str = "pair") -> JsonRows:
     out: JsonRows = []
     total = 0
     for row in rows:

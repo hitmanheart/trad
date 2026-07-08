@@ -10,9 +10,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
 
 from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
 
@@ -20,19 +20,26 @@ REQUIRED_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explor
 OUT_LAST = Path("runtime_data/stock_selector_auto_promotion_last.json")
 OUT_HISTORY_DIR = Path("runtime_data/stock_selector_auto_promotion_history")
 
+JsonDict = dict[str, object]
+JsonMap = dict[str, JsonDict]
+
 
 def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _dict_at(row: dict[str, Any], key: str) -> dict[str, Any]:
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _dict_at(row: Mapping[str, object], key: str) -> JsonDict:
     value = row.get(key)
-    return value if isinstance(value, dict) else {}
+    return _as_dict(value)
 
 
 def _list_of_str(value: object) -> list[str]:
@@ -49,8 +56,8 @@ def _safe_date(value: str | None) -> date | None:
         return None
 
 
-def _successful_models(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+def _successful_models(manifest: Mapping[str, object]) -> JsonMap:
+    out: JsonMap = {}
     raw_models = manifest.get("models")
     if not isinstance(raw_models, list):
         return out
@@ -67,8 +74,8 @@ def _successful_models(manifest: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return out
 
 
-def _extract_model_basenames(entry: dict[str, Any] | None) -> set[str]:
-    if not isinstance(entry, dict):
+def _extract_model_basenames(entry: Mapping[str, object] | None) -> set[str]:
+    if entry is None:
         return set()
     cfg = _dict_at(entry, "config")
     raw_paths = _dict_at(cfg, "lgbm_ranker_model_paths")
@@ -80,7 +87,7 @@ def _extract_model_basenames(entry: dict[str, Any] | None) -> set[str]:
     return keep
 
 
-def _summarize_recent_window(*, runtime_dir: Path, end_date: str, recent_weeks: int) -> dict[str, Any]:
+def _summarize_recent_window(*, runtime_dir: Path, end_date: str, recent_weeks: int) -> JsonDict:
     hist_dir = runtime_dir / "stock_selection_history"
     end_dt = _safe_date(end_date)
     if not hist_dir.exists() or end_dt is None:
@@ -117,7 +124,7 @@ def _summarize_recent_window(*, runtime_dir: Path, end_date: str, recent_weeks: 
     }
 
 
-def _cleanup_model_artifacts(*, model_dir: Path, keep_basenames: set[str]) -> dict[str, Any]:
+def _cleanup_model_artifacts(*, model_dir: Path, keep_basenames: set[str]) -> JsonDict:
     target_dir = model_dir / "stock_selection_lgbm_ranker"
     if not target_dir.exists():
         return {
@@ -129,7 +136,7 @@ def _cleanup_model_artifacts(*, model_dir: Path, keep_basenames: set[str]) -> di
 
     deleted: list[str] = []
     kept: list[str] = []
-    failed: list[dict[str, str]] = []
+    failed: list[JsonDict] = []
     for path in sorted(target_dir.glob("*.pkl")):
         if path.name in keep_basenames:
             kept.append(path.as_posix())
@@ -150,21 +157,22 @@ def _cleanup_model_artifacts(*, model_dir: Path, keep_basenames: set[str]) -> di
 
 def auto_promote_stock_selector_manifest(
     *,
-    manifest: dict[str, Any],
+    manifest: Mapping[str, object],
     manifest_path: str,
     runtime_dir: str | Path,
     model_dir: str | Path,
     env_tag: str = "global",
     recent_weeks: int = 8,
-) -> dict[str, Any]:
+) -> JsonDict:
     runtime_root = Path(runtime_dir)
     model_root = Path(model_dir)
     generated_at = _utc_now_iso()
+    manifest_payload: JsonDict = dict(manifest)
     registry = get_stock_selector_config_registry(bootstrap=True)
     registry.ensure_bootstrap_defaults(env_tag=env_tag)
 
-    current_before = registry.get_current(env_tag) or {}
-    successful = _successful_models(manifest)
+    current_before = _as_dict(registry.get_current(env_tag))
+    successful = _successful_models(manifest_payload)
     successful_traders = sorted(successful.keys())
     missing_traders = [x for x in REQUIRED_TRADERS if x not in successful]
     gate = {
@@ -180,8 +188,8 @@ def auto_promote_stock_selector_manifest(
         end_date=str(manifest.get("as_of_date") or ""),
         recent_weeks=recent_weeks,
     )
-    current_after: dict[str, Any] | None = None
-    cleanup: dict[str, Any] = {
+    current_after: JsonDict | None = None
+    cleanup: JsonDict = {
         "status": "skipped",
         "reason": "not_adopted",
         "deleted_model_files": [],
@@ -203,10 +211,11 @@ def auto_promote_stock_selector_manifest(
     else:
         current_after = registry.adopt_lgbm_ranker_manifest(
             env_tag=env_tag,
-            manifest=manifest,
+            manifest=dict(manifest_payload),
             manifest_path=str(manifest_path or ""),
             note="weekly_auto_promotion",
         )
+        current_after = dict(current_after)
         before_meta = _dict_at(current_before, "metadata")
         after_meta = _dict_at(current_after, "metadata")
         tracked_fields = (
@@ -218,7 +227,7 @@ def auto_promote_stock_selector_manifest(
         changed_fields = [field for field in tracked_fields if before_meta.get(field) != after_meta.get(field)]
 
         keep_basenames = _extract_model_basenames(current_after)
-        history = registry.get_history(env_tag)
+        history = [_as_dict(item) for item in registry.get_history(env_tag)]
         previous_entry = history[-1] if history else current_before
         keep_basenames |= _extract_model_basenames(previous_entry)
         cleanup = _cleanup_model_artifacts(model_dir=model_root, keep_basenames=keep_basenames)
@@ -256,7 +265,7 @@ def auto_promote_stock_selector_manifest(
         ),
         "ack_semantics": "已阅/已知悉，不阻塞生效",
     }
-    report = {
+    report: JsonDict = {
         "generated_at": generated_at,
         "status": str(decision.get("status") or "unknown"),
         "manifest_path": str(manifest_path or ""),

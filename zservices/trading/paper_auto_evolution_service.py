@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import cast
 
 from zservices.governance.manual_review_ack_service import is_acknowledged
 from zservices.governance.manual_review_item_ids import paper_auto_evolution_item_id
@@ -34,6 +35,7 @@ PAPER_FEEDBACK_LAST = RUNTIME_DIR / "paper_trading_feedback_last.json"
 REQUIRED_OPEN_DAY_GAP_REPAIR_LAST = RUNTIME_DIR / "required_open_day_snapshot_gap_repair_last.json"
 
 CONFIG_PATH = Path("config/system/paper_auto_evolution_config.json")
+JsonDict = dict[str, object]
 
 
 def _now_utc_iso() -> str:
@@ -41,18 +43,20 @@ def _now_utc_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _safe_read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return dict(cast(JsonDict, obj)) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError):
         return None
 
 
-def _safe_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _safe_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return dict(cast(JsonDict, value))
 
 
 def _safe_list(value: object) -> list[object]:
@@ -92,7 +96,7 @@ def _safe_int(value: object, default: int = 0) -> int:
         return default
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _atomic_write_json(path: Path, payload: Mapping[str, object]) -> None:
     try:
         from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
@@ -113,7 +117,7 @@ def _norm_day_yyyymmdd(value: object) -> str:
     return s if len(s) == 8 and s.isdigit() else ""
 
 
-def _read_required_open_day_gap_repair_gate(*, window_end: str | None) -> dict[str, Any]:
+def _read_required_open_day_gap_repair_gate(*, window_end: str | None) -> JsonDict:
     obj = _safe_read_json_dict(REQUIRED_OPEN_DAY_GAP_REPAIR_LAST)
     target_day = _norm_day_yyyymmdd(window_end)
     if not isinstance(obj, dict) or not obj:
@@ -140,9 +144,9 @@ def _read_required_open_day_gap_repair_gate(*, window_end: str | None) -> dict[s
     }
 
 
-def _load_config() -> dict[str, Any]:
+def _load_config() -> JsonDict:
     """Load static config (git-tracked). Missing file is allowed (fallback defaults)."""
-    default: dict[str, Any] = {
+    default: JsonDict = {
         "schema_version": 1,
         "enabled": False,
         "scope": "paper_only",
@@ -175,7 +179,7 @@ class _GateInputs:
     baseline_max_drawdown: float
 
 
-def _find_baseline_row(results: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _find_baseline_row(results: Sequence[Mapping[str, object]]) -> JsonDict | None:
     for r in results:
         if not isinstance(r, dict):
             continue
@@ -186,11 +190,11 @@ def _find_baseline_row(results: list[dict[str, Any]]) -> dict[str, Any] | None:
         if cash_shift is None or turnover_scale is None or entry_delta_shift is None:
             continue
         if cash_shift == 0.0 and turnover_scale == 1.0 and entry_delta_shift == 0.0:
-            return r
+            return _safe_dict(r)
     return None
 
 
-def _extract_gate_inputs(*, best: dict[str, Any], baseline: dict[str, Any]) -> _GateInputs | None:
+def _extract_gate_inputs(*, best: Mapping[str, object], baseline: Mapping[str, object]) -> _GateInputs | None:
     best_score = _float_or_none(best.get("score") or 0.0)
     base_score = _float_or_none(baseline.get("score") or 0.0)
     if best_score is None or base_score is None:
@@ -199,11 +203,11 @@ def _extract_gate_inputs(*, best: dict[str, Any], baseline: dict[str, Any]) -> _
     best_exec = _safe_dict(best.get("execution_diagnostics"))
     portfolio_days = _safe_int(best_exec.get("portfolio_days"), 0)
 
-    def _md(row: dict[str, Any]) -> float:
+    def _md(row: Mapping[str, object]) -> float:
         mb = _safe_dict(row.get("metrics_basic"))
         return _safe_float(mb.get("max_drawdown"), 0.0)
 
-    def _to(row: dict[str, Any]) -> float:
+    def _to(row: Mapping[str, object]) -> float:
         return _safe_float(row.get("turnover_ratio"), 0.0)
 
     return _GateInputs(
@@ -217,11 +221,11 @@ def _extract_gate_inputs(*, best: dict[str, Any], baseline: dict[str, Any]) -> _
     )
 
 
-def _passes_gates(*, cfg: dict[str, Any], g: _GateInputs) -> tuple[bool, dict[str, Any]]:
+def _passes_gates(*, cfg: Mapping[str, object], g: _GateInputs) -> tuple[bool, JsonDict]:
     reasons: list[str] = []
 
-    min_days = int(cfg.get("min_portfolio_days", 20) or 20)
-    early_days = int(cfg.get("early_days_threshold", 60) or 60)
+    min_days = _safe_int(cfg.get("min_portfolio_days"), 20)
+    early_days = _safe_int(cfg.get("early_days_threshold"), 60)
     if int(g.portfolio_days) < int(min_days):
         reasons.append(f"insufficient_portfolio_days:{g.portfolio_days}<{min_days}")
 
@@ -234,10 +238,10 @@ def _passes_gates(*, cfg: dict[str, Any], g: _GateInputs) -> tuple[bool, dict[st
         rel_improve = 1.0 if best > 0.0 else 0.0
 
     if int(g.portfolio_days) < int(early_days):
-        min_rel = float(cfg.get("min_rel_improve_early", 0.10) or 0.10)
+        min_rel = _safe_float(cfg.get("min_rel_improve_early"), 0.10)
         tier = "early"
     else:
-        min_rel = float(cfg.get("min_rel_improve", 0.05) or 0.05)
+        min_rel = _safe_float(cfg.get("min_rel_improve"), 0.05)
         tier = "normal"
 
     if rel_improve < float(min_rel):
@@ -247,7 +251,7 @@ def _passes_gates(*, cfg: dict[str, Any], g: _GateInputs) -> tuple[bool, dict[st
     dd_best = float(g.best_max_drawdown)
     dd_base = float(g.baseline_max_drawdown)
     dd_worsen = float(abs(dd_best) - abs(dd_base))
-    max_dd_worsen = float(cfg.get("max_drawdown_worsen_abs", 0.002) or 0.002)
+    max_dd_worsen = _safe_float(cfg.get("max_drawdown_worsen_abs"), 0.002)
     if dd_worsen > float(max_dd_worsen):
         reasons.append(f"drawdown_worsened:{dd_worsen:.6f}>{max_dd_worsen}")
 
@@ -255,7 +259,7 @@ def _passes_gates(*, cfg: dict[str, Any], g: _GateInputs) -> tuple[bool, dict[st
     to_best = float(g.best_turnover_ratio)
     to_base = float(g.baseline_turnover_ratio)
     to_rel = float(to_best / to_base) if to_base > 1e-12 else (1.0 if to_best <= 0.0 else 999.0)
-    max_to_rel = float(cfg.get("max_turnover_ratio_rel", 1.15) or 1.15)
+    max_to_rel = _safe_float(cfg.get("max_turnover_ratio_rel"), 1.15)
     if to_rel > float(max_to_rel):
         reasons.append(f"turnover_exploded:{to_rel:.6f}>{max_to_rel}")
 
@@ -279,8 +283,8 @@ def _passes_gates(*, cfg: dict[str, Any], g: _GateInputs) -> tuple[bool, dict[st
         "thresholds": {
             "min_portfolio_days": int(min_days),
             "early_days_threshold": int(early_days),
-            "min_rel_improve": float(cfg.get("min_rel_improve", 0.05) or 0.05),
-            "min_rel_improve_early": float(cfg.get("min_rel_improve_early", 0.10) or 0.10),
+            "min_rel_improve": _safe_float(cfg.get("min_rel_improve"), 0.05),
+            "min_rel_improve_early": _safe_float(cfg.get("min_rel_improve_early"), 0.10),
             "max_drawdown_worsen_abs": float(max_dd_worsen),
             "max_turnover_ratio_rel": float(max_to_rel),
         },
@@ -288,7 +292,7 @@ def _passes_gates(*, cfg: dict[str, Any], g: _GateInputs) -> tuple[bool, dict[st
     return bool(ok), diag
 
 
-def _build_decision_evidence(*, window_end: str, gates: dict[str, Any] | None) -> dict[str, Any]:
+def _build_decision_evidence(*, window_end: str, gates: Mapping[str, object] | None) -> JsonDict:
     """把 `为什么建议切换/不切换` 数字化，便于 UI 展示与人工复核。
 
     人话：你需要能一眼看到 `回测用了多久的数据 + 提升了多少 + 风险是否变差 + 换手是否失控`。
@@ -315,7 +319,7 @@ def _build_decision_evidence(*, window_end: str, gates: dict[str, Any] | None) -
     }
 
 
-def _format_reason_human(*, decision_reason: str, evidence: dict[str, Any]) -> str:
+def _format_reason_human(*, decision_reason: str, evidence: Mapping[str, object]) -> str:
     """尽量用 `带数字的人话` 描述，不依赖外部 UI 格式化。"""
     we = str(evidence.get("window_end") or "unknown")
     pdays = evidence.get("portfolio_days")
@@ -335,25 +339,28 @@ def _format_reason_human(*, decision_reason: str, evidence: dict[str, Any]) -> s
     if isinstance(pdays, int) and pdays > 0:
         parts.append(f"样本天数={pdays}")
     if base is not None and best is not None and rel is not None:
-        try:
-            parts.append(f"score: {float(base):.6f}->{float(best):.6f} (相对提升={float(rel)*100:.2f}%)")
-        except (TypeError, ValueError, OverflowError):
-            pass
+        base_v = _float_or_none(base)
+        best_v = _float_or_none(best)
+        rel_v = _float_or_none(rel)
+        if base_v is not None and best_v is not None and rel_v is not None:
+            parts.append(f"score: {base_v:.6f}->{best_v:.6f} (相对提升={rel_v*100:.2f}%)")
     if dd_base is not None and dd_best is not None and dd_w is not None:
         # drawdown_worsen_abs>0 表示更差；<=0 表示更好/不变
-        try:
+        dd_base_v = _float_or_none(dd_base)
+        dd_best_v = _float_or_none(dd_best)
+        dd_w_v = _float_or_none(dd_w)
+        if dd_base_v is not None and dd_best_v is not None and dd_w_v is not None:
             parts.append(
-                f"最大回撤: {float(dd_base)*100:.2f}%->{float(dd_best)*100:.2f}% (恶化_abs={float(dd_w)*100:.2f}%)"
+                f"最大回撤: {dd_base_v*100:.2f}%->{dd_best_v*100:.2f}% (恶化_abs={dd_w_v*100:.2f}%)"
             )
-        except (TypeError, ValueError, OverflowError):
-            pass
     if to_base is not None and to_best is not None and to_rel is not None:
-        try:
+        to_base_v = _float_or_none(to_base)
+        to_best_v = _float_or_none(to_best)
+        to_rel_v = _float_or_none(to_rel)
+        if to_base_v is not None and to_best_v is not None and to_rel_v is not None:
             parts.append(
-                f"换手比: {float(to_base):.3f}->{float(to_best):.3f} (倍率={float(to_rel):.3f}x)"
+                f"换手比: {to_base_v:.3f}->{to_best_v:.3f} (倍率={to_rel_v:.3f}x)"
             )
-        except (TypeError, ValueError, OverflowError):
-            pass
     if tier:
         parts.append(f"门禁层级={tier}")
     if decision_reason:
@@ -368,7 +375,7 @@ def maybe_apply_paper_auto_evolution(
     state_last_path: str | None = None,
     force_rerun: bool = False,
     write: bool = True,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Weekly paper auto-evolution entry.
 
     Returns a summary dict suitable for scheduler task metadata (auditable, not huge).
@@ -381,17 +388,18 @@ def maybe_apply_paper_auto_evolution(
     active_p = Path(active_policy_path) if active_policy_path else ACTIVE_POLICY_PATH
     state_p = Path(state_last_path) if state_last_path else STATE_LAST_PATH
 
-    out: dict[str, Any] = {
+    inputs: JsonDict = {
+        "config_path": str(CONFIG_PATH).replace("\\", "/"),
+        "tuning_path": str(tuning_p).replace("\\", "/"),
+        "active_policy_path": str(active_p).replace("\\", "/"),
+        "state_last_path": str(state_p).replace("\\", "/"),
+        "force_rerun": bool(force_rerun),
+    }
+    out: JsonDict = {
         "run_id": uuid.uuid4().hex[:12],
         "generated_at": _now_utc_iso(),
         "status": "skipped",
-        "inputs": {
-            "config_path": str(CONFIG_PATH).replace("\\", "/"),
-            "tuning_path": str(tuning_p).replace("\\", "/"),
-            "active_policy_path": str(active_p).replace("\\", "/"),
-            "state_last_path": str(state_p).replace("\\", "/"),
-            "force_rerun": bool(force_rerun),
-        },
+        "inputs": inputs,
         "decision": {},
         "artifacts": {},
     }
@@ -410,12 +418,12 @@ def maybe_apply_paper_auto_evolution(
     try:
         cov = _safe_read_json_dict(RAW_SNAPSHOT_COVERAGE_LAST)
         if isinstance(cov, dict) and cov:
-            out["inputs"]["raw_snapshot_coverage_audit_path"] = str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/")
+            inputs["raw_snapshot_coverage_audit_path"] = str(RAW_SNAPSHOT_COVERAGE_LAST).replace("\\", "/")
             raw_snapshot_status = str(cov.get("status") or "")
-            out["inputs"]["raw_snapshot_coverage_status"] = raw_snapshot_status
+            inputs["raw_snapshot_coverage_status"] = raw_snapshot_status
             summ = _safe_dict(cov.get("summary"))
             raw_snapshot_missing_required_total = _safe_int(summ.get("missing_required_total"), 0)
-            out["inputs"]["raw_snapshot_coverage_missing_required_total"] = raw_snapshot_missing_required_total
+            inputs["raw_snapshot_coverage_missing_required_total"] = raw_snapshot_missing_required_total
             if raw_snapshot_status != "success":
                 out["decision"] = {"apply": False, "reason": "raw_snapshot_coverage_audit_not_success"}
                 out["status"] = "skipped"
@@ -435,9 +443,9 @@ def maybe_apply_paper_auto_evolution(
         pf_enforce_missing = bool(pf_cfg.get("enforce_missing_feedback", False))
 
         if pf_enforce_missing and not PAPER_FEEDBACK_LAST.exists():
-            out["inputs"]["paper_trading_feedback_path"] = str(PAPER_FEEDBACK_LAST).replace("\\", "/")
-            out["inputs"]["paper_trading_feedback_status"] = "missing"
-            out["inputs"]["paper_trading_feedback_enforce_missing"] = True
+            inputs["paper_trading_feedback_path"] = str(PAPER_FEEDBACK_LAST).replace("\\", "/")
+            inputs["paper_trading_feedback_status"] = "missing"
+            inputs["paper_trading_feedback_enforce_missing"] = True
             out["decision"] = {"apply": False, "reason": "paper_trading_feedback_missing"}
             out["status"] = "skipped"
             if write:
@@ -446,22 +454,22 @@ def maybe_apply_paper_auto_evolution(
 
         pf = _safe_read_json_dict(PAPER_FEEDBACK_LAST)
         if isinstance(pf, dict) and pf:
-            out["inputs"]["paper_trading_feedback_path"] = str(PAPER_FEEDBACK_LAST).replace("\\", "/")
+            inputs["paper_trading_feedback_path"] = str(PAPER_FEEDBACK_LAST).replace("\\", "/")
             p_status = str(pf.get("status") or "")
-            out["inputs"]["paper_trading_feedback_status"] = p_status
+            inputs["paper_trading_feedback_status"] = p_status
             summ = _safe_dict(pf.get("summary"))
             cov_ratio_full = summ.get("plan_coverage_ratio")
             cov_ratio_recent = summ.get("plan_coverage_ratio_recent_60d")
             cov_ratio = cov_ratio_recent if cov_ratio_recent is not None else cov_ratio_full
             cov_src = "recent_60d" if cov_ratio_recent is not None else "full_window"
-            out["inputs"]["paper_trading_plan_coverage_ratio_used"] = cov_ratio
-            out["inputs"]["paper_trading_plan_coverage_ratio_source"] = cov_src
-            out["inputs"]["paper_trading_plan_coverage_ratio_full"] = cov_ratio_full
-            out["inputs"]["paper_trading_plan_coverage_ratio_recent_60d"] = cov_ratio_recent
+            inputs["paper_trading_plan_coverage_ratio_used"] = cov_ratio
+            inputs["paper_trading_plan_coverage_ratio_source"] = cov_src
+            inputs["paper_trading_plan_coverage_ratio_full"] = cov_ratio_full
+            inputs["paper_trading_plan_coverage_ratio_recent_60d"] = cov_ratio_recent
             pdays = _safe_int(summ.get("portfolio_days"), 0)
-            out["inputs"]["paper_trading_portfolio_days"] = pdays
-            out["inputs"]["paper_trading_feedback_min_plan_coverage_ratio"] = float(pf_min_cov)
-            out["inputs"]["paper_trading_feedback_min_portfolio_days"] = int(pf_min_days)
+            inputs["paper_trading_portfolio_days"] = pdays
+            inputs["paper_trading_feedback_min_plan_coverage_ratio"] = float(pf_min_cov)
+            inputs["paper_trading_feedback_min_portfolio_days"] = int(pf_min_days)
 
             if p_status and p_status != "ok":
                 out["decision"] = {"apply": False, "reason": f"paper_trading_feedback_not_ok:{p_status}"}
@@ -471,10 +479,11 @@ def maybe_apply_paper_auto_evolution(
                 return out
 
             try:
-                if cov_ratio is not None and float(cov_ratio) < float(pf_min_cov):
+                cov_ratio_value = _float_or_none(cov_ratio)
+                if cov_ratio_value is not None and cov_ratio_value < float(pf_min_cov):
                     out["decision"] = {
                         "apply": False,
-                        "reason": f"paper_plan_chain_gap:{float(cov_ratio):.6f}<{float(pf_min_cov):.6f} (cov_src={cov_src})",
+                        "reason": f"paper_plan_chain_gap:{cov_ratio_value:.6f}<{float(pf_min_cov):.6f} (cov_src={cov_src})",
                     }
                     out["status"] = "skipped"
                     if write:
@@ -510,11 +519,11 @@ def maybe_apply_paper_auto_evolution(
     window_end = str(report.get("window_end") or "").strip()
     out["window_end"] = window_end
     required_gap_gate = _read_required_open_day_gap_repair_gate(window_end=window_end)
-    out["inputs"]["required_open_day_gap_repair"] = dict(required_gap_gate)
+    inputs["required_open_day_gap_repair"] = dict(required_gap_gate)
 
     if bool(required_gap_gate.get("window_end_matches")):
         if bool(required_gap_gate.get("current_window_end_missing_required")):
-            keys = list(required_gap_gate.get("missing_required_end_day_keys") or [])
+            keys = [str(x) for x in _safe_list(required_gap_gate.get("missing_required_end_day_keys")) if str(x)]
             out["decision"] = {"apply": False, "reason": f"raw_snapshot_coverage_end_day_missing:{','.join(keys)}"}
             out["status"] = "skipped"
             if write:

@@ -269,16 +269,14 @@ def test_create_weekly_env_training_workflow_is_serialized() -> None:
     assert str(root_task.metadata.get("model_scope") or "") == "market"
 
     pending = scheduler.pending_workflow_tasks
-    assert len(pending) == 2
+    assert len(pending) == 1
     task_types = {str(task.task_type) for task in pending.values()}
     assert str(DataUpdateTaskType.MARKET_ENV_TRAINING) in task_types
-    assert str(DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER) in task_types
+    assert str(DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER) not in task_types
 
     sector_task = next(task for task in pending.values() if str(task.metadata.get("model_scope") or "") == "sector")
-    runner_task = next(task for task in pending.values() if task.task_type == DataUpdateTaskType.TRAINING_SCHEDULE_RUNNER)
     assert sector_task.depends_on == [root_task.task_id]
-    assert runner_task.depends_on == [sector_task.task_id]
-    assert bool(runner_task.metadata.get("require_sector_env_calibration_ready")) is True
+    assert sector_task.dependent_tasks == []
 
 
 def test_create_weekly_lgbm_training_workflow_is_serialized() -> None:

@@ -9,7 +9,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
 
 JsonDict = dict[str, object]
 
@@ -804,10 +803,10 @@ def _build_hints(
 
 def extract_execution_diagnostics(
     *,
-    result: dict[str, Any],
-    signals_by_date: dict[str, list[dict[str, Any]]],
+    result: Mapping[str, object],
+    signals_by_date: Mapping[str, object],
     window_end: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     """从 engine 输出 + 输入 signals 汇总“可交易性/成本/订单拒绝原因”等事实字段（facts-only）。"""
     portfolio_history = result.get("portfolio_history")
     portfolio_days = int(len(portfolio_history)) if isinstance(portfolio_history, list) else 0
@@ -824,11 +823,11 @@ def extract_execution_diagnostics(
     orders_rejected = 0
     cash_constrained_partial = 0
     rejection_reason_counts: dict[str, int] = {}
-    rejected_sample: list[dict[str, Any]] = []
+    rejected_sample: list[JsonDict] = []
 
     if isinstance(order_history, list):
         for row in order_history:
-            if not isinstance(row, dict):
+            if not isinstance(row, Mapping):
                 continue
             status = str(row.get("status") or "").upper()
             if status == "REJECTED":
@@ -864,7 +863,7 @@ def extract_execution_diagnostics(
 
     if isinstance(trade_history, list):
         for row in trade_history:
-            if not isinstance(row, dict):
+            if not isinstance(row, Mapping):
                 continue
             side = str(row.get("action") or row.get("side") or "").lower()
             if side == "buy":
@@ -906,7 +905,7 @@ def extract_execution_diagnostics(
         nonzero = 0
         sum_w = 0.0
         for row in sigs:
-            if not isinstance(row, dict):
+            if not isinstance(row, Mapping):
                 continue
             try:
                 w = float(row.get("target_position") or 0.0)
@@ -933,7 +932,7 @@ def extract_execution_diagnostics(
     last_day_sum_w = 0.0
     if isinstance(last_day_signals, list):
         for row in last_day_signals:
-            if not isinstance(row, dict):
+            if not isinstance(row, Mapping):
                 continue
             try:
                 w = float(row.get("target_position") or 0.0)

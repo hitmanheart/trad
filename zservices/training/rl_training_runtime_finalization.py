@@ -12,14 +12,16 @@ import json
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
+
+JsonDict = dict[str, object]
 
 
 class _TrainingManifest(Protocol):
     finished_at_utc: str | None
     status: str
     error: str | None
-    metadata: dict[str, Any]
+    metadata: JsonDict
 
 
 class _UtcNowFn(Protocol):
@@ -38,11 +40,11 @@ class _CompletedHistoryEntryBuilder(Protocol):
         run_dir: Path,
         manifest_path: Path,
         artifact_id: str,
-        eval_metrics: dict[str, Any],
-        promotion_decision: dict[str, Any],
-        selection_fact: dict[str, Any] | None,
-        metadata: dict[str, Any],
-    ) -> dict[str, Any]: ...
+        eval_metrics: JsonDict,
+        promotion_decision: JsonDict,
+        selection_fact: JsonDict | None,
+        metadata: JsonDict,
+    ) -> JsonDict: ...
 
 
 class _FailedHistoryEntryBuilder(Protocol):
@@ -57,9 +59,9 @@ class _FailedHistoryEntryBuilder(Protocol):
         run_dir: Path,
         manifest_path: Path,
         error: str,
-        selection_fact: dict[str, Any] | None,
-        metadata: dict[str, Any],
-    ) -> dict[str, Any]: ...
+        selection_fact: JsonDict | None,
+        metadata: JsonDict,
+    ) -> JsonDict: ...
 
 
 class _RecordTimingFn(Protocol):
@@ -87,7 +89,7 @@ def _elapsed_seconds_since(started_at_dt: datetime, *, utcnow_fn: _UtcNowFn = da
 def _build_completed_history_entry_from_finalize_context(
     *,
     manifest: _TrainingManifest,
-    runtime_metadata: dict[str, Any],
+    runtime_metadata: JsonDict,
     run_id: str,
     trader_type: str,
     window_days: int,
@@ -95,11 +97,11 @@ def _build_completed_history_entry_from_finalize_context(
     run_dir: Path,
     manifest_path: Path,
     artifact_id: str,
-    eval_metrics: dict[str, Any],
-    promotion_decision: dict[str, Any],
-    selection_fact: dict[str, Any] | None,
+    eval_metrics: JsonDict,
+    promotion_decision: JsonDict,
+    selection_fact: JsonDict | None,
     build_completed_training_history_entry_fn: _CompletedHistoryEntryBuilder,
-) -> dict[str, Any]:
+) -> JsonDict:
     return build_completed_training_history_entry_fn(
         finished_at_utc=manifest.finished_at_utc,
         trader_type=trader_type,
@@ -120,16 +122,16 @@ def _build_failed_history_entry_from_finalize_context(
     *,
     exc: Exception,
     manifest: _TrainingManifest,
-    runtime_metadata: dict[str, Any],
+    runtime_metadata: JsonDict,
     run_id: str,
     trader_type: str,
     window_days: int,
     as_of_date: str,
     run_dir: Path,
     manifest_path: Path,
-    selection_fact: dict[str, Any] | None,
+    selection_fact: JsonDict | None,
     build_failed_training_history_entry_fn: _FailedHistoryEntryBuilder,
-) -> dict[str, Any]:
+) -> JsonDict:
     return build_failed_training_history_entry_fn(
         finished_at_utc=manifest.finished_at_utc,
         trader_type=trader_type,
@@ -148,8 +150,8 @@ def _apply_failed_manifest_state(
     *,
     exc: Exception,
     manifest: _TrainingManifest,
-    runtime_metadata: dict[str, Any],
-    runtime_timing: dict[str, Any],
+    runtime_metadata: JsonDict,
+    runtime_timing: JsonDict,
     record_timing_fn: _RecordTimingFn,
     run_total_started: float,
     utc_now_iso_fn: Callable[[], str],

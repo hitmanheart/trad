@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict, cast
 
 from stable_baselines3 import A2C
 from stable_baselines3.common.base_class import BaseAlgorithm
@@ -25,6 +26,7 @@ from zservices.training.rl_training_runtime_data import (
 from zservices.training.rl_training_runtime_helpers import _clamp_unit_float, _safe_float, _safe_int
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_bootstrap_incumbent_decision as _incumbent_evaluate_bootstrap_incumbent_decision,
+    _FindBestIncumbentModelFn,
     _hydrate_incumbent_candidate as _incumbent_hydrate_incumbent_candidate,
     _resolve_forced_continue_candidate as _incumbent_resolve_forced_continue_candidate,
     _resolve_incumbent_candidate as _incumbent_resolve_incumbent_candidate,
@@ -46,13 +48,44 @@ _RL_RUNTIME_INCUMBENT_DIAGNOSTIC_EXCEPTIONS = (
     ValueError,
 )
 
+JsonDict = dict[str, object]
+
+
+class TrainingModeContext(TypedDict):
+    meta: JsonDict
+    optimization_context: JsonDict
+    compare_incumbent_candidate: JsonDict | None
+    training_mode: str
+    parent_artifact_id: str | None
+    parent_trader_type: str | None
+    self_bootstrap: JsonDict
+    algo_cfg_effective: JsonDict
+    stage1_steps: int
+    stage2_steps: int
+    early_stop_state: JsonDict
+
+
+def _dict_value(payload: Mapping[str, object], key: str) -> JsonDict:
+    value = payload.get(key)
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _optional_json_dict(value: object) -> JsonDict | None:
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+def _list_value(value: object) -> list[object]:
+    if isinstance(value, (str, bytes)):
+        return []
+    return list(value) if isinstance(value, Sequence) else []
+
 
 def _resolve_explicit_compare_baseline_candidate(
     *,
     trader_type: str,
-    meta: dict[str, Any],
-    optimization_context: dict[str, Any],
-) -> dict[str, Any] | None:
+    meta: Mapping[str, object],
+    optimization_context: Mapping[str, object],
+) -> JsonDict | None:
     baseline_manifest_path = str(
         (optimization_context or {}).get("compare_baseline_manifest_path")
         or meta.get("compare_baseline_manifest_path")
@@ -98,22 +131,18 @@ def _resolve_explicit_compare_baseline_candidate(
     )
     if not isinstance(hydrated, dict):
         return None
+    hydrated_payload: JsonDict = dict(hydrated)
 
     baseline_manifest = read_json_dict(Path(baseline_manifest_path))
     if not isinstance(baseline_manifest, dict):
         return None
-    stages_raw = baseline_manifest.get("stages")
-    stages = stages_raw if isinstance(stages_raw, dict) else {}
-    artifact_raw = stages.get("artifact")
-    artifact_node = artifact_raw if isinstance(artifact_raw, dict) else {}
-    metrics_raw = baseline_manifest.get("metrics")
-    metrics = metrics_raw if isinstance(metrics_raw, dict) else {}
-    compare_raw = metrics.get("compare")
-    compare = compare_raw if isinstance(compare_raw, dict) else {}
-    promotion_raw = compare.get("promotion_decision")
-    promotion = promotion_raw if isinstance(promotion_raw, dict) else {}
+    stages = _dict_value(baseline_manifest, "stages")
+    artifact_node = _dict_value(stages, "artifact")
+    metrics = _dict_value(baseline_manifest, "metrics")
+    compare = _dict_value(metrics, "compare")
+    promotion = _dict_value(compare, "promotion_decision")
 
-    if not str(hydrated.get("artifact_id") or "").strip():
+    if not str(hydrated_payload.get("artifact_id") or "").strip():
         artifact_id = str(
             artifact_node.get("artifact_id")
             or promotion.get("challenger_artifact_id")
@@ -121,16 +150,16 @@ def _resolve_explicit_compare_baseline_candidate(
             or ""
         ).strip()
         if artifact_id:
-            hydrated["artifact_id"] = artifact_id
-    if baseline_run_id and not str(hydrated.get("run_id") or "").strip():
-        hydrated["run_id"] = str(baseline_run_id)
-    if not isinstance(hydrated.get("compare_score"), (int, float)):
+            hydrated_payload["artifact_id"] = artifact_id
+    if baseline_run_id and not str(hydrated_payload.get("run_id") or "").strip():
+        hydrated_payload["run_id"] = str(baseline_run_id)
+    if not isinstance(hydrated_payload.get("compare_score"), (int, float)):
         candidate_score = compare.get("challenger_score")
         if not isinstance(candidate_score, (int, float)):
             candidate_score = promotion.get("challenger_compare_score")
         if isinstance(candidate_score, (int, float)):
-            hydrated["compare_score"] = float(candidate_score)
-    return hydrated
+            hydrated_payload["compare_score"] = float(candidate_score)
+    return hydrated_payload
 
 
 def _copy_policy_state(src_model: BaseAlgorithm, dst_model: BaseAlgorithm) -> None:
@@ -144,35 +173,41 @@ def _resolve_incumbent_candidate(
     store: ModelArtifactStore,
     runtime_dir: Path,
     trader_type: str,
-    required_signature: dict[str, Any],
-    compare_cfg: dict[str, Any],
-    find_best_incumbent_model_fn: Any = find_best_incumbent_model,
-) -> tuple[dict[str, Any] | None, str]:
-    return _incumbent_resolve_incumbent_candidate(
+    required_signature: Mapping[str, object],
+    compare_cfg: Mapping[str, object],
+    find_best_incumbent_model_fn: object | None = None,
+) -> tuple[JsonDict | None, str]:
+    resolved_find_best_incumbent_model_fn = cast(
+        _FindBestIncumbentModelFn,
+        find_best_incumbent_model_fn or find_best_incumbent_model,
+    )
+    candidate, source = _incumbent_resolve_incumbent_candidate(
         store=store,
         runtime_dir=runtime_dir,
         trader_type=trader_type,
-        required_signature=required_signature,
-        compare_cfg=compare_cfg,
+        required_signature=dict(required_signature),
+        compare_cfg=dict(compare_cfg),
         build_incumbent_registry_path_fn=_build_incumbent_registry_path,
         load_incumbent_registry_fn=_load_incumbent_registry,
-        find_best_incumbent_model_fn=find_best_incumbent_model_fn,
+        find_best_incumbent_model_fn=resolved_find_best_incumbent_model_fn,
         read_json_dict_fn=read_json_dict,
         diagnostic_exceptions=_RL_RUNTIME_INCUMBENT_DIAGNOSTIC_EXCEPTIONS,
     )
+    return _optional_json_dict(candidate), str(source)
 
 
 def _resolve_forced_continue_candidate(
     *,
-    meta: dict[str, Any],
-    required_signature: dict[str, Any],
-) -> tuple[dict[str, Any] | None, str]:
-    return _incumbent_resolve_forced_continue_candidate(
-        meta=meta,
-        required_signature=required_signature,
+    meta: Mapping[str, object],
+    required_signature: Mapping[str, object],
+) -> tuple[JsonDict | None, str]:
+    candidate, source = _incumbent_resolve_forced_continue_candidate(
+        meta=dict(meta),
+        required_signature=dict(required_signature),
         safe_str_fn=safe_str,
         read_json_dict_fn=read_json_dict,
     )
+    return _optional_json_dict(candidate), str(source)
 
 
 def _runtime_safe_float(value: object, default: float | None = None) -> float | None:
@@ -196,35 +231,37 @@ def _compute_symbol_set_overlap_ratio_for_policy(
 
 def _evaluate_bootstrap_incumbent_decision(
     *,
-    incumbent_candidate: dict[str, Any] | None,
+    incumbent_candidate: Mapping[str, object] | None,
     incumbent_source: str,
-    promotion_decision: dict[str, Any],
-    challenger_summary: dict[str, Any],
-    evidence_gate: dict[str, Any],
+    promotion_decision: Mapping[str, object],
+    challenger_summary: Mapping[str, object],
+    evidence_gate: Mapping[str, object],
     training_mode: str,
-    meta: dict[str, Any],
-) -> dict[str, Any]:
+    meta: Mapping[str, object],
+) -> JsonDict:
     return _incumbent_evaluate_bootstrap_incumbent_decision(
-        incumbent_candidate=incumbent_candidate,
+        incumbent_candidate=dict(incumbent_candidate) if isinstance(incumbent_candidate, Mapping) else None,
         incumbent_source=incumbent_source,
-        promotion_decision=promotion_decision,
-        challenger_summary=challenger_summary,
-        evidence_gate=evidence_gate,
+        promotion_decision=dict(promotion_decision),
+        challenger_summary=dict(challenger_summary),
+        evidence_gate=dict(evidence_gate),
         training_mode=training_mode,
-        meta=meta,
+        meta=dict(meta),
         safe_float_fn=_runtime_safe_float,
     )
 
 
 def _should_replace_bootstrap_incumbent(
     *,
-    existing_bootstrap_candidate: dict[str, Any] | None,
-    required_signature: dict[str, Any],
+    existing_bootstrap_candidate: Mapping[str, object] | None,
+    required_signature: Mapping[str, object],
     challenger_compare_score: float,
 ) -> bool:
     return _incumbent_should_replace_bootstrap_incumbent(
-        existing_bootstrap_candidate=existing_bootstrap_candidate,
-        required_signature=required_signature,
+        existing_bootstrap_candidate=(
+            dict(existing_bootstrap_candidate) if isinstance(existing_bootstrap_candidate, Mapping) else None
+        ),
+        required_signature=dict(required_signature),
         challenger_compare_score=float(challenger_compare_score),
     )
 
@@ -233,16 +270,16 @@ def _resolve_shadow_reset_policy(
     *,
     history_path: Path,
     trader_type: str,
-    incumbent_candidate: dict[str, Any] | None,
+    incumbent_candidate: Mapping[str, object] | None,
     current_fine_symbols: list[str],
-    meta: dict[str, Any],
-) -> dict[str, Any]:
+    meta: Mapping[str, object],
+) -> JsonDict:
     return _incumbent_resolve_shadow_reset_policy(
         history_path=history_path,
         trader_type=trader_type,
-        incumbent_candidate=incumbent_candidate,
+        incumbent_candidate=dict(incumbent_candidate) if isinstance(incumbent_candidate, Mapping) else None,
         current_fine_symbols=current_fine_symbols,
-        meta=meta,
+        meta=dict(meta),
         safe_int_fn=_runtime_safe_int,
         safe_float_fn=_runtime_safe_float,
         clamp_unit_float_fn=_clamp_unit_float,
@@ -258,19 +295,19 @@ def _resolve_shadow_reset_policy(
 def resolve_training_mode_and_budget(
     *,
     tt: str,
-    meta: dict[str, Any],
+    meta: JsonDict,
     manifest: Any,
     run_dir: Path,
     smoke_mode: bool,
     algo_cls: Any,
-    algo_cfg: dict[str, Any],
-    incumbent_candidate: dict[str, Any] | None,
+    algo_cfg: Mapping[str, object],
+    incumbent_candidate: Mapping[str, object] | None,
     incumbent_source: str,
     incumbent_artifact_id_before_run: str,
     disable_incumbent_continue: bool,
     disable_incumbent_resolution: bool,
     registry_write_enabled: bool,
-    shadow_reset_policy: dict[str, Any],
+    shadow_reset_policy: Mapping[str, object],
     continue_lr_scale: float,
     continue_stage1_scale: float,
     continue_stage2_scale: float,
@@ -280,8 +317,8 @@ def resolve_training_mode_and_budget(
     shadow_reset_stage2_steps: int,
     stage1_steps_requested: int,
     stage2_steps_requested: int,
-    compare_cfg: dict[str, Any],
-    optimization_context: dict[str, Any],
+    compare_cfg: Mapping[str, object],
+    optimization_context: JsonDict,
     evaluate_fallback_incumbent_continue_guard_fn: Any,
     should_exclude_fallback_incumbent_from_compare_fn: Any,
     remove_optimization_context_compare_baseline_fn: Any,
@@ -289,11 +326,11 @@ def resolve_training_mode_and_budget(
     build_compare_formula_payload_fn: Any,
     build_training_budget_effective_metadata_fn: Any,
     write_training_run_manifest_fn: Any,
-) -> dict[str, Any]:
+) -> TrainingModeContext:
     training_mode = "smoke_precheck" if bool(smoke_mode) else "scratch"
     parent_artifact_id: str | None = None
     parent_trader_type: str | None = None
-    self_bootstrap: dict[str, Any] = {
+    self_bootstrap: JsonDict = {
         "enabled": False,
         "source": "none",
         "candidate_source": str(incumbent_source),
@@ -311,12 +348,15 @@ def resolve_training_mode_and_budget(
         meta=meta,
         incumbent_source=str(incumbent_source),
     )
-    compare_incumbent_candidate = incumbent_candidate
+    compare_incumbent_candidate = dict(incumbent_candidate) if isinstance(incumbent_candidate, Mapping) else None
     if bool((compare_incumbent_guard or {}).get("excluded")):
         compare_incumbent_candidate = None
-        optimization_context = remove_optimization_context_compare_baseline_fn(
+        updated_optimization_context = remove_optimization_context_compare_baseline_fn(
             optimization_context,
             reason=str((compare_incumbent_guard or {}).get("reason") or "excluded"),
+        )
+        optimization_context = (
+            dict(updated_optimization_context) if isinstance(updated_optimization_context, Mapping) else optimization_context
         )
         apply_optimization_context_metadata_fn(meta, optimization_context)
     else:
@@ -327,12 +367,12 @@ def resolve_training_mode_and_budget(
         )
         if isinstance(explicit_compare_baseline_candidate, dict):
             compare_incumbent_candidate = explicit_compare_baseline_candidate
-    stable_shadow_reset_guard = {
+    stable_shadow_reset_guard: JsonDict = {
         "applicable": bool(str(tt) == "stable" and bool(incumbent_artifact_id_before_run)),
         "explicit_opt_in": bool(meta.get("allow_stable_shadow_reset", False)),
         "blocked": False,
         "reason": "",
-        "shadow_reset_reasons": list(shadow_reset_policy.get("reasons") or []),
+        "shadow_reset_reasons": _list_value(shadow_reset_policy.get("reasons")),
     }
     meta["fallback_incumbent_guard"] = dict(fallback_incumbent_guard)
     meta["compare_incumbent_guard"] = dict(compare_incumbent_guard)
@@ -360,7 +400,7 @@ def resolve_training_mode_and_budget(
         stage1_steps = int(shadow_reset_stage1_steps)
         stage2_steps = int(shadow_reset_stage2_steps)
         self_bootstrap["disabled_reason"] = "shadow_reset_candidate_forced_scratch"
-        self_bootstrap["shadow_reset_reasons"] = list(shadow_reset_policy.get("reasons") or [])
+        self_bootstrap["shadow_reset_reasons"] = _list_value(shadow_reset_policy.get("reasons"))
     elif incumbent_artifact_id_before_run:
         if bool(disable_incumbent_continue):
             training_mode = "scratch_no_continue"
@@ -386,16 +426,19 @@ def resolve_training_mode_and_budget(
                 )
             training_mode = "self_bootstrap_continue"
             parent_artifact_id = str(incumbent_artifact_id_before_run)
-            parent_trader_type = str(((incumbent_candidate or {}).get("signature") or {}).get("trader_type") or tt)
+            incumbent_signature = _dict_value(incumbent_candidate or {}, "signature")
+            parent_trader_type = str(incumbent_signature.get("trader_type") or tt)
             base_lr_default = 7e-4 if algo_cls is A2C else 3e-4
-            base_lr = float(algo_cfg_effective.get("learning_rate") or base_lr_default)
+            base_lr = float(_runtime_safe_float(algo_cfg_effective.get("learning_rate"), base_lr_default) or base_lr_default)
             algo_cfg_effective["learning_rate"] = float(base_lr * continue_lr_scale)
             stage1_steps = max(1, int(round(float(stage1_steps_requested) * float(continue_stage1_scale))))
             stage2_steps = max(1, int(round(float(stage2_steps_requested) * float(continue_stage2_scale))))
             self_bootstrap["enabled"] = True
             self_bootstrap["source"] = "incumbent_registry_or_best_eligible"
             self_bootstrap["parent_artifact_id"] = str(parent_artifact_id)
-            self_bootstrap["incumbent_compare_score"] = float((incumbent_candidate or {}).get("compare_score") or 0.0)
+            self_bootstrap["incumbent_compare_score"] = float(
+                _runtime_safe_float((incumbent_candidate or {}).get("compare_score"), 0.0) or 0.0
+            )
     else:
         stage1_steps = int(cold_start_stage1_steps)
         stage2_steps = int(cold_start_stage2_steps)
@@ -435,7 +478,7 @@ def resolve_training_mode_and_budget(
         shadow_reset_stage2_steps=int(shadow_reset_stage2_steps),
     )
     meta["algo_cfg_effective"] = dict(algo_cfg_effective)
-    early_stop_state: dict[str, Any] = {
+    early_stop_state: JsonDict = {
         "enabled": False,
         "status": "retired",
         "reason": "retired_from_rl_formal_training",

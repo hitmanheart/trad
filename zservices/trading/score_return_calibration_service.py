@@ -22,7 +22,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Protocol, cast, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 
 import pandas as pd
 
@@ -35,6 +35,8 @@ RUNTIME_DIR = Path("runtime_data")
 OUT_LAST = RUNTIME_DIR / "score_return_calibration_last.json"
 OUT_HIST_DIR = RUNTIME_DIR / "score_return_calibration_history"
 GOVERNED_SAFE_EVIDENCE_MODES = {"real_weekly", "replay_weekly"}
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class TradingCalendarLike(Protocol):
@@ -56,7 +58,7 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _safe_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _safe_write_json(path: Path, payload: JsonDict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -81,7 +83,7 @@ def _list_offline_eval_history_files(history_dir: Path) -> list[Path]:
     return out
 
 
-def _load_json_dict(path: Path) -> dict[str, Any] | None:
+def _load_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -89,7 +91,7 @@ def _load_json_dict(path: Path) -> dict[str, Any] | None:
         if not raw:
             return None
         obj = json.loads(raw)
-        return obj if isinstance(obj, dict) else None
+        return dict(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError):
         return None
 
@@ -105,12 +107,30 @@ def _try_float(v: object) -> float | None:
         return None
 
 
+def _int_or_zero(v: object) -> int:
+    try:
+        if v is None or v == "":
+            return 0
+        return int(float(str(v).strip()))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _safe_list(v: object) -> list[object]:
     return list(v) if isinstance(v, list) else []
 
 
-def _safe_dict(v: object) -> dict[str, Any]:
-    return cast(dict[str, Any], v) if isinstance(v, dict) else {}
+def _safe_dict(v: object) -> JsonDict:
+    return cast(JsonDict, v) if isinstance(v, dict) else {}
+
+
+def _json_bucket(payload: JsonDict, key: str) -> JsonDict:
+    value = payload.get(key)
+    if isinstance(value, dict):
+        return cast(JsonDict, value)
+    bucket: JsonDict = {}
+    payload[key] = bucket
+    return bucket
 
 
 def _clamp01(x: float) -> float:
@@ -147,15 +167,15 @@ def _append_unique(xs: list[str], v: object) -> None:
         xs.append(s)
 
 
-def _extract_signals(payload: dict[str, Any]) -> list[dict[str, Any]]:
+def _extract_signals(payload: JsonDict) -> JsonRows:
     raw = payload.get("signals")
     if not isinstance(raw, list):
         return []
-    return [x for x in raw if isinstance(x, dict)]
+    return [dict(x) for x in raw if isinstance(x, dict)]
 
 
 def _pick_score_from_signal(
-    signal: dict[str, Any],
+    signal: JsonDict,
     *,
     score_fields: list[str],
 ) -> tuple[float, str] | None:
@@ -168,7 +188,7 @@ def _pick_score_from_signal(
 
 
 def _is_policy_hold_carry_forward_without_score(
-    signal: dict[str, Any],
+    signal: JsonDict,
     *,
     score_fields: list[str],
 ) -> bool:
@@ -187,10 +207,7 @@ def _is_policy_hold_carry_forward_without_score(
         return False
     if _pick_score_from_signal(signal, score_fields=score_fields) is not None:
         return False
-    try:
-        original_target = float(signal.get("policy_original_target_position") or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        original_target = 0.0
+    original_target = _try_float(signal.get("policy_original_target_position")) or 0.0
     return abs(float(original_target)) <= 1e-12
 
 
@@ -312,7 +329,7 @@ def _ready_horizons_from_samples(*, samples_by_horizon: dict[str, int], min_tota
     return ready
 
 
-def _summarize_bucket(values: list[float]) -> dict[str, Any]:
+def _summarize_bucket(values: list[float]) -> JsonDict:
     if not values:
         return {"n_samples": 0}
     vs = [float(x) for x in values if isinstance(x, (int, float)) and math.isfinite(float(x))]
@@ -368,7 +385,7 @@ def generate_score_return_calibration_report(
     write: bool = True,
     data_manager: StockDataManagerLike | None = None,
     calendar: TradingCalendarLike | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Generate score->return calibration report (facts-only).
 
     Output SSOT:
@@ -539,7 +556,7 @@ def generate_score_return_calibration_report(
     paper_latest = (window_ends_paper[0] if window_ends_paper else None)
     paper_start = (window_ends_paper[-1] if window_ends_paper else None)
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "schema_version": 1,
         "schema_id": "score_return_calibration_v1",
         "run_id": run_id,
@@ -613,6 +630,8 @@ def generate_score_return_calibration_report(
             "paper_n_windows": int(len(window_ends_paper)),
         },
     }
+    inputs_payload = _json_bucket(out, "inputs")
+    diagnostics_payload = _json_bucket(out, "diagnostics")
 
     if not window_ends_paper and not window_ends_governed:
         if write:
@@ -666,12 +685,12 @@ def generate_score_return_calibration_report(
         "missing": 0,
     }
 
-    def _load_plan_payload_for_window(*, window_end: str, trader_type: str) -> tuple[dict[str, Any] | None, str | None, str]:
+    def _load_plan_payload_for_window(*, window_end: str, trader_type: str) -> tuple[JsonDict | None, str | None, str]:
         candidates: list[str] = []
         for root_s in plan_roots_by_window_governed.get(str(window_end), []):
             _append_unique(candidates, root_s)
 
-        empty_payload: tuple[dict[str, Any], str, str] | None = None
+        empty_payload: tuple[JsonDict, str, str] | None = None
         for root_s in candidates:
             p = _plan_path_for(plan_root=Path(root_s), window_end=str(window_end), trader_type=str(trader_type))
             payload = _load_json_dict(p)
@@ -749,7 +768,7 @@ def generate_score_return_calibration_report(
                         continue
 
                     gross = float(c / o - 1.0)
-                    rt_cost = _try_float((out.get("cost_assumptions") or {}).get("round_trip_cost_rate")) or 0.0
+                    rt_cost = _try_float(_safe_dict(out.get("cost_assumptions")).get("round_trip_cost_rate")) or 0.0
                     net = float(gross - float(rt_cost))
                     if str(we) in paper_set:
                         samples_paper.setdefault(str(tr), {}).setdefault(int(h), []).append((float(score), float(net)))
@@ -768,24 +787,24 @@ def generate_score_return_calibration_report(
     except ValueError:
         paper_age_days = None
 
-    out["diagnostics"]["age_days"] = age_days
-    out["diagnostics"]["paper_age_days"] = paper_age_days
-    out["diagnostics"]["n_windows"] = int(len(window_ends_governed))
-    out["diagnostics"]["paper_n_windows"] = int(len(window_ends_paper))
-    out["diagnostics"]["skipped"] = dict(skipped)
+    diagnostics_payload["age_days"] = age_days
+    diagnostics_payload["paper_age_days"] = paper_age_days
+    diagnostics_payload["n_windows"] = int(len(window_ends_governed))
+    diagnostics_payload["paper_n_windows"] = int(len(window_ends_paper))
+    diagnostics_payload["skipped"] = dict(skipped)
 
     def _bucketize_and_summarize(
         *, samples: dict[str, dict[int, list[tuple[float, float]]]]
-    ) -> tuple[dict[str, Any], int, dict[str, int]]:
+    ) -> tuple[JsonDict, int, dict[str, int]]:
         total_samples = 0
-        results: dict[str, Any] = {}
+        results: JsonDict = {}
         for tr in trader_types:
             tr_key = str(tr)
-            tr_out: dict[str, Any] = {}
+            tr_out: JsonDict = {}
             for h in horizons:
                 pairs = (samples.get(tr_key) or {}).get(int(h), [])
                 total_samples += int(len(pairs))
-                buckets: list[dict[str, Any]] = []
+                buckets: JsonRows = []
                 for i in range(len(bucket_edges) - 1):
                     lo = float(bucket_edges[i])
                     hi = float(bucket_edges[i + 1])
@@ -811,7 +830,7 @@ def generate_score_return_calibration_report(
                     buckets.append(b)
                 overall = _summarize_bucket([ret for _sc, ret in pairs])
                 tr_out[str(int(h))] = {
-                    "status": "success" if int(overall.get("n_samples") or 0) > 0 else "no_samples",
+                    "status": "success" if _int_or_zero(overall.get("n_samples")) > 0 else "no_samples",
                     "bucket_edges": list(bucket_edges),
                     "buckets": buckets,
                     "overall": overall,
@@ -835,8 +854,8 @@ def generate_score_return_calibration_report(
 
     # Main results = governed subset (production-safe)
     out["results"] = dict(results_governed)
-    out["diagnostics"]["n_samples_total"] = int(total_samples_governed)
-    out["diagnostics"]["samples_by_horizon"] = dict(sbh_governed)
+    diagnostics_payload["n_samples_total"] = int(total_samples_governed)
+    diagnostics_payload["samples_by_horizon"] = dict(sbh_governed)
 
     # Paper extension (dev/verify; may include backfill)
     out["paper"] = {
@@ -851,12 +870,12 @@ def generate_score_return_calibration_report(
             "samples_by_horizon": dict(sbh_paper),
         },
     }
-    out["diagnostics"]["paper_n_samples_total"] = int(total_samples_paper)
-    out["diagnostics"]["paper_samples_by_horizon"] = dict(sbh_paper)
-    out["inputs"]["plan_root_by_window_end"] = {
+    diagnostics_payload["paper_n_samples_total"] = int(total_samples_paper)
+    diagnostics_payload["paper_samples_by_horizon"] = dict(sbh_paper)
+    inputs_payload["plan_root_by_window_end"] = {
         str(k): str(v) for k, v in sorted(plan_root_by_window_end.items(), reverse=True)
     }
-    out["diagnostics"]["plan_root_resolution_counts"] = dict(plan_root_resolution_counts)
+    diagnostics_payload["plan_root_resolution_counts"] = dict(plan_root_resolution_counts)
 
     # Fail-closed rules.
     #
@@ -864,11 +883,11 @@ def generate_score_return_calibration_report(
     # - paper_ready：只关心 `数据是否足够做出稳定的校准`（样本/过期/桶稳定性），用于研发对照/纸面验证。
     # - governed_ready：只使用 real_weekly 子集（不含 backfill）计算；即使 overall evidence_mode=mixed，
     #   也不会让 backfill 驱动生产级 enforce（与 PROJECT_CONTRACTS 一致）。
-    def _count_insufficient_buckets(*, results: dict[str, Any]) -> int:
+    def _count_insufficient_buckets(*, results: JsonDict) -> int:
         """Count buckets with 0<n<min_samples_per_bucket (warn-only; do NOT block readiness)."""
         bad = 0
         for _tr, tr_out in (results or {}).items():
-            for _h, h_out in (tr_out or {}).items():
+            for _h, h_out in _safe_dict(tr_out).items():
                 bb = h_out.get("buckets") if isinstance(h_out, dict) else None
                 if not isinstance(bb, list):
                     continue
@@ -884,7 +903,7 @@ def generate_score_return_calibration_report(
         *,
         samples_by_horizon: dict[str, int],
         age_days: int | None,
-        results: dict[str, Any],
+        results: JsonDict,
         min_total_samples: int,
     ) -> tuple[bool, str, list[int]]:
         ready_horizons = _ready_horizons_from_samples(
@@ -924,32 +943,34 @@ def generate_score_return_calibration_report(
     )
 
     # Warn-only bucket sufficiency counts (helps explain why some symbols remain "keep" due to low bucket samples).
-    out["diagnostics"]["insufficient_buckets_count"] = _count_insufficient_buckets(results=dict(results_governed))
+    diagnostics_payload["insufficient_buckets_count"] = _count_insufficient_buckets(results=dict(results_governed))
     try:
         out_p = out.get("paper") if isinstance(out.get("paper"), dict) else None
         if isinstance(out_p, dict) and isinstance(out_p.get("diagnostics"), dict):
-            out_p["diagnostics"]["insufficient_buckets_count"] = _count_insufficient_buckets(results=dict(results_paper))
+            _json_bucket(cast(JsonDict, out_p), "diagnostics")["insufficient_buckets_count"] = (
+                _count_insufficient_buckets(results=dict(results_paper))
+            )
     except (AttributeError, TypeError, ValueError):
         pass
 
     # Backward-compatible fields: status/reason/ready_for_governed_enforce reflect "production governed readiness".
-    out["diagnostics"]["status"] = "success" if governed_ready else "insufficient_calibration_data"
-    out["diagnostics"]["reason"] = str(governed_reason)
-    out["diagnostics"]["ready_for_governed_enforce"] = bool(governed_ready)
-    out["diagnostics"]["ready_horizons"] = [int(x) for x in governed_ready_horizons]
+    diagnostics_payload["status"] = "success" if governed_ready else "insufficient_calibration_data"
+    diagnostics_payload["reason"] = str(governed_reason)
+    diagnostics_payload["ready_for_governed_enforce"] = bool(governed_ready)
+    diagnostics_payload["ready_horizons"] = [int(x) for x in governed_ready_horizons]
 
     # Added fields (safe extension): explicitly surface paper readiness so dev/verify can still proceed.
-    out["diagnostics"]["paper_status"] = "success" if paper_ready else "insufficient_calibration_data"
-    out["diagnostics"]["paper_reason"] = str(paper_reason)
-    out["diagnostics"]["ready_for_paper_enforce"] = bool(paper_ready)
-    out["diagnostics"]["paper_ready_horizons"] = [int(x) for x in paper_ready_horizons]
+    diagnostics_payload["paper_status"] = "success" if paper_ready else "insufficient_calibration_data"
+    diagnostics_payload["paper_reason"] = str(paper_reason)
+    diagnostics_payload["ready_for_paper_enforce"] = bool(paper_ready)
+    diagnostics_payload["paper_ready_horizons"] = [int(x) for x in paper_ready_horizons]
 
     if write:
         write_score_return_calibration_ssot(payload=out)
     return out
 
 
-def write_score_return_calibration_ssot(*, payload: dict[str, Any]) -> None:
+def write_score_return_calibration_ssot(*, payload: JsonDict) -> None:
     """Write last + history SSOT (facts-only)."""
     run_id = str(payload.get("run_id") or "").strip() or uuid.uuid4().hex[:8]
     window_end = str(payload.get("window_end") or "").strip() or "unknown"

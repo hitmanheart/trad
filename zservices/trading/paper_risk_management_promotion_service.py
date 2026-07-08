@@ -14,9 +14,9 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from config.unified_config_v2 import get_risk_management_config
 from zservices.governance.manual_review_ack_service import is_acknowledged
@@ -32,22 +32,24 @@ STATE_LAST_PATH = ACTIVE_DIR / "paper_risk_management_promotion_last.json"
 
 CONFIG_PATH = Path("config/system/paper_risk_management_promotion_config.json")
 
+JsonDict = dict[str, object]
+
 
 def _now_utc_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
-def _safe_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _safe_read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         obj = json.loads(path.read_text(encoding="utf-8"))
-        return obj if isinstance(obj, dict) else None
+        return dict(obj) if isinstance(obj, dict) else None
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+def _atomic_write_json(path: Path, payload: Mapping[str, object]) -> None:
     try:
         from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
@@ -63,13 +65,31 @@ def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
 
 
-def _load_config() -> dict[str, Any]:
+def _safe_float(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, int | float | str):
+        return float(default)
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _safe_int(value: object, default: int = 0) -> int:
+    if not isinstance(value, int | float | str):
+        return int(default)
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _load_config() -> JsonDict:
     """Load static config (git-tracked). Missing file is allowed (fallback defaults)."""
-    default: dict[str, Any] = {
+    default: JsonDict = {
         "schema_version": 1,
         "enabled": True,
         "scope": "paper_only",
@@ -91,7 +111,7 @@ def _load_config() -> dict[str, Any]:
     return dict(default)
 
 
-def _extract_paper_metrics(paper_last: dict[str, Any]) -> tuple[bool, dict[str, Any], str]:
+def _extract_paper_metrics(paper_last: Mapping[str, object]) -> tuple[bool, JsonDict, str]:
     """Return (ok, metrics, reason). metrics is a small dict with normalized numbers."""
     if not isinstance(paper_last, dict) or not paper_last:
         return False, {}, "paper_last_invalid"
@@ -104,18 +124,9 @@ def _extract_paper_metrics(paper_last: dict[str, Any]) -> tuple[bool, dict[str, 
     ph = result.get("portfolio_history")
     portfolio_days = int(len(ph) - 1) if isinstance(ph, list) and len(ph) >= 2 else 0
 
-    try:
-        max_drawdown = float(mb.get("max_drawdown") or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        max_drawdown = 0.0
-    try:
-        sharpe = float(mb.get("sharpe_ratio") or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        sharpe = 0.0
-    try:
-        total_return = float(mb.get("total_return") or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        total_return = 0.0
+    max_drawdown = _safe_float(mb.get("max_drawdown"), 0.0)
+    sharpe = _safe_float(mb.get("sharpe_ratio"), 0.0)
+    total_return = _safe_float(mb.get("total_return"), 0.0)
 
     return True, {
         "portfolio_days": int(portfolio_days),
@@ -132,9 +143,9 @@ def maybe_apply_paper_risk_management_promotion(
     active_overrides_path: str | None = None,
     state_last_path: str | None = None,
     config_path: str | None = None,
-    base_params: dict[str, Any] | None = None,
+    base_params: Mapping[str, object] | None = None,
     write: bool = True,
-) -> dict[str, Any]:
+) -> JsonDict:
     """Weekly paper-only risk overrides promotion entry.
 
     Default evidence input:
@@ -156,19 +167,21 @@ def maybe_apply_paper_risk_management_promotion(
     active_p = Path(active_overrides_path) if active_overrides_path else ACTIVE_OVERRIDE_PATH
     state_p = Path(state_last_path) if state_last_path else STATE_LAST_PATH
 
-    out: dict[str, Any] = {
+    inputs: JsonDict = {
+        "config_path": str(Path(config_path) if config_path else CONFIG_PATH).replace("\\", "/"),
+        "paper_last_path": str(paper_p).replace("\\", "/"),
+        "active_overrides_path": str(active_p).replace("\\", "/"),
+        "state_last_path": str(state_p).replace("\\", "/"),
+    }
+    artifacts: JsonDict = {}
+    out: JsonDict = {
         "run_id": uuid.uuid4().hex[:12],
         "generated_at": _now_utc_iso(),
         "status": "skipped",
-        "inputs": {
-            "config_path": str(Path(config_path) if config_path else CONFIG_PATH).replace("\\", "/"),
-            "paper_last_path": str(paper_p).replace("\\", "/"),
-            "active_overrides_path": str(active_p).replace("\\", "/"),
-            "state_last_path": str(state_p).replace("\\", "/"),
-        },
+        "inputs": inputs,
         "gates": {},
         "decision": {},
-        "artifacts": {},
+        "artifacts": artifacts,
         "metrics": {},
     }
 
@@ -187,8 +200,8 @@ def maybe_apply_paper_risk_management_promotion(
             _atomic_write_json(state_p, out)
         return out
 
-    min_days = int(cfg.get("min_portfolio_days", 20) or 20)
-    portfolio_days = int(metrics.get("portfolio_days", 0) or 0)
+    min_days = _safe_int(cfg.get("min_portfolio_days"), 20)
+    portfolio_days = _safe_int(metrics.get("portfolio_days"), 0)
     if portfolio_days < min_days:
         out["gates"] = {"ok": False, "reasons": [f"insufficient_portfolio_days:{portfolio_days}<{min_days}"]}
         out["decision"] = {"apply": False, "reason": "insufficient_portfolio_days"}
@@ -197,17 +210,14 @@ def maybe_apply_paper_risk_management_promotion(
         return out
 
     # Base params from SSOT unless explicitly provided by caller (tests).
-    base = dict(base_params) if isinstance(base_params, dict) else get_risk_management_config().__dict__.copy()
-    try:
-        base_max_pos = float(base.get("max_position_size", 0.0) or 0.0)
-    except (TypeError, ValueError, OverflowError):
-        base_max_pos = 0.0
+    base: JsonDict = dict(base_params) if base_params is not None else dict(get_risk_management_config().__dict__)
+    base_max_pos = _safe_float(base.get("max_position_size"), 0.0)
 
-    abs_dd = float(metrics.get("abs_max_drawdown", 0.0) or 0.0)
-    dd_high = float(cfg.get("dd_high_abs", 0.15) or 0.15)
-    dd_mid = float(cfg.get("dd_mid_abs", 0.10) or 0.10)
-    cap_high = float(cfg.get("max_position_size_cap_high", 0.08) or 0.08)
-    cap_mid = float(cfg.get("max_position_size_cap_mid", 0.10) or 0.10)
+    abs_dd = _safe_float(metrics.get("abs_max_drawdown"), 0.0)
+    dd_high = _safe_float(cfg.get("dd_high_abs"), 0.15)
+    dd_mid = _safe_float(cfg.get("dd_mid_abs"), 0.10)
+    cap_high = _safe_float(cfg.get("max_position_size_cap_high"), 0.08)
+    cap_mid = _safe_float(cfg.get("max_position_size_cap_mid"), 0.10)
 
     tier = "normal"
     cap = base_max_pos
@@ -219,13 +229,13 @@ def maybe_apply_paper_risk_management_promotion(
         cap = min(base_max_pos, cap_mid)
 
     # Always write max_position_size (sync) to make the SSOT explicit and auditable.
-    params: dict[str, Any] = {}
+    params: JsonDict = {}
     if cap > 0.0:
         params["max_position_size"] = float(cap)
 
     # Idempotency: if the previous state already consumed the same input and produced same params, skip.
     prev = _safe_read_json_dict(state_p)
-    prev_inputs = _as_dict(prev.get("inputs")) if isinstance(prev, dict) else {}
+    prev_inputs = _as_dict(prev.get("inputs") if prev is not None else None)
     prev_params = None
     try:
         prev_active = _safe_read_json_dict(active_p)
@@ -235,17 +245,18 @@ def maybe_apply_paper_risk_management_promotion(
         prev_params = None
 
     paper_run_id = str((paper_last or {}).get("run_id") or "")
-    out["inputs"]["paper_run_id"] = paper_run_id
-    out["inputs"]["window_end"] = str((paper_last or {}).get("window_end") or "")
+    inputs["paper_run_id"] = paper_run_id
+    inputs["window_end"] = str((paper_last or {}).get("window_end") or "")
     out["gates"] = {"ok": True, "tier": tier}
-    out["decision"] = {
+    decision: JsonDict = {
         "apply": True,
         "reason": "paper_risk_promotion",
         "tier": tier,
         "base_max_position_size": float(base_max_pos),
-        "effective_max_position_size": float(params.get("max_position_size", 0.0) or 0.0),
+        "effective_max_position_size": _safe_float(params.get("max_position_size"), 0.0),
     }
-    out["artifacts"] = {"active_overrides": str(active_p).replace("\\", "/")}
+    out["decision"] = decision
+    artifacts["active_overrides"] = str(active_p).replace("\\", "/")
 
     already = False
     try:
@@ -257,21 +268,21 @@ def maybe_apply_paper_risk_management_promotion(
 
     if already:
         out["status"] = "skipped"
-        out["decision"]["apply"] = False
-        out["decision"]["reason"] = "already_applied_for_paper_run"
+        decision["apply"] = False
+        decision["reason"] = "already_applied_for_paper_run"
         if write:
             _atomic_write_json(state_p, out)
         return out
 
-    active_payload: dict[str, Any] = {
-        "schema_version": int(cfg.get("schema_version", 1) or 1),
+    active_payload: JsonDict = {
+        "schema_version": _safe_int(cfg.get("schema_version"), 1),
         "scope": str(cfg.get("scope") or "paper_only"),
         "generated_at": out["generated_at"],
-        "reason": str(out["decision"].get("reason") or ""),
+        "reason": str(decision.get("reason") or ""),
         "inputs": {
             "paper_last_path": str(paper_p).replace("\\", "/"),
             "paper_run_id": paper_run_id,
-            "window_end": out["inputs"].get("window_end"),
+            "window_end": inputs.get("window_end"),
             "config_path": str(Path(config_path) if config_path else CONFIG_PATH).replace("\\", "/"),
             "tier": tier,
         },
@@ -280,7 +291,7 @@ def maybe_apply_paper_risk_management_promotion(
 
     out["status"] = "applied" if write else "dry_run"
     # Step-2 强流程（paper-only）：必须人工 ack 才允许写入 paper_active overrides。
-    window_end = str(out["inputs"].get("window_end") or "unknown")
+    window_end = str(inputs.get("window_end") or "unknown")
     item_id = paper_risk_management_promotion_item_id(window_end=window_end)
     acked = bool(is_acknowledged(item_id=item_id))
     out["manual_review"] = {
@@ -296,8 +307,8 @@ def maybe_apply_paper_risk_management_promotion(
     }
     if not acked:
         out["status"] = "pending_review"
-        out["decision"]["apply"] = False
-        out["decision"]["reason"] = "awaiting_manual_ack"
+        decision["apply"] = False
+        decision["reason"] = "awaiting_manual_ack"
         if write:
             _atomic_write_json(state_p, out)
             try:
@@ -307,7 +318,7 @@ def maybe_apply_paper_risk_management_promotion(
                 hist_payload = dict(out)
                 hist_payload["active_override_snapshot"] = active_payload
                 _atomic_write_json(hist, hist_payload)
-                out["artifacts"]["history"] = str(hist).replace("\\", "/")
+                artifacts["history"] = str(hist).replace("\\", "/")
             except (OSError, TypeError, ValueError):
                 pass
         return out
@@ -322,7 +333,7 @@ def maybe_apply_paper_risk_management_promotion(
             hist_payload = dict(out)
             hist_payload["active_override_snapshot"] = active_payload
             _atomic_write_json(hist, hist_payload)
-            out["artifacts"]["history"] = str(hist).replace("\\", "/")
+            artifacts["history"] = str(hist).replace("\\", "/")
         except (OSError, TypeError, ValueError):
             pass
 

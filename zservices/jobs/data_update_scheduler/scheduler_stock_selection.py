@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import csv
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import ModuleType
@@ -16,6 +17,8 @@ from .state_store import DataUpdateTask
 if TYPE_CHECKING:
     pass
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 SCORE_RETURN_BLEND_VERSION = "selector_score_return_blend_v1"
 SCORE_RETURN_BLEND_SOURCE_SCORE = "rolling_score_return_expected_score"
@@ -149,7 +152,7 @@ class _CandidateGenerationConfigLike(Protocol):
     def to_dict(self) -> dict[str, Any]: ...
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
@@ -163,6 +166,19 @@ def _safe_float(value: object) -> float | None:
     return result if math.isfinite(result) else None
 
 
+def _safe_int(value: object, default: int) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return int(default)
+    try:
+        return int(value)
+    except STOCK_SELECTION_TOP_K_PARSE_EXCEPTIONS:
+        return int(default)
+
+
+def _safe_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 def _candidate_generation_result(value: object) -> _CandidateGenerationResultLike:
     return cast(_CandidateGenerationResultLike, value)
 
@@ -174,10 +190,10 @@ def _persist_stock_selection_snapshot(scheduler: _SchedulerLike, **kwargs: objec
     return scheduler._persist_stock_selection_snapshot(**kwargs)  # noqa: SLF001 - compatibility with existing scheduler fakes
 
 
-def _normalize_trader_types(metadata: dict[str, Any]) -> tuple[list[str], str]:
-    trader_types: list[str] | None = metadata.get("trader_types")
-    if trader_types:
-        normalized = [str(t).lower() for t in trader_types if str(t).strip()]
+def _normalize_trader_types(metadata: Mapping[str, object]) -> tuple[list[str], str]:
+    trader_types_raw = metadata.get("trader_types")
+    if isinstance(trader_types_raw, list) and trader_types_raw:
+        normalized = [str(t).lower() for t in trader_types_raw if str(t).strip()]
     else:
         normalized = [str(metadata.get("trader_type", "stable")).lower()]
     primary = "stable" if "stable" in normalized else normalized[0]
@@ -341,7 +357,7 @@ def _build_score_return_blend_calibration_rows(
 
 
 def _apply_score_return_blend_to_by_trader(
-    by_trader: dict[str, Any],
+    by_trader: JsonDict,
     *,
     runtime_dir: Path,
     as_of_date: str,
@@ -350,12 +366,13 @@ def _apply_score_return_blend_to_by_trader(
     weight: float = SCORE_RETURN_BLEND_WEIGHT,
     min_samples: int = SCORE_RETURN_BLEND_MIN_SAMPLES,
     horizon_days: int = SCORE_RETURN_BLEND_HORIZON_DAYS,
-) -> dict[str, Any]:
+) -> JsonDict:
     update_latest, latest_policy = _should_refresh_canonical_latest(
         requested_trader_types=requested_trader_types,
         produced_by_trader=by_trader,
     )
-    summary: dict[str, Any] = {
+    summary_by_trader: dict[str, JsonDict] = {}
+    summary: JsonDict = {
         "version": SCORE_RETURN_BLEND_VERSION,
         "source_score": SCORE_RETURN_BLEND_SOURCE_SCORE,
         "weight": float(weight),
@@ -363,7 +380,7 @@ def _apply_score_return_blend_to_by_trader(
         "min_samples": int(min_samples),
         "status": "skipped_partial_snapshot" if not update_latest else "skipped",
         "latest_policy": latest_policy,
-        "by_trader": {},
+        "by_trader": summary_by_trader,
     }
     if not update_latest:
         return summary
@@ -381,21 +398,21 @@ def _apply_score_return_blend_to_by_trader(
         for trader, payload in list(by_trader.items())
         if str(trader).strip()
     }
-    candidate_updates: dict[str, dict[str, Any]] = {}
+    candidate_updates: dict[str, JsonDict] = {}
     for trader in _TRADER_CANONICAL:
         trader_key = str(trader).lower().strip()
         trader_item = payload_by_trader.get(trader_key)
         if trader_item is None:
-            summary["by_trader"][trader_key] = {"status": "skipped_missing_trader_payload"}
+            summary_by_trader[trader_key] = {"status": "skipped_missing_trader_payload"}
             continue
         original_key, payload = trader_item
         if not isinstance(payload, dict):
-            summary["by_trader"][trader_key] = {"status": "skipped_invalid_payload"}
+            summary_by_trader[trader_key] = {"status": "skipped_invalid_payload"}
             continue
         symbols = [str(x) for x in (payload.get("selected_symbols") or []) if str(x)]
         scores_obj = payload.get("scores")
         if not symbols or not isinstance(scores_obj, list):
-            summary["by_trader"][trader_key] = {"status": "skipped_invalid_payload"}
+            summary_by_trader[trader_key] = {"status": "skipped_invalid_payload"}
             continue
         raw_scores: list[float] = []
         valid = True
@@ -406,12 +423,12 @@ def _apply_score_return_blend_to_by_trader(
                 break
             raw_scores.append(float(score))
         if not valid or len(raw_scores) != len(symbols):
-            summary["by_trader"][trader_key] = {"status": "skipped_invalid_scores"}
+            summary_by_trader[trader_key] = {"status": "skipped_invalid_scores"}
             continue
 
         rows = calibration_rows.get(trader_key) or []
         if len(rows) < int(min_samples):
-            summary["by_trader"][trader_key] = {
+            summary_by_trader[trader_key] = {
                 "status": "skipped_insufficient_calibration_samples",
                 "sample_count": int(len(rows)),
             }
@@ -423,7 +440,7 @@ def _apply_score_return_blend_to_by_trader(
             if expected is not None:
                 expected_by_symbol[str(symbol)] = float(expected)
         if not expected_by_symbol:
-            summary["by_trader"][trader_key] = {
+            summary_by_trader[trader_key] = {
                 "status": "skipped_no_expected_scores",
                 "sample_count": int(len(rows)),
             }
@@ -461,7 +478,7 @@ def _apply_score_return_blend_to_by_trader(
             "calibrated_symbol_count": int(len(expected_by_symbol)),
             "formal_scores_replaced": True,
         }
-        summary["by_trader"][trader_key] = dict(diagnostics["score_return_blend"])
+        summary_by_trader[trader_key] = _dict_or_empty(diagnostics.get("score_return_blend"))
         candidate_updates[str(original_key)] = {
             "selected_symbols": new_symbols,
             "scores": new_scores,
@@ -471,15 +488,15 @@ def _apply_score_return_blend_to_by_trader(
     expected_traders = {str(trader).lower().strip() for trader in _TRADER_CANONICAL}
     applied_traders = {
         trader
-        for trader, trader_summary in summary["by_trader"].items()
-        if isinstance(trader_summary, dict) and trader_summary.get("status") == "applied"
+        for trader, trader_summary in summary_by_trader.items()
+        if trader_summary.get("status") == "applied"
     }
     if applied_traders != expected_traders:
         summary["status"] = "skipped_not_all_traders_applied"
         summary["applied_trader_count"] = int(len(applied_traders))
         summary["required_trader_count"] = int(len(expected_traders))
         trader_statuses = ",".join(
-            f"{trader}:{(summary['by_trader'].get(trader) or {}).get('status', 'missing')}"
+            f"{trader}:{summary_by_trader.get(trader, {}).get('status', 'missing')}"
             for trader in sorted(expected_traders)
         )
         raise RuntimeError(
@@ -531,8 +548,8 @@ def _handle_stock_selection_snapshot_persist_error(
 def _should_refresh_canonical_latest(
     *,
     requested_trader_types: list[str] | tuple[str, ...] | None,
-    produced_by_trader: dict[str, Any] | None,
-) -> tuple[bool, dict[str, Any]]:
+    produced_by_trader: Mapping[str, object] | None,
+) -> tuple[bool, JsonDict]:
     canonical = {str(x).lower() for x in _TRADER_CANONICAL}
     requested = {str(x).lower() for x in (requested_trader_types or []) if str(x).strip()}
     produced = {
@@ -573,7 +590,7 @@ def _resolve_effective_as_of_date_for_local_market_data(
     data_manager: _MarketDataManagerLike,
     trace_id: str,
     logger: _LoggerLike,
-) -> tuple[str, dict[str, Any]]:
+) -> tuple[str, JsonDict]:
     """Resolve an effective as_of_date that actually exists in local SSOT.
 
     Background:
@@ -588,7 +605,7 @@ def _resolve_effective_as_of_date_for_local_market_data(
     - Make the resolution observable via returned diagnostics.
     """
     req = str(requested_as_of_date or "").strip()
-    diagnostics: dict[str, Any] = {"requested_as_of_date": req}
+    diagnostics: JsonDict = {"requested_as_of_date": req}
     if not req:
         return req, diagnostics
 
@@ -734,22 +751,22 @@ def _resolve_top_k(
 @dataclass(frozen=True)
 class CandidateGenerationOutputs:
     universe_by_trader: dict[str, list[str]] | None = None
-    result: dict[str, Any] | None = None
+    result: JsonDict | None = None
     version_id: str | None = None
 
     challenger_universe_by_trader: dict[str, list[str]] | None = None
-    challenger_result: dict[str, Any] | None = None
+    challenger_result: JsonDict | None = None
     challenger_version_id: str | None = None
 
 
-def _normalize_max_candidates_by_trader(metadata: dict[str, Any]) -> dict[str, int]:
+def _normalize_max_candidates_by_trader(metadata: Mapping[str, object]) -> dict[str, int]:
     max_candidates_by_trader = metadata.get("max_candidates_by_trader")
     if not isinstance(max_candidates_by_trader, dict):
         max_candidates_by_trader = {}
 
-    default_max = int(metadata.get("max_candidate_symbols", 200) or 200)
+    default_max = _safe_int(metadata.get("max_candidate_symbols"), 200)
     normalized: dict[str, int] = {
-        str(k).lower(): int(v) for k, v in max_candidates_by_trader.items()
+        str(k).lower(): _safe_int(v, default_max) for k, v in max_candidates_by_trader.items()
     }
     normalized.setdefault("stable", default_max)
     normalized.setdefault("trend", default_max)
@@ -761,7 +778,7 @@ def _normalize_max_candidates_by_trader(metadata: dict[str, Any]) -> dict[str, i
 def _compute_requested_top_k_by_trader(
     *,
     trader_types: list[str],
-    metadata: dict[str, Any],
+    metadata: Mapping[str, object],
 ) -> dict[str, int]:
     """
     Resolve per-trader selection quota (`top_k`) from task metadata.
@@ -772,12 +789,12 @@ def _compute_requested_top_k_by_trader(
     """
 
     max_by_trader_raw = metadata.get("max_selections_by_trader") or {}
-    max_by_trader: dict[str, Any] = {}
+    max_by_trader: JsonDict = {}
     if isinstance(max_by_trader_raw, dict):
         # normalize key casing for consistent lookups
         max_by_trader = {str(k).lower(): v for k, v in max_by_trader_raw.items()}
 
-    default_top_k = int(metadata.get("max_selections", 20) or 20)
+    default_top_k = _safe_int(metadata.get("max_selections"), 20)
     res: dict[str, int] = {}
     for tt in trader_types:
         res[str(tt).lower()] = _resolve_top_k(
@@ -793,9 +810,9 @@ def _adjust_max_candidates_by_trader_for_top_k(
     max_candidates_by_trader: dict[str, int],
     requested_top_k_by_trader: dict[str, int],
     buffer_multiplier: int = 3,
-    buffer_multiplier_by_trader: dict[str, Any] | None = None,
+    buffer_multiplier_by_trader: Mapping[str, object] | None = None,
     cap: int = 1200,
-) -> tuple[dict[str, int], dict[str, Any]]:
+) -> tuple[dict[str, int], JsonDict]:
     """
     Contract guardrail (facts-only):
     Ensure per-trader candidate limits are not obviously smaller than the selection quota.
@@ -815,7 +832,7 @@ def _adjust_max_candidates_by_trader_for_top_k(
         buffer_multiplier_by_trader if isinstance(buffer_multiplier_by_trader, dict) else {}
     )
     effective_buffer_multiplier_by_trader: dict[str, float] = {}
-    changes: dict[str, Any] = {}
+    changes: JsonDict = {}
     for tt, top_k in (requested_top_k_by_trader or {}).items():
         t = str(tt).lower()
         k = int(top_k or 0)
@@ -844,7 +861,7 @@ def _adjust_max_candidates_by_trader_for_top_k(
                 "cap": int(cap),
             }
 
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "facts_only": True,
         "source": "zservices.jobs.data_update_scheduler.scheduler_stock_selection",
         "buffer_multiplier": float(default_buffer_multiplier),
@@ -967,16 +984,17 @@ def _try_run_candidate_generation(
         contract_checks["candidate_generation_limits"] = contract_diag
         task.metadata["stock_selection_contract_checks"] = contract_checks
         if contract_diag.get("status") == "changed":
-            for tt, ch in (contract_diag.get("changes") or {}).items():
+            for tt, ch in _dict_or_empty(contract_diag.get("changes")).items():
+                change = _dict_or_empty(ch)
                 logger.warning(
                     "[%s] contract: raised max_candidates_by_trader[%s] %s -> %s (top_k=%s, buffer=%s, cap=%s)",
                     trace_id,
                     str(tt),
-                    ch.get("before"),
-                    ch.get("after"),
-                    ch.get("top_k"),
-                    ch.get("buffer_multiplier"),
-                    ch.get("cap"),
+                    change.get("before"),
+                    change.get("after"),
+                    change.get("top_k"),
+                    change.get("buffer_multiplier"),
+                    change.get("cap"),
                 )
 
         cg_req = CandidateGenerationRequest(
@@ -991,7 +1009,7 @@ def _try_run_candidate_generation(
             generate_candidates_by_trader(cg_req, stock_pool=stock_pool, config=cg_cfg)
         )
         universe_by_trader = cg_res.candidate_symbols_by_trader
-        result = cg_res.to_dict()
+        result = _dict_or_empty(cg_res.to_dict())
 
         runtime_dir = get_runtime_dir(scheduler.config.history_dir)
         if universe_by_trader:
@@ -1023,7 +1041,7 @@ def _try_run_candidate_generation(
 
         challenger = _dict_or_empty(cg_registry.get_challenger(str(env_tag)))
         if isinstance(challenger.get("config"), dict):
-            challenger_cfg = dict(challenger["config"])
+            challenger_cfg = _dict_or_empty(challenger.get("config"))
             challenger_version_id = str(challenger.get("version_id"))
             challenger_cfg["config_version_id"] = challenger_version_id
             challenger_req = CandidateGenerationRequest(
@@ -1042,7 +1060,7 @@ def _try_run_candidate_generation(
                 )
             )
             challenger_universe_by_trader = challenger_res.candidate_symbols_by_trader
-            challenger_result = challenger_res.to_dict()
+            challenger_result = _dict_or_empty(challenger_res.to_dict())
             if challenger_universe_by_trader and challenger_version_id:
                 _persist_candidate_generation_shadow_snapshots(
                     runtime_dir=runtime_dir,
@@ -1090,9 +1108,9 @@ def _run_selection_for_traders(
     tradable_symbols: set[str] | None = None,
     execution_short_history_calendar_lookback_days: int | None = None,
     enable_execution_short_history_filter: bool = True,
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    by_trader: dict[str, Any] = {}
-    shadow_by_trader: dict[str, Any] = {}
+) -> tuple[JsonDict, JsonDict, JsonDict]:
+    by_trader: JsonDict = {}
+    shadow_by_trader: JsonDict = {}
 
     # Execution candidate filter (facts-only): exclude newly listed / short-history symbols early,
     # so they never enter the plan generation chain.
@@ -1115,7 +1133,7 @@ def _run_selection_for_traders(
             tt_universe = filtered
         top_k = _resolve_top_k(tt, max_by_trader=max_by_trader, default_top_k=default_top_k)
 
-        history_gate_diag_universe: dict[str, Any] | None = None
+        history_gate_diag_universe: JsonDict = {}
         excluded_short_history_universe = 0
         # Only apply universe-level filtering when the list is bounded (avoid scanning the whole stock pool).
         if history_gate_enabled and tt_universe and len(tt_universe) <= 1200:
@@ -1123,14 +1141,16 @@ def _run_selection_for_traders(
                 classify_symbols_by_local_stock_daily_history_window,
             )
 
-            history_gate_diag_universe = classify_symbols_by_local_stock_daily_history_window(
-                symbols=[str(s) for s in tt_universe if str(s)],
-                window_end=str(as_of_date),
-                calendar_lookback_days=int(history_gate_days),
+            history_gate_diag_universe = _dict_or_empty(
+                classify_symbols_by_local_stock_daily_history_window(
+                    symbols=[str(s) for s in tt_universe if str(s)],
+                    window_end=str(as_of_date),
+                    calendar_lookback_days=int(history_gate_days),
+                )
             )
             excluded = set(
                 str(x)
-                for x in (history_gate_diag_universe.get("excluded_symbols") or [])
+                for x in _safe_list(history_gate_diag_universe.get("excluded_symbols"))
                 if str(x)
             )
             if excluded:
@@ -1169,7 +1189,7 @@ def _run_selection_for_traders(
 
         # Final enforcement: even if universe-level filter was skipped, never allow short-history symbols
         # into the execution snapshot. If filtering would shrink selection_count, fill from deeper ranks.
-        history_gate_diag_selected: dict[str, Any] | None = None
+        history_gate_diag_selected: JsonDict = {}
         excluded_short_history_selected = 0
         excluded2: set[str] = set()
 
@@ -1186,14 +1206,16 @@ def _run_selection_for_traders(
                     ranked_scores[: len(candidate_symbols)] if ranked_scores else []
                 )
 
-                history_gate_diag_selected = classify_symbols_by_local_stock_daily_history_window(
-                    symbols=candidate_symbols,
-                    window_end=str(as_of_date),
-                    calendar_lookback_days=int(history_gate_days),
+                history_gate_diag_selected = _dict_or_empty(
+                    classify_symbols_by_local_stock_daily_history_window(
+                        symbols=candidate_symbols,
+                        window_end=str(as_of_date),
+                        calendar_lookback_days=int(history_gate_days),
+                    )
                 )
                 excluded2 = set(
                     str(x)
-                    for x in (history_gate_diag_selected.get("excluded_symbols") or [])
+                    for x in _safe_list(history_gate_diag_selected.get("excluded_symbols"))
                     if str(x)
                 )
 
@@ -1289,13 +1311,13 @@ def _run_selection_for_traders(
                 shadow_universe = filtered_shadow
 
             shadow_excluded_short_history_universe = 0
-            shadow_history_gate_diag_universe: dict[str, Any] | None = None
+            shadow_history_gate_diag_universe: JsonDict = {}
             if history_gate_enabled and shadow_universe and len(shadow_universe) <= 1200:
                 from zservices.preflight.local_data_coverage_service import (
                     classify_symbols_by_local_stock_daily_history_window,
                 )
 
-                shadow_history_gate_diag_universe = (
+                shadow_history_gate_diag_universe = _dict_or_empty(
                     classify_symbols_by_local_stock_daily_history_window(
                         symbols=[str(s) for s in shadow_universe if str(s)],
                         window_end=str(as_of_date),
@@ -1304,7 +1326,7 @@ def _run_selection_for_traders(
                 )
                 excluded = set(
                     str(x)
-                    for x in (shadow_history_gate_diag_universe.get("excluded_symbols") or [])
+                    for x in _safe_list(shadow_history_gate_diag_universe.get("excluded_symbols"))
                     if str(x)
                 )
                 if excluded:
@@ -1337,7 +1359,7 @@ def _run_selection_for_traders(
             shadow_selected: list[str] = []
             shadow_scores: list[float] = []
 
-            shadow_history_gate_diag_selected: dict[str, Any] | None = None
+            shadow_history_gate_diag_selected: JsonDict = {}
             shadow_excluded_short_history_selected = 0
             shadow_excluded2: set[str] = set()
             if history_gate_enabled and shadow_ranked_symbols:
@@ -1359,7 +1381,7 @@ def _run_selection_for_traders(
                         else []
                     )
 
-                    shadow_history_gate_diag_selected = (
+                    shadow_history_gate_diag_selected = _dict_or_empty(
                         classify_symbols_by_local_stock_daily_history_window(
                             symbols=candidate_symbols,
                             window_end=str(as_of_date),
@@ -1368,9 +1390,7 @@ def _run_selection_for_traders(
                     )
                     shadow_excluded2 = set(
                         str(x)
-                        for x in (
-                            shadow_history_gate_diag_selected.get("excluded_symbols") or []
-                        )
+                        for x in _safe_list(shadow_history_gate_diag_selected.get("excluded_symbols"))
                         if str(x)
                     )
 
@@ -1470,7 +1490,7 @@ def _run_selection_for_traders(
                 "trace_id": shadow_res.trace_id,
             }
 
-    primary = by_trader.get(primary_trader_type) or next(iter(by_trader.values()))
+    primary = _dict_or_empty(by_trader.get(primary_trader_type) or next(iter(by_trader.values())))
     return by_trader, shadow_by_trader, primary
 
 
@@ -1484,8 +1504,8 @@ def _persist_stock_selection_snapshots(
     candidate_generation_version_id: str | None,
     selector_version_id: str | None,
     selector: _SelectorLike,
-    by_trader: dict[str, Any],
-    shadow_by_trader: dict[str, Any],
+    by_trader: Mapping[str, object],
+    shadow_by_trader: Mapping[str, object],
     challenger_candidate_generation_version_id: str | None,
     requested_trader_types: list[str],
 ) -> None:
@@ -1500,8 +1520,8 @@ def _persist_stock_selection_snapshots(
             return "unknown_explorer"
         return "unknown"
 
-    def _normalize_by_trader_v2(source: dict[str, Any]) -> dict[str, Any]:
-        normalized: dict[str, Any] = {}
+    def _normalize_by_trader_v2(source: Mapping[str, object]) -> JsonDict:
+        normalized: JsonDict = {}
         for trader_type, raw_payload in dict(source or {}).items():
             if not isinstance(raw_payload, dict):
                 normalized[str(trader_type)] = raw_payload
@@ -2033,14 +2053,16 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
             enable_execution_short_history_filter=enable_execution_short_history_filter,
         )
 
+        primary_universe_size = _safe_int(primary.get("universe_size"), 0)
+        primary_selection_count = _safe_int(primary.get("selection_count"), 0)
         task.metadata["stock_selection"] = {
             "workflow_id": task.metadata.get("workflow_id"),
             "trader_type": primary.get("trader_type"),
-            "universe_size": int(primary.get("universe_size", 0) or 0),
+            "universe_size": primary_universe_size,
             "universe_source": universe_source,
-            "selection_count": primary.get("selection_count", 0),
-            "selected_symbols": primary.get("selected_symbols", []),
-            "scores": primary.get("scores", []),
+            "selection_count": primary_selection_count,
+            "selected_symbols": _safe_list(primary.get("selected_symbols")),
+            "scores": _safe_list(primary.get("scores")),
             "used_moe": primary.get("used_moe", False),
             "trace_id": primary.get("trace_id"),
         }
@@ -2060,7 +2082,13 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
             trader_type: gate_service.decide(
                 as_of_date=as_of_date,
                 trader_type=trader_type,
-                selected_symbols=(by_trader.get(trader_type, {}) or {}).get("selected_symbols", []),
+                selected_symbols=[
+                    str(symbol)
+                    for symbol in _safe_list(
+                        _dict_or_empty(by_trader.get(trader_type)).get("selected_symbols")
+                    )
+                    if str(symbol)
+                ],
             )
             for trader_type in normalized_trader_types
         }
@@ -2072,7 +2100,7 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
         logger.info(
             "[%s] 智能选股完成: universe_size=%d, universe_source=%s, traders=%s",
             trace_id,
-            int(primary.get("universe_size", 0) or 0),
+            primary_universe_size,
             universe_source,
             ",".join(normalized_trader_types),
         )

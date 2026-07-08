@@ -6,7 +6,7 @@
 """
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -56,6 +56,14 @@ SCHEDULER_APSCHEDULER_EXCEPTIONS = (
     *_RECOVERABLE_READONLY_STARTUP_EXCEPTIONS,
     SchedulerAlreadyRunningError,
 )
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _as_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 def _build_distribution_t_track_pre_open_plan_dir(*, as_of_date: str) -> Path:
@@ -107,7 +115,7 @@ class DataUpdateSchedulerCoreMixin:
         *,
         latest_common_trade_date: str,
         recent_trading_days: int = _STARTUP_PLAN_GAP_SCAN_TRADING_DAYS,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         latest_common = str(latest_common_trade_date or "").strip()
         if not latest_common:
             return []
@@ -131,7 +139,7 @@ class DataUpdateSchedulerCoreMixin:
             trading_days = [day for day in trading_days if day < today_bj]
         recent_days = trading_days[-max(1, int(recent_trading_days or 1)) :]
 
-        gaps: list[dict[str, Any]] = []
+        gaps: JsonRows = []
         for day_str in recent_days:
             snapshot_path = self._startup_gap_snapshot_path(as_of_date=day_str)
             missing_snapshot = not snapshot_path.exists()
@@ -155,24 +163,31 @@ class DataUpdateSchedulerCoreMixin:
     def _repair_recent_trading_plan_chain_gaps_on_startup(
         self,
         *,
-        snapshot_reconcile: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
-        reconcile = snapshot_reconcile if isinstance(snapshot_reconcile, dict) else {}
+        snapshot_reconcile: Mapping[str, object] | None = None,
+    ) -> JsonDict:
+        reconcile = _as_dict(snapshot_reconcile)
+        snapshot_meta = _as_dict(reconcile.get("snapshot"))
+        host_meta = _as_dict(reconcile.get("host"))
         latest_common = str(
-            ((reconcile.get("snapshot") or {}).get("latest_common_trade_date"))
-            or ((reconcile.get("host") or {}).get("latest_common_trade_date"))
+            snapshot_meta.get("latest_common_trade_date")
+            or host_meta.get("latest_common_trade_date")
             or ""
         ).strip()
-        out: dict[str, Any] = {
+        gap_days: JsonRows = []
+        skipped_before_reset: JsonRows = []
+        repaired_days: list[str] = []
+        failed_days: JsonRows = []
+        evidence_refresh: JsonDict = {}
+        out: JsonDict = {
             "status": "skipped",
             "latest_common_trade_date": latest_common,
             "scanned_recent_trading_days": int(_STARTUP_PLAN_GAP_SCAN_TRADING_DAYS),
             "account_epoch_reset_day": None,
-            "gap_days": [],
-            "skipped_before_account_reset": [],
-            "repaired_days": [],
-            "failed_days": [],
-            "evidence_refresh": {},
+            "gap_days": gap_days,
+            "skipped_before_account_reset": skipped_before_reset,
+            "repaired_days": repaired_days,
+            "failed_days": failed_days,
+            "evidence_refresh": evidence_refresh,
         }
         if not latest_common:
             out["reason"] = "missing_latest_common_trade_date"
@@ -198,7 +213,7 @@ class DataUpdateSchedulerCoreMixin:
             out["skipped_before_account_reset"] = skipped_before_reset
         out["gap_days"] = gap_days
         if not gap_days:
-            out["reason"] = "all_recent_gaps_before_account_reset" if out["skipped_before_account_reset"] else "no_recent_gaps"
+            out["reason"] = "all_recent_gaps_before_account_reset" if skipped_before_reset else "no_recent_gaps"
             return out
 
         from zservices.preflight.profit_path_diagnostics_service import generate_profit_path_diagnostics
@@ -246,7 +261,7 @@ class DataUpdateSchedulerCoreMixin:
                 )
                 if not bool(self._execute_stock_selection(selection_task, trace_id)):
                     gap_failed = True
-                    out["failed_days"].append(
+                    failed_days.append(
                         {
                             "as_of_date": as_of_date,
                             "stage": "stock_selection",
@@ -284,7 +299,7 @@ class DataUpdateSchedulerCoreMixin:
                 },
             )
             if not bool(self._execute_trader_plan_export(export_task, trace_id)):
-                out["failed_days"].append(
+                failed_days.append(
                     {
                         "as_of_date": as_of_date,
                         "stage": "trader_plan_export",
@@ -293,15 +308,14 @@ class DataUpdateSchedulerCoreMixin:
                 )
                 continue
 
-            out["repaired_days"].append(as_of_date)
+            repaired_days.append(as_of_date)
 
-        if not out["repaired_days"]:
-            out["status"] = "partial_error" if out["failed_days"] else "skipped"
+        if not repaired_days:
+            out["status"] = "partial_error" if failed_days else "skipped"
             out["reason"] = "repair_failed"
             return out
 
-        latest_repaired_day = sorted([str(x) for x in out["repaired_days"]])[-1]
-        evidence_refresh: dict[str, Any] = {}
+        latest_repaired_day = sorted(repaired_days)[-1]
         try:
             generate_trading_plan_briefing_report(as_of_date=latest_repaired_day, write=True)
             evidence_refresh["trading_plan_briefing"] = {
@@ -347,12 +361,12 @@ class DataUpdateSchedulerCoreMixin:
         except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as exc:
             evidence_refresh["profit_path_diagnostics"] = {"status": "error", "error": str(exc)}
 
-        out["status"] = "ok" if not out["failed_days"] else "partial_error"
+        out["status"] = "ok" if not failed_days else "partial_error"
         out["evidence_refresh"] = evidence_refresh
         return out
 
-    def _run_trading_plan_gap_repair_cycle(self, *, trigger_source: str) -> dict[str, Any]:
-        snapshot_reconcile: dict[str, Any] = {}
+    def _run_trading_plan_gap_repair_cycle(self, *, trigger_source: str) -> JsonDict:
+        snapshot_reconcile: JsonDict = {}
         try:
             snapshot_reconcile = self._reconcile_trad_data_snapshot_on_startup()
         except _RECOVERABLE_READONLY_STARTUP_EXCEPTIONS as e:
@@ -370,14 +384,18 @@ class DataUpdateSchedulerCoreMixin:
                 "repaired_days": [],
                 "failed_days": [],
             }
+        raw_repaired_days = repair_result.get("repaired_days")
+        repaired_days_for_log = raw_repaired_days if isinstance(raw_repaired_days, list) else []
+        raw_failed_days = repair_result.get("failed_days")
+        failed_days_for_log = raw_failed_days if isinstance(raw_failed_days, list) else []
         logger.info(
             "trading_plan_gap_repair 完成 [source=%s status=%s repaired_days=%s failed_days=%s]",
             trigger_source,
             str(repair_result.get("status") or ""),
-            ",".join(str(x) for x in (repair_result.get("repaired_days") or [])) or "-",
+            ",".join(str(x) for x in repaired_days_for_log) or "-",
             ",".join(
                 str((item or {}).get("as_of_date") or "")
-                for item in (repair_result.get("failed_days") or [])
+                for item in failed_days_for_log
                 if isinstance(item, dict)
             )
             or "-",
@@ -405,18 +423,20 @@ class DataUpdateSchedulerCoreMixin:
             self._workflow_factory = factory
         return factory
 
-    def _reconcile_trad_data_snapshot_on_startup(self) -> dict[str, Any]:
+    def _reconcile_trad_data_snapshot_on_startup(self) -> JsonDict:
         from zservices.data.trad_data_snapshot_runtime import ensure_snapshot_ready
 
-        result = ensure_snapshot_ready(
+        result = _as_dict(ensure_snapshot_ready(
             required_end_date=None,
             refresh_reason="scheduler_startup_reconcile",
-        )
+        ))
+        host_meta = _as_dict(result.get("host"))
+        snapshot_meta = _as_dict(result.get("snapshot"))
         logger.info(
             "trad_data 快照启动对账完成: status=%s host_common=%s snapshot_common=%s",
             str(result.get("status") or ""),
-            str(((result.get("host") or {}).get("latest_common_trade_date")) or ""),
-            str(((result.get("snapshot") or {}).get("latest_common_trade_date")) or ""),
+            str(host_meta.get("latest_common_trade_date") or ""),
+            str(snapshot_meta.get("latest_common_trade_date") or ""),
         )
         return result
 
