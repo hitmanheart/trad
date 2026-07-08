@@ -9,11 +9,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
-from typing import Any
 
 from zservices.training.rl_serving_runtime import (
     TraderRlServingRuntimeError,
@@ -51,6 +50,10 @@ _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE = "learning_intent_independent_prod
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 SignalsBySymbol = dict[str, JsonDict]
+
+
+def _as_json_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _float_or_default(value: object, default: float = 0.0) -> float:
@@ -219,11 +222,12 @@ def _apply_effective_scores_rank_based_formal_wiring(
     }
 
 
-def predict_trader_rl_target_rows(**kwargs: object) -> dict[str, Any]:
+def predict_trader_rl_target_rows(**kwargs: object) -> JsonDict:
     import zservices.trading.trading_plan_generation_service as svc
 
     predict_rows = svc.predict_trader_rl_target_rows
-    return predict_rows(**kwargs)
+    result = predict_rows(**kwargs)
+    return dict(result) if isinstance(result, Mapping) else {}
 
 
 def build_trader_signals_from_rl_serving(
@@ -234,11 +238,11 @@ def build_trader_signals_from_rl_serving(
     ranked_symbols: list[str],
     selection_scores_raw: dict[str, float],
     effective_scores: dict[str, float],
-    symbol_to_df: dict[str, Any],
-    portfolio_context: dict[str, Any] | None,
-    owned_symbol_positions: dict[str, dict[str, Any]] | None,
-    research_experiment_flags: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    symbol_to_df: Mapping[str, object],
+    portfolio_context: Mapping[str, object] | None,
+    owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
+    research_experiment_flags: Mapping[str, object] | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
     original_selection_scores_raw = dict(selection_scores_raw or {})
     original_ranked_symbols = list(ranked_symbols or [])
@@ -264,46 +268,53 @@ def build_trader_signals_from_rl_serving(
         portfolio_context=dict(safe_portfolio_context),
         owned_symbol_positions=dict(owned_symbol_positions or {}),
         research_experiment_flags=(
-            dict(research_experiment_flags) if isinstance(research_experiment_flags, dict) else None
+            dict(research_experiment_flags) if isinstance(research_experiment_flags, Mapping) else None
         ),
         registry_path=str(getattr(cfg, "trader_rl_serving_registry_path", "runtime_data/trader_rl_incumbent_registry.json")),
     )
-    rows = list(result.get("rows") or [])
-    diag = dict(result.get("diagnostics") or {})
+    rows_raw = result.get("rows")
+    row_items = rows_raw if isinstance(rows_raw, list) else []
+    rows = [
+        dict(item)
+        for item in row_items
+        if isinstance(item, Mapping)
+    ]
+    diag = _as_json_dict(result.get("diagnostics"))
     training_run_id = str(diag.get("training_run_id") or "").strip()
     training_manifest_path = str(diag.get("manifest_path") or "").strip()
     rl_manifest_path = str(diag.get("rl_manifest_path") or training_manifest_path or "").strip()
     artifact_id = str(diag.get("artifact_id") or "").strip()
     rl_artifact_id = str(diag.get("rl_artifact_id") or artifact_id or "").strip()
-    signature_summary = dict(diag.get("signature_summary") or {}) if isinstance(diag.get("signature_summary"), dict) else {}
+    signature_summary = _as_json_dict(diag.get("signature_summary"))
     rl_signature_summary = (
-        dict(diag.get("rl_signature_summary") or {})
-        if isinstance(diag.get("rl_signature_summary"), dict)
+        _as_json_dict(diag.get("rl_signature_summary"))
+        if isinstance(diag.get("rl_signature_summary"), Mapping)
         else dict(signature_summary)
     )
 
-    sells: list[dict[str, Any]] = []
-    held_keeps: list[dict[str, Any]] = []
-    held_buys: list[dict[str, Any]] = []
-    new_buys: list[dict[str, Any]] = []
+    sells: JsonRows = []
+    held_keeps: JsonRows = []
+    held_buys: JsonRows = []
+    new_buys: JsonRows = []
     for row in rows:
-        if not isinstance(row, dict):
+        if not isinstance(row, Mapping):
             continue
+        row_payload = dict(row)
         action_hint = str(row.get("action_hint") or "hold").strip().lower()
         has_position = bool(row.get("has_position"))
         if action_hint in {"sell", "reduce"}:
-            sells.append(dict(row))
+            sells.append(row_payload)
         elif action_hint in {"hold", "keep"} and has_position:
-            held_keeps.append(dict(row))
+            held_keeps.append(row_payload)
         elif action_hint == "buy" and has_position:
-            held_buys.append(dict(row))
+            held_buys.append(row_payload)
         elif action_hint == "buy":
-            new_buys.append(dict(row))
+            new_buys.append(row_payload)
 
     new_buys.sort(
         key=lambda row: (
-            -float(row.get("raw_strength") or 0.0),
-            -float(row.get("target_position") or 0.0),
+            -_float_or_default(row.get("raw_strength"), 0.0),
+            -_float_or_default(row.get("target_position"), 0.0),
             str(row.get("symbol") or ""),
         )
     )
@@ -312,7 +323,7 @@ def build_trader_signals_from_rl_serving(
         new_buys = list(new_buys[:buy_cap])
     selected_rows = list(sells) + list(held_keeps) + list(held_buys) + list(new_buys)
 
-    signals: dict[str, dict[str, Any]] = {}
+    signals: SignalsBySymbol = {}
     learning_intent_candidate_samples: dict[str, JsonDict] = {}
     learning_intent_independent_shadow_samples: dict[str, JsonDict] = {}
     for row in selected_rows:
@@ -320,7 +331,7 @@ def build_trader_signals_from_rl_serving(
         if not sym:
             continue
         action_hint = str(row.get("action_hint") or "hold").strip().lower()
-        rl_intended_target_position = float(max(0.0, float(row.get("target_position") or 0.0)))
+        rl_intended_target_position = float(max(0.0, _float_or_default(row.get("target_position"), 0.0)))
         signal_action = "buy"
         if action_hint in {"sell", "reduce"}:
             signal_action = "reduce" if rl_intended_target_position > 0.0 else "sell"
@@ -330,38 +341,41 @@ def build_trader_signals_from_rl_serving(
         selection_score_raw = (
             float(original_selection_scores_raw.get(sym, 0.0) or 0.0)
             if sym in original_selection_scores_raw
-            else float(row.get("selection_score_raw") or 0.0)
+            else _float_or_default(row.get("selection_score_raw"), 0.0)
         )
+        raw_strength = float(max(0.0, _float_or_default(row.get("raw_strength"), 0.0)))
+        confidence = float(_clamp01(row.get("confidence")))
+        effective_selection_score = _float_or_default(row.get("effective_selection_score"), 0.0)
         signals[sym] = {
             "target_position": float(rl_intended_target_position),
             "target_position_semantic": _TARGET_POSITION_SIGNAL_SEMANTIC,
             "target_position_role": _TARGET_POSITION_SIGNAL_ROLE,
             "target_position_action_hint_delete_or_stop_allowed": False,
             "target_position_action_hint_stop_condition": _SHARED_SIGNAL_STOP_CONDITION,
-            "signal_strength": float(max(0.0, float(row.get("raw_strength") or 0.0))),
-            "confidence": float(max(0.0, min(1.0, float(row.get("confidence") or 0.0)))),
+            "signal_strength": raw_strength,
+            "confidence": confidence,
             "policy_entry_score": float(policy_entry_score),
             "policy_entry_score_source": "trader_rl_serving_composite_v1",
             "source_traders": [str(trader_type)],
             "owner_trader": str(trader_type),
             "seat_id": str(trader_type),
-            "raw_strength": float(max(0.0, float(row.get("raw_strength") or 0.0))),
-            "selection_score": float(row.get("effective_selection_score") or 0.0),
+            "raw_strength": raw_strength,
+            "selection_score": effective_selection_score,
             "selection_score_raw": float(selection_score_raw),
-            "effective_selection_score": float(row.get("effective_selection_score") or 0.0),
+            "effective_selection_score": effective_selection_score,
             "rank_reason": "rl_incumbent_target_position",
             "signal_action": str(signal_action),
             "seat_action_mode": str(row.get("seat_action_mode") or ""),
             "seat_state_applied": bool(row.get("seat_state_applied")),
             "seat_budget_ok": bool(row.get("seat_budget_ok")),
             "budget_block_reason": str(row.get("budget_block_reason") or "") or None,
-            "approved_buying_power": float(row.get("approved_buying_power") or 0.0),
-            "deployable_cash": float(row.get("deployable_cash") or 0.0),
-            "current_position": float(row.get("current_position") or 0.0),
-            "delta_target_position": float(row.get("delta_target_position") or 0.0),
-            "sellable_shares": float(row.get("sellable_shares") or 0.0),
-            "locked_shares_today": float(row.get("locked_shares_today") or 0.0),
-            "avg_cost": float(row.get("avg_cost") or 0.0),
+            "approved_buying_power": _float_or_default(row.get("approved_buying_power"), 0.0),
+            "deployable_cash": _float_or_default(row.get("deployable_cash"), 0.0),
+            "current_position": _float_or_default(row.get("current_position"), 0.0),
+            "delta_target_position": _float_or_default(row.get("delta_target_position"), 0.0),
+            "sellable_shares": _float_or_default(row.get("sellable_shares"), 0.0),
+            "locked_shares_today": _float_or_default(row.get("locked_shares_today"), 0.0),
+            "avg_cost": _float_or_default(row.get("avg_cost"), 0.0),
             "has_position": bool(row.get("has_position")),
             "reasoning": str(row.get("reasoning") or "") or None,
             "decision_source": "trader_rl_incumbent_serving",
@@ -369,8 +383,8 @@ def build_trader_signals_from_rl_serving(
             "local_intended_target_position_source": _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE,
             "local_intended_target_position_semantic": _LOCAL_INTENT_SEMANTIC,
             "local_intended_target_position_role": _LOCAL_INTENT_ROLE,
-            "local_urgency_before_rebalance_scheduler": float(
-                row.get("local_urgency_before_rebalance_scheduler") or 0.0
+            "local_urgency_before_rebalance_scheduler": _float_or_default(
+                row.get("local_urgency_before_rebalance_scheduler"), 0.0
             ),
             "local_urgency_source": _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE,
             "local_action_intent_before_h3_team_gate_orders": str(action_hint),
@@ -387,8 +401,8 @@ def build_trader_signals_from_rl_serving(
         learning_intent_sample = _rebalance_scheduler().build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
             signal={
                 "local_intended_target_position_before_position_sizing": float(rl_intended_target_position),
-                "local_urgency_before_rebalance_scheduler": float(
-                    row.get("local_urgency_before_rebalance_scheduler") or 0.0
+                "local_urgency_before_rebalance_scheduler": _float_or_default(
+                    row.get("local_urgency_before_rebalance_scheduler"), 0.0
                 ),
                 "local_action_intent_before_h3_team_gate_orders": str(action_hint),
                 "action_hint": str(action_hint),
@@ -405,14 +419,10 @@ def build_trader_signals_from_rl_serving(
                 "trader_type": str(trader_type),
                 "training_manifest_path": str(row.get("training_manifest_path") or training_manifest_path or ""),
                 "training_run_id": str(row.get("training_run_id") or training_run_id or ""),
-                "technical_feature_snapshot": dict(row.get("technical_feature_snapshot") or {})
-                if isinstance(row.get("technical_feature_snapshot"), dict)
-                else {},
-                "sector_feature_snapshot": dict(row.get("sector_feature_snapshot") or {})
-                if isinstance(row.get("sector_feature_snapshot"), dict)
-                else {},
+                "technical_feature_snapshot": _as_json_dict(row.get("technical_feature_snapshot")),
+                "sector_feature_snapshot": _as_json_dict(row.get("sector_feature_snapshot")),
                 "portfolio_context_seat_state_snapshot_readonly": {
-                    "current_position": float(row.get("current_position") or 0.0),
+                    "current_position": _float_or_default(row.get("current_position"), 0.0),
                 },
                 "pre_rl_prediction_context": {
                     "owner_trader": str(trader_type),
@@ -427,11 +437,7 @@ def build_trader_signals_from_rl_serving(
         )
         signals[sym]["learning_intent_independent_producer_shadow_sample"] = dict(independent_shadow_sample)
         learning_intent_independent_shadow_samples[str(sym)] = dict(independent_shadow_sample)
-        independent_outputs = (
-            independent_shadow_sample.get("candidate_outputs")
-            if isinstance(independent_shadow_sample.get("candidate_outputs"), dict)
-            else {}
-        )
+        independent_outputs = _as_json_dict(independent_shadow_sample.get("candidate_outputs"))
         successor_target = independent_outputs.get("local_intended_target_position_before_position_sizing")
         successor_urgency = independent_outputs.get("local_urgency_before_rebalance_scheduler")
         successor_action_intent = str(
@@ -451,7 +457,9 @@ def build_trader_signals_from_rl_serving(
                 signals[sym]["local_action_intent_source"] = _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE
             signals[sym]["learning_intent_behavior_source"] = _INDEPENDENT_LEARNING_INTENT_BEHAVIOR_SOURCE
         if row.get("target_position_ratio_raw") is not None:
-            signals[sym]["rl_target_position_ratio_raw"] = float(row.get("target_position_ratio_raw") or 0.0)
+            signals[sym]["rl_target_position_ratio_raw"] = _float_or_default(
+                row.get("target_position_ratio_raw"), 0.0
+            )
         target_bucket_id = _int_or_none(row.get("target_bucket_id"))
         if target_bucket_id is not None:
             signals[sym]["rl_target_bucket_id"] = int(target_bucket_id)
@@ -602,7 +610,7 @@ def build_trader_signals_from_rl_serving(
     candidate_payload_signal_pollution_check: JsonDict | None = None
     formal_wiring_apply_result: JsonDict | None = None
     if shadow_field in {"selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"} and str(result.get("status") or "") == "ready":
-        shadow_builder = {
+        shadow_builder: Callable[..., JsonDict] = {
             "selection_scores_raw": build_selection_scores_raw_shadow_summary,
             "effective_scores": build_effective_scores_shadow_summary,
             "effective_scores_rank_based": build_effective_scores_rank_based_shadow_summary,
@@ -647,7 +655,7 @@ def build_trader_signals_from_rl_serving(
             diag["effective_scores_rank_based_candidate_preview"] = dict(candidate_preview_payload)
             diag["candidate_payload_signal_pollution_check"] = dict(candidate_payload_signal_pollution_check)
             diag["effective_scores_rank_based_formal_wiring"] = dict(formal_wiring_apply_result)
-    out_diag = {
+    out_diag: JsonDict = {
         "reason": "ok" if signals else "rl_serving_no_actionable_signals",
         "decision_source": "trader_rl_incumbent_serving",
         "training_run_id": str(training_run_id or ""),
@@ -675,11 +683,11 @@ def try_build_trader_signals_from_rl_serving(
     ranked_symbols: list[str],
     selection_scores_raw: dict[str, float],
     effective_scores: dict[str, float],
-    symbol_to_df: dict[str, Any],
-    portfolio_context: dict[str, Any] | None,
-    owned_symbol_positions: dict[str, dict[str, Any]] | None,
-    research_experiment_flags: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    symbol_to_df: Mapping[str, object],
+    portfolio_context: Mapping[str, object] | None,
+    owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
+    research_experiment_flags: Mapping[str, object] | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     try:
         return build_trader_signals_from_rl_serving(
             trader_type=str(trader_type),
@@ -689,12 +697,14 @@ def try_build_trader_signals_from_rl_serving(
             selection_scores_raw=dict(selection_scores_raw),
             effective_scores=dict(effective_scores),
             symbol_to_df=dict(symbol_to_df),
-            portfolio_context=dict(portfolio_context) if isinstance(portfolio_context, dict) else None,
+            portfolio_context=dict(portfolio_context) if isinstance(portfolio_context, Mapping) else None,
             owned_symbol_positions=(
-                dict(owned_symbol_positions) if isinstance(owned_symbol_positions, dict) else None
+                {str(symbol): dict(row) for symbol, row in owned_symbol_positions.items()}
+                if isinstance(owned_symbol_positions, Mapping)
+                else None
             ),
             research_experiment_flags=(
-                dict(research_experiment_flags) if isinstance(research_experiment_flags, dict) else None
+                dict(research_experiment_flags) if isinstance(research_experiment_flags, Mapping) else None
             ),
         )
     except TraderRlServingRuntimeError as exc:

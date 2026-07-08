@@ -12,11 +12,13 @@ import pytest
 
 
 def test_import_i_optimizer_does_not_trigger_circular_import() -> None:
-    importlib.import_module("zinfra.web_performance.contracts.i_optimizer")
+    optimizer_module = importlib.import_module("zinfra.web_performance.contracts.i_optimizer")
+    assert optimizer_module.IOptimizer.__name__ == "IOptimizer"
 
 
 def test_import_optimization_engine_does_not_trigger_circular_import() -> None:
-    importlib.import_module("zinfra.web_performance.optimization_engine")
+    engine_module = importlib.import_module("zinfra.web_performance.optimization_engine")
+    assert engine_module.__name__ == "zinfra.web_performance.optimization_engine"
 
 
 def test_contracts_lazy_getattr_resolves_known_interface() -> None:

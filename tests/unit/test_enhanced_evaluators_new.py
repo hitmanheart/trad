@@ -187,7 +187,10 @@ class TestSupervisedEnhancedEvaluator:
                 "target": [0, 1, 0, 1, 0],
             }
         )
-        return {"X": df[["feature1", "feature2"]].values, "y": df["target"].values}
+        out = {"X": df[["feature1", "feature2"]].values, "y": df["target"].values}
+        assert out["X"].shape == (5, 2)
+        assert out["y"].shape == (5,)
+        return out
 
     def test_evaluate_supervised_enhanced_basic_functionality(
         self, mock_supervised_model, test_data

@@ -9,8 +9,26 @@ from __future__ import annotations
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import trad_data.stock_pool_factory as stock_pool_factory_mod
 from trad_data.loader.data_loader import DataLoader
 from trad_data.stock_pool_factory import StockPoolManagerFactory
+
+
+def test_stock_pool_factory_public_entrypoints_share_singleton() -> None:
+    previous = StockPoolManagerFactory._instance
+    StockPoolManagerFactory._instance = None
+    try:
+        direct = StockPoolManagerFactory()
+        via_classmethod = StockPoolManagerFactory.get_instance()
+        via_module_getter = stock_pool_factory_mod.get_stock_pool_manager_factory()
+
+        assert direct is via_classmethod
+        assert direct is via_module_getter
+    finally:
+        current = StockPoolManagerFactory._instance
+        if current is not None:
+            current.reset()
+        StockPoolManagerFactory._instance = previous
 
 
 def test_create_data_loader_logs_selected_source() -> None:

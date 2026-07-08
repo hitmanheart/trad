@@ -139,6 +139,7 @@ class TestBaseTrader:
 
         trader.shutdown()
         # Verify post-shutdown status or behavior
+        assert trader.status == TraderStatus.STOPPED
 
     def test_recover_method(self) -> None:
         """Test recovery method"""
@@ -228,8 +229,10 @@ class TestBaseTrader:
         # Should log during initialization
         trader.initialize()
 
-        # Verify log calls (may need adjustment based on actual implementation)
-        # assert mock_logger.info.called
+        # BaseTrader uses an instance logger named after the trader, not the module logger.
+        assert mock_logger.info.called is False
+        assert trader.logger.name == "test_trader"
+        assert trader.status == TraderStatus.INITIALIZED
 
     def test_decision_with_different_data_types(self) -> None:
         """Test decisions with different data types"""
@@ -409,6 +412,7 @@ class TestBaseTrader:
         # Should handle shutdown failure gracefully
         try:
             trader.shutdown()
+            assert trader.status == TraderStatus.STOPPED
         except RuntimeError:
             # Exception is acceptable
             pass

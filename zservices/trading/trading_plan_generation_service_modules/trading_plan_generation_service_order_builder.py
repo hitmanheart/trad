@@ -390,11 +390,11 @@ def _build_executable_orders_from_signals(
     *,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    portfolio: dict[str, Any],
+    portfolio: Mapping[str, object],
     shares_by_symbol: dict[str, float],
-    signals: dict[str, dict[str, Any]],
-    seat_state_snapshot: dict[str, Any] | None = None,
-    risk_hard_limits: dict[str, Any] | None = None,
+    signals: Mapping[str, Mapping[str, object]],
+    seat_state_snapshot: Mapping[str, object] | None = None,
+    risk_hard_limits: Mapping[str, object] | None = None,
     enable_rebalance: bool = False,
 ) -> tuple[list[ExecutableOrderRow], ExecutableOrdersDiagnostics]:
     """Build executable A-share orders (100-share lots) from replayable signals.
@@ -474,12 +474,14 @@ def _build_executable_orders_from_signals(
     init_total_value = portfolio.get("total_value")
     if init_total_value is None:
         init_total_value = cfg.total_value_default
-    pt = PaperTradingPortfolio(initial_capital=float(init_total_value))
+    pt = PaperTradingPortfolio(
+        initial_capital=_safe_float_default(init_total_value, float(cfg.total_value_default))
+    )
     cash_value = portfolio.get("cash")
     if cash_value is None:
         cash_value = cfg.total_value_default
     try:
-        pt.set_cash(float(cash_value))
+        pt.set_cash(_safe_float_default(cash_value, float(cfg.total_value_default)))
     except (TypeError, ValueError, OverflowError):
         pass
     try:
@@ -533,7 +535,7 @@ def _build_executable_orders_from_signals(
 
     per_name_cap: float | None = None
     risk_trade_permissions = _extract_risk_trade_permissions(risk_hard_limits)
-    if isinstance(risk_hard_limits, dict):
+    if isinstance(risk_hard_limits, Mapping):
         # Evidence-only snapshot for debugging/offline compare.
         try:
             evidence_obj = risk_hard_limits.get("evidence")
@@ -547,7 +549,7 @@ def _build_executable_orders_from_signals(
                     0.0,
                 ),
                 "max_position_size": _safe_float_default(risk_hard_limits.get("max_position_size"), 0.0),
-                "reasons": list(risk_hard_limits.get("reasons") or []),
+                "reasons": _list_value(risk_hard_limits.get("reasons")),
                 # Keep evidence small but useful: it explains why a limit was derived.
                 "evidence": {
                     "peak_drawdown": _safe_float_default(evidence.get("peak_drawdown"), 0.0),
@@ -625,7 +627,7 @@ def _build_executable_orders_from_signals(
             if dv is None:
                 dv = cfg.total_value_default
             try:
-                decision_value_for_sched = float(dv or 0.0)
+                decision_value_for_sched = _safe_float_default(dv, 0.0)
             except (TypeError, ValueError, OverflowError):
                 decision_value_for_sched = 0.0
             if decision_value_for_sched <= 0.0:
@@ -767,7 +769,7 @@ def _build_executable_orders_from_signals(
     if decision_value <= 0.0:
         # Fallback: still allow sell-to-zero orders based on current holdings.
         try:
-            decision_value = float(portfolio.get("total_value", 0.0) or 0.0)
+            decision_value = _safe_float_default(portfolio.get("total_value"), 0.0)
         except (TypeError, ValueError, OverflowError):
             decision_value = 0.0
 

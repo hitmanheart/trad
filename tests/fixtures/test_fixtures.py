@@ -384,4 +384,11 @@ class TestDataValidator:
 @pytest.fixture
 def test_data_validator():
     """Test data validator fixture"""
-    return TestDataValidator()
+    validator = TestDataValidator()
+    assert validator.validate_test_data({"demo": "value"}) is True
+    return validator
+
+
+def test_data_validator_fixture_contract(test_data_validator: TestDataValidator) -> None:
+    """Test data validator fixture returns the reusable validator object."""
+    assert isinstance(test_data_validator, TestDataValidator)

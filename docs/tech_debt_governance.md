@@ -8510,6 +8510,179 @@
   - 剩余命中集中在 env 初始化配置、symbol view、tradability snapshot、risk params、reset/step、trade/action request 和 risk pressure 状态机。
   - 暂停原因：这些结构会影响训练状态机、动作解释、交易模拟、风险信号或正式 reset/step 契约；后续必须单独做 env contract 专项，不能按统计数字清零。
 
+### `trading_plan_generation_service_trader_rl_serving.py` RL serving signals/readout 返回别名专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 RL incumbent serving、正式 per-trader signals 字段、rank-based effective score wiring、candidate pollution check 或 trading plan 消费语义的前提下，对齐本模块已有 `SignalsBySymbol` / `JsonDict` 类型别名。
+- 治理内容
+  - 将 `build_trader_signals_from_rl_serving()` 和 `try_build_trader_signals_from_rl_serving()` 的返回值从泛化 `tuple[dict[str, dict[str, Any]], dict[str, Any]]` 收敛为 `tuple[SignalsBySymbol, JsonDict]`。
+  - 将局部 `signals` 标注对齐为 `SignalsBySymbol`，将 `out_diag` 标注为 `JsonDict`。
+  - 保持 `predict_trader_rl_target_rows()`、runtime rows、正式 signals 输入、portfolio context、owned positions 和 research flags 的动态边界不变。
+- 验证结果
+  - Docker/app：`mypy zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py` 通过。
+  - Docker/app：`ruff check zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py` 通过。
+  - Docker/app：RL serving switch targeted `pytest --no-cov` 通过，17 passed。
+- 影响面确认
+  - 数据源：无外部数据源变化；仅 RL serving plan adapter 的返回类型标注对齐既有别名。
+  - 生产者：`trading_plan_generation_service_trader_rl_serving.py`。
+  - 消费者：trading plan generation RL serving switch tests、tail tests、team signals downstream diagnostics。
+  - 不改变正式 target_position、action_hint、signal_action、orders、positions、reward、observation、action_space、训练 label、模型 latest/history/manifest、scheduler 消费、订单、仓位或资金。
+- 当前效果
+  - `trading_plan_generation_service_trader_rl_serving.py` 显式 `dict[str, Any]` 当前复查计数：16 -> 13。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：140。
+- 未治理项及原因
+  - 剩余命中集中在 `predict_trader_rl_target_rows()` wrapper、正式 serving 输入、runtime rows 分类、formal signals 输入输出兼容边界。
+  - no-write 试探确认：把 runtime row / symbol_to_df / formal signal 输入直接收窄为 `object` 会牵出大量字段读取类型错误，说明它们不是 diagnostics-only；后续若治理，应单独做 RL serving formal row/signal contract 专项。
+
+### `position_sizing.py` diagnostics 返回壳 no-write 复核（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 复核 `trading_plan_generation_service_position_sizing.py` 剩余 `dict[str, Any]` 是否还有可作为轻量壳治理的 facts-only diagnostics/readout 边界。
+- 复核结论
+  - `_apply_position_sizing_to_signals()` 的 diagnostics 返回看起来像可收窄为 `JsonDict`，但 no-write/临时 mypy 试探显示，内部大量嵌套 diagnostics 子块仍以可变 `dict[str, Any]` 方式被写入。
+  - 直接把顶层 `diag` 改为 `JsonDict` 会牵出多处嵌套 object 索引/赋值问题；继续修需要逐个定义 diagnostics 子契约。
+- 验证结果
+  - 临时试探已撤回，代码保持原状态。
+  - Docker/app：`mypy zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py` 通过。
+- 暂停原因
+  - 本文件连接正式 Position Sizing 主函数，影响 target_position、Bayes/Kelly、market-regime cap、posterior/calibration 和正式交易计划行为。
+  - 后续若治理，应单独做 Position Sizing diagnostics contract 专项，先定义 `diag["inputs"]`、`diag["constraints"]`、`diag["per_symbol"]`、overlay/posterior 子块契约并配套 targeted tests；不能作为轻量数字清零项推进。
+
+### `rl_serving_runtime.py` observation schema / live prediction readout 类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 serving bundle、registry/manifest 读取、模型加载、模型 predict、target rows、正式 trading-plan 消费语义的前提下，收窄 observation schema 校验与 live prediction readout 的类型边界。
+- 治理内容
+  - 新增局部 `JsonRows`，将 `_predict_live_target_position_ratios()` 的返回值收敛为 `JsonDict`，局部 `slot_rows` 收敛为 `JsonRows`。
+  - 将 `_validate_formal_serving_observation_schema()` 的 `signature_summary` 对齐为既有 `JsonDict`。
+  - 将 diagnostics 中 `observation_feature_count` 的读取从直接 `int(object)` 改为既有 `_safe_int_or_default()` 显式收窄。
+- 验证结果
+  - Docker/app：`mypy zservices/training/rl_serving_runtime.py` 通过。
+  - Docker/app：`ruff check zservices/training/rl_serving_runtime.py` 通过。
+  - Docker/app：RL serving / trading-plan RL serving switch targeted `pytest --no-cov` 通过，45 passed。
+- 影响面确认
+  - 数据源：无外部数据源变化；仅 serving runtime 内部 readout/schema helper 类型标注和诊断数值读取收窄。
+  - 生产者：`rl_serving_runtime.py`。
+  - 消费者：RL serving runtime tests、trading-plan RL serving switch tests、tail tests。
+  - 不改变 serving bundle cache、registry current、manifest、模型 artifact、observation vector、predict action、target rows、正式 trading plan signals、订单、仓位或资金。
+- 当前效果
+  - `rl_serving_runtime.py` 显式 `dict[str, Any]` 当前复查计数：16 -> 12。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：137。
+- 未治理项及原因
+  - 剩余命中集中在 symbol dataframe clone / distribution-risk feature attach、serving bundle、runtime env、model prediction、formal target rows 输入输出。
+  - 暂停原因：这些直接连接 registry/manifest/model predict/target rows 正式 serving 边界；后续应单独做 RL serving bundle / target row contract 专项，不能作为 readout 壳批次继续推进。
+
+### `trading_policy_service.py` derive policy evidence 入参类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 TradingPolicy 正式现金部署、止损、gross exposure、target/out_signals、订单、仓位或资金语义的前提下，收窄 `derive_policy_params()` 的只读 market evidence 入参边界。
+- 治理内容
+  - 将 `derive_policy_params()` 的 `market_env_evidence`、`market_regime_evidence` 从显式 `dict[str, Any] | None` 收敛为 `Mapping[str, object] | None`。
+  - 保持 `policy_config_override`、`apply_trading_policy()` 正式入口、`out_diag`、`stop_loss_diag`、`out_signals` 等正式交易策略主链边界不变。
+- 验证结果
+  - Docker/app：`mypy zservices/trading/trading_policy_service.py` 通过。
+  - Docker/app：`ruff check zservices/trading/trading_policy_service.py` 通过。
+  - Docker/app：TradingPolicy targeted `pytest --no-cov` 通过，56 passed，1 warning。
+- 当前效果
+  - `trading_policy_service.py` 显式 `dict[str, Any]` 当前复查计数：12 -> 10。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：135。
+- 未治理项及原因
+  - 剩余 10 处集中在 `apply_trading_policy()` 正式入口、`policy_config_override`、`out_diag`、`stop_loss_diag`、`out_signals`。
+  - 暂停原因：这些直接承载正式 TradingPolicy 输入输出、止损诊断和信号返回；后续若治理，应单独做 TradingPolicy formal contract 专项，不能作为轻量数字清零项推进。
+
+### `trading_plan_generation_service.py` / `order_builder.py` wrapper 输入边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 按“并行只读盘点 + 主线程单点写入 + Docker/app 合批验证”的加速模式，收窄交易计划 facade wrapper 与 order builder 内部输入边界。
+- 治理内容
+  - `trading_plan_generation_service.py`：将 `_apply_position_sizing_to_signals()` 的 `signals`、`vol_evidence`、calibration/posterior/mode-policy evidence 入参从显式 `dict[str, Any]` 收敛为只读 `Mapping[str, object]` / `Mapping[str, Mapping[str, object]]`，返回收敛为既有 `SignalsBySymbol` / `JsonDict`。
+  - `trading_plan_generation_service_order_builder.py`：将 `_build_executable_orders_from_signals()` 的 `portfolio`、`signals`、`seat_state_snapshot`、`risk_hard_limits` 从显式 `dict[str, Any]` 收敛为只读 `Mapping[str, object]` 边界。
+  - order builder 中由类型收窄暴露的数值读取改用既有 `_safe_float_default()`，`risk_hard_limits.reasons` 改用既有 `_list_value()`，保持原默认值和诊断含义不变。
+- 验证结果
+  - Docker/app：`mypy zservices/trading/trading_plan_generation_service.py zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py` 通过。
+  - Docker/app：`ruff check zservices/trading/trading_plan_generation_service.py zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_order_builder.py` 通过。
+  - Docker/app：order builder / rebalance / position sizing targeted `pytest --no-cov` 通过，56 passed，1 warning。
+- 当前效果
+  - `trading_plan_generation_service.py` 显式 `dict[str, Any]` 当前复查计数：6 -> 0。
+  - `trading_plan_generation_service_order_builder.py` 显式 `dict[str, Any]` 当前复查计数：4 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：135 -> 125。
+- 未治理项及原因
+  - `trading_plan_generation_service_generate.py` 剩余 2 处入口参数看似轻量，但纳入 mypy 会暴露该主编排文件既有 120 个动态契约错误；已撤回试探，不混入本批。
+  - 后续若治理 `generate.py`，应作为正式计划生成主编排 contract 专项，先定义 helper/runtime protocol，再逐段迁移；不能只为清掉 2 个计数改签名。
+
+### `trading_plan_generation_service_trader_rl_serving.py` adapter JSON/readout 清零专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 RL incumbent serving、runtime target rows、正式 per-trader signals、rank-based effective score wiring、模型 registry/manifest 或正式 trading plan 消费语义的前提下，清理 RL serving adapter 外壳剩余显式 `dict[str, Any]`。
+- 治理内容
+  - 将 `predict_trader_rl_target_rows()` wrapper 返回值收敛为 `JsonDict`，并对非 Mapping 返回做空 payload 保底。
+  - 将 `build_trader_signals_from_rl_serving()` / `try_build_trader_signals_from_rl_serving()` 的 `symbol_to_df`、`portfolio_context`、`owned_symbol_positions`、`research_experiment_flags` 入参收敛为只读 `Mapping` 边界。
+  - 将 sells / held_keeps / held_buys / new_buys 分类 readout 列表收敛为 `JsonRows`，并用 `_float_or_default()` / `_as_json_dict()` 显式读取 runtime row 数值和嵌套快照。
+  - 对 shadow summary builder 标注 `Callable[..., JsonDict]`，避免把 DataFrame 映射误收敛成 JSON。
+- 验证结果
+  - Docker/app：`mypy zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py` 通过。
+  - Docker/app：`ruff check zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py` 通过。
+  - Docker/app：RL serving switch targeted `pytest --no-cov` 通过，17 passed，1 warning。
+- 当前效果
+  - `trading_plan_generation_service_trader_rl_serving.py` 显式 `dict[str, Any]` 当前复查计数：13 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：125 -> 112。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议为统计数字继续改正式 `target_position`、`action_hint`、`signal_action`、rank-based formal wiring 或 RL serving runtime target row 行为。
+
+### `rl_serving_runtime.py` serving rows / diagnostics 返回壳类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 serving bundle、模型加载、env 构造、model.predict、observation contract、formal target rows 或 trading-plan 正式消费语义的前提下，收窄 `predict_trader_rl_target_rows()` 的公开返回/readout 壳。
+- 治理内容
+  - 将 `predict_trader_rl_target_rows()` 的 `portfolio_context`、`owned_symbol_positions`、`research_experiment_flags` 入参从显式 `dict[str, Any]` 收敛为只读 `Mapping`。
+  - 将返回值从显式 `dict[str, Any]` 收敛为 `JsonDict`，将内部 `rows` 收敛为 `JsonRows`。
+  - `owned_symbol_positions` 进入 live state 前复用既有 `_nested_mapping_dict()`，保持 nested JSON row 复制语义。
+- 验证结果
+  - Docker/app：`mypy zservices/training/rl_serving_runtime.py` 通过。
+  - Docker/app：`ruff check zservices/training/rl_serving_runtime.py` 通过。
+  - Docker/app：RL serving runtime / RL serving switch targeted `pytest --no-cov` 通过，45 passed，1 warning。
+- 当前效果
+  - `rl_serving_runtime.py` 显式 `dict[str, Any]` 当前复查计数：13 -> 8。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：112 -> 107。
+- 未治理项及原因
+  - 剩余 8 处集中在 `_clone_symbol_to_df_frames()`、distribution-risk candidate feature attach、serving bundle、runtime env、live state / model predict 输入。
+  - 暂停原因：这些包含 pandas DataFrame、模型对象、env 对象和 formal serving bundle，不是纯 JSON/readout 边界；后续若治理，应单独做 RL serving bundle / DataFrame frames protocol 专项。
+
+### `rl_training_runtime.py` incumbent / algo / manifest 外壳类型边界清零专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 incumbent 选择优先级、fallback 规则、算法默认参数、algo override 规则、manifest 写盘字段、训练主入口返回字段或模型 latest/history/manifest 语义的前提下，清理 `rl_training_runtime.py` 剩余显式 `dict[str, Any]`。
+- 治理内容
+  - 将 `_resolve_incumbent_candidate()` facade 入参从显式 `dict[str, Any]` 收敛为 `Mapping[str, object]`，返回对齐底层 helper 的 `JsonDict | None`。
+  - 将 `_select_algo()` 的 `meta` 收敛为 `MutableMapping[str, object] | None`，返回 algo config 收敛为 `JsonDict`；保留对 `meta` 的原地写入语义。
+  - 将 `TraderRLTrainingRunManifest` 中 `stages`、`selection`、`strategy_registry_snapshot`、`metrics`、`metadata`、`warm_start` 对齐为 `JsonDict`，与 finalization helper protocol 保持一致。
+  - 将 `run_scheduled_trader_rl_training_job()` 的 `extra_metadata` 收敛为只读 `Mapping[str, object] | None`，返回值收敛为 `JsonDict`。
+  - 将 `reward_shaping_config` 读取改为先判断 `Mapping` 再复制，避免 `dict(object)` 逃逸。
+- 验证结果
+  - Docker/app：`mypy zservices/training/rl_training_runtime.py` 通过。
+  - Docker/app：`ruff check zservices/training/rl_training_runtime.py` 通过。
+  - Docker/app：incumbent fallback / algo override / training schedule contract targeted `pytest --no-cov` 通过，22 passed，1 warning。
+- 当前效果
+  - `rl_training_runtime.py` 显式 `dict[str, Any]` 当前复查计数：13 -> 0。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：107 -> 94。
+- 未治理项及原因
+  - 本文件当前已无显式 `dict[str, Any]`。
+  - 后续不建议继续为统计数字改训练 reward、observation、action、registry write、promotion decision、latest/history/manifest 或训练调度行为。
+
+### 剩余热点 no-write 复查（2026-07-08，北京时间）
+
+- 当前剩余热点
+  - `rl_training_runtime_seat_env.py`：35，集中在 env 初始化、symbol view、tradability snapshot、risk params、reset/step、trade/action request 和 risk pressure 状态机。
+  - `rl_training_runtime_step_helpers.py`：22，集中在 buy/sell request、trade rows、reward candidate shaping、risk pressure 和 episode metrics。
+  - `trading_plan_generation_service_position_sizing.py`：17，集中在 `_apply_position_sizing_to_signals()` 正式仓位主函数、diagnostics 子块、calibration/posterior/overlay 数据结构。
+  - `rl_training_runtime.py`：已清零，incumbent / algo / manifest 外壳已对齐为 `JsonDict` / `Mapping`。
+  - `trading_policy_service.py`：10，集中在正式 `apply_trading_policy()` 输入输出、stop-loss diag 和 out_signals。
+  - `trading_plan_generation_service_generate.py`：2，属于正式计划生成主编排入口，单文件 mypy 仍暴露存量主编排动态契约问题。
+- 复查结论
+  - 当前不推荐继续做机械轻量清零；剩余项大多已经进入训练状态机、正式 serving bundle、Position Sizing 主函数、TradingPolicy 正式入口或 plan generation 主编排。
+  - 后续应按独立专项推进：先定义 contract / Protocol / TypedDict，再迁移调用方并配 targeted tests；不能混入 readout/helper 批次。
+
 ### 4 路只读盘点结论（2026-07-08，北京时间）
 
 - 本轮按“4 路只读盘点 + 主线程单点写入 + 批量验证”加速模式执行，子代理只做只读分析，主线程统一写入。

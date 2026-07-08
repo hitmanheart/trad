@@ -16,11 +16,12 @@ def test_run_data_update_task_preflight_accepts_minimal_valid_context() -> None:
     task = SimpleNamespace(task_type="demo_task")
     context = SimpleNamespace(metadata={"trace_id": "trace-1"})
 
-    index_service.run_data_update_task_preflight(
+    result = index_service.run_data_update_task_preflight(
         scheduler=scheduler,
         task=task,
         context=context,
     )
+    assert result is None
 
 
 def test_run_data_update_task_preflight_requires_trace_id() -> None:

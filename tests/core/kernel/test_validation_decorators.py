@@ -347,7 +347,8 @@ class TestValidationHelpers:
                 pass
 
         # 不应该抛出异常
-        _validate_class_contract(TestService, contract)
+        result = _validate_class_contract(TestService, contract)
+        assert result is None
 
     def test_validate_class_contract_missing_methods_strict(self):
         """测试严格模式下类缺少必需方法"""

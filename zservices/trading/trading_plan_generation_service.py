@@ -1239,14 +1239,14 @@ def _apply_position_sizing_to_signals(
     *,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    signals: dict[str, dict[str, Any]],
-    vol_evidence: dict[str, Any] | None,
+    signals: Mapping[str, Mapping[str, object]],
+    vol_evidence: Mapping[str, object] | None,
     mode_requested: str,
     apply_mode_requested: str,
-    calibration_evidence: dict[str, Any] | None = None,
-    posterior_evidence: dict[str, Any] | None = None,
-    mode_policy_evidence: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    calibration_evidence: Mapping[str, object] | None = None,
+    posterior_evidence: Mapping[str, object] | None = None,
+    mode_policy_evidence: Mapping[str, object] | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/.
 
     Purpose:
@@ -1258,17 +1258,23 @@ def _apply_position_sizing_to_signals(
     )
 
     apply_position_sizing = _m._apply_position_sizing_to_signals
-    return apply_position_sizing(
+    out_signals_raw, diag_raw = apply_position_sizing(
         as_of_date=str(as_of_date),
         cfg=cfg,
-        signals=dict(signals or {}),
-        vol_evidence=dict(vol_evidence) if isinstance(vol_evidence, dict) else None,
+        signals={str(symbol): dict(row) for symbol, row in (signals or {}).items()},
+        vol_evidence=dict(vol_evidence) if isinstance(vol_evidence, Mapping) else None,
         mode_requested=str(mode_requested or "off"),
         apply_mode_requested=str(apply_mode_requested or "shadow"),
-        calibration_evidence=dict(calibration_evidence) if isinstance(calibration_evidence, dict) else None,
-        posterior_evidence=dict(posterior_evidence) if isinstance(posterior_evidence, dict) else None,
-        mode_policy_evidence=dict(mode_policy_evidence) if isinstance(mode_policy_evidence, dict) else None,
+        calibration_evidence=dict(calibration_evidence) if isinstance(calibration_evidence, Mapping) else None,
+        posterior_evidence=dict(posterior_evidence) if isinstance(posterior_evidence, Mapping) else None,
+        mode_policy_evidence=dict(mode_policy_evidence) if isinstance(mode_policy_evidence, Mapping) else None,
     )
+    out_signals: SignalsBySymbol = {
+        str(symbol): dict(row)
+        for symbol, row in out_signals_raw.items()
+        if isinstance(row, Mapping)
+    } if isinstance(out_signals_raw, Mapping) else {}
+    return out_signals, dict(diag_raw) if isinstance(diag_raw, Mapping) else {}
 
 
 def try_get_market_env_evidence(

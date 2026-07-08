@@ -149,16 +149,19 @@ class TestUnifiedConfigManagerV2Contract:
         """Test environment variable override functionality"""
         import os
 
-        # Set environment variable
-        os.environ["TRADING_SYSTEM_LOG_LEVEL"] = "DEBUG"
+        try:
+            # Set environment variable
+            os.environ["TRADING_SYSTEM_LOG_LEVEL"] = "DEBUG"
 
-        # Reload configuration manager
-        manager = m.UnifiedConfigManagerV2()
-        manager._config = None  # Clear cache
+            # Reload configuration manager
+            manager = m.UnifiedConfigManagerV2()
+            manager._config = None  # Clear cache
 
-        manager.get_system_config()
-        # Note: This test may need adjustment based on actual environment variable override logic
+            config = manager.get_system_config()
+            assert isinstance(config, m.SystemConfig)
+            # Note: This test may need adjustment based on actual environment variable override logic
 
-        # Clean up environment variable
-        if "TRADING_SYSTEM_LOG_LEVEL" in os.environ:
-            del os.environ["TRADING_SYSTEM_LOG_LEVEL"]
+        finally:
+            # Clean up environment variable
+            if "TRADING_SYSTEM_LOG_LEVEL" in os.environ:
+                del os.environ["TRADING_SYSTEM_LOG_LEVEL"]

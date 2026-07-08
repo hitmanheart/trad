@@ -52,6 +52,7 @@ _FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES = {
 }
 
 JsonDict = dict[str, object]
+SignalsBySymbol = dict[str, JsonDict]
 
 
 def _safe_float(value: object, default: float) -> float:
@@ -64,7 +65,11 @@ def _safe_float(value: object, default: float) -> float:
 
 
 def _safe_dict(value: object) -> JsonDict:
-    return cast(JsonDict, value) if isinstance(value, dict) else {}
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _copy_signals(value: Mapping[str, Mapping[str, object]] | None) -> SignalsBySymbol:
+    return {str(symbol): dict(row) for symbol, row in (value or {}).items() if isinstance(row, Mapping)}
 
 
 def _safe_list(value: object) -> list[object]:
@@ -1113,11 +1118,11 @@ def _build_continuation_policy_v1(
     return out
 def derive_policy_params(
     *,
-    market_env_evidence: dict[str, Any] | None,
-    market_regime_evidence: dict[str, Any] | None = None,
-    policy_config_override: dict[str, Any] | None = None,
+    market_env_evidence: Mapping[str, object] | None,
+    market_regime_evidence: Mapping[str, object] | None = None,
+    policy_config_override: Mapping[str, object] | None = None,
 ) -> tuple[TradingPolicyParams, JsonDict, JsonDict]:
-    if isinstance(policy_config_override, dict) and policy_config_override:
+    if isinstance(policy_config_override, Mapping) and policy_config_override:
         cfg = _safe_dict(policy_config_override)
         cfg_diag: JsonDict = {"status": "success", "reason": "override"}
     else:
@@ -1348,17 +1353,17 @@ def apply_trading_policy(
     *,
     as_of_date: str,
     cfg: TradingPolicyExecutionConfig,
-    signals: dict[str, dict[str, Any]],
-    market_env_evidence: dict[str, Any] | None,
-    market_regime_evidence: dict[str, Any] | None = None,
-    portfolio: dict[str, Any],
+    signals: Mapping[str, Mapping[str, object]],
+    market_env_evidence: Mapping[str, object] | None,
+    market_regime_evidence: Mapping[str, object] | None = None,
+    portfolio: Mapping[str, object],
     shares_by_symbol: dict[str, float],
     cost_price_by_symbol: dict[str, float] | None = None,
     closes_by_symbol: dict[str, list[float]] | None = None,
     plan_context: str = "team",
     per_name_cap: float | None = None,
-    policy_config_override: dict[str, Any] | None = None,
-) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
+    policy_config_override: Mapping[str, object] | None = None,
+) -> tuple[SignalsBySymbol, JsonDict]:
     """Apply TradingPolicy to produce adjusted target positions (weights).
     Notes:
     - Deterministic; local-only; facts-only diagnostics.
@@ -1366,7 +1371,7 @@ def apply_trading_policy(
     - Formal behavior is locked to the canonical default/team plan boundary.
       Non-default/team callers must fail closed and keep their evidence-only rows unchanged.
     """
-    out_diag: dict[str, Any] = {
+    out_diag: JsonDict = {
         "status": "skipped",
         "as_of_date": str(as_of_date),
         "schema_version": 1,
@@ -1374,21 +1379,22 @@ def apply_trading_policy(
     }
     requested_plan_context = _safe_str(plan_context, "team")
     effective_plan_context = _canonical_formal_plan_context(requested_plan_context)
-    out_diag["formal_boundary"] = {
+    formal_boundary: JsonDict = {
         "requested_plan_context": str(requested_plan_context),
         "effective_plan_context": str(effective_plan_context or "unsupported"),
         "allowed_plan_contexts": sorted(_FORMAL_TRADING_POLICY_PLAN_CONTEXT_ALIASES.keys()),
     }
+    out_diag["formal_boundary"] = formal_boundary
     if effective_plan_context != "team":
         out_diag["reason"] = "unsupported_plan_context_formal_boundary"
         out_diag["no_behavior_change"] = True
-        out_diag["formal_boundary"]["behavior_applied"] = False
-        return dict(signals or {}), out_diag
-    if not isinstance(signals, dict) or not signals:
+        formal_boundary["behavior_applied"] = False
+        return _copy_signals(signals), out_diag
+    if not isinstance(signals, Mapping) or not signals:
         out_diag["reason"] = "no_signals"
-        out_diag["formal_boundary"]["behavior_applied"] = False
-        return dict(signals or {}), out_diag
-    out_diag["formal_boundary"]["behavior_applied"] = True
+        formal_boundary["behavior_applied"] = False
+        return _copy_signals(signals), out_diag
+    formal_boundary["behavior_applied"] = True
     params, params_diag, raw_cfg = derive_policy_params(
         market_env_evidence=market_env_evidence,
         market_regime_evidence=market_regime_evidence,
@@ -1618,7 +1624,7 @@ def apply_trading_policy(
     out_diag["effects"]["take_profit_slowdown_candidate_count"] = int(len(tp_candidate_slowdown_symbols))
     # Stop-loss ladder (rule-based, deterministic). Stop-loss sells are treated as
     # "forced sells" and are NOT limited by the max_daily_turnover_sell budget.
-    stop_loss_diag: dict[str, Any] = {"status": "skipped", "reason": "disabled"}
+    stop_loss_diag: JsonDict = {"status": "skipped", "reason": "disabled"}
     forced_sell_symbols: set[str] = set(explicit_force_sell_symbols)
     try:
         sl_raw = raw_cfg.get("stop_loss_policy") if isinstance(raw_cfg, dict) else None
@@ -2309,7 +2315,7 @@ def apply_trading_policy(
     out_diag["effects"]["carry_forward_max_position_dropped_symbols"] = sorted(carry_forward_max_pos_dropped_symbols)
     out_diag["effects"]["carry_forward_max_position_dropped_count"] = int(len(carry_forward_max_pos_dropped_symbols))
     # Emit adjusted signals for all relevant symbols.
-    out_signals: dict[str, dict[str, Any]] = {}
+    out_signals: SignalsBySymbol = {}
     for sym in sorted(set(target.keys()) | set(signals.keys())):
         s2 = _safe_str(sym)
         if not s2:

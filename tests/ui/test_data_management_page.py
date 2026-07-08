@@ -338,6 +338,7 @@ def test_data_management_page_error_handling():
 
             # Test that exceptions are handled gracefully
             page.download_unified_data()
+            mock_get_adapter.assert_called()
 
 
 def test_data_management_page_session_state():
@@ -494,7 +495,7 @@ def test_data_management_page_concurrent_operations():
         return _DelayedFuture()
 
     with patch("zui.pages.data_management_page.st") as mock_st:
-        with patch("zui.pages.data_management_page.submit_task", side_effect=delayed_submit):
+        with patch("zui.pages.data_management_page.submit_task", side_effect=delayed_submit) as mock_submit:
             mock_st.session_state = {}
 
             page = DataManagementPage()
@@ -503,6 +504,7 @@ def test_data_management_page_concurrent_operations():
             with patch("zui.pages.data_management_page.get_data_adapter"):
                 page.download_unified_data()
                 page.download_stock_data()
+                assert mock_submit.call_count == 2
 
 
 def test_data_management_page_resource_cleanup():
@@ -546,6 +548,7 @@ def test_data_management_page_edge_cases():
                     page.download_unified_data()
             except AttributeError:
                 pass  # Expected when adapter is None
+            assert mock_get_adapter.called
 
 
 def test_data_management_page_performance():

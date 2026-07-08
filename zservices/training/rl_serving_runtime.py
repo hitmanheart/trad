@@ -115,6 +115,7 @@ _RESEARCH_CANDIDATE_BEHAVIOR_EXCEPTIONS = (
     ValueError,
 )
 JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 def _safe_float(value: object, default: float = 0.0) -> float:
@@ -605,7 +606,7 @@ def _validate_serving_signature(
     return summary
 
 
-def _validate_formal_serving_observation_schema(*, signature_summary: dict[str, Any]) -> None:
+def _validate_formal_serving_observation_schema(*, signature_summary: JsonDict) -> None:
     effective_schema = str(signature_summary.get("observation_schema_version") or "").strip()
     lifecycle = get_rl_observation_schema_lifecycle(effective_schema)
     if effective_schema != str(RL_OBSERVATION_SCHEMA_VERSION_FORMAL):
@@ -760,7 +761,7 @@ def _predict_live_target_position_ratios(
     active_symbols: list[str],
     live_state: dict[str, Any],
     symbol_to_df: dict[str, pd.DataFrame],
-) -> dict[str, Any]:
+) -> JsonDict:
     env = _build_runtime_env(
         bundle=dict(bundle),
         active_symbols=list(active_symbols),
@@ -795,7 +796,7 @@ def _predict_live_target_position_ratios(
             float(target_buckets[max(0, min(int(bucket_id), len(target_buckets) - 1))]) if target_buckets else 0.0
             for bucket_id in bucket_ids
         ]
-    slot_rows: list[dict[str, Any]] = []
+    slot_rows: JsonRows = []
     for slot_idx, sym in enumerate(risk_symbols):
         risk_meta = dict(risk_meta_by_symbol.get(str(sym)) or {})
         runtime_max_position_size = float(max(0.0, risk_meta.get("max_position_size") or 0.0))
@@ -829,16 +830,16 @@ def predict_trader_rl_target_rows(
     effective_scores: dict[str, float],
     selection_scores_raw: dict[str, float],
     symbol_to_df: dict[str, pd.DataFrame],
-    portfolio_context: dict[str, Any] | None,
-    owned_symbol_positions: dict[str, dict[str, Any]] | None,
-    research_experiment_flags: dict[str, Any] | None = None,
+    portfolio_context: Mapping[str, object] | None,
+    owned_symbol_positions: Mapping[str, Mapping[str, object]] | None,
+    research_experiment_flags: Mapping[str, object] | None = None,
     registry_path: str | Path,
-) -> dict[str, Any]:
+) -> JsonDict:
     safe_symbol_to_df = _clone_symbol_to_df_frames(symbol_to_df)
     safe_portfolio_context = sanitize_portfolio_context_for_rl(portfolio_context)
     safe_research_experiment_flags = (
         dict(research_experiment_flags)
-        if isinstance(research_experiment_flags, dict)
+        if isinstance(research_experiment_flags, Mapping)
         else {}
     )
     portfolio_context_guard = build_portfolio_context_guard_summary(
@@ -860,7 +861,7 @@ def predict_trader_rl_target_rows(
         as_of_date=str(as_of_date),
         symbol_to_df=dict(safe_symbol_to_df),
         ranked_symbols=list(ranked_symbols or []),
-        owned_symbol_positions=dict(owned_symbol_positions or {}),
+        owned_symbol_positions=_nested_mapping_dict(owned_symbol_positions),
         portfolio_context=dict(safe_portfolio_context),
         seat_symbol_count=int(bundle.get("seat_symbol_count") or _DEFAULT_SEAT_SYMBOL_COUNT),
     )
@@ -894,7 +895,7 @@ def predict_trader_rl_target_rows(
         }
         for sym in dropped_ranked_symbols[:5]
     ]
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     manifest_path = str(bundle.get("manifest_path") or "")
     training_run_id = str(Path(manifest_path).parent.name) if manifest_path else ""
     position_rows = _as_dict(live_state.get("position_rows"))
@@ -1075,7 +1076,7 @@ def predict_trader_rl_target_rows(
             "live_balance_cash": _safe_float(live_state.get("balance_cash"), 0.0),
             "deployable_cash": _safe_float(live_state.get("deployable_cash"), 0.0),
             "approved_buying_power": _safe_float(live_state.get("approved_buying_power"), 0.0),
-            "observation_feature_count": int(prediction.get("observation_feature_count") or 0),
+            "observation_feature_count": _safe_int_or_default(prediction.get("observation_feature_count"), 0),
             "action_counts": {
                 "buy": int(sum(1 for row in rows if str(row.get("action_hint")) == "buy")),
                 "reduce": int(sum(1 for row in rows if str(row.get("action_hint")) == "reduce")),

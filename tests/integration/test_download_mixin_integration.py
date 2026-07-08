@@ -103,6 +103,7 @@ class TestDownloadMixinIntegration(unittest.TestCase):
                 with patch("streamlit.session_state", {}):
                     # Should pass validation and continue execution
                     self.page._start_news_download(100, "All available sources")
+                    mock_adapter.trigger_news_download.assert_called_once()
 
 
 if __name__ == "__main__":

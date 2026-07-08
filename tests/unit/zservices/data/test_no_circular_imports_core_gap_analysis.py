@@ -14,14 +14,16 @@ from pathlib import Path
 
 def test_import_gap_analysis_service_does_not_crash() -> None:
     # Should not raise ImportError due to circular imports.
-    import zservices.data.gap_analysis_service as _  # noqa: F401
+    import zservices.data.gap_analysis_service as gap_analysis_service
+
+    assert gap_analysis_service.__name__ == "zservices.data.gap_analysis_service"
 
 
 def test_import_core_and_lazy_unified_download_core_does_not_crash() -> None:
     # zservices.data.core uses lazy import for UnifiedDataDownloadCore.
     from zservices.data import core as core_mod
 
-    _ = core_mod.UnifiedDataDownloadCore  # triggers __getattr__
+    assert core_mod.UnifiedDataDownloadCore.__name__ == "UnifiedDataDownloadCore"
 
 
 def test_gap_analysis_audit_import_surface_stays_internal() -> None:

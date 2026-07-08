@@ -19,7 +19,8 @@ def test_news_modules_importable() -> None:
         "news.signal_fuser",
     ]
     for m in modules:
-        importlib.import_module(m)
+        module = importlib.import_module(m)
+        assert module.__name__ == m
 
 
 def test_news_loader_factories_return_classes() -> None:

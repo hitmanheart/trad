@@ -116,7 +116,8 @@ class TestUnifiedDataManagerContract(BaseTestCase):
 
     def test_factory_integration_contract(self) -> None:
         """测试与数据加载器工厂集成契约"""
-        UnifiedDataManager()
+        manager = UnifiedDataManager()
+        assert isinstance(manager, UnifiedDataManager)
 
         # 验证可以获取数据加载器
         # 不强求特定类，因为可能有多种实现

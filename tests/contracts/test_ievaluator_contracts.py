@@ -44,7 +44,8 @@ class TestIEvaluatorContract:
     def test_return_type_annotations_contract(self) -> None:
         """验证返回类型注解契约"""
         # 检查方法是否有返回类型注解
-        _ = inspect.signature(IEvaluator.evaluate)  # evaluate_sig
+        evaluate_sig = inspect.signature(IEvaluator.evaluate)
+        assert "self" in evaluate_sig.parameters
 
         # 注意：由于是抽象方法，可能没有具体的返回类型注解
         # 但在具体实现中应该有

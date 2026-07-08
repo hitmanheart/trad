@@ -117,6 +117,8 @@ class TestEnhancedEvaluationPipeline:
             }
         )
 
+        assert not market_data.empty
+        assert {"timestamp", "close", "volume", "high", "low"}.issubset(market_data.columns)
         return market_data
 
     def test_end_to_end_rl_evaluation_pipeline(

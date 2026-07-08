@@ -439,7 +439,8 @@ class TestGapAnalysisService:
 
     def test_ensure_dependency_health(self):
         """Test dependency health check"""
-        self.service._ensure_dependency_health("test_trace", force_refresh=False)
+        result = self.service._ensure_dependency_health("test_trace", force_refresh=False)
+        assert result is None
 
     def test_analyze_all_data_types(self):
         """Test batch data type analysis through the current analyze_gaps entrypoint"""

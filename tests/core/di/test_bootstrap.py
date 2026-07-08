@@ -116,10 +116,11 @@ class TestBootstrap:
         from zinfra.di.bootstrap import register_data_catalog_services
 
         # Register data catalog services
-        register_data_catalog_services()
+        result = register_data_catalog_services()
 
         # Note: This test doesn't actually verify much because current implementation is empty
         # But it ensures the function can be called without errors
+        assert result is None
 
     def test_container_cache_behavior(self) -> None:
         """Test container cache behavior"""

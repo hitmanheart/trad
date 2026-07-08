@@ -24,7 +24,7 @@ import json
 import os
 import subprocess
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -479,9 +479,9 @@ def _resolve_incumbent_candidate(
     store: ModelArtifactStore,
     runtime_dir: Path,
     trader_type: str,
-    required_signature: dict[str, Any],
-    compare_cfg: dict[str, Any],
-) -> tuple[dict[str, Any] | None, str]:
+    required_signature: Mapping[str, object],
+    compare_cfg: Mapping[str, object],
+) -> tuple[JsonDict | None, str]:
     return _helper_resolve_incumbent_candidate(
         store=store,
         runtime_dir=runtime_dir,
@@ -854,11 +854,14 @@ def _build_learning_env(
     )
 
 
-def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[type[BaseAlgorithm], dict[str, Any]]:
+def _select_algo(
+    trader_type: str,
+    meta: MutableMapping[str, object] | None = None,
+) -> tuple[type[BaseAlgorithm], JsonDict]:
     tt = normalize_trader_type(trader_type)
-    algo_family_override = str(((meta or {}).get("algo_family_override") if isinstance(meta, dict) else "") or "").strip().lower()
+    algo_family_override = str((meta.get("algo_family_override") if isinstance(meta, MutableMapping) else "") or "").strip().lower()
     if tt == "opportunistic":
-        algo_cfg: dict[str, Any] = {"gamma": 0.99, "ent_coef": 0.02}
+        algo_cfg: JsonDict = {"gamma": 0.99, "ent_coef": 0.02}
         algo_cls: type[BaseAlgorithm] = PPO
     elif tt == "explorer":
         algo_cls = A2C if algo_family_override == "a2c" else PPO
@@ -869,14 +872,14 @@ def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[
     else:
         algo_cls = A2C if algo_family_override == "a2c" else PPO
         algo_cfg = {"gamma": 0.99, "ent_coef": 0.005}
-    if isinstance(meta, dict):
+    if isinstance(meta, MutableMapping):
         meta["algo_family_override"] = str(algo_family_override or "")
         meta["algo_family_effective"] = str(algo_cls.__name__).lower()
     # Keep the formal boundary visible in this patch surface; metadata helper records reason="opportunistic_locked_to_ppo".
     opportunistic_override_locked = bool(tt == "opportunistic" and algo_family_override and algo_family_override != "ppo")
 
-    overrides = (meta or {}).get("algo_overrides") if isinstance(meta, dict) else None
-    overrides = overrides if isinstance(overrides, dict) else {}
+    overrides = meta.get("algo_overrides") if isinstance(meta, MutableMapping) else None
+    overrides = overrides if isinstance(overrides, Mapping) else {}
     out, override_contract = _metadata_apply_algo_overrides(
         trader_type=tt,
         algo_name=str(algo_cls.__name__),
@@ -886,7 +889,7 @@ def _select_algo(trader_type: str, meta: dict[str, Any] | None = None) -> tuple[
         allowed_keys=_ALGO_OVERRIDE_ALLOWED_KEYS,
         opportunistic_locked=opportunistic_override_locked,
     )
-    if isinstance(meta, dict):
+    if isinstance(meta, MutableMapping):
         meta["algo_override_contract"] = dict(override_contract)
         meta["algo_overrides_requested"] = dict(overrides)
         meta["algo_overrides_effective"] = dict(override_contract.get("accepted_overrides") or {})
@@ -920,13 +923,13 @@ class TraderRLTrainingRunManifest:
     seed: int
     git_commit: str | None
     trigger_source: str
-    stages: dict[str, Any]
-    selection: dict[str, Any]
-    strategy_registry_snapshot: dict[str, Any]
-    metrics: dict[str, Any]
+    stages: JsonDict
+    selection: JsonDict
+    strategy_registry_snapshot: JsonDict
+    metrics: JsonDict
     error: str | None
-    metadata: dict[str, Any]
-    warm_start: dict[str, Any]
+    metadata: JsonDict
+    warm_start: JsonDict
 
 
 def run_scheduled_trader_rl_training_job(
@@ -935,8 +938,8 @@ def run_scheduled_trader_rl_training_job(
     window_days: int | None = None,
     as_of_date: str | None = None,
     trigger_source: str | None = None,
-    extra_metadata: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    extra_metadata: Mapping[str, object] | None = None,
+) -> JsonDict:
     meta = dict(extra_metadata or {})
     if str(as_of_date or "").strip():
         meta["as_of_date"] = str(as_of_date).strip()
@@ -1131,7 +1134,12 @@ def run_scheduled_trader_rl_training_job(
     risk_pressure_reward_scale_eff = float(reward_state["risk_pressure_reward_scale_eff"])
     risk_pressure_semantics_eff = str(reward_state["risk_pressure_semantics_eff"])
     state_std_eff = str(reward_state["state_std_eff"])
-    reward_shaping_config_eff = dict(meta.get("reward_shaping_config") or {}) if isinstance(meta.get("reward_shaping_config"), dict) else {}
+    reward_shaping_config_raw = meta.get("reward_shaping_config")
+    reward_shaping_config_eff = (
+        dict(reward_shaping_config_raw)
+        if isinstance(reward_shaping_config_raw, Mapping)
+        else {}
+    )
     vector_env_config = _resolve_vector_env_runtime_config(
         meta=meta,
         env_family=str(env_family),

@@ -1418,12 +1418,52 @@ def test_rl_training_runtime_ignores_bootstrap_registry_when_no_formal_incumbent
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     symbols = ["000001.SZ", "000002.SZ"]
-    _data_root, _runtime_dir, _symbols = _prepare_training_runtime_fixture(
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
         tmp_path,
         symbols=symbols,
         candidate_symbols_by_trader={"stable": symbols},
     )
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("zservices.training.rl_training_runtime.find_best_incumbent_model", lambda *args, **kwargs: None)
+
+    first, _first_manifest_path, first_manifest, registry_path = _run_training_and_seed_incumbent_registry(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=31,
+        include_manifest_path=True,
+    )
+    if registry_path.exists():
+        registry_path.write_text(
+            '{"schema_version":1,"updated_at_utc":"2026-03-18T00:00:00Z","incumbents":{}}\n',
+            encoding="utf-8",
+        )
+    _write_bootstrap_incumbent_registry(
+        runtime_dir,
+        incumbents={
+            "stable": _build_bootstrap_incumbent_registry_row(
+                trader_type="stable",
+                run_result=first,
+                manifest=first_manifest,
+            )
+        },
+    )
+
+    second = _run_training_runtime_job(
+        trader_type="stable",
+        runtime_dir=runtime_dir,
+        data_root=data_root,
+        universe_symbols=symbols,
+        seed=32,
+    )
+
+    assert second.get("success") is True
+    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
+    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
+    assert str((second_meta or {}).get("training_mode") or "") == "scratch"
+    assert str((second_meta or {}).get("parent_artifact_id") or "") == ""
+    assert str((second_meta or {}).get("incumbent_candidate_source") or "") == "none"
 
 
 def test_rl_training_runtime_smoke_mode_keeps_requested_budget_even_when_continue_disabled(
@@ -1466,42 +1506,6 @@ def test_rl_training_runtime_smoke_mode_keeps_requested_budget_even_when_continu
     assert int((second_meta or {}).get("stage2_timesteps_requested") or 0) == 8
     assert int((second_meta or {}).get("stage1_timesteps_effective") or 0) == 16
     assert int((second_meta or {}).get("stage2_timesteps_effective") or 0) == 8
-
-    first, _first_manifest_path, first_manifest, registry_path = _run_training_and_seed_incumbent_registry(
-        trader_type="stable",
-        runtime_dir=runtime_dir,
-        data_root=data_root,
-        universe_symbols=symbols,
-        seed=31,
-        include_manifest_path=True,
-    )
-    if registry_path.exists():
-        registry_path.write_text('{"schema_version":1,"updated_at_utc":"2026-03-18T00:00:00Z","incumbents":{}}\n', encoding="utf-8")
-    _write_bootstrap_incumbent_registry(
-        runtime_dir,
-        incumbents={
-            "stable": _build_bootstrap_incumbent_registry_row(
-                trader_type="stable",
-                run_result=first,
-                manifest=first_manifest,
-            )
-        },
-    )
-
-    second = _run_training_runtime_job(
-        trader_type="stable",
-        runtime_dir=runtime_dir,
-        data_root=data_root,
-        universe_symbols=symbols,
-        seed=32,
-    )
-
-    assert second.get("success") is True
-    second_manifest = json.loads(Path(str(second.get("manifest_path"))).read_text(encoding="utf-8"))
-    second_meta = second_manifest.get("metadata") if isinstance(second_manifest, dict) else {}
-    assert str((second_meta or {}).get("training_mode") or "") == "scratch"
-    assert str((second_meta or {}).get("parent_artifact_id") or "") == ""
-    assert str((second_meta or {}).get("incumbent_candidate_source") or "") == "none"
 
 
 def test_resolve_incumbent_candidate_ignores_bootstrap_and_uses_fallback_best(

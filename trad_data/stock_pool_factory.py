@@ -50,7 +50,7 @@ class StockPoolManagerFactory:
                     cls._instance = super().__new__(cls)
         return cls._instance
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化工厂"""
         if not hasattr(self, "_initialized"):
             self.logger = logging.getLogger(self.__class__.__name__)
@@ -237,12 +237,7 @@ class StockPoolManagerFactory:
             StockPoolManagerFactory实例
 
         """
-        return get_stock_pool_manager_factory()
-
-
-# 全局工厂实例
-_factory_instance: StockPoolManagerFactory | None = None
-_factory_lock = Lock()
+        return cls()
 
 
 def get_stock_pool_manager_factory() -> StockPoolManagerFactory:
@@ -252,12 +247,7 @@ def get_stock_pool_manager_factory() -> StockPoolManagerFactory:
         StockPoolManagerFactory实例
 
     """
-    global _factory_instance
-    if _factory_instance is None:
-        with _factory_lock:
-            if _factory_instance is None:
-                _factory_instance = StockPoolManagerFactory()
-    return _factory_instance
+    return StockPoolManagerFactory.get_instance()
 
 
 def get_configured_stock_pool_manager(config_manager: object | None = None) -> StockPoolManager:
@@ -276,6 +266,6 @@ def get_configured_stock_pool_manager(config_manager: object | None = None) -> S
 
 def reset_factory() -> None:
     """重置工厂状态（主要用于测试）"""
-    global _factory_instance
-    if _factory_instance:
-        _factory_instance.reset()
+    factory = StockPoolManagerFactory._instance
+    if factory is not None:
+        factory.reset()

@@ -42,3 +42,4 @@ def test_stock_pool_stats_page_render_content_no_dataframe_truthiness() -> None:
             },
         ):
             page.render_content()
+            assert mock_st.expander.called
