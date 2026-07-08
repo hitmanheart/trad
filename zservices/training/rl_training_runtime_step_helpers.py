@@ -6,7 +6,21 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypedDict
+
+JsonDict = dict[str, object]
+
+
+class BuyExecutionResult(TypedDict):
+    invalid_count: int
+    turnover_value: float
+    allocation_scale: float
+    base_allocation_scale: float
+    risk_cash_reserve_ratio: float
+    risk_buy_scale_cap_hint: float
+    reserved_cash_target: float
+    pre_buy_balance: float
+    buy_side_risk_controls: dict[str, float]
 
 
 def _as_dict(value: object) -> dict[str, Any]:
@@ -186,7 +200,7 @@ def execute_buy_requests(
     invalid_count: int,
     turnover_value: float,
     lot_size: int,
-) -> dict[str, Any]:
+) -> BuyExecutionResult:
     buy_requests_sorted = sorted(
         list(buy_requests),
         key=lambda item: (
@@ -468,9 +482,9 @@ def build_step_info_payload(
     holding_count_penalty: float,
     done: bool,
     episode_metrics_payload: dict[str, Any],
-) -> dict[str, Any]:
+) -> JsonDict:
     slot_plans = slot_action_plans[: int(env._seat_symbol_count)]
-    info: dict[str, Any] = {
+    info: JsonDict = {
         "symbols": list(env._active_symbols),
         "trades": list(trades),
         "trade_count": int(len(trades)),

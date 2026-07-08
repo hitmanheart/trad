@@ -588,7 +588,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
     def _new_cash_reserve_summary(self) -> JsonDict:
         return _build_empty_cash_reserve_summary()
 
-    def _record_cash_reserve_diagnostic(self, controls: dict[str, Any] | None) -> None:
+    def _record_cash_reserve_diagnostic(self, controls: JsonDict | None) -> None:
         self._episode_cash_reserve_diagnostics = _helper_record_cash_reserve_diagnostic(
             current_stats=self._episode_cash_reserve_diagnostics,
             controls=controls,
@@ -610,7 +610,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             new_risk_response_summary_fn=self._new_risk_response_summary,
         )
 
-    def _record_risk_response_from_pressure_summary(self, risk_pressure_summary: dict[str, Any]) -> None:
+    def _record_risk_response_from_pressure_summary(self, risk_pressure_summary: JsonDict) -> None:
         payload = risk_pressure_summary if isinstance(risk_pressure_summary, dict) else {}
         raw_per_symbol = payload.get("per_symbol")
         per_symbol = dict(raw_per_symbol) if isinstance(raw_per_symbol, dict) else {}

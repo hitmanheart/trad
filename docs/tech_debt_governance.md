@@ -8436,6 +8436,80 @@
   - 本文件当前已无显式 `dict[str, Any]`；后续不建议继续为统计数字改 promotion gate、registry gate 或 drawdown compensation 业务规则。
   - 剩余热点集中在 RL env / step 状态机、正式 runtime metadata、RL serving formal I/O、Position Sizing formal I/O 和 TradingPolicy formal I/O；后续仍需按专项先做 no-write 风险分层。
 
+### `rl_training_runtime_step_helpers.py` step info / buy execution result 类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 `SeatPortfolioEnv.step()` 动作解释、买卖执行、手续费、reward、observation 或 reset 语义的前提下，收窄 step helper 的结果/readout 类型边界。
+- 治理内容
+  - 新增局部 `JsonDict` 和 `BuyExecutionResult`，将 `execute_buy_requests()` 的固定返回 payload 从泛化 `dict[str, Any]` 收敛为明确字段类型。
+  - 将 `build_step_info_payload()` 的返回值与局部 `info` 容器收敛为 `JsonDict`。
+  - 保持 `buy_requests`、`sell_requests`、`slot_action_plans`、`trades`、risk pressure、reward candidate shaping 等正式训练输入/状态结构不变。
+- 验证结果
+  - Docker/app：`mypy zservices/training/rl_training_runtime_step_helpers.py zservices/training/rl_training_runtime_seat_env.py` 通过。
+  - Docker/app：`ruff check zservices/training/rl_training_runtime_step_helpers.py zservices/training/rl_training_runtime_seat_env.py` 通过。
+  - Docker/app：`tests/zservices/training/test_rl_training_runtime_env.py` targeted `pytest --no-cov` 通过，8 passed。
+  - Docker/app：`git diff --check` 通过；仅出现仓库既有 CRLF/LF 提示。
+- 影响面确认
+  - 数据源：无外部数据源变化；仅 step helper 内存返回 payload 类型标注收窄。
+  - 生产者：`rl_training_runtime_step_helpers.py`。
+  - 消费者：`rl_training_runtime_seat_env.py` 的 `step()` 编排与训练环境测试。
+  - 不改变训练 reward/observation/action、买卖执行顺序、成交数量、费用、episode metrics、模型 latest/history/manifest、scheduler 消费、订单、仓位或资金。
+- 当前效果
+  - `rl_training_runtime_step_helpers.py` 显式 `dict[str, Any]` 当前复查计数：25 -> 22。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：150。
+- 未治理项及原因
+  - 剩余显式 `dict[str, Any]` 多位于动作请求、交易记录、risk pressure、reward candidate shaping 和正式 step 输入/状态结构。
+  - 暂停原因：这些结构会影响训练动作、模拟成交、reward 或 env 状态机；后续若治理，应单独做 env step/info contract 专项，不能按数字清零机械改。
+
+### `rl_training_runtime.py` seat shadow facade 类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 seat shadow observation、learning-fields shadow artifact、env 构造、observation contract、模型预测或 artifact 字段语义的前提下，对齐 `rl_training_runtime.py` 外层 facade 与底层 shadow helper 的既有类型契约。
+- 治理内容
+  - 将 `_build_latest_seat_shadow_observation()` 的 `risk_params_override`、`fundamental_config` 从 `dict[str, Any] | None` 收敛为既有 `JsonDict | None`。
+  - 将 `_build_learning_fields_shadow_artifact()` 的 `risk_params_override`、`fundamental_config` 收敛为 `JsonDict | None`，返回值收敛为 `JsonDict`。
+  - 保持底层 `rl_training_runtime_shadow_helpers.py` 已有 `JsonDict` 契约、payload 字段、artifact 写盘路径和 shadow observation 构建逻辑不变。
+- 验证结果
+  - Docker/app：`mypy zservices/training/rl_training_runtime.py zservices/training/rl_training_runtime_shadow_helpers.py` 通过。
+  - Docker/app：`ruff check zservices/training/rl_training_runtime.py zservices/training/rl_training_runtime_shadow_helpers.py` 通过。
+  - Docker/app：seat shadow / learning-fields shadow targeted `pytest --no-cov` 通过，3 passed。
+  - Docker/app：`git diff --check` 通过；仅出现仓库既有 CRLF/LF 提示。
+- 影响面确认
+  - 数据源：无外部数据源变化；仅外层 wrapper 类型口径对齐到底层 shadow helper。
+  - 生产者：`rl_training_runtime.py` shadow facade、`rl_training_runtime_shadow_helpers.py`。
+  - 消费者：seat shadow observation 测试、learning-fields shadow artifact 测试、RL training runtime runs shadow manifest 测试。
+  - 不改变训练 reward/observation/action、模型训练、incumbent/registry、promotion decision、model latest/history/manifest、scheduler 消费、订单、仓位或资金。
+- 当前效果
+  - `rl_training_runtime.py` 显式 `dict[str, Any]` 当前复查计数：18 -> 13。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：145。
+- 未治理项及原因
+  - 剩余 13 行集中在 `_resolve_incumbent_candidate()`、`_select_algo()`、`TraderRLTrainingRunManifest` 和 `run_scheduled_trader_rl_training_job()`。
+  - 暂停原因：这些分别涉及 incumbent/registry fallback、训练算法与 override、正式 run manifest schema、训练主入口返回；继续治理必须单独做 manifest/algo/runtime contract 专项，不能并入 shadow facade 批次。
+
+### `rl_training_runtime_seat_env.py` cash/risk response diagnostics 类型边界专项（2026-07-08，北京时间）
+
+- 我们想做什么
+  - 在不改变 `SeatPortfolioEnv` 动作解释、风险压力生成、reward、买卖执行、reset/step 返回契约或 episode metrics 的前提下，继续收窄 cash/risk response 诊断记录入口类型边界。
+- 治理内容
+  - 将 `_record_cash_reserve_diagnostic()` 的 `controls` 从 `dict[str, Any] | None` 收敛为本文件既有 `JsonDict | None`。
+  - 将 `_record_risk_response_from_pressure_summary()` 的 `risk_pressure_summary` 从 `dict[str, Any]` 收敛为 `JsonDict`。
+  - 保持底层 diagnostics helper 既有 `Mapping[str, object]` 契约、诊断统计字段和 risk response 汇总口径不变。
+- 验证结果
+  - Docker/app：`mypy zservices/training/rl_training_runtime_seat_env.py zservices/training/rl_training_runtime_step_helpers.py zservices/training/rl_training_runtime_diagnostics_helpers.py` 通过。
+  - Docker/app：`ruff check zservices/training/rl_training_runtime_seat_env.py zservices/training/rl_training_runtime_step_helpers.py zservices/training/rl_training_runtime_diagnostics_helpers.py` 通过。
+  - Docker/app：cash reserve / buy/sell/bucket diagnostics targeted `pytest --no-cov` 通过，5 passed。
+- 影响面确认
+  - 数据源：无外部数据源变化；仅 env 内存诊断记录入口类型标注收窄。
+  - 生产者：`rl_training_runtime_seat_env.py`。
+  - 消费者：`rl_training_runtime_step_helpers.py` 触发的 cash/risk diagnostics、训练环境 diagnostics 测试。
+  - 不改变训练 reward/observation/action、risk pressure 计算、买卖执行、episode metrics、模型 latest/history/manifest、scheduler 消费、订单、仓位或资金。
+- 当前效果
+  - `rl_training_runtime_seat_env.py` 显式 `dict[str, Any]` 当前复查计数：37 -> 35。
+  - `zservices` 全体显式 `dict[str, Any]` 当前复查计数：143。
+- 未治理项及原因
+  - 剩余命中集中在 env 初始化配置、symbol view、tradability snapshot、risk params、reset/step、trade/action request 和 risk pressure 状态机。
+  - 暂停原因：这些结构会影响训练状态机、动作解释、交易模拟、风险信号或正式 reset/step 契约；后续必须单独做 env contract 专项，不能按统计数字清零。
+
 ### 4 路只读盘点结论（2026-07-08，北京时间）
 
 - 本轮按“4 路只读盘点 + 主线程单点写入 + 批量验证”加速模式执行，子代理只做只读分析，主线程统一写入。

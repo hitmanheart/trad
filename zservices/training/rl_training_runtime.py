@@ -506,7 +506,7 @@ def _build_latest_seat_shadow_observation(
     window_size: int,
     initial_balance: float,
     trader_id: str,
-    risk_params_override: dict[str, Any] | None,
+    risk_params_override: JsonDict | None,
     disable_dynamic_risk_scaling: bool,
     enable_fundamental: bool,
     enable_sector_features: bool,
@@ -520,7 +520,7 @@ def _build_latest_seat_shadow_observation(
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: Any | None,
-    fundamental_config: dict[str, Any] | None,
+    fundamental_config: JsonDict | None,
     state_standardization_mode: str,
 ) -> tuple[np.ndarray | None, dict[str, float], list[str]]:
     return _helper_build_latest_seat_shadow_observation(
@@ -564,7 +564,7 @@ def _build_learning_fields_shadow_artifact(
     artifact_id: str,
     initial_balance: float,
     window_size: int,
-    risk_params_override: dict[str, Any] | None,
+    risk_params_override: JsonDict | None,
     disable_dynamic_risk_scaling: bool,
     enable_fundamental: bool,
     enable_sector_features: bool,
@@ -578,7 +578,7 @@ def _build_learning_fields_shadow_artifact(
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
     fundamental_analyzer: Any | None,
-    fundamental_config: dict[str, Any] | None,
+    fundamental_config: JsonDict | None,
     state_standardization_mode: str,
     ready_for_learned_fields: bool,
     blocked_reasons: list[str],
@@ -586,7 +586,7 @@ def _build_learning_fields_shadow_artifact(
     seat_symbol_count: int,
     action_space_family: str | None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     return _helper_build_learning_fields_shadow_artifact(
         model=model,
         symbol_to_df=symbol_to_df,

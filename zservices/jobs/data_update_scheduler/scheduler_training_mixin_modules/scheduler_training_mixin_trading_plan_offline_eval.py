@@ -1496,6 +1496,123 @@ def _execute_weekly_governance_review(
         return True
 
 
+def _load_offline_eval_monitor_report(
+    *,
+    offline_eval_last_path: object,
+    diag: JsonDict,
+) -> JsonDict | None:
+    import json
+    from pathlib import Path
+
+    last_path = Path(str(offline_eval_last_path))
+    if not last_path.exists():
+        diag["reason"] = "offline_eval_last_missing"
+        return None
+    raw = last_path.read_text(encoding="utf-8").strip()
+    if not raw:
+        diag["reason"] = "offline_eval_last_empty"
+        return None
+    report = json.loads(raw)
+    if not isinstance(report, dict):
+        diag["reason"] = "offline_eval_last_invalid_json"
+        return None
+    return cast(JsonDict, report)
+
+
+def _offline_eval_generation_from_window_end(window_end: str) -> int | None:
+    if not (window_end and len(window_end) == 10 and window_end[4] == "-" and window_end[7] == "-"):
+        return None
+    try:
+        return int(window_end.replace("-", ""))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _pick_offline_eval_candidate_metrics(
+    *,
+    results: Mapping[str, object],
+    trader_type: str,
+    preferred_horizon: int,
+) -> tuple[JsonDict | None, JsonDict]:
+    pick_diag: JsonDict = {"picked": False, "reason": "", "horizon": None}
+    for h in [preferred_horizon, 60, 20, 5]:
+        key = f"{trader_type}__{int(h)}"
+        per = results.get(key)
+        if not isinstance(per, dict):
+            continue
+        cand = per.get("candidate")
+        if not isinstance(cand, dict):
+            continue
+        metrics = cand.get("metrics")
+        if not isinstance(metrics, dict):
+            continue
+        if not bool(metrics.get("success", False)):
+            pick_diag["picked"] = False
+            pick_diag["reason"] = str(metrics.get("reason") or "candidate_failed")
+            pick_diag["horizon"] = int(h)
+            continue
+        pick_diag["picked"] = True
+        pick_diag["reason"] = ""
+        pick_diag["horizon"] = int(h)
+        return cast(JsonDict, metrics), pick_diag
+    if not pick_diag.get("reason"):
+        pick_diag["reason"] = "candidate_metrics_not_found"
+    return None, pick_diag
+
+
+def _record_offline_eval_monitor_results(
+    *,
+    evo: Any,
+    report: Mapping[str, object],
+    results: Mapping[str, object],
+    generation: int,
+    window_end: str,
+    preferred_horizon: int,
+    trace_id: str,
+) -> tuple[list[str], dict[str, object]]:
+    from share.types.business_types import TraderType
+
+    recorded: list[str] = []
+    failures: dict[str, object] = {}
+    trader_types = [TraderType.STABLE, TraderType.TREND, TraderType.OPPORTUNISTIC, TraderType.EXPLORER]
+    for tt in trader_types:
+        trader_key = tt.value
+        metrics, pick = _pick_offline_eval_candidate_metrics(
+            results=results,
+            trader_type=trader_key,
+            preferred_horizon=preferred_horizon,
+        )
+        if metrics is None:
+            failures[trader_key] = pick
+            continue
+
+        fitness_val = metrics.get("sharpe_ratio")
+        if fitness_val is None:
+            fitness_val = metrics.get("total_return")
+
+        record: dict[str, object] = {
+            "generation": int(generation),
+            "strategy_name": "trading_plan_signals",
+            "trader_type": trader_key,
+            "timestamp": str(report.get("generated_at") or ""),
+            "fitness": fitness_val,
+            "total_return": metrics.get("total_return"),
+            "sharpe_ratio": metrics.get("sharpe_ratio"),
+            "volatility": metrics.get("volatility"),
+            "max_drawdown": metrics.get("max_drawdown"),
+            "profit_factor": metrics.get("profit_factor"),
+            "win_rate": metrics.get("win_rate"),
+            "trade_count": metrics.get("trade_count"),
+            "source": "trading_plan_offline_eval_last",
+            "window_end": window_end,
+            "picked": pick,
+            "trace_id": trace_id,
+        }
+        evo.record_generation_performance(trader_key, int(generation), record)
+        recorded.append(trader_key)
+    return recorded, failures
+
+
 def _try_record_offline_eval_to_evolution_monitor(
     self: object,
     *,
@@ -1516,25 +1633,15 @@ def _try_record_offline_eval_to_evolution_monitor(
         "recorded_trader_types": [],
     }
     try:
-        import json
-        from pathlib import Path
-
-        from share.types.business_types import TraderType
         from zservices.governance.evolution_monitor_service import (
             EvolutionMonitorService,
         )
 
-        last_path = Path(str(offline_eval_last_path))
-        if not last_path.exists():
-            diag["reason"] = "offline_eval_last_missing"
-            return diag
-        raw = last_path.read_text(encoding="utf-8").strip()
-        if not raw:
-            diag["reason"] = "offline_eval_last_empty"
-            return diag
-        report = json.loads(raw)
-        if not isinstance(report, dict):
-            diag["reason"] = "offline_eval_last_invalid_json"
+        report = _load_offline_eval_monitor_report(
+            offline_eval_last_path=offline_eval_last_path,
+            diag=diag,
+        )
+        if report is None:
             return diag
 
         try:
@@ -1545,12 +1652,7 @@ def _try_record_offline_eval_to_evolution_monitor(
             return diag
 
         window_end = str(report.get("window_end") or "").strip()
-        generation: int | None = None
-        if window_end and len(window_end) == 10 and window_end[4] == "-" and window_end[7] == "-":
-            try:
-                generation = int(window_end.replace("-", ""))
-            except (TypeError, ValueError, OverflowError):
-                generation = None
+        generation = _offline_eval_generation_from_window_end(window_end)
         if generation is None:
             diag["reason"] = "offline_eval_missing_window_end"
             return diag
@@ -1560,69 +1662,15 @@ def _try_record_offline_eval_to_evolution_monitor(
             diag["reason"] = "offline_eval_missing_results"
             return diag
 
-        def _pick_candidate_metrics(
-            trader_type: str,
-        ) -> tuple[dict[str, object] | None, dict[str, object]]:
-            pick_diag: dict[str, object] = {"picked": False, "reason": "", "horizon": None}
-            for h in [preferred_horizon, 60, 20, 5]:
-                key = f"{trader_type}__{int(h)}"
-                per = results.get(key)
-                if not isinstance(per, dict):
-                    continue
-                cand = per.get("candidate")
-                if not isinstance(cand, dict):
-                    continue
-                metrics = cand.get("metrics")
-                if not isinstance(metrics, dict):
-                    continue
-                if not bool(metrics.get("success", False)):
-                    pick_diag["picked"] = False
-                    pick_diag["reason"] = str(metrics.get("reason") or "candidate_failed")
-                    pick_diag["horizon"] = int(h)
-                    continue
-                pick_diag["picked"] = True
-                pick_diag["reason"] = ""
-                pick_diag["horizon"] = int(h)
-                return metrics, pick_diag
-            if not pick_diag.get("reason"):
-                pick_diag["reason"] = "candidate_metrics_not_found"
-            return None, pick_diag
-
-        recorded: list[str] = []
-        failures: dict[str, object] = {}
-
-        # 监控口径：fitness 取 sharpe_ratio（真实可回放）；缺失则回退 total_return。
-        for tt in [TraderType.STABLE, TraderType.TREND, TraderType.OPPORTUNISTIC, TraderType.EXPLORER]:
-            trader_key = tt.value
-            metrics, pick = _pick_candidate_metrics(trader_key)
-            if metrics is None:
-                failures[trader_key] = pick
-                continue
-
-            fitness_val = metrics.get("sharpe_ratio")
-            if fitness_val is None:
-                fitness_val = metrics.get("total_return")
-
-            record: dict[str, object] = {
-                "generation": int(generation),
-                "strategy_name": "trading_plan_signals",
-                "trader_type": trader_key,
-                "timestamp": str(report.get("generated_at") or ""),
-                "fitness": fitness_val,
-                "total_return": metrics.get("total_return"),
-                "sharpe_ratio": metrics.get("sharpe_ratio"),
-                "volatility": metrics.get("volatility"),
-                "max_drawdown": metrics.get("max_drawdown"),
-                "profit_factor": metrics.get("profit_factor"),
-                "win_rate": metrics.get("win_rate"),
-                "trade_count": metrics.get("trade_count"),
-                "source": "trading_plan_offline_eval_last",
-                "window_end": window_end,
-                "picked": pick,
-                "trace_id": trace_id,
-            }
-            evo.record_generation_performance(trader_key, int(generation), record)
-            recorded.append(trader_key)
+        recorded, failures = _record_offline_eval_monitor_results(
+            evo=evo,
+            report=report,
+            results=cast(Mapping[str, object], results),
+            generation=int(generation),
+            window_end=window_end,
+            preferred_horizon=int(preferred_horizon),
+            trace_id=trace_id,
+        )
 
         diag["recorded_trader_types"] = recorded
         if recorded:
