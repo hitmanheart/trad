@@ -12,7 +12,7 @@ from __future__ import annotations
 import importlib
 import json
 from collections.abc import Callable, Iterable
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 try:
     pa: object | None = importlib.import_module("pandera.pandas")
@@ -32,12 +32,26 @@ class _SeriesLike(Protocol):
     def apply(self, func: Callable[[object], object]) -> object: ...
 
 
+class _DataFrameItemLike(Protocol):
+    def __ge__(self, other: object) -> object: ...
+
+    def __le__(self, other: object) -> object: ...
+
+    def __eq__(self, other: object) -> object: ...  # type: ignore[override]
+
+    def apply(self, func: Callable[[object], object]) -> object: ...
+
+    def max(self, *args: object, **kwargs: object) -> object: ...
+
+    def min(self, *args: object, **kwargs: object) -> object: ...
+
+
 class _SchemaLike(Protocol):
     def validate(self, data: object, *, lazy: bool = False) -> object: ...
 
 
 class _DataFrameLike(Protocol):
-    def __getitem__(self, key: object) -> Any: ...
+    def __getitem__(self, key: object) -> _DataFrameItemLike: ...
 
 
 class _CheckFactoryLike(Protocol):

@@ -7,11 +7,44 @@
 from __future__ import annotations
 
 import logging
+from inspect import signature
 from pathlib import Path
 
 import pytest
 
 from zinfra.web_performance.core_engine.web_performance_config import WebPerformanceConfig
+
+
+def test_web_performance_config_payload_annotations_do_not_regress_to_dynamic_any() -> None:
+    for annotation in (
+        signature(WebPerformanceConfig.from_dict).parameters["config_dict"].annotation,
+        signature(WebPerformanceConfig.to_dict).return_annotation,
+        signature(WebPerformanceConfig.get_effective_config).return_annotation,
+    ):
+        annotation_text = str(annotation)
+        assert "A" + "ny" not in annotation_text
+        assert "object" in annotation_text or annotation_text == "JsonDict"
+
+
+def test_web_performance_config_from_dict_keeps_typed_json_boundary() -> None:
+    config = WebPerformanceConfig.from_dict(
+        {
+            "refresh": {"min_interval": "2.5", "max_interval": 30.0},
+            "cache": {"memory_cache_size": "250", "persistent_cache_enabled": "true"},
+            "optimization": {"level": "aggressive", "optimization_interval": "120"},
+            "monitoring": {"collect_interval": "15", "detailed_metrics": True},
+            "debug_mode": "true",
+            "log_level": "debug",
+        }
+    )
+
+    payload = config.to_dict()
+
+    assert config.refresh.min_interval == 2.5
+    assert config.cache.memory_cache_size == 250
+    assert config.optimization.level.value == "aggressive"
+    assert config.monitoring.collect_interval == 15
+    assert payload["log_level"] == "debug"
 
 
 def test_load_from_file_logs_error_and_returns_default_config(

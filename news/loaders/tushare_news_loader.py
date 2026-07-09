@@ -1,10 +1,10 @@
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol
 
 import pandas as pd
 import tushare as ts
 
-from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.analyzers.news_policy_baseloader import BaseNewsLoader, NewsItem, NewsRows
 from zinfra.config.secret_provider import get_secret_provider
 from zinfra.logging.log_config import get_logger
 
@@ -12,7 +12,8 @@ logger = get_logger(__name__)
 
 
 class _TushareProApi(Protocol):
-    def news(self, **kwargs: Any) -> pd.DataFrame | None: ...
+    def news(self, **kwargs: object) -> pd.DataFrame | None: ...
+
 
 TUSHARE_NEWS_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -26,6 +27,15 @@ TUSHARE_NEWS_RECOVERABLE_EXCEPTIONS = (
 
 def _resolve_tushare_token() -> str:
     return get_secret_provider().get_optional("TUSHARE_TOKEN", default="")
+
+
+def _int_or_default(value: object, default: int) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int)):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 class TushareNewsLoader(BaseNewsLoader):
@@ -65,8 +75,8 @@ class TushareNewsLoader(BaseNewsLoader):
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
-    ) -> list[dict[str, Any]]:
+        **kwargs: object,
+    ) -> NewsRows:
         """从Tushare Pro获取新闻数据
         :param start_date: 开始时间，格式 YYYY-MM-DD HH:MM:SS
         :param end_date: 结束时间，格式 YYYY-MM-DD HH:MM:SS
@@ -77,13 +87,13 @@ class TushareNewsLoader(BaseNewsLoader):
             logger.error("Tushare Pro API客户端未初始化，无法获取新闻数据")
             return []
 
-        src = kwargs.get("src", "sina")  # 默认来源为sina
-        limit = kwargs.get("limit", 100)
-        news_list: list[dict[str, Any]] = []
+        src = str(kwargs.get("src", "sina"))  # 默认来源为sina
+        limit = _int_or_default(kwargs.get("limit", 100), 100)
+        news_list: NewsRows = []
 
         try:
             # 构建查询参数
-            query_params = {
+            query_params: NewsItem = {
                 "src": src,
             }
 
@@ -112,7 +122,7 @@ class TushareNewsLoader(BaseNewsLoader):
                 # 格式化日期
                 date_val = self._format_date(row.get("datetime", row.get("pub_time", "")))
 
-                news_item = {
+                news_item: NewsItem = {
                     "date": date_val,
                     "title": str(row.get("title", "无标题")).strip(),
                     "content": str(row.get("content", row.get("summary", "无内容"))).strip(),
@@ -130,13 +140,15 @@ class TushareNewsLoader(BaseNewsLoader):
             logger.error("从Tushare Pro获取新闻数据失败? %s", e, exc_info=True)
             return []
 
-    def _format_date(self, date_str: str) -> str:
+    def _format_date(self, date_str: object) -> str:
         """格式化日期字符串
 
         :param date_str: 日期字符串
         :return: 格式化后的日期字符串 YYYY-MM-DD HH:MM:SS
         """
-        if not date_str or pd.isna(date_str):
+        if date_str is None:
+            return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        if isinstance(date_str, str) and not date_str:
             return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         try:
@@ -149,7 +161,7 @@ class TushareNewsLoader(BaseNewsLoader):
                 parsed_date = pd.to_datetime(date_str)
                 return parsed_date.strftime("%Y-%m-%d %H:%M:%S")
             # 如果是datetime对象
-            return pd.to_datetime(date_str).strftime("%Y-%m-%d %H:%M:%S")
+            return pd.to_datetime(str(date_str)).strftime("%Y-%m-%d %H:%M:%S")
         except (ValueError, TypeError) as e:
             logger.warning("日期格式化失败 %s, 原因: %s", date_str, e)
             return datetime.now().strftime("%Y-%m-%d %H:%M:%S")

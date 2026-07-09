@@ -30,7 +30,7 @@ class StrategyConfigManager:
         except FileNotFoundError:
             return {}
 
-    def update_strategy_config(self, config: Mapping[str, object]) -> None:
+    def update_strategy_config(self, config: Mapping[object, object]) -> None:
         """更新策略配置到YAML文件"""
         config_file = Path(self.config_path)
         config_file.parent.mkdir(parents=True, exist_ok=True)

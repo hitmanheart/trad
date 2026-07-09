@@ -12,10 +12,13 @@ Design constraints:
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import cast
 
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+JsonDict = dict[str, object]
 
 
 def _safe_float(x: object) -> float | None:
@@ -60,14 +63,14 @@ class FitnessScoreResult:
     score: float
     raw_score: float
     policy_version_id: str
-    breakdown: dict[str, Any] = field(default_factory=dict)
+    breakdown: JsonDict = field(default_factory=dict)
     reason: str = ""
 
 
 def compute_trading_fitness(
-    metrics: PerformanceMetrics | dict[str, Any] | None,
+    metrics: PerformanceMetrics | Mapping[str, object] | None,
     *,
-    data_quality: dict[str, Any] | None = None,
+    data_quality: Mapping[str, object] | None = None,
     policy: FitnessPolicyConfig | None = None,
 ) -> FitnessScoreResult:
     """Compute a unified trading fitness score.
@@ -101,7 +104,8 @@ def compute_trading_fitness(
     else:
         total_return = _safe_float(metrics.get("total_return"))
         sharpe = _safe_float(metrics.get("sharpe_ratio"))
-        max_dd_abs = _safe_float(abs(float(metrics.get("max_drawdown") or 0.0)))
+        max_dd_value = cast(str | bytes | bytearray | int | float, metrics.get("max_drawdown") or 0.0)
+        max_dd_abs = _safe_float(abs(float(max_dd_value)))
         win_rate = _safe_float(metrics.get("win_rate"))
         profit_factor = _safe_float(metrics.get("profit_factor"))
         vol = _safe_float(metrics.get("volatility"))
@@ -165,7 +169,7 @@ def compute_trading_fitness(
 
     score = float(raw * quality_multiplier)
 
-    breakdown: dict[str, Any] = {
+    breakdown: JsonDict = {
         "components": {
             "total_return": c_return,
             "sharpe_ratio": c_sharpe,

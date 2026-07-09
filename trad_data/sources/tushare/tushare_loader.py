@@ -3,7 +3,6 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
 from unittest.mock import Mock
 
 import pandas as pd
@@ -864,7 +863,7 @@ class TushareLoader(TushareLoaderHeavyMixin, BaseDataLoader):
             logger.debug("get_latest_prices: failed local stock_daily daily fast path: %s", exc)
 
         # 2) 回退：逐个 symbol 读取（会较慢）
-        rows: list[dict[str, Any]] = []
+        rows: list[dict[str, object]] = []
         for s in [str(x) for x in symbols]:
             try:
                 df = self.get_daily_data(s, start_date=None, end_date=None)

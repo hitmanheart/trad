@@ -17,7 +17,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, SupportsIndex, SupportsInt
+from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
 
 import numpy as np
 import pandas as pd
@@ -44,6 +44,28 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 
+class _MarketEnvDataManagerLike(Protocol):
+    def load_index_data(
+        self,
+        symbol: str,
+        *,
+        start_date: str,
+        end_date: str,
+        with_indicators: bool,
+    ) -> pd.DataFrame | None: ...
+
+
+class _MarketEnvServiceLike(Protocol):
+    config: object
+    _is_model_loaded: bool
+
+    def load_model(self, model_path: str, *, version: str) -> None: ...
+    def extract_market_features(self, *, index_data: pd.DataFrame, timestamp: datetime) -> object: ...
+    def is_model_trained(self) -> bool: ...
+    def _predict_with_model(self, features: object) -> object: ...
+    def _normalize_probability_distribution(self, value: object, *, preferred_env: object = None) -> object: ...
+
+
 def _int_or_default(value: object, default: int = 0) -> int:
     try:
         if not isinstance(value, (str, bytes, bytearray, SupportsInt, SupportsIndex)):
@@ -51,6 +73,19 @@ def _int_or_default(value: object, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return int(default)
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    try:
+        if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _coerce_trade_date_series(df: pd.DataFrame) -> pd.Series:
@@ -107,8 +142,8 @@ def _resolve_active_market_env_version_id() -> str:
 def _load_market_env_service_for_version(
     *,
     version_id: str | None,
-    cache: dict[str, object],
-) -> object:
+    cache: dict[str, _MarketEnvServiceLike],
+) -> _MarketEnvServiceLike:
     cache_key = str(version_id or "__missing_active_model__")
     if cache_key in cache:
         return cache[cache_key]
@@ -125,8 +160,9 @@ def _load_market_env_service_for_version(
             service.load_model(model_path, version=str(version_id))
         except READONLY_MARKET_ENV_EXCEPTIONS:
             pass
-    cache[cache_key] = service
-    return service
+    service_typed = cast(_MarketEnvServiceLike, service)
+    cache[cache_key] = service_typed
+    return service_typed
 
 
 def _build_market_env_preflight_summary(
@@ -246,8 +282,8 @@ def _resolve_fine_market_env_feature_frame(
     *,
     fine_map: dict[str, pd.DataFrame],
     broad_market_env_frame: pd.DataFrame | None,
-    market_env_data_manager: Any,
-    market_env_service: Any,
+    market_env_data_manager: object,
+    market_env_service: object,
     market_env_index_symbol: str,
     market_env_lookback_days: int,
     enable_market_env_raw_facts: bool = False,
@@ -278,8 +314,8 @@ def _resolve_fine_market_env_feature_frame(
         return fine_frame, fine_frame_diag
     return _build_market_env_feature_frame_for_symbol_map(
         symbol_map=fine_map,
-        data_manager=market_env_data_manager,
-        market_env_service=market_env_service,
+        data_manager=cast(_MarketEnvDataManagerLike, market_env_data_manager),
+        market_env_service=cast(_MarketEnvServiceLike, market_env_service),
         index_symbol=str(market_env_index_symbol),
         lookback_days=int(market_env_lookback_days),
         enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
@@ -289,7 +325,7 @@ def _resolve_fine_market_env_feature_frame(
 
 def _predict_market_env_feature_row(
     *,
-    market_env_service: Any,
+    market_env_service: _MarketEnvServiceLike,
     index_window: pd.DataFrame,
     timestamp: datetime,
 ) -> dict[str, float]:
@@ -299,6 +335,7 @@ def _predict_market_env_feature_row(
         build_market_env_axis_probability_read,
         build_market_env_probability_observation_features,
     )
+    from share.types.market_environment_types import MarketEnvironment, TrendDirection, VolatilityState
 
     default_row = _build_market_env_default_feature_row()
     try:
@@ -311,29 +348,32 @@ def _predict_market_env_feature_row(
             and bool(market_env_service.is_model_trained())
         ):
             return dict(default_row)
-        prediction_result = market_env_service._predict_with_model(features)  # noqa: SLF001
-        probability_distribution = market_env_service._normalize_probability_distribution(  # noqa: SLF001
-            prediction_result.get("probability_distribution"),
-            preferred_env=prediction_result.get("environment"),
+        prediction_result = _dict_or_empty(market_env_service._predict_with_model(features))  # noqa: SLF001
+        probability_distribution = cast(
+            dict[MarketEnvironment, float],
+            market_env_service._normalize_probability_distribution(  # noqa: SLF001
+                prediction_result.get("probability_distribution"),
+                preferred_env=prediction_result.get("environment"),
+            ),
         )
         probability_distribution_payload = {
             str(getattr(env, "value", env)): float(prob)
             for env, prob in dict(probability_distribution or {}).items()
         }
-        axis_read = build_market_env_axis_probability_read(probability_distribution_payload)
+        axis_read = build_market_env_axis_probability_read(cast(Mapping[object, object], probability_distribution_payload))
         state = MarketEnvJudgeOutputContract(
-            environment=prediction_result["environment"],
-            confidence=float(axis_read.get("probability_combined_confidence") or 0.0),
+            environment=cast(MarketEnvironment, prediction_result["environment"]),
+            confidence=_float_or_default(axis_read.get("probability_combined_confidence"), 0.0),
             probability_distribution=probability_distribution,
-            volatility_state=prediction_result["volatility_state"],
-            trend_direction=prediction_result["trend_direction"],
-            trend_strength=float(prediction_result["trend_strength"]),
+            volatility_state=cast(VolatilityState, prediction_result["volatility_state"]),
+            trend_direction=cast(TrendDirection, prediction_result["trend_direction"]),
+            trend_strength=_float_or_default(prediction_result.get("trend_strength"), 0.0),
             timestamp=timestamp,
-            processing_time_ms=float(prediction_result.get("processing_time_ms") or 0.0),
+            processing_time_ms=_float_or_default(prediction_result.get("processing_time_ms"), 0.0),
             model_version=getattr(getattr(market_env_service, "config", None), "model_version", None),
         )
         values = build_market_env_probability_observation_features(
-            probability_distribution=probability_distribution_payload,
+            probability_distribution=cast(Mapping[object, object], probability_distribution_payload),
             market_env_confidence=float(state.confidence),
             market_trend_direction=getattr(state.trend_direction, "value", str(state.trend_direction)),
             market_volatility_state=getattr(state.volatility_state, "value", str(state.volatility_state)),
@@ -397,7 +437,7 @@ def _ensure_market_env_probability_feature_columns(frame: pd.DataFrame) -> pd.Da
             else None
         )
         values = build_market_env_probability_observation_features(
-            probability_distribution=distribution,
+            probability_distribution=cast(Mapping[object, object] | None, distribution),
             market_env_confidence=row.get("market_env_confidence"),
             market_trend_direction=row.get("market_trend_direction"),
             market_volatility_state=row.get("market_volatility_state"),
@@ -543,7 +583,7 @@ def _attach_raw_breadth_features(
 
 def _load_raw_market_feature_frame(
     *,
-    data_manager: Any,
+    data_manager: _MarketEnvDataManagerLike,
     index_symbol: str,
     start_date: str,
     end_date: str,
@@ -590,7 +630,7 @@ def _attach_raw_market_features(
 def _build_market_env_feature_frame(
     *,
     index_df: pd.DataFrame,
-    market_env_service: Any,
+    market_env_service: _MarketEnvServiceLike,
     lookback_days: int,
 ) -> tuple[pd.DataFrame, JsonDict]:
     work = index_df.copy()
@@ -614,7 +654,7 @@ def _build_market_env_feature_frame(
     lookback = max(20, int(lookback_days))
     default_row = _build_market_env_default_feature_row()
     active_version_id = _resolve_active_market_env_version_id()
-    service_cache: dict[str, object] = {}
+    service_cache: dict[str, _MarketEnvServiceLike] = {}
     active_service = _load_market_env_service_for_version(
         version_id=active_version_id or None,
         cache=service_cache,
@@ -765,13 +805,15 @@ def _attach_market_env_feature_frame_to_symbol_map(
 def _build_market_env_feature_frame_for_symbol_map(
     *,
     symbol_map: dict[str, pd.DataFrame],
-    data_manager: Any,
-    market_env_service: Any,
+    data_manager: object,
+    market_env_service: object,
     index_symbol: str,
     lookback_days: int,
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
 ) -> tuple[pd.DataFrame, JsonDict]:
+    data_manager_typed = cast(_MarketEnvDataManagerLike, data_manager)
+    market_env_service_typed = cast(_MarketEnvServiceLike, market_env_service)
     raw_fact_mode = bool(enable_market_env_raw_facts or enable_market_env_raw_breadth)
     valid_frames = [
         df for df in (symbol_map or {}).values() if isinstance(df, pd.DataFrame) and not df.empty
@@ -786,7 +828,7 @@ def _build_market_env_feature_frame_for_symbol_map(
     if bool(raw_fact_mode):
         try:
             raw_market_frame = _load_raw_market_feature_frame(
-                data_manager=data_manager,
+                data_manager=data_manager_typed,
                 index_symbol=str(index_symbol),
                 start_date=str(start_date),
                 end_date=str(end_date),
@@ -828,7 +870,7 @@ def _build_market_env_feature_frame_for_symbol_map(
                 "feature_trade_date_max": str(cached_frame.index.max().date()) if len(cached_frame.index) else "",
                 **dict(cache_diag),
             }
-    idx = data_manager.load_index_data(
+    idx = data_manager_typed.load_index_data(
         str(index_symbol),
         start_date=str(start_date),
         end_date=str(end_date),
@@ -843,7 +885,7 @@ def _build_market_env_feature_frame_for_symbol_map(
         }
     frame, frame_diag = _build_market_env_feature_frame(
         index_df=idx,
-        market_env_service=market_env_service,
+        market_env_service=market_env_service_typed,
         lookback_days=int(lookback_days),
     )
     if bool(raw_fact_mode):

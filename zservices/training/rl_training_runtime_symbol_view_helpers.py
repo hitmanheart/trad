@@ -8,12 +8,17 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping
-from typing import Any
+from datetime import date, datetime
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
 
 JsonDict = dict[str, object]
+
+
+class _LoggerLike(Protocol):
+    def warning(self, msg: str, *args: object) -> None: ...
 
 
 def _as_dict(value: object) -> JsonDict:
@@ -29,6 +34,17 @@ def _safe_float(value: object) -> float:
         return 0.0
 
 
+def _timestamp_or_none(value: object) -> pd.Timestamp | None:
+    if value is None:
+        return None
+    if not isinstance(value, str | int | float | date | datetime | np.datetime64 | pd.Timestamp):
+        return None
+    try:
+        return pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return None
+
+
 class _SeatSymbolRuntimeView:
     """Seat-native per-symbol view used by _SeatPortfolioEnv."""
 
@@ -39,10 +55,10 @@ class _SeatSymbolRuntimeView:
         data: pd.DataFrame,
         window_size: int,
         enable_fundamental: bool,
-        fundamental_analyzer: Any | None,
+        fundamental_analyzer: object | None,
         fundamental_feature_names: list[str],
         diagnostic_exceptions: tuple[type[BaseException], ...],
-        logger: Any,
+        logger: _LoggerLike,
     ) -> None:
         self.symbol = str(symbol)
         self.data = data.copy() if isinstance(data, pd.DataFrame) else pd.DataFrame()
@@ -54,10 +70,20 @@ class _SeatSymbolRuntimeView:
             if self.enable_fundamental and self.fundamental_analyzer is not None
             else []
         )
-        self.risk_manager = None
+        self.risk_manager: object | None = None
         self.risk_params: JsonDict = {}
         self.risk_manager_runtime_state_status = "unknown"
-        self.risk_manager_runtime_state_error = None
+        self.risk_manager_runtime_state_error: object | None = None
+        self._seat_runtime_risk_meta: JsonDict = {}
+        self._seat_cached_open_values: object = None
+        self._seat_cached_high_values: object = None
+        self._seat_cached_low_values: object = None
+        self._seat_cached_close_values: object = None
+        self._seat_cached_date_values: object = None
+        self._seat_cached_volume_values: object = None
+        self._seat_cached_market_state_matrix: object = None
+        self._seat_cached_market_feature_names: object = None
+        self._seat_fast_views_ready = False
         self._fundamental_cache: dict[str, tuple[np.ndarray, float]] = {}
         self._diagnostic_exceptions = diagnostic_exceptions
         self._logger = logger
@@ -78,18 +104,25 @@ class _SeatSymbolRuntimeView:
 
     def _get_fundamental_analysis_for_trade_date(
         self,
-        trade_date: Any | None = None,
+        trade_date: object | None = None,
     ) -> Mapping[str, object] | None:
         if not self.enable_fundamental or self.fundamental_analyzer is None:
             return None
+        analyzer = self.fundamental_analyzer
+        comprehensive_analysis = getattr(analyzer, "comprehensive_analysis", None)
+        if not callable(comprehensive_analysis):
+            return None
         try:
             if trade_date is not None:
-                result = self.fundamental_analyzer.comprehensive_analysis(
+                trade_ts = _timestamp_or_none(trade_date)
+                if trade_ts is None:
+                    return None
+                result = comprehensive_analysis(
                     self.symbol,
-                    pd.Timestamp(trade_date).strftime("%Y-%m-%d"),
+                    trade_ts.strftime("%Y-%m-%d"),
                 )
             else:
-                result = self.fundamental_analyzer.comprehensive_analysis(self.symbol)
+                result = comprehensive_analysis(self.symbol)
             payload = _as_dict(result)
             return payload if payload else None
         except self._diagnostic_exceptions as exc:
@@ -98,16 +131,14 @@ class _SeatSymbolRuntimeView:
 
     def _get_fundamental_features_for_trade_date(
         self,
-        trade_date: Any | None = None,
+        trade_date: object | None = None,
     ) -> np.ndarray:
         if not self.enable_fundamental:
             return np.zeros(len(self.fundamental_features), dtype=float)
         cache_date = "latest"
         if trade_date is not None:
-            try:
-                cache_date = pd.Timestamp(trade_date).strftime("%Y%m%d")
-            except (TypeError, ValueError):
-                cache_date = "latest"
+            trade_ts = _timestamp_or_none(trade_date)
+            cache_date = trade_ts.strftime("%Y%m%d") if trade_ts is not None else "latest"
         cache_key = f"fundamental_{self.symbol}_{cache_date}"
         now = time.time()
         cached = self._fundamental_cache.get(cache_key)

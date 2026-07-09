@@ -9,8 +9,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypedDict, cast
+from typing import Literal, TypedDict, cast
 
 from share.contracts.model_version_contracts import (
     DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION,
@@ -36,6 +37,7 @@ _ADJUSTMENT_STATUSES = {
     "final_applied_formal",
     "failed_closed_to_baseline",
 }
+JsonDict = dict[str, object]
 
 _RISK_LEVEL_BY_VALUE: dict[str, DistributionRiskLevel] = {
     "low": "low",
@@ -99,8 +101,8 @@ class DistributionRiskFactDict(TypedDict, total=False):
     research_only: bool
     formal_use_allowed: bool
     usage_boundary: DistributionUsageBoundary
-    metadata: dict[str, Any]
-    diagnostics: dict[str, Any]
+    metadata: JsonDict
+    diagnostics: JsonDict
 
 
 class DistributionPlanAdjustmentDict(TypedDict, total=False):
@@ -114,11 +116,21 @@ class DistributionPlanAdjustmentDict(TypedDict, total=False):
     dragon_tiger_data_ready: bool
     adjusted_symbols: list[str]
     blocked_symbols: list[str]
-    diff_summary: dict[str, Any]
+    diff_summary: JsonDict
     reason_summary: list[str]
-    risk_snapshot: dict[str, Any]
+    risk_snapshot: JsonDict
     usage_boundary: DistributionUsageBoundary
-    metadata: dict[str, Any]
+    metadata: JsonDict
+
+
+def _object_dict(value: object) -> JsonDict:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return {}
+
+
+def _object_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _coerce_optional_float(value: object) -> float | None:
@@ -169,9 +181,9 @@ def _coerce_adjustment_status(value: object) -> DistributionAdjustmentStatus:
 
 
 def _coerce_source_dates(value: object) -> DistributionRiskSourceDatesDict:
-    if not isinstance(value, dict):
+    if not isinstance(value, Mapping):
         return {}
-    return cast(DistributionRiskSourceDatesDict, dict(value))
+    return cast(DistributionRiskSourceDatesDict, _object_dict(value))
 
 
 def _empty_source_dates() -> DistributionRiskSourceDatesDict:
@@ -193,7 +205,7 @@ class DistributionRiskFact:
     source_dates: DistributionRiskSourceDatesDict = field(default_factory=_empty_source_dates)
     data_freshness: int | None = None
     usage_boundary: DistributionUsageBoundary = "facts_only"
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
     schema_version: str = DISTRIBUTION_RISK_FACT_SCHEMA_VERSION
 
     def to_dict(self) -> DistributionRiskFactDict:
@@ -212,12 +224,12 @@ class DistributionRiskFact:
             "source_dates": cast(DistributionRiskSourceDatesDict, dict(self.source_dates)),
             "data_freshness": self.data_freshness,
             "usage_boundary": self.usage_boundary,
-            "metadata": dict(self.metadata),
+            "metadata": _object_dict(self.metadata),
         }
 
     @classmethod
-    def from_dict(cls, payload: dict[str, Any] | None) -> DistributionRiskFact:
-        data = dict(payload or {})
+    def from_dict(cls, payload: Mapping[str, object] | None) -> DistributionRiskFact:
+        data = _object_dict(payload)
         return cls(
             schema_version=str(data.get("schema_version") or DISTRIBUTION_RISK_FACT_SCHEMA_VERSION),
             as_of_date=str(data.get("as_of_date") or ""),
@@ -229,14 +241,14 @@ class DistributionRiskFact:
             structure_distribution_risk_score=_coerce_optional_float(data.get("structure_distribution_risk_score")),
             dragon_tiger_sell_pressure_score=_coerce_optional_float(data.get("dragon_tiger_sell_pressure_score")),
             market_confirmation_score=_coerce_optional_float(data.get("market_confirmation_score")),
-            hit_reasons=[str(item) for item in (data.get("hit_reasons") or []) if str(item).strip()],
+            hit_reasons=[str(item) for item in _object_list(data.get("hit_reasons")) if str(item).strip()],
             source_dates=_coerce_source_dates(data.get("source_dates")),
             data_freshness=_coerce_int(data.get("data_freshness")),
             usage_boundary=_coerce_usage_boundary(
                 data.get("usage_boundary"),
                 default="facts_only",
             ),
-            metadata=dict(data.get("metadata") or {}) if isinstance(data.get("metadata"), dict) else {},
+            metadata=_object_dict(data.get("metadata")),
         )
 
     def validate_minimal(self) -> list[str]:
@@ -282,11 +294,11 @@ class DistributionPlanAdjustment:
     final_plan_path: str = ""
     adjusted_symbols: list[str] = field(default_factory=list)
     blocked_symbols: list[str] = field(default_factory=list)
-    diff_summary: dict[str, Any] = field(default_factory=dict)
+    diff_summary: JsonDict = field(default_factory=dict)
     reason_summary: list[str] = field(default_factory=list)
-    risk_snapshot: dict[str, Any] = field(default_factory=dict)
+    risk_snapshot: JsonDict = field(default_factory=dict)
     usage_boundary: DistributionUsageBoundary = "research_only"
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
     schema_version: str = DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION
 
     def to_dict(self) -> DistributionPlanAdjustmentDict:
@@ -301,16 +313,16 @@ class DistributionPlanAdjustment:
             "dragon_tiger_data_ready": bool(self.dragon_tiger_data_ready),
             "adjusted_symbols": [str(item) for item in self.adjusted_symbols],
             "blocked_symbols": [str(item) for item in self.blocked_symbols],
-            "diff_summary": dict(self.diff_summary),
+            "diff_summary": _object_dict(self.diff_summary),
             "reason_summary": [str(item) for item in self.reason_summary],
-            "risk_snapshot": dict(self.risk_snapshot),
+            "risk_snapshot": _object_dict(self.risk_snapshot),
             "usage_boundary": self.usage_boundary,
-            "metadata": dict(self.metadata),
+            "metadata": _object_dict(self.metadata),
         }
 
     @classmethod
-    def from_dict(cls, payload: dict[str, Any] | None) -> DistributionPlanAdjustment:
-        data = dict(payload or {})
+    def from_dict(cls, payload: Mapping[str, object] | None) -> DistributionPlanAdjustment:
+        data = _object_dict(payload)
         return cls(
             schema_version=str(data.get("schema_version") or DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION),
             as_of_date=str(data.get("as_of_date") or ""),
@@ -324,16 +336,16 @@ class DistributionPlanAdjustment:
             adjustment_status=_coerce_adjustment_status(data.get("adjustment_status")),
             generated_at=str(data.get("generated_at") or ""),
             dragon_tiger_data_ready=bool(data.get("dragon_tiger_data_ready")),
-            adjusted_symbols=[str(item) for item in (data.get("adjusted_symbols") or []) if str(item).strip()],
-            blocked_symbols=[str(item) for item in (data.get("blocked_symbols") or []) if str(item).strip()],
-            diff_summary=dict(data.get("diff_summary") or {}) if isinstance(data.get("diff_summary"), dict) else {},
-            reason_summary=[str(item) for item in (data.get("reason_summary") or []) if str(item).strip()],
-            risk_snapshot=dict(data.get("risk_snapshot") or {}) if isinstance(data.get("risk_snapshot"), dict) else {},
+            adjusted_symbols=[str(item) for item in _object_list(data.get("adjusted_symbols")) if str(item).strip()],
+            blocked_symbols=[str(item) for item in _object_list(data.get("blocked_symbols")) if str(item).strip()],
+            diff_summary=_object_dict(data.get("diff_summary")),
+            reason_summary=[str(item) for item in _object_list(data.get("reason_summary")) if str(item).strip()],
+            risk_snapshot=_object_dict(data.get("risk_snapshot")),
             usage_boundary=_coerce_usage_boundary(
                 data.get("usage_boundary"),
                 default="research_only",
             ),
-            metadata=dict(data.get("metadata") or {}) if isinstance(data.get("metadata"), dict) else {},
+            metadata=_object_dict(data.get("metadata")),
         )
 
     def validate_minimal(self) -> list[str]:

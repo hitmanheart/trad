@@ -10,7 +10,8 @@
 - 它们在当前项目中的正式含义，都是 `EvolutionMonitorService` 对应的策略监控只读链。
 """
 
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, TypedDict
 
 import streamlit as st
 
@@ -67,6 +68,13 @@ _MONITOR_STATUS_LABELS: dict[str, str] = {
     "failed": "失败",
     "error": "错误",
 }
+
+
+class MetricGridRow(TypedDict):
+    label: str
+    value: str
+    delta: str | int | float | None
+    help: str
 
 
 def _humanize_monitor_status(value: object) -> str:
@@ -261,7 +269,7 @@ class EvolutionMonitoringPage(ZBasePage):
             active_tribes_count = len(active_tribes) if isinstance(active_tribes, (list, tuple, set)) else 0
 
             # Data-driven metrics (no random/demo values). Delta is optional; keep it explicit for UI contracts.
-            overview_metrics_data = [
+            overview_metrics_data: list[MetricGridRow] = [
                 {
                     "label": "总代数",
                     "value": str(total_generations),
@@ -351,7 +359,7 @@ class EvolutionMonitoringPage(ZBasePage):
                 st.info(f"纸面反馈快照缺失：{paper_feedback.get('path')}")
                 return
 
-            metrics_data = [
+            metrics_data: list[MetricGridRow] = [
                 {
                     "label": "窗口终点",
                     "value": str(paper_feedback.get("window_end") or "N/A"),
@@ -541,7 +549,7 @@ class EvolutionMonitoringPage(ZBasePage):
     def _render_metrics_grid(
         self,
         title: str | None,
-        metrics_data: list[dict[str, Any]],
+        metrics_data: Sequence[Mapping[str, object]],
         num_columns: int = 2,
     ) -> None:
         """渲染指标网格
@@ -559,10 +567,10 @@ class EvolutionMonitoringPage(ZBasePage):
             with cols[i % num_columns]:
                 delta = metric.get("delta", "")
                 st.metric(
-                    label=metric["label"],
-                    value=metric["value"],
-                    delta=delta if delta else None,
-                    help=metric.get("help", ""),
+                    label=str(metric.get("label", "")),
+                    value=str(metric.get("value", "")),
+                    delta=delta if isinstance(delta, (str, int, float)) and delta else None,
+                    help=str(metric.get("help", "")),
                 )
 
 

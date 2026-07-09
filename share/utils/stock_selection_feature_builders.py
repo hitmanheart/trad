@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Mapping
-from typing import Any, SupportsFloat, SupportsIndex
+from collections.abc import Callable, Mapping
+from typing import SupportsFloat, SupportsIndex, cast
 
 import numpy as np
 import pandas as pd
@@ -966,11 +966,15 @@ def build_stock_selection_features_v11_1_energy_profile_candidate(
 
 
 def build_stock_selection_features_v11_1_energy_profile_trader_specific(
-    **kwargs: Any,
+    **kwargs: object,
 ) -> dict[str, float] | None:
     """v11.1 formal surface; per-trader enable/disable is handled by feature scope."""
 
-    return build_stock_selection_features_v11_1_energy_profile_candidate(**kwargs)
+    builder = cast(
+        Callable[..., dict[str, float] | None],
+        build_stock_selection_features_v11_1_energy_profile_candidate,
+    )
+    return builder(**kwargs)
 
 
 __all__ = [

@@ -15,9 +15,9 @@ Author: System Architecture
 Date: 2025-10-12
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 
 
 @dataclass(frozen=True)
@@ -56,7 +56,7 @@ class ValidationResult:
     # 详细信息
     validation_time: datetime = field(default_factory=datetime.utcnow)
     validator_name: str | None = None
-    context: dict[str, Any] = field(default_factory=dict)
+    context: dict[str, object] = field(default_factory=dict)
 
     # 性能信息
     validation_duration_ms: float | None = None
@@ -83,10 +83,10 @@ class ValidationResult:
     def create_valid(
         cls,
         validator_name: str | None = None,
-        context: dict[str, Any] | None = None,
+        context: Mapping[str, object] | None = None,
     ) -> "ValidationResult":
         """创建有效的验证结果"""
-        return cls(is_valid=True, validator_name=validator_name, context=context or {})
+        return cls(is_valid=True, validator_name=validator_name, context=dict(context or {}))
 
     @classmethod
     def create_invalid(
@@ -94,7 +94,7 @@ class ValidationResult:
         errors: list[str],
         warnings: list[str] | None = None,
         validator_name: str | None = None,
-        context: dict[str, Any] | None = None,
+        context: Mapping[str, object] | None = None,
     ) -> "ValidationResult":
         """创建无效的验证结果"""
         return cls(
@@ -102,10 +102,10 @@ class ValidationResult:
             errors=errors,
             warnings=warnings or [],
             validator_name=validator_name,
-            context=context or {},
+            context=dict(context or {}),
         )
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, object]:
         """转换为字典格式"""
         return {
             "is_valid": self.is_valid,

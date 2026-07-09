@@ -8,9 +8,10 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
 
 from share.types.business_types import TraderType
+
+JsonDict = dict[str, object]
 
 
 class RewardFunctionType(Enum):
@@ -33,8 +34,8 @@ class RewardFunctionConfig:
 
     name: str
     function_type: RewardFunctionType
-    reward_registry: dict[str, Any] = field(default_factory=dict)
-    parameters: dict[str, Any] | None = None
+    reward_registry: JsonDict = field(default_factory=dict)
+    parameters: JsonDict | None = None
     enabled: bool = True
     trader_types: list[TraderType] | None = None  # None表示适用于所有类型
     description: str | None = None
@@ -51,8 +52,8 @@ class RewardCalculationContext:
 
     trader_type: TraderType
     performance_metrics: dict[str, float]
-    historical_data: dict[str, Any] | None = None
-    metadata: dict[str, Any] | None = None
+    historical_data: JsonDict | None = None
+    metadata: JsonDict | None = None
 
     def __post_init__(self) -> None:
         if self.historical_data is None:
@@ -71,7 +72,7 @@ class RewardResult:
     weighted_value: float | None = None
     confidence: float = 1.0  # 添加confidence字段，默认为1.0
     components: dict[str, float] | None = None  # 添加components字段用于详细分解
-    metadata: dict[str, Any] | None = None
+    metadata: JsonDict | None = None
 
     def __post_init__(self) -> None:
         if self.weighted_value is None:

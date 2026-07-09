@@ -9,12 +9,29 @@
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import TypedDict
 
 from zinfra.base.audit import audit_logger, generate_trace_id
+
+JsonDict = dict[str, object]
+
+
+class ConsistencyReportDetail(TypedDict):
+    required_columns: list[str]
+    consistency_level: str
+    validation_rules_count: int
+
+
+class ConsistencyReport(TypedDict):
+    timestamp: str
+    registered_standards: int
+    service_mappings: int
+    details: dict[str, ConsistencyReportDetail]
+    trace_id: str
 
 
 class DataType(Enum):
@@ -32,7 +49,7 @@ class DataStandard:
 
     data_type: DataType
     required_columns: list[str]
-    validation_rules: dict[str, Any]
+    validation_rules: JsonDict
     consistency_level: str = "standard"  # strict, standard, loose
 
 
@@ -54,12 +71,12 @@ class DataConsistencyManager:
     def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self._data_standards: dict[DataType, DataStandard] = {}
-        self._service_type_mappings: dict[str, dict[str, Any]] = {}
+        self._service_type_mappings: dict[str, JsonDict] = {}
 
     def check_consistency(
         self,
         data_type: DataType,
-        data_samples: dict[str, Any],
+        data_samples: Mapping[str, object],
         trace_id: str | None = None,
     ) -> ConsistencyCheckResult:
         """检查数据一致性"""
@@ -88,6 +105,8 @@ class DataConsistencyManager:
         standard = self._get_data_standard(data_type)
         if standard:
             for service_name, data in data_samples.items():
+                if not isinstance(data, Mapping):
+                    continue
                 service_issues = self._validate_against_standard(data, standard, service_name)
                 issues.extend(service_issues)
 
@@ -117,7 +136,7 @@ class DataConsistencyManager:
 
     def _validate_against_standard(
         self,
-        data: dict[str, Any],
+        data: Mapping[str, object],
         standard: DataStandard,
         service_name: str,
     ) -> list[str]:
@@ -138,7 +157,7 @@ class DataConsistencyManager:
 
     def _apply_validation_rule(
         self,
-        data: dict[str, Any],
+        data: Mapping[str, object],
         rule_name: str,
         rule_config: object,
     ) -> bool:
@@ -160,12 +179,12 @@ class DataConsistencyManager:
         self,
         data_types: list[DataType] | None = None,
         trace_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> ConsistencyReport:
         """获取一致性报告"""
         if trace_id is None:
             trace_id = generate_trace_id()
 
-        report: dict[str, Any] = {
+        report: ConsistencyReport = {
             "timestamp": datetime.now().isoformat(),
             "registered_standards": len(self._data_standards),
             "service_mappings": len(self._service_type_mappings),

@@ -6,9 +6,17 @@
 
 from __future__ import annotations
 
+from typing import get_type_hints
+
 import pytest
 
-from zinfra.di.container import Container, DependencyResolutionError, LifecycleScope
+from zinfra.di.container import (
+    Container,
+    ContainerDiagnostics,
+    DependencyResolutionError,
+    LifecycleScope,
+    RegistrationInfo,
+)
 
 
 class _Dummy:
@@ -77,3 +85,18 @@ def test_register_callable_by_string_key_singleton_returns_same_instance() -> No
     b: _Dummy = c.resolve("dummy_string_singleton")
     assert a is b
     assert a.value == 9
+
+
+def test_container_diagnostics_annotations_do_not_regress() -> None:
+    registration_hints = get_type_hints(Container.get_registrations)
+    diagnostics_hints = get_type_hints(Container.get_diagnostics)
+
+    assert registration_hints["return"] == list[RegistrationInfo]
+    assert diagnostics_hints["return"] is ContainerDiagnostics
+
+    container = Container()
+    container.register_instance("demo", _Dummy(), allow_override=True)
+
+    diagnostics = container.get_diagnostics()
+    assert diagnostics["registrations_count"] == 1
+    assert diagnostics["singletons_count"] == 1

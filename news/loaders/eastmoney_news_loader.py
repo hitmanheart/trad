@@ -5,12 +5,11 @@
 """
 
 from datetime import datetime
-from typing import Any
 
 import akshare as ak
 import pandas as pd
 
-from news.loaders.base_news_loader import BaseNewsLoader
+from news.loaders.base_news_loader import BaseNewsLoader, NewsItem, NewsRows
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
@@ -23,6 +22,15 @@ NEWS_LOADER_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+def _int_or_default(value: object, default: int) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int)):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 class EastMoneyNewsLoader(BaseNewsLoader):
@@ -40,12 +48,12 @@ class EastMoneyNewsLoader(BaseNewsLoader):
 
     def fetch_news_data(
         self,
-        symbol: str | None = None,
-        start_date: str | None = None,
-        end_date: str | None = None,
-        limit: int = 50,
-        **kwargs: Any,
-    ) -> list[dict[str, Any]]:
+        symbol: object | None = None,
+        start_date: object | None = None,
+        end_date: object | None = None,
+        limit: object = 50,
+        **kwargs: object,
+    ) -> NewsRows:
         """获取指定股票的新闻数据
 
         Args:
@@ -56,22 +64,25 @@ class EastMoneyNewsLoader(BaseNewsLoader):
             **kwargs: 其他参数
 
         Returns:
-            List[Dict[str, Any]]: 新闻数据列表
+            NewsRows: 新闻数据列表
 
         """
-        news_list: list[dict[str, Any]] = []
+        news_list: NewsRows = []
+        symbol_value = str(symbol) if symbol is not None else None
+        limit_value = _int_or_default(limit, 50)
+        _ = kwargs
 
         try:
             # 使用AkShare获取东方财富新闻数据
-            df = ak.stock_news_em(symbol=symbol)
+            df = ak.stock_news_em(symbol=symbol_value)
 
             if df is None or df.empty:
-                logger.warning("未获取到股票 %s 的新闻数据", symbol)
+                logger.warning("未获取到股票 %s 的新闻数据", symbol_value)
                 return news_list
 
             # 限制数据条数
-            if limit and len(df) > limit:
-                df = df.head(limit)
+            if limit_value and len(df) > limit_value:
+                df = df.head(limit_value)
 
             # 转换数据格式
             for _, row in df.iterrows():
@@ -92,14 +103,14 @@ class EastMoneyNewsLoader(BaseNewsLoader):
                         except (TypeError, ValueError, AttributeError):
                             pub_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-                    news_item = {
+                    news_item: NewsItem = {
                         "date": pub_time,
                         "title": str(row.get("新闻标题", "")),
                         "content": str(row.get("新闻内容", "")),
                         "source": self.source_name,
                         "source_weight": self.source_weight,
                         "category": self.category,
-                        "symbol": symbol,
+                        "symbol": symbol_value,
                         "importance": 3,  # 默认重要性
                         "keywords": [],
                     }
@@ -121,8 +132,8 @@ class EastMoneyNewsLoader(BaseNewsLoader):
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
-    ) -> list[dict[str, Any]]:
+        **kwargs: object,
+    ) -> NewsRows:
         """获取最新的新闻数据，实现BaseNewsLoader的抽象方法
 
         Args:
@@ -131,12 +142,12 @@ class EastMoneyNewsLoader(BaseNewsLoader):
             **kwargs: 其他参数，如limit等
 
         Returns:
-            List[Dict[str, Any]]: 新闻列表
+            NewsRows: 新闻列表
 
         """
         # 默认获取市场整体新闻，使用热门股票代码
         symbol = str(kwargs.get("symbol", "000001"))  # 默认使用平安银行
-        limit = int(kwargs.pop("limit", 50))
+        limit = _int_or_default(kwargs.pop("limit", 50), 50)
         kwargs.pop("symbol", None)
 
         return self.fetch_news_data(

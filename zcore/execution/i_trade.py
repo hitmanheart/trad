@@ -1,8 +1,7 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any
 
-from .i_order import IOrder
+from .i_order import IOrder, JsonDict
 
 
 class ITrade(ABC):
@@ -25,7 +24,7 @@ class ITrade(ABC):
         trade_id: str | None = None,
         fees: float | None = None,
         slippage: float | None = None,
-        tags: dict[str, Any] | None = None,
+        tags: JsonDict | None = None,
     ) -> None:
         """初始化成交
         Args:
@@ -41,7 +40,7 @@ class ITrade(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """将成交转换为字典"""
         raise NotImplementedError
 

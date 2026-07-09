@@ -22,7 +22,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
 
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
@@ -134,7 +134,7 @@ class _TaskRequestScheduler(Protocol):
         priority: TaskPriority = TaskPriority.NORMAL,
         depends_on: list[str] | None = None,
         metadata: dict[str, object] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> str: ...
 
     def _create_daily_workflow(

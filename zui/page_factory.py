@@ -3,7 +3,7 @@
 import importlib
 import traceback
 from collections.abc import Callable
-from typing import Any
+from typing import cast
 
 import streamlit as st
 
@@ -24,8 +24,10 @@ PAGE_FACTORY_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
+PageRender = Callable[[], object]
 
-class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
+
+class PageFactory(SingletonFactory[PageRender], ExtendedPageFactory):
     """Page Factory - Register and manage sub-components
 
     Inherits SingletonFactory to provide standard singleton pattern with thread-safe implementation.
@@ -34,13 +36,13 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
     def __init__(self) -> None:
         """Initialize factory"""
         super().__init__(name="page_factory")
-        self._pages: dict[str, Callable[[], Any]] = {}
+        self._pages: dict[str, PageRender] = {}
         self._current_page: str | None = None
         self._sub_components: dict[str, list[SubPageComponent]] = {}
         self._lazy_loaded: set[str] = set()
         self._initialize_pages()
 
-    def _create_instance(self, **kwargs) -> Callable[[], Any]:
+    def _create_instance(self, **kwargs) -> PageRender:
         """Create page render function instance
 
         Args:
@@ -142,7 +144,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             func_name: Function name to import (e.g., 'render_system_overview')
         """
 
-        def lazy_loader():
+        def lazy_loader() -> PageRender:
             """Lazy loader that imports the module only when called"""
             try:
                 logger.debug("Lazy loading page: %s from %s.%s", page_key, module_path, func_name)
@@ -196,7 +198,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
 
             self.register_page(key, _placeholder)
 
-    def register_page(self, page_key: str, render_func: Callable[[], Any]) -> None:
+    def register_page(self, page_key: str, render_func: PageRender) -> None:
         """Register page"""
         self._pages[page_key] = render_func
         logger.info("Registered page: %s", page_key)
@@ -283,7 +285,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
                     )
                     st.error(f"Component {component.metadata.display_name} render failed")
 
-    def get_page(self, page_key: str) -> Callable[[], Any] | None:
+    def get_page(self, page_key: str) -> PageRender | None:
         """Get page render function
 
         Args:
@@ -295,7 +297,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         """
         return self.get_instance(page_key) if page_key in self._pages else None
 
-    def create_page(self, page_key: str, **kwargs) -> Callable[[], Any]:
+    def create_page(self, page_key: str, **kwargs) -> PageRender:
         """Create page instance
 
         Args:
@@ -309,7 +311,7 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
         kwargs["page_key"] = page_key
         return self.create(**kwargs)
 
-    def get_available_pages(self) -> dict[str, Any]:
+    def get_available_pages(self) -> dict[str, dict[str, str]]:
         """Get available pages"""
         return {
             # 今日交易
@@ -447,7 +449,10 @@ class PageFactory(SingletonFactory[Callable[[], Any]], ExtendedPageFactory):
             # Lazy load page on first access
             if current_page not in self._lazy_loaded:
                 logger.debug("Lazy loading page: %s", current_page)
-                render_func = page_entry()  # Call lazy loader to get actual render function
+                loaded = page_entry()  # Call lazy loader to get actual render function
+                if not callable(loaded):
+                    raise TypeError(f"Page loader returned non-callable page: {current_page}")
+                render_func = cast(PageRender, loaded)
                 self._pages[current_page] = render_func
                 self._lazy_loaded.add(current_page)
             else:

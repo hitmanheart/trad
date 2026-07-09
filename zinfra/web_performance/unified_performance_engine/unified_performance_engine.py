@@ -24,7 +24,6 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
 
 from zinfra.web_performance.optimization_engine import (
     UnifiedOptimizationEngine,
@@ -51,6 +50,22 @@ UNIFIED_PERFORMANCE_ENGINE_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
 
 
 class EngineState(Enum):
@@ -115,18 +130,18 @@ class PerformanceReport:
     engine_stats: EngineStats = field(default_factory=EngineStats)
 
     # 组件报告
-    cache_report: dict[str, Any] = field(default_factory=dict)
-    optimization_report: dict[str, Any] = field(default_factory=dict)
-    refresh_report: dict[str, Any] = field(default_factory=dict)
-    coordination_report: dict[str, Any] = field(default_factory=dict)
-    monitoring_report: dict[str, Any] = field(default_factory=dict)
+    cache_report: JsonDict = field(default_factory=dict)
+    optimization_report: JsonDict = field(default_factory=dict)
+    refresh_report: JsonDict = field(default_factory=dict)
+    coordination_report: JsonDict = field(default_factory=dict)
+    monitoring_report: JsonDict = field(default_factory=dict)
 
     # 性能分析
-    performance_analysis: dict[str, Any] = field(default_factory=dict)
+    performance_analysis: JsonDict = field(default_factory=dict)
     recommendations: list[str] = field(default_factory=list)
 
     # 问题和告警
-    issues: list[dict[str, Any]] = field(default_factory=list)
+    issues: JsonRows = field(default_factory=list)
     alerts: list[PerformanceAlert] = field(default_factory=list)
 
 
@@ -444,7 +459,7 @@ class UnifiedPerformanceEngine:
                 target_metrics = self._determine_optimization_targets(current_metrics)
 
             # 执行优化
-            optimization_tasks: list[tuple[str, Callable[..., Any]]] = []
+            optimization_tasks: list[tuple[str, Callable[[], object]]] = []
 
             # 缓存优化
             if self.cache_engine:
@@ -501,7 +516,7 @@ class UnifiedPerformanceEngine:
             if callback in self.performance_callbacks:
                 self.performance_callbacks.remove(callback)
 
-    def _set_state(self, new_state: EngineState):
+    def _set_state(self, new_state: EngineState) -> None:
         """设置引擎状态"""
         old_state = self.state
         self.state = new_state
@@ -514,7 +529,7 @@ class UnifiedPerformanceEngine:
                 except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     self.logger.error("状态变更回调执行失败: %s", e)
 
-    def _update_stats(self):
+    def _update_stats(self) -> None:
         """更新统计信息"""
         self.stats.state = self.state
         self.stats.mode = self.mode
@@ -527,23 +542,20 @@ class UnifiedPerformanceEngine:
         self.stats.cache_engine_active = self.cache_engine is not None
         self.stats.optimization_engine_active = self.optimization_engine is not None
         self.stats.refresh_manager_active = self.refresh_manager is not None
-        self.stats.coordinator_active = (
-            self.coordinator is not None and self.coordinator.is_running()
-        )
-        self.stats.monitor_active = self.monitor is not None and self.monitor.is_monitoring()
+        self.stats.coordinator_active = self.coordinator is not None and self.coordinator.is_running
+        self.stats.monitor_active = self.monitor is not None and self.monitor.is_monitoring
 
         # 收集性能指标
         if self.monitor:
             current_metrics = self.monitor.get_current_metrics()
             if current_metrics:
-                self.stats.memory_usage = current_metrics.get("memory_usage", 0.0)
-                self.stats.cpu_usage = current_metrics.get("cpu_usage", 0.0)
+                self.stats.memory_usage = current_metrics.memory_usage
+                self.stats.cpu_usage = current_metrics.cpu_usage
 
         if self.cache_engine:
-            cache_stats = self.cache_engine.get_stats()
-            self.stats.cache_hit_rate = cache_stats.get("hit_rate", 0.0)
+            self.stats.cache_hit_rate = self.cache_engine.get_hit_rate()
 
-    def _apply_mode_config(self, mode: PerformanceMode):
+    def _apply_mode_config(self, mode: PerformanceMode) -> None:
         """应用模式配置"""
         try:
             config = self.config_manager.get_config()
@@ -578,7 +590,7 @@ class UnifiedPerformanceEngine:
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error("应用模式配置失败: %s", e)
 
-    def _start_background_tasks(self):
+    def _start_background_tasks(self) -> None:
         """启动后台任务"""
         self.background_running = True
         self.background_thread = threading.Thread(
@@ -588,13 +600,13 @@ class UnifiedPerformanceEngine:
         )
         self.background_thread.start()
 
-    def _stop_background_tasks(self):
+    def _stop_background_tasks(self) -> None:
         """停止后台任务"""
         self.background_running = False
         if self.background_thread and self.background_thread.is_alive():
             self.background_thread.join(timeout=5.0)
 
-    def _background_worker(self):
+    def _background_worker(self) -> None:
         """后台工作线程"""
         while self.background_running:
             try:
@@ -618,7 +630,7 @@ class UnifiedPerformanceEngine:
                 self.logger.error("后台任务执行失败: %s", e)
                 time.sleep(5.0)
 
-    def _on_config_changed(self, config: PerformanceConfig):
+    def _on_config_changed(self, config: PerformanceConfig) -> None:
         """配置变更处理"""
         self.logger.info("检测到配置变更，正在应用新配置...")
 
@@ -654,16 +666,17 @@ class UnifiedPerformanceEngine:
         try:
             if self.monitor:
                 current_metrics = self.monitor.get_current_metrics()
-                metrics.update({k: float(v) for k, v in asdict(current_metrics).items()})
+                metrics.update(
+                    {key: _float_value(value) for key, value in asdict(current_metrics).items()}
+                )
 
             if self.cache_engine:
-                cache_stats = self.cache_engine.get_cache_info()
-                metrics["cache_hit_rate"] = float(cache_stats.get("hit_rate", 0.0))
-                metrics["cache_memory_usage"] = float(cache_stats.get("memory_usage", 0.0))
+                metrics["cache_hit_rate"] = self.cache_engine.get_hit_rate()
+                metrics["cache_memory_usage"] = float(self.cache_engine.get_cache_size())
 
             if self.optimization_engine:
                 opt_stats = self.optimization_engine.get_engine_stats()
-                metrics["optimization_efficiency"] = float(opt_stats.get("efficiency", 0.0))
+                metrics["optimization_efficiency"] = _float_value(opt_stats.get("efficiency"))
 
         except (RuntimeError, TypeError, ValueError, AttributeError, KeyError) as e:
             self.logger.error("收集性能指标失败: %s", e)
@@ -693,18 +706,20 @@ class UnifiedPerformanceEngine:
 
         return targets
 
-    def _optimize_refresh(self):
+    def _optimize_refresh(self) -> None:
         """优化刷新策略"""
         if self.refresh_manager:
             # 这里可以添加刷新优化逻辑
             pass
 
-    def _analyze_performance(self) -> dict[str, Any]:
+    def _analyze_performance(self) -> JsonDict:
         """分析性能"""
-        analysis = {
+        bottlenecks: list[str] = []
+        trends: JsonDict = {}
+        analysis: JsonDict = {
             "overall_health": "good",
-            "bottlenecks": [],
-            "trends": {},
+            "bottlenecks": bottlenecks,
+            "trends": trends,
             "efficiency": 0.8,
         }
 
@@ -714,16 +729,14 @@ class UnifiedPerformanceEngine:
                 alerts = self.monitor.get_active_alerts()
                 if alerts:
                     analysis["overall_health"] = "warning" if len(alerts) < 5 else "critical"
-                    analysis["bottlenecks"] = [alert.message for alert in alerts[:3]]
+                    bottlenecks.extend(alert.message for alert in alerts[:3])
 
             # 分析性能趋势
             current_metrics = self._collect_current_metrics()
             if current_metrics:
-                analysis["trends"] = {
-                    "cache_performance": "stable",
-                    "optimization_efficiency": "improving",
-                    "resource_usage": "stable",
-                }
+                trends["cache_performance"] = "stable"
+                trends["optimization_efficiency"] = "improving"
+                trends["resource_usage"] = "stable"
 
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error("性能分析失败: %s", e)

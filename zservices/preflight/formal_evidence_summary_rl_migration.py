@@ -6,8 +6,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any, TypedDict
+from collections.abc import Iterable, Mapping, Sequence
+from typing import TypedDict
 
 from zservices.preflight.formal_evidence_summary_core_compacts import _as_dict, _as_list
 from zservices.preflight.formal_evidence_summary_rl_mainline_io import (
@@ -65,8 +65,17 @@ class PriorityClosureSummary(TypedDict):
     priority_3_training_surface: PriorityTrainingSurfaceSummary
 
 
-def _clean_string_list(values: Any) -> list[str]:
-    return [str(item or "") for item in (values or []) if str(item or "")]
+def _clean_string_list(values: object) -> list[str]:
+    if isinstance(values, str):
+        text = values.strip()
+        return [text] if text else []
+    if not isinstance(values, Iterable):
+        return []
+    return [str(item or "") for item in values if str(item or "")]
+
+
+def _object_list(values: object) -> list[object]:
+    return _as_list(values)
 
 
 def _zero_behavior_cleanup_allowed(row: Mapping[str, object]) -> bool:
@@ -2245,7 +2254,7 @@ def _build_rl_responsibility_migration_progress_summary(
             "field_closure_review": dict(layer1_field_closure_review),
             "effective_rl_io_boundary": {
                 "status": "selector_handoff_applied_selection_scores_raw_removed_strength_fields_retained_no_behavior_delta",
-                "transferred_responsibilities": list(layer1_rl_io_audit.get("transferred_responsibilities") or []),
+                "transferred_responsibilities": _object_list(layer1_rl_io_audit.get("transferred_responsibilities")),
                 "runtime_inputs_removed": ["selection_scores_raw"],
                 "runtime_inputs_retained": list(layer1_runtime_inputs_retained),
                 "strength_fields_retained_for_compat": [
@@ -2293,13 +2302,13 @@ def _build_rl_responsibility_migration_progress_summary(
             "posterior_feedback_guard_review": dict(layer3_posterior_feedback_guard),
             "effective_rl_io_boundary": {
                 "status": "posterior_handoff_applied_downstream_only_no_rl_feedback_no_runtime_input_reduction",
-                "already_handed_off": list(layer3_posterior_feedback_guard.get("already_handed_off") or []),
+                "already_handed_off": _object_list(layer3_posterior_feedback_guard.get("already_handed_off")),
                 "downstream_only_fields": list(layer3_downstream_only_fields),
-                "rl_inputs_removed_by_layer_3": list(
-                    layer3_posterior_feedback_guard.get("rl_inputs_removed_by_layer_3") or []
+                "rl_inputs_removed_by_layer_3": _object_list(
+                    layer3_posterior_feedback_guard.get("rl_inputs_removed_by_layer_3")
                 ),
-                "rl_inputs_retained_after_review": list(
-                    layer3_posterior_feedback_guard.get("rl_inputs_retained_after_review") or []
+                "rl_inputs_retained_after_review": _object_list(
+                    layer3_posterior_feedback_guard.get("rl_inputs_retained_after_review")
                 ),
                 "forbidden_feedback_to_rl": list(layer3_forbidden_feedback_to_rl),
                 "formal_position_sizing_enforce_allowed": formal_position_sizing_enforce_allowed,
@@ -2401,7 +2410,7 @@ def _build_rl_responsibility_migration_progress_summary(
                 "downstream_coordination_fields": list(layer4_downstream_coordination_fields),
                 "rl_outputs_retained_for_local_intent": [
                     row.get("field")
-                    for row in (layer4_rl_io_audit.get("rl_outputs_to_keep_for_local_trader_intent") or [])
+                    for row in _object_list(layer4_rl_io_audit.get("rl_outputs_to_keep_for_local_trader_intent"))
                     if isinstance(row, dict) and row.get("field")
                 ],
                 "forbidden_feedback_to_rl": list(layer4_forbidden_feedback_to_rl),
@@ -2824,6 +2833,7 @@ SERVICE_EXPORT_NAMES: tuple[str, ...] = (
     "_LAYER4_TEAM_GATE_DOWNSTREAM_COORDINATION_FIELDS",
     "_LAYER4_TEAM_GATE_FORBIDDEN_FEEDBACK_TO_RL",
     "_clean_string_list",
+    "_object_list",
     "_zero_behavior_cleanup_allowed",
     "_zero_behavior_cleanup_blockers",
     "_next_required_action_for_selector_pair_review",

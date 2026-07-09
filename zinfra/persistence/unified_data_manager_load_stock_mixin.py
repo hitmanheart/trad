@@ -13,11 +13,16 @@
 4. 数据预处理和验证
 """
 
-from typing import TYPE_CHECKING, Any
+import logging
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, cast
 
 import pandas as pd
 
+from zinfra.persistence.unified_data_manager_config_mixin import IndicatorBatchAdapter
+
 # 全局实例变量（单例模式）
+JsonRows = list[Mapping[str, object]]
 
 def _normalize_yyyymmdd(value: str | None) -> str | None:
     s = str(value or "").strip()
@@ -34,8 +39,8 @@ class UnifiedDataManagerLoadStockMixin:
     if TYPE_CHECKING:
         base_path: str
         data_loader: object | None
-        logger: Any
-        technical_indicators: Any
+        logger: logging.Logger
+        technical_indicators: IndicatorBatchAdapter
 
         def _preprocess_data(self, data: pd.DataFrame) -> pd.DataFrame: ...
 
@@ -49,7 +54,7 @@ class UnifiedDataManagerLoadStockMixin:
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> str:
         """生成缓存键（兼容测试与 legacy 调用）"""
         parts = [data_type or "data", symbol or "unknown"]
@@ -95,7 +100,7 @@ class UnifiedDataManagerLoadStockMixin:
         start_date: str | None = None,
         end_date: str | None = None,
         data_type: str = "stock",
-        **kwargs,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """兼容性 patch 点：从底层数据源加载 DataFrame。
 
@@ -107,34 +112,44 @@ class UnifiedDataManagerLoadStockMixin:
         # 优先走旧 load_* 接口（此前 load_stock_data/load_index_data 依赖此表面）
         if data_type == "stock":
             if hasattr(self.data_loader, "load_stock_data"):
-                return self.data_loader.load_stock_data(
+                load_stock_data = cast(Callable[..., object], self.data_loader.load_stock_data)
+                result = load_stock_data(
                     symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
                 )
+                return result if isinstance(result, pd.DataFrame) else None
             if hasattr(self.data_loader, "get_stock_data"):
-                return self.data_loader.get_stock_data(
+                get_stock_data = cast(Callable[..., object], self.data_loader.get_stock_data)
+                result = get_stock_data(
                     symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
                 )
+                return result if isinstance(result, pd.DataFrame) else None
             return None
 
         if data_type == "index":
             if hasattr(self.data_loader, "load_index_data"):
-                return self.data_loader.load_index_data(
+                load_index_data = cast(Callable[..., object], self.data_loader.load_index_data)
+                result = load_index_data(
                     symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
                 )
+                return result if isinstance(result, pd.DataFrame) else None
             if hasattr(self.data_loader, "get_index_data"):
-                return self.data_loader.get_index_data(
+                get_index_data = cast(Callable[..., object], self.data_loader.get_index_data)
+                result = get_index_data(
                     symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
                 )
+                return result if isinstance(result, pd.DataFrame) else None
             return None
 
         if data_type == "fund":
             # fund 可能返回 dict（多种资金数据）或 DataFrame（兼容模式）
             if hasattr(self.data_loader, "load_fund_data"):
-                result = self.data_loader.load_fund_data(
+                load_fund_data = cast(Callable[..., object], self.data_loader.load_fund_data)
+                result = load_fund_data(
                     symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
                 )
             elif hasattr(self.data_loader, "get_fund_data"):
-                result = self.data_loader.get_fund_data(
+                get_fund_data = cast(Callable[..., object], self.data_loader.get_fund_data)
+                result = get_fund_data(
                     symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
                 )
             else:
@@ -158,7 +173,7 @@ class UnifiedDataManagerLoadStockMixin:
         frequency: str = "daily",
         source: str | None = None,
         with_indicators: bool = False,
-        indicator_configs: list[dict[str, Any]] | None = None,
+        indicator_configs: JsonRows | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
         **kwargs: object,
@@ -312,7 +327,7 @@ class UnifiedDataManagerLoadStockMixin:
 
         """
         # 转换指标配置
-        indicator_configs = None
+        indicator_configs: JsonRows | None = None
         if indicators:
             indicator_configs = [{"name": ind} for ind in indicators]
 
@@ -331,7 +346,7 @@ class UnifiedDataManagerLoadStockMixin:
         symbol: str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """加载数据（兼容接口）
 
@@ -345,13 +360,14 @@ class UnifiedDataManagerLoadStockMixin:
             数据DataFrame
 
         """
-        return self.get_data(symbol, start_date, end_date, **kwargs)
+        get_data = cast(Callable[..., pd.DataFrame | None], self.get_data)
+        return get_data(symbol, start_date, end_date, **kwargs)
 
     def update_metadata(
         self,
         symbol: str,
         data_type: str,
-        **kwargs,
+        **kwargs: object,
     ) -> bool:
         """更新元数据
         Args:
@@ -378,7 +394,7 @@ class UnifiedDataManagerLoadStockMixin:
         start_date: str | None = None,
         end_date: str | None = None,
         with_indicators: bool = False,
-        indicator_configs: list[dict[str, Any]] | None = None,
+        indicator_configs: JsonRows | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
         max_workers: int = 4,
@@ -400,7 +416,7 @@ class UnifiedDataManagerLoadStockMixin:
         """
         if with_indicators and indicator_configs:
             # 使用技术指标管理器的批量处理
-            return self.technical_indicators.calculate_batch_indicators(
+            batch = self.technical_indicators.calculate_batch_indicators(
                 symbols=symbols,
                 indicators=indicator_configs,
                 start_date=start_date,
@@ -408,6 +424,7 @@ class UnifiedDataManagerLoadStockMixin:
                 max_workers=max_workers,
                 use_cache=use_cache and not force_refresh,
             )
+            return cast(dict[str, pd.DataFrame], batch)
         # 传统方式逐个加载
         results = {}
         for symbol in symbols:

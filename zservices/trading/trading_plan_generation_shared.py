@@ -15,14 +15,18 @@ from enum import Enum
 from importlib import import_module
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Protocol, SupportsFloat, SupportsIndex, cast
+from typing import Protocol, SupportsFloat, SupportsIndex, cast
 
 from config import unified_config_v2 as unified_config
 from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES,
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
 )
-from zservices.trading.trading_plan_generation_runtime import RuntimeDependencyCallable
+from zservices.trading.trading_plan_generation_runtime import (
+    RuntimeDependencyCallable,
+    TeamDecisionCoordinatorFactory,
+    TradingPlanGenerationConfigFactory,
+)
 
 FORMAL_DEFAULT_PLAN_FILE = "trading_plan_default.json"
 JsonDict = dict[str, object]
@@ -54,8 +58,8 @@ class _TradingPlanResultConfigLike(Protocol):
 
 
 class _GenerationRuntimeLike(Protocol):
-    config_cls: type[Any]
-    coordinator_cls: type[Any]
+    config_cls: TradingPlanGenerationConfigFactory
+    coordinator_cls: TeamDecisionCoordinatorFactory
     apply_inverse_vol_governance: RuntimeDependencyCallable
     apply_position_sizing: RuntimeDependencyCallable
     build_executable_orders: RuntimeDependencyCallable
@@ -489,8 +493,8 @@ def summarize_sell_execution_diagnostics(sell_execution: Mapping[str, object] | 
 
 @dataclass(frozen=True)
 class GenerationRuntimeHelpers:
-    config_cls: type[Any]
-    coordinator_cls: type[Any]
+    config_cls: TradingPlanGenerationConfigFactory
+    coordinator_cls: TeamDecisionCoordinatorFactory
     apply_inverse_vol_governance_to_signals: RuntimeDependencyCallable
     apply_position_sizing_to_signals: RuntimeDependencyCallable
     attach_contract_validation: AttachContractValidation
@@ -521,7 +525,7 @@ class GenerationRuntimeHelpers:
     merge_cap_factor: RuntimeDependencyCallable
     plan_path_for: RuntimeDependencyCallable
     suggest_cap_factor_from_market_env_evidence: RuntimeDependencyCallable
-    to_jsonable: Callable[[object], Any]
+    to_jsonable: Callable[[object], object]
     try_build_trading_plan_generation_config_from_ssot: RuntimeDependencyCallable
     try_get_market_env_evidence: RuntimeDependencyCallable
     try_load_json: RuntimeDependencyCallable
@@ -1125,7 +1129,7 @@ def build_official_full_plan(
     trade_gate: Mapping[str, object] | None,
     governance: Mapping[str, object] | None,
     build_trader_evidence_snapshot: RuntimeDependencyCallable,
-    to_jsonable_func: Callable[[object], Any],
+    to_jsonable_func: Callable[[object], object],
     attach_contract_validation_func: AttachContractValidation,
 ) -> JsonDict:
     full_plan = {
@@ -1179,7 +1183,7 @@ def build_governed_full_plan(
     build_trade_gate_fact: RuntimeDependencyCallable,
     build_signals_summary_func: RuntimeDependencyCallable,
     build_plan_summary_func: RuntimeDependencyCallable,
-    to_jsonable_func: Callable[[object], Any],
+    to_jsonable_func: Callable[[object], object],
     attach_contract_validation_func: AttachContractValidation,
 ) -> JsonDict:
     governed_full_plan = {

@@ -237,6 +237,7 @@ def _incumbent_candidate_is_formal_eligible(
     *,
     read_json_dict_fn: _ReadJsonDictFn,
     diagnostic_exceptions: tuple[type[BaseException], ...],
+    allow_registry_current_adoption: bool = False,
 ) -> bool:
     if not isinstance(candidate, dict):
         return False
@@ -248,18 +249,21 @@ def _incumbent_candidate_is_formal_eligible(
         metadata = dict(candidate.get("metadata") or {})
     else:
         manifest_path = str(candidate.get("manifest_path") or "").strip()
+        manifest: object | None = None
         if manifest_path:
             try:
                 manifest = read_json_dict_fn(Path(manifest_path))
             except diagnostic_exceptions:
                 manifest = None
-            if isinstance(manifest, Mapping) and isinstance(manifest.get("metadata"), Mapping):
-                metadata = _dict_or_empty(manifest.get("metadata"))
+        if isinstance(manifest, Mapping) and isinstance(manifest.get("metadata"), Mapping):
+            metadata = _dict_or_empty(manifest.get("metadata"))
 
     if not metadata:
         return True
 
     if metadata.get("registry_write_enabled") is False:
+        if bool(allow_registry_current_adoption) and _candidate_has_registry_current_adoption_evidence(candidate):
+            return True
         return False
 
     lifecycle = str(metadata.get("observation_schema_lifecycle") or "").strip().lower()
@@ -282,6 +286,51 @@ def _incumbent_candidate_is_formal_eligible(
         return False
 
     return True
+
+
+def _candidate_has_registry_current_adoption_evidence(candidate: Mapping[str, object]) -> bool:
+    promotion = _dict_or_empty(candidate.get("promotion_decision"))
+    if promotion.get("promoted") is not True:
+        return False
+    if promotion.get("model_gate_passed") is False:
+        return False
+    summary = _dict_or_empty(candidate.get("summary"))
+    if summary.get("quality_gate_passed") is not True:
+        return False
+    if summary.get("evidence_gate_passed") is not True:
+        return False
+    formal_reference_eval = _dict_or_empty(candidate.get("formal_reference_eval"))
+    if str(formal_reference_eval.get("alignment_mode") or "").strip() != "formal-current":
+        return _candidate_has_summary_backed_formal_reference_evidence(candidate, promotion)
+    plan_coverage = _coerce_float_or_none(formal_reference_eval.get("plan_coverage_ratio"))
+    return bool(plan_coverage is not None and plan_coverage >= 1.0)
+
+
+def _candidate_has_summary_backed_formal_reference_evidence(
+    candidate: Mapping[str, object],
+    promotion: Mapping[str, object],
+) -> bool:
+    summary = _dict_or_empty(candidate.get("summary"))
+    coverage = _coerce_float_or_none(summary.get("plan_coverage_ratio"))
+    if coverage is None or coverage < 1.0:
+        return False
+    if not str(summary.get("formal_reference_eval_report_path") or "").strip():
+        return False
+    if not str(summary.get("window_start") or "").strip() or not str(summary.get("window_end") or "").strip():
+        return False
+    challenger_summary = _dict_or_empty(promotion.get("challenger_compare_summary"))
+    if str(challenger_summary.get("status") or "").strip().lower() != "ready":
+        return False
+    challenger_coverage = _coerce_float_or_none(challenger_summary.get("plan_coverage_ratio"))
+    if challenger_coverage is None or challenger_coverage < 1.0:
+        return False
+    artifact_id = str(candidate.get("artifact_id") or "").strip()
+    challenger_artifact_id = str(
+        promotion.get("challenger_artifact_id")
+        or challenger_summary.get("artifact_id")
+        or ""
+    ).strip()
+    return bool(artifact_id and challenger_artifact_id == artifact_id)
 
 
 def _merge_missing_summary_fields(base: Mapping[str, object], supplement: Mapping[str, object]) -> JsonDict:
@@ -526,6 +575,7 @@ def _resolve_incumbent_candidate(
             current,
             read_json_dict_fn=read_json_dict_fn,
             diagnostic_exceptions=diagnostic_exceptions,
+            allow_registry_current_adoption=True,
         )
         if signature_matches and has_artifact_id and formal_eligible:
             return (

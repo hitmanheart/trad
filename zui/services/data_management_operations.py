@@ -6,51 +6,96 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable, Iterable, Mapping
+from typing import Protocol, cast
+
+JsonDict = dict[str, object]
 
 
-def DataOperationService(*args: Any, **kwargs: Any) -> Any:
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+class _DataOperationServiceLike(Protocol):
+    def orchestrate_multi_type_data_download(self, **kwargs: object) -> JsonDict: ...
+
+
+class _SymbolListResultLike(Protocol):
+    symbols: list[str]
+
+
+class _UnifiedSymbolServiceLike(Protocol):
+    def get_index_symbols(self) -> _SymbolListResultLike: ...
+
+
+class _TaskCursorLike(Protocol):
+    def sort(self, *args: object, **kwargs: object) -> Iterable[Mapping[str, object]]: ...
+
+
+class _TaskCollectionLike(Protocol):
+    def find(self, query: object) -> _TaskCursorLike: ...
+
+
+class _TaskQueueManagerLike(Protocol):
+    tasks: _TaskCollectionLike
+
+    def create_task(self, **kwargs: object) -> object: ...
+
+
+class _CalendarServiceLike(Protocol):
+    def is_trading_day(self, date: object) -> bool: ...
+
+
+def DataOperationService(*args: object, **kwargs: object) -> _DataOperationServiceLike:
     from zservices.data.data_operation_service import DataOperationService as _DataOperationService
 
-    return _DataOperationService(*args, **kwargs)
+    factory = cast(Callable[..., _DataOperationServiceLike], _DataOperationService)
+    return factory(*args, **kwargs)
 
 
-def execute_daily_data_update(*args: Any, **kwargs: Any) -> Any:
+def execute_daily_data_update(*args: object, **kwargs: object) -> JsonDict:
     from zservices.jobs.unified_data_download_job import execute_daily_data_update as _execute_daily_data_update
 
-    return _execute_daily_data_update(*args, **kwargs)
+    runner = cast(Callable[..., object], _execute_daily_data_update)
+    return _dict_or_empty(runner(*args, **kwargs))
 
 
-def get_calendar_service() -> Any:
+def get_calendar_service() -> _CalendarServiceLike:
     from zservices.trading.calendar_service import get_calendar_service as _get_calendar_service
 
-    return _get_calendar_service()
+    getter = cast(Callable[[], _CalendarServiceLike], _get_calendar_service)
+    return getter()
 
 
-def get_task_queue_manager() -> Any:
+def get_task_queue_manager() -> _TaskQueueManagerLike:
     from zservices.jobs.task_queue_manager import get_task_queue_manager as _get_task_queue_manager
 
-    return _get_task_queue_manager()
+    getter = cast(Callable[[], _TaskQueueManagerLike], _get_task_queue_manager)
+    return getter()
 
 
-def get_unified_symbol_service() -> Any:
+def get_unified_symbol_service() -> _UnifiedSymbolServiceLike:
     from zservices.data.unified_symbol_service import get_unified_symbol_service as _get_unified_symbol_service
 
-    return _get_unified_symbol_service()
+    getter = cast(Callable[[], _UnifiedSymbolServiceLike], _get_unified_symbol_service)
+    return getter()
 
 
-def submit_task_request(*args: Any, **kwargs: Any) -> dict[str, Any]:
+def submit_task_request(*args: object, **kwargs: object) -> JsonDict:
     from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request as _submit_task_request
 
-    return _submit_task_request(*args, **kwargs)
+    submit = cast(Callable[..., object], _submit_task_request)
+    return _dict_or_empty(submit(*args, **kwargs))
 
 
-def try_read_task_request_receipt(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+def try_read_task_request_receipt(*args: object, **kwargs: object) -> JsonDict | None:
     from zservices.jobs.data_update_scheduler.task_request_inbox import (
         try_read_task_request_receipt as _try_read_task_request_receipt,
     )
 
-    return _try_read_task_request_receipt(*args, **kwargs)
+    reader = cast(Callable[..., object], _try_read_task_request_receipt)
+    receipt = reader(*args, **kwargs)
+    return _dict_or_empty(receipt) if isinstance(receipt, dict) else None
 
 __all__ = [
     "DataOperationService",

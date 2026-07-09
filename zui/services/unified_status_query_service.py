@@ -11,13 +11,18 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
 
 # 向后兼容导入
 from share.types import DataSource
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+JsonDict = dict[str, object]
+MetricsDict = dict[str, int | float]
+QueryHandler = Callable[["QueryRequest"], object]
+DataSourceAdapter = Callable[..., object]
 
 
 class QueryType(Enum):
@@ -36,7 +41,7 @@ class QueryRequest:
 
     query_type: QueryType
     query_id: str
-    parameters: dict[str, Any]
+    parameters: JsonDict
     data_sources: list[DataSource]
     cache_enabled: bool = True
     cache_ttl: int = 30
@@ -49,7 +54,7 @@ class QueryResult:
 
     query_id: str
     success: bool
-    data: Any
+    data: object
     error_message: str | None = None
     data_source: DataSource | None = None
     cached: bool = False
@@ -87,10 +92,10 @@ class UnifiedStatusQueryService:
         self._cache_timestamps: dict[str, float] = {}
 
         # 数据源适配器
-        self._data_source_adapters: dict[DataSource, Callable[..., Any]] = {}
+        self._data_source_adapters: dict[DataSource, DataSourceAdapter] = {}
 
         # 查询处理器
-        self._query_handlers: dict[QueryType, Callable[..., Any]] = {}
+        self._query_handlers: dict[QueryType, QueryHandler] = {}
 
         # 指标统计
         self._metrics = {
@@ -288,7 +293,7 @@ class UnifiedStatusQueryService:
     def register_data_source_adapter(
         self,
         data_source: DataSource,
-        adapter: Callable[..., Any],
+        adapter: DataSourceAdapter,
     ) -> None:
         """注册数据源适配器
 
@@ -303,7 +308,7 @@ class UnifiedStatusQueryService:
     def register_query_handler(
         self,
         query_type: QueryType,
-        handler: Callable[..., Any],
+        handler: QueryHandler,
     ) -> None:
         """注册查询处理器
 
@@ -374,7 +379,7 @@ class UnifiedStatusQueryService:
 
         return len(expired_keys)
 
-    def get_metrics(self) -> dict[str, Any]:
+    def get_metrics(self) -> MetricsDict:
         """获取服务指标"""
         return {
             **self._metrics,
@@ -471,7 +476,7 @@ class UnifiedStatusQueryService:
     def _init_default_handlers(self) -> None:
         """初始化默认查询处理器"""
 
-        def handle_task_status(request: QueryRequest) -> dict[str, Any]:
+        def handle_task_status(request: QueryRequest) -> JsonDict:
             """处理任务状态查询"""
             task_id = request.parameters.get("task_id")
             # 这里应该实现具体的任务状态查询逻辑
@@ -482,7 +487,7 @@ class UnifiedStatusQueryService:
                 "message": "任务正在执行中",
             }
 
-        def handle_download_progress(request: QueryRequest) -> dict[str, Any]:
+        def handle_download_progress(request: QueryRequest) -> JsonDict:
             """处理下载进度查询"""
             data_type = request.parameters.get("data_type")
             # 这里应该实现具体的下载进度查询逻辑
@@ -494,7 +499,7 @@ class UnifiedStatusQueryService:
                 "total": 1000,
             }
 
-        def handle_service_status(request: QueryRequest) -> dict[str, Any]:
+        def handle_service_status(request: QueryRequest) -> JsonDict:
             """处理服务状态查询"""
             service_name = request.parameters.get("service_name")
             # 这里应该实现具体的服务状态查询逻辑
@@ -505,7 +510,7 @@ class UnifiedStatusQueryService:
                 "uptime": 3600,
             }
 
-        def handle_system_status(request: QueryRequest) -> dict[str, Any]:
+        def handle_system_status(request: QueryRequest) -> JsonDict:
             """处理系统状态查询"""
             # 这里应该实现具体的系统状态查询逻辑
             return {

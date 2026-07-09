@@ -6,11 +6,12 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import SupportsFloat, SupportsIndex, cast
 
 import pandas as pd
 
-from .trader_runtime_contracts import TraderLearningFieldsPayload, TraderRuntimeStatusPayload, TraderSignalPayload
+from .trader_runtime_contracts import JsonDict, TraderLearningFieldsPayload, TraderRuntimeStatusPayload, TraderSignalPayload
 from .trader_runtime_support import (
     apply_buy_side_seat_state,
     attach_named_seat_state_features,
@@ -28,6 +29,7 @@ TRAINING_ENTRY_BOUNDARY = "legacy_compatibility_only"
 CONTRACT_RUNTIME_ONLY_ROLE = "contract_runtime_only"
 _TRADER_RUNTIME_SAFE_FLOAT_EXCEPTIONS = (TypeError, ValueError)
 _LEGACY_RULE_COMPATIBILITY_COUNT_EXCEPTIONS = (TypeError, ValueError)
+FloatInput = str | bytes | bytearray | SupportsFloat | SupportsIndex
 
 
 class TraderRuntimeBase:
@@ -46,7 +48,7 @@ class TraderRuntimeBase:
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         *,
         compatibility_role: str = CONTRACT_RUNTIME_ONLY_ROLE,
     ) -> None:
@@ -54,8 +56,8 @@ class TraderRuntimeBase:
         self.trader_type = self._resolve_trader_type()
         self.seat_id = self._resolve_seat_id()
         self.primary_class_name = self._resolve_primary_class_name()
-        self.trader_id = self.config.get("trader_id", self.__class__.__name__)
-        self.version = self.config.get("version", "1.0.0")
+        self.trader_id = str(self.config.get("trader_id", self.__class__.__name__) or self.__class__.__name__)
+        self.version = str(self.config.get("version", "1.0.0") or "1.0.0")
         self.is_trained = bool(getattr(self, "is_trained", False))
         self.enable_fundamental = bool(self.config.get("enable_fundamental", False))
         self.training_entry_boundary = TRAINING_ENTRY_BOUNDARY
@@ -97,41 +99,51 @@ class TraderRuntimeBase:
         return raw or self._resolve_primary_class_name()
 
     @staticmethod
-    def _safe_float(value: Any, default: float = 0.0) -> float:
+    def _safe_float(value: object, default: float = 0.0) -> float:
         try:
             if value in {None, ""}:
                 return float(default)
-            num = float(value)
+            num = float(cast(FloatInput, value))
             if num != num:
                 return float(default)
             return float(num)
         except _TRADER_RUNTIME_SAFE_FLOAT_EXCEPTIONS:
             return float(default)
 
-    def _extract_current_symbol_position(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
+    def _extract_current_symbol_position(self, portfolio_context: Mapping[str, object] | None) -> JsonDict:
         payload = portfolio_context if isinstance(portfolio_context, dict) else {}
         position = payload.get("current_symbol_position") if isinstance(payload.get("current_symbol_position"), dict) else {}
         return dict(position) if isinstance(position, dict) else {}
 
-    def _has_current_position(self, current_symbol_position: dict[str, Any] | None) -> bool:
+    def _has_current_position(self, current_symbol_position: Mapping[str, object] | None) -> bool:
         position = current_symbol_position if isinstance(current_symbol_position, dict) else {}
         return bool(self._safe_float(position.get("shares_total"), 0.0) > 0.0)
 
-    def _extract_seat_state(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
+    def _extract_seat_state(self, portfolio_context: Mapping[str, object] | None) -> JsonDict:
         seat_state = extract_named_seat_state(portfolio_context, self._runtime_seat_id())
         return dict(seat_state) if isinstance(seat_state, dict) and seat_state else {}
 
-    def _apply_buy_side_signal(self, signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None) -> TraderSignalPayload:
+    def _apply_buy_side_signal(
+        self,
+        signal: Mapping[str, object],
+        *,
+        portfolio_context: Mapping[str, object] | None,
+    ) -> TraderSignalPayload:
         return apply_buy_side_seat_state(signal, portfolio_context=portfolio_context, seat_id=self._runtime_seat_id())
 
-    def _attach_seat_state_features(self, signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None) -> TraderSignalPayload:
+    def _attach_seat_state_features(
+        self,
+        signal: Mapping[str, object],
+        *,
+        portfolio_context: Mapping[str, object] | None,
+    ) -> TraderSignalPayload:
         return attach_named_seat_state_features(signal, portfolio_context=portfolio_context, seat_id=self._runtime_seat_id())
 
     def _current_position_ratio(
         self,
         *,
-        current_symbol_position: dict[str, Any] | None,
-        seat_state: dict[str, Any] | None,
+        current_symbol_position: Mapping[str, object] | None,
+        seat_state: Mapping[str, object] | None,
         last_price: float,
     ) -> float:
         return compute_named_seat_current_position_ratio(
@@ -143,9 +155,9 @@ class TraderRuntimeBase:
     def _build_held_position_context(
         self,
         *,
-        portfolio_context: dict[str, Any] | None,
+        portfolio_context: Mapping[str, object] | None,
         last_price: float,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         current_symbol_position = self._extract_current_symbol_position(portfolio_context)
         seat_state = self._extract_seat_state(portfolio_context)
         return {
@@ -168,8 +180,8 @@ class TraderRuntimeBase:
     def _build_seat_budget_snapshot(
         self,
         *,
-        current_symbol_position: dict[str, Any] | None,
-        seat_state: dict[str, Any] | None,
+        current_symbol_position: Mapping[str, object] | None,
+        seat_state: Mapping[str, object] | None,
         last_price: float,
     ) -> dict[str, float]:
         position = current_symbol_position if isinstance(current_symbol_position, dict) else {}
@@ -190,12 +202,12 @@ class TraderRuntimeBase:
             "total_seat_capital": float(total_seat_capital),
         }
 
-    def _extract_experiment_flags(self, portfolio_context: dict[str, Any] | None) -> dict[str, Any]:
+    def _extract_experiment_flags(self, portfolio_context: Mapping[str, object] | None) -> JsonDict:
         payload = portfolio_context if isinstance(portfolio_context, dict) else {}
         flags = payload.get("experiment_flags") if isinstance(payload.get("experiment_flags"), dict) else {}
         return dict(flags) if isinstance(flags, dict) else {}
 
-    def _experiment_enabled(self, portfolio_context: dict[str, Any] | None, flag_name: str) -> bool:
+    def _experiment_enabled(self, portfolio_context: Mapping[str, object] | None, flag_name: str) -> bool:
         flags = self._extract_experiment_flags(portfolio_context)
         return bool(flags.get(str(flag_name or "").strip()))
 
@@ -203,8 +215,8 @@ class TraderRuntimeBase:
         self,
         *,
         current_position_ratio: float,
-        current_symbol_position: dict[str, Any] | None,
-        seat_state: dict[str, Any] | None,
+        current_symbol_position: Mapping[str, object] | None,
+        seat_state: Mapping[str, object] | None,
         last_price: float,
     ) -> dict[str, float]:
         seat_budget = self._build_seat_budget_snapshot(
@@ -226,7 +238,7 @@ class TraderRuntimeBase:
         *,
         desired_target: float,
         current_position_ratio: float,
-        budget_context: dict[str, Any] | None,
+        budget_context: Mapping[str, object] | None,
     ) -> float:
         current_ratio = float(max(0.0, min(1.0, self._safe_float(current_position_ratio, 0.0))))
         raw_desired = float(max(current_ratio, min(1.0, self._safe_float(desired_target, current_ratio))))
@@ -242,7 +254,7 @@ class TraderRuntimeBase:
     def _has_held_add_budget(
         self,
         *,
-        budget_context: dict[str, Any] | None,
+        budget_context: Mapping[str, object] | None,
         current_position_ratio: float,
     ) -> bool:
         budget = budget_context if isinstance(budget_context, dict) else {}
@@ -272,7 +284,7 @@ class TraderRuntimeBase:
     def _build_reasoning_text(
         self,
         prefix: str,
-        items: list[tuple[str, Any, str | None]] | None = None,
+        items: list[tuple[str, object, str | None]] | None = None,
     ) -> str:
         parts: list[str] = []
         for key, value, float_format in list(items or []):
@@ -286,7 +298,7 @@ class TraderRuntimeBase:
         self,
         prefix: str,
         *,
-        metric_items: list[tuple[str, Any, str | None]] | None = None,
+        metric_items: list[tuple[str, object, str | None]] | None = None,
         sellable_shares: float,
         locked_shares_today: float,
         current_position_ratio: float,
@@ -295,11 +307,11 @@ class TraderRuntimeBase:
         target_position: float | None = None,
         approved_buying_power: float | None = None,
         deployable_cash: float | None = None,
-    ) -> dict[str, Any]:
-        style_metrics: dict[str, Any] = {}
-        metric_sequence: list[tuple[str, Any, str | None]] = []
+    ) -> JsonDict:
+        style_metrics: JsonDict = {}
+        metric_sequence: list[tuple[str, object, str | None]] = []
         for key, value, float_format in list(metric_items or []):
-            normalized_value: Any
+            normalized_value: object
             if float_format is None:
                 normalized_value = value
             else:
@@ -307,7 +319,7 @@ class TraderRuntimeBase:
             style_metrics[str(key)] = normalized_value
             metric_sequence.append((str(key), normalized_value, float_format))
 
-        snapshot: dict[str, Any] = {
+        snapshot: JsonDict = {
             "reasoning_key": str(prefix),
             "style_metrics": dict(style_metrics),
             "metric_sequence": list(metric_sequence),
@@ -325,12 +337,12 @@ class TraderRuntimeBase:
             snapshot["deployable_cash"] = float(max(0.0, self._safe_float(deployable_cash, 0.0)))
         return snapshot
 
-    def _build_reasoning_text_from_snapshot(self, snapshot: dict[str, Any] | None) -> str:
+    def _build_reasoning_text_from_snapshot(self, snapshot: Mapping[str, object] | None) -> str:
         payload = snapshot if isinstance(snapshot, dict) else {}
         prefix = str(payload.get("reasoning_key") or "").strip() or "held_reasoning"
         raw_metric_sequence = payload.get("metric_sequence")
         metric_sequence = raw_metric_sequence if isinstance(raw_metric_sequence, list) else []
-        items: list[tuple[str, Any, str | None]] = []
+        items: list[tuple[str, object, str | None]] = []
         for row in metric_sequence:
             if isinstance(row, tuple) and len(row) == 3:
                 items.append((str(row[0]), row[1], row[2]))
@@ -357,7 +369,7 @@ class TraderRuntimeBase:
         self,
         prefix: str,
         *,
-        metric_items: list[tuple[str, Any, str | None]] | None = None,
+        metric_items: list[tuple[str, object, str | None]] | None = None,
         sellable_shares: float,
         locked_shares_today: float,
         current_position_ratio: float,
@@ -389,14 +401,14 @@ class TraderRuntimeBase:
         confidence: float,
         intended_target_position: float,
         source: str,
-        current_symbol_position: dict[str, Any] | None,
-        portfolio_context: dict[str, Any] | None,
+        current_symbol_position: Mapping[str, object] | None,
+        portfolio_context: Mapping[str, object] | None,
         reasoning: str,
-        reasoning_snapshot: dict[str, Any] | None = None,
+        reasoning_snapshot: Mapping[str, object] | None = None,
         seat_action_mode: str | None = None,
-        extra_fields: dict[str, Any] | None = None,
+        extra_fields: Mapping[str, object] | None = None,
     ) -> TraderSignalPayload:
-        out: dict[str, Any] = {}
+        out: JsonDict = {}
         if isinstance(extra_fields, dict) and extra_fields:
             out.update(extra_fields)
         out.update(
@@ -427,11 +439,11 @@ class TraderRuntimeBase:
         position: float,
         confidence: float,
         source: str,
-        current_symbol_position: dict[str, Any] | None,
-        portfolio_context: dict[str, Any] | None,
+        current_symbol_position: Mapping[str, object] | None,
+        portfolio_context: Mapping[str, object] | None,
         reasoning: str,
-        reasoning_snapshot: dict[str, Any] | None = None,
-        extra_fields: dict[str, Any] | None = None,
+        reasoning_snapshot: Mapping[str, object] | None = None,
+        extra_fields: Mapping[str, object] | None = None,
     ) -> TraderSignalPayload:
         return self._build_held_signal(
             action="sell",
@@ -452,11 +464,11 @@ class TraderRuntimeBase:
         *,
         confidence: float,
         source: str,
-        current_symbol_position: dict[str, Any] | None,
-        portfolio_context: dict[str, Any] | None,
+        current_symbol_position: Mapping[str, object] | None,
+        portfolio_context: Mapping[str, object] | None,
         reasoning: str,
-        reasoning_snapshot: dict[str, Any] | None = None,
-        extra_fields: dict[str, Any] | None = None,
+        reasoning_snapshot: Mapping[str, object] | None = None,
+        extra_fields: Mapping[str, object] | None = None,
     ) -> TraderSignalPayload:
         return self._build_held_signal(
             action="sell",
@@ -478,11 +490,11 @@ class TraderRuntimeBase:
         confidence: float,
         current_position_ratio: float,
         source: str,
-        current_symbol_position: dict[str, Any] | None,
-        portfolio_context: dict[str, Any] | None,
+        current_symbol_position: Mapping[str, object] | None,
+        portfolio_context: Mapping[str, object] | None,
         reasoning: str,
-        reasoning_snapshot: dict[str, Any] | None = None,
-        extra_fields: dict[str, Any] | None = None,
+        reasoning_snapshot: Mapping[str, object] | None = None,
+        extra_fields: Mapping[str, object] | None = None,
     ) -> TraderSignalPayload:
         return self._build_held_signal(
             action="hold",
@@ -504,11 +516,11 @@ class TraderRuntimeBase:
         position: float,
         confidence: float,
         source: str,
-        current_symbol_position: dict[str, Any] | None,
-        portfolio_context: dict[str, Any] | None,
+        current_symbol_position: Mapping[str, object] | None,
+        portfolio_context: Mapping[str, object] | None,
         reasoning: str,
-        reasoning_snapshot: dict[str, Any] | None = None,
-        extra_fields: dict[str, Any] | None = None,
+        reasoning_snapshot: Mapping[str, object] | None = None,
+        extra_fields: Mapping[str, object] | None = None,
     ) -> TraderSignalPayload:
         return self._build_held_signal(
             action="buy",
@@ -526,14 +538,14 @@ class TraderRuntimeBase:
     def _extract_symbol_from_ohlcv(self, ohlcv: pd.DataFrame | None) -> str | None:
         return extract_symbol_from_ohlcv(ohlcv)
 
-    def _resolve_learning_fields_candidate(self) -> dict[str, Any] | None:
+    def _resolve_learning_fields_candidate(self) -> JsonDict | None:
         return resolve_learning_fields_candidate_cached(self, trader_type=self._runtime_trader_type())
 
     def generate_learning_fields(
         self,
         ohlcv: pd.DataFrame,
-        prediction: dict[str, Any] | None = None,
-        portfolio_context: dict[str, Any] | None = None,
+        prediction: JsonDict | None = None,
+        portfolio_context: JsonDict | None = None,
     ) -> TraderLearningFieldsPayload:
         _ = prediction
         candidate = self._resolve_learning_fields_candidate()
@@ -544,7 +556,7 @@ class TraderRuntimeBase:
             candidate=candidate,
         )
 
-    def _get_runtime_status_extras(self) -> dict[str, Any]:
+    def _get_runtime_status_extras(self) -> JsonDict:
         return {}
 
     def _compat_rule_fixed_preset(self) -> bool:

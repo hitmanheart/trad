@@ -11,6 +11,8 @@ Test core functionality of data loader factory pattern:
 import logging
 import threading
 import unittest
+from collections.abc import Mapping
+from typing import get_type_hints
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -18,7 +20,9 @@ import pandas as pd
 from zinfra.base import BaseDataLoader
 from zinfra.persistence.data_loader_factory import (
     DataLoaderFactory,
+    JsonDict,
     get_data_loader_factory,
+    get_loader,
     register_loader,
 )
 
@@ -383,6 +387,31 @@ class TestDataLoaderFactory(unittest.TestCase):
         factory = get_data_loader_factory()
         self.assertIn("mock", factory._loader_classes)
         self.assertEqual(factory._default_configs["mock"], config)
+
+    def test_data_loader_factory_annotations_do_not_regress(self) -> None:
+        """Factory config/readout surfaces stay JSON-like instead of open types."""
+        register_hints = get_type_hints(DataLoaderFactory.register_loader_class)
+        get_loader_hints = get_type_hints(DataLoaderFactory.get_loader)
+        stats_hints = get_type_hints(DataLoaderFactory.get_loader_stats)
+        set_config_hints = get_type_hints(DataLoaderFactory.set_default_config)
+        get_config_hints = get_type_hints(DataLoaderFactory.get_default_config)
+        global_get_loader_hints = get_type_hints(get_loader)
+        global_register_hints = get_type_hints(register_loader)
+
+        self.assertEqual(register_hints["default_config"], Mapping[str, object] | None)
+        self.assertEqual(get_loader_hints["config"], Mapping[str, object] | None)
+        self.assertEqual(stats_hints["return"], JsonDict)
+        self.assertEqual(set_config_hints["config"], Mapping[str, object])
+        self.assertEqual(get_config_hints["return"], JsonDict)
+        self.assertEqual(global_get_loader_hints["config"], Mapping[str, object] | None)
+        self.assertEqual(global_register_hints["default_config"], Mapping[str, object] | None)
+
+        factory = get_data_loader_factory()
+        config: dict[str, object] = {"nested": {"enabled": True}}
+        factory.set_default_config("mock", config)
+        config["changed"] = True
+
+        self.assertEqual(factory.get_default_config("mock"), {"nested": {"enabled": True}})
 
     def test_thread_safety_of_loader_creation(self) -> None:
         """Test thread safety of loader creation"""

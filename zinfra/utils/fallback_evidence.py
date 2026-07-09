@@ -14,9 +14,10 @@ import json
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from .atomic_file_writer import AtomicFileWriter
+
+JsonDict = dict[str, object]
 
 
 def fallback_counters_path(*, runtime_dir: Path | None = None) -> Path:
@@ -52,12 +53,12 @@ def write_fallback_evidence(
     try:
         path = fallback_counters_path(runtime_dir=runtime_dir)
 
-        existing: dict[str, Any] = {}
+        existing: JsonDict = {}
         if path.exists():
             try:
                 raw = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(raw, dict):
-                    existing = raw
+                if isinstance(raw, Mapping):
+                    existing = dict(raw)
             except (OSError, json.JSONDecodeError, TypeError, ValueError):
                 existing = {}
 
@@ -65,7 +66,7 @@ def write_fallback_evidence(
         modules = dict(raw_modules) if isinstance(raw_modules, dict) else {}
         modules[str(module_key)] = {str(k): int(v) for k, v in dict(counters).items()}
 
-        payload: dict[str, Any] = {
+        payload: JsonDict = {
             "generated_at": datetime.now().isoformat(),
             "schema_version": 1,
             "modules": modules,

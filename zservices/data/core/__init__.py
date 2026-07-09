@@ -7,8 +7,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from zservices.data.core.download_types import (
     DownloadError,
     DownloadResult,
@@ -31,7 +29,7 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> Any:  # pragma: no cover
+def __getattr__(name: str) -> object:  # pragma: no cover
     # Lazy import to avoid circular import at module import time.
     if name == "UnifiedDataDownloadCore":
         from zservices.data.core.unified_download_core import UnifiedDataDownloadCore

@@ -5,7 +5,7 @@
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any, Literal
+from typing import Literal
 
 from ..core.base_enums import HealthStatus, TaskStatus
 from ..core.base_fields import BaseEntity
@@ -279,7 +279,7 @@ class ValidationIssue:
     severity: ValidationSeverity
     message: str
     file_path: str | None = None
-    details: dict[str, Any] | None = None
+    details: dict[str, object] | None = None
     category: str = "validation"
 
     @property
@@ -304,7 +304,7 @@ class ValidationReport:
     # 兼容：历史/迁移期代码存在 6 参位置调用（最后一个是 success_rate）
     success_rate: float = 0.0
     # 兼容：一些实现会在 report 中带上结构化摘要（例如耗时、hash、shape 等）
-    summary: dict[str, Any] = field(default_factory=dict)
+    summary: dict[str, object] = field(default_factory=dict)
     # 兼容：部分实现直接给 is_valid（否则按计数推导）
     is_valid: bool | None = None
     # 兼容：部分实现显式传 quality_score（否则按 success_rate 推导）
@@ -518,7 +518,7 @@ Environment = Literal["development", "testing", "staging", "production"]
 # 约束：
 # - 仅做“类型输入 -> share.types.DataType”的规范化；不引入任何业务规则。
 # - 允许兼容旧 DataTypeEnum（通过 class-name / .name / .value 识别），用于平滑迁移。
-DataTypeLike = Any
+DataTypeLike = object
 
 # 导出列表
 __all__ = [
@@ -563,7 +563,7 @@ class DataEntityFields(BaseEntity):
     format: DataFormat = DataFormat.JSON
     status: DataStatus = DataStatus.UNKNOWN
     validation_level: ValidationLevel = ValidationLevel.BASIC
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -571,7 +571,7 @@ class DataProcessingFields:
     """数据处理字段"""
 
     processing_status: TaskStatus = TaskStatus.PENDING
-    processing_metadata: dict[str, Any] = field(default_factory=dict)
+    processing_metadata: dict[str, object] = field(default_factory=dict)
     error_details: str | None = None
     retry_count: int = 0
 

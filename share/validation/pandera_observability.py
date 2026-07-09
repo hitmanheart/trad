@@ -12,13 +12,14 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 from config.path_manager import PathManager
 from share.types import ValidationReport
 
 _PANDERA_READONLY_ALERTS_JSONL = "pandera_readonly_alerts.jsonl"
 _ISSUE_SAMPLE_LIMIT = 10
+JsonDict = dict[str, object]
 
 
 class _PathManagerLike(Protocol):
@@ -46,7 +47,7 @@ def append_pandera_readonly_alert(
     data_type: str,
     contract_name: str,
     report: ValidationReport,
-    extra: dict[str, Any] | None = None,
+    extra: JsonDict | None = None,
     runtime_root: Path | None = None,
 ) -> str | None:
     path = get_pandera_readonly_alerts_path(runtime_root=runtime_root)

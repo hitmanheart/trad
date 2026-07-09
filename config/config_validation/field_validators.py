@@ -3,14 +3,14 @@
 处理配置字段的基础验证逻辑，包括必填字段、类型检查和取值范围验证。
 """
 
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 
 class ConfigFieldValidator:
     """配置字段验证器，处理基础字段验证逻辑"""
 
     def validate_required_fields(
-        self, config: dict[str, Any], required_fields: list[str]
+        self, config: Mapping[str, object], required_fields: Sequence[str]
     ) -> list[str]:
         """验证必填字段
 
@@ -33,7 +33,7 @@ class ConfigFieldValidator:
         return errors
 
     def validate_field_types(
-        self, config: dict[str, Any], type_rules: dict[str, type]
+        self, config: Mapping[str, object], type_rules: Mapping[str, type | tuple[type, ...]]
     ) -> list[str]:
         """验证字段类型
 
@@ -50,8 +50,9 @@ class ConfigFieldValidator:
         for field, expected_type in type_rules.items():
             if field in config and config[field] is not None:
                 if not isinstance(config[field], expected_type):
+                    expected_types = expected_type if isinstance(expected_type, tuple) else (expected_type,)
                     errors.append(
-                        f"字段 {field} 类型错误，期望 {expected_type.__name__}，"
+                        f"字段 {field} 类型错误，期望 {'/'.join(t.__name__ for t in expected_types)}，"
                         f"实际 {type(config[field]).__name__}",
                     )
 
@@ -59,8 +60,8 @@ class ConfigFieldValidator:
 
     def validate_numeric_ranges(
         self,
-        config: dict[str, Any],
-        range_rules: dict[str, dict[str, float | int]],
+        config: Mapping[str, object],
+        range_rules: Mapping[str, Mapping[str, float | int]],
     ) -> list[str]:
         """验证数值范围
 
@@ -93,7 +94,7 @@ class ConfigFieldValidator:
         return errors
 
     def validate_enum_values(
-        self, config: dict[str, Any], enum_rules: dict[str, list[Any]]
+        self, config: Mapping[str, object], enum_rules: Mapping[str, Sequence[object]]
     ) -> list[str]:
         """验证枚举值
 
@@ -117,7 +118,7 @@ class ConfigFieldValidator:
         return errors
 
     def validate_string_patterns(
-        self, config: dict[str, Any], pattern_rules: dict[str, str]
+        self, config: Mapping[str, object], pattern_rules: Mapping[str, str]
     ) -> list[str]:
         """验证字符串模式
 

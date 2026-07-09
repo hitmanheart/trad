@@ -1,7 +1,11 @@
+from collections.abc import Mapping
 from datetime import date
-from typing import Any
 
 import pandas as pd
+
+JsonDict = dict[str, object]
+FeatureRows = list[Mapping[str, object]]
+FeatureStats = dict[str, JsonDict]
 
 
 class FeatureBus:
@@ -13,7 +17,7 @@ class FeatureBus:
 
     def align_features_to_dates(
         self,
-        features: list[dict[str, Any]],
+        features: FeatureRows,
         target_dates: list[date],
     ) -> pd.DataFrame:
         """将特征对齐到指定日期
@@ -29,7 +33,7 @@ class FeatureBus:
             return aligned_df
 
         # 将特征数据转换为DataFrame
-        features_df = pd.DataFrame(features)
+        features_df = pd.DataFrame([dict(row) for row in features])
         if "date" not in features_df.columns:
             return aligned_df  # 返回异常情况?
         features_df["date"] = pd.to_datetime(features_df["date"])
@@ -135,7 +139,7 @@ class FeatureBus:
         normalized_df.fillna(0, inplace=True)  # 填充以0产生的NaN
         return normalized_df
 
-    def get_feature_stats(self, df: pd.DataFrame) -> dict[str, Any]:
+    def get_feature_stats(self, df: pd.DataFrame) -> FeatureStats:
         """获取特征统计信息
         :param df: 特征DataFrame
         :return: 统计信息字典
@@ -143,7 +147,7 @@ class FeatureBus:
         if df.empty:
             return {}
 
-        stats = {}
+        stats: FeatureStats = {}
         numeric_columns = df.select_dtypes(include=["float64", "int64"]).columns
         for col in numeric_columns:
             stats[col] = {

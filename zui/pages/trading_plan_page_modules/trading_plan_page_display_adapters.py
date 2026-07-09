@@ -8,10 +8,35 @@
 
 from __future__ import annotations
 
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 CONTINUATION_POLICY_DIAGNOSTIC_KEY = "continuation_policy_v1"
 CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY = "continuation_shadow_v1"
+
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _dict_or_none(value: object) -> JsonDict | None:
+    return _dict_or_empty(value) if isinstance(value, dict) else None
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _int_or_zero(value: object) -> int:
+    try:
+        if isinstance(value, (str, bytes, bytearray, SupportsIndex)):
+            return int(value)
+        if isinstance(value, SupportsFloat):
+            return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return 0
 
 
 def _to_float_or_none(value: object) -> float | None:
@@ -23,7 +48,7 @@ def _to_float_or_none(value: object) -> float | None:
     return None
 
 
-def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+def _market_env_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     """将 diagnostics.market_env（SSOT证据）转换为交易计划页的展示口径。
 
     关键语义：
@@ -32,7 +57,7 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
     """
     d = diagnostics or {}
     me_raw = d.get("market_env")
-    me: dict[str, Any] = me_raw if isinstance(me_raw, dict) else {}
+    me = _dict_or_empty(me_raw)
 
     status = str(me.get("status") or "").strip().lower()
     if status != "success":
@@ -130,25 +155,25 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
     }
 
 
-def _get_trading_policy_continuation_diagnostic(pol: dict[str, Any]) -> dict[str, Any]:
+def _get_trading_policy_continuation_diagnostic(pol: JsonDict) -> JsonDict:
     continuation = pol.get(CONTINUATION_POLICY_DIAGNOSTIC_KEY)
     if not isinstance(continuation, dict):
         # Historical plan artifacts may still carry the old top-level alias.
         continuation = pol.get(CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY)
-    return continuation if isinstance(continuation, dict) else {}
+    return _dict_or_empty(continuation)
 
 
-def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+def _trading_policy_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     """将 diagnostics.trading_policy（facts-only）转换为交易计划页的展示口径。"""
     d = diagnostics or {}
     raw = d.get("trading_policy")
-    pol: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    pol = _dict_or_empty(raw)
     status = str(pol.get("status") or "").strip().lower()
     if not pol:
         # Backward-compat: old plans may not embed trading_policy. For display only,
         # derive deterministically from market_env + config to avoid operator confusion.
         me_raw = d.get("market_env")
-        me: dict[str, Any] = me_raw if isinstance(me_raw, dict) else {}
+        me = _dict_or_empty(me_raw)
         if str(me.get("status") or "").strip().lower() == "success":
             try:
                 from zui.services.trading_plan_operations import derive_policy_params
@@ -194,25 +219,21 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
         "unknown": "未知",
     }
     budgets_raw = pol.get("budgets")
-    budgets: dict[str, Any] = budgets_raw if isinstance(budgets_raw, dict) else {}
+    budgets = _dict_or_empty(budgets_raw)
     thresholds_raw = pol.get("thresholds")
-    thresholds: dict[str, Any] = thresholds_raw if isinstance(thresholds_raw, dict) else {}
+    thresholds = _dict_or_empty(thresholds_raw)
     continuation = _get_trading_policy_continuation_diagnostic(pol)
     continuation_summary_raw = continuation.get("summary")
-    continuation_summary: dict[str, Any] = (
-        continuation_summary_raw if isinstance(continuation_summary_raw, dict) else {}
-    )
+    continuation_summary = _dict_or_empty(continuation_summary_raw)
     continuation_effects_raw = pol.get("effects")
-    continuation_effects: dict[str, Any] = (
-        continuation_effects_raw if isinstance(continuation_effects_raw, dict) else {}
-    )
-    held_symbol_count = int(continuation_summary.get("held_symbol_count") or 0)
-    strong_count = int(continuation_summary.get("strong_confirmed_count") or 0)
-    watch_count = int(continuation_summary.get("candidate_watch_count") or 0)
-    slowdown_applied = int(continuation_effects.get("take_profit_slowdown_applied_symbols") or 0)
+    continuation_effects = _dict_or_empty(continuation_effects_raw)
+    held_symbol_count = _int_or_zero(continuation_summary.get("held_symbol_count"))
+    strong_count = _int_or_zero(continuation_summary.get("strong_confirmed_count"))
+    watch_count = _int_or_zero(continuation_summary.get("candidate_watch_count"))
+    slowdown_applied = _int_or_zero(continuation_effects.get("take_profit_slowdown_applied_symbols"))
     slowdown_symbols = [
         str(item)
-        for item in (continuation_effects.get("take_profit_slowdown_symbol_list") or [])
+        for item in _list_or_empty(continuation_effects.get("take_profit_slowdown_symbol_list"))
         if str(item).strip()
     ]
     continuation_summary_line = None
@@ -240,7 +261,7 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
     }
 
 
-def _local_market_data_preflight_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+def _local_market_data_preflight_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     """将 diagnostics.local_market_data_preflight（facts-only）转换为交易计划页展示口径。
 
     关键语义（赚钱语义的底座）：
@@ -249,9 +270,9 @@ def _local_market_data_preflight_display_from_diagnostics(diagnostics: dict[str,
     """
     d = diagnostics or {}
     raw = d.get("local_market_data_preflight")
-    pf: dict[str, Any] = raw if isinstance(raw, dict) else {}
+    pf = _dict_or_empty(raw)
     artifacts_raw = d.get("local_market_data_preflight_artifacts")
-    artifacts: dict[str, Any] = artifacts_raw if isinstance(artifacts_raw, dict) else {}
+    artifacts = _dict_or_empty(artifacts_raw)
 
     if not pf:
         return {
@@ -268,9 +289,9 @@ def _local_market_data_preflight_display_from_diagnostics(diagnostics: dict[str,
 
     status = str(pf.get("status") or "").strip().lower() or "unknown"
     pre_obj = pf.get("preflight")
-    pre: dict[str, Any] | None = dict(pre_obj) if isinstance(pre_obj, dict) else None
+    pre = _dict_or_none(pre_obj)
     pfe_obj = pf.get("preflight_error")
-    pfe: dict[str, Any] | None = dict(pfe_obj) if isinstance(pfe_obj, dict) else None
+    pfe = _dict_or_none(pfe_obj)
 
     return {
         "status": status,

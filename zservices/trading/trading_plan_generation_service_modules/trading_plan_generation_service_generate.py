@@ -9,7 +9,9 @@ from collections.abc import Callable, Mapping
 from functools import cache
 from importlib import import_module
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
+
+import pandas as pd
 
 from zservices.trading.trading_plan_generation_shared import (
     GenerationRuntimeHelpers,
@@ -90,13 +92,13 @@ if TYPE_CHECKING:  # pragma: no cover
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_policy_service import TradingPolicyExecutionConfig
 
-    _attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., Any]
-    _attach_held_action_same_direction_assist_to_signals: Callable[..., Any]
-    _attach_held_add_experiment_runtime_diagnostics: Callable[..., Any]
-    _build_held_add_experiment_diagnostics: Callable[..., Any]
-    _build_held_add_experiment_full_plan: Callable[..., Any]
-    _build_held_add_experiment_plan_inputs: Callable[..., Any]
-    _resolve_held_add_experiment_context: Callable[..., Any]
+    _attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., object]
+    _attach_held_action_same_direction_assist_to_signals: Callable[..., object]
+    _attach_held_add_experiment_runtime_diagnostics: Callable[..., object]
+    _build_held_add_experiment_diagnostics: Callable[..., object]
+    _build_held_add_experiment_full_plan: Callable[..., object]
+    _build_held_add_experiment_plan_inputs: Callable[..., object]
+    _resolve_held_add_experiment_context: Callable[..., object]
 
 
 class _RiskManagerLike(Protocol):
@@ -105,6 +107,15 @@ class _RiskManagerLike(Protocol):
 
 class _CandidateLookbackConfigLike(Protocol):
     candidate_ohlcv_lookback_days: object
+
+
+def _signals_diag_tuple_or_raise(value: object) -> tuple[SignalsBySymbol, object]:
+    if not isinstance(value, tuple) or len(value) < 2:
+        raise TypeError("invalid_signals_diag_tuple")
+    raw_signals, diag = value[0], value[1]
+    if not isinstance(raw_signals, Mapping):
+        raise TypeError("invalid_signals_payload")
+    return {str(symbol): dict_or_empty(signal) for symbol, signal in raw_signals.items()}, diag
 
 
 class _TradingPlanGenerationConfigLike(Protocol):
@@ -131,8 +142,21 @@ _held_action_helpers = import_module(
 )
 _held_action_helpers.configure_main_module(sys.modules[__name__])
 globals().update({name: getattr(_held_action_helpers, name) for name in _held_action_helpers.__all__})
+_attach_held_action_same_direction_assist_to_signals = (
+    _held_action_helpers._attach_held_action_same_direction_assist_to_signals
+)
+_attach_held_action_h3_formal_owner_handoff_to_signals = (
+    _held_action_helpers._attach_held_action_h3_formal_owner_handoff_to_signals
+)
 _build_held_add_experiment_compare_preview = _held_action_helpers._build_held_add_experiment_compare_preview
+_resolve_held_add_experiment_context = _held_action_helpers._resolve_held_add_experiment_context
 _should_build_held_add_experiment = _held_action_helpers._should_build_held_add_experiment
+_build_held_add_experiment_plan_inputs = _held_action_helpers._build_held_add_experiment_plan_inputs
+_build_held_add_experiment_diagnostics = _held_action_helpers._build_held_add_experiment_diagnostics
+_attach_held_add_experiment_runtime_diagnostics = (
+    _held_action_helpers._attach_held_add_experiment_runtime_diagnostics
+)
+_build_held_add_experiment_full_plan = _held_action_helpers._build_held_add_experiment_full_plan
 
 _team_diagnostics = import_module(
     "zservices.trading.trading_plan_generation_service_modules."
@@ -347,8 +371,8 @@ def _try_build_policy_closes_by_symbol(
     *,
     as_of_date: str,
     shares_by_symbol: dict[str, float] | None,
-    try_load_local_ohlcv: Callable[..., Any],
-    get_unified_data_manager: Callable[..., Any],
+    try_load_local_ohlcv: Callable[..., pd.DataFrame | None],
+    get_unified_data_manager: Callable[..., object],
 ) -> dict[str, list[float]]:
     closes_by_symbol: dict[str, list[float]] = {}
     try:
@@ -419,8 +443,8 @@ def _apply_trading_policy_to_canonical_default_team_signals(
     plan_diagnostics: JsonDict | None,
     policy_override: Mapping[str, object] | None,
     policy_override_source: str | None,
-    try_load_local_ohlcv: Callable[..., Any],
-    get_unified_data_manager: Callable[..., Any],
+    try_load_local_ohlcv: Callable[..., pd.DataFrame | None],
+    get_unified_data_manager: Callable[..., object],
 ) -> tuple[SignalsBySymbol, JsonDict]:
     try:
         from zservices.trading.trading_policy_service import apply_trading_policy
@@ -467,9 +491,9 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
     cfg_effective: object,
     signals: SignalsBySymbol,
     plan_diagnostics: JsonDict | None,
-    get_unified_data_manager: Callable[..., Any],
-    compute_local_volatility_evidence: Callable[..., Any],
-    apply_position_sizing_to_signals: Callable[..., Any],
+    get_unified_data_manager: Callable[..., object],
+    compute_local_volatility_evidence: Callable[..., object],
+    apply_position_sizing_to_signals: Callable[..., object],
 ) -> tuple[SignalsBySymbol, JsonDict]:
     out_signals: SignalsBySymbol = dict(signals or {})
     out_diag = plan_diagnostics
@@ -499,7 +523,8 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
             dm_ps = None
         if dm_ps is not None:
             try:
-                vol_evidence_for_ps = compute_local_volatility_evidence(
+                vol_evidence_for_ps = dict_or_empty(
+                    compute_local_volatility_evidence(
                     data_manager=dm_ps,
                     symbols=list((out_signals or {}).keys()),
                     as_of_date=str(as_of_date),
@@ -507,6 +532,7 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
                         cast(_CandidateLookbackConfigLike, cfg).candidate_ohlcv_lookback_days,
                         30,
                     ),
+                    )
                 )
                 if isinstance(out_diag, dict) and "position_sizing_preview" not in out_diag:
                     out_diag["position_sizing_preview"] = dict(vol_evidence_for_ps or {})
@@ -514,15 +540,16 @@ def _apply_position_sizing_and_exit_policy_to_canonical_default_team_signals(
                 vol_evidence_for_ps = None
 
         try:
-            out_signals_raw, ps_diag = apply_position_sizing_to_signals(
-                as_of_date=str(as_of_date),
-                cfg=cfg_effective,
-                signals=dict(out_signals or {}),
-                vol_evidence=vol_evidence_for_ps,
-                mode_requested=str(ps_mode_req),
-                apply_mode_requested=str(ps_apply_req),
+            out_signals, ps_diag = _signals_diag_tuple_or_raise(
+                apply_position_sizing_to_signals(
+                    as_of_date=str(as_of_date),
+                    cfg=cfg_effective,
+                    signals=dict(out_signals or {}),
+                    vol_evidence=vol_evidence_for_ps,
+                    mode_requested=str(ps_mode_req),
+                    apply_mode_requested=str(ps_apply_req),
+                )
             )
-            out_signals = cast(SignalsBySymbol, out_signals_raw)
         except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
             ps_diag = {
                 "status": "error",
@@ -608,7 +635,7 @@ def _build_canonical_order_builder_plan_inputs(
     account_config: Mapping[str, object] | None,
     cfg_effective: object,
     risk_hard_limits: Mapping[str, object] | None,
-    load_json: Callable[..., Any],
+    load_json: Callable[..., object],
 ) -> JsonDict | None:
     if not _is_canonical_default_team_plan(trader_type):
         return dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None
@@ -689,7 +716,7 @@ def generate_trading_plan_for_date(
     _try_build_trading_plan_generation_config_from_ssot = helpers.try_build_trading_plan_generation_config_from_ssot
     _try_get_market_env_evidence = helpers.try_get_market_env_evidence
     try_load_json = helpers.try_load_json
-    _try_load_local_ohlcv = helpers.try_load_local_ohlcv
+    _try_load_local_ohlcv = cast(Callable[..., pd.DataFrame | None], helpers.try_load_local_ohlcv)
     _try_load_paper_active_trading_policy_override = helpers.try_load_paper_active_trading_policy_override
 
     if not as_of_date:
@@ -734,10 +761,13 @@ def generate_trading_plan_for_date(
         market_env_evidence = dict(market_env_evidence)
         market_env_evidence["behavior_gate"] = evaluate_market_env_behavior_gate(market_env_evidence)
         market_env_evidence["suggested_cap_factor"] = float(market_env_cap_factor)
-    market_env_trader_suggestions = _derive_market_env_trader_suggestions_from_evidence(
-        as_of_date=str(as_of_date),
-        evidence=dict(market_env_evidence or {}),
-        traders=["stable", "trend", "opportunistic", "explorer"],
+    market_env_trader_suggestions = cast(
+        Mapping[str, object],
+        _derive_market_env_trader_suggestions_from_evidence(
+            as_of_date=str(as_of_date),
+            evidence=dict(market_env_evidence or {}),
+            traders=["stable", "trend", "opportunistic", "explorer"],
+        ),
     )
 
     # Dynamic generation limits (long-term B): keep plans fully observable, and avoid chronic under-exposure.
@@ -853,7 +883,7 @@ def generate_trading_plan_for_date(
                             as_of_date=str(as_of_date),
                             market_env_trader_suggestions=market_env_trader_suggestions,
                             plan_inputs=team_signals_plan_inputs,
-                            account_config=account_config,
+                            account_config=account_config if isinstance(account_config, Mapping) else None,
                         )
                         preflight_team_diag = _plan_inputs_helper("_build_local_market_data_preflight_team_diagnostics")(
                             local_market_data_preflight_diag
@@ -1436,32 +1466,36 @@ def generate_trading_plan_for_date(
                         )
                     )
             exp_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (exp_signals or {}).items()]
-            exp_plan_diagnostics = _attach_held_add_experiment_runtime_diagnostics(
-                exp_plan_diagnostics=exp_plan_diagnostics,
-                baseline_signals_list=list(signals_list),
-                experiment_signals_list=list(exp_signals_list),
-                exp_exec_diag=exp_exec_diag,
+            exp_plan_diagnostics = dict_or_empty(
+                _attach_held_add_experiment_runtime_diagnostics(
+                    exp_plan_diagnostics=exp_plan_diagnostics,
+                    baseline_signals_list=list(signals_list),
+                    experiment_signals_list=list(exp_signals_list),
+                    exp_exec_diag=exp_exec_diag,
+                )
             )
-            held_add_experiment_full_plan = _build_held_add_experiment_full_plan(
-                as_of_date=str(as_of_date),
-                trader_type_label=tr_type_label,
-                cfg=cfg_effective,
-                generated_at=plan_generated_at,
-                market_env_metadata=market_env_metadata,
-                stock_selection_metadata=stock_selection_metadata,
-                rl_runtime_metadata=_load_rl_runtime_plan_metadata(trader_type=tr_type_label),
-                exp_trading_plan=exp_trading_plan,
-                exp_signals=exp_signals,
-                exp_signals_list=exp_signals_list,
-                exp_plan_diagnostics=exp_plan_diagnostics,
-                exp_plan_inputs=exp_plan_inputs,
-                governance=governance,
-                build_trader_evidence_snapshot=_build_trader_evidence_snapshot,
-                build_trade_gate_fact=_build_trade_gate_fact,
-                build_signals_summary_func=build_signals_summary,
-                build_plan_summary_func=build_plan_summary,
-                to_jsonable_func=to_jsonable,
-                attach_contract_validation_func=attach_contract_validation,
+            held_add_experiment_full_plan = dict_or_empty(
+                _build_held_add_experiment_full_plan(
+                    as_of_date=str(as_of_date),
+                    trader_type_label=tr_type_label,
+                    cfg=cfg_effective,
+                    generated_at=plan_generated_at,
+                    market_env_metadata=market_env_metadata,
+                    stock_selection_metadata=stock_selection_metadata,
+                    rl_runtime_metadata=_load_rl_runtime_plan_metadata(trader_type=tr_type_label),
+                    exp_trading_plan=exp_trading_plan,
+                    exp_signals=exp_signals,
+                    exp_signals_list=exp_signals_list,
+                    exp_plan_diagnostics=exp_plan_diagnostics,
+                    exp_plan_inputs=exp_plan_inputs,
+                    governance=governance,
+                    build_trader_evidence_snapshot=_build_trader_evidence_snapshot,
+                    build_trade_gate_fact=_build_trade_gate_fact,
+                    build_signals_summary_func=build_signals_summary,
+                    build_plan_summary_func=build_plan_summary,
+                    to_jsonable_func=to_jsonable,
+                    attach_contract_validation_func=attach_contract_validation,
+                )
             )
 
         governed_full_plan: JsonDict | None = None

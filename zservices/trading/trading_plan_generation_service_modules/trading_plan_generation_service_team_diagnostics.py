@@ -5,11 +5,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from zservices.trading.trading_plan_generation_shared import effective_limits_module
 
 JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class _PairwiseJaccardRow(TypedDict):
@@ -90,6 +91,20 @@ def _dict_payload_or_raise(value: object) -> JsonDict:
     if isinstance(value, Iterable):
         return {str(key): item for key, item in dict(value).items()}
     raise TypeError("invalid_dict_payload")
+
+
+def _signals_summary_tuple_or_raise(value: object) -> tuple[JsonRows, object]:
+    if not isinstance(value, tuple) or len(value) < 2:
+        raise TypeError("invalid_signals_summary_tuple")
+    raw_signals, summary = value[0], value[1]
+    if not isinstance(raw_signals, list):
+        raise TypeError("invalid_signals_list")
+    signals: JsonRows = []
+    for row in raw_signals:
+        if not isinstance(row, Mapping):
+            raise TypeError("invalid_signal_row")
+        signals.append({str(key): item for key, item in row.items()})
+    return signals, summary
 
 
 def _risk_trade_permissions(risk_hard_limits: Mapping[str, object] | None) -> JsonDict:
@@ -302,7 +317,7 @@ def _attach_data_freshness_diagnostic(
     as_of_date: str,
     lookback_days: int,
     dedup_keep_order_func: Callable[[list[str]], list[str]],
-    compute_local_ohlcv_freshness: Callable[..., Any],
+    compute_local_ohlcv_freshness: Callable[..., object],
 ) -> JsonDict:
     out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
     freshness_symbol_sets = _resolve_data_freshness_symbol_sets(
@@ -321,7 +336,7 @@ def _attach_data_freshness_diagnostic(
             as_of_date=str(as_of_date),
             lookback_days=int(lookback_days),
         )
-        df = dict(df)
+        df = _dict_payload_or_raise(df)
         df["symbols_source"] = _build_data_freshness_symbols_source(
             order_symbols=list(order_symbols),
             signals=signals,
@@ -354,7 +369,7 @@ def _attach_position_sizing_preview_diagnostic(
     signals: object,
     as_of_date: str,
     lookback_days: int,
-    compute_local_volatility_evidence: Callable[..., Any],
+    compute_local_volatility_evidence: Callable[..., object],
 ) -> JsonDict:
     out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
     try:
@@ -558,7 +573,7 @@ def _attach_generation_context_diagnostics(
 def _build_executable_orders_diagnostic(
     *,
     exec_diag: object,
-    build_executable_orders_summary: Callable[..., Any],
+    build_executable_orders_summary: Callable[..., object],
 ) -> JsonDict:
     try:
         if not isinstance(exec_diag, dict):
@@ -583,17 +598,17 @@ def _attach_base_plan_diagnostics(
     portfolio_diag: object,
     risk_hard_limits: object,
     exec_diag: object,
-    attach_snapshot_universe_exclusions_to_plan_diagnostics: Callable[..., Any],
-    build_executable_orders_summary: Callable[..., Any],
+    attach_snapshot_universe_exclusions_to_plan_diagnostics: Callable[..., object],
+    build_executable_orders_summary: Callable[..., object],
 ) -> JsonDict:
     out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
-    out = attach_snapshot_universe_exclusions_to_plan_diagnostics(
+    attached_out = attach_snapshot_universe_exclusions_to_plan_diagnostics(
         plan_diagnostics=dict(out),
         snapshot_universe_exclusions=(
             dict(snapshot_universe_exclusions) if isinstance(snapshot_universe_exclusions, dict) else None
         ),
     )
-    out = dict(out or {}) if isinstance(out, dict) else {}
+    out = _dict_or_empty(attached_out)
     if isinstance(portfolio_diag, dict) and "portfolio" not in out:
         out["portfolio"] = dict(portfolio_diag)
     if isinstance(risk_hard_limits, dict):
@@ -627,7 +642,7 @@ def _attach_seat_ownership_summary_diagnostic(
     *,
     plan_diagnostics: object,
     signals_list: list[JsonDict],
-    build_seat_ownership_summary_from_signals_list: Callable[..., Any],
+    build_seat_ownership_summary_from_signals_list: Callable[..., object],
 ) -> None:
     if isinstance(plan_diagnostics, dict) and "seat_ownership_summary" not in plan_diagnostics:
         seat_summary = build_seat_ownership_summary_from_signals_list(signals_list)
@@ -654,22 +669,24 @@ def _attach_post_plan_facts_only_diagnostics(
     symbols_for_orders: object,
     data_manager: object,
     lookback_days: int,
-    attach_held_action_same_direction_assist_to_signals: Callable[..., Any],
-    attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., Any],
-    build_seat_ownership_summary_from_signals_list: Callable[..., Any],
-    build_trade_gate_fact: Callable[..., Any],
-    build_signals_summary: Callable[..., Any],
-    build_plan_summary: Callable[..., Any],
+    attach_held_action_same_direction_assist_to_signals: Callable[..., object],
+    attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., object],
+    build_seat_ownership_summary_from_signals_list: Callable[..., object],
+    build_trade_gate_fact: Callable[..., object],
+    build_signals_summary: Callable[..., object],
+    build_plan_summary: Callable[..., object],
     dedup_keep_order_func: Callable[[list[str]], list[str]],
-    compute_local_ohlcv_freshness: Callable[..., Any],
-    compute_local_volatility_evidence: Callable[..., Any],
+    compute_local_ohlcv_freshness: Callable[..., object],
+    compute_local_volatility_evidence: Callable[..., object],
 ) -> JsonDict:
     signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (signals or {}).items()]
-    signals_list, held_action_same_direction_assist_summary = attach_held_action_same_direction_assist_to_signals(
-        signals_list=list(signals_list),
-        trader_type=str(trader_type) if trader_type else "default",
+    signals_list, held_action_same_direction_assist_summary = _signals_summary_tuple_or_raise(
+        attach_held_action_same_direction_assist_to_signals(
+            signals_list=list(signals_list),
+            trader_type=str(trader_type) if trader_type else "default",
+        )
     )
-    signals_list, held_action_h3_formal_owner_handoff_summary = (
+    signals_list, held_action_h3_formal_owner_handoff_summary = _signals_summary_tuple_or_raise(
         attach_held_action_h3_formal_owner_handoff_to_signals(
             signals_list=list(signals_list),
             h3_formal_apply_mode=str(getattr(cfg, "h3_formal_apply_mode", "off") or "off"),
@@ -752,19 +769,19 @@ def _attach_governed_artifact_facts_only_diagnostics(
     gov_exec_diag: object,
     trader_type: object,
     cfg: object,
-    attach_held_action_same_direction_assist_to_signals: Callable[..., Any],
-    attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., Any],
-    build_seat_ownership_summary_from_signals_list: Callable[..., Any],
+    attach_held_action_same_direction_assist_to_signals: Callable[..., object],
+    attach_held_action_h3_formal_owner_handoff_to_signals: Callable[..., object],
+    build_seat_ownership_summary_from_signals_list: Callable[..., object],
 ) -> JsonDict:
     gov_signals_list = [{"symbol": sym, **(sig or {})} for sym, sig in (gov_signals or {}).items()]
     gov_plan_diagnostics: JsonDict = dict(plan_diagnostics or {})
-    gov_signals_list, gov_held_action_same_direction_assist_summary = (
+    gov_signals_list, gov_held_action_same_direction_assist_summary = _signals_summary_tuple_or_raise(
         attach_held_action_same_direction_assist_to_signals(
             signals_list=list(gov_signals_list),
             trader_type=str(trader_type) if trader_type else "default",
         )
     )
-    gov_signals_list, gov_held_action_h3_formal_owner_handoff_summary = (
+    gov_signals_list, gov_held_action_h3_formal_owner_handoff_summary = _signals_summary_tuple_or_raise(
         attach_held_action_h3_formal_owner_handoff_to_signals(
             signals_list=list(gov_signals_list),
             h3_formal_apply_mode=str(getattr(cfg, "h3_formal_apply_mode", "off") or "off"),

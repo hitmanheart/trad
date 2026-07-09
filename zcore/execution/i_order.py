@@ -3,7 +3,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class OrderType(Enum):
@@ -36,7 +37,7 @@ class IOrder(ABC):
     side: str
 
     @abstractmethod
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """将订单转换为字典"""
         raise NotImplementedError
 
@@ -57,12 +58,12 @@ class Order(IOrder):
     order_id: str = field(default_factory=lambda: str(uuid.uuid4()))
     created_at: datetime = field(default_factory=datetime.now)
     status: OrderStatus = OrderStatus.PENDING
-    tags: dict[str, Any] | None = None
+    tags: JsonDict | None = None
 
     def __post_init__(self) -> None:
         self.validate()
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "order_id": self.order_id,
             "asset_id": self.asset_id,

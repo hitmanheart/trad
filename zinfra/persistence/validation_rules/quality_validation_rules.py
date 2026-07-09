@@ -3,9 +3,7 @@
 提供数据质量相关的验证规则实现。
 """
 
-from typing import Any
-
-from share.interfaces.i_unified_data_validation_service import ValidationRule
+from share.interfaces.i_unified_data_validation_service import JsonDict, ValidationRule
 from share.types import ValidationIssue, ValidationSeverity
 from share.types.validation_types import ValidationResult
 
@@ -16,7 +14,7 @@ class DuplicateRecordRule(ValidationRule):
     def __init__(self, key_fields: list[str]) -> None:
         self.key_fields = key_fields
 
-    def validate(self, data: dict[str, Any]) -> ValidationResult:
+    def validate(self, data: JsonDict) -> ValidationResult:
         """验证重复记录"""
         issues: list[ValidationIssue] = []
 
@@ -39,7 +37,7 @@ class OutlierDetectionRule(ValidationRule):
         self.field = field
         self.threshold = threshold
 
-    def validate(self, data: dict[str, Any]) -> ValidationResult:
+    def validate(self, data: JsonDict) -> ValidationResult:
         """检测异常值"""
         issues: list[ValidationIssue] = []
 

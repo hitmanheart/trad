@@ -18,7 +18,6 @@ import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 
 import yaml
 
@@ -33,7 +32,7 @@ class ValidationError:
 
     message: str
     field: str
-    value: Any = None
+    value: object = None
 
 
 @dataclass
@@ -42,7 +41,7 @@ class ValidationWarning:
 
     message: str
     field: str
-    value: Any = None
+    value: object = None
 
 
 @dataclass

@@ -10,13 +10,14 @@
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 from zinfra.governance.data_governance_registry import DataGovernanceManager
 from zinfra.logging.log_config import get_logger
 from zinfra.persistence.unified_data_access_service import UnifiedDataAccessService
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class SystemIntrospector:
@@ -26,7 +27,7 @@ class SystemIntrospector:
         self.governance_manager = DataGovernanceManager()
         self.data_service = UnifiedDataAccessService()
 
-    def get_registered_ai_roles(self) -> dict[str, Any]:
+    def get_registered_ai_roles(self) -> JsonDict:
         """获取已注册的AI角色清单"""
         try:
             # 导入AI角色注册中心
@@ -36,11 +37,11 @@ class SystemIntrospector:
             all_roles = ai_role_registry.get_all_roles()
 
             # 转换为兼容格式
-            ai_roles = []
-            system_components = []
+            ai_roles: JsonRows = []
+            system_components: JsonRows = []
 
             for _role_name, role_metadata in all_roles.items():
-                role_info = {
+                role_info: JsonDict = {
                     "name": role_metadata.name,
                     "type": role_metadata.role_type.value,
                     "description": role_metadata.description,
@@ -92,7 +93,7 @@ class SystemIntrospector:
                 "error": str(e),
             }
 
-    def get_data_consumption_map(self) -> dict[str, Any]:
+    def get_data_consumption_map(self) -> JsonDict:
         """获取数据消费关系图"""
         try:
             # 使用数据治理系统获取消费关系
@@ -116,7 +117,7 @@ class SystemIntrospector:
                 "error": str(e),
             }
 
-    def get_evolution_capabilities(self) -> dict[str, Any]:
+    def get_evolution_capabilities(self) -> JsonDict:
         """获取进化能力状态"""
         return {
             "frameworks": [
@@ -138,14 +139,14 @@ class SystemIntrospector:
             "timestamp": datetime.now().isoformat(),
         }
 
-    def get_data_coverage_status(self) -> dict[str, Any]:
+    def get_data_coverage_status(self) -> JsonDict:
         """获取数据覆盖状态"""
         try:
             # 获取所有数据类型
             from share.types.business.data_types import DataType
 
             # 为每个数据类型获取覆盖信息
-            coverage_by_type = {}
+            coverage_by_type: JsonDict = {}
             for data_type in DataType:
                 try:
                     coverage_info = self.data_service.get_data_coverage_info(data_type.value)
@@ -168,11 +169,12 @@ class SystemIntrospector:
                 "timestamp": datetime.now().isoformat(),
             }
 
-    def get_system_health_report(self) -> dict[str, Any]:
+    def get_system_health_report(self) -> JsonDict:
         """获取系统健康报告"""
-        report: dict[str, Any] = {
+        components: JsonRows = []
+        report: JsonDict = {
             "overall_status": "healthy",
-            "components": [],
+            "components": components,
             "timestamp": datetime.now().isoformat(),
         }
 
@@ -187,9 +189,9 @@ class SystemIntrospector:
         for name, check_func in components_to_check:
             try:
                 status = check_func()
-                report["components"].append({"name": name, "status": status, "health": "ok"})
+                components.append({"name": name, "status": status, "health": "ok"})
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
-                report["components"].append(
+                components.append(
                     {"name": name, "status": "error", "health": "degraded", "error": str(e)}
                 )
                 report["overall_status"] = "degraded"

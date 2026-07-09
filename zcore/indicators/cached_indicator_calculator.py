@@ -11,12 +11,12 @@ import pickle
 from collections.abc import Callable
 from dataclasses import asdict, is_dataclass
 from datetime import datetime, timedelta
-from typing import Any, cast
 
 import numpy as np
 import pandas as pd
 
 from share.interfaces import ICacheManager, IDataManager, IIndicatorCalculator
+from share.interfaces.i_indicator_calculator import JsonDict, JsonNestedDict
 from zinfra.logging import get_logger
 
 from .technical_indicator_calculator import TechnicalIndicatorCalculator
@@ -33,7 +33,7 @@ CACHED_INDICATOR_RECOVERABLE_EXCEPTIONS = (
 )
 
 
-def _config_name(config: dict[str, Any]) -> str:
+def _config_name(config: JsonDict) -> str:
     raw_name = config.get("name")
     if not isinstance(raw_name, str) or not raw_name:
         raise ValueError("indicator config requires non-empty string name")
@@ -233,7 +233,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
     def calculate_single_indicator(
         self,
         data: pd.DataFrame,
-        config: dict[str, Any],
+        config: JsonDict,
     ) -> pd.DataFrame:
         """计算单个技术指标（带缓存）
 
@@ -276,7 +276,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
     def calculate_multiple_indicators(
         self,
         data: pd.DataFrame,
-        configs: list[dict[str, Any]],
+        configs: list[JsonDict],
     ) -> dict[str, pd.DataFrame]:
         """计算多个技术指标（带缓存）
 
@@ -303,7 +303,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
     def calculate_batch_indicators(
         self,
         symbols: list[str],
-        configs: list[dict[str, Any]],
+        configs: list[JsonDict],
         start_date: str | None = None,
         end_date: str | None = None,
         max_workers: int = 4,
@@ -338,7 +338,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         """
         return self._base_calculator.get_available_indicators()
 
-    def validate_indicator_config(self, config: dict[str, Any]) -> bool:
+    def validate_indicator_config(self, config: JsonDict) -> bool:
         """验证指标配置是否有效
 
         Args:
@@ -391,13 +391,13 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             包含指标列的DataFrame
 
         """
-        config = {"name": indicator_name, "params": params}
+        config: JsonDict = {"name": indicator_name, "params": dict(params)}
         return self.calculate_single_indicator(data, config)
 
     def calculate_indicators(
         self,
         data: pd.DataFrame,
-        indicators: dict[str, dict[str, Any]],
+        indicators: JsonNestedDict,
     ) -> pd.DataFrame:
         """批量计算多个技术指标
 
@@ -428,7 +428,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
 
         return result_data
 
-    def get_indicator_info(self, indicator_name: str) -> dict[str, Any]:
+    def get_indicator_info(self, indicator_name: str) -> JsonDict:
         """获取指标详细信息
 
         Args:
@@ -443,9 +443,9 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
     def register_indicator(
         self,
         name: str,
-        calculator_func: Callable[..., Any],
+        calculator_func: Callable[..., object],
         description: str = "",
-        default_params: dict[str, Any] | None = None,
+        default_params: JsonDict | None = None,
     ) -> bool:
         """注册自定义技术指标
 
@@ -466,7 +466,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
             default_params,
         )
 
-    def validate_indicator_params(self, indicator_name: str, params: dict[str, Any]) -> bool:
+    def validate_indicator_params(self, indicator_name: str, params: JsonDict) -> bool:
         """验证指标参数有效性
 
         Args:
@@ -479,21 +479,21 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
         """
         return self._base_calculator.validate_indicator_params(indicator_name, params)
 
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> JsonDict:
         """获取缓存统计信息
 
         Returns:
             缓存统计信息字典
 
         """
-        stats: dict[str, Any] = dict(self._cache_stats)
+        stats: JsonDict = dict(self._cache_stats)
 
         # 计算命中率
-        total = stats["total_requests"]
+        total = self._cache_stats["total_requests"]
         if total > 0:
-            stats["hit_rate"] = stats["hits"] / total
-            stats["miss_rate"] = stats["misses"] / total
-            stats["error_rate"] = stats["errors"] / total
+            stats["hit_rate"] = self._cache_stats["hits"] / total
+            stats["miss_rate"] = self._cache_stats["misses"] / total
+            stats["error_rate"] = self._cache_stats["errors"] / total
         else:
             stats["hit_rate"] = 0.0
             stats["miss_rate"] = 0.0
@@ -501,17 +501,17 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
 
         # 添加缓存管理器统计信息
         if self._cache_manager:
-            cache_stats_any: Any = self._cache_manager.get_stats()
+            cache_stats_any = self._cache_manager.get_stats()
             if is_dataclass(cache_stats_any):
-                stats["cache_manager_stats"] = asdict(cast(Any, cache_stats_any))
+                stats["cache_manager_stats"] = asdict(cache_stats_any)
             elif isinstance(cache_stats_any, dict):
-                stats["cache_manager_stats"] = cache_stats_any
+                stats["cache_manager_stats"] = dict(cache_stats_any)
             else:
                 stats["cache_manager_stats"] = {"value": cache_stats_any}
 
         return stats
 
-    def _generate_cache_key(self, data: pd.DataFrame, config: dict[str, Any]) -> str:
+    def _generate_cache_key(self, data: pd.DataFrame, config: JsonDict) -> str:
         """生成缓存键
 
         Args:
@@ -650,7 +650,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
                     except OSError:
                         pass
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         """健康检查
 
         Returns:
@@ -686,7 +686,7 @@ class CachedIndicatorCalculator(IIndicatorCalculator):
     def warm_cache(
         self,
         symbols: list[str],
-        configs: list[dict[str, Any]],
+        configs: list[JsonDict],
         start_date: str | None = None,
         end_date: str | None = None,
     ) -> None:

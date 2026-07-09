@@ -11,10 +11,11 @@ Core policy (no ambiguity):
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import TypedDict, cast
 
 import pandas as pd
 
@@ -55,6 +56,11 @@ REAL_DAILY_BACKTEST_CSV_READ_EXCEPTIONS = (
     pd.errors.ParserError,
 )
 _EMPTY_TEXT_TOKENS = {"", "nan", "none", "null", "nat"}
+
+
+def _callable_attr(obj: object, name: str) -> Callable[..., object] | None:
+    attr = getattr(obj, name, None)
+    return attr if callable(attr) else None
 
 
 @dataclass(frozen=True)
@@ -173,7 +179,7 @@ class RealDailyBacktestEngine:
         self,
         request_or_config: EvaluationRequest | EvaluationConfig,
         *,
-        strategy_instance: Any | None = None,
+        strategy_instance: object | None = None,
         market_data: pd.DataFrame | dict[str, pd.DataFrame] | None = None,
     ) -> BacktestResultPayload:
         if isinstance(request_or_config, EvaluationRequest):
@@ -228,7 +234,7 @@ class RealDailyBacktestEngine:
             if not isinstance(pol_cfg, dict):
                 pol_cfg = {}
 
-            def _parse_time(v: Any) -> time | None:
+            def _parse_time(v: object) -> time | None:
                 if v is None:
                     return None
                 if isinstance(v, time):
@@ -388,18 +394,23 @@ class RealDailyBacktestEngine:
         # - single-asset only (minimize risk); multi-asset can be added later if needed.
         # - must not change business semantics; if the hook fails, ignore and proceed.
         try:
-            if len(universe) == 1 and strategy_instance is not None and hasattr(strategy_instance, "prepare_market_data"):
+            prepare_market_data = (
+                _callable_attr(strategy_instance, "prepare_market_data")
+                if strategy_instance is not None
+                else None
+            )
+            if len(universe) == 1 and prepare_market_data is not None:
                 sym0 = universe[0]
                 df0 = data_by_symbol.get(sym0)
                 if isinstance(df0, pd.DataFrame) and not df0.empty:
                     try:
-                        df1 = strategy_instance.prepare_market_data(df0)
+                        df1 = prepare_market_data(df0)
                         if isinstance(df1, pd.DataFrame) and not df1.empty:
                             data_by_symbol[sym0] = df1
                     except TypeError:
                         # Backward compatibility: some strategies may define prepare_market_data without args.
                         try:
-                            df1 = strategy_instance.prepare_market_data()
+                            df1 = prepare_market_data()
                             if isinstance(df1, pd.DataFrame) and not df1.empty:
                                 data_by_symbol[sym0] = df1
                         except REAL_DAILY_BACKTEST_PREPARE_MARKET_DATA_EXCEPTIONS:
@@ -599,7 +610,7 @@ class RealDailyBacktestEngine:
                 for sym in universe
             }
             # market_data 形态：单标的保持 DataFrame，多标的提供 dict[symbol, DataFrame]
-            market_data_slice: Any
+            market_data_slice: pd.DataFrame | dict[str, pd.DataFrame]
             if len(universe) == 1:
                 only = universe[0]
                 market_data_slice = data_by_symbol[only].loc[:dt]
@@ -633,11 +644,16 @@ class RealDailyBacktestEngine:
             )
 
         # Facts-only: surface best-effort perf diagnostics for evidence tools.
-        precompute_facts: dict[str, Any] | None = None
+        precompute_facts: dict[str, object] | None = None
         try:
-            if strategy_instance is not None and callable(getattr(strategy_instance, "get_precompute_perf_facts", None)):
-                pf = strategy_instance.get_precompute_perf_facts()
-                precompute_facts = pf if isinstance(pf, dict) else None
+            get_precompute_perf_facts = (
+                _callable_attr(strategy_instance, "get_precompute_perf_facts")
+                if strategy_instance is not None
+                else None
+            )
+            if get_precompute_perf_facts is not None:
+                pf = get_precompute_perf_facts()
+                precompute_facts = {str(k): v for k, v in pf.items()} if isinstance(pf, Mapping) else None
         except REAL_DAILY_BACKTEST_FACTS_ONLY_EXCEPTIONS:
             precompute_facts = None
 
@@ -797,7 +813,7 @@ class RealDailyBacktestEngine:
         *,
         config: EvaluationConfig,
         symbol: str,
-        strategy_instance: Any | None,
+        strategy_instance: object | None,
         as_of: pd.Timestamp,
         market_data: pd.DataFrame | dict[str, pd.DataFrame],
         market_snapshot: dict[str, MarketBarSnapshot],
@@ -812,25 +828,27 @@ class RealDailyBacktestEngine:
         # Backward compatible:
         # - generate_signals(timestamp, market_snapshot, market_data)
         # - generate_signals(market_data)
-        if hasattr(strategy_instance, "generate_signals"):
+        generate_signals = _callable_attr(strategy_instance, "generate_signals")
+        generate_trading_signals = _callable_attr(strategy_instance, "generate_trading_signals")
+        if generate_signals is not None:
             try:
-                out = strategy_instance.generate_signals(
+                out = generate_signals(
                     as_of.to_pydatetime(), market_snapshot, market_data, portfolio_snapshot
                 )
             except TypeError:
                 try:
-                    out = strategy_instance.generate_signals(as_of.to_pydatetime(), market_snapshot, market_data)
+                    out = generate_signals(as_of.to_pydatetime(), market_snapshot, market_data)
                 except TypeError:
                     # Fallback: generate_signals(market_data)
-                    out = strategy_instance.generate_signals(market_data)
-        elif hasattr(strategy_instance, "generate_trading_signals"):
-            out = strategy_instance.generate_trading_signals(market_data)
+                    out = generate_signals(market_data)
+        elif generate_trading_signals is not None:
+            out = generate_trading_signals(market_data)
         else:
             raise ValueError("strategy_instance does not provide a supported signal method")
 
         return self._coerce_target_positions(out, symbol=symbol)
 
-    def _coerce_target_positions(self, obj: Any, *, symbol: str) -> dict[str, float]:
+    def _coerce_target_positions(self, obj: object, *, symbol: str) -> dict[str, float]:
         # dict[str, float]
         if isinstance(obj, dict):
             # Single-asset style: {"position": 0.1} / {"target_position": 0.1}
@@ -960,7 +978,7 @@ class RealDailyBacktestEngine:
     def _extract_position_lots_from_snapshot_row(
         self,
         *,
-        row: Any,
+        row: object,
         as_of_date: date,
     ) -> list[BacktestPositionLotInput]:
         if not isinstance(row, dict):
@@ -990,7 +1008,7 @@ class RealDailyBacktestEngine:
                 )
         return out
 
-    def _parse_snapshot_date(self, value: Any, *, default: date | None = None) -> date:
+    def _parse_snapshot_date(self, value: object, *, default: date | None = None) -> date:
         text = str(value or "").strip()
         if text:
             try:
@@ -1001,15 +1019,15 @@ class RealDailyBacktestEngine:
             return default
         return date(1970, 1, 1)
 
-    def _safe_float(self, value: Any) -> float:
+    def _safe_float(self, value: object) -> float:
         try:
-            if value in {None, ""}:
+            if value is None or value == "":
                 return 0.0
-            return float(value)
+            return float(cast(str | int | float, value))
         except (TypeError, ValueError, OverflowError):
             return 0.0
 
-    def _bar_float(self, row: pd.Series[Any], key: str, *, default: float | None = None) -> float:
+    def _bar_float(self, row: pd.Series, key: str, *, default: float | None = None) -> float:
         value = row.get(key, default)
         if isinstance(value, pd.Series):
             value = value.iloc[0] if not value.empty else default
@@ -1019,7 +1037,7 @@ class RealDailyBacktestEngine:
             return float(default)
         return self._safe_float(value)
 
-    def _market_bar_for_date(self, df: pd.DataFrame, dt: pd.Timestamp) -> pd.Series[Any]:
+    def _market_bar_for_date(self, df: pd.DataFrame, dt: pd.Timestamp) -> pd.Series:
         row = df.loc[dt]
         if isinstance(row, pd.DataFrame):
             if row.empty:
@@ -1178,7 +1196,7 @@ class RealDailyBacktestEngine:
                 )
             )
 
-    def _strategy_name(self, strategy_instance: Any | None) -> str:
+    def _strategy_name(self, strategy_instance: object | None) -> str:
         if strategy_instance is None:
             return "BuyAndHoldLongOnly"
         name = getattr(strategy_instance, "name", None)

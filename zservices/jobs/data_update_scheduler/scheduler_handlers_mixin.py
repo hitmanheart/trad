@@ -5,10 +5,10 @@
 """
 import os
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, time as dt_time, timedelta, timezone
 from pathlib import Path
-from typing import Any, Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
+from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
 from zoneinfo import ZoneInfo
 
 from share.tasks.task_scheduler import TaskContext
@@ -47,6 +47,77 @@ JsonRows = list[JsonDict]
 
 class _Closeable(Protocol):
     def close(self) -> object: ...
+
+
+class _SchedulerCalendarLike(Protocol):
+    def get_trading_dates(self, start_date: str, end_date: str) -> list[str]: ...
+
+    def is_trading_day(self, check_date: str) -> bool: ...
+
+
+class _DownloadPeriodSnapshotResultLike(Protocol):
+    status: object
+    error_message: object
+
+
+class _DownloadCoreLike(Protocol):
+    def download_period_snapshot(
+        self,
+        *,
+        data_type: DataType,
+        period: str,
+        force: bool,
+    ) -> _DownloadPeriodSnapshotResultLike: ...
+
+
+class _DownloadServiceLike(Protocol):
+    core: _DownloadCoreLike
+
+
+class _DownloadFacadeLike(Protocol):
+    service: _DownloadServiceLike
+
+
+class _SchedulerDataDownloadServiceLike(Protocol):
+    calendar: _SchedulerCalendarLike
+    facade: _DownloadFacadeLike
+
+    def download_initial_data(
+        self,
+        years: float = 3.0,
+        data_types: list[DataType] | None = None,
+        progress_callback: Callable[[int, int, str], None] | None = None,
+    ) -> JsonDict: ...
+
+    def download_single_day(
+        self,
+        date: str,
+        data_types: list[DataType] | None = None,
+        force: bool = False,
+        post_process_symbol: bool = True,
+    ) -> JsonDict: ...
+
+    def repair_recent_stock_daily_snapshot_gaps(
+        self,
+        *,
+        end_date: str,
+        lookback_trading_days: int = 10,
+        max_repair_days: int = 5,
+        force: bool = False,
+        trace_id: str | None = None,
+        write_alerts: bool = True,
+    ) -> JsonDict: ...
+
+    def repair_recent_required_open_day_snapshot_gaps(
+        self,
+        *,
+        end_date: str,
+        lookback_years: float = 0.2,
+        max_repair_days: int = 5,
+        force: bool = False,
+        trace_id: str | None = None,
+        write_alerts: bool = True,
+    ) -> JsonDict: ...
 
 
 def _as_dict(value: object) -> JsonDict:
@@ -341,7 +412,7 @@ class DataUpdateSchedulerHandlersMixin:
         self,
         *,
         task: DataUpdateTask,
-        svc: Any,
+        svc: _SchedulerDataDownloadServiceLike,
         trade_date: str,
         next_attempt: int,
         reason: str,
@@ -386,7 +457,7 @@ class DataUpdateSchedulerHandlersMixin:
     def _resolve_margin_retry_plan(
         self,
         *,
-        svc: Any,
+        svc: _SchedulerDataDownloadServiceLike,
         trade_date: str,
         next_attempt: int,
     ) -> JsonDict:
@@ -425,7 +496,12 @@ class DataUpdateSchedulerHandlersMixin:
             "publish_ready_local_time": desired_local.replace(microsecond=0).isoformat(),
         }
 
-    def _resolve_margin_publish_ready_local(self, *, svc: Any, trade_date: str) -> datetime | None:
+    def _resolve_margin_publish_ready_local(
+        self,
+        *,
+        svc: _SchedulerDataDownloadServiceLike,
+        trade_date: str,
+    ) -> datetime | None:
         raw_trade_date = str(trade_date or "").strip()
         if not raw_trade_date:
             return None
@@ -520,7 +596,7 @@ class DataUpdateSchedulerHandlersMixin:
         *,
         task: DataUpdateTask,
         context: TaskContext,
-        svc: Any,
+        svc: _SchedulerDataDownloadServiceLike,
         mode: str,
     ) -> None:
         _ensure_scheduler_write_download_env()
@@ -561,7 +637,7 @@ class DataUpdateSchedulerHandlersMixin:
         *,
         task: DataUpdateTask,
         context: TaskContext,
-        svc: Any,
+        svc: _SchedulerDataDownloadServiceLike,
         mode: str,
     ) -> None:
         task.max_retries = 0
@@ -623,9 +699,9 @@ class DataUpdateSchedulerHandlersMixin:
         self,
         *,
         task: DataUpdateTask,
-        svc: Any,
+        svc: _SchedulerDataDownloadServiceLike,
         mode: str,
-        daily_update_data_types: Iterable[DataType],
+        daily_update_data_types: list[DataType],
     ) -> None:
         _ensure_scheduler_write_download_env()
         lookback = _int_or_default(
@@ -667,7 +743,12 @@ class DataUpdateSchedulerHandlersMixin:
             }
         )
 
-    def _resolve_previous_trading_days(self, *, svc: Any, today: str) -> tuple[str | None, str | None, list[str]]:
+    def _resolve_previous_trading_days(
+        self,
+        *,
+        svc: _SchedulerDataDownloadServiceLike,
+        today: str,
+    ) -> tuple[str | None, str | None, list[str]]:
         try:
             start = (datetime.strptime(today, "%Y-%m-%d") - timedelta(days=30)).strftime(
                 "%Y-%m-%d"
@@ -684,11 +765,11 @@ class DataUpdateSchedulerHandlersMixin:
         self,
         *,
         task: DataUpdateTask,
-        svc: Any,
+        svc: _SchedulerDataDownloadServiceLike,
         prev_day: str | None,
         prev2_day: str | None,
         prev_candidates: list[str],
-        daily_update_data_types: Iterable[DataType],
+        daily_update_data_types: list[DataType],
     ) -> JsonDict:
         auto_weekly: JsonDict = {"attempted": False}
         already = (
@@ -761,10 +842,10 @@ class DataUpdateSchedulerHandlersMixin:
     def _run_previous_day_retry_if_needed(
         self,
         *,
-        svc: Any,
+        svc: _SchedulerDataDownloadServiceLike,
         prev_day: str | None,
         auto_weekly: JsonDict,
-        daily_update_data_types: Iterable[DataType],
+        daily_update_data_types: list[DataType],
     ) -> JsonDict:
         prev_retry: JsonDict = {"attempted": False}
         if bool(auto_weekly.get("attempted")) and bool(auto_weekly.get("success")):
@@ -819,7 +900,7 @@ class DataUpdateSchedulerHandlersMixin:
         self,
         *,
         task: DataUpdateTask,
-        svc: Any,
+        svc: _SchedulerDataDownloadServiceLike,
         result: object,
         today: str,
         trace_id: object | None,
@@ -868,7 +949,7 @@ class DataUpdateSchedulerHandlersMixin:
         self,
         *,
         task: DataUpdateTask,
-        svc: Any,
+        svc: _SchedulerDataDownloadServiceLike,
         today: str,
         trace_id: object | None,
         targeted_daily_retry: bool,
@@ -933,7 +1014,7 @@ class DataUpdateSchedulerHandlersMixin:
         self,
         *,
         task: DataUpdateTask,
-        svc: Any,
+        svc: _SchedulerDataDownloadServiceLike,
         today: str,
         targeted_daily_retry: bool,
     ) -> None:

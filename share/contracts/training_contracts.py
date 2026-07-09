@@ -12,7 +12,7 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Self
+from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -21,6 +21,8 @@ from share.types.training_types import TrainingMode
 from share.utils.trace_utils import generate_trace_id
 
 # Backward compatibility imports
+
+JsonDict = dict[str, object]
 
 
 class TrainingAlgorithm(Enum):
@@ -56,20 +58,20 @@ class TrainingConfig(BaseModel):
     learning_rate: float = Field(default=0.001, gt=0, le=1.0, description="学习率")
 
     # 强化学习专用参数
-    rl_params: dict[str, Any] | None = Field(default=None, description="强化学习参数")
+    rl_params: JsonDict | None = Field(default=None, description="强化学习参数")
 
     # 监督学习专用参数
-    sl_params: dict[str, Any] | None = Field(default=None, description="监督学习参数")
+    sl_params: JsonDict | None = Field(default=None, description="监督学习参数")
 
     # 评估参数
     evaluation_episodes: int = Field(default=100, ge=1, le=10000, description="评估回合数")
     validation_split: float = Field(default=0.2, ge=0.0, le=0.5, description="验证集比例")
 
     # 模型参数
-    model_params: dict[str, Any] = Field(default_factory=dict, description="模型特定参数")
+    model_params: JsonDict = Field(default_factory=dict, description="模型特定参数")
 
     # 环境参数
-    env_params: dict[str, Any] = Field(default_factory=dict, description="环境配置参数")
+    env_params: JsonDict = Field(default_factory=dict, description="环境配置参数")
 
     # 系统参数
     device: str = Field(default="cpu", description="计算设备")
@@ -77,7 +79,7 @@ class TrainingConfig(BaseModel):
     save_path: str | None = Field(default=None, description="模型保存路径")
 
     # 兼容性参数转换
-    legacy_params: dict[str, Any] | None = Field(default=None, description="遗留参数兼容")
+    legacy_params: JsonDict | None = Field(default=None, description="遗留参数兼容")
 
     # 审计字段
     trace_id: str = Field(default_factory=generate_trace_id, description="追踪ID")
@@ -168,7 +170,7 @@ class TrainingResult(BaseModel):
     success: bool = Field(..., description="训练是否成功")
 
     # 训练产物
-    model: Any | None = Field(default=None, description="训练后的模型")
+    model: object | None = Field(default=None, description="训练后的模型")
     model_path: str | None = Field(default=None, description="模型保存路径")
 
     # 训练指标
@@ -181,7 +183,7 @@ class TrainingResult(BaseModel):
     history: dict[str, list[float]] = Field(default_factory=dict, description="训练历史")
 
     # 元数据
-    metadata: dict[str, Any] = Field(default_factory=dict, description="训练元数据")
+    metadata: JsonDict = Field(default_factory=dict, description="训练元数据")
 
     # 错误信息
     error_message: str | None = Field(default=None, description="错误信息")

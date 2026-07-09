@@ -3,26 +3,38 @@
 提供业务相关的数据验证规则实现。
 """
 
-from typing import Any
-
-from share.interfaces.i_unified_data_validation_service import ValidationRule
+from share.interfaces.i_unified_data_validation_service import JsonDict, ValidationRule
 from share.types import ValidationIssue, ValidationSeverity
 from share.types.validation_types import ValidationResult
+
+
+def _number_or_none(value: object) -> float | None:
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
 
 
 class PriceConsistencyRule(ValidationRule):
     """价格一致性验证规则"""
 
-    def validate(self, data: dict[str, Any]) -> ValidationResult:
+    def validate(self, data: JsonDict) -> ValidationResult:
         """验证价格数据的一致性"""
         issues: list[ValidationIssue] = []
 
         # 检查开盘价、最高价、最低价、收盘价的逻辑关系
         if all(key in data for key in ["open", "high", "low", "close"]):
-            open_price = data["open"]
-            high_price = data["high"]
-            low_price = data["low"]
-            close_price = data["close"]
+            open_price = _number_or_none(data["open"])
+            high_price = _number_or_none(data["high"])
+            low_price = _number_or_none(data["low"])
+            close_price = _number_or_none(data["close"])
+
+            if (
+                open_price is None
+                or high_price is None
+                or low_price is None
+                or close_price is None
+            ):
+                return ValidationResult.create_valid()
 
             # 最高价应该大于等于开盘价和收盘价
             if high_price < max(open_price, close_price):
@@ -57,7 +69,7 @@ class PriceConsistencyRule(ValidationRule):
 class VolumeValidationRule(ValidationRule):
     """成交量验证规则"""
 
-    def validate(self, data: dict[str, Any]) -> ValidationResult:
+    def validate(self, data: JsonDict) -> ValidationResult:
         """验证成交量数据"""
         issues: list[ValidationIssue] = []
 
@@ -65,7 +77,7 @@ class VolumeValidationRule(ValidationRule):
             volume = data["volume"]
 
             # 成交量不能为负数
-            if volume < 0:
+            if isinstance(volume, (int, float)) and volume < 0:
                 issues.append(
                     ValidationIssue(
                         severity=ValidationSeverity.ERROR,

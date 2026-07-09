@@ -3,7 +3,7 @@
 ç¨äºæ°¢æ°ç³»ç»ææ å±ç¤ºï¼å®ç°MetricTypeææ ç»å±ç¤ºè¯ä¼°ç»æ
 """
 
-from typing import Any
+from collections.abc import Mapping
 
 import pandas as pd
 import plotly.express as px
@@ -12,6 +12,19 @@ import streamlit as st
 
 from share.contracts.evaluation_contracts import MetricType
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
+
+MetricValueMap = Mapping[str, object]
+MetricTypeMetrics = dict[MetricType, MetricValueMap]
+
+
+def _metric_type_metrics(value: object) -> MetricTypeMetrics:
+    if not isinstance(value, Mapping):
+        return {}
+    rows: MetricTypeMetrics = {}
+    for metric_type, metric_values in value.items():
+        if isinstance(metric_type, MetricType) and isinstance(metric_values, Mapping):
+            rows[metric_type] = {str(key): item for key, item in metric_values.items()}
+    return rows
 
 
 class MetricTypeDisplay:
@@ -107,9 +120,9 @@ class MetricTypeDisplay:
         st.subheader(title)
 
         # æååç±»æ°æ®
-        categorized_data = metrics.to_categorized_dict(serialize_keys=False)
+        categorized_data = _metric_type_metrics(metrics.to_categorized_dict(serialize_keys=False))
         category_scores = metrics.aggregate_by_metric_type()
-        category_summary = {}
+        category_summary: dict[MetricType, MetricValueMap] = {}
 
         # åºç¨è¿æ»¤å¨
         if categories_filter:
@@ -142,7 +155,7 @@ class MetricTypeDisplay:
     def _render_category_cards(
         cls,
         category_scores: dict[MetricType, float],
-        category_summary: dict[MetricType, dict],
+        category_summary: Mapping[MetricType, MetricValueMap],
     ) -> None:
         """æ¸²æåç±»å¡çæ¦è§"""
         # è®¡ç®éè¦çåæ°
@@ -172,7 +185,7 @@ class MetricTypeDisplay:
         cls,
         metric_type: MetricType,
         score: float,
-        summary: dict,
+        summary: MetricValueMap,
     ) -> None:
         """æ¸²æåä¸ªåç±»å¡ç"""
         info = cls.METRIC_TYPE_INFO.get(metric_type, {})
@@ -226,7 +239,7 @@ class MetricTypeDisplay:
                             st.text(f"{key}: {value}")
 
     @classmethod
-    def _render_detailed_metrics(cls, categorized_data: dict[MetricType, dict[str, Any]]) -> None:
+    def _render_detailed_metrics(cls, categorized_data: Mapping[MetricType, MetricValueMap]) -> None:
         """æ¸²æè¯¦ç»ææ """
         if not categorized_data:
             return
@@ -248,7 +261,7 @@ class MetricTypeDisplay:
             cls._render_metrics_table(metrics_data, metric_type)
 
     @classmethod
-    def _render_metrics_table(cls, metrics_data: dict[str, Any], metric_type: MetricType) -> None:
+    def _render_metrics_table(cls, metrics_data: MetricValueMap, metric_type: MetricType) -> None:
         """æ¸²æææ è¡¨æ ¼"""
         if not metrics_data:
             st.info(f"ææ  {metric_type.value} ç±»å«è¯¦ç»ææ ")

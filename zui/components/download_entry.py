@@ -7,7 +7,6 @@ import threading
 import time
 from collections.abc import Callable
 from importlib import import_module
-from typing import Any
 
 import streamlit as st
 
@@ -33,7 +32,7 @@ DOWNLOAD_ENTRY_RECOVERABLE_EXCEPTIONS = (
 )
 
 
-def _get_streamlit_callable(name: str) -> Callable[..., Any] | None:
+def _get_streamlit_callable(name: str) -> Callable[..., object] | None:
     """Resolve a Streamlit callable from the live module so tests can patch it."""
     try:
         streamlit_module = import_module("streamlit")
@@ -165,7 +164,7 @@ class DownloadEntry:
     @staticmethod
     def start_background_download(
         task_name: str,
-        download_func: Callable[[], Any],
+        download_func: Callable[[], object],
         progress_key: str,
         data_name: str = "",
         trace_id: str | None = None,
@@ -266,7 +265,7 @@ class DownloadEntry:
 
     @staticmethod
     def start_threaded_download(
-        download_func: Callable[[], Any],
+        download_func: Callable[[], object],
         progress_key: str,
         data_name: str = "",
         trace_id: str | None = None,
@@ -425,7 +424,7 @@ class DownloadEntry:
     @staticmethod
     def handle_download_retry(
         progress_key: str,
-        download_func: Callable[[], Any],
+        download_func: Callable[[], object],
         data_name: str,
         max_retries: int = 3,
         retry_interval: int = 30,

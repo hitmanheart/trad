@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import get_type_hints
 from unittest.mock import Mock, patch
 
 import trad_data.stock_pool_factory as stock_pool_factory_mod
 from trad_data.loader.data_loader import DataLoader
-from trad_data.stock_pool_factory import StockPoolManagerFactory
+from trad_data.stock_pool_factory import StockPoolFactoryStatus, StockPoolManagerFactory
 
 
 def test_stock_pool_factory_public_entrypoints_share_default_factory() -> None:
@@ -93,3 +94,17 @@ def test_get_data_loader_logs_error_and_returns_none_when_loader_creation_fails(
 
     assert out is None
     factory.logger.error.assert_called_once_with("创建DataLoader实例失败: %s", error)
+
+
+def test_stock_pool_factory_status_uses_typed_readout_contract() -> None:
+    factory = StockPoolManagerFactory()
+    hints = get_type_hints(StockPoolManagerFactory.get_status)
+
+    status = factory.get_status()
+
+    assert hints["return"] is StockPoolFactoryStatus
+    assert status == {
+        "stock_pool_manager_created": False,
+        "data_loader_created": False,
+        "factory_initialized": True,
+    }

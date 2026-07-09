@@ -4,14 +4,12 @@
 融合111目录的优秀设计，支持时序数据的深度特征提取。
 """
 
-from typing import Any
-
 import torch
 from gymnasium import spaces
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 from torch import nn
 
-ObservationSpace = spaces.Space[Any]
+ObservationSpace = spaces.Space[object]
 
 
 def _observation_shape(observation_space: ObservationSpace) -> tuple[int, ...]:
@@ -307,7 +305,7 @@ class AttentionFeatureExtractor(BaseFeaturesExtractor):
 
 
 # 特征提取器注册表
-FEATURE_EXTRACTOR_REGISTRY = {
+FEATURE_EXTRACTOR_REGISTRY: dict[str, type[BaseFeaturesExtractor]] = {
     "ConvLSTMFeatureExtractor": ConvLSTMFeatureExtractor,
     "MultiScaleFeatureExtractor": MultiScaleFeatureExtractor,
     "AttentionFeatureExtractor": AttentionFeatureExtractor,

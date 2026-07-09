@@ -8,10 +8,10 @@ import logging
 import os
 import shutil
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, BinaryIO, TextIO, cast
+from typing import BinaryIO, Protocol, TextIO, TypedDict, cast
 
 import pandas as pd
 
@@ -24,6 +24,42 @@ ATOMIC_FILE_WRITER_RECOVERABLE_EXCEPTIONS = (
     ValueError,
     AttributeError,
 )
+
+
+class FileInfoPayload(TypedDict, total=False):
+    exists: bool
+    size: int
+    modified_time: float
+    created_time: float
+
+
+class OpenFileOpener(Protocol):
+    def __call__(self, path: str, flags: int) -> int: ...
+
+
+def _open_buffering(kwargs: Mapping[str, object]) -> int:
+    value = kwargs.get("buffering", -1)
+    return value if isinstance(value, int) else -1
+
+
+def _open_errors(kwargs: Mapping[str, object]) -> str | None:
+    value = kwargs.get("errors")
+    return value if isinstance(value, str) else None
+
+
+def _open_newline(kwargs: Mapping[str, object]) -> str | None:
+    value = kwargs.get("newline")
+    return value if isinstance(value, str) else None
+
+
+def _open_closefd(kwargs: Mapping[str, object]) -> bool:
+    value = kwargs.get("closefd", True)
+    return value if isinstance(value, bool) else True
+
+
+def _open_opener(kwargs: Mapping[str, object]) -> OpenFileOpener | None:
+    value = kwargs.get("opener")
+    return cast(OpenFileOpener, value) if callable(value) else None
 
 
 class AtomicFileWriter:
@@ -68,7 +104,7 @@ class AtomicFileWriter:
         self,
         mode: str = "w",
         encoding: str | None = "utf-8",
-        **kwargs: Any,
+        **kwargs: object,
     ) -> Iterator[TextIO | BinaryIO]:
         """
         打开临时文件进行写入
@@ -98,10 +134,31 @@ class AtomicFileWriter:
             os.close(temp_fd)
 
             if "b" in mode:
-                binary_file_obj = cast(BinaryIO, open(self.temp_file, mode, **kwargs))
+                binary_file_obj = cast(
+                    BinaryIO,
+                    open(
+                        self.temp_file,
+                        mode,
+                        buffering=_open_buffering(kwargs),
+                        closefd=_open_closefd(kwargs),
+                        opener=_open_opener(kwargs),
+                    ),
+                )
                 file_obj: TextIO | BinaryIO = binary_file_obj
             else:
-                text_file_obj = cast(TextIO, open(self.temp_file, mode, encoding=encoding, **kwargs))
+                text_file_obj = cast(
+                    TextIO,
+                    open(
+                        self.temp_file,
+                        mode,
+                        buffering=_open_buffering(kwargs),
+                        encoding=encoding,
+                        errors=_open_errors(kwargs),
+                        newline=_open_newline(kwargs),
+                        closefd=_open_closefd(kwargs),
+                        opener=_open_opener(kwargs),
+                    ),
+                )
                 file_obj = text_file_obj
 
             with file_obj as f:
@@ -255,7 +312,11 @@ class AtomicFileWriter:
             raise ValidationError(f"原子写入失败: {file_path}: {e}") from e
 
     def write_json_atomic(
-        self, file_path: str, data: dict[str, Any], indent: int = 2, backup: bool = True
+        self,
+        file_path: str,
+        data: Mapping[str, object],
+        indent: int = 2,
+        backup: bool = True,
     ) -> bool:
         """原子性写入JSON文件
 
@@ -377,14 +438,14 @@ class AtomicFileWriter:
             except OSError as e:
                 self.logger.warning("清理临时文件失败: %s: %s", temp_path, e)
 
-    def get_file_info(self, file_path: str) -> dict[str, Any]:
+    def get_file_info(self, file_path: str) -> FileInfoPayload:
         """获取文件信息
 
         Args:
             file_path: 文件路径
 
         Returns:
-            Dict[str, Any]: 文件信息
+            FileInfoPayload: 文件信息
         """
         if not os.path.exists(file_path):
             return {"exists": False}

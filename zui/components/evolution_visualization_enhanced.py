@@ -8,9 +8,9 @@
 - 代际对比分析
 """
 
+from collections.abc import Mapping
 from datetime import datetime
 from importlib import import_module
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -24,6 +24,28 @@ from share.contracts.evolution_monitoring_contracts import (
 from share.types.business_types import TraderType
 from zinfra.logging import get_logger
 from zui.components.evolution_visualization_enhanced_heavy_mixin import EvolutionVisualizationEnhancedHeavyMixin
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _as_dict(value: object) -> JsonDict:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return {}
+
+
+def _float_or_zero(value: object) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip() or "0")
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+    return 0.0
 
 
 class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
@@ -195,11 +217,11 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染趋势统计失败: %s", e)
 
-    def _render_kpi_leaderboard(self, kpis: list[Any]) -> None:
+    def _render_kpi_leaderboard(self, kpis: list[object]) -> None:
         """渲染 KPI 排行榜（测试用：只要求 subheader/dataframe 被调用）"""
         try:
             st.subheader("📋 KPI 排行榜")
-            rows: list[dict[str, Any]] = []
+            rows: JsonRows = []
             for item in kpis or []:
                 if hasattr(item, "__dict__"):
                     rows.append(dict(item.__dict__))
@@ -395,13 +417,13 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("展示适应度统计失败: %s", e)
 
-    def _render_fitness_comparison_bar(self, kpi_data: dict[str, Any]) -> None:
+    def _render_fitness_comparison_bar(self, kpi_data: Mapping[str, object]) -> None:
         """渲染适应度对比柱状图"""
         try:
             if not kpi_data:
                 return
             types = list(kpi_data.keys())
-            values = [float(kpi_data[t].get("avg_fitness", 0.0)) for t in types]
+            values = [_float_or_zero(_as_dict(kpi_data[t]).get("avg_fitness", 0.0)) for t in types]
             fig = go.Figure(
                 data=go.Bar(
                     x=types,
@@ -414,7 +436,7 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染适应度对比柱状图失败: %s", e)
 
-    def _render_performance_radar(self, kpi_data: dict[str, Any]) -> None:
+    def _render_performance_radar(self, kpi_data: Mapping[str, object]) -> None:
         """渲染性能雷达图（简版）"""
         try:
             if not kpi_data:
@@ -422,7 +444,8 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
             metrics = ["avg_fitness", "best_fitness", "stability_score", "avg_return"]
             fig = go.Figure()
             for t, record in kpi_data.items():
-                r = [float(record.get(m, 0.0)) for m in metrics]
+                record_map = _as_dict(record)
+                r = [_float_or_zero(record_map.get(m, 0.0)) for m in metrics]
                 fig.add_trace(
                     go.Scatterpolar(
                         r=r,
@@ -437,12 +460,12 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染性能雷达图失败: %s", e)
 
-    def _render_performance_table(self, kpi_data: dict[str, Any]) -> None:
+    def _render_performance_table(self, kpi_data: Mapping[str, object]) -> None:
         """渲染性能表格"""
         try:
             if not kpi_data:
                 return
-            df = pd.DataFrame(list(kpi_data.values()))
+            df = pd.DataFrame([_as_dict(row) for row in kpi_data.values()])
             st.dataframe(df)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.exception("渲染性能表格失败: %s", e)
@@ -550,13 +573,20 @@ class EvolutionVisualizationEnhanced(EvolutionVisualizationEnhancedHeavyMixin):
                 return pd.DataFrame()
 
             archive = self.evolution_monitor.performance_archive
-            records: list[dict[str, Any]] = []
+            records: JsonRows = []
+            if not isinstance(archive, Mapping):
+                return pd.DataFrame()
             for type_key, type_data in archive.items():
+                type_data_map = _as_dict(type_data)
                 for gen in generation_list:
-                    for record in type_data.get(gen, []):
+                    raw_records = type_data_map.get(str(gen), [])
+                    if not isinstance(raw_records, list):
+                        continue
+                    for record in raw_records:
+                        record_map = _as_dict(record)
                         row = {"generation": gen, "trader_type": type_key}
                         for m in metrics:
-                            row[m] = record.get(m, 0.0)
+                            row[m] = record_map.get(m, 0.0)
                         records.append(row)
             return pd.DataFrame(records)
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:

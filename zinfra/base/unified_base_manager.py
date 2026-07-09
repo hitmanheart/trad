@@ -6,14 +6,14 @@
 import json
 import logging
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, TypeVar
 
 from ..exceptions import ManagerError
 from ..utils.fallback_evidence import write_fallback_evidence
 from .lifecycle_hooks_mixin import LifecycleHooksMixin
 
-T = TypeVar("T")
+JsonDict = dict[str, object]
 
 _CONFIG_MANAGER_COMPAT_COUNTERS: dict[str, int] = {}
 UNIFIED_BASE_MANAGER_EXCEPTIONS = (
@@ -53,7 +53,10 @@ class BaseManager(LifecycleHooksMixin, ABC):
     """
 
     def __init__(
-        self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
+        self,
+        name: str,
+        config: Mapping[str, object] | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         """初始化基础管理器
 
@@ -63,7 +66,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
             logger: 日志记录器，默认为None
         """
         self._name = name
-        self._config = config or {}
+        self._config: JsonDict = dict(config) if config is not None else {}
         self._logger = logger or logging.getLogger(name)
         self._plugins: dict[str, object] = {}
         self._initialized = False
@@ -80,11 +83,11 @@ class BaseManager(LifecycleHooksMixin, ABC):
         return self._name
 
     @property
-    def config(self) -> dict[str, Any]:
+    def config(self) -> JsonDict:
         """获取配置
 
         Returns:
-            Dict[str, Any]: 配置字典
+            dict[str, object]: 配置字典
         """
         return self._config.copy()
 
@@ -243,13 +246,13 @@ class BaseManager(LifecycleHooksMixin, ABC):
         except UNIFIED_BASE_MANAGER_EXCEPTIONS as e:
             raise ManagerError(f"重启管理器失败: {e}") from e
 
-    def update_config(self, config: dict[str, Any]) -> None:
+    def update_config(self, config: Mapping[str, object]) -> None:
         """更新配置
 
         Args:
             config: 新的配置字典
         """
-        self._config.update(config)
+        self._config.update(dict(config))
         self._logger.info("更新管理器 %s 的配置", self._name)
 
     def register_plugin(self, name: str, plugin: object) -> None:
@@ -299,7 +302,7 @@ class BaseManager(LifecycleHooksMixin, ABC):
             name: 插件名称
 
         Returns:
-            Optional[Any]: 插件实例，如果不存在则返回None
+            object | None: 插件实例，如果不存在则返回None
         """
         return self._plugins.get(name)
 
@@ -395,7 +398,7 @@ class UnifiedManager(BaseManager):
         self,
         name: str | None = None,
         manager_name: str | None = None,
-        config: dict[str, Any] | str | None = None,
+        config: object | None = None,
         config_manager: object | None = None,
         logger: logging.Logger | None = None,
         logger_name: str | None = None,
@@ -432,8 +435,8 @@ class UnifiedManager(BaseManager):
         )
 
         super().__init__(name, effective_config, class_logger)
-        self._sub_managers: dict[str, Any] = {}
-        self._dependencies: dict[str, Any] = {}
+        self._sub_managers: dict[str, BaseManager] = {}
+        self._dependencies: dict[str, set[str]] = {}
 
         # 兼容：部分旧调用方使用 config_manager 属性名。
         self.config_manager = config_manager if config_manager is not None else self._config
@@ -442,19 +445,19 @@ class UnifiedManager(BaseManager):
             self.initialize(**init_kwargs)
 
     @property
-    def config(self) -> dict[str, Any]:
+    def config(self) -> JsonDict:
         """Expose mutable config dict (tests and legacy callers depend on in-place update)."""
         return self._config
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置（子类可覆盖）"""
         return {}
 
     def _resolve_effective_config(
-        self, *, config: dict[str, Any] | str | None, config_manager: object | None
-    ) -> dict[str, Any]:
+        self, *, config: object | None, config_manager: object | None
+    ) -> JsonDict:
         """Resolve final config from default + config_manager + explicit config/file."""
-        merged: dict[str, Any] = {}
+        merged: JsonDict = {}
 
         try:
             merged.update(self._get_default_config() or {})
@@ -466,8 +469,8 @@ class UnifiedManager(BaseManager):
         if manager_config:
             merged.update(manager_config)
 
-        if isinstance(config, dict):
-            merged.update(config)
+        if isinstance(config, Mapping):
+            merged.update(dict(config))
         elif isinstance(config, str):
             file_config = self._load_config_from_file(config)
             if file_config:
@@ -476,17 +479,18 @@ class UnifiedManager(BaseManager):
         return merged
 
     @staticmethod
-    def _load_config_from_file(path: str) -> dict[str, Any] | None:
+    def _load_config_from_file(path: str) -> JsonDict | None:
         try:
             config_path = Path(path)
             if not config_path.exists() or not config_path.is_file():
                 return None
-            return json.loads(config_path.read_text(encoding="utf-8"))
+            loaded: object = json.loads(config_path.read_text(encoding="utf-8"))
+            return dict(loaded) if isinstance(loaded, Mapping) else None
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return None
 
     @staticmethod
-    def _get_config_from_config_manager(config_manager: object | None) -> dict[str, Any] | None:
+    def _get_config_from_config_manager(config_manager: object | None) -> JsonDict | None:
         if config_manager is None:
             return None
 
@@ -495,7 +499,7 @@ class UnifiedManager(BaseManager):
         if callable(get_config):
             try:
                 value = get_config()
-                return value if isinstance(value, dict) else None
+                return dict(value) if isinstance(value, Mapping) else None
             except TypeError:
                 # Old signature: get_config(key)
                 _record_config_manager_compat("get_config_type_error_old_signature")
@@ -507,13 +511,13 @@ class UnifiedManager(BaseManager):
         # Backward compatibility: attribute-based config dict
         for attr_name in ("config", "test_config"):
             value = getattr(config_manager, attr_name, None)
-            if isinstance(value, dict):
-                return value
+            if isinstance(value, Mapping):
+                return dict(value)
 
         return None
 
     @property
-    def full_config(self) -> dict[str, Any]:
+    def full_config(self) -> JsonDict:
         """Merged configuration (alias for current config)."""
         return self._config
 

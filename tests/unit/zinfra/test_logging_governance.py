@@ -9,12 +9,28 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Mapping
 from pathlib import Path
+from typing import get_type_hints
 
 import pytest
 
 from zinfra.base.audit import AuditAction, AuditLogger
 from zinfra.logging import log_config
+
+
+def test_log_config_payload_annotations_do_not_regress() -> None:
+    configure_hints = get_type_hints(log_config.LogConfig.configure)
+    load_config_hints = get_type_hints(log_config.LogConfig._load_config_file)
+    get_config_hints = get_type_hints(log_config.LogConfig.get_config)
+    configure_logging_hints = get_type_hints(log_config.configure_logging)
+    get_logging_config_hints = get_type_hints(log_config.get_logging_config)
+
+    assert configure_hints["config_dict"] == Mapping[str, object] | None
+    assert configure_logging_hints["config_dict"] == Mapping[str, object] | None
+    assert load_config_hints["return"] == dict[str, object]
+    assert get_config_hints["return"] == dict[str, object]
+    assert get_logging_config_hints["return"] == dict[str, object]
 
 
 def _reset_logging_state() -> None:

@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
@@ -25,13 +25,26 @@ FUNDAMENTAL_FILTER_EXCEPTIONS = (
     AttributeError,
 )
 
+
+FundamentalAnalysis = dict[str, object]
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    if isinstance(value, str | int | float):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+    return default
+
+
 def _fundamental_filter(
     self: StockSelector,
     symbol: str,
     min_score: float = 60.0,
     min_rating: str = "C",
     trace_id: str | None = None,
-) -> dict[str, Any] | None:
+) -> FundamentalAnalysis | None:
     """综合财务筛选（统一使用本地 daily_basic 结果契约）
 
     Args:
@@ -69,8 +82,8 @@ def _fundamental_filter(
             return None
 
         # 获取综合评分和评级
-        comprehensive_score = analysis.get("comprehensive_score", 0)
-        rating = analysis.get("rating", "D")
+        comprehensive_score = _float_value(analysis.get("comprehensive_score"), default=0.0)
+        rating = str(analysis.get("rating", "D"))
 
         # 评级映射
         rating_map = {"A+": 5, "A": 4, "B": 3, "C": 2, "D": 1}

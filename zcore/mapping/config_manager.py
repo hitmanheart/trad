@@ -6,12 +6,20 @@
 
 import json
 import logging
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from .exceptions import ConfigurationError
 
 logger = logging.getLogger(__name__)
+
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object, *, config_name: str) -> JsonDict:
+    if not isinstance(value, Mapping):
+        raise ConfigurationError(f"映射配置 '{config_name}' 必须是字典")
+    return {str(key): item for key, item in value.items()}
 
 
 class MappingConfigManager:
@@ -25,7 +33,7 @@ class MappingConfigManager:
 
         """
         self.config_dir = config_dir or self._get_default_config_dir()
-        self._configs: dict[str, dict[str, Any]] = {}
+        self._configs: dict[str, JsonDict] = {}
         self._load_all_configs()
 
     @staticmethod
@@ -58,7 +66,7 @@ class MappingConfigManager:
             logger.error("加载映射配置失败: %s", e)
             raise ConfigurationError(f"加载映射配置失败: {e}") from e
 
-    def _load_json_config(self) -> dict[str, Any]:
+    def _load_json_config(self) -> JsonDict:
         """从JSON文件加载配置（fail-fast）。
 
         说明：
@@ -71,21 +79,27 @@ class MappingConfigManager:
 
         try:
             with open(config_file, encoding="utf-8") as f:
-                return json.load(f)
+                return _json_dict(json.load(f), config_name="mapping_config.json")
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             raise ConfigurationError(f"加载JSON配置文件失败: {e}") from e
 
-    def _load_data_field_configs(self, json_config: dict[str, Any]):
+    def _load_data_field_configs(self, json_config: JsonDict) -> None:
         """加载数据字段映射配置"""
         if "data_sources" not in json_config:
             raise ConfigurationError("mapping_config.json 缺少必需字段: data_sources")
         if "tushare_special" not in json_config:
             raise ConfigurationError("mapping_config.json 缺少必需字段: tushare_special")
 
-        self._configs["data_sources"] = json_config["data_sources"]
-        self._configs["tushare_special"] = json_config["tushare_special"]
+        self._configs["data_sources"] = _json_dict(
+            json_config["data_sources"],
+            config_name="data_sources",
+        )
+        self._configs["tushare_special"] = _json_dict(
+            json_config["tushare_special"],
+            config_name="tushare_special",
+        )
 
-    def _load_market_state_configs(self, json_config: dict[str, Any]):
+    def _load_market_state_configs(self, json_config: JsonDict) -> None:
         """加载市场状态映射配置"""
         try:
             from .unified_mapper import MarketEnv, UnifiedMarketState
@@ -93,7 +107,10 @@ class MappingConfigManager:
             if "market_state" not in json_config:
                 raise ConfigurationError("mapping_config.json 缺少必需字段: market_state")
 
-            self._configs["market_state"] = json_config["market_state"]
+            self._configs["market_state"] = _json_dict(
+                json_config["market_state"],
+                config_name="market_state",
+            )
 
             # 市场环境到统一状态映射
             self._configs["market_env_to_unified"] = {
@@ -124,13 +141,16 @@ class MappingConfigManager:
             # 如果无法导入原有的市场状态模块, 只加载JSON配置
             if "market_state" not in json_config:
                 raise ConfigurationError("mapping_config.json 缺少必需字段: market_state") from None
-            self._configs["market_state"] = json_config["market_state"]
+            self._configs["market_state"] = _json_dict(
+                json_config["market_state"],
+                config_name="market_state",
+            )
 
-    def _load_threshold_configs(self, json_config: dict[str, Any]):
+    def _load_threshold_configs(self, json_config: JsonDict) -> None:
         """加载阈值映射配置"""
         if "thresholds" not in json_config:
             raise ConfigurationError("mapping_config.json 缺少必需字段: thresholds")
-        self._configs["thresholds"] = json_config["thresholds"]
+        self._configs["thresholds"] = _json_dict(json_config["thresholds"], config_name="thresholds")
 
         # 环境阈值映射配置（保持现有逻辑）
         self._configs["threshold_mapping"] = {
@@ -142,7 +162,7 @@ class MappingConfigManager:
             },
         }
 
-    def get_config(self, config_name: str) -> dict[str, Any]:
+    def get_config(self, config_name: str) -> JsonDict:
         """获取指定配置
 
         Args:
@@ -172,7 +192,10 @@ class MappingConfigManager:
         data_sources = self.get_config("data_sources")
         if source not in data_sources:
             raise ConfigurationError(f"不支持的数据: {source}")
-        return data_sources[source]
+        source_mapping = data_sources[source]
+        if not isinstance(source_mapping, Mapping):
+            raise ConfigurationError(f"数据源 '{source}' 映射配置必须是字典")
+        return {str(key): str(value) for key, value in source_mapping.items()}
 
     def get_supported_sources(self) -> list[str]:
         """获取支持的数据列表"""
@@ -188,7 +211,7 @@ class MappingConfigManager:
         """重新加载所有配置（兼容旧接口名）。"""
         self.reload_configs()
 
-    def update_config(self, config_type: str, config_data: dict[str, Any]) -> None:
+    def update_config(self, config_type: str, config_data: Mapping[str, object]) -> None:
         """更新单类配置（内存态）。
 
         说明：
@@ -204,5 +227,5 @@ class MappingConfigManager:
             "thresholds": "thresholds",
         }
         config_key = type_aliases.get(config_type, config_type)
-        self._configs[config_key] = config_data
+        self._configs[config_key] = dict(config_data)
         logger.info("映射配置已更新: %s", config_key)

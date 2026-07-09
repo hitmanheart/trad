@@ -42,7 +42,7 @@ class BaseException(Exception):
         """转换为字典格式
 
         Returns:
-            Dict[str, Any]: 异常的字典表示
+            dict[str, object]: 异常的字典表示
         """
         return {
             "error_code": self.error_code,

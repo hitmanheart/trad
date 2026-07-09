@@ -7,13 +7,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import numpy as np
 import pandas as pd
 
 from .trader_runtime_contracts import (
+    JsonDict,
     TraderLearningFieldsPayload,
     TraderRuntimeStatusPayload,
     TraderSignalPayload,
@@ -67,8 +69,8 @@ def _seat_safe_float(value: object, default: float = 0.0) -> float:
         return float(default)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, Mapping) else {}
 
 
 def _seat_parse_probability_distribution(value: object) -> dict[str, float]:
@@ -90,14 +92,14 @@ def _seat_parse_probability_distribution(value: object) -> dict[str, float]:
     return out
 
 
-def extract_named_seat_state(portfolio_context: dict[str, Any] | None, seat_id: str) -> dict[str, Any]:
+def extract_named_seat_state(portfolio_context: Mapping[str, object] | None, seat_id: str) -> JsonDict:
     payload = portfolio_context if isinstance(portfolio_context, dict) else {}
     snapshot = _dict_or_empty(payload.get("seat_state_snapshot"))
     seats = _dict_or_empty(snapshot.get("seats"))
     return _dict_or_empty(seats.get(str(seat_id)))
 
 
-def build_seat_state_feature_snapshot(seat_state: dict[str, Any] | None) -> dict[str, Any]:
+def build_seat_state_feature_snapshot(seat_state: Mapping[str, object] | None) -> JsonDict:
     payload = seat_state if isinstance(seat_state, dict) else {}
     if not payload:
         return {}
@@ -120,7 +122,7 @@ def build_seat_state_feature_snapshot(seat_state: dict[str, Any] | None) -> dict
     }
 
 
-def extract_named_seat_feature_snapshot(portfolio_context: dict[str, Any] | None, seat_id: str) -> dict[str, Any]:
+def extract_named_seat_feature_snapshot(portfolio_context: Mapping[str, object] | None, seat_id: str) -> JsonDict:
     seat_state = extract_named_seat_state(portfolio_context, seat_id)
     if not seat_state:
         return {}
@@ -130,7 +132,12 @@ def extract_named_seat_feature_snapshot(portfolio_context: dict[str, Any] | None
     return build_seat_state_feature_snapshot(seat_state)
 
 
-def compute_named_seat_current_position_ratio(*, current_symbol_position: dict[str, Any] | None, seat_state: dict[str, Any] | None, last_price: float) -> float:
+def compute_named_seat_current_position_ratio(
+    *,
+    current_symbol_position: Mapping[str, object] | None,
+    seat_state: Mapping[str, object] | None,
+    last_price: float,
+) -> float:
     pos = current_symbol_position if isinstance(current_symbol_position, dict) else {}
     seat = seat_state if isinstance(seat_state, dict) else {}
     shares_total = float(max(0.0, _seat_safe_float(pos.get("shares_total"), 0.0)))
@@ -143,7 +150,12 @@ def compute_named_seat_current_position_ratio(*, current_symbol_position: dict[s
     return float(min(1.0, max(0.0, current_market_value / total_seat_capital)))
 
 
-def attach_named_seat_state_features(signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None, seat_id: str) -> TraderSignalPayload:
+def attach_named_seat_state_features(
+    signal: Mapping[str, object],
+    *,
+    portfolio_context: Mapping[str, object] | None,
+    seat_id: str,
+) -> TraderSignalPayload:
     out = dict(signal or {}) if isinstance(signal, dict) else {}
     if not out:
         return cast(TraderSignalPayload, signal if isinstance(signal, dict) else {})
@@ -153,7 +165,12 @@ def attach_named_seat_state_features(signal: dict[str, Any], *, portfolio_contex
     return cast(TraderSignalPayload, out)
 
 
-def apply_buy_side_seat_state(signal: dict[str, Any], *, portfolio_context: dict[str, Any] | None, seat_id: str) -> TraderSignalPayload:
+def apply_buy_side_seat_state(
+    signal: Mapping[str, object],
+    *,
+    portfolio_context: Mapping[str, object] | None,
+    seat_id: str,
+) -> TraderSignalPayload:
     seat_state = extract_named_seat_state(portfolio_context, seat_id)
     if not isinstance(signal, dict) or not isinstance(seat_state, dict) or not seat_state:
         return cast(TraderSignalPayload, signal)
@@ -163,7 +180,8 @@ def apply_buy_side_seat_state(signal: dict[str, Any], *, portfolio_context: dict
         return cast(TraderSignalPayload, signal)
 
     status = str(seat_state.get("status") or "").strip().lower()
-    constraints = [str(x) for x in (seat_state.get("constraints_applied") or []) if str(x)]
+    raw_constraints = seat_state.get("constraints_applied")
+    constraints = [str(x) for x in raw_constraints if str(x)] if isinstance(raw_constraints, list | tuple | set) else []
     approved_buying_power = float(max(0.0, _seat_safe_float(seat_state.get("approved_buying_power"), 0.0)))
     deployable_cash = float(max(0.0, _seat_safe_float(seat_state.get("deployable_cash"), 0.0)))
     reserved_cash = float(max(0.0, _seat_safe_float(seat_state.get("reserved_cash"), 0.0)))
@@ -278,7 +296,7 @@ def _safe_ratio(numerator: float, denominator: float, default: float = 0.0) -> f
 def build_technical_feature_snapshot(
     ohlcv: pd.DataFrame | None,
     *,
-    portfolio_context: dict[str, Any] | None = None,
+    portfolio_context: Mapping[str, object] | None = None,
     trader_id: str | None = None,
 ) -> TraderTechnicalFeatureSnapshot:
     _ = trader_id
@@ -329,7 +347,7 @@ def build_technical_feature_snapshot(
     last_volume_ma5 = _safe_last_scalar(volume_ma5)
     last_volume_ma10 = _safe_last_scalar(volume_ma10)
 
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "feature_version": "technical_feature_snapshot_v1",
         "bar_count": int(len(df)),
         "close": float(last_close),
@@ -413,7 +431,7 @@ def build_technical_feature_snapshot(
     return cast(TraderTechnicalFeatureSnapshot, out)
 
 
-def try_load_json_dict(path: Path) -> dict[str, Any] | None:
+def try_load_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -424,7 +442,7 @@ def try_load_json_dict(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def safe_iso_sort_key(manifest: dict[str, Any]) -> str:
+def safe_iso_sort_key(manifest: Mapping[str, object]) -> str:
     as_of = ""
     finished = ""
     try:
@@ -452,7 +470,7 @@ def extract_symbol_from_ohlcv(ohlcv: pd.DataFrame | None) -> str | None:
     return None
 
 
-def resolve_learning_fields_candidate(*, trader_type: str, required_algo: str | None = None) -> dict[str, Any] | None:
+def resolve_learning_fields_candidate(*, trader_type: str, required_algo: str | None = None) -> JsonDict | None:
     runtime_dir = Path.cwd() / "runtime_data"
     runs_dir = runtime_dir / "training_runs"
     if not runs_dir.exists():
@@ -460,7 +478,7 @@ def resolve_learning_fields_candidate(*, trader_type: str, required_algo: str | 
 
     required_trader = str(trader_type or "").strip().lower()
     required_algo_upper = str(required_algo or "").strip().upper()
-    best: dict[str, Any] | None = None
+    best: JsonDict | None = None
     best_key = ""
     for manifest_path in runs_dir.glob("*/manifest.json"):
         manifest = try_load_json_dict(manifest_path)
@@ -512,7 +530,7 @@ def resolve_learning_fields_candidate_cached(
     trader_type: str,
     required_algo: str | None = None,
     cache_attr: str = "_learning_fields_candidate_cache",
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     cached = getattr(owner, cache_attr, None)
     if isinstance(cached, dict):
         return dict(cached) if cached else None
@@ -525,10 +543,10 @@ def build_learning_fields_output(
     *,
     trader_type: str,
     ohlcv: pd.DataFrame,
-    portfolio_context: dict[str, Any] | None = None,
-    candidate: dict[str, Any] | None = None,
+    portfolio_context: Mapping[str, object] | None = None,
+    candidate: Mapping[str, object] | None = None,
 ) -> TraderLearningFieldsPayload:
-    out: dict[str, Any] = {}
+    out: JsonDict = {}
     tech_snapshot = build_technical_feature_snapshot(ohlcv, portfolio_context=portfolio_context, trader_id=trader_type)
     if tech_snapshot:
         out["technical_feature_snapshot"] = dict(tech_snapshot)
@@ -584,9 +602,9 @@ def build_runtime_status_summary(
     version: str | None = None,
     is_trained: bool | None = None,
     enable_fundamental: bool | None = None,
-    extras: dict[str, Any] | None = None,
+    extras: Mapping[str, object] | None = None,
 ) -> TraderRuntimeStatusPayload:
-    out: dict[str, Any] = {
+    out: JsonDict = {
         "strategy_name": str(strategy_name or ""),
         "training_entry_boundary": str(training_entry_boundary or ""),
         "formal_training_entrypoint": str(formal_training_entrypoint or ""),

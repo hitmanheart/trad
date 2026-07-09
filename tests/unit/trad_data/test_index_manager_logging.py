@@ -8,12 +8,13 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from pathlib import Path
+from typing import get_type_hints
 from unittest.mock import patch
 
 import pytest
 
 from trad_data import index_manager as index_manager_module
-from trad_data.index_manager import IndexManager
+from trad_data.index_manager import CoverageInfo, GlobalCoverageInfo, IndexManager
 
 
 def _build_manager(tmp_path: Path) -> IndexManager:
@@ -79,3 +80,36 @@ def test_index_manager_save_index_logs_parameterized_info(tmp_path: Path) -> Non
         mgr.save_index()
 
     assert any(call.args == ("Successfully saved index with %s entries.", 1) for call in mock_info.call_args_list)
+
+
+def test_index_manager_coverage_readouts_keep_typed_contract(tmp_path: Path) -> None:
+    mgr = _build_manager(tmp_path)
+    mgr.initialize(
+        index_file_path=str(tmp_path / "index.json"),
+        alias_file_path=str(tmp_path / "aliases.json"),
+    )
+    mgr.index_cache = {
+        "000001.SZ_daily": {
+            "symbol": "000001.SZ",
+            "filename": "000001.SZ_2026-01-01_2026-01-03_daily.csv",
+            "path": "000001.SZ_2026-01-01_2026-01-03_daily.csv",
+            "last_modified": "2026-01-03T15:00:00",
+        }
+    }
+    mgr._alias_to_canonical = {"000001": "000001.SZ"}
+
+    coverage_hints = get_type_hints(IndexManager.get_symbol_coverage_map)
+    global_hints = get_type_hints(IndexManager.get_global_coverage)
+    coverage = mgr.get_symbol_coverage_map("daily")
+    global_coverage = mgr.get_global_coverage("daily")
+
+    assert coverage_hints["return"] == dict[str, CoverageInfo]
+    assert global_hints["return"] is GlobalCoverageInfo
+    assert coverage["000001.SZ"]["earliest"] == "2026-01-01"
+    assert coverage["000001"]["latest"] == "2026-01-03"
+    assert global_coverage == {
+        "symbols": 2,
+        "total_files": 2,
+        "earliest": "2026-01-01",
+        "latest": "2026-01-03",
+    }

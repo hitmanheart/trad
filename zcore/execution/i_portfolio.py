@@ -1,8 +1,7 @@
 from abc import ABC, abstractmethod
 from datetime import date, datetime
-from typing import Any
 
-from .i_order import IOrder
+from .i_order import IOrder, JsonDict
 
 
 class IPortfolio(ABC):
@@ -87,12 +86,12 @@ class IPortfolio(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def create_performance_report(self) -> dict[str, Any]:
+    def create_performance_report(self) -> JsonDict:
         """生成绩效报告"""
         raise NotImplementedError
 
     @abstractmethod
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """将持仓转换为字典
 
         Returns:

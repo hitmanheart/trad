@@ -4,9 +4,21 @@
 """
 
 import logging
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 from ...exceptions import ValidationError
+
+JsonDict = dict[str, object]
+
+
+def _string_sequence(value: object) -> list[str]:
+    if not isinstance(value, Sequence) or isinstance(value, str):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
 
 
 class DataImplementation:
@@ -21,14 +33,14 @@ class DataImplementation:
     def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
 
-    def process_data(self, data: dict[str, Any]) -> dict[str, Any]:
+    def process_data(self, data: JsonDict) -> JsonDict:
         """处理数据
 
         Args:
             data: 输入数据
 
         Returns:
-            Dict[str, Any]: 处理后的数据
+            dict[str, object]: 处理后的数据
 
         Raises:
             ValidationError: 数据处理失败
@@ -46,7 +58,9 @@ class DataImplementation:
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             raise ValidationError(f"数据处理失败: {e}") from e
 
-    def validate_data_structure(self, data: dict[str, Any], schema: dict[str, Any]) -> list[str]:
+    def validate_data_structure(
+        self, data: Mapping[str, object], schema: Mapping[str, object]
+    ) -> list[str]:
         """验证数据结构
 
         Args:
@@ -59,13 +73,13 @@ class DataImplementation:
         errors = []
 
         # 验证必需字段
-        required_fields = schema.get("required", [])
+        required_fields = _string_sequence(schema.get("required"))
         for field in required_fields:
             if field not in data:
                 errors.append(f"缺少必需字段: {field}")
 
         # 验证字段类型
-        field_types = schema.get("types", {})
+        field_types = _mapping_or_empty(schema.get("types"))
         for field, expected_type in field_types.items():
             if field in data:
                 actual_type = type(data[field]).__name__
@@ -76,7 +90,7 @@ class DataImplementation:
 
         return errors
 
-    def transform_data_format(self, data: dict[str, Any], target_format: str) -> dict[str, Any]:
+    def transform_data_format(self, data: JsonDict, target_format: str) -> JsonDict:
         """转换数据格式
 
         Args:
@@ -84,7 +98,7 @@ class DataImplementation:
             target_format: 目标格式
 
         Returns:
-            Dict[str, Any]: 转换后的数据
+            dict[str, object]: 转换后的数据
         """
         # 验证目标格式
         self._validate_format(target_format)
@@ -99,7 +113,7 @@ class DataImplementation:
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             raise ValidationError(f"数据格式转换失败: {target_format}: {e}") from e
 
-    def _validate_data(self, data: dict[str, Any]):
+    def _validate_data(self, data: JsonDict) -> None:
         """验证数据
 
         Args:
@@ -115,14 +129,14 @@ class DataImplementation:
         if not data:
             raise ValidationError("数据为空")
 
-    def _perform_data_processing(self, data: dict[str, Any]) -> dict[str, Any]:
+    def _perform_data_processing(self, data: JsonDict) -> JsonDict:
         """执行数据处理
 
         Args:
             data: 输入数据
 
         Returns:
-            Dict[str, Any]: 处理后的数据
+            dict[str, object]: 处理后的数据
         """
         # 这里实现具体的数据处理逻辑
         # 根据业务需求进行数据处理
@@ -130,7 +144,7 @@ class DataImplementation:
         # 简化实现：直接返回原始数据
         return data
 
-    def _validate_format(self, format_name: str):
+    def _validate_format(self, format_name: str) -> None:
         """验证格式名称
 
         Args:
@@ -148,8 +162,8 @@ class DataImplementation:
             raise ValidationError(f"不支持的格式: {format_name}")
 
     def _perform_format_transformation(
-        self, data: dict[str, Any], target_format: str
-    ) -> dict[str, Any]:
+        self, data: JsonDict, target_format: str
+    ) -> JsonDict:
         """执行格式转换
 
         Args:
@@ -157,7 +171,7 @@ class DataImplementation:
             target_format: 目标格式
 
         Returns:
-            Dict[str, Any]: 转换后的数据
+            dict[str, object]: 转换后的数据
         """
         # 这里实现具体的格式转换逻辑
         # 根据目标格式执行相应的转换

@@ -12,7 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex
 
 import pandas as pd
 
@@ -64,6 +64,9 @@ _REPORT_GENERATOR_REEXPORTS = (
     compute_basic_metrics,
 )
 
+if TYPE_CHECKING:
+    from zservices.accounting.account_ledger import AccountLedgerPaths
+
 logger = get_logger(__name__)
 
 RUNTIME_DIR = Path("runtime_data")
@@ -114,9 +117,9 @@ def _run_backtest_via_unified(
     ue: UnifiedTrainingEvaluator,
     *,
     config: EvaluationConfig,
-    strategy_instance: Any,
+    strategy_instance: object,
     market_data: pd.DataFrame | None = None,
-) -> Any:
+) -> object:
     """Run a backtest through UnifiedTrainingEvaluator (single evaluation entrypoint).
 
     This helper exists to keep report generator modules free from direct engine imports,
@@ -1161,7 +1164,7 @@ def _signals_summary_for_window(signals_by_date: Mapping[str, Sequence[Mapping[s
 
 def _extract_execution_diagnostics(
     *,
-    result: Any,
+    result: object,
     signals_by_date: Mapping[str, Sequence[Mapping[str, object]]],
     window_end: str,
 ) -> JsonDict:
@@ -1659,7 +1662,7 @@ def _append_paper_trade_fills_to_account_ledger(
     owner_snapshots_by_date: Mapping[str, Mapping[str, Mapping[str, object]]],
     trader_type: str,
     epoch: Mapping[str, object] | None = None,
-    ledger_paths: Any | None = None,
+    ledger_paths: AccountLedgerPaths | None = None,
     source_scope: str = "legacy_paper_trading",
     source_plan_root: str | None = None,
     source_plan_identity: str | None = None,
@@ -2564,7 +2567,7 @@ class ReplaySignalsWithTradingPolicyStrategy:
         self,
         ts: datetime,
         market_snapshot: Mapping[str, Mapping[str, object]],
-        market_data: Any,
+        market_data: object,
         portfolio_snapshot: Mapping[str, object] | None = None,
     ) -> JsonRows:
         key = ts.date().isoformat()

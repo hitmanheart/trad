@@ -10,14 +10,15 @@ import logging
 import threading
 import time
 import weakref
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import Any
 
 from share.types import TaskStatus
+
+JsonDict = dict[str, object]
 
 REFRESH_SCHEDULER_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -49,7 +50,7 @@ class RefreshTask:
     component_id: str
     task_type: TaskType
     priority: int
-    callback: Callable[[], Any]
+    callback: Callable[[], object]
 
     scheduled_time: datetime
     delay: float = 0.0
@@ -62,9 +63,9 @@ class RefreshTask:
     end_time: datetime | None = None
     retry_count: int = 0
 
-    result: Any = None
+    result: object | None = None
     error: BaseException | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -86,12 +87,12 @@ class SchedulerStats:
 
 
 class RefreshScheduler:
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self.config = config or {}
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
+        self.config: JsonDict = dict(config or {})
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 
-        self.max_workers = int(self.config.get("max_workers", 4))
-        self.check_interval = float(self.config.get("check_interval", 0.1))
+        self.max_workers = self._int_config_value("max_workers", 4)
+        self.check_interval = self._float_config_value("check_interval", 0.1)
 
         self.task_queue: list[RefreshTask] = []
         self.running_tasks: dict[str, RefreshTask] = {}
@@ -109,6 +110,32 @@ class RefreshScheduler:
         self.stats_lock = threading.Lock()
         self.queue_lock = threading.Lock()
         _REFRESH_SCHEDULER_INSTANCES.add(self)
+
+    def _int_config_value(self, key: str, default: int) -> int:
+        value = self.config.get(key)
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str):
+            try:
+                return int(value)
+            except ValueError:
+                return default
+        return default
+
+    def _float_config_value(self, key: str, default: float) -> float:
+        value = self.config.get(key)
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, int | float):
+            return float(value)
+        if isinstance(value, str):
+            try:
+                return float(value)
+            except ValueError:
+                return default
+        return default
 
     def start(self) -> None:
         if self.is_running:
@@ -131,13 +158,13 @@ class RefreshScheduler:
     def schedule_task(
         self,
         component_id: str,
-        callback: Callable[[], Any],
+        callback: Callable[[], object],
         task_type: TaskType = TaskType.IMMEDIATE,
         priority: int = 1,
         delay: float = 0.0,
         interval: float = 0.0,
         max_retries: int = 3,
-        metadata: dict[str, Any] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> str:
         task_id = f"{component_id}_{task_type.value}_{int(time.time() * 1000)}"
         scheduled_time = datetime.now() + timedelta(seconds=delay)
@@ -151,7 +178,7 @@ class RefreshScheduler:
             delay=delay,
             interval=interval,
             max_retries=max_retries,
-            metadata=metadata or {},
+            metadata=dict(metadata or {}),
         )
         with self.queue_lock:
             self.task_queue.append(task)
@@ -196,12 +223,12 @@ class RefreshScheduler:
                 self.logger.error("Scheduler loop error: %s", e)
                 time.sleep(0.5)
 
-    def _execute_task(self, task: RefreshTask):
+    def _execute_task(self, task: RefreshTask) -> None:
         task.status = TaskStatus.RUNNING
         task.start_time = datetime.now()
         self.running_tasks[task.task_id] = task
 
-        def run_task():
+        def run_task() -> None:
             try:
                 result = task.callback()
                 task.result = result

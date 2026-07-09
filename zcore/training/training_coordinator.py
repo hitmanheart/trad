@@ -8,8 +8,9 @@
 """
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol, SupportsInt, TypedDict, cast
 from uuid import uuid4
 
 # Migrated to share.types.training_types - 2024-12-19
@@ -25,6 +26,31 @@ TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
+JsonDict = dict[str, object]
+
+
+class TaskMetadataRecord(TypedDict):
+    priority: int
+    submitted_at: str
+    metadata: JsonDict
+    trace_id: str
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _int_config(config: Mapping[str, object], key: str, default: int) -> int:
+    value = config.get(key, default)
+    return int(cast(str | bytes | bytearray | SupportsInt, value))
+
+
+def _bool_config(config: Mapping[str, object], key: str, default: bool) -> bool:
+    value = config.get(key, default)
+    return bool(value)
+
 
 def _generate_trace_id() -> str:
     # Local trace id generator to avoid hard dependency on share.di (being retired).
@@ -34,7 +60,7 @@ def _generate_trace_id() -> str:
 class TrainingTask(Protocol):
     """训练任务协议"""
 
-    def execute(self) -> dict[str, Any]:
+    def execute(self) -> JsonDict:
         """执行训练任务"""
         ...
 
@@ -67,7 +93,7 @@ class TrainingCoordinator(UnifiedBaseManager):
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: object | None = None,
         logger: logging.Logger | None = None,
         logger_name: str | None = None,
@@ -95,17 +121,29 @@ class TrainingCoordinator(UnifiedBaseManager):
         # 训练任务管理
         self._active_tasks: dict[str, TrainingTask] = {}
         self._task_status: dict[str, TrainingStatus] = {}
-        self._task_results: dict[str, dict[str, Any]] = {}
-        self._task_metadata: dict[str, dict[str, Any]] = {}
+        self._task_results: dict[str, JsonDict] = {}
+        self._task_metadata: dict[str, TaskMetadataRecord] = {}
 
         # 资源管理
-        self._max_concurrent_tasks = self._config.get("max_concurrent_tasks", 3)
-        self._resource_pool = self._config.get("resource_pool", {})
+        self._max_concurrent_tasks: int = _int_config(self._config, "max_concurrent_tasks", 3)
+        self._resource_pool: JsonDict = _json_dict(self._config.get("resource_pool", {}))
 
         # 监控配置
-        self._progress_update_interval = self._config.get("progress_update_interval", 30)
-        self._enable_auto_checkpoint = self._config.get("enable_auto_checkpoint", True)
-        self._checkpoint_interval = self._config.get("checkpoint_interval", 300)
+        self._progress_update_interval: int = _int_config(
+            self._config,
+            "progress_update_interval",
+            30,
+        )
+        self._enable_auto_checkpoint: bool = _bool_config(
+            self._config,
+            "enable_auto_checkpoint",
+            True,
+        )
+        self._checkpoint_interval: int = _int_config(
+            self._config,
+            "checkpoint_interval",
+            300,
+        )
 
         if auto_initialize:
             self.initialize(**kwargs)
@@ -119,7 +157,7 @@ class TrainingCoordinator(UnifiedBaseManager):
         task: TrainingTask,
         task_id: str | None = None,
         priority: int = 0,
-        metadata: dict[str, Any] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> str:
         """提交训练任务
 
@@ -148,7 +186,7 @@ class TrainingCoordinator(UnifiedBaseManager):
         self._task_metadata[task_id] = {
             "priority": priority,
             "submitted_at": datetime.now().isoformat(),
-            "metadata": metadata or {},
+            "metadata": dict(metadata or {}),
             "trace_id": _generate_trace_id(),
         }
 
@@ -259,7 +297,7 @@ class TrainingCoordinator(UnifiedBaseManager):
             self._logger.error("取消任务失败 %s: %s", task_id, e)
             return False
 
-    def get_task_result(self, task_id: str) -> dict[str, Any] | None:
+    def get_task_result(self, task_id: str) -> JsonDict | None:
         """获取任务结果
 
         Args:
@@ -274,14 +312,14 @@ class TrainingCoordinator(UnifiedBaseManager):
 
         return self._task_results.get(task_id)
 
-    def get_all_tasks_status(self) -> dict[str, dict[str, Any]]:
+    def get_all_tasks_status(self) -> dict[str, JsonDict]:
         """获取所有任务状态概览
 
         Returns:
             任务状态字典
 
         """
-        result = {}
+        result: dict[str, JsonDict] = {}
         for task_id in self._active_tasks.keys():
             result[task_id] = {
                 "status": self._task_status.get(task_id),
@@ -323,7 +361,7 @@ class TrainingCoordinator(UnifiedBaseManager):
         self._logger.info("清理了 %s 个已完成任务", cleaned_count)
         return cleaned_count
 
-    def get_resource_usage(self) -> dict[str, Any]:
+    def get_resource_usage(self) -> JsonDict:
         """获取资源使用情况
 
         Returns:

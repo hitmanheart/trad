@@ -2,6 +2,7 @@
 """Training utility functions tests."""
 
 import unittest
+from collections.abc import Mapping
 from unittest.mock import MagicMock
 
 import numpy as np
@@ -10,7 +11,9 @@ import pandas as pd
 from indicators.training_utils_adapter import (
     DataPreprocessing,
     FeatureEngineering,
+    JsonDict,
     ModelUtils,
+    PredictionResult,
     TechnicalIndicators,
     TrainingConfig,
     TrainingMetrics,
@@ -309,6 +312,34 @@ class TestModelUtils(unittest.TestCase):
 
         self.assertIsInstance(importance, dict)
         self.assertEqual(len(importance), 3)
+
+    def test_model_utils_public_annotations_do_not_regress_to_dynamic_fallback(self):
+        """ModelUtils public utility boundaries should not regress to dynamic fallback."""
+        self.assertEqual(
+            ModelUtils.validate_model_parameters.__annotations__["params"],
+            Mapping[str, object],
+        )
+        self.assertIs(
+            ModelUtils.format_prediction_results.__annotations__["return"],
+            PredictionResult,
+        )
+        self.assertIs(
+            ModelUtils.format_training_result.__annotations__["return"],
+            JsonDict,
+        )
+        self.assertIs(
+            ModelUtils.calculate_feature_importance.__annotations__["model"],
+            object,
+        )
+
+    def test_format_prediction_results_keeps_payload_fields(self):
+        """Prediction result formatting keeps the legacy payload shape."""
+        result = ModelUtils.format_prediction_results([1, 0], confidence=0.72)
+
+        self.assertEqual(result["predictions"], [1, 0])
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["confidence"], 0.72)
+        self.assertIsInstance(result["timestamp"], pd.Timestamp)
 
 
 class TestTrainingConfig(unittest.TestCase):

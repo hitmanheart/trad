@@ -6,13 +6,61 @@
 - 契约的序列化与反序列化
 - 复杂校验规则与约束条件"""
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
+from typing import get_args, get_origin, get_type_hints
 
 from zcore.kernel.contracts import (
     ContractStatus,
     DataContract,
+    JsonDict,
     ServiceContract,
 )
+from zcore.kernel.contracts_validation.business_rule_validator import (
+    BusinessRuleValidator,
+    RuleValidator,
+    validate_rule,
+)
+from zcore.kernel.contracts_validation.constraint_validator import ConstraintValidator
+from zcore.kernel.contracts_validation.field_validators import FieldValidator
+
+
+def _assert_mapping_str_object(annotation: object) -> None:
+    assert get_origin(annotation) is Mapping
+    assert get_args(annotation) == (str, object)
+
+
+def test_contracts_validation_helpers_do_not_regress_to_dynamic_any() -> None:
+    data_contract_hints = get_type_hints(DataContract)
+    validate_hints = get_type_hints(DataContract.validate_data)
+    field_hints_contract = get_type_hints(DataContract._validate_field)
+    constraints_hints = get_type_hints(DataContract._validate_constraints)
+    data_to_dict_hints = get_type_hints(DataContract.to_dict)
+    service_validate_hints = get_type_hints(ServiceContract.validate_input)
+    service_to_dict_hints = get_type_hints(ServiceContract.to_dict)
+    field_hints = get_type_hints(FieldValidator.validate_field_comparison)
+    sum_hints = get_type_hints(FieldValidator.validate_sum_validation)
+    validate_rule_hints = get_type_hints(validate_rule)
+    business_hints = get_type_hints(BusinessRuleValidator.validate_business_rules)
+    register_hints = get_type_hints(ConstraintValidator.register_custom_validator)
+
+    assert data_contract_hints["schema"] == JsonDict
+    assert data_contract_hints["validation_rules"] == dict[str, JsonDict]
+    assert data_contract_hints["constraints"] == JsonDict
+    _assert_mapping_str_object(validate_hints["data"])
+    _assert_mapping_str_object(field_hints_contract["rules"])
+    _assert_mapping_str_object(constraints_hints["data"])
+    assert data_to_dict_hints["return"] == JsonDict
+    _assert_mapping_str_object(service_validate_hints["input_data"])
+    assert service_to_dict_hints["return"] == JsonDict
+    _assert_mapping_str_object(field_hints["data"])
+    _assert_mapping_str_object(field_hints["rule"])
+    _assert_mapping_str_object(sum_hints["data"])
+    _assert_mapping_str_object(sum_hints["rule"])
+    assert validate_rule_hints["rule"] == Mapping[str, object] | None
+    assert validate_rule_hints["data"] == Mapping[str, object] | None
+    _assert_mapping_str_object(business_hints["data"])
+    assert register_hints["validator"] == RuleValidator
 
 
 class TestDataContractValidation:
@@ -70,6 +118,21 @@ class TestDataContractValidation:
 
         result = contract.validate_data({"field1": "not_an_int"})
 
+        assert not result.is_valid
+        assert "字段 field1 类型错误" in result.errors[0]
+
+    def test_validate_field_tuple_type_rule_keeps_legacy_behavior(self) -> None:
+        """测试 tuple 类型规则仍按历史 isinstance 语义工作"""
+        contract = DataContract(
+            name="test_contract",
+            version="1.0",
+            required_fields=["field1"],
+            validation_rules={"field1": {"type": (str, int)}},
+        )
+
+        assert contract.validate_data({"field1": "value"}).is_valid
+        assert contract.validate_data({"field1": 1}).is_valid
+        result = contract.validate_data({"field1": 1.5})
         assert not result.is_valid
         assert "字段 field1 类型错误" in result.errors[0]
 

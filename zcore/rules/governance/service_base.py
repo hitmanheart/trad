@@ -14,10 +14,10 @@ import logging
 import os
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from functools import wraps
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 from config.unified_config_v2 import _unified_config_manager
 from share.interfaces import AuditLevel, IAuditService
@@ -33,6 +33,8 @@ SERVICE_LIFECYCLE_EXCEPTIONS = (
     AttributeError,
 )
 
+JsonDict = dict[str, object]
+
 
 class _NullAuditService:
     """测试/降级审计实现（仅用于避免在 pytest 环境下因审计组件缺失导致导入/初始化失败）"""
@@ -44,7 +46,7 @@ class _NullAuditService:
         self,
         stage: str,
         event: str,
-        data: dict[str, Any],
+        data: Mapping[str, object],
         trace_id: str | None = None,
         level: AuditLevel | str | None = None,
     ) -> str:
@@ -57,7 +59,7 @@ class _NullAuditService:
         operation: str,
         module: str,
         trace_id: str | None = None,
-        additional_data: dict[str, Any] | None = None,
+        additional_data: Mapping[str, object] | None = None,
     ) -> str:
         return trace_id or self.generate_trace_id()
 
@@ -73,7 +75,7 @@ class _AuditServiceLike(Protocol):
         self,
         stage: str,
         event: str,
-        data: dict[str, Any],
+        data: Mapping[str, object],
         trace_id: str | None = None,
         level: AuditLevel | str | None = None,
     ) -> str: ...
@@ -85,7 +87,7 @@ class _AuditServiceLike(Protocol):
         operation: str,
         module: str,
         trace_id: str | None = None,
-        additional_data: dict[str, Any] | None = None,
+        additional_data: Mapping[str, object] | None = None,
     ) -> str: ...
 
 
@@ -173,7 +175,7 @@ class ServiceGovernanceBase(ABC):
         self,
         operation: str,
         result: str = "success",
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, object] | None = None,
         trace_id: str | None = None,
         level: AuditLevel | str = AuditLevel.INFO,
     ) -> str:
@@ -190,7 +192,7 @@ class ServiceGovernanceBase(ABC):
             trace_id: 追踪ID
 
         """
-        audit_data = {"service_name": self.service_name, "operation": operation, "result": result}
+        audit_data: JsonDict = {"service_name": self.service_name, "operation": operation, "result": result}
         if data:
             audit_data.update(data)
         return self._audit_service.log(
@@ -206,7 +208,7 @@ class ServiceGovernanceBase(ABC):
         operation: str,
         exception: Exception,
         trace_id: str | None = None,
-        additional_data: dict[str, Any] | None = None,
+        additional_data: Mapping[str, object] | None = None,
     ) -> str:
         """记录异常审计日志
 
@@ -220,7 +222,7 @@ class ServiceGovernanceBase(ABC):
             trace_id: 追踪ID
 
         """
-        exception_data = {"service_name": self.service_name, "operation": operation}
+        exception_data: JsonDict = {"service_name": self.service_name, "operation": operation}
         if additional_data:
             exception_data.update(additional_data)
         return self._audit_service.log_exception(
@@ -232,7 +234,7 @@ class ServiceGovernanceBase(ABC):
             additional_data=exception_data,
         )
 
-    def _audit_service_lifecycle(self, event: str, data: dict[str, Any] | None = None) -> str:
+    def _audit_service_lifecycle(self, event: str, data: Mapping[str, object] | None = None) -> str:
         """记录服务生命周期审计日志
 
         Args:
@@ -243,7 +245,7 @@ class ServiceGovernanceBase(ABC):
             trace_id: 追踪ID
 
         """
-        lifecycle_data = {"service_name": self.service_name, "event": event}
+        lifecycle_data: JsonDict = {"service_name": self.service_name, "event": event}
         if data:
             lifecycle_data.update(data)
         return self._audit_service.log(
@@ -305,7 +307,7 @@ class ServiceGovernanceBase(ABC):
 
         return decorator
 
-    def check_health(self) -> dict[str, Any]:
+    def check_health(self) -> JsonDict:
         """检查服务健康状态
 
         Returns:
@@ -316,7 +318,10 @@ class ServiceGovernanceBase(ABC):
             # 执行具体健康检查
             health_info = self._perform_health_check()
             # 更新健康状态
-            self._health_status = health_info.get("status", ServiceHealthStatus.UNKNOWN)
+            self._health_status = cast(
+                ServiceHealthStatus,
+                health_info.get("status", ServiceHealthStatus.UNKNOWN),
+            )
             self._last_health_check = datetime.now()
             # 记录健康检查结果
             self.audit_operation(operation="health_check", result="completed", data=health_info)
@@ -333,7 +338,7 @@ class ServiceGovernanceBase(ABC):
             return error_info
 
     @abstractmethod
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         """具体健康检查逻辑
 
         子类必须实现此方法来定义具体健康检查逻辑
@@ -343,7 +348,7 @@ class ServiceGovernanceBase(ABC):
 
         """
 
-    def get_service_info(self) -> dict[str, Any]:
+    def get_service_info(self) -> JsonDict:
         """获取服务基本信息
 
         Returns:

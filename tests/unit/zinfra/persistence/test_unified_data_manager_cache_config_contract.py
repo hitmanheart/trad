@@ -125,6 +125,19 @@ def test_cache_config_methods_expose_object_contract() -> None:
     assert init_sig.parameters["config_manager"].annotation == object | None
     assert init_sig.parameters["logger"].annotation == object | None
     assert initialize_sig.parameters["kwargs"].annotation is object
+    assert UnifiedDataManagerConfigMixin.__dict__["config"].fget is not None
+    assert (
+        inspect.signature(UnifiedDataManagerConfigMixin.__dict__["config"].fget).return_annotation
+        == dict[str, object]
+    )
+    assert (
+        inspect.signature(UnifiedDataManagerConfigMixin._get_default_config).return_annotation
+        == dict[str, object]
+    )
+    assert (
+        inspect.signature(UnifiedDataManagerConfigMixin._perform_health_check).return_annotation
+        == dict[str, object]
+    )
 
 
 def test_cache_mixin_keeps_object_payload_round_trip() -> None:

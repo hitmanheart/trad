@@ -6,36 +6,56 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 from zui.services.cloud_review_read_model import describe_cloud_review_scene
 
+JsonDict = dict[str, object]
 
-def _dict_value(source: dict[str, Any] | None, key: str) -> dict[str, Any]:
-    if not isinstance(source, dict):
+
+def _dict_value(source: Mapping[str, object] | None, key: str) -> JsonDict:
+    if not isinstance(source, Mapping):
         return {}
     value = source.get(key)
-    if isinstance(value, dict):
-        return value
+    if isinstance(value, Mapping):
+        return {str(item_key): item for item_key, item in value.items()}
     return {}
 
 
-def _list_value(source: dict[str, Any] | None, key: str) -> list[Any]:
-    if not isinstance(source, dict):
+def _list_value(source: Mapping[str, object] | None, key: str) -> list[object]:
+    if not isinstance(source, Mapping):
         return []
     value = source.get(key)
     if isinstance(value, list):
-        return value
+        return list(value)
     return []
+
+
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        try:
+            return int(value)
+        except (ValueError, OverflowError):
+            return 0
+    if isinstance(value, str):
+        try:
+            return int(value.strip() or "0")
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    return 0
 
 
 def build_cognitive_readout_summary(
     *,
-    review_memory: dict[str, Any] | None,
-    strategy_quality: dict[str, Any] | None,
-    cloud_review: dict[str, Any] | None = None,
-    rl_attribution: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    review_memory: Mapping[str, object] | None,
+    strategy_quality: Mapping[str, object] | None,
+    cloud_review: Mapping[str, object] | None = None,
+    rl_attribution: Mapping[str, object] | None = None,
+) -> JsonDict:
     warnings = _list_value(review_memory, "active_experience_warnings")[:3]
     quality_summary = _dict_value(strategy_quality, "summary")
     memory_summary = _dict_value(review_memory, "summary")
@@ -63,14 +83,14 @@ def build_cognitive_readout_summary(
     rl_root_cause_priority = [
         item
         for item in _list_value(rl_attribution, "root_cause_priority")[:3]
-        if isinstance(item, dict)
+        if isinstance(item, Mapping)
     ]
     rl_by_trader = _dict_value(rl_attribution, "by_trader")
     return {
         "warning_count": int(len(warnings)),
         "warnings": warnings,
-        "case_count": int(quality_summary.get("case_count") or 0),
-        "issue_type_count": int(quality_summary.get("issue_type_count") or 0),
+        "case_count": _int_or_zero(quality_summary.get("case_count")),
+        "issue_type_count": _int_or_zero(quality_summary.get("issue_type_count")),
         "primary_focus_code": str(quality_summary.get("primary_focus_code") or ""),
         "primary_focus_summary": str(
             quality_summary.get("primary_focus_summary") or ""
@@ -82,22 +102,22 @@ def build_cognitive_readout_summary(
         ),
         "cloud_guard_grade": (
             str(cloud_review.get("guard_grade") or "")
-            if isinstance(cloud_review, dict)
+            if isinstance(cloud_review, Mapping)
             else ""
         ),
         "cloud_review_scene": (
             str(cloud_review.get("review_scene") or "")
-            if isinstance(cloud_review, dict)
+            if isinstance(cloud_review, Mapping)
             else ""
         ),
         "cloud_evidence_level": (
             str(cloud_review.get("evidence_level") or "")
-            if isinstance(cloud_review, dict)
+            if isinstance(cloud_review, Mapping)
             else ""
         ),
         "cloud_window_end": (
             str(cloud_review.get("window_end") or "")
-            if isinstance(cloud_review, dict)
+            if isinstance(cloud_review, Mapping)
             else ""
         ),
         "cloud_primary_cause_code": str(primary_cause.get("code") or ""),
@@ -106,7 +126,7 @@ def build_cognitive_readout_summary(
         "cloud_recommendations": cloud_recommendations,
         "rl_attribution_status": (
             str(rl_attribution.get("status") or "")
-            if isinstance(rl_attribution, dict)
+            if isinstance(rl_attribution, Mapping)
             else ""
         ),
         "rl_attribution_headline": str(rl_global_summary.get("headline") or ""),
@@ -118,33 +138,33 @@ def build_cognitive_readout_summary(
         "rl_attribution_by_trader": rl_by_trader,
         "review_memory_path": (
             str(review_memory.get("_snapshot_path") or "")
-            if isinstance(review_memory, dict)
+            if isinstance(review_memory, Mapping)
             else ""
         ),
         "strategy_quality_path": (
             str(strategy_quality.get("_snapshot_path") or "")
-            if isinstance(strategy_quality, dict)
+            if isinstance(strategy_quality, Mapping)
             else ""
         ),
         "cloud_review_path": (
             str(cloud_review.get("_snapshot_path") or "")
-            if isinstance(cloud_review, dict)
+            if isinstance(cloud_review, Mapping)
             else ""
         ),
         "rl_attribution_path": (
             str(rl_attribution.get("_snapshot_path") or "")
-            if isinstance(rl_attribution, dict)
+            if isinstance(rl_attribution, Mapping)
             else ""
         ),
     }
 
 
-def format_cognitive_warning_line(item: dict[str, Any]) -> str:
+def format_cognitive_warning_line(item: Mapping[str, object]) -> str:
     source_lane = str(item.get("source_lane") or "unknown")
     research_candidate = bool(item.get("research_candidate"))
     return (
         f"  - {str(item.get('summary') or '暂无摘要')}｜范围={str(item.get('scope') or 'scope=unknown')}"
-        f"｜来源={humanize_cognitive_source_lane(source_lane)}｜性质={'研究候选' if research_candidate else '正式优先'}｜命中={int(item.get('hit_count') or 0)}"
+        f"｜来源={humanize_cognitive_source_lane(source_lane)}｜性质={'研究候选' if research_candidate else '正式优先'}｜命中={_int_or_zero(item.get('hit_count'))}"
         + (
             f"｜最近={str(item.get('last_hit_date') or '')}"
             if str(item.get("last_hit_date") or "").strip()
@@ -181,7 +201,7 @@ def describe_cloud_review_scene_text(scene: str) -> str:
     return str(describe_cloud_review_scene(scene) or "").strip()
 
 
-def build_cognitive_lane_priority_line(priority_order: list[str]) -> str:
+def build_cognitive_lane_priority_line(priority_order: Sequence[str]) -> str:
     normalized = [
         str(item or "").strip().lower()
         for item in priority_order
@@ -205,8 +225,8 @@ def humanize_rl_root_cause_code(code: str) -> str:
 
 def build_rl_attribution_trader_lines(
     *,
-    priority_items: list[dict[str, Any]],
-    by_trader: dict[str, Any],
+    priority_items: Sequence[Mapping[str, object]],
+    by_trader: Mapping[str, object],
 ) -> list[str]:
     ordered: list[str] = []
     for item in priority_items[:2]:
@@ -238,8 +258,8 @@ def build_rl_attribution_trader_lines(
 
 
 def build_cognitive_readout_display_blocks(
-    cognitive: dict[str, Any],
-) -> dict[str, Any]:
+    cognitive: Mapping[str, object],
+) -> JsonDict:
     primary_focus_summary = str(cognitive.get("primary_focus_summary") or "").strip()
     cloud_primary_cause_summary = str(
         cognitive.get("cloud_primary_cause_summary") or ""
@@ -260,7 +280,7 @@ def build_cognitive_readout_display_blocks(
     rl_by_trader = _dict_value(cognitive, "rl_attribution_by_trader")
     rl_priority_lines: list[str] = []
     for item in rl_root_cause_priority[:3]:
-        if not isinstance(item, dict):
+        if not isinstance(item, Mapping):
             continue
         summary = str(item.get("summary") or "").strip()
         code = str(item.get("code") or "").strip()
@@ -272,7 +292,7 @@ def build_cognitive_readout_display_blocks(
                 f"  - {humanized}｜权重={weight_label}｜{summary or code}"
             )
     rl_trader_lines = build_rl_attribution_trader_lines(
-        priority_items=[item for item in rl_root_cause_priority if isinstance(item, dict)],
+        priority_items=[item for item in rl_root_cause_priority if isinstance(item, Mapping)],
         by_trader=rl_by_trader,
     )
     source_lane_priority_order = [
@@ -280,7 +300,7 @@ def build_cognitive_readout_display_blocks(
         for item in _list_value(cognitive, "source_lane_priority_order")
     ]
 
-    blocks: dict[str, Any] = {
+    blocks: JsonDict = {
         "lane_priority_line": build_cognitive_lane_priority_line(
             source_lane_priority_order
         ),
@@ -310,19 +330,19 @@ def build_cognitive_readout_display_blocks(
             else ""
         ),
         "cloud_attribution_header": "- 云端关键归因："
-        if any(isinstance(item, dict) for item in cloud_attribution_breakdown[:3])
+        if any(isinstance(item, Mapping) for item in cloud_attribution_breakdown[:3])
         else "",
         "cloud_attribution_lines": [
             f"  - {str(item.get('summary') or item.get('code') or '')}｜weight={str(item.get('weight') or '-')}"
             for item in cloud_attribution_breakdown[:3]
-            if isinstance(item, dict)
+            if isinstance(item, Mapping)
             and str(item.get("summary") or item.get("code") or "").strip()
         ],
         "warning_header": "- 开盘前经验提醒：" if warnings else "",
         "warning_lines": [
             format_cognitive_warning_line(item)
             for item in warnings[:3]
-            if isinstance(item, dict)
+            if isinstance(item, Mapping)
         ],
         "cloud_recommendation_header": "- 云端建议（只读）："
         if any(str(item).strip() for item in cloud_recommendations[:3])

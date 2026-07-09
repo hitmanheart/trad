@@ -55,8 +55,10 @@ def test_error_handler_alias_returns_standard_payload() -> None:
     result = handler.handle(ValueError("test error"), {"operation": "data_processing"})
 
     assert result["success"] is False
-    assert result["error"]["code"] == "INTERNAL_ERROR"
-    assert result["error"]["context"] == {"operation": "data_processing"}
+    error_payload = result["error"]
+    assert isinstance(error_payload, dict)
+    assert error_payload["code"] == "INTERNAL_ERROR"
+    assert error_payload["context"] == {"operation": "data_processing"}
 
 
 def test_error_recovery_strategy_records_attempts() -> None:
@@ -110,4 +112,6 @@ def test_error_metadata_can_be_preserved_by_callers() -> None:
     assert payload["error_message"] == "test error"
     assert payload["operation"] == "data_processing"
     assert payload["user_id"] == "user123"
-    assert payload["handled_at"] <= time.time()
+    handled_at = payload["handled_at"]
+    assert isinstance(handled_at, float)
+    assert handled_at <= time.time()

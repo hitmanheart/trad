@@ -9,11 +9,22 @@
 """
 
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol, TypedDict
 
 import pandas as pd
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+
+JsonDict = dict[str, object]
+
+
+class CanaryHistoryRecord(TypedDict):
+    timestamp: datetime
+    decision: JsonDict
+    evaluation: JsonDict
+    champion: str
+    challenger: str
+    policy: str
 
 
 class _CanaryPolicyLike(Protocol):
@@ -21,7 +32,7 @@ class _CanaryPolicyLike(Protocol):
         self,
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
-    ) -> dict[str, Any]: ...
+    ) -> JsonDict: ...
 
 
 class CanaryManager(UnifiedBaseManager):
@@ -31,7 +42,7 @@ class CanaryManager(UnifiedBaseManager):
     based on a defined policy.
     """
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置"""
         return {
             "evaluation_interval": "1d",
@@ -65,7 +76,7 @@ class CanaryManager(UnifiedBaseManager):
         self.champion_strategy_id = champion_strategy_id
         self.challenger_strategy_id = challenger_strategy_id
         self.policy: _CanaryPolicyLike = policy
-        self.history: list[dict[str, Any]] = []
+        self.history: list[CanaryHistoryRecord] = []
 
         self.logger.info(
             "CanaryManager initialized for champion '%s' and challenger '%s'.",
@@ -85,7 +96,7 @@ class CanaryManager(UnifiedBaseManager):
         self,
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """Runs the complete evaluation and decision-making process.
 
         Args:
@@ -95,7 +106,7 @@ class CanaryManager(UnifiedBaseManager):
                 for the challenger strategy.
 
         Returns:
-            Dict[str, Any]: A dictionary containing the decision and its rationale.
+            dict[str, object]: A dictionary containing the decision and its rationale.
 
         """
         if not isinstance(champion_performance, pd.DataFrame) or not isinstance(
@@ -113,7 +124,7 @@ class CanaryManager(UnifiedBaseManager):
         )
         evaluation_result["market_context"] = market_context
 
-        decision_details = {
+        decision_details: JsonDict = {
             "decision": evaluation_result.get("decision", "MAINTAIN"),
             "reason": evaluation_result.get("reason", "No clear outcome from policy."),
             "details": evaluation_result,
@@ -123,15 +134,15 @@ class CanaryManager(UnifiedBaseManager):
         self.logger.info("Evaluation complete. Decision: %s.", decision_details["decision"])
         return decision_details
 
-    def record_decision(self, decision: dict[str, Any], evaluation_result: dict[str, Any]) -> None:
+    def record_decision(self, decision: JsonDict, evaluation_result: JsonDict) -> None:
         """Records the history of a canary decision.
 
         Args:
-            decision (Dict[str, Any]): The decision made (e.g., 'PROMOTE', 'ROLLBACK', 'MAINTAIN').
-            evaluation_result (Dict[str, Any]): The results from the evaluation.
+            decision (dict[str, object]): The decision made (e.g., 'PROMOTE', 'ROLLBACK', 'MAINTAIN').
+            evaluation_result (dict[str, object]): The results from the evaluation.
 
         """
-        record = {
+        record: CanaryHistoryRecord = {
             "timestamp": datetime.now(),
             "decision": decision,
             "evaluation": evaluation_result,

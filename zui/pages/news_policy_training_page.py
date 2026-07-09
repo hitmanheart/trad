@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from typing import Any, cast
+from typing import cast
 
 import streamlit as st
 
@@ -7,6 +7,9 @@ from zinfra.logging import get_logger
 from zui.base import ZBasePage
 
 logger = get_logger(__name__)
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 _MODEL_STATUS_LABELS: dict[str, str] = {
     "available": "可用",
@@ -22,14 +25,36 @@ def _humanize_model_status(value: object) -> str:
     return _MODEL_STATUS_LABELS.get(key, str(value))
 
 
+def _int_or_zero(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _float_or_none(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 class NewsPolicyTrainingPage(ZBasePage):
     """新闻政策训练页面"""
 
     def __init__(self) -> None:
         """初始化新闻政策训练页面"""
         super().__init__(page_name="news_policy_training", title="🗞 新闻政策训练")
-        self.current_training_task: dict[str, Any] | None = None
-        self.training_models = {
+        self.current_training_task: JsonDict | None = None
+        self.training_models: dict[str, JsonDict] = {
             "sentiment_model": {
                 "name": "情感分析模型",
                 "type": "NLP",
@@ -136,7 +161,7 @@ class NewsPolicyTrainingPage(ZBasePage):
         # 训练参数配置数据
         st.subheader("⚙️ 训练参数")
 
-        training_params_config: list[dict[str, Any]] = [
+        training_params_config: JsonRows = [
             {
                 "type": "selectbox",
                 "label": "数据集",
@@ -195,7 +220,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
         # 渲染训练参数（3列布局）
         cols = st.columns(3)
-        param_values: dict[str, Any] = {}
+        param_values: JsonDict = {}
 
         for i, config in enumerate(training_params_config):
             with cols[i % 3]:
@@ -308,16 +333,18 @@ class NewsPolicyTrainingPage(ZBasePage):
             st.error(str(error))
 
         # 训练进度指标配置
-        current_epoch = int(self.current_training_task.get("current_epoch", 0))
-        total_epochs = int(self.current_training_task.get("total_epochs", 0) or 0)
+        current_epoch = _int_or_zero(self.current_training_task.get("current_epoch"))
+        total_epochs = _int_or_zero(self.current_training_task.get("total_epochs"))
         training_progress = f"{current_epoch}/{total_epochs}"
 
         loss_val = self.current_training_task.get("loss")
         acc_val = self.current_training_task.get("accuracy")
-        loss_str = "N/A" if loss_val is None else f"{float(loss_val):.4f}"
-        acc_str = "N/A" if acc_val is None else f"{float(acc_val):.2%}"
+        loss_float = _float_or_none(loss_val)
+        acc_float = _float_or_none(acc_val)
+        loss_str = "N/A" if loss_float is None else f"{loss_float:.4f}"
+        acc_str = "N/A" if acc_float is None else f"{acc_float:.2%}"
 
-        training_metrics_data = [
+        training_metrics_data: JsonRows = [
             {"label": "训练进度", "value": training_progress, "help": "当前训练轮次/总轮次"},
             {
                 "label": "损失值",
@@ -340,7 +367,7 @@ class NewsPolicyTrainingPage(ZBasePage):
         cols = st.columns(4)
         for i, metric in enumerate(training_metrics_data):
             with cols[i]:
-                st.metric(metric["label"], metric["value"], help=metric.get("help"))
+                st.metric(str(metric["label"]), str(metric["value"]), help=str(metric.get("help") or ""))
 
                 # 为训练进度添加进度条
                 if metric["label"] == "训练进度":
@@ -350,7 +377,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
         # 训练日志
         st.subheader("📋 训练日志")
-        logs = self.current_training_task.get("logs", [])
+        logs = _list_or_empty(self.current_training_task.get("logs"))
         if logs:
             for log in logs[-5:]:  # 只显示最近5条日志
                 st.text(log)
@@ -407,7 +434,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
         # 渲染训练环境配置（2列布局）
         cols = st.columns(2)
-        env_values: dict[str, Any] = {}
+        env_values: JsonDict = {}
 
         for i, config in enumerate(training_env_config):
             with cols[i % 2]:
@@ -447,7 +474,7 @@ class NewsPolicyTrainingPage(ZBasePage):
         st.subheader("🧪 数据预处理")
 
         # 数据预处理配置数据
-        preprocessing_config: list[dict[str, Any]] = [
+        preprocessing_config: JsonRows = [
             {
                 "type": "multiselect",
                 "label": "文本预处理选项",
@@ -482,7 +509,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
         # 渲染数据预处理配置（2列布局）
         cols = st.columns(2)
-        preprocessing_values: dict[str, Any] = {}
+        preprocessing_values: JsonDict = {}
 
         for i, config in enumerate(preprocessing_config):
             with cols[i % 2]:
@@ -529,10 +556,11 @@ class NewsPolicyTrainingPage(ZBasePage):
         st.subheader("🤖 模型配置")
 
         # 为每个模型提供特定配置
+        model_options = list(self.training_models.keys())
         selected_model = st.selectbox(
             "配置模型",
-            list(self.training_models.keys()),
-            format_func=lambda x: self.training_models[x]["name"],
+            model_options,
+            format_func=lambda x: str(self.training_models[str(x)]["name"]),
         )
 
         self._get_model_config_ui(selected_model)
@@ -541,7 +569,7 @@ class NewsPolicyTrainingPage(ZBasePage):
         if st.button("💾 保存配置", type="primary"):
             st.success("配置已保存到当前页面状态。注意：真实训练后端尚未接入，本页仍不会启动正式训练。")
 
-    def _get_model_config_ui(self, model_id: str) -> dict:
+    def _get_model_config_ui(self, model_id: str) -> JsonDict:
         """获取特定模型的配置UI"""
         model_info = self.training_models[model_id]
 
@@ -584,7 +612,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
             # 渲染NLP模型配置（2列布局）
             cols = st.columns(2)
-            config_values: dict[str, Any] = {}
+            config_values: JsonDict = {}
 
             for i, config in enumerate(nlp_config):
                 with cols[i % 2]:
@@ -617,7 +645,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
         if model_info["type"] == "ML":
             # 机器学习模型配置数据
-            ml_config: list[dict[str, Any]] = [
+            ml_config: JsonRows = [
                 {
                     "type": "number_input",
                     "label": "估计器数量",
@@ -654,7 +682,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
             # 渲染ML模型配置（2列布局）
             cols = st.columns(2)
-            ml_config_values: dict[str, Any] = {}
+            ml_config_values: JsonDict = {}
 
             for i, config in enumerate(ml_config):
                 with cols[i % 2]:
@@ -699,7 +727,7 @@ class NewsPolicyTrainingPage(ZBasePage):
 
         return {}
 
-    def _start_training(self, model_id: str, params: dict) -> None:
+    def _start_training(self, model_id: str, params: JsonDict) -> None:
         """开始训练任务"""
         model_info = self.training_models.get(model_id, {"name": model_id})
 

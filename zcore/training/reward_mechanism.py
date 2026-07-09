@@ -8,9 +8,9 @@
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol
 from uuid import uuid4
 
 import numpy as np
@@ -28,6 +28,10 @@ REWARD_MECHANISM_RECOVERABLE_EXCEPTIONS = (
     FloatingPointError,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+RewardContext = Mapping[str, object]
+
 
 def _generate_trace_id() -> str:
     # Local trace id generator to avoid hard dependency on share.di (being retired).
@@ -43,6 +47,47 @@ def _as_float(value: object, default: float = 0.0) -> float:
         return default
 
 
+def _float_or_raise(value: object) -> float:
+    if not isinstance(value, (str, bytes, bytearray, int, float, np.number)):
+        raise TypeError(f"not float-like: {type(value).__name__}")
+    return float(value)
+
+
+def _as_int(value: object, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    return default
+
+
+def _mapping_value(value: object) -> RewardContext:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _optional_mapping(value: object) -> RewardContext | None:
+    if value is None:
+        return None
+    return value if isinstance(value, Mapping) else {}
+
+
+def _float_mapping(value: object) -> dict[str, float]:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): _as_float(raw_value) for key, raw_value in value.items()}
+
+
+def _component_mappings(value: object) -> dict[str, RewardContext]:
+    if not isinstance(value, Mapping):
+        raise TypeError("reward components must be a mapping")
+    components: dict[str, RewardContext] = {}
+    for key, raw_component in value.items():
+        if not isinstance(raw_component, Mapping):
+            raise TypeError("reward component entry must be a mapping")
+        components[str(key)] = raw_component
+    return components
+
+
 class RewardSignal:
     """奖励信号类"""
 
@@ -51,17 +96,17 @@ class RewardSignal:
         reward_value: float,
         reward_type: RewardType,
         timestamp: datetime | None = None,
-        metadata: dict[str, Any] | None = None,
-        context: dict[str, Any] | None = None,
+        metadata: Mapping[str, object] | None = None,
+        context: Mapping[str, object] | None = None,
     ) -> None:
         self.reward_value = reward_value
         self.reward_type = reward_type
         self.timestamp = timestamp or datetime.now()
-        self.metadata = metadata or {}
-        self.context = context or {}
+        self.metadata: JsonDict = dict(metadata) if metadata is not None else {}
+        self.context: JsonDict = dict(context) if context is not None else {}
         self.trace_id = _generate_trace_id()
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         return {
             "reward_value": self.reward_value,
@@ -78,15 +123,15 @@ class RewardFunction(Protocol):
 
     def calculate(
         self,
-        state: Any,
-        action: Any,
-        next_state: Any,
-        context: dict[str, Any] | None = None,
+        state: object,
+        action: object,
+        next_state: object,
+        context: RewardContext | None = None,
     ) -> float:
         """计算奖励值"""
         ...
 
-    def get_function_info(self) -> dict[str, Any]:
+    def get_function_info(self) -> JsonDict:
         """获取函数信息"""
         ...
 
@@ -98,7 +143,7 @@ class BaseRewardFunction:
         self.name = name
         self.weight = weight
 
-    def get_function_info(self) -> dict[str, Any]:
+    def get_function_info(self) -> JsonDict:
         """获取函数信息"""
         return {
             "name": self.name,
@@ -116,10 +161,10 @@ class ProfitRewardFunction(BaseRewardFunction):
 
     def calculate(
         self,
-        state: Any,
-        action: Any,
-        next_state: Any,
-        context: dict[str, Any] | None = None,
+        state: object,
+        action: object,
+        next_state: object,
+        context: RewardContext | None = None,
     ) -> float:
         """计算基于利润的奖励"""
         # 从context中获取收益信息
@@ -128,7 +173,7 @@ class ProfitRewardFunction(BaseRewardFunction):
             if isinstance(returns, (list, np.ndarray)):
                 total_return = np.sum(returns) if len(returns) > 0 else 0.0
             else:
-                total_return = float(returns)
+                total_return = _float_or_raise(returns)
             return total_return * self.scale_factor * self.weight
         return 0.0
 
@@ -142,10 +187,10 @@ class RiskAdjustedRewardFunction(BaseRewardFunction):
 
     def calculate(
         self,
-        state: Any,
-        action: Any,
-        next_state: Any,
-        context: dict[str, Any] | None = None,
+        state: object,
+        action: object,
+        next_state: object,
+        context: RewardContext | None = None,
     ) -> float:
         """计算风险调整奖励"""
         if context and "returns" in context:
@@ -171,10 +216,10 @@ class DrawdownPenaltyFunction(BaseRewardFunction):
 
     def calculate(
         self,
-        state: Any,
-        action: Any,
-        next_state: Any,
-        context: dict[str, Any] | None = None,
+        state: object,
+        action: object,
+        next_state: object,
+        context: RewardContext | None = None,
     ) -> float:
         """计算回撤惩罚"""
         if context and "returns" in context:
@@ -204,7 +249,7 @@ class RewardMechanism(UnifiedBaseManager):
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: object | None = None,
         logger: logging.Logger | None = None,
         **kwargs: object,
@@ -236,12 +281,14 @@ class RewardMechanism(UnifiedBaseManager):
         self._reward_history: list[RewardSignal] = []
 
         # 奖励策略配置
-        self._enable_adaptive_weights = self._config.get("enable_adaptive_weights", False)
-        self._reward_smoothing = self._config.get("reward_smoothing", 0.1)
-        self._reward_clipping = self._config.get("reward_clipping", {"min": -10.0, "max": 10.0})
+        self._enable_adaptive_weights = bool(self._config.get("enable_adaptive_weights", False))
+        self._reward_smoothing = _as_float(self._config.get("reward_smoothing"), 0.1)
+        self._reward_clipping = _optional_mapping(
+            self._config.get("reward_clipping", {"min": -10.0, "max": 10.0})
+        )
 
         # 统计信息
-        self._reward_stats: dict[str, Any] = {
+        self._reward_stats: JsonDict = {
             "total_rewards": 0,
             "positive_rewards": 0,
             "negative_rewards": 0,
@@ -252,12 +299,12 @@ class RewardMechanism(UnifiedBaseManager):
         if auto_initialize:
             self.initialize(**kwargs)
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """初始化奖励机制"""
         # 处理配置中的权重设置
         reward_weights = self._config.get("reward_weights", {})
         if reward_weights:
-            self._reward_weights.update(reward_weights)
+            self._reward_weights.update(_float_mapping(reward_weights))
 
         # 注册默认奖励函数
         self._register_default_reward_functions()
@@ -266,30 +313,32 @@ class RewardMechanism(UnifiedBaseManager):
     def _register_default_reward_functions(self) -> None:
         """注册默认奖励函数"""
         # 利润奖励
-        profit_weight = self._reward_weights.get("profit", self._config.get("profit_weight", 1.0))
+        profit_weight = self._reward_weights.get(
+            "profit", _as_float(self._config.get("profit_weight"), 1.0)
+        )
         profit_reward = ProfitRewardFunction(
             weight=profit_weight,
-            scale_factor=self._config.get("profit_scale", 1.0),
+            scale_factor=_as_float(self._config.get("profit_scale"), 1.0),
         )
         self.register_reward_function("profit", profit_reward, profit_weight)
 
         # 风险调整奖励
         risk_adjusted_weight = self._reward_weights.get(
-            "risk_adjusted", self._config.get("risk_adjusted_weight", 0.5)
+            "risk_adjusted", _as_float(self._config.get("risk_adjusted_weight"), 0.5)
         )
         risk_adjusted_reward = RiskAdjustedRewardFunction(
             weight=risk_adjusted_weight,
-            risk_free_rate=self._config.get("risk_free_rate", 0.02),
+            risk_free_rate=_as_float(self._config.get("risk_free_rate"), 0.02),
         )
         self.register_reward_function("risk_adjusted", risk_adjusted_reward, risk_adjusted_weight)
 
         # 回撤惩罚
         drawdown_weight = self._reward_weights.get(
-            "drawdown_penalty", self._config.get("drawdown_penalty_weight", -2.0)
+            "drawdown_penalty", _as_float(self._config.get("drawdown_penalty_weight"), -2.0)
         )
         drawdown_penalty = DrawdownPenaltyFunction(
             weight=drawdown_weight,
-            penalty_threshold=self._config.get("drawdown_threshold", 0.05),
+            penalty_threshold=_as_float(self._config.get("drawdown_threshold"), 0.05),
         )
         self.register_reward_function("drawdown_penalty", drawdown_penalty, drawdown_weight)
 
@@ -322,10 +371,10 @@ class RewardMechanism(UnifiedBaseManager):
 
                 def calculate(
                     self,
-                    state: Any,
-                    action: Any,
-                    next_state: Any,
-                    context: dict[str, Any] | None = None,
+                    state: object,
+                    action: object,
+                    next_state: object,
+                    context: RewardContext | None = None,
                 ) -> float:
                     # 对于简单的可调用对象，只传递 returns 参数
                     if context and "returns" in context:
@@ -362,10 +411,10 @@ class RewardMechanism(UnifiedBaseManager):
 
     def calculate_reward(
         self,
-        state: Any,
-        action: Any,
-        next_state: Any,
-        context: dict[str, Any] | None = None,
+        state: object,
+        action: object,
+        next_state: object,
+        context: RewardContext | None = None,
         reward_types: list[str] | None = None,
     ) -> RewardSignal:
         """计算综合奖励
@@ -422,8 +471,8 @@ class RewardMechanism(UnifiedBaseManager):
 
         # 应用奖励裁剪
         if self._reward_clipping:
-            min_reward = self._reward_clipping.get("min", float("-inf"))
-            max_reward = self._reward_clipping.get("max", float("inf"))
+            min_reward = _as_float(self._reward_clipping.get("min"), float("-inf"))
+            max_reward = _as_float(self._reward_clipping.get("max"), float("inf"))
             total_reward = np.clip(total_reward, min_reward, max_reward)
 
         # 创建奖励信号
@@ -437,7 +486,7 @@ class RewardMechanism(UnifiedBaseManager):
                     [c for c in reward_components.values() if "error" not in c]
                 ),
             },
-            context=context or {},
+            context=context,
         )
 
         # 保存奖励历史
@@ -451,12 +500,16 @@ class RewardMechanism(UnifiedBaseManager):
 
     def _update_reward_stats(self, reward_value: float) -> None:
         """更新奖励统计信息"""
-        self._reward_stats["total_rewards"] += 1
+        self._reward_stats["total_rewards"] = _as_int(self._reward_stats["total_rewards"]) + 1
 
         if reward_value > 0:
-            self._reward_stats["positive_rewards"] += 1
+            self._reward_stats["positive_rewards"] = (
+                _as_int(self._reward_stats["positive_rewards"]) + 1
+            )
         elif reward_value < 0:
-            self._reward_stats["negative_rewards"] += 1
+            self._reward_stats["negative_rewards"] = (
+                _as_int(self._reward_stats["negative_rewards"]) + 1
+            )
 
         # 计算移动平均和方差
         n = len(self._reward_history)
@@ -499,7 +552,7 @@ class RewardMechanism(UnifiedBaseManager):
         self,
         limit: int | None = None,
         reward_type: RewardType | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         """获取奖励历史
 
         Args:
@@ -522,7 +575,7 @@ class RewardMechanism(UnifiedBaseManager):
 
         return [signal.to_dict() for signal in history]
 
-    def get_reward_statistics(self) -> dict[str, Any]:
+    def get_reward_statistics(self) -> JsonDict:
         """获取奖励统计信息
 
         Returns:
@@ -584,10 +637,14 @@ class RewardMechanism(UnifiedBaseManager):
         component_contributions: dict[str, list[float]] = {}
         for signal in recent_signals:
             if "components" in signal.metadata:
-                for comp_name, comp_data in signal.metadata["components"].items():
+                for comp_name, comp_data in _component_mappings(
+                    signal.metadata["components"]
+                ).items():
                     if comp_name not in component_contributions:
                         component_contributions[comp_name] = []
-                    component_contributions[comp_name].append(comp_data.get("weighted_reward", 0.0))
+                    component_contributions[comp_name].append(
+                        _as_float(comp_data.get("weighted_reward"), 0.0)
+                    )
 
         # 基于贡献度调整权重
         new_weights = self._reward_weights.copy()

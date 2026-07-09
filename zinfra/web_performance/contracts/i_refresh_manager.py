@@ -6,7 +6,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class RefreshTrigger(Enum):
@@ -37,7 +38,7 @@ class IRefreshManager(ABC):
     def register_component(
         self,
         component_id: str,
-        refresh_func: Callable[..., Any],
+        refresh_func: Callable[..., object],
         conditions: list[RefreshCondition],
     ) -> None:
         """注册需要刷新的组件
@@ -96,7 +97,7 @@ class IRefreshManager(ABC):
         """设置全局刷新间隔"""
 
     @abstractmethod
-    def get_refresh_status(self, component_id: str | None = None) -> dict[str, Any]:
+    def get_refresh_status(self, component_id: str | None = None) -> JsonDict:
         """获取刷新状态"""
 
     @abstractmethod

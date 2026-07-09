@@ -3,10 +3,13 @@ Enhanced reward mechanism unit tests
 Test all functionality of EnhancedRewardMechanism including backward compatibility, hybrid mode, reward decomposition and other core features
 """
 
+from typing import get_type_hints
+
 import numpy as np
 import pytest
 
 from share.contracts.reward_function_contracts import (
+    JsonDict,
     RewardFunctionConfig,
     RewardFunctionType,
 )
@@ -17,6 +20,10 @@ from zcore.evaluation.reward_functions import MaxDrawdownPenalty, SharpeRatioRew
 
 class TestEnhancedRewardMechanism:
     """Enhanced reward mechanism test class"""
+
+    def test_enhanced_reward_readouts_use_json_dict(self) -> None:
+        assert get_type_hints(EnhancedRewardMechanism.get_reward_breakdown)["return"] == JsonDict
+        assert get_type_hints(EnhancedRewardMechanism.get_configuration)["return"] == JsonDict
 
     @pytest.fixture
     def mechanism(self):

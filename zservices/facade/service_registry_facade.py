@@ -9,7 +9,6 @@ SSOT: zinfra.di.container.Container（主 DI）。
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, cast
 
 from zinfra.di.bootstrap import get_container
 from zinfra.di.container import Container
@@ -137,11 +136,11 @@ class ServiceRegistryFacade:
                 continue
             found = reg.get_service(service_id)
             if found is not None:
-                return cast(object, found.service_instance)
+                return found.service_instance
         return None
 
-    def list_all_services(self) -> dict[ServiceType, list[ServiceRegistration[Any]]]:
-        grouped: dict[ServiceType, list[ServiceRegistration[Any]]] = {}
+    def list_all_services(self) -> dict[ServiceType, list[ServiceRegistration[object]]]:
+        grouped: dict[ServiceType, list[ServiceRegistration[object]]] = {}
         for service_type in ServiceType:
             key = self._registry_key(service_type)
             if not self._container.has(key):

@@ -4,14 +4,16 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
+from collections.abc import Mapping
+
+JsonMapping = Mapping[str, object]
 
 
 class IDataCatalogService(ABC):
     """数据目录服务接口"""
 
     @abstractmethod
-    def get_catalog(self, name: str) -> dict[str, Any] | None:
+    def get_catalog(self, name: str) -> JsonMapping | None:
         """获取数据目录
 
         Args:
@@ -32,7 +34,7 @@ class IDataCatalogService(ABC):
         """
 
     @abstractmethod
-    def create_catalog(self, name: str, metadata: dict[str, Any]) -> bool:
+    def create_catalog(self, name: str, metadata: Mapping[str, object]) -> bool:
         """创建数据目录
 
         Args:

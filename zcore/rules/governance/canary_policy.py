@@ -3,22 +3,52 @@
 定义了金丝雀发布的评估和决策策略接口及实现
 """
 
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 import pandas as pd
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _float_or_default(value: object, default: float) -> float:
+    try:
+        parsed = float(value) if isinstance(value, str | bytes | bytearray | int | float) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return parsed
+
+
+def _float_or_none(value: object) -> float | None:
+    try:
+        return float(value) if isinstance(value, str | bytes | bytearray | int | float) else None
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _json_rows(value: object) -> JsonRows:
+    if not isinstance(value, Sequence) or isinstance(value, str | bytes | bytearray):
+        return []
+    return [_json_dict(item) for item in value if isinstance(item, Mapping)]
 
 
 class BaseCanaryPolicy:
     """金丝雀发布策略的基类。定义了评估挑战者策略和决策的接口。"""
 
-    def __init__(self, config: dict[str, Any]) -> None:
-        self.config = config
+    def __init__(self, config: Mapping[str, object]) -> None:
+        self.config = dict(config)
 
     def evaluate(
         self,
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """评估挑战者策略相对于冠军策略的表现。
 
         Args:
@@ -26,16 +56,16 @@ class BaseCanaryPolicy:
             challenger_performance (pd.DataFrame): 挑战者的歷史表现数据，应包含'returns'列。
 
         Returns:
-            Dict[str, Any]: 包含评估结果的字典。
+            JsonDict: 包含评估结果的字典。
 
         """
         raise NotImplementedError
 
-    def decide(self, evaluation_result: dict[str, Any]) -> str:
+    def decide(self, evaluation_result: Mapping[str, object]) -> str:
         """根据评估结果,决定下一步的操作:PROMOTE, ROLLBACK, MAINTAIN。
 
         Args:
-            evaluation_result (Dict[str, Any]): `evaluate` 方法返回的评估结果。
+            evaluation_result (Mapping[str, object]): `evaluate` 方法返回的评估结果。
 
         Returns:
             str: 决策结果 ('PROMOTE', 'ROLLBACK', 'MAINTAIN')。
@@ -51,7 +81,7 @@ class SharpeRatioPolicy(BaseCanaryPolicy):
         self,
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         champion_sharpe = self._calculate_sharpe(champion_performance)
         challenger_sharpe = self._calculate_sharpe(challenger_performance)
         return {
@@ -60,10 +90,10 @@ class SharpeRatioPolicy(BaseCanaryPolicy):
             "sharpe_diff": challenger_sharpe - champion_sharpe,
         }
 
-    def decide(self, evaluation_result: dict[str, Any]) -> str:
-        sharpe_diff = evaluation_result.get("sharpe_diff", 0)
-        promotion_threshold = self.config.get("promotion_threshold", 0.1)
-        rollback_threshold = self.config.get("rollback_threshold", -0.05)
+    def decide(self, evaluation_result: Mapping[str, object]) -> str:
+        sharpe_diff = _float_or_default(evaluation_result.get("sharpe_diff"), 0.0)
+        promotion_threshold = _float_or_default(self.config.get("promotion_threshold"), 0.1)
+        rollback_threshold = _float_or_default(self.config.get("rollback_threshold"), -0.05)
 
         if sharpe_diff > promotion_threshold:
             return "PROMOTE"
@@ -93,11 +123,11 @@ class MultiCriteriaPolicy(BaseCanaryPolicy):
         self,
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         champion_kpis = self._calculate_all_kpis(champion_performance)
         challenger_kpis = self._calculate_all_kpis(challenger_performance)
 
-        comparison = {}
+        comparison: JsonDict = {}
         for kpi in champion_kpis:
             comparison[f"champion_{kpi}"] = champion_kpis[kpi]
             comparison[f"challenger_{kpi}"] = challenger_kpis[kpi]
@@ -105,27 +135,31 @@ class MultiCriteriaPolicy(BaseCanaryPolicy):
 
         return comparison
 
-    def decide(self, evaluation_result: dict[str, Any]) -> str:
-        rules = self.config.get("rules", [])
-        promotion_threshold = self.config.get("promotion_score_threshold", 1)
-        rollback_threshold = self.config.get("rollback_score_threshold", 1)
+    def decide(self, evaluation_result: Mapping[str, object]) -> str:
+        rules = _json_rows(self.config.get("rules", []))
+        promotion_threshold = _float_or_default(self.config.get("promotion_score_threshold"), 1.0)
+        rollback_threshold = _float_or_default(self.config.get("rollback_score_threshold"), 1.0)
 
-        promotion_score = 0
-        rollback_score = 0
+        promotion_score = 0.0
+        rollback_score = 0.0
 
         for rule in rules:
             kpi = rule.get("kpi")
-            diff_value = evaluation_result.get(f"diff_{kpi}")
+            if not isinstance(kpi, str) or not kpi:
+                continue
+            diff_value = _float_or_none(evaluation_result.get(f"diff_{kpi}"))
             if diff_value is None:
                 continue
 
             # 晋升规则检查
-            if "promote_if_greater_than" in rule and diff_value > rule["promote_if_greater_than"]:
-                promotion_score += rule.get("weight", 1)
+            promote_threshold = _float_or_none(rule.get("promote_if_greater_than"))
+            if promote_threshold is not None and diff_value > promote_threshold:
+                promotion_score += _float_or_default(rule.get("weight"), 1.0)
 
             # 降级规则检查
-            if "rollback_if_less_than" in rule and diff_value < rule["rollback_if_less_than"]:
-                rollback_score += rule.get("weight", 1)
+            rollback_limit = _float_or_none(rule.get("rollback_if_less_than"))
+            if rollback_limit is not None and diff_value < rollback_limit:
+                rollback_score += _float_or_default(rule.get("weight"), 1.0)
 
         if promotion_score >= promotion_threshold:
             return "PROMOTE"
@@ -171,7 +205,7 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
         market_env: pd.DataFrame | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """在不同市场环境下评估挑战者与冠军策略表现。
 
         Args:
@@ -180,7 +214,7 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
             market_env (pd.DataFrame): 市场数据,包含'environment'列。
 
         Returns:
-            Dict[str, Any]: 包含环境和具体表现的评估结果。
+            JsonDict: 包含环境和具体表现的评估结果。
 
         """
         if market_env is None or market_env.empty:
@@ -202,12 +236,12 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
             how="inner",
         )
 
-        results_by_env = {}
+        results_by_env: JsonDict = {}
         for env in chall_perf_env["environment"].unique():
             champ_env_perf = champ_perf_env[champ_perf_env["environment"] == env]
             chall_env_perf = chall_perf_env[chall_perf_env["environment"] == env]
 
-            results_by_env[env] = {
+            results_by_env[str(env)] = {
                 "challenger_sharpe": self._calculate_sharpe(chall_env_perf),
                 "champion_sharpe": self._calculate_sharpe(champ_env_perf),
             }
@@ -220,11 +254,11 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
 
         return results_by_env
 
-    def decide(self, evaluation_result: dict[str, Any], current_context: str | None = None) -> str:
+    def decide(self, evaluation_result: Mapping[str, object], current_context: str | None = None) -> str:
         """根据当前市场环境评估结果进行决策。
 
         Args:
-            evaluation_result (Dict[str, Any]): `evaluate` 方法返回的评估结果。
+            evaluation_result (Mapping[str, object]): `evaluate` 方法返回的评估结果。
             current_context (str): 当前市场环境。
 
         Returns:
@@ -234,19 +268,27 @@ class ContextualCanaryPolicy(BaseCanaryPolicy):
         if "error" in evaluation_result:
             return "MAINTAIN"  # or log an error
 
-        promotion_threshold = self.config.get("promotion_threshold", 0.1)
-        rollback_threshold = self.config.get("rollback_threshold", -0.05)
+        promotion_threshold = _float_or_default(self.config.get("promotion_threshold"), 0.1)
+        rollback_threshold = _float_or_default(self.config.get("rollback_threshold"), -0.05)
 
         # 优先使用当前特定环境
         if current_context and current_context in evaluation_result:
-            context_res = evaluation_result[current_context]
-            sharpe_diff = context_res["challenger_sharpe"] - context_res["champion_sharpe"]
+            context_res = _json_dict(evaluation_result[current_context])
+            sharpe_diff = _float_or_default(
+                context_res.get("challenger_sharpe"),
+                0.0,
+            ) - _float_or_default(context_res.get("champion_sharpe"), 0.0)
         else:
             # 如果没有当前参数,则退至总体表现
-            overall_res = evaluation_result.get("overall", {})
-            sharpe_diff = overall_res.get("overall_challenger_sharpe", 0) - overall_res.get(
+            overall_res = _json_dict(evaluation_result.get("overall", {}))
+            sharpe_diff = _float_or_default(
+                overall_res.get("overall_challenger_sharpe"),
+                0.0,
+            ) - _float_or_default(
+                overall_res.get(
                 "overall_champion_sharpe",
-                0,
+                ),
+                0.0,
             )
 
         if sharpe_diff > promotion_threshold:
@@ -275,7 +317,7 @@ class BayesianABPolicy(BaseCanaryPolicy):
         self,
         champion_performance: pd.DataFrame,
         challenger_performance: pd.DataFrame,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """使用贝叶斯方法计算挑战者优于冠军的概率。
 
         Args:
@@ -283,7 +325,7 @@ class BayesianABPolicy(BaseCanaryPolicy):
             challenger_performance (pd.DataFrame): 挑战者表现,包含'returns'列。
 
         Returns:
-            Dict[str, Any]: 包含贝叶斯评估结果的字典。
+            JsonDict: 包含贝叶斯评估结果的字典。
 
         """
         try:
@@ -376,19 +418,22 @@ class BayesianABPolicy(BaseCanaryPolicy):
 
         return {"prob_challenger_is_better": prob_better, "expected_lift": expected_lift}
 
-    def decide(self, evaluation_result: dict[str, Any]) -> str:
+    def decide(self, evaluation_result: Mapping[str, object]) -> str:
         """根据贝叶斯做出决策。
 
         Args:
-            evaluation_result (Dict[str, Any]): `evaluate` 方法返回的评估结果。
+            evaluation_result (Mapping[str, object]): `evaluate` 方法返回的评估结果。
 
         Returns:
             str: 决策结果 ('PROMOTE', 'ROLLBACK', 'MAINTAIN')。
 
         """
-        prob_better = evaluation_result.get("prob_challenger_is_better", 0.5)
-        promotion_threshold = self.config.get("promotion_threshold", 0.95)  # 95% 概率优于冠军
-        rollback_threshold = self.config.get("rollback_threshold", 0.5)
+        prob_better = _float_or_default(evaluation_result.get("prob_challenger_is_better"), 0.5)
+        promotion_threshold = _float_or_default(
+            self.config.get("promotion_threshold"),
+            0.95,
+        )  # 95% 概率优于冠军
+        rollback_threshold = _float_or_default(self.config.get("rollback_threshold"), 0.5)
 
         if prob_better > promotion_threshold:
             return "PROMOTE"

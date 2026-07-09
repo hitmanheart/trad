@@ -6,9 +6,9 @@ import functools
 import importlib
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Protocol, TypeVar, cast
+from typing import Protocol, TypeVar, cast
 
 import streamlit as st
 
@@ -36,6 +36,7 @@ from .performance_analyzer import PerformanceAnalyzer, PerformanceIssue
 # 类型变量
 T = TypeVar("T")
 R = TypeVar("R")
+JsonDict = dict[str, object]
 
 
 class _VirtualMemoryLike(Protocol):
@@ -58,6 +59,17 @@ OPTIMIZATION_ENGINE_RECOVERABLE_EXCEPTIONS = (
 )
 
 
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _recommendations_from(value: object) -> list[str]:
+    recommendations = getattr(value, "recommendations", ())
+    if not isinstance(recommendations, Sequence) or isinstance(recommendations, str):
+        return []
+    return [item for item in recommendations if isinstance(item, str)]
+
+
 @dataclass
 class OptimizationSession:
     """优化会话"""
@@ -78,7 +90,7 @@ class OptimizationSession:
     task_ids: list[str] = field(default_factory=list)
 
     # 元数据
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -102,7 +114,7 @@ class OptimizationReport:
     recommendations: list[str]
 
     # 元数据
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 class UnifiedOptimizationEngine(IOptimizer):
@@ -126,7 +138,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         self._session_counter = 0
 
         # 配置
-        self._config = {
+        self._config: JsonDict = {
             "auto_optimization": True,
             "continuous_monitoring": True,
             "adaptive_thresholds": True,
@@ -138,7 +150,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         self._performance_baseline: PerformanceMetrics | None = None
         # 记录指标采集覆盖率，避免"随机/模拟"指标污染 UI/诊断证据链路。
         # 约束：缺失指标必须显式记录（metadata），而不是伪造看起来像真的数值。
-        self._performance_baseline_meta: dict[str, Any] = {}
+        self._performance_baseline_meta: JsonDict = {}
         self._last_metrics_sources: dict[str, str] = {}
         self._last_metrics_missing: list[str] = []
         self._metrics_warning_emitted = False
@@ -211,7 +223,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         self,
         optimization_type: OptimizationType,
         target: str | None = None,
-        params: dict[str, Any] | None = None,
+        params: Mapping[str, object] | None = None,
     ) -> OptimizationResult:
         """执行单次优化"""
         if not self._is_running:
@@ -229,7 +241,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             current_metrics = self._get_current_performance_metrics()
 
             # 执行优化
-            current_config: dict[str, Any] = dict(self._config)
+            current_config: JsonDict = dict(self._config)
             if target is not None:
                 current_config["target"] = target
             if params:
@@ -271,7 +283,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         self,
         optimization_types: list[OptimizationType],
         optimization_level: OptimizationLevel = OptimizationLevel.BALANCED,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
     ) -> str:
         """开始优化会话"""
         if not self._is_running:
@@ -288,7 +300,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                 start_time=time.time(),
                 optimization_types=set(optimization_types),
                 optimization_level=optimization_level,
-                metadata=config or {},
+                metadata=dict(config or {}),
             )
 
             self._active_sessions[session_id] = session
@@ -302,7 +314,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                     optimization_level=optimization_level,
                     priority=TaskPriority.MEDIUM,
                     schedule_mode=ScheduleMode.IMMEDIATE,
-                    target_config=config or {},
+                    target_config=dict(config or {}),
                     metadata={"session_id": session_id},
                 )
 
@@ -317,14 +329,14 @@ class UnifiedOptimizationEngine(IOptimizer):
         """结束优化会话"""
         return self._end_session(session_id)
 
-    def get_session_status(self, session_id: str) -> dict[str, Any] | None:
+    def get_session_status(self, session_id: str) -> JsonDict | None:
         """获取会话状态"""
         session = self._active_sessions.get(session_id)
         if not session:
             return None
 
         # 获取任务状态
-        task_statuses = {}
+        task_statuses: JsonDict = {}
         for task_id in session.task_ids:
             status = self._scheduler.get_task_status(task_id)
             result = self._scheduler.get_task_result(task_id)
@@ -346,7 +358,7 @@ class UnifiedOptimizationEngine(IOptimizer):
             "task_statuses": task_statuses,
         }
 
-    def analyze_performance(self) -> dict[str, Any]:
+    def analyze_performance(self) -> JsonDict:
         """分析当前性能"""
         if not self._is_running:
             raise RuntimeError("优化引擎未运行")
@@ -358,7 +370,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         # 执行分析
         analysis_summary = self._performance_analyzer.get_analysis_summary()
 
-        return analysis_summary
+        return dict(analysis_summary)
 
     def get_optimization_recommendations(self) -> list[str]:
         """获取优化建议"""
@@ -373,29 +385,28 @@ class UnifiedOptimizationEngine(IOptimizer):
 
             # 基于分析结果生成建议
             if analysis_summary.get("status") == "analyzed":
-                analyses = analysis_summary.get("analyses", {})
+                analyses = _mapping_or_empty(analysis_summary.get("analyses"))
 
                 # 当前问题建议
                 current_analysis = analyses.get("current")
-                if current_analysis and current_analysis.recommendations:
-                    recommendations.extend(current_analysis.recommendations)
+                recommendations.extend(_recommendations_from(current_analysis))
 
                 # 趋势分析建议
                 trend_analysis = analyses.get("trends")
-                if trend_analysis and trend_analysis.recommendations:
-                    recommendations.extend(trend_analysis.recommendations)
+                recommendations.extend(_recommendations_from(trend_analysis))
 
                 # 瓶颈分析建议
                 bottleneck_analysis = analyses.get("bottlenecks")
-                if bottleneck_analysis and bottleneck_analysis.recommendations:
-                    recommendations.extend(bottleneck_analysis.recommendations)
+                recommendations.extend(_recommendations_from(bottleneck_analysis))
 
                 # 优化优先级建议
-                optimization_priorities = analysis_summary.get("optimization_priorities", {})
+                optimization_priorities = _mapping_or_empty(
+                    analysis_summary.get("optimization_priorities")
+                )
                 if optimization_priorities:
                     sorted_priorities = sorted(
                         optimization_priorities.items(),
-                        key=lambda x: x[1],
+                        key=lambda item: item[1] if isinstance(item[1], (int, float)) else 0,
                         reverse=True,
                     )
 
@@ -438,7 +449,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         self.logger.info("当前无需自适应优化")
         return ""
 
-    def get_engine_stats(self) -> dict[str, Any]:
+    def get_engine_stats(self) -> JsonDict:
         """获取引擎统计信息"""
         with self._lock:
             # 更新运行时间
@@ -470,7 +481,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         """添加会话回调"""
         self._session_callbacks.append(callback)
 
-    def update_config(self, config: dict[str, Any]) -> None:
+    def update_config(self, config: Mapping[str, object]) -> None:
         """更新配置"""
         with self._lock:
             self._config.update(config)
@@ -572,9 +583,14 @@ class UnifiedOptimizationEngine(IOptimizer):
             performance_after = self._get_current_performance_metrics()
 
             # 生成报告
-            report_metadata = dict(session.metadata)
-            report_metadata.setdefault("performance_metrics", {})
-            report_metadata["performance_metrics"].update(
+            report_metadata: JsonDict = dict(session.metadata)
+            performance_metrics_value = report_metadata.get("performance_metrics")
+            performance_metrics: JsonDict = (
+                dict(performance_metrics_value)
+                if isinstance(performance_metrics_value, Mapping)
+                else {}
+            )
+            performance_metrics.update(
                 {
                     "baseline": dict(self._performance_baseline_meta),
                     "after": {
@@ -584,6 +600,7 @@ class UnifiedOptimizationEngine(IOptimizer):
                     },
                 }
             )
+            report_metadata["performance_metrics"] = performance_metrics
             report = OptimizationReport(
                 session_id=session_id,
                 timestamp=session.end_time,
@@ -838,10 +855,10 @@ class UnifiedOptimizationEngine(IOptimizer):
 
     def batch_process_data(
         self,
-        data: list[Any],
+        data: list[object],
         batch_size: int = 100,
         progress_callback: Callable[[float], None] | None = None,
-    ) -> list[Any]:
+    ) -> list[object]:
         """批量处理数据以提高性能
 
         Args:
@@ -899,13 +916,13 @@ class UnifiedOptimizationEngine(IOptimizer):
                 )
         return results
 
-    def get_optimization_suggestions(self) -> list[dict[str, Any]]:
+    def get_optimization_suggestions(self) -> list[JsonDict]:
         """获取优化建议"""
         recommendations = self.get_optimization_recommendations()
         return [{"message": message} for message in recommendations]
 
     def register_optimization_strategy(
-        self, optimization_type: OptimizationType, strategy: Callable
+        self, optimization_type: OptimizationType, strategy: Callable[..., object]
     ) -> None:
         """注册优化策略"""
         # 委托给策略管理器
@@ -918,7 +935,12 @@ class UnifiedOptimizationEngine(IOptimizer):
         """获取可用的优化类型"""
         return list(OptimizationType)
 
-    def measure_performance(self, func: Callable, *args, **kwargs) -> dict[str, Any]:
+    def measure_performance(
+        self,
+        func: Callable[..., object],
+        *args: object,
+        **kwargs: object,
+    ) -> JsonDict:
         """测量性能"""
         start_time = time.time()
         try:
@@ -937,12 +959,14 @@ class UnifiedOptimizationEngine(IOptimizer):
                 "error": str(e),
             }
 
-    def create_performance_decorator(self, optimization_type: OptimizationType) -> Callable:
+    def create_performance_decorator(
+        self, optimization_type: OptimizationType
+    ) -> Callable[[Callable[..., object]], Callable[..., JsonDict]]:
         """创建性能装饰器"""
 
-        def decorator(func: Callable) -> Callable:
+        def decorator(func: Callable[..., object]) -> Callable[..., JsonDict]:
             @functools.wraps(func)
-            def wrapper(*args, **kwargs):
+            def wrapper(*args: object, **kwargs: object) -> JsonDict:
                 return self.measure_performance(func, *args, **kwargs)
 
             return wrapper
@@ -967,7 +991,7 @@ class UnifiedOptimizationEngine(IOptimizer):
         return False
 
     def set_optimization_threshold(
-        self, optimization_type: OptimizationType, threshold: dict[str, Any]
+        self, optimization_type: OptimizationType, threshold: Mapping[str, object]
     ) -> None:
         """设置优化阈值"""
         # 设置优化阈值

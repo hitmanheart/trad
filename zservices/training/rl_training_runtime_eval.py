@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Protocol, TypedDict, cast
+from typing import Protocol, TypedDict, cast
 
 import numpy as np
 
@@ -56,6 +56,8 @@ def _list_or_empty(value: object) -> list[object]:
 
 class _SupportsCalculateFee(Protocol):
     def calculate_fee(self, trade: object) -> float: ...
+
+    def to_dict(self) -> Mapping[str, object]: ...
 
 
 class _OrderFactory(Protocol):
@@ -341,7 +343,14 @@ def _build_eval_fee_diagnostics_context(
     invalid_action_penalty: float,
     env_cost_proxy_notes: str,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> tuple[JsonDict, Any, Any, Any, Any, Any]:
+) -> tuple[
+    JsonDict,
+    _SupportsCalculateFee | None,
+    _SupportsCalculateFee | None,
+    _OrderFactory | None,
+    _TradeFactory | None,
+    _DatetimeModule | None,
+]:
     fee_assumptions_rate_only = build_a_share_rate_only_fee_assumptions()
     fee_assumptions_reward = build_a_share_reward_fee_assumptions()
     assumptions: JsonDict = {
@@ -385,10 +394,10 @@ def _build_eval_fee_diagnostics_context(
         "status": "initializing",
         "errors": [],
     }
-    fee_model_rate_only = None
-    fee_model_with_min = None
-    order_cls = None
-    trade_cls = None
+    fee_model_rate_only: _SupportsCalculateFee | None = None
+    fee_model_with_min: _SupportsCalculateFee | None = None
+    order_cls: _OrderFactory | None = None
+    trade_cls: _TradeFactory | None = None
     dt_module: _DatetimeModule | None = None
     try:
         import datetime as imported_dt_module
@@ -402,26 +411,32 @@ def _build_eval_fee_diagnostics_context(
         min_commission_default = _float_or_none(assumptions.get("min_commission_default")) or 0.0
         stamp_duty_rate = _float_or_none(assumptions.get("stamp_duty_rate")) or 0.0
         transfer_fee_rate = _float_or_none(assumptions.get("transfer_fee_rate")) or 0.0
-        fee_model_rate_only = RealisticFeeModel(
-            config={
-                "commission": commission,
-                "min_commission": min_commission_rate_only,
-                "stamp_duty_rate": stamp_duty_rate,
-                "transfer_fee_rate": transfer_fee_rate,
-            }
+        fee_model_rate_only = cast(
+            _SupportsCalculateFee,
+            RealisticFeeModel(
+                config={
+                    "commission": commission,
+                    "min_commission": min_commission_rate_only,
+                    "stamp_duty_rate": stamp_duty_rate,
+                    "transfer_fee_rate": transfer_fee_rate,
+                }
+            ),
         )
-        fee_model_with_min = RealisticFeeModel(
-            config={
-                "commission": commission,
-                "min_commission": min_commission_default,
-                "stamp_duty_rate": stamp_duty_rate,
-                "transfer_fee_rate": transfer_fee_rate,
-            }
+        fee_model_with_min = cast(
+            _SupportsCalculateFee,
+            RealisticFeeModel(
+                config={
+                    "commission": commission,
+                    "min_commission": min_commission_default,
+                    "stamp_duty_rate": stamp_duty_rate,
+                    "transfer_fee_rate": transfer_fee_rate,
+                }
+            ),
         )
         fee_model_payload["rate_only_min0"] = fee_model_rate_only.to_dict()
         fee_model_payload["realistic_with_min_commission"] = fee_model_with_min.to_dict()
-        order_cls = PaperTradingOrder
-        trade_cls = PaperTradingTrade
+        order_cls = cast(_OrderFactory, PaperTradingOrder)
+        trade_cls = cast(_TradeFactory, PaperTradingTrade)
         fee_diag["_impl"] = {
             "order_cls": f"{PaperTradingOrder.__module__}.{PaperTradingOrder.__name__}",
             "trade_cls": f"{PaperTradingTrade.__module__}.{PaperTradingTrade.__name__}",
@@ -1824,7 +1839,7 @@ def _build_eval_result_payload_from_state(
     action_rate_summary: Mapping[str, object],
     bucket_action_state: Mapping[str, object],
     continuous_action_state: Mapping[str, object],
-    action_counts: dict[Any, Any],
+    action_counts: dict[object, int],
     trade_diag: Mapping[str, object],
     symbols_touched: set[str],
     symbols_traded: set[str],
@@ -1898,7 +1913,7 @@ def _build_eval_result_payload_from_context(
     metrics_list: Sequence[Mapping[str, object]],
     initial_balance: float,
     fee_diag: Mapping[str, object],
-    action_counts: dict[Any, Any],
+    action_counts: dict[object, int],
     bucket_action_state: Mapping[str, object],
     continuous_action_state: Mapping[str, object],
     trade_diag: Mapping[str, object],

@@ -7,12 +7,36 @@ import json
 import logging
 import shutil
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import TypedDict, cast
 
 import yaml
 
 from ..exceptions import FileSystemError as FileOperationError, ValidationError
+
+JsonDict = dict[str, object]
+
+
+class FileInfo(TypedDict):
+    """Stable file metadata returned by FileUtils."""
+
+    path: str
+    name: str
+    size: int
+    created_time: float
+    modified_time: float
+    accessed_time: float
+    is_file: bool
+    is_directory: bool
+    extension: str
+    parent: str
+
+
+def _object_mapping_payload(payload: object, *, source: str) -> JsonDict:
+    if not isinstance(payload, Mapping):
+        raise FileOperationError(f"{source}根节点不是对象")
+    return dict(cast(Mapping[str, object], payload))
 
 
 class FileUtils:
@@ -117,23 +141,21 @@ class FileUtils:
             self.logger.error("写入文件失败: %s: %s", file_path, e)
             raise FileOperationError(f"写入文件失败: {file_path}") from e
 
-    def read_json(self, file_path: str | Path) -> dict[str, Any]:
+    def read_json(self, file_path: str | Path) -> JsonDict:
         """读取JSON文件
 
         Args:
             file_path: JSON文件路径
 
         Returns:
-            Dict[str, Any]: JSON数据
+            dict[str, object]: JSON数据
         """
         try:
             content = self.read_file(file_path)
             if not isinstance(content, str):
                 raise FileOperationError(f"JSON文件读取结果不是文本: {file_path}")
-            payload = json.loads(content)
-            if not isinstance(payload, dict):
-                raise FileOperationError(f"JSON根节点不是对象: {file_path}")
-            return dict(payload)
+            payload: object = json.loads(content)
+            return _object_mapping_payload(payload, source="JSON")
 
         except json.JSONDecodeError as e:
             self.logger.error("JSON解析失败: %s: %s", file_path, e)
@@ -145,7 +167,7 @@ class FileUtils:
     def write_json(
         self,
         file_path: str | Path,
-        data: dict[str, Any],
+        data: Mapping[str, object],
         indent: int = 4,
         ensure_ascii: bool = False,
     ) -> bool:
@@ -168,23 +190,21 @@ class FileUtils:
             self.logger.error("写入JSON文件失败: %s: %s", file_path, e)
             raise FileOperationError(f"写入JSON文件失败: {file_path}") from e
 
-    def read_yaml(self, file_path: str | Path) -> dict[str, Any]:
+    def read_yaml(self, file_path: str | Path) -> JsonDict:
         """读取YAML文件
 
         Args:
             file_path: YAML文件路径
 
         Returns:
-            Dict[str, Any]: YAML数据
+            dict[str, object]: YAML数据
         """
         try:
             content = self.read_file(file_path)
             if not isinstance(content, str):
                 raise FileOperationError(f"YAML文件读取结果不是文本: {file_path}")
-            payload = yaml.safe_load(content)
-            if not isinstance(payload, dict):
-                raise FileOperationError(f"YAML根节点不是对象: {file_path}")
-            return dict(payload)
+            payload = cast(object, yaml.safe_load(content))
+            return _object_mapping_payload(payload, source="YAML")
 
         except yaml.YAMLError as e:
             self.logger.error("YAML解析失败: %s: %s", file_path, e)
@@ -194,7 +214,7 @@ class FileUtils:
             raise FileOperationError(f"读取YAML文件失败: {file_path}") from e
 
     def write_yaml(
-        self, file_path: str | Path, data: dict[str, Any], default_flow_style: bool = False
+        self, file_path: str | Path, data: Mapping[str, object], default_flow_style: bool = False
     ) -> bool:
         """写入YAML文件
 
@@ -332,14 +352,14 @@ class FileUtils:
             self.logger.error("创建临时文件失败: %s", e)
             raise FileOperationError("创建临时文件失败") from e
 
-    def get_file_info(self, file_path: str | Path) -> dict[str, Any]:
+    def get_file_info(self, file_path: str | Path) -> FileInfo:
         """获取文件信息
 
         Args:
             file_path: 文件路径
 
         Returns:
-            Dict[str, Any]: 文件信息
+            FileInfo: 文件信息
         """
         try:
             file_path = Path(file_path)
@@ -351,7 +371,7 @@ class FileUtils:
             stat_info = file_path.stat()
 
             # 构建文件信息
-            file_info = {
+            file_info: FileInfo = {
                 "path": str(file_path),
                 "name": file_path.name,
                 "size": stat_info.st_size,
@@ -498,20 +518,20 @@ def write_file(
     return _default_file_utils.write_file(file_path, content, encoding, mode)
 
 
-def read_json(file_path: str | Path) -> dict[str, Any]:
+def read_json(file_path: str | Path) -> JsonDict:
     """全局读取JSON文件
 
     Args:
         file_path: JSON文件路径
 
     Returns:
-        Dict[str, Any]: JSON数据
+        dict[str, object]: JSON数据
     """
     return _default_file_utils.read_json(file_path)
 
 
 def write_json(
-    file_path: str | Path, data: dict[str, Any], indent: int = 4, ensure_ascii: bool = False
+    file_path: str | Path, data: Mapping[str, object], indent: int = 4, ensure_ascii: bool = False
 ) -> bool:
     """全局写入JSON文件
 
@@ -527,20 +547,20 @@ def write_json(
     return _default_file_utils.write_json(file_path, data, indent, ensure_ascii)
 
 
-def read_yaml(file_path: str | Path) -> dict[str, Any]:
+def read_yaml(file_path: str | Path) -> JsonDict:
     """全局读取YAML文件
 
     Args:
         file_path: YAML文件路径
 
     Returns:
-        Dict[str, Any]: YAML数据
+        dict[str, object]: YAML数据
     """
     return _default_file_utils.read_yaml(file_path)
 
 
 def write_yaml(
-    file_path: str | Path, data: dict[str, Any], default_flow_style: bool = False
+    file_path: str | Path, data: Mapping[str, object], default_flow_style: bool = False
 ) -> bool:
     """全局写入YAML文件
 
@@ -609,14 +629,14 @@ def create_temp_file(
     return _default_file_utils.create_temp_file(suffix, prefix, content)
 
 
-def get_file_info(file_path: str | Path) -> dict[str, Any]:
+def get_file_info(file_path: str | Path) -> FileInfo:
     """全局获取文件信息
 
     Args:
         file_path: 文件路径
 
     Returns:
-        Dict[str, Any]: 文件信息
+        FileInfo: 文件信息
     """
     return _default_file_utils.get_file_info(file_path)
 

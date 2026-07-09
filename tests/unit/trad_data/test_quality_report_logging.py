@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+from typing import get_type_hints
 from unittest.mock import patch
 
 from trad_data import quality_report as quality_report_module
-from trad_data.quality_report import DataQualityReport
+from trad_data.quality_report import DataQualityReport, JsonDict
 
 
 def test_save_logs_info_when_report_written(tmp_path) -> None:
@@ -65,3 +67,13 @@ def test_save_logs_exception_when_json_dump_fails(tmp_path) -> None:
         "[DataQualityReport] An unexpected error occurred while saving report: %s",
         error,
     )
+
+
+def test_quality_report_public_annotations_use_json_like_payloads() -> None:
+    init_hints = get_type_hints(DataQualityReport.__init__)
+    summary_hints = get_type_hints(DataQualityReport.get_summary)
+    outlier_hints = get_type_hints(DataQualityReport.record_outliers)
+
+    assert init_hints["config"] == Mapping[str, object]
+    assert summary_hints["return"] == JsonDict
+    assert outlier_hints["outlier_info"] == Mapping[str, Sequence[object]]

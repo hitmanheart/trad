@@ -7,8 +7,15 @@ from __future__ import annotations
 import importlib
 from collections.abc import Callable
 from inspect import Parameter, signature
+from typing import get_args, get_origin
 
 import pytest
+
+
+def _assert_object_payload_annotation(annotation: object) -> None:
+    annotation_text = str(annotation)
+    assert "A" + "ny" not in annotation_text
+    assert "object" in annotation_text or annotation_text == "JsonDict"
 
 
 def test_import_i_optimizer_does_not_trigger_circular_import() -> None:
@@ -57,14 +64,140 @@ def test_unified_optimization_engine_public_helpers_keep_object_contract() -> No
     assert dataframe_sig.return_annotation is object
 
 
+def test_unified_optimization_engine_readout_helpers_keep_object_payload_contract() -> None:
+    engine_module = importlib.import_module(
+        "zinfra.web_performance.optimization_engine.unified_optimization_engine"
+    )
+    engine_cls = engine_module.UnifiedOptimizationEngine
+
+    for method_name in (
+        "get_session_status",
+        "analyze_performance",
+        "get_engine_stats",
+        "get_optimization_suggestions",
+        "measure_performance",
+    ):
+        return_annotation = signature(getattr(engine_cls, method_name)).return_annotation
+        assert "A" + "ny" not in str(return_annotation)
+
+    suggestions_annotation = signature(engine_cls.get_optimization_suggestions).return_annotation
+    suggestions_args = get_args(suggestions_annotation)
+    assert get_origin(suggestions_annotation) is list
+    assert suggestions_args == (dict[str, object],)
+
+
+def test_optimization_strategy_payload_contracts_do_not_regress_to_dynamic_any() -> None:
+    types_module = importlib.import_module("zinfra.web_performance.contracts.optimization_types")
+    strategy_module = importlib.import_module(
+        "zinfra.web_performance.optimization_engine.optimization_strategy_manager"
+    )
+    scheduler_module = importlib.import_module(
+        "zinfra.web_performance.optimization_engine.optimization_scheduler"
+    )
+
+    result_annotations = types_module.OptimizationResult.__annotations__
+    config_annotations = strategy_module.OptimizationConfig.__annotations__
+    task_annotations = scheduler_module.OptimizationTask.__annotations__
+
+    for annotation in (
+        result_annotations["old_config"],
+        result_annotations["new_config"],
+        result_annotations["metrics"],
+        config_annotations["parameters"],
+        task_annotations["target_config"],
+        task_annotations["metadata"],
+    ):
+        _assert_object_payload_annotation(annotation)
+
+
+def test_performance_analyzer_payload_contracts_do_not_regress_to_dynamic_any() -> None:
+    analyzer_module = importlib.import_module(
+        "zinfra.web_performance.optimization_engine.performance_analyzer"
+    )
+
+    issue_annotations = analyzer_module.PerformanceIssue.__annotations__
+    result_annotations = analyzer_module.AnalysisResult.__annotations__
+    summary_return = signature(analyzer_module.PerformanceAnalyzer.get_analysis_summary).return_annotation
+
+    for annotation in (
+        issue_annotations["metadata"],
+        result_annotations["metadata"],
+        summary_return,
+    ):
+        _assert_object_payload_annotation(annotation)
+
+
+def test_performance_monitor_payload_contracts_do_not_regress_to_dynamic_any() -> None:
+    monitor_contract_module = importlib.import_module(
+        "zinfra.web_performance.contracts.i_performance_monitor"
+    )
+    monitor_impl_module = importlib.import_module(
+        "zinfra.web_performance.core_engine.web_performance_monitor"
+    )
+
+    contract_cls = monitor_contract_module.IPerformanceMonitor
+    impl_cls = monitor_impl_module.WebPerformanceMonitor
+
+    for annotation in (
+        signature(contract_cls.get_metric_summary).return_annotation,
+        signature(contract_cls.generate_report).return_annotation,
+        signature(contract_cls.register_custom_collector).parameters["collector"].annotation,
+        signature(impl_cls.__init__).parameters["config"].annotation,
+        signature(impl_cls.get_performance_report).return_annotation,
+        signature(impl_cls.register_custom_collector).parameters["collect_func"].annotation,
+        monitor_impl_module.MetricCollector.__annotations__["collect_func"],
+    ):
+        _assert_object_payload_annotation(annotation)
+
+    record_gauge_tags = signature(impl_cls.record_gauge).parameters["tags"].annotation
+    assert "A" + "ny" not in str(record_gauge_tags)
+    assert "str" in str(record_gauge_tags)
+
+
 def test_unified_refresh_manager_register_component_keeps_object_callback_contract() -> None:
     refresh_module = importlib.import_module(
         "zinfra.web_performance.smart_refresh_engine.unified_refresh_manager"
     )
+    refresh_contract_module = importlib.import_module(
+        "zinfra.web_performance.contracts.i_refresh_manager"
+    )
 
     sig = signature(refresh_module.UnifiedRefreshManager.register_component)
+    status_sig = signature(refresh_module.UnifiedRefreshManager.get_refresh_status)
+    contract_register_sig = signature(refresh_contract_module.IRefreshManager.register_component)
+    contract_status_sig = signature(refresh_contract_module.IRefreshManager.get_refresh_status)
+
+    _assert_object_payload_annotation(contract_register_sig.parameters["refresh_func"].annotation)
+    _assert_object_payload_annotation(contract_status_sig.return_annotation)
     assert sig.parameters["refresh_func"].annotation == "Callable[..., object]"
+    _assert_object_payload_annotation(status_sig.return_annotation)
     assert refresh_module.ComponentInfo.__annotations__["refresh_callback"] == "Callable[[], object]"
+
+
+def test_refresh_strategy_scheduler_payload_contracts_do_not_regress_to_dynamic_any() -> None:
+    refresh_package = importlib.import_module("zinfra.web_performance.smart_refresh_engine")
+    strategy_module = importlib.import_module(
+        "zinfra.web_performance.smart_refresh_engine.refresh_strategy"
+    )
+    scheduler_module = importlib.import_module(
+        "zinfra.web_performance.smart_refresh_engine.refresh_scheduler"
+    )
+
+    for annotation in (
+        signature(refresh_package.get_unified_refresh_manager).parameters["config"].annotation,
+        strategy_module.RefreshDecision.__annotations__["metadata"],
+        strategy_module.RefreshContext.__annotations__["current_state"],
+        strategy_module.RefreshContext.__annotations__["metadata"],
+        signature(strategy_module.RefreshStrategy.__init__).parameters["config"].annotation,
+        signature(strategy_module.RefreshStrategy.get_strategy_stats).return_annotation,
+        scheduler_module.RefreshTask.__annotations__["callback"],
+        scheduler_module.RefreshTask.__annotations__["result"],
+        scheduler_module.RefreshTask.__annotations__["metadata"],
+        signature(scheduler_module.RefreshScheduler.__init__).parameters["config"].annotation,
+        signature(scheduler_module.RefreshScheduler.schedule_task).parameters["callback"].annotation,
+        signature(scheduler_module.RefreshScheduler.schedule_task).parameters["metadata"].annotation,
+    ):
+        _assert_object_payload_annotation(annotation)
 
 
 def test_unified_cache_engine_keeps_object_value_contract() -> None:

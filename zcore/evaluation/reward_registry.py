@@ -6,11 +6,12 @@
 
 import logging
 from collections import defaultdict
-from typing import Any
+from collections.abc import Mapping
 
 from share.contracts.reward_function_contracts import (
     IRewardFunction,
     IRewardFunctionRegistry,
+    JsonDict,
     RewardCalculationContext,
     RewardFunctionConfig,
     RewardResult,
@@ -217,7 +218,7 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
             return True
         return False
 
-    def get_registry_stats(self) -> dict[str, Any]:
+    def get_registry_stats(self) -> JsonDict:
         """获取注册表统计信息"""
         total_functions = len(self._functions)
         enabled_functions = sum(1 for config in self._configs.values() if config.enabled)
@@ -238,16 +239,14 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
         """列出所有已注册的奖励函数名称"""
         return list(self._functions.keys())
 
-    def calculate_rewards(self, data: dict[str, Any]) -> dict[str, RewardResult]:
+    def calculate_rewards(self, data: Mapping[str, object]) -> dict[str, RewardResult]:
         """计算奖励（兼容性方法）"""
         # 将数据字典转换为RewardCalculationContext
         # 处理旧格式数据（returns, prices, volumes等直接字段）
         raw_performance_metrics = data.get("performance_metrics", {})
-        performance_metrics = (
-            dict(raw_performance_metrics) if isinstance(raw_performance_metrics, dict) else {}
-        )
+        performance_metrics = dict(raw_performance_metrics) if isinstance(raw_performance_metrics, Mapping) else {}
         raw_historical_data = data.get("historical_data", {})
-        historical_data = dict(raw_historical_data) if isinstance(raw_historical_data, dict) else {}
+        historical_data = dict(raw_historical_data) if isinstance(raw_historical_data, Mapping) else {}
 
         # 如果存在直接的returns、prices等字段，将其移到historical_data中
         if "returns" in data:
@@ -261,14 +260,18 @@ class RewardFunctionRegistry(IRewardFunctionRegistry):
 
         # 构建metadata
         raw_metadata = data.get("metadata", {})
-        metadata = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+        metadata = dict(raw_metadata) if isinstance(raw_metadata, Mapping) else {}
         if "symbol" in data:
             metadata["symbol"] = data["symbol"]
         if "period" in data:
             metadata["period"] = data["period"]
 
+        trader_type = data["trader_type"]
+        if not isinstance(trader_type, TraderType):
+            raise TypeError("trader_type must be TraderType")
+
         context = RewardCalculationContext(
-            trader_type=data["trader_type"],
+            trader_type=trader_type,
             performance_metrics=performance_metrics,
             historical_data=historical_data,
             metadata=metadata,

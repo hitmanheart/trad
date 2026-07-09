@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import date, timedelta
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 from zinfra.logging import get_logger
 
@@ -66,8 +66,17 @@ class _TradingPlanOfflineEvalHost(Protocol):
         *,
         priority: TaskPriority,
         metadata: dict[str, object] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> str: ...
+
+
+class _EvolutionMonitorRecorderLike(Protocol):
+    def record_generation_performance(
+        self,
+        trader_type: str,
+        generation: int,
+        performance_record: Mapping[str, object],
+    ) -> None: ...
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -269,6 +278,38 @@ def _research_fair25d_payload_has_effective_evidence(payload: Mapping[str, objec
     return True
 
 
+def _research_current_incumbents_runtime_matches_current_registry(
+    *, runtime_payload: Mapping[str, object], request: Mapping[str, object]
+) -> bool:
+    try:
+        from zservices.trading.production_aligned_replay_service import (
+            _build_current_incumbents_snapshot,
+            build_request_fingerprint,
+        )
+
+        actual_fingerprint = str(runtime_payload.get("request_fingerprint") or "").strip()
+        if not actual_fingerprint:
+            return True
+        trader_types = [
+            str(item)
+            for item in _list_or_empty(request.get("trader_types"))
+            if str(item).strip()
+        ] or list(_FORMAL_TEAM_TRADER_TYPES)
+        expected_fingerprint = build_request_fingerprint(
+            request_payload={
+                **dict(request),
+                "trader_types": list(trader_types),
+                "horizons": _list_or_empty(request.get("horizons")),
+            },
+            current_incumbents_snapshot=_build_current_incumbents_snapshot(
+                trader_types=list(trader_types)
+            ),
+        )
+        return str(expected_fingerprint or "").strip() == actual_fingerprint
+    except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS:
+        return True
+
+
 def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
     try:
         from pathlib import Path
@@ -297,6 +338,11 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                 continue
             horizons = request.get("horizons")
             if isinstance(horizons, list) and 25 not in [int(x) for x in horizons if str(x).strip().isdigit()]:
+                continue
+            if not _research_current_incumbents_runtime_matches_current_registry(
+                runtime_payload=runtime_payload,
+                request=request,
+            ):
                 continue
             report_last_path = str(runtime_payload.get("report_last_path") or "").strip()
             if not report_last_path:
@@ -1562,7 +1608,7 @@ def _pick_offline_eval_candidate_metrics(
 
 def _record_offline_eval_monitor_results(
     *,
-    evo: Any,
+    evo: _EvolutionMonitorRecorderLike,
     report: Mapping[str, object],
     results: Mapping[str, object],
     generation: int,

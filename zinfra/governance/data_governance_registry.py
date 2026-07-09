@@ -11,14 +11,15 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
 
 from share.types import DataType
 
 logger = logging.getLogger(__name__)
+JsonDict = dict[str, object]
 
 
 class DataPriority(Enum):
@@ -88,7 +89,7 @@ class DataRegistryEntry:
     field_mapping: dict[str, str]  # Original field to standard field mapping
     priority: DataPriority  # Data priority
     frequency: DataFrequency  # Update frequency
-    quality_rules: dict[str, Any]  # Data quality rules
+    quality_rules: JsonDict  # Data quality rules
 
     def __post_init__(self) -> None:
         """Validate registry entry completeness"""
@@ -121,7 +122,7 @@ class DataConsumerInfo:
     description: str  # Consumer description
     required_fields: list[str]  # Required data fields
     optional_fields: list[str] = field(default_factory=list)  # Optional data fields
-    data_requirements: dict[str, Any] = field(default_factory=dict)  # Data requirements
+    data_requirements: JsonDict = field(default_factory=dict)  # Data requirements
 
     def __post_init__(self) -> None:
         """Validate consumer information completeness"""
@@ -145,7 +146,7 @@ class DataConsumerMapping:
     access_frequency: DataFrequency  # Access frequency
     data_volume_estimate: str  # Data volume estimate
     # Performance requirements
-    performance_requirements: dict[str, Any] = field(default_factory=dict)
+    performance_requirements: JsonDict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Validate consumer relationship mapping completeness"""
@@ -172,7 +173,7 @@ class DataGovernanceManager:
         # Access permission mapping
         self._access_permissions: dict[str, dict[DataType, set[str]]] = {}
         # Audit rule configuration
-        self._audit_rules: dict[DataType, dict[str, Any]] = {}
+        self._audit_rules: dict[DataType, JsonDict] = {}
 
         # Initialize access permissions and audit rules for new data types
         self._initialize_new_data_types_config()
@@ -292,7 +293,7 @@ class DataGovernanceManager:
         """Get all registered data types (legacy service alias)."""
         return self.get_registered_data_types()
 
-    def get_data_governance_summary(self) -> dict[str, Any]:
+    def get_data_governance_summary(self) -> JsonDict:
         """Get data governance overview information
 
         Returns:
@@ -305,7 +306,7 @@ class DataGovernanceManager:
         total_consumers = len(self._consumer_mapping)
 
         # Statistics by data type
-        data_type_stats = {}
+        data_type_stats: dict[str, JsonDict] = {}
         for data_type in self._tushare_registry.keys():
             consumers = self.get_consumers_by_data_type(data_type)
             data_type_stats[data_type.value] = {
@@ -315,7 +316,7 @@ class DataGovernanceManager:
             }
 
         # Statistics by consumer type
-        consumer_type_stats = {}
+        consumer_type_stats: dict[str, int] = {}
         for mapping in self._consumer_mapping.values():
             consumer_type = mapping.consumer.consumer_type.value
             if consumer_type not in consumer_type_stats:
@@ -332,7 +333,7 @@ class DataGovernanceManager:
             "consumer_type_statistics": consumer_type_stats,
         }
 
-    def validate_data_coverage(self) -> dict[str, Any]:
+    def validate_data_coverage(self) -> JsonDict:
         """Validate data coverage
 
         Check if there are data types needed by consumers but not registered,
@@ -360,7 +361,7 @@ class DataGovernanceManager:
             "coverage_rate": len(consumed_types & registered_types) / max(len(consumed_types), 1),
         }
 
-    def _initialize_new_data_types_config(self):
+    def _initialize_new_data_types_config(self) -> None:
         """Initialize access permissions and audit rules for new data types"""
         # Dragon Tiger List data access permission configuration
         self._access_permissions.setdefault("dragon_tiger_consumer", {}).setdefault(
@@ -500,7 +501,7 @@ class DataGovernanceManager:
             reason,
         )
 
-    def configure_audit_rule(self, data_type: DataType, rule_config: dict[str, Any]) -> None:
+    def configure_audit_rule(self, data_type: DataType, rule_config: Mapping[str, object]) -> None:
         """Configure audit rules
 
         Args:
@@ -508,7 +509,7 @@ class DataGovernanceManager:
             rule_config: Audit rule configuration
 
         """
-        self._audit_rules[data_type] = rule_config
+        self._audit_rules[data_type] = dict(rule_config)
 
         # Record audit rule configuration log
         self._log_audit_event(
@@ -527,7 +528,7 @@ class DataGovernanceManager:
             rule_config,
         )
 
-    def get_audit_rules(self, data_type: DataType) -> dict[str, Any]:
+    def get_audit_rules(self, data_type: DataType) -> JsonDict:
         """Get audit rules
 
         Args:
@@ -539,7 +540,7 @@ class DataGovernanceManager:
         """
         return self._audit_rules.get(data_type, {})
 
-    def monitor_data_access_patterns(self) -> dict[str, Any]:
+    def monitor_data_access_patterns(self) -> JsonDict:
         """Monitor data access patterns
 
         Returns:
@@ -550,7 +551,7 @@ class DataGovernanceManager:
         # Currently returns basic statistical information
 
         # Statistics by consumer
-        consumer_stats = {}
+        consumer_stats: dict[str, JsonDict] = {}
         for consumer_id in self._consumer_mapping.keys():
             consumer_stats[consumer_id] = {
                 "registered_data_types": len(
@@ -563,7 +564,7 @@ class DataGovernanceManager:
             }
 
         # Statistics by data type consumer count
-        data_type_consumer_count = {}
+        data_type_consumer_count: dict[str, int] = {}
         for data_type in self._tushare_registry.keys():
             consumers = self.get_consumers_by_data_type(data_type)
             data_type_consumer_count[data_type.value] = len(consumers)
@@ -585,31 +586,32 @@ class DataGovernanceManager:
             "generated_at": datetime.now().isoformat(),
         }
 
-    def get_access_permission_overview(self) -> dict[str, Any]:
+    def get_access_permission_overview(self) -> JsonDict:
         """Get access permission overview
 
         Returns:
             Access permission overview information
 
         """
-        permission_summary: dict[str, Any] = {
+        permissions_by_consumer: dict[str, dict[str, list[str]]] = {}
+        permission_summary: JsonDict = {
             "total_consumers_with_permissions": len(self._access_permissions),
             "total_permission_entries": sum(
                 len(perms) for perms in self._access_permissions.values()
             ),
-            "permissions_by_consumer": {},
+            "permissions_by_consumer": permissions_by_consumer,
         }
 
         # Build permission mapping overview
         for consumer_id, data_permissions in self._access_permissions.items():
-            permission_summary["permissions_by_consumer"][consumer_id] = {
+            permissions_by_consumer[consumer_id] = {
                 data_type.value: list(permissions)
                 for data_type, permissions in data_permissions.items()
             }
 
         return permission_summary
 
-    def _log_audit_event(self, event_type: str, **kwargs):
+    def _log_audit_event(self, event_type: str, **kwargs: object) -> None:
         """Record audit event"""
         audit_entry = {
             "event_type": event_type,

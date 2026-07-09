@@ -4,12 +4,13 @@
 文件职责：实现 stable 正式 trader runtime 的信号生成与学习字段输出。
 """
 
-from typing import Any
+from collections.abc import Mapping
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
-from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
+from strategies.ai_traders.trader_runtime_contracts import JsonDict, TraderSignalPayload
 from strategies.ai_traders.trader_stable_observation import (
     D1_CYQ_FEATURE_NAMES as D1_CYQ_FEATURE_NAMES,
     D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES as D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES,
@@ -32,6 +33,20 @@ from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 _STABLE_CLOSE_CAST_EXCEPTIONS = (TypeError, ValueError, KeyError)
+_STABLE_NUMERIC_CAST_EXCEPTIONS = (TypeError, ValueError, OverflowError)
+
+
+def _stable_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _stable_float(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, (str, bytes, SupportsFloat, SupportsIndex)):
+        return float(default)
+    try:
+        return float(value)
+    except _STABLE_NUMERIC_CAST_EXCEPTIONS:
+        return float(default)
 
 
 class StableTrader(TraderRuntimeBase):
@@ -62,7 +77,7 @@ class StableTrader(TraderRuntimeBase):
         self.logger = logger
         self.risk_manager = RiskManager()
 
-    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> TraderSignalPayload:
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: object) -> TraderSignalPayload:
         """生成交易信号（兼容壳：纯本地 OHLCV、确定性、A股 long-only）。
 
         说明：
@@ -71,7 +86,7 @@ class StableTrader(TraderRuntimeBase):
         - 不引入 NEWS/POLICY（已按业务约束设为非必要项）。
         """
         raw_portfolio_context = kwargs.get("portfolio_context")
-        portfolio_context: dict[str, Any] = dict(raw_portfolio_context) if isinstance(raw_portfolio_context, dict) else {}
+        portfolio_context: JsonDict = dict(raw_portfolio_context) if isinstance(raw_portfolio_context, Mapping) else {}
         current_symbol_position = self._extract_current_symbol_position(portfolio_context)
         if ohlcv is None or getattr(ohlcv, "empty", True):
             return {"action": "hold", "position": 0.0, "confidence": 0.0, "reasoning": "no_ohlcv"}
@@ -121,7 +136,7 @@ class StableTrader(TraderRuntimeBase):
             portfolio_context=portfolio_context,
         )
 
-    def _build_stable_signal_context(self, close: pd.Series) -> dict[str, Any]:
+    def _build_stable_signal_context(self, close: pd.Series) -> JsonDict:
         """构造 stable 兼容规则的确定性指标上下文。"""
         ma_short = float(close.rolling(window=5).mean().iloc[-1])
         ma_long = float(close.rolling(window=20).mean().iloc[-1])
@@ -147,19 +162,19 @@ class StableTrader(TraderRuntimeBase):
     def _build_stable_held_signal_context(
         self,
         *,
-        stable_context: dict[str, Any],
-        portfolio_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-    ) -> dict[str, Any]:
-        last = float(stable_context["last"])
-        ma_long = float(stable_context["ma_long"])
-        vol = float(stable_context["vol"])
+        stable_context: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+    ) -> JsonDict:
+        last = _stable_float(stable_context.get("last"))
+        ma_long = _stable_float(stable_context.get("ma_long"))
+        vol = _stable_float(stable_context.get("vol"))
         trend_ok = bool(stable_context["trend_ok"])
         low_vol = bool(stable_context["low_vol"])
-        trend_strength = float(stable_context["trend_strength"])
+        trend_strength = _stable_float(stable_context.get("trend_strength"))
         held_context = self._build_held_position_context(portfolio_context=portfolio_context, last_price=float(last))
-        seat_state = dict(held_context["seat_state"])
-        current_position_ratio = float(held_context["current_position_ratio"])
+        seat_state = _stable_dict(held_context.get("seat_state"))
+        current_position_ratio = _stable_float(held_context.get("current_position_ratio"))
         seat_budget = self._build_held_add_budget_context(
             current_position_ratio=float(current_position_ratio),
             current_symbol_position=current_symbol_position,
@@ -184,54 +199,60 @@ class StableTrader(TraderRuntimeBase):
             "sell_conf": sell_conf,
             "severe_exit": bool((not trend_ok and not low_vol) or vol >= 0.045 or trend_gap >= 0.03),
             "reduce_target": float(max(0.0, min(current_position_ratio * 0.5, current_position_ratio - 0.01))),
-            "sellable_shares": float(held_context["sellable_shares"]),
-            "locked_shares_today": float(held_context["locked_shares_today"]),
-            "avg_cost": float(held_context["avg_cost"]),
+            "sellable_shares": _stable_float(held_context.get("sellable_shares")),
+            "locked_shares_today": _stable_float(held_context.get("locked_shares_today")),
+            "avg_cost": _stable_float(held_context.get("avg_cost")),
             "current_position_ratio": current_position_ratio,
             "seat_budget": seat_budget,
-            "approved_buying_power": float(seat_budget["approved_buying_power"]),
-            "deployable_cash": float(seat_budget["deployable_cash"]),
+            "approved_buying_power": _stable_float(seat_budget.get("approved_buying_power")),
+            "deployable_cash": _stable_float(seat_budget.get("deployable_cash")),
             "base_target": base_target,
             "capped_add_target": capped_add_target,
             "add_conf": float(min(1.0, max(0.0, trend_strength * 18.0 + (0.03 - vol) * 8.0))),
         }
 
     @staticmethod
-    def _stable_metric_items(held_signal_context: dict[str, Any]) -> list[tuple[str, Any, str | None]]:
+    def _stable_metric_items(held_signal_context: Mapping[str, object]) -> list[tuple[str, object, str | None]]:
         return [
             ("trend_ok", bool(held_signal_context["trend_ok"]), None),
             ("low_vol", bool(held_signal_context["low_vol"]), None),
-            ("vol", float(held_signal_context["vol"]), ".4f"),
-            ("trend_gap", float(held_signal_context["trend_gap"]), ".4f"),
+            ("vol", _stable_float(held_signal_context.get("vol")), ".4f"),
+            ("trend_gap", _stable_float(held_signal_context.get("trend_gap")), ".4f"),
         ]
 
     def _build_stable_reduce_or_exit_signal(
         self,
         *,
-        held_signal_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        held_signal_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload | None:
+        sellable_shares = _stable_float(held_signal_context.get("sellable_shares"))
+        locked_shares_today = _stable_float(held_signal_context.get("locked_shares_today"))
+        current_position_ratio = _stable_float(held_signal_context.get("current_position_ratio"))
+        reduce_target = _stable_float(held_signal_context.get("reduce_target"))
+        avg_cost = _stable_float(held_signal_context.get("avg_cost"))
+        sell_conf = _stable_float(held_signal_context.get("sell_conf"))
         if not (
-            float(held_signal_context["sellable_shares"]) > 0.0
-            and (not bool(held_signal_context["trend_ok"]) or not bool(held_signal_context["low_vol"]))
+            sellable_shares > 0.0
+            and (not bool(held_signal_context.get("trend_ok")) or not bool(held_signal_context.get("low_vol")))
         ):
             return None
 
-        if not bool(held_signal_context["severe_exit"]) and float(held_signal_context["reduce_target"]) > 0.0:
+        if not bool(held_signal_context.get("severe_exit")) and reduce_target > 0.0:
             reasoning_snapshot = self._build_held_reasoning_snapshot(
                 "held_reduce_minimal",
                 metric_items=self._stable_metric_items(held_signal_context),
-                sellable_shares=float(held_signal_context["sellable_shares"]),
-                locked_shares_today=float(held_signal_context["locked_shares_today"]),
-                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                sellable_shares=sellable_shares,
+                locked_shares_today=locked_shares_today,
+                current_position_ratio=current_position_ratio,
                 target_label="reduce_target",
-                target_position=float(held_signal_context["reduce_target"]),
-                avg_cost=float(held_signal_context["avg_cost"]),
+                target_position=reduce_target,
+                avg_cost=avg_cost,
             )
             return self._build_held_reduce_signal(
-                position=float(held_signal_context["reduce_target"]),
-                confidence=float(max(0.30, float(held_signal_context["sell_conf"]))),
+                position=reduce_target,
+                confidence=float(max(0.30, sell_conf)),
                 source="stable.generate_signals",
                 current_symbol_position=current_symbol_position,
                 portfolio_context=portfolio_context,
@@ -242,13 +263,13 @@ class StableTrader(TraderRuntimeBase):
         reasoning_snapshot = self._build_held_reasoning_snapshot(
             "held_exit_minimal",
             metric_items=self._stable_metric_items(held_signal_context),
-            sellable_shares=float(held_signal_context["sellable_shares"]),
-            locked_shares_today=float(held_signal_context["locked_shares_today"]),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
-            avg_cost=float(held_signal_context["avg_cost"]),
+            sellable_shares=sellable_shares,
+            locked_shares_today=locked_shares_today,
+            current_position_ratio=current_position_ratio,
+            avg_cost=avg_cost,
         )
         return self._build_held_exit_signal(
-            confidence=float(max(0.35, float(held_signal_context["sell_conf"]))),
+            confidence=float(max(0.35, sell_conf)),
             source="stable.generate_signals",
             current_symbol_position=current_symbol_position,
             portfolio_context=portfolio_context,
@@ -259,22 +280,27 @@ class StableTrader(TraderRuntimeBase):
     def _build_stable_held_add_signal(
         self,
         *,
-        held_signal_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        held_signal_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload | None:
+        trend_strength = _stable_float(held_signal_context.get("trend_strength"))
+        current_position_ratio = _stable_float(held_signal_context.get("current_position_ratio"))
+        base_target = _stable_float(held_signal_context.get("base_target"))
+        capped_add_target = _stable_float(held_signal_context.get("capped_add_target"))
+        seat_budget = _stable_dict(held_signal_context.get("seat_budget"))
         if not (
-            bool(held_signal_context["trend_ok"])
-            and bool(held_signal_context["low_vol"])
-            and float(held_signal_context["trend_strength"]) >= 0.01
+            bool(held_signal_context.get("trend_ok"))
+            and bool(held_signal_context.get("low_vol"))
+            and trend_strength >= 0.01
             and self._has_held_add_budget(
-                budget_context=held_signal_context["seat_budget"],
-                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                budget_context=seat_budget,
+                current_position_ratio=current_position_ratio,
             )
-            and float(held_signal_context["current_position_ratio"]) <= float(held_signal_context["base_target"]) * 0.75
+            and current_position_ratio <= base_target * 0.75
             and self._min_increment_satisfied(
-                target_position=float(held_signal_context["capped_add_target"]),
-                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                target_position=capped_add_target,
+                current_position_ratio=current_position_ratio,
                 min_increment=0.01,
             )
         ):
@@ -283,52 +309,54 @@ class StableTrader(TraderRuntimeBase):
         reasoning_snapshot = self._build_held_reasoning_snapshot(
             "held_add_minimal",
             metric_items=[
-                ("trend_ok", bool(held_signal_context["trend_ok"]), None),
-                ("low_vol", bool(held_signal_context["low_vol"]), None),
-                ("trend_strength", float(held_signal_context["trend_strength"]), ".4f"),
-                ("vol", float(held_signal_context["vol"]), ".4f"),
+                ("trend_ok", bool(held_signal_context.get("trend_ok")), None),
+                ("low_vol", bool(held_signal_context.get("low_vol")), None),
+                ("trend_strength", trend_strength, ".4f"),
+                ("vol", _stable_float(held_signal_context.get("vol")), ".4f"),
             ],
-            sellable_shares=float(held_signal_context["sellable_shares"]),
-            locked_shares_today=float(held_signal_context["locked_shares_today"]),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            sellable_shares=_stable_float(held_signal_context.get("sellable_shares")),
+            locked_shares_today=_stable_float(held_signal_context.get("locked_shares_today")),
+            current_position_ratio=current_position_ratio,
             target_label="desired_target",
-            target_position=float(held_signal_context["capped_add_target"]),
-            avg_cost=float(held_signal_context["avg_cost"]),
-            approved_buying_power=float(held_signal_context["approved_buying_power"]),
-            deployable_cash=float(held_signal_context["deployable_cash"]),
+            target_position=capped_add_target,
+            avg_cost=_stable_float(held_signal_context.get("avg_cost")),
+            approved_buying_power=_stable_float(held_signal_context.get("approved_buying_power")),
+            deployable_cash=_stable_float(held_signal_context.get("deployable_cash")),
         )
         return self._build_held_add_signal(
-            position=float(held_signal_context["capped_add_target"]),
-            confidence=float(max(0.35, float(held_signal_context["add_conf"]))),
+            position=capped_add_target,
+            confidence=float(max(0.35, _stable_float(held_signal_context.get("add_conf")))),
             source="stable.generate_signals",
             current_symbol_position=current_symbol_position,
             portfolio_context=portfolio_context,
             reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
             reasoning_snapshot=reasoning_snapshot,
-            extra_fields={"last_price": float(held_signal_context["last"])},
+            extra_fields={"last_price": _stable_float(held_signal_context.get("last"))},
         )
 
     def _build_stable_held_keep_signal(
         self,
         *,
-        held_signal_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        held_signal_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload:
+        current_position_ratio = _stable_float(held_signal_context.get("current_position_ratio"))
+        trend_strength = _stable_float(held_signal_context.get("trend_strength"))
         reasoning_snapshot = self._build_held_reasoning_snapshot(
             "held_keep_minimal",
             metric_items=[
-                ("trend_ok", bool(held_signal_context["trend_ok"]), None),
-                ("low_vol", bool(held_signal_context["low_vol"]), None),
+                ("trend_ok", bool(held_signal_context.get("trend_ok")), None),
+                ("low_vol", bool(held_signal_context.get("low_vol")), None),
             ],
-            sellable_shares=float(held_signal_context["sellable_shares"]),
-            locked_shares_today=float(held_signal_context["locked_shares_today"]),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
-            avg_cost=float(held_signal_context["avg_cost"]),
+            sellable_shares=_stable_float(held_signal_context.get("sellable_shares")),
+            locked_shares_today=_stable_float(held_signal_context.get("locked_shares_today")),
+            current_position_ratio=current_position_ratio,
+            avg_cost=_stable_float(held_signal_context.get("avg_cost")),
         )
         return self._build_held_keep_signal(
-            confidence=float(min(1.0, max(0.0, float(held_signal_context["trend_strength"]) * 10.0 + 0.3))),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            confidence=float(min(1.0, max(0.0, trend_strength * 10.0 + 0.3))),
+            current_position_ratio=current_position_ratio,
             source="stable.generate_signals",
             current_symbol_position=current_symbol_position,
             portfolio_context=portfolio_context,
@@ -339,13 +367,13 @@ class StableTrader(TraderRuntimeBase):
     def _build_stable_buy_side_signal(
         self,
         *,
-        stable_context: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        stable_context: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload:
-        trend_ok = bool(stable_context["trend_ok"])
-        low_vol = bool(stable_context["low_vol"])
-        vol = float(stable_context["vol"])
-        trend_strength = float(stable_context["trend_strength"])
+        trend_ok = bool(stable_context.get("trend_ok"))
+        low_vol = bool(stable_context.get("low_vol"))
+        vol = _stable_float(stable_context.get("vol"))
+        trend_strength = _stable_float(stable_context.get("trend_strength"))
         if not (trend_ok and low_vol):
             return {
                 "action": "hold",

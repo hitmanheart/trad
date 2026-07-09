@@ -10,9 +10,12 @@
 
 from abc import ABC, abstractmethod
 from collections.abc import Callable
-from typing import Any
 
 import pandas as pd
+
+JsonDict = dict[str, object]
+IndicatorConfigMap = dict[str, JsonDict]
+IndicatorCalculatorFunc = Callable[..., object]
 
 
 class IIndicatorCalculator(ABC):
@@ -29,7 +32,7 @@ class IIndicatorCalculator(ABC):
         self,
         data: pd.DataFrame,
         indicator_name: str,
-        **params,
+        **params: object,
     ) -> pd.DataFrame:
         """计算单个技术指标
         Args:
@@ -49,7 +52,7 @@ class IIndicatorCalculator(ABC):
     def calculate_indicators(
         self,
         data: pd.DataFrame,
-        indicators: dict[str, dict[str, Any]],
+        indicators: IndicatorConfigMap,
     ) -> pd.DataFrame:
         """批量计算多个技术指标
         Args:
@@ -69,7 +72,7 @@ class IIndicatorCalculator(ABC):
         """
 
     @abstractmethod
-    def get_indicator_info(self, indicator_name: str) -> dict[str, Any]:
+    def get_indicator_info(self, indicator_name: str) -> JsonDict:
         """获取指标详细信息
 
         Args:
@@ -87,9 +90,9 @@ class IIndicatorCalculator(ABC):
     def register_indicator(
         self,
         name: str,
-        calculator_func: Callable[..., Any],
+        calculator_func: IndicatorCalculatorFunc,
         description: str = "",
-        default_params: dict[str, Any] | None = None,
+        default_params: JsonDict | None = None,
     ) -> bool:
         """注册自定义技术指标
         Args:
@@ -104,7 +107,7 @@ class IIndicatorCalculator(ABC):
         """
 
     @abstractmethod
-    def validate_indicator_params(self, indicator_name: str, params: dict[str, Any]) -> bool:
+    def validate_indicator_params(self, indicator_name: str, params: JsonDict) -> bool:
         """验证指标参数有效性
         Args:
             indicator_name: 指标名称
@@ -128,7 +131,7 @@ class IIndicatorCalculator(ABC):
         """
 
     @abstractmethod
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> JsonDict:
         """获取缓存统计信息
 
         Returns:
@@ -162,7 +165,7 @@ class IIndicatorProvider(ABC):
         """
 
     @abstractmethod
-    def get_default_params(self) -> dict[str, Any]:
+    def get_default_params(self) -> JsonDict:
         """获取默认参数
 
         Returns:
@@ -171,7 +174,7 @@ class IIndicatorProvider(ABC):
         """
 
     @abstractmethod
-    def calculate(self, data: pd.DataFrame, **params) -> pd.DataFrame:
+    def calculate(self, data: pd.DataFrame, **params: object) -> pd.DataFrame:
         """计算指标
 
         Args:
@@ -184,7 +187,7 @@ class IIndicatorProvider(ABC):
         """
 
     @abstractmethod
-    def validate_params(self, params: dict[str, Any]) -> bool:
+    def validate_params(self, params: JsonDict) -> bool:
         """验证参数有效性
         Args:
             params: 参数字典

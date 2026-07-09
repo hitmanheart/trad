@@ -9,9 +9,10 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
 
 import pandas as pd
+
+JsonRows = list[dict[str, object]]
 
 
 class ITechnicalIndicators(ABC):
@@ -26,7 +27,7 @@ class ITechnicalIndicators(ABC):
     def calculate_indicators(
         self,
         data: pd.DataFrame,
-        indicators: list[dict[str, Any]],
+        indicators: JsonRows,
         symbol: str | None = None,
         use_cache: bool = True,
     ) -> pd.DataFrame:
@@ -46,7 +47,7 @@ class ITechnicalIndicators(ABC):
     def calculate_batch_indicators(
         self,
         symbols: list[str],
-        indicators: list[dict[str, Any]],
+        indicators: JsonRows,
         start_date: str | None = None,
         end_date: str | None = None,
         use_cache: bool = True,

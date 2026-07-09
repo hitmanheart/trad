@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import NotRequired, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -43,6 +43,45 @@ TRADING_ENV_OBSERVATION_SCHEMA_VERSION = RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 _ROLLING_STANDARDIZATION_EXCEPTIONS = (TypeError, ValueError)
 _FAST_VIEW_NUMERIC_ARRAY_EXCEPTIONS = (TypeError, ValueError, KeyError)
 _FAST_VIEW_DATE_ARRAY_EXCEPTIONS = (TypeError, ValueError)
+
+
+class TradingEnvObservationContract(TypedDict):
+    schema_version: str
+    feature_set_id: str
+    feature_names: list[str]
+    feature_count: int
+    feature_groups: dict[str, list[str]]
+    feature_group_counts: dict[str, int]
+    enable_sector_features: bool
+    enable_sector_weak_moneyflow_features: bool
+    enable_sector_raw_facts: bool
+    enable_cyq_features: bool
+    enable_market_env_features: bool
+    enable_market_env_raw_facts: bool
+    enable_market_env_raw_breadth: bool
+    enable_stock_behavior_features: bool
+    enable_distribution_risk_candidate_features: bool
+    enable_market_env_probe_features: NotRequired[bool]
+
+
+class SymbolPriceDateFastView(TypedDict):
+    open_values: np.ndarray | None
+    high_values: np.ndarray | None
+    low_values: np.ndarray | None
+    close_values: np.ndarray | None
+    date_values: list[pd.Timestamp | None] | None
+    volume_values: np.ndarray | None
+
+
+class SymbolMarketStateMatrixView(TypedDict):
+    market_state_matrix: np.ndarray
+    feature_names: list[str]
+
+
+class SymbolMarketObservationView(TypedDict):
+    market_state: np.ndarray
+    feature_names: list[str]
+    row_idx: int
 
 
 def resolve_trading_env_schema_version(
@@ -344,7 +383,7 @@ def build_trading_env_observation_contract(
     enable_sector_raw_facts: bool = False,
     enable_market_env_raw_facts: bool = False,
     enable_market_env_raw_breadth: bool = False,
-) -> dict[str, Any]:
+) -> TradingEnvObservationContract:
     feature_names = build_trading_env_feature_names(
         fundamental_features=fundamental_features,
         enable_sector_features=enable_sector_features,
@@ -362,7 +401,7 @@ def build_trading_env_observation_contract(
         enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
         enable_sector_raw_facts=enable_sector_raw_facts,
     )
-    groups = {
+    groups: dict[str, list[str]] = {
         "technical": list(TECHNICAL_FEATURE_NAMES),
         "fundamental": list(fundamental_features or []),
         "sector": list(sector_feature_names) if enable_sector_features else [],
@@ -387,7 +426,7 @@ def build_trading_env_observation_contract(
     }
     if enable_market_env_probe_features:
         groups["market_env_probe"] = list(D1_MARKET_ENV_PROBE_FEATURE_NAMES)
-    contract = {
+    contract: TradingEnvObservationContract = {
         "schema_version": str(
             resolve_trading_env_schema_version(
                 enable_stock_behavior_features=bool(enable_stock_behavior_features),
@@ -514,15 +553,15 @@ def _build_raw_feature_state_matrix(
     return np.nan_to_num(values, nan=0.0, posinf=0.0, neginf=0.0)
 
 
-def build_symbol_price_date_fast_view(*, data: pd.DataFrame) -> dict[str, Any]:
+def build_symbol_price_date_fast_view(*, data: pd.DataFrame) -> SymbolPriceDateFastView:
     """Build seat-native close/date arrays for price and trade-date lookup."""
     frame = data if isinstance(data, pd.DataFrame) else pd.DataFrame()
-    close_values = None
-    date_values = None
-    open_values = None
-    high_values = None
-    low_values = None
-    volume_values = None
+    close_values: np.ndarray | None = None
+    date_values: list[pd.Timestamp | None] | None = None
+    open_values: np.ndarray | None = None
+    high_values: np.ndarray | None = None
+    low_values: np.ndarray | None = None
+    volume_values: np.ndarray | None = None
     try:
         if "close" in getattr(frame, "columns", []):
             close_values = np.asarray(frame["close"], dtype=np.float32).reshape(-1)
@@ -586,7 +625,7 @@ def build_symbol_market_state_matrix(
     enable_stock_behavior_features: bool = False,
     enable_distribution_risk_candidate_features: bool = False,
     state_standardization_mode: str = "window",
-) -> dict[str, Any]:
+) -> SymbolMarketStateMatrixView:
     frame = _ensure_technical_extension_features(data if isinstance(data, pd.DataFrame) else pd.DataFrame())
     sector_features = (
         list(
@@ -711,7 +750,7 @@ def build_symbol_market_observation_view(
     enable_distribution_risk_candidate_features: bool = False,
     state_standardization_mode: str = "window",
     precomputed_market_state_matrix: np.ndarray | None = None,
-) -> dict[str, Any]:
+) -> SymbolMarketObservationView:
     """Build the per-symbol market-state prefix used by the seat env.
 
     This excludes portfolio features, reward, trade info, and action-space behavior.

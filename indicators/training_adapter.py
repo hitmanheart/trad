@@ -10,7 +10,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -32,6 +31,8 @@ INDICATOR_CALCULATION_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+JsonDict = dict[str, object]
 
 
 def _runtime_dir_best_effort() -> Path | None:
@@ -94,7 +95,7 @@ class IndicatorConfig:
 
     name: str
     indicator_type: IndicatorType
-    parameters: dict[str, Any]
+    parameters: JsonDict
     required_columns: list[str]
 
 
@@ -102,7 +103,7 @@ class TechnicalIndicators:
     """技术指标计算工具类 - 适配器模式"""
 
     @staticmethod
-    def _to_series(prices: Any) -> pd.Series:
+    def _to_series(prices: object) -> pd.Series:
         """宽容地把输入转成 Series，兼容标量/列表/ndarray。"""
         if isinstance(prices, pd.DataFrame):
             if "close" in prices.columns:

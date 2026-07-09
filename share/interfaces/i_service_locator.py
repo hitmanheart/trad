@@ -15,7 +15,7 @@ Date: 2024-12-19
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Protocol, TypeVar
+from typing import Protocol, TypeVar
 
 # 类型变量
 T = TypeVar("T")
@@ -236,7 +236,7 @@ class IServiceMetrics(ABC):
         """
 
     @abstractmethod
-    def get_service_metrics(self, service_type: str) -> dict[str, Any]:
+    def get_service_metrics(self, service_type: str) -> dict[str, object]:
         """获取服务指标
 
         Args:
@@ -262,7 +262,7 @@ class ServiceLocatorContract:
     }
 
     GET_SERVICE_OUTPUT = {
-        "success": Any | None,  # 成功时返回服务实例
+        "success": object | None,  # 成功时返回服务实例
         "failure": None,  # 失败时返回None
     }
 
@@ -273,7 +273,7 @@ class ServiceLocatorContract:
     }
 
     GET_REQUIRED_SERVICE_OUTPUT = {
-        "success": Any,  # 成功时返回服务实例
+        "success": object,  # 成功时返回服务实例
         "failure": "ServiceNotFoundError",  # 失败时抛出异常
     }
 

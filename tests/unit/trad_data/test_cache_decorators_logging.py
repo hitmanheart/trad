@@ -6,11 +6,18 @@
 
 from __future__ import annotations
 
+from typing import get_type_hints
 from unittest.mock import patch
 
 import pytest
 
 from trad_data import cache_decorators as cache_decorators_module
+
+
+def test_cache_exception_handler_fallback_annotation_uses_object() -> None:
+    hints = get_type_hints(cache_decorators_module.cache_exception_handler)
+
+    assert hints["fallback_value"] is object
 
 
 def test_cache_operation_monitor_logs_error_and_returns_none_for_get() -> None:

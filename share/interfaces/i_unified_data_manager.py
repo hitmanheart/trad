@@ -7,9 +7,10 @@
 from abc import ABC, abstractmethod
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
+
+JsonDict = dict[str, object]
 
 
 class IUnifiedDataManager(ABC):
@@ -34,7 +35,7 @@ class IUnifiedDataManager(ABC):
         use_cache: bool = True,
         force_refresh: bool = False,
         with_indicators: bool = False,
-        indicator_configs: dict[str, Any] | None = None,
+        indicator_configs: JsonDict | None = None,
         **kwargs: object,
     ) -> pd.DataFrame | None:
         """获取股票数据
@@ -162,7 +163,7 @@ class IUnifiedDataManager(ABC):
         use_cache: bool = True,
         force_refresh: bool = False,
         **kwargs: object,
-    ) -> dict[str, Any] | None:
+    ) -> JsonDict | None:
         """获取资金数据（大单、融资融券、大宗交易、外资流向等）
 
         Args:
@@ -238,7 +239,7 @@ class IUnifiedDataManager(ABC):
         """
 
     @abstractmethod
-    def get_data_info(self, symbol: str, data_type: str) -> dict[str, Any]:
+    def get_data_info(self, symbol: str, data_type: str) -> JsonDict:
         """获取数据信息
 
         Args:
@@ -254,7 +255,7 @@ class IUnifiedDataManager(ABC):
     def add_technical_indicators(
         self,
         data: pd.DataFrame,
-        indicator_configs: dict[str, Any] | None = None,
+        indicator_configs: JsonDict | None = None,
         **kwargs: object,
     ) -> pd.DataFrame:
         """添加技术指标

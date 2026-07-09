@@ -4,7 +4,7 @@
 支持多种图表类型和交互式展示。
 """
 
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -15,6 +15,29 @@ import streamlit as st
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+JsonDict = dict[str, object]
+JsonRows = Sequence[Mapping[str, object]]
+
+
+def _float_or_zero(value: object) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip() or "0")
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+    return 0.0
+
+
+def _sequence_or_empty(value: object) -> Sequence[object]:
+    if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
+        return value
+    return ()
 
 
 class EvolutionVisualization:
@@ -35,7 +58,7 @@ class EvolutionVisualization:
             "#17becf",
         ]
 
-    def render_evolution_timeline(self, evolution_data: list[dict[str, Any]]) -> None:
+    def render_evolution_timeline(self, evolution_data: JsonRows) -> None:
         """渲染进化时间线
 
         Args:
@@ -150,7 +173,7 @@ class EvolutionVisualization:
             logger.error("渲染参数进化失败: %s", e)
             st.error(f"显示参数进化时出错: {e!s}")
 
-    def render_fitness_landscape(self, fitness_data: list[dict[str, Any]]) -> None:
+    def render_fitness_landscape(self, fitness_data: JsonRows) -> None:
         """渲染适应度景观
 
         Args:
@@ -208,7 +231,7 @@ class EvolutionVisualization:
             logger.error("渲染适应度景观失败: %s", e)
             st.error(f"显示适应度景观时出错: {e!s}")
 
-    def render_population_diversity(self, diversity_data: list[dict[str, Any]]) -> None:
+    def render_population_diversity(self, diversity_data: JsonRows) -> None:
         """渲染种群多样性
 
         Args:
@@ -276,7 +299,7 @@ class EvolutionVisualization:
             logger.error("渲染种群多样性失败: %s", e)
             st.error(f"显示种群多样性时出错: {e!s}")
 
-    def render_convergence_analysis(self, convergence_data: dict[str, Any]) -> None:
+    def render_convergence_analysis(self, convergence_data: Mapping[str, object]) -> None:
         """渲染收敛性分析
 
         Args:
@@ -290,7 +313,7 @@ class EvolutionVisualization:
 
             with col1:
                 # 收敛速度
-                convergence_rate = convergence_data.get("convergence_rate", 0)
+                convergence_rate = _float_or_zero(convergence_data.get("convergence_rate", 0.0))
                 st.metric("收敛速度", f"{convergence_rate:.4f}")
 
             with col2:
@@ -300,7 +323,7 @@ class EvolutionVisualization:
 
             with col3:
                 # 最终适应度
-                final_fitness = convergence_data.get("final_fitness", 0)
+                final_fitness = _float_or_zero(convergence_data.get("final_fitness", 0.0))
                 st.metric("最终适应度", f"{final_fitness:.4f}")
 
             # 收敛曲线
@@ -310,11 +333,12 @@ class EvolutionVisualization:
                 fig = go.Figure()
 
                 # 最佳适应度
-                if "best_fitness" in fitness_history:
+                if isinstance(fitness_history, Mapping) and "best_fitness" in fitness_history:
+                    best_fitness = _sequence_or_empty(fitness_history["best_fitness"])
                     fig.add_trace(
                         go.Scatter(
-                            x=list(range(len(fitness_history["best_fitness"]))),
-                            y=fitness_history["best_fitness"],
+                            x=list(range(len(best_fitness))),
+                            y=list(best_fitness),
                             mode="lines",
                             name="最佳适应度",
                             line=dict(color="#1f77b4", width=3),
@@ -322,11 +346,12 @@ class EvolutionVisualization:
                     )
 
                 # 平均适应度
-                if "avg_fitness" in fitness_history:
+                if isinstance(fitness_history, Mapping) and "avg_fitness" in fitness_history:
+                    avg_fitness = _sequence_or_empty(fitness_history["avg_fitness"])
                     fig.add_trace(
                         go.Scatter(
-                            x=list(range(len(fitness_history["avg_fitness"]))),
-                            y=fitness_history["avg_fitness"],
+                            x=list(range(len(avg_fitness))),
+                            y=list(avg_fitness),
                             mode="lines",
                             name="平均适应度",
                             line=dict(color="#ff7f0e", width=2),
@@ -334,11 +359,12 @@ class EvolutionVisualization:
                     )
 
                 # 最差适应度
-                if "worst_fitness" in fitness_history:
+                if isinstance(fitness_history, Mapping) and "worst_fitness" in fitness_history:
+                    worst_fitness = _sequence_or_empty(fitness_history["worst_fitness"])
                     fig.add_trace(
                         go.Scatter(
-                            x=list(range(len(fitness_history["worst_fitness"]))),
-                            y=fitness_history["worst_fitness"],
+                            x=list(range(len(worst_fitness))),
+                            y=list(worst_fitness),
                             mode="lines",
                             name="最差适应度",
                             line=dict(color="#d62728", width=2),
@@ -359,7 +385,7 @@ class EvolutionVisualization:
             logger.error("渲染收敛性分析失败: %s", e)
             st.error(f"显示收敛性分析时出错: {e!s}")
 
-    def render_strategy_comparison(self, strategies: list[dict[str, Any]]) -> None:
+    def render_strategy_comparison(self, strategies: JsonRows) -> None:
         """渲染策略对比
 
         Args:
@@ -382,10 +408,10 @@ class EvolutionVisualization:
 
             for i, strategy in enumerate(strategies):
                 values = [
-                    strategy.get("return", 0) * 100,  # 转换为百分比
-                    strategy.get("sharpe_ratio", 0),
-                    abs(strategy.get("max_drawdown", 0)) * 100,  # 转换为正值百分比
-                    strategy.get("win_rate", 0) * 100,  # 转换为百分比
+                    _float_or_zero(strategy.get("return", 0.0)) * 100,  # 转换为百分比
+                    _float_or_zero(strategy.get("sharpe_ratio", 0.0)),
+                    abs(_float_or_zero(strategy.get("max_drawdown", 0.0))) * 100,  # 转换为正值百分比
+                    _float_or_zero(strategy.get("win_rate", 0.0)) * 100,  # 转换为百分比
                 ]
 
                 fig.add_trace(
@@ -446,7 +472,7 @@ class EvolutionVisualization:
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.error("渲染参数统计失败: %s", e)
 
-    def _render_strategy_table(self, strategies: list[dict[str, Any]]) -> None:
+    def _render_strategy_table(self, strategies: JsonRows) -> None:
         """渲染策略对比表格"""
         try:
             st.write("**详细对比:**")
@@ -456,12 +482,12 @@ class EvolutionVisualization:
                 table_data.append(
                     {
                         "策略名称": strategy.get("name", f"策略{i + 1}"),
-                        "年化收益率": f"{strategy.get('return', 0):.2%}",
-                        "夏普比率": f"{strategy.get('sharpe_ratio', 0):.4f}",
-                        "最大回撤": f"{strategy.get('max_drawdown', 0):.2%}",
-                        "胜率": f"{strategy.get('win_rate', 0):.2%}",
+                        "年化收益率": f"{_float_or_zero(strategy.get('return', 0.0)):.2%}",
+                        "夏普比率": f"{_float_or_zero(strategy.get('sharpe_ratio', 0.0)):.4f}",
+                        "最大回撤": f"{_float_or_zero(strategy.get('max_drawdown', 0.0)):.2%}",
+                        "胜率": f"{_float_or_zero(strategy.get('win_rate', 0.0)):.2%}",
                         "交易次数": str(strategy.get("trade_count", 0)),
-                        "平均持仓天数": f"{strategy.get('avg_holding_days', 0):.1f}",
+                        "平均持仓天数": f"{_float_or_zero(strategy.get('avg_holding_days', 0.0)):.1f}",
                     }
                 )
 
@@ -474,7 +500,7 @@ class EvolutionVisualization:
 
 
 # 全局可视化实例
-_evolution_viz = None
+_evolution_viz: EvolutionVisualization | None = None
 
 
 def get_evolution_visualization() -> EvolutionVisualization:
@@ -486,7 +512,7 @@ def get_evolution_visualization() -> EvolutionVisualization:
 
 
 # 便捷函数
-def show_evolution_timeline(evolution_data: list[dict[str, Any]]) -> None:
+def show_evolution_timeline(evolution_data: JsonRows) -> None:
     """显示进化时间线的便捷函数"""
     viz = get_evolution_visualization()
     viz.render_evolution_timeline(evolution_data)
@@ -498,19 +524,19 @@ def show_parameter_evolution(param_history: dict[str, list[float]]) -> None:
     viz.render_parameter_evolution(param_history)
 
 
-def show_fitness_landscape(fitness_data: list[dict[str, Any]]) -> None:
+def show_fitness_landscape(fitness_data: JsonRows) -> None:
     """显示适应度景观的便捷函数"""
     viz = get_evolution_visualization()
     viz.render_fitness_landscape(fitness_data)
 
 
-def show_convergence_analysis(convergence_data: dict[str, Any]) -> None:
+def show_convergence_analysis(convergence_data: Mapping[str, object]) -> None:
     """显示收敛性分析的便捷函数"""
     viz = get_evolution_visualization()
     viz.render_convergence_analysis(convergence_data)
 
 
-def show_strategy_comparison(strategies: list[dict[str, Any]]) -> None:
+def show_strategy_comparison(strategies: JsonRows) -> None:
     """显示策略对比的便捷函数"""
     viz = get_evolution_visualization()
     viz.render_strategy_comparison(strategies)

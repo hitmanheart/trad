@@ -9,16 +9,45 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from typing import SupportsFloat, SupportsIndex, TypedDict
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_QUALITY_SCHEMA_VERSION
 
+JsonDict = dict[str, object]
 
-def _object_dict(value: object) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return dict(value)
+
+def _object_dict(value: object) -> JsonDict:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
     return {}
+
+
+def _object_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _coerce_float(value: object, *, default: float = 0.0) -> float:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return float(default)
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _coerce_int(value: object, *, default: int = 0) -> int:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return int(default)
+    try:
+        if isinstance(value, SupportsIndex):
+            return int(value)
+        if isinstance(value, (str, bytes, bytearray)):
+            return int(value)
+        return int(float(value))
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
 
 
 class CandidatePoolStatsDict(TypedDict, total=False):
@@ -75,7 +104,7 @@ class TraderQualitySnapshotDict(TypedDict, total=False):
     topk_quality_by_horizon: dict[str, TopKQualitySummaryDict]
     feature_group_ic_by_horizon: dict[str, dict[str, FeatureGroupICSummaryDict]]
     ic_decay_summary: str
-    diagnostics: dict[str, Any]
+    diagnostics: JsonDict
 
 
 class StockSelectionQualitySnapshotDict(TypedDict, total=False):
@@ -93,7 +122,7 @@ class StockSelectionQualitySnapshotDict(TypedDict, total=False):
     execution_mode: str
     source: str
     by_trader: dict[str, TraderQualitySnapshotDict]
-    metadata: dict[str, Any]
+    metadata: JsonDict
 
 
 @dataclass
@@ -114,14 +143,14 @@ class CandidatePoolStats:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> CandidatePoolStats:
-        payload = dict(data or {})
+    def from_dict(cls, data: Mapping[str, object] | None) -> CandidatePoolStats:
+        payload = _object_dict(data)
         return cls(
-            avg_candidate_count=float(payload.get("avg_candidate_count", 0.0) or 0.0),
-            min_candidate_count=int(payload.get("min_candidate_count", 0) or 0),
-            max_candidate_count=int(payload.get("max_candidate_count", 0) or 0),
-            coverage_days=int(payload.get("coverage_days", 0) or 0),
-            total_window_days=int(payload.get("total_window_days", 0) or 0),
+            avg_candidate_count=_coerce_float(payload.get("avg_candidate_count"), default=0.0),
+            min_candidate_count=_coerce_int(payload.get("min_candidate_count"), default=0),
+            max_candidate_count=_coerce_int(payload.get("max_candidate_count"), default=0),
+            coverage_days=_coerce_int(payload.get("coverage_days"), default=0),
+            total_window_days=_coerce_int(payload.get("total_window_days"), default=0),
         )
 
 
@@ -147,16 +176,16 @@ class HorizonICSummary:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> HorizonICSummary:
-        payload = dict(data or {})
+    def from_dict(cls, data: Mapping[str, object] | None) -> HorizonICSummary:
+        payload = _object_dict(data)
         return cls(
-            horizon_days=int(payload.get("horizon_days", 0) or 0),
-            rank_ic_mean=float(payload.get("rank_ic_mean", 0.0) or 0.0),
-            rank_ic_std=float(payload.get("rank_ic_std", 0.0) or 0.0),
-            ic_ir=float(payload.get("ic_ir", 0.0) or 0.0),
-            positive_rate=float(payload.get("positive_rate", 0.0) or 0.0),
-            coverage=float(payload.get("coverage", 0.0) or 0.0),
-            sample_days=int(payload.get("sample_days", 0) or 0),
+            horizon_days=_coerce_int(payload.get("horizon_days"), default=0),
+            rank_ic_mean=_coerce_float(payload.get("rank_ic_mean"), default=0.0),
+            rank_ic_std=_coerce_float(payload.get("rank_ic_std"), default=0.0),
+            ic_ir=_coerce_float(payload.get("ic_ir"), default=0.0),
+            positive_rate=_coerce_float(payload.get("positive_rate"), default=0.0),
+            coverage=_coerce_float(payload.get("coverage"), default=0.0),
+            sample_days=_coerce_int(payload.get("sample_days"), default=0),
         )
 
 
@@ -178,14 +207,14 @@ class DecileSpreadSummary:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> DecileSpreadSummary:
-        payload = dict(data or {})
+    def from_dict(cls, data: Mapping[str, object] | None) -> DecileSpreadSummary:
+        payload = _object_dict(data)
         return cls(
-            horizon_days=int(payload.get("horizon_days", 0) or 0),
-            top_decile_avg_return=float(payload.get("top_decile_avg_return", 0.0) or 0.0),
-            bottom_decile_avg_return=float(payload.get("bottom_decile_avg_return", 0.0) or 0.0),
-            spread=float(payload.get("spread", 0.0) or 0.0),
-            monotonicity=float(payload.get("monotonicity", 0.0) or 0.0),
+            horizon_days=_coerce_int(payload.get("horizon_days"), default=0),
+            top_decile_avg_return=_coerce_float(payload.get("top_decile_avg_return"), default=0.0),
+            bottom_decile_avg_return=_coerce_float(payload.get("bottom_decile_avg_return"), default=0.0),
+            spread=_coerce_float(payload.get("spread"), default=0.0),
+            monotonicity=_coerce_float(payload.get("monotonicity"), default=0.0),
         )
 
 
@@ -213,17 +242,17 @@ class TopKQualitySummary:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> TopKQualitySummary:
-        payload = dict(data or {})
+    def from_dict(cls, data: Mapping[str, object] | None) -> TopKQualitySummary:
+        payload = _object_dict(data)
         return cls(
-            horizon_days=int(payload.get("horizon_days", 0) or 0),
-            k=int(payload.get("k", 10) or 10),
-            avg_return=float(payload.get("avg_return", 0.0) or 0.0),
-            positive_rate=float(payload.get("positive_rate", 0.0) or 0.0),
-            q10_return=float(payload.get("q10_return", 0.0) or 0.0),
-            max_loss=float(payload.get("max_loss", 0.0) or 0.0),
-            avg_max_drawdown=float(payload.get("avg_max_drawdown", 0.0) or 0.0),
-            worst_max_drawdown=float(payload.get("worst_max_drawdown", 0.0) or 0.0),
+            horizon_days=_coerce_int(payload.get("horizon_days"), default=0),
+            k=_coerce_int(payload.get("k"), default=10),
+            avg_return=_coerce_float(payload.get("avg_return"), default=0.0),
+            positive_rate=_coerce_float(payload.get("positive_rate"), default=0.0),
+            q10_return=_coerce_float(payload.get("q10_return"), default=0.0),
+            max_loss=_coerce_float(payload.get("max_loss"), default=0.0),
+            avg_max_drawdown=_coerce_float(payload.get("avg_max_drawdown"), default=0.0),
+            worst_max_drawdown=_coerce_float(payload.get("worst_max_drawdown"), default=0.0),
         )
 
 
@@ -247,15 +276,15 @@ class FeatureGroupICSummary:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> FeatureGroupICSummary:
-        payload = dict(data or {})
+    def from_dict(cls, data: Mapping[str, object] | None) -> FeatureGroupICSummary:
+        payload = _object_dict(data)
         return cls(
             group_name=str(payload.get("group_name", "") or ""),
-            horizon_days=int(payload.get("horizon_days", 0) or 0),
-            feature_count=int(payload.get("feature_count", 0) or 0),
-            rank_ic_mean=float(payload.get("rank_ic_mean", 0.0) or 0.0),
-            ic_ir=float(payload.get("ic_ir", 0.0) or 0.0),
-            positive_rate=float(payload.get("positive_rate", 0.0) or 0.0),
+            horizon_days=_coerce_int(payload.get("horizon_days"), default=0),
+            feature_count=_coerce_int(payload.get("feature_count"), default=0),
+            rank_ic_mean=_coerce_float(payload.get("rank_ic_mean"), default=0.0),
+            ic_ir=_coerce_float(payload.get("ic_ir"), default=0.0),
+            positive_rate=_coerce_float(payload.get("positive_rate"), default=0.0),
         )
 
 
@@ -268,7 +297,7 @@ class TraderQualitySnapshot:
     topk_quality_by_horizon: dict[str, TopKQualitySummary] = field(default_factory=dict)
     feature_group_ic_by_horizon: dict[str, dict[str, FeatureGroupICSummary]] = field(default_factory=dict)
     ic_decay_summary: str = ""
-    diagnostics: dict[str, Any] = field(default_factory=dict)
+    diagnostics: JsonDict = field(default_factory=dict)
 
     def to_dict(self) -> TraderQualitySnapshotDict:
         return {
@@ -282,20 +311,21 @@ class TraderQualitySnapshot:
                 for horizon_key, group_map in self.feature_group_ic_by_horizon.items()
             },
             "ic_decay_summary": str(self.ic_decay_summary),
-            "diagnostics": dict(self.diagnostics),
+            "diagnostics": _object_dict(self.diagnostics),
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> TraderQualitySnapshot:
-        payload = dict(data or {})
+    def from_dict(cls, data: Mapping[str, object] | None) -> TraderQualitySnapshot:
+        payload = _object_dict(data)
         rank_ic_payload = _object_dict(payload.get("rank_ic_by_horizon"))
         decile_payload = _object_dict(payload.get("decile_spread_by_horizon"))
         topk_payload = _object_dict(payload.get("topk_quality_by_horizon"))
         feature_group_payload = _object_dict(payload.get("feature_group_ic_by_horizon"))
+        candidate_pool_payload = payload.get("candidate_pool_stats")
         return cls(
             trader_type=str(payload.get("trader_type", "") or ""),
             candidate_pool_stats=CandidatePoolStats.from_dict(
-                payload.get("candidate_pool_stats") if isinstance(payload.get("candidate_pool_stats"), dict) else {}
+                candidate_pool_payload if isinstance(candidate_pool_payload, Mapping) else {}
             ),
             rank_ic_by_horizon={
                 str(key): HorizonICSummary.from_dict(value if isinstance(value, dict) else {})
@@ -317,7 +347,7 @@ class TraderQualitySnapshot:
                 for horizon_key, group_payload in feature_group_payload.items()
             },
             ic_decay_summary=str(payload.get("ic_decay_summary", "") or ""),
-            diagnostics=dict(payload.get("diagnostics") or {}),
+            diagnostics=_object_dict(payload.get("diagnostics")),
         )
 
 
@@ -336,7 +366,7 @@ class StockSelectionQualitySnapshot:
     execution_mode: str = "manual"
     source: str = "ssot_cross_section_ranker_groups"
     by_trader: dict[str, TraderQualitySnapshot] = field(default_factory=dict)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
     schema_version: str = STOCK_SELECTION_QUALITY_SCHEMA_VERSION
 
     def to_dict(self) -> StockSelectionQualitySnapshotDict:
@@ -355,12 +385,12 @@ class StockSelectionQualitySnapshot:
             "execution_mode": str(self.execution_mode),
             "source": str(self.source),
             "by_trader": {str(key): value.to_dict() for key, value in self.by_trader.items()},
-            "metadata": dict(self.metadata),
+            "metadata": _object_dict(self.metadata),
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any] | None) -> StockSelectionQualitySnapshot:
-        payload = dict(data or {})
+    def from_dict(cls, data: Mapping[str, object] | None) -> StockSelectionQualitySnapshot:
+        payload = _object_dict(data)
         by_trader_payload = _object_dict(payload.get("by_trader"))
         return cls(
             schema_version=str(payload.get("schema_version") or STOCK_SELECTION_QUALITY_SCHEMA_VERSION),
@@ -373,14 +403,14 @@ class StockSelectionQualitySnapshot:
             feature_set_version=str(payload.get("feature_set_version", "") or ""),
             label_family_version=str(payload.get("label_family_version", "") or ""),
             training_profile_id=str(payload.get("training_profile_id", "") or ""),
-            canonical_horizons_days=[int(x) for x in list(payload.get("canonical_horizons_days") or [])],
+            canonical_horizons_days=[_coerce_int(x, default=0) for x in _object_list(payload.get("canonical_horizons_days"))],
             execution_mode=str(payload.get("execution_mode", "manual") or "manual"),
             source=str(payload.get("source", "ssot_cross_section_ranker_groups") or "ssot_cross_section_ranker_groups"),
             by_trader={
                 str(trader_type): TraderQualitySnapshot.from_dict(node if isinstance(node, dict) else {})
                 for trader_type, node in by_trader_payload.items()
             },
-            metadata=dict(payload.get("metadata") or {}),
+            metadata=_object_dict(payload.get("metadata")),
         )
 
 

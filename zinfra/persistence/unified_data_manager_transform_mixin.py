@@ -14,7 +14,7 @@
 """
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pandas as pd
 
@@ -25,13 +25,14 @@ from share.interfaces import IIndicatorCalculator
 # 移除对旧数据管理器的依赖
 
 # 全局实例变量（单例模式）
+JsonDict = dict[str, object]
 
 
 class UnifiedDataManagerTransformMixin:
     if TYPE_CHECKING:
         logger: logging.Logger
 
-        def _get_default_config(self) -> dict[str, Any]: ...
+        def _get_default_config(self) -> JsonDict: ...
 
     def preprocess_data(
         self,
@@ -160,7 +161,7 @@ class UnifiedDataManagerTransformMixin:
             self.logger.error("值过滤失败: %s", e)
             return data
 
-    def get_default_config(self) -> dict[str, Any]:
+    def get_default_config(self) -> JsonDict:
         """获取默认配置
 
         Returns:

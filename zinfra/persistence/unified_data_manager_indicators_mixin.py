@@ -15,9 +15,10 @@
 
 import logging
 import os
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, cast
 
 import pandas as pd
 
@@ -25,6 +26,8 @@ from share.interfaces import IIndicatorCalculator
 from zinfra.config.path_settings import resolve_data_dir
 
 # 全局实例变量（单例模式）
+JsonDict = dict[str, object]
+JsonRows = list[Mapping[str, object]]
 
 
 def _normalize_date_arg(value: str | datetime | None) -> str | None:
@@ -55,7 +58,7 @@ class UnifiedDataManagerIndicatorsMixin:
             frequency: str = ...,
             source: str | None = ...,
             with_indicators: bool = ...,
-            indicator_configs: list[dict[str, Any]] | None = ...,
+            indicator_configs: JsonRows | None = ...,
             use_cache: bool = ...,
             force_refresh: bool = ...,
             **kwargs: object,
@@ -67,7 +70,7 @@ class UnifiedDataManagerIndicatorsMixin:
             start_date: str | None = ...,
             end_date: str | None = ...,
             with_indicators: bool = ...,
-            indicator_configs: list[dict[str, Any]] | None = ...,
+            indicator_configs: JsonRows | None = ...,
             use_cache: bool = ...,
             force_refresh: bool = ...,
         ) -> pd.DataFrame | None: ...
@@ -85,8 +88,8 @@ class UnifiedDataManagerIndicatorsMixin:
         use_cache: bool = True,
         force_refresh: bool = False,
         with_indicators: bool = False,
-        indicator_configs: dict[str, Any] | None = None,
-        **kwargs,
+        indicator_configs: JsonDict | JsonRows | None = None,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """获取股票数据
 
@@ -109,7 +112,8 @@ class UnifiedDataManagerIndicatorsMixin:
             _ = frequency
             start_date_str = _normalize_date_arg(start_date)
             end_date_str = _normalize_date_arg(end_date)
-            return self.load_stock_data(
+            load_stock_data = cast(Callable[..., pd.DataFrame | None], self.load_stock_data)
+            return load_stock_data(
                 symbol=symbol,
                 start_date=start_date_str,
                 end_date=end_date_str,
@@ -206,7 +210,7 @@ class UnifiedDataManagerIndicatorsMixin:
             self.logger.error("获取可用代码列表失败: %s", e)
             return []
 
-    def get_data_info(self, symbol: str, data_type: str = "stock") -> dict[str, Any]:
+    def get_data_info(self, symbol: str, data_type: str = "stock") -> JsonDict:
         """获取数据信息
 
         Args:
@@ -223,7 +227,7 @@ class UnifiedDataManagerIndicatorsMixin:
 
             # 获取文件基本信息
             stat = os.stat(data_path)
-            info = {
+            info: JsonDict = {
                 "symbol": symbol,
                 "data_type": data_type,
                 "file_path": data_path,
@@ -252,7 +256,7 @@ class UnifiedDataManagerIndicatorsMixin:
     def add_technical_indicators(
         self,
         data: pd.DataFrame,
-        indicator_configs: dict[str, Any] | None = None,
+        indicator_configs: JsonDict | None = None,
         **kwargs: object,
     ) -> pd.DataFrame:
         """添加技术指标

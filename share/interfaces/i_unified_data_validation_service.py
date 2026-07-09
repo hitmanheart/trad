@@ -6,10 +6,11 @@
 
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any
 
 from share.types.business.data_types import ValidationLevel, ValidationReport
 from share.types.validation_types import ValidationResult
+
+JsonDict = dict[str, object]
 
 
 class ValidationRule(ABC):
@@ -21,7 +22,7 @@ class ValidationRule(ABC):
     """
 
     @abstractmethod
-    def validate(self, data: dict[str, Any]) -> ValidationResult:
+    def validate(self, data: JsonDict) -> ValidationResult:
         """执行验证规则
 
         Args:
@@ -167,7 +168,7 @@ class IUnifiedDataValidationService(ABC):
         """
 
     @abstractmethod
-    def get_registered_rules(self, data_type: str | None = None) -> dict[str, Any]:
+    def get_registered_rules(self, data_type: str | None = None) -> dict[str, list[str]]:
         """获取已注册的验证规则
 
         Args:
@@ -195,7 +196,7 @@ class IUnifiedDataValidationService(ABC):
         """清空验证结果缓存"""
 
     @abstractmethod
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> JsonDict:
         """获取缓存统计信息
 
         Returns:
@@ -204,7 +205,7 @@ class IUnifiedDataValidationService(ABC):
         """
 
     @abstractmethod
-    def get_performance_metrics(self) -> dict[str, Any]:
+    def get_performance_metrics(self) -> JsonDict:
         """获取性能指标
 
         Returns:
@@ -213,7 +214,7 @@ class IUnifiedDataValidationService(ABC):
         """
 
     @abstractmethod
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         """健康检查（迁移期桥接）
 
         说明:

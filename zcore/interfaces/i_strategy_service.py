@@ -2,8 +2,11 @@
 """策略服务接口"""
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from enum import Enum
-from typing import Any
+
+StrategyParameters = Mapping[str, object]
+StrategyGenerationResult = dict[str, object]
 
 
 class StrategyType(Enum):
@@ -24,9 +27,9 @@ class IStrategyService(ABC):
     def generate_strategy_interface(
         self,
         strategy_type: StrategyType,
-        parameters: dict[str, Any],
+        parameters: StrategyParameters,
         symbols: list[str] | None = None,
-    ) -> dict[str, Any]:
+    ) -> StrategyGenerationResult:
         """生成策略
         Args:
             strategy_type: 策略类型
@@ -43,7 +46,7 @@ class IStrategyService(ABC):
         self,
         strategy_config_name: str = "default",
         evo_generations: int = 10,
-    ) -> dict[str, Any]:
+    ) -> StrategyGenerationResult:
         """运行策略生成周期
         Args:
             strategy_config_name: 策略配置名

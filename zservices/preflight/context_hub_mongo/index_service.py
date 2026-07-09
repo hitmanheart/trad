@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Any, Literal, Protocol, TypedDict, cast
+from typing import Literal, Protocol, TypedDict, cast
 
 DEFAULT_CONTEXT_HUB_MONGO_COLLECTION = "context_hub_asset_index"
 SCHEMA_VERSION = "context_hub_mongo_asset_index_v1"
@@ -117,6 +117,14 @@ class _MongoCollection(Protocol):
     def find(
         self, filter: Mapping[str, object], projection: Mapping[str, object] | None = None
     ) -> Iterable[Mapping[str, object]]: ...
+
+
+class _MongoDatabase(Protocol):
+    def __getitem__(self, collection_name: str) -> _MongoCollection: ...
+
+
+class _MongoClient(Protocol):
+    def __getitem__(self, db_name: str) -> _MongoDatabase: ...
 
 
 @dataclass(frozen=True)
@@ -332,7 +340,7 @@ def get_context_hub_mongo_collection(
     mongo_uri: str | None = None,
     db_name: str | None = None,
     collection_name: str = DEFAULT_CONTEXT_HUB_MONGO_COLLECTION,
-) -> tuple[Any, _MongoCollection]:
+) -> tuple[object, _MongoCollection]:
     """Create a Mongo client and return the target collection."""
     from pymongo import MongoClient
 
@@ -340,8 +348,8 @@ def get_context_hub_mongo_collection(
 
     resolved_uri = mongo_uri or resolve_mongo_uri(default=DEFAULT_MONGO_URI)
     resolved_db_name = db_name or resolve_mongo_db_name(default="trading_system")
-    client: Any = MongoClient(resolved_uri)
-    collection = cast(_MongoCollection, client[resolved_db_name][collection_name])
+    client = cast(_MongoClient, MongoClient(resolved_uri))
+    collection = client[resolved_db_name][collection_name]
     return client, collection
 
 

@@ -6,10 +6,10 @@
 
 import logging
 from collections.abc import Callable as CallableABC
-from typing import Any, cast
 
 from share.contracts.reward_function_contracts import (
     IRewardFunction,
+    JsonDict,
     RewardCalculationContext,
 )
 from share.types.business_types import TraderType
@@ -302,26 +302,28 @@ class EnhancedRewardMechanism:
 
     # ========== 配置和管理 ==========
 
-    def get_reward_breakdown(self, metrics: dict) -> dict[str, Any]:
+    def get_reward_breakdown(self, metrics: dict) -> JsonDict:
         """获取奖励分解详情"""
-        legacy_system: dict[str, Any] = {
+        legacy_functions: list[JsonDict] = []
+        legacy_system: JsonDict = {
             "enabled": len(self.reward_functions) > 0,
-            "functions": [],
+            "functions": legacy_functions,
             "total_reward": 0.0,
         }
-        new_system: dict[str, Any] = {
+        new_system_functions: dict[str, JsonDict] = {}
+        new_system: JsonDict = {
             "enabled": self._use_new_system and self.registry is not None,
-            "functions": {},
+            "functions": new_system_functions,
             "total_reward": 0.0,
         }
-        breakdown: dict[str, Any] = {
+        breakdown: JsonDict = {
             "total_reward": 0.0,
             "legacy_system": legacy_system,
             "new_system": new_system,
         }
 
         # 传统系统分解
-        if cast(bool, legacy_system.get("enabled", False)):
+        if self.reward_functions:
             legacy_total = 0.0
             for i, func in enumerate(self.reward_functions):
                 try:
@@ -330,7 +332,7 @@ class EnhancedRewardMechanism:
                     weighted_reward = self.weights[i] * reward
                     legacy_total += weighted_reward
 
-                    cast(list[dict[str, Any]], legacy_system["functions"]).append(
+                    legacy_functions.append(
                         {
                             "name": func.__name__,
                             "weight": self.weights[i],
@@ -345,7 +347,7 @@ class EnhancedRewardMechanism:
 
         # 新系统分解
         registry = self.registry
-        if cast(bool, new_system.get("enabled", False)) and registry is not None:
+        if self._use_new_system and registry is not None:
             trader_type = self.trader_type or TraderType.STABLE
             context = RewardCalculationContext(
                 trader_type=trader_type,
@@ -354,15 +356,17 @@ class EnhancedRewardMechanism:
             )
 
             results = registry.calculate_total_reward(context)
-            new_system["functions"] = {
-                name: {
+            new_system_functions.update(
+                {
+                    name: {
                     "value": result.value,
                     "weight": result.weight,
                     "weighted_value": result.weighted_value,
                     "metadata": result.metadata,
+                    }
+                    for name, result in results.items()
                 }
-                for name, result in results.items()
-            }
+            )
             new_system["total_reward"] = registry.calculate_aggregated_reward(context)
 
         # 计算总奖励
@@ -373,9 +377,9 @@ class EnhancedRewardMechanism:
 
         return breakdown
 
-    def get_configuration(self) -> dict[str, Any]:
+    def get_configuration(self) -> JsonDict:
         """获取当前配置"""
-        config = {
+        config: JsonDict = {
             "trader_type": self.trader_type.value if self.trader_type else None,
             "use_new_system": self._use_new_system,
             "legacy_functions_count": len(self.reward_functions),

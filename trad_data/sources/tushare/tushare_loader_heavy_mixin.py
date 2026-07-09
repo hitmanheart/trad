@@ -14,7 +14,7 @@ import threading
 import time
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol
 
 import pandas as pd
 import tushare as ts
@@ -51,12 +51,20 @@ _RECOVERABLE_SAVE_EXCEPTIONS = (
     ValueError,
 )
 
+
+class TushareShareCapitalApi(Protocol):
+    """Tushare Pro subset used by this heavy mixin."""
+
+    def daily_basic(self, **kwargs: object) -> pd.DataFrame: ...
+    def share_float(self, **kwargs: object) -> pd.DataFrame: ...
+
+
 class TushareLoaderHeavyMixin:
     # Type-only contract for composed class (implemented by TushareLoader).
     mapper: TushareUnifiedMapper
     rate_limit_retry_count: int
-    pro: Any
-    pro_api: Any
+    pro: TushareShareCapitalApi
+    pro_api: object
 
     if TYPE_CHECKING:
         def _to_ts_symbol(self, symbol: str) -> str: ...
@@ -74,7 +82,7 @@ class TushareLoaderHeavyMixin:
         start_date: str | None,
         end_date: str | None,
         freq: str = "1min",
-        **kwargs,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """从Tushare获取A股分钟行情数据"""
         ts_code = self._to_ts_symbol(symbol)
@@ -145,7 +153,7 @@ class TushareLoaderHeavyMixin:
         start_date: str,
         end_date: str,
         data_types: list[str] | None = None,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> dict[str, pd.DataFrame]:
         """从Tushare获取资金数据，包括融资融券、大宗交易、北向资金等
         重构后使用处理器模式，降低复杂度并提高可维护性

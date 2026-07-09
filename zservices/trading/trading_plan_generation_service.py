@@ -25,7 +25,7 @@ import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import Protocol, TypedDict, cast
 
 import pandas as pd
 
@@ -68,6 +68,28 @@ _RECOVERABLE_TRADING_PLAN_READONLY_EXCEPTIONS = (
 
 JsonDict = dict[str, object]
 SignalsBySymbol = dict[str, JsonDict]
+ConfigValueGetter = Callable[[str, object], object]
+
+
+class _SectorFeatureProviderLike(Protocol):
+    def attach_sector_features_to_stock_df(
+        self,
+        *,
+        stock_df: pd.DataFrame,
+        con_code: str,
+        member_date: str,
+    ) -> pd.DataFrame | None: ...
+
+
+class _LocalStockDataManagerLike(Protocol):
+    def get_stock_data(
+        self,
+        symbol: str,
+        *,
+        start_date: str,
+        end_date: str,
+        with_indicators: bool,
+    ) -> pd.DataFrame | None: ...
 
 _SUPPORTED_RL_SERVING_READONLY_CANDIDATE_SHADOW_FIELDS = {
     "off",
@@ -197,11 +219,15 @@ class TradingPlanGenerationConfig:
         return float(commission) + float(slippage)
 
 
-_SECTOR_FEATURE_PROVIDER_SHARED_CACHE: weakref.WeakKeyDictionary[Any, Any] = weakref.WeakKeyDictionary()
-_LOCAL_OHLCV_SHARED_CACHE: weakref.WeakKeyDictionary[Any, dict[tuple[str, str, str], pd.DataFrame]] = weakref.WeakKeyDictionary()
+_SECTOR_FEATURE_PROVIDER_SHARED_CACHE: weakref.WeakKeyDictionary[object, _SectorFeatureProviderLike] = (
+    weakref.WeakKeyDictionary()
+)
+_LOCAL_OHLCV_SHARED_CACHE: weakref.WeakKeyDictionary[object, dict[tuple[str, str, str], pd.DataFrame]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
-def _get_shared_sector_feature_provider(*, data_manager: Any) -> Any | None:
+def _get_shared_sector_feature_provider(*, data_manager: object) -> _SectorFeatureProviderLike | None:
     """复用同一 data_manager 的 SectorFeatureProvider，放大其内部内存缓存收益。"""
     if data_manager is None:
         return None
@@ -213,9 +239,12 @@ def _get_shared_sector_feature_provider(*, data_manager: Any) -> Any | None:
         # 某些 mock/临时对象不支持 weakref，回退为按次构造，保证兼容。
         cached = None
 
-    from zservices.sector.sector_feature_provider import SectorFeatureProvider
+    from zservices.sector.sector_feature_provider import (
+        SectorFeatureDataManagerLike,
+        SectorFeatureProvider,
+    )
 
-    provider = SectorFeatureProvider(data_manager)
+    provider = SectorFeatureProvider(cast(SectorFeatureDataManagerLike, data_manager))
     try:
         _SECTOR_FEATURE_PROVIDER_SHARED_CACHE[data_manager] = provider
     except TypeError:
@@ -223,7 +252,13 @@ def _get_shared_sector_feature_provider(*, data_manager: Any) -> Any | None:
     return provider
 
 
-def _get_cached_local_ohlcv(*, data_manager: Any, symbol: str, start_date: str, end_date: str) -> pd.DataFrame | None:
+def _get_cached_local_ohlcv(
+    *,
+    data_manager: object,
+    symbol: str,
+    start_date: str,
+    end_date: str,
+) -> pd.DataFrame | None:
     if data_manager is None:
         return None
     key = (str(symbol or "").strip(), str(start_date or "").strip(), str(end_date or "").strip())
@@ -237,7 +272,14 @@ def _get_cached_local_ohlcv(*, data_manager: Any, symbol: str, start_date: str, 
         return None
 
 
-def _set_cached_local_ohlcv(*, data_manager: Any, symbol: str, start_date: str, end_date: str, df: pd.DataFrame) -> None:
+def _set_cached_local_ohlcv(
+    *,
+    data_manager: object,
+    symbol: str,
+    start_date: str,
+    end_date: str,
+    df: pd.DataFrame,
+) -> None:
     if data_manager is None or df is None or getattr(df, "empty", True):
         return
     key = (str(symbol or "").strip(), str(start_date or "").strip(), str(end_date or "").strip())
@@ -291,11 +333,11 @@ def _coerce_float(value: object, default: float, *, min_value: float | None = No
 
 
 def _get_trading_plan_config_value(
-    get_config_value: Any,
+    get_config_value: ConfigValueGetter,
     cfg: TradingPlanGenerationConfig,
     field_name: str,
-    default: Any,
-) -> Any:
+    default: object,
+) -> object:
     return get_config_value(
         f"trading_plan_generation.{field_name}",
         getattr(cfg, field_name, default),
@@ -303,7 +345,7 @@ def _get_trading_plan_config_value(
 
 
 def _get_trading_plan_float_config(
-    get_config_value: Any,
+    get_config_value: ConfigValueGetter,
     cfg: TradingPlanGenerationConfig,
     field_name: str,
     default: float,
@@ -319,7 +361,7 @@ def _get_trading_plan_float_config(
 
 
 def _get_trading_plan_int_config(
-    get_config_value: Any,
+    get_config_value: ConfigValueGetter,
     cfg: TradingPlanGenerationConfig,
     field_name: str,
     default: int,
@@ -335,7 +377,7 @@ def _get_trading_plan_int_config(
 
 
 def _get_trading_plan_bool_config(
-    get_config_value: Any,
+    get_config_value: ConfigValueGetter,
     cfg: TradingPlanGenerationConfig,
     field_name: str,
     default: bool,
@@ -348,7 +390,7 @@ def _get_trading_plan_bool_config(
 
 
 def resolve_rl_serving_readonly_candidate_shadow_field_from_ssot(
-    get_config_value: Any,
+    get_config_value: ConfigValueGetter,
     cfg: TradingPlanGenerationConfig,
 ) -> tuple[str, dict[str, object]]:
     explicit_value = get_config_value(
@@ -531,16 +573,17 @@ def _try_build_trading_plan_generation_config_from_ssot() -> TradingPlanGenerati
 
 
 def build_trading_plan_generation_config_with_overrides(
-    **overrides: Any,
+    **overrides: object,
 ) -> TradingPlanGenerationConfig:
     """Build config from SSOT base, then apply explicit overrides."""
     base_cfg = _try_build_trading_plan_generation_config_from_ssot()
     if not overrides:
         return base_cfg
-    return replace(base_cfg, **overrides)
+    replace_config: Callable[..., TradingPlanGenerationConfig] = replace
+    return replace_config(base_cfg, **overrides)
 
 
-def get_unified_data_manager() -> Any:
+def get_unified_data_manager() -> object:
     """Return the UnifiedDataManager via the canonical SSOT entrypoint.
 
     Note: call through the module attribute so tests can patch
@@ -577,7 +620,7 @@ def compute_auto_exclusions_for_snapshot(
     snapshot: Mapping[str, object],
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    data_manager: Any | None,
+    data_manager: object | None,
 ) -> tuple[set[str], dict[str, object]]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
@@ -710,11 +753,12 @@ def try_load_paper_active_trading_policy_override() -> tuple[dict[str, object] |
     return dict(override) if isinstance(override, Mapping) else None, source
 
 
-def predict_trader_rl_target_rows(**kwargs: Any) -> JsonDict:
+def predict_trader_rl_target_rows(**kwargs: object) -> JsonDict:
     """Thin wrapper: keep RL serving prediction patch surface in this canonical module."""
     from zservices.training.rl_serving_runtime import predict_trader_rl_target_rows
 
-    result = predict_trader_rl_target_rows(**kwargs)
+    predict_rows: Callable[..., object] = predict_trader_rl_target_rows
+    result = predict_rows(**kwargs)
     return dict(result) if isinstance(result, Mapping) else {}
 
 
@@ -857,11 +901,11 @@ def load_trader_weights_from_offline_eval(
 
 def _try_attach_sector_features_best_effort(
     *,
-    data_manager: Any,
+    data_manager: object,
     symbol: str,
     end_date: str,
-    df: Any,
-) -> Any:
+    df: pd.DataFrame,
+) -> pd.DataFrame:
     if df is None or getattr(df, "empty", True):
         return df
     try:
@@ -910,10 +954,10 @@ def _try_attach_sector_features_best_effort(
 
 def _try_attach_cyq_features_best_effort(
     *,
-    data_manager: Any,
+    data_manager: object,
     symbol: str,
-    df: Any,
-) -> Any:
+    df: pd.DataFrame,
+) -> pd.DataFrame:
     if df is None or getattr(df, "empty", True):
         return df
     try:
@@ -928,13 +972,16 @@ def _try_attach_cyq_features_best_effort(
         if all(col in columns for col in required_cols):
             return df
 
-        from zservices.providers.cyq_feature_provider import CyqFeatureProvider
+        from zservices.providers.cyq_feature_provider import (
+            CyqFeatureProvider,
+            CyqPerfDataManagerLike,
+        )
 
         base_df = df
         overlapping = [col for col in required_cols if col in columns]
         if overlapping:
             base_df = df.drop(columns=overlapping, errors="ignore")
-        provider = CyqFeatureProvider(data_manager)
+        provider = CyqFeatureProvider(cast(CyqPerfDataManagerLike, data_manager))
         enriched = provider.attach_cyq_features_to_stock_df(
             stock_df=base_df,
             symbol=str(symbol),
@@ -948,11 +995,11 @@ def _try_attach_cyq_features_best_effort(
 
 def try_load_local_ohlcv(
     *,
-    data_manager: Any,
+    data_manager: object,
     symbol: str,
     start_date: str,
     end_date: str,
-) -> Any | None:
+) -> pd.DataFrame | None:
     try:
         cached = _get_cached_local_ohlcv(
             data_manager=data_manager,
@@ -962,7 +1009,7 @@ def try_load_local_ohlcv(
         )
         if cached is not None and not cached.empty:
             return cached
-        df = data_manager.get_stock_data(
+        df = cast(_LocalStockDataManagerLike, data_manager).get_stock_data(
             str(symbol),
             start_date=str(start_date),
             end_date=str(end_date),
@@ -996,7 +1043,7 @@ def try_load_local_ohlcv(
 
 def try_get_last_close_price(
     *,
-    data_manager: Any | None,
+    data_manager: object | None,
     symbol: str,
     as_of_date: str,
     lookback_days: int = 30,
@@ -1035,7 +1082,7 @@ def build_portfolio_snapshot(
     *,
     cfg: TradingPlanGenerationConfig,
     as_of_date: str,
-    account_config: Any | None,
+    account_config: object | None,
 ) -> tuple[JsonDict, dict[str, float], JsonDict]:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
@@ -1123,7 +1170,7 @@ def try_extract_df_max_date_yyyymmdd(df: object) -> str | None:
 
 def compute_local_ohlcv_freshness(
     *,
-    data_manager: Any | None,
+    data_manager: object | None,
     symbols: list[str],
     as_of_date: str,
     lookback_days: int,
@@ -1187,7 +1234,7 @@ def estimate_trading_days_per_year(*, as_of_date: str) -> tuple[int | None, Json
 
 def compute_local_volatility_evidence(
     *,
-    data_manager: Any | None,
+    data_manager: object | None,
     symbols: list[str],
     as_of_date: str,
     lookback_days: int,
@@ -1379,7 +1426,7 @@ def _build_trader_signals_from_stock_selection_snapshot(
     trader_type: str,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    data_manager: Any | None,
+    data_manager: object | None,
     history_cache: dict[str, object],
     plan_inputs: Mapping[str, object] | None = None,
     account_config: Mapping[str, object] | None = None,
@@ -1642,7 +1689,7 @@ def build_trader_signals_from_stock_selection_snapshot(
     trader_type: str,
     as_of_date: str,
     cfg: TradingPlanGenerationConfig,
-    data_manager: Any | None,
+    data_manager: object | None,
     history_cache: dict[str, object],
     plan_inputs: Mapping[str, object] | None = None,
     account_config: Mapping[str, object] | None = None,
@@ -1684,7 +1731,7 @@ def generate_trading_plan_for_date(
     *,
     as_of_date: str,
     trader_types: list[str] | None,
-    account_config: Any | None,
+    account_config: object | None,
     output_dir: str,
     plan_inputs: Mapping[str, object] | None,
     config: TradingPlanGenerationConfig | None = None,

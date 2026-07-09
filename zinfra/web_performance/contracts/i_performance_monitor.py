@@ -8,7 +8,8 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class MetricType(Enum):
@@ -117,7 +118,7 @@ class IPerformanceMonitor(ABC):
     @abstractmethod
     def get_metric_summary(
         self, name: str, start_time: datetime | None = None, end_time: datetime | None = None
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """获取指标摘要"""
 
     @abstractmethod
@@ -156,7 +157,7 @@ class IPerformanceMonitor(ABC):
     @abstractmethod
     def generate_report(
         self, start_time: datetime | None = None, end_time: datetime | None = None
-    ) -> dict[str, Any] | Awaitable[dict[str, Any]]:
+    ) -> JsonDict | Awaitable[JsonDict]:
         """生成性能报告"""
 
     @abstractmethod
@@ -172,7 +173,7 @@ class IPerformanceMonitor(ABC):
     def register_custom_collector(
         self,
         name: str,
-        collector: Callable[[], dict[str, Any]],
+        collector: Callable[[], JsonDict],
         interval: float | None = None,
     ) -> Awaitable[bool] | bool:
         """注册自定义指标收集器"""

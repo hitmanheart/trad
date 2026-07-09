@@ -6,8 +6,8 @@
 """
 
 import logging
+from collections.abc import Mapping
 from threading import RLock
-from typing import Any
 
 from share.interfaces.i_data_manager_factory import IDataManagerFactory
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
@@ -19,11 +19,14 @@ def _as_optional_str(value: object, field_name: str) -> str | None:
     raise TypeError(f"{field_name} must be str | None")
 
 
-def _as_optional_config(value: object) -> dict[str, Any] | None:
+FactoryConfig = dict[str, object]
+
+
+def _as_optional_config(value: object) -> FactoryConfig | None:
     if value is None:
         return None
     if not isinstance(value, dict):
-        raise TypeError("config must be dict[str, Any] | None")
+        raise TypeError("config must be dict[str, object] | None")
     return dict(value)
 
 
@@ -50,7 +53,7 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
     _creating = False
     _creation_lock = RLock()
 
-    def __init__(self, config: dict[str, Any] | None = None, logger: logging.Logger | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None, logger: logging.Logger | None = None) -> None:
         """初始化工厂
 
         Args:
@@ -59,12 +62,12 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
 
         """
         self._name = self.__class__.__name__
-        self._config = config or {}
+        self._config: FactoryConfig = dict(config or {})
         self.logger = self._logger
         self.logger.info("初始化%s", self.__class__.__name__)
 
     @property
-    def config(self) -> dict[str, Any]:
+    def config(self) -> FactoryConfig:
         """获取工厂配置副本。"""
         return self._config.copy()
 
@@ -78,7 +81,7 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
         base_path: str | None = None,
         cache_dir: str | None = None,
         data_loader: object = None,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: object | None = None,
         logger: object | None = None,
         **kwargs: object,
@@ -188,7 +191,7 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
         base_path: str | None = None,
         cache_dir: str | None = None,
         data_loader: object = None,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: object | None = None,
         logger: object | None = None,
         **kwargs: object,
@@ -209,7 +212,7 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
             base_path=base_path,
             cache_dir=cache_dir,
             data_loader=data_loader,
-            config=config or {},
+            config=dict(config or {}),
             config_manager=config_manager,
             logger=logger,
             **kwargs,

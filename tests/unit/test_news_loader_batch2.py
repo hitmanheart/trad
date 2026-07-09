@@ -7,26 +7,25 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 import pandas as pd
 import pytest
 
 from news.loaders.baidu_economic_loader import BaiduEconomicLoader
-from news.loaders.base_news_loader import BaseNewsLoader
+from news.loaders.base_news_loader import BaseNewsLoader, NewsRows
 from news.loaders.eastmoney_news_loader import EastMoneyNewsLoader
 
 
 class _DummyLoader(BaseNewsLoader):
-    def fetch_news_data(self, **kwargs: Any) -> list[dict[str, Any]]:
+    def fetch_news_data(self, **kwargs: object) -> NewsRows:
         return []
 
     def fetch_latest_news(
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
-    ) -> list[dict[str, Any]]:
+        **kwargs: object,
+    ) -> NewsRows:
         return []
 
 
@@ -40,6 +39,12 @@ def test_base_news_loader_validate_news_data_logs_warning_for_missing_required_f
 
     assert out == []
     assert "新闻数据缺少必需字段:" in caplog.text
+
+
+def test_base_news_loader_annotations_are_not_open_any() -> None:
+    assert BaseNewsLoader.fetch_news_data.__annotations__["return"] == NewsRows
+    assert BaseNewsLoader.fetch_latest_news.__annotations__["return"] == NewsRows
+    assert BaseNewsLoader.validate_news_data.__annotations__["return"] == NewsRows
 
 
 def test_baidu_economic_loader_logs_error_and_falls_back_on_failure(

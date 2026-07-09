@@ -6,10 +6,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any, SupportsFloat, SupportsIndex
+from collections.abc import Callable, Mapping
+from typing import Protocol, SupportsFloat, SupportsIndex, TypeVar
 
 JsonDict = dict[str, object]
+_RiskEnvT = TypeVar("_RiskEnvT", bound="_RuntimeRiskEnvLike")
+
+
+class _RuntimeRiskEnvLike(Protocol):
+    risk_manager: object | None
+    risk_params: JsonDict
+    risk_manager_runtime_state_status: str
+    risk_manager_runtime_state_error: object | None
+    _seat_runtime_risk_meta: JsonDict
+
+
+RuntimeRiskMetadataBuilder = Callable[..., Mapping[str, object]]
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -30,7 +42,7 @@ def _float_or_default(value: object, default: float) -> float:
 
 def resolve_runtime_risk_params(
     *,
-    risk_manager: Any,
+    risk_manager: object,
     trader_id: str,
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> tuple[JsonDict, JsonDict]:
@@ -55,7 +67,7 @@ def resolve_runtime_risk_params(
     return dict(latest_risk_params), {"status": "updated", "error": None}
 
 
-def get_symbol_asset_risk_params(*, risk_manager: Any, symbol: str) -> JsonDict:
+def get_symbol_asset_risk_params(*, risk_manager: object, symbol: str) -> JsonDict:
     raw_asset_specific_risk = getattr(risk_manager, "asset_specific_risk", {})
     if not isinstance(raw_asset_specific_risk, Mapping):
         return {}
@@ -65,7 +77,7 @@ def get_symbol_asset_risk_params(*, risk_manager: Any, symbol: str) -> JsonDict:
 
 def resolve_symbol_risk_threshold(
     *,
-    risk_manager: Any,
+    risk_manager: object,
     symbol: str,
     env_risk_params: Mapping[str, object],
     key: str,
@@ -83,13 +95,13 @@ def resolve_symbol_risk_threshold(
 
 def refresh_symbol_env_runtime_state(
     *,
-    env: Any,
-    risk_manager: Any,
+    env: _RiskEnvT,
+    risk_manager: object,
     trader_id: str,
     risk_params_override: Mapping[str, object],
     diagnostic_exceptions: tuple[type[BaseException], ...],
-    build_runtime_risk_metadata_view_fn: Any,
-) -> Any:
+    build_runtime_risk_metadata_view_fn: RuntimeRiskMetadataBuilder,
+) -> _RiskEnvT:
     env.risk_manager = risk_manager
     latest_risk_params, runtime_diag = resolve_runtime_risk_params(
         risk_manager=risk_manager,
@@ -102,7 +114,7 @@ def refresh_symbol_env_runtime_state(
     missing_threshold_keys = [
         str(key)
         for key in required_threshold_keys
-        if float(env.risk_params.get(str(key)) or 0.0) <= 0.0
+        if _float_or_default(env.risk_params.get(str(key)), 0.0) <= 0.0
     ]
     if missing_threshold_keys:
         prev_error = runtime_diag.get("error")
@@ -114,9 +126,11 @@ def refresh_symbol_env_runtime_state(
         }
     env.risk_manager_runtime_state_status = str(runtime_diag.get("status") or "unknown")
     env.risk_manager_runtime_state_error = runtime_diag.get("error")
-    env._seat_runtime_risk_meta = build_runtime_risk_metadata_view_fn(
-        risk_params=dict(env.risk_params),
-        runtime_state_status=env.risk_manager_runtime_state_status,
-        runtime_state_error=env.risk_manager_runtime_state_error,
+    env._seat_runtime_risk_meta = _dict_or_empty(
+        build_runtime_risk_metadata_view_fn(
+            risk_params=dict(env.risk_params),
+            runtime_state_status=env.risk_manager_runtime_state_status,
+            runtime_state_error=env.risk_manager_runtime_state_error,
+        )
     )
     return env

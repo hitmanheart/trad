@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, cast
 
 import pandas as pd
 
@@ -38,9 +39,47 @@ LANE_SELECTOR_BEST_EFFORT_EXCEPTIONS = (
     FloatingPointError,
     OverflowError,
 )
+JsonDict = dict[str, object]
+AnalysisPayload = Mapping[str, object]
+LaneScoreRow = dict[str, object]
+LaneDiagnostics = dict[str, object]
 
 
-def _safe_get_daily_basic_local_feature(row: Any, name: str) -> float | None:
+def _dict_value(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    if value is None:
+        return default
+    try:
+        return float(cast(str | int | float, value))
+    except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
+        return default
+
+
+def _int_value(value: object, default: int = 0) -> int:
+    if value is None:
+        return default
+    try:
+        return int(cast(str | int | float, value))
+    except LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS:
+        return default
+
+
+def _required_float_value(value: object) -> float:
+    return float(cast(str | int | float, value))
+
+
+def _score_value(row: Mapping[str, object]) -> float:
+    return _float_value(row.get("score"), default=0.0)
+
+
+def _symbol_value(row: Mapping[str, object]) -> str:
+    return str(row.get("symbol") or "")
+
+
+def _safe_get_daily_basic_local_feature(row: object, name: str) -> float | None:
     if row is None or not hasattr(row, "get"):
         return None
     try:
@@ -55,9 +94,9 @@ def _safe_get_daily_basic_local_feature(row: Any, name: str) -> float | None:
 def _build_stable_daily_basic_score_row(
     *,
     symbol: str,
-    analysis: dict[str, Any],
-    feat_row: Any,
-) -> dict[str, Any] | None:
+    analysis: AnalysisPayload,
+    feat_row: object,
+) -> LaneScoreRow | None:
     avg_amount_60d = _safe_get_daily_basic_local_feature(feat_row, "avg_amount_60d")
     close_latest = _safe_get_daily_basic_local_feature(feat_row, "close_latest")
     vol_20d = _safe_get_daily_basic_local_feature(feat_row, "volatility_20d")
@@ -69,7 +108,7 @@ def _build_stable_daily_basic_score_row(
         return None
 
     bonus_score = 0.0
-    advanced_val = analysis.get("advanced_valuation", {}) or {}
+    advanced_val = _dict_value(analysis.get("advanced_valuation"))
     dividend_rating = advanced_val.get("dividend_rating", "unknown")
     if dividend_rating == "high":
         bonus_score += 5.0
@@ -82,7 +121,7 @@ def _build_stable_daily_basic_score_row(
     if float_mv_billion is not None and float_mv_billion > 0:
         bonus_score += min(float_mv_billion / 200.0, 1.0) * 2.0
 
-    comp = float(analysis.get("comprehensive_score", 0.0) or 0.0)
+    comp = _float_value(analysis.get("comprehensive_score"), default=0.0)
     final_score = comp + float(bonus_score)
     return {
         "symbol": symbol,
@@ -101,16 +140,16 @@ def _build_stable_daily_basic_score_row(
 def _build_stable_comprehensive_score_row(
     *,
     symbol: str,
-    analysis: dict[str, Any],
-) -> dict[str, Any] | None:
-    scores = analysis.get("scores", {})
-    ratings = analysis.get("ratings", {})
-    risk_assessment = analysis.get("risk_assessment", {})
+    analysis: AnalysisPayload,
+) -> LaneScoreRow | None:
+    scores = _dict_value(analysis.get("scores"))
+    ratings = _dict_value(analysis.get("ratings"))
+    risk_assessment = _dict_value(analysis.get("risk_assessment"))
 
-    health_score = scores.get("health", 0)
-    health_rating = ratings.get("health", "D")
-    profitability_rating = ratings.get("profitability", "D")
-    risk_level = risk_assessment.get("risk_level", "high")
+    health_score = _float_value(scores.get("health"), default=0.0)
+    health_rating = str(ratings.get("health", "D"))
+    profitability_rating = str(ratings.get("profitability", "D"))
+    risk_level = str(risk_assessment.get("risk_level", "high"))
 
     is_stable = (
         (health_score > 80 or health_rating in ["A+", "A"])
@@ -120,24 +159,25 @@ def _build_stable_comprehensive_score_row(
     if not is_stable:
         return None
 
-    bonus_score = 0
+    bonus_score = 0.0
     if health_rating == "A+":
         bonus_score += 5
     if profitability_rating == "A+":
         bonus_score += 5
 
-    advanced_val = analysis.get("advanced_valuation", {})
+    advanced_val = _dict_value(analysis.get("advanced_valuation"))
     dividend_rating = advanced_val.get("dividend_rating", "low")
     if dividend_rating == "high":
         bonus_score += 5
     elif dividend_rating == "medium":
         bonus_score += 2
 
-    final_score = analysis["comprehensive_score"] + bonus_score
+    comprehensive_score = _required_float_value(analysis["comprehensive_score"])
+    final_score = comprehensive_score + bonus_score
     return {
         "symbol": symbol,
         "score": final_score,
-        "comprehensive_score": analysis["comprehensive_score"],
+        "comprehensive_score": comprehensive_score,
         "rating": analysis["rating"],
         "health_score": health_score,
         "health_rating": health_rating,
@@ -172,32 +212,34 @@ def _safe_get_trend_local_return_bonus(local_feats: pd.DataFrame, symbol: str) -
 def _build_trend_score_row(
     *,
     symbol: str,
-    analysis: dict[str, Any],
+    analysis: AnalysisPayload,
     growth_score: float,
     data_mode: str,
     rsi: float,
     ma_trend: str,
     local_feats: pd.DataFrame,
-) -> dict[str, Any]:
+) -> LaneScoreRow:
     bonus_score = 0.0
     if data_mode != "daily_basic" and growth_score > 80:
         bonus_score += 5
 
-    advanced_val = analysis.get("advanced_valuation", {})
+    advanced_val = _dict_value(analysis.get("advanced_valuation"))
     peg = advanced_val.get("peg")
     peg_rating = advanced_val.get("peg_rating", "N/A")
-    if peg is not None and peg < 2.0:
+    peg_value = _float_value(peg, default=float("nan"))
+    if peg is not None and math.isfinite(peg_value) and peg_value < 2.0:
         bonus_score += 5
 
     if rsi > 60:
         bonus_score += 3
 
     bonus_score += _safe_get_trend_local_return_bonus(local_feats, symbol)
-    final_score = analysis["comprehensive_score"] + bonus_score
+    comprehensive_score = _required_float_value(analysis["comprehensive_score"])
+    final_score = comprehensive_score + bonus_score
     return {
         "symbol": symbol,
         "score": final_score,
-        "comprehensive_score": analysis["comprehensive_score"],
+        "comprehensive_score": comprehensive_score,
         "rating": analysis["rating"],
         "growth_score": growth_score,
         "peg": peg,
@@ -211,25 +253,26 @@ def _build_trend_score_row(
 def _build_opportunistic_score_row(
     *,
     symbol: str,
-    analysis: dict[str, Any],
+    analysis: AnalysisPayload,
     data_mode: str,
-) -> dict[str, Any]:
-    advanced_val = analysis.get("advanced_valuation", {})
+) -> LaneScoreRow:
+    advanced_val = _dict_value(analysis.get("advanced_valuation"))
     peg = advanced_val.get("peg")
     peg_rating = advanced_val.get("peg_rating", "N/A")
     ev_rating = advanced_val.get("ev_ebitda_rating", "N/A")
 
-    bonus_score = 0
+    bonus_score = 0.0
     if peg_rating == "undervalued":
         bonus_score += 10
     if ev_rating == "undervalued":
         bonus_score += 10
 
-    final_score = analysis["comprehensive_score"] + bonus_score
+    comprehensive_score = _required_float_value(analysis["comprehensive_score"])
+    final_score = comprehensive_score + bonus_score
     return {
         "symbol": symbol,
         "score": final_score,
-        "comprehensive_score": analysis["comprehensive_score"],
+        "comprehensive_score": comprehensive_score,
         "rating": analysis["rating"],
         "peg": peg,
         "peg_rating": peg_rating,
@@ -244,7 +287,7 @@ def _build_lane_pending_diagnostics(
     stock_pool_size: int,
     scored_count: int,
     offline_mode: bool,
-) -> dict[str, Any]:
+) -> LaneDiagnostics:
     return {
         "mode": "traditional",
         "selection_kind": str(selection_kind),
@@ -256,7 +299,7 @@ def _build_lane_pending_diagnostics(
 
 
 def _resolve_lane_data_mode(
-    *, analysis: dict[str, Any], offline_mode: bool
+    *, analysis: AnalysisPayload, offline_mode: bool
 ) -> str:
     return str(
         analysis.get("data_mode")
@@ -275,15 +318,15 @@ def _normalize_local_market_features(local_feats: pd.DataFrame) -> pd.DataFrame:
 def _finalize_traditional_lane_selection(
     self: StockSelector,
     *,
-    stock_scores: list[dict[str, Any]],
+    stock_scores: list[LaneScoreRow],
     selection_kind: str,
     as_of_yyyymmdd: str,
     stock_pool_size: int,
     offline_mode: bool,
 ) -> list[str]:
-    stock_scores.sort(key=lambda x: x["score"], reverse=True)
-    selected_stocks = [item["symbol"] for item in stock_scores[:20]]
-    self._pending_scores = [float(item["score"]) for item in stock_scores[: len(selected_stocks)]]
+    stock_scores.sort(key=_score_value, reverse=True)
+    selected_stocks = [_symbol_value(item) for item in stock_scores[:20]]
+    self._pending_scores = [_score_value(item) for item in stock_scores[: len(selected_stocks)]]
     self._pending_diagnostics = _build_lane_pending_diagnostics(
         selection_kind=selection_kind,
         as_of_yyyymmdd=str(as_of_yyyymmdd),
@@ -298,10 +341,10 @@ def _finalize_traditional_lane_selection(
 def _build_stable_lane_score_row(
     *,
     symbol: str,
-    analysis: dict[str, Any],
+    analysis: AnalysisPayload,
     data_mode: str,
     local_feats: pd.DataFrame,
-) -> dict[str, Any] | None:
+) -> LaneScoreRow | None:
     if data_mode == "daily_basic":
         feat_row = None
         if (
@@ -326,13 +369,13 @@ def _build_trend_lane_score_row(
     self: StockSelector,
     *,
     symbol: str,
-    analysis: dict[str, Any],
+    analysis: AnalysisPayload,
     data_mode: str,
     local_feats: pd.DataFrame,
     trace_id: str | None = None,
-) -> dict[str, Any] | None:
-    scores = analysis.get("scores", {})
-    growth_score = scores.get("growth", 0)
+) -> LaneScoreRow | None:
+    scores = _dict_value(analysis.get("scores"))
+    growth_score = _float_value(scores.get("growth"), default=0.0)
 
     if data_mode != "daily_basic" and growth_score <= 70:
         logger.debug(
@@ -345,9 +388,9 @@ def _build_trend_lane_score_row(
 
     try:
         indicators = self._get_basic_technical_indicators(symbol)
-        rsi = indicators.get("rsi", 50)
-        macd_signal = indicators.get("macd_signal", 0)
-        ma_trend = indicators.get("ma_trend", "neutral")
+        rsi = _float_value(indicators.get("rsi"), default=50.0)
+        macd_signal = _float_value(indicators.get("macd_signal"), default=0.0)
+        ma_trend = str(indicators.get("ma_trend", "neutral"))
         tech_confirmed = 30 < rsi < 70 and macd_signal > 0 and ma_trend == "up"
 
         if not tech_confirmed:
@@ -369,8 +412,8 @@ def _build_trend_lane_score_row(
         analysis=analysis,
         growth_score=growth_score,
         data_mode=data_mode,
-        rsi=float(rsi),
-        ma_trend=str(ma_trend),
+        rsi=rsi,
+        ma_trend=ma_trend,
         local_feats=local_feats,
     )
 
@@ -384,8 +427,8 @@ def _build_explorer_soft_fundamental_entry(
     try:
         ti = self._get_basic_technical_indicators(str(symbol))
         ma_trend = str(ti.get("ma_trend") or "")
-        rsi = float(ti.get("rsi", 50.0) or 50.0)
-        macd_sig = float(ti.get("macd_signal", 0.0) or 0.0)
+        rsi = _float_value(ti.get("rsi"), default=50.0)
+        macd_sig = _float_value(ti.get("macd_signal"), default=0.0)
     except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:
         return None
 
@@ -421,7 +464,7 @@ def _build_explorer_soft_fundamental_entry(
 def _select_explorer_stocks(
     self: StockSelector,
     *,
-    market_env: dict[str, Any],
+    market_env: Mapping[str, object],
     market_data: pd.DataFrame,
     trace_id: str,
 ) -> list[str]:
@@ -449,11 +492,11 @@ def _select_explorer_stocks(
         return []
 
     try:
-        min_score = float(self.config.get("explorer_min_score", 60.0) or 60.0)
+        min_score = _float_value(self.config.get("explorer_min_score"), default=60.0)
     except LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS:  # noqa: BLE001
         min_score = 60.0
     try:
-        candidate_limit = int(self.config.get("explorer_candidate_limit", 200) or 200)
+        candidate_limit = _int_value(self.config.get("explorer_candidate_limit"), default=200)
     except LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS:  # noqa: BLE001
         candidate_limit = 200
     candidate_limit = max(20, candidate_limit)
@@ -489,7 +532,7 @@ def _select_explorer_stocks(
             continue
 
         try:
-            score = float(analysis.get("comprehensive_score", 0.0) or 0.0)
+            score = _float_value(analysis.get("comprehensive_score"), default=0.0)
         except LANE_SELECTOR_READONLY_NUMERIC_EXCEPTIONS:  # noqa: BLE001
             drop_reasons["fundamental_non_finite"] = drop_reasons.get(
                 "fundamental_non_finite", 0
@@ -540,7 +583,7 @@ def _select_explorer_stocks(
         return []
 
     try:
-        top_n = int(self.config.get("explorer_top_n", 20) or 20)
+        top_n = _int_value(self.config.get("explorer_top_n"), default=20)
     except LANE_SELECTOR_CONFIG_PARSE_EXCEPTIONS:  # noqa: BLE001
         top_n = 20
     top_n = max(20, top_n)
@@ -554,8 +597,8 @@ def _select_explorer_stocks(
         try:
             ti = self._get_basic_technical_indicators(str(sym))
             ma_trend = str(ti.get("ma_trend") or "")
-            rsi = float(ti.get("rsi", 50.0) or 50.0)
-            macd_sig = float(ti.get("macd_signal", 0.0) or 0.0)
+            rsi = _float_value(ti.get("rsi"), default=50.0)
+            macd_sig = _float_value(ti.get("macd_signal"), default=0.0)
 
             if ma_trend == "up":
                 bonus += 2.0
@@ -606,7 +649,7 @@ def _select_explorer_stocks(
 
 def _select_stable_stocks(
     self: StockSelector,
-    market_env: dict[str, Any],
+    market_env: Mapping[str, object],
     trace_id: str | None = None,
 ) -> list[str]:
     """选择稳健型股票（增强版：使用综合财务分析）"""
@@ -657,10 +700,13 @@ def _select_stable_stocks(
                 )
                 if score_row is None:
                     if data_mode != "daily_basic":
-                        health_score = (analysis.get("scores", {}) or {}).get("health", 0)
-                        health_rating = (analysis.get("ratings", {}) or {}).get("health", "D")
-                        profitability_rating = (analysis.get("ratings", {}) or {}).get("profitability", "D")
-                        risk_level = (analysis.get("risk_assessment", {}) or {}).get("risk_level", "high")
+                        scores = _dict_value(analysis.get("scores"))
+                        ratings = _dict_value(analysis.get("ratings"))
+                        risk_assessment = _dict_value(analysis.get("risk_assessment"))
+                        health_score = _float_value(scores.get("health"), default=0.0)
+                        health_rating = str(ratings.get("health", "D"))
+                        profitability_rating = str(ratings.get("profitability", "D"))
+                        risk_level = str(risk_assessment.get("risk_level", "high"))
                         logger.debug(
                             "[%s] 不符合稳健型标准 - 健康:%.1f/%s, 盈利:%s, 风险:%s [trace_id=%s]",
                             symbol,
@@ -717,7 +763,7 @@ def _select_stable_stocks(
 
 def _select_trend_stocks(
     self: StockSelector,
-    market_env: dict[str, Any],
+    market_env: Mapping[str, object],
     trace_id: str | None = None,
 ) -> list[str]:
     """选择趋势型股票（增强版：使用综合财务分析+技术指标）"""
@@ -810,7 +856,7 @@ def _select_trend_stocks(
 
 def _select_opportunistic_stocks(
     self: StockSelector,
-    market_env: dict[str, Any],
+    market_env: Mapping[str, object],
     trace_id: str | None = None,
 ) -> list[str]:
     """选择机会型股票（增强版：使用综合财务分析）"""

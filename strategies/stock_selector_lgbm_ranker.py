@@ -9,9 +9,10 @@
 from __future__ import annotations
 
 import pickle
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from pathlib import Path
-from typing import Any, Protocol, TypeGuard
+from typing import Protocol, TypeGuard, cast
 
 import numpy as np
 import pandas as pd
@@ -122,10 +123,16 @@ LGBM_RANKER_RAW_DATA_LOAD_EXCEPTIONS = (
     ValueError,
 )
 LGBM_RANKER_MODEL_PREDICT_EXCEPTIONS = (AttributeError, RuntimeError, TypeError, ValueError)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class _StockDataManagerProtocol(Protocol):
     def get_stock_data(self, symbol: str, start_date: str, end_date: str) -> pd.DataFrame: ...
+
+
+class _PredictModelProtocol(Protocol):
+    def predict(self, data: object) -> Iterable[object]: ...
 
 
 class _LocalLoaderProtocol(Protocol):
@@ -144,28 +151,28 @@ class _SectorFeatureRowProtocol(Protocol):
 
 
 class _StyleFitShadowAdapterProtocol(Protocol):
-    def load_current(self, *, runtime_dir: Path | None = None) -> dict[str, Any]:
+    def load_current(self, *, runtime_dir: Path | None = None) -> JsonDict:
         ...
 
     def predict(
         self,
         *,
-        shadow_models: dict[str, Any],
+        shadow_models: Mapping[str, object],
         trader_type: str,
         symbol: str,
         as_of_date: str,
-    ) -> dict[str, Any] | None:
+    ) -> JsonDict | None:
         ...
 
     def predict_from_ohlcv(
         self,
         *,
-        shadow_models: dict[str, Any],
+        shadow_models: Mapping[str, object],
         trader_type: str,
         symbol: str,
         as_of_date: str,
         ohlcv_df: pd.DataFrame,
-    ) -> dict[str, Any] | None:
+    ) -> JsonDict | None:
         ...
 
 
@@ -176,7 +183,7 @@ class _SectorFeatureAdapterProtocol(Protocol):
     def warmup_day(self, *, provider: object, as_of_date: str) -> None:
         ...
 
-    def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> dict[str, Any]:
+    def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> JsonDict:
         ...
 
     def get_stock_sector_features(
@@ -196,7 +203,7 @@ class _MarketEnvDailyFactsAdapterProtocol(Protocol):
         as_of_date: str,
         index_symbol: str,
         lookback_days: int,
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
+    ) -> tuple[JsonDict, JsonDict]:
         ...
 
 
@@ -204,12 +211,12 @@ class _StockBehaviorAdapterProtocol(Protocol):
     def create_provider(self) -> object | None:
         ...
 
-    def get_stock_behavior_row(self, *, provider: object, symbol: str, as_of_date: str) -> dict[str, Any]:
+    def get_stock_behavior_row(self, *, provider: object, symbol: str, as_of_date: str) -> JsonDict:
         ...
 
 
 class _StructureIntentAdapterProtocol(Protocol):
-    def build_row_from_ohlcv(self, *, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, Any]:
+    def build_row_from_ohlcv(self, *, ohlcv_df: pd.DataFrame, as_of_date: str) -> JsonDict:
         ...
 
 
@@ -222,28 +229,28 @@ class LGBMRankerRuntimeAdapters(Protocol):
 
 
 class _NullStyleFitShadowAdapter:
-    def load_current(self, *, runtime_dir: Path | None = None) -> dict[str, Any]:
+    def load_current(self, *, runtime_dir: Path | None = None) -> JsonDict:
         return {"status": "adapter_not_configured", "models": {}, "errors": {}}
 
     def predict(
         self,
         *,
-        shadow_models: dict[str, Any],
+        shadow_models: Mapping[str, object],
         trader_type: str,
         symbol: str,
         as_of_date: str,
-    ) -> dict[str, Any] | None:
+    ) -> JsonDict | None:
         return None
 
     def predict_from_ohlcv(
         self,
         *,
-        shadow_models: dict[str, Any],
+        shadow_models: Mapping[str, object],
         trader_type: str,
         symbol: str,
         as_of_date: str,
         ohlcv_df: pd.DataFrame,
-    ) -> dict[str, Any] | None:
+    ) -> JsonDict | None:
         return None
 
 
@@ -254,7 +261,7 @@ class _NullSectorFeatureAdapter:
     def warmup_day(self, *, provider: object, as_of_date: str) -> None:
         return None
 
-    def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> dict[str, Any]:
+    def build_summary_row(self, *, provider: object, as_of_yyyymmdd: str) -> JsonDict:
         return {}
 
     def get_stock_sector_features(
@@ -274,7 +281,7 @@ class _NullMarketEnvDailyFactsAdapter:
         as_of_date: str,
         index_symbol: str,
         lookback_days: int,
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
+    ) -> tuple[JsonDict, JsonDict]:
         return {}, {"status": "adapter_not_configured"}
 
 
@@ -282,12 +289,12 @@ class _NullStockBehaviorAdapter:
     def create_provider(self) -> object | None:
         return None
 
-    def get_stock_behavior_row(self, *, provider: object, symbol: str, as_of_date: str) -> dict[str, Any]:
+    def get_stock_behavior_row(self, *, provider: object, symbol: str, as_of_date: str) -> JsonDict:
         return {}
 
 
 class _NullStructureIntentAdapter:
-    def build_row_from_ohlcv(self, *, ohlcv_df: pd.DataFrame, as_of_date: str) -> dict[str, Any]:
+    def build_row_from_ohlcv(self, *, ohlcv_df: pd.DataFrame, as_of_date: str) -> JsonDict:
         return {}
 
 
@@ -308,7 +315,7 @@ def _load_current_supervised_style_fit_shadow(
     *,
     runtime_dir: Path | None = None,
     runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     try:
         adapters = runtime_adapters or create_default_lgbm_ranker_runtime_adapters()
         return adapters.style_fit_shadow.load_current(runtime_dir=runtime_dir)
@@ -318,12 +325,12 @@ def _load_current_supervised_style_fit_shadow(
 
 def _predict_current_supervised_style_fit(
     *,
-    shadow_models: dict[str, Any],
+    shadow_models: Mapping[str, object],
     trader_type: str,
     symbol: str,
     as_of_date: str,
     runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     try:
         adapters = runtime_adapters or create_default_lgbm_ranker_runtime_adapters()
         return adapters.style_fit_shadow.predict(
@@ -338,13 +345,13 @@ def _predict_current_supervised_style_fit(
 
 def _predict_current_supervised_style_fit_from_ohlcv(
     *,
-    shadow_models: dict[str, Any],
+    shadow_models: Mapping[str, object],
     trader_type: str,
     symbol: str,
     as_of_date: str,
     ohlcv_df: pd.DataFrame,
     runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     try:
         adapters = runtime_adapters or create_default_lgbm_ranker_runtime_adapters()
         return adapters.style_fit_shadow.predict_from_ohlcv(
@@ -365,13 +372,13 @@ def _nanmean_or_nan(values: list[float]) -> float:
     return float(np.mean(finite))
 
 
-def _clip01(value: float | int | None) -> float | None:
+def _clip01(value: object) -> float | None:
     if value is None:
         return None
-    try:
-        v = float(value)
-    except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
+    parsed = _safe_float_or_none(value)
+    if parsed is None:
         return None
+    v = float(parsed)
     if not np.isfinite(v):
         return None
     return float(np.clip(v, 0.0, 1.0))
@@ -389,6 +396,23 @@ def _safe_float_or_none(value: object) -> float | None:
     return float(v)
 
 
+def _json_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _str_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if isinstance(item, str)]
+
+
+def _positive_int(value: object, default: int) -> int:
+    parsed = _safe_float_or_none(value)
+    if parsed is None:
+        return int(default)
+    return max(1, int(parsed))
+
+
 def _float_or_none(value: object) -> float | None:
     return _safe_float_or_none(value)
 
@@ -402,10 +426,10 @@ def _is_stock_data_manager(value: object) -> TypeGuard[_StockDataManagerProtocol
     return callable(getattr(value, "get_stock_data", None))
 
 
-def _dict_records_by_str_key(raw: object) -> dict[str, dict[str, Any]]:
+def _dict_records_by_str_key(raw: object) -> dict[str, JsonDict]:
     if not isinstance(raw, dict):
         return {}
-    out: dict[str, dict[str, Any]] = {}
+    out: dict[str, JsonDict] = {}
     for key, value in raw.items():
         if isinstance(value, dict):
             out[str(key)] = dict(value)
@@ -423,13 +447,10 @@ def _dict_float_by_str_key(raw: object) -> dict[str, float]:
     return out
 
 
-def _resolve_style_fit_formal_blend_weight(payload: dict[str, Any]) -> float:
+def _resolve_style_fit_formal_blend_weight(payload: Mapping[str, object]) -> float:
     raw = payload.get("style_fit_formal_blend_weight", DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT)
-    try:
-        value = float(raw)
-    except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
-        value = DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT
-    if not np.isfinite(value):
+    value = _safe_float_or_none(raw)
+    if value is None or not np.isfinite(value):
         value = DEFAULT_STYLE_FIT_FORMAL_BLEND_WEIGHT
     return float(np.clip(value, 0.0, MAX_STYLE_FIT_FORMAL_BLEND_WEIGHT))
 
@@ -439,7 +460,7 @@ def _build_structure_intent_row_from_ohlcv(
     ohlcv_df: pd.DataFrame,
     as_of_date: str,
     runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     try:
         adapters = runtime_adapters or create_default_lgbm_ranker_runtime_adapters()
         return adapters.structure_intent.build_row_from_ohlcv(ohlcv_df=ohlcv_df, as_of_date=as_of_date)
@@ -447,7 +468,7 @@ def _build_structure_intent_row_from_ohlcv(
         return {}
 
 
-def resolve_lgbm_ranker_model_path(*, config: dict[str, Any], trader_type: str) -> Path | None:
+def resolve_lgbm_ranker_model_path(*, config: Mapping[str, object], trader_type: str) -> Path | None:
     """Resolve model path for LGBMRanker payload (pickle dict)."""
     raw_path = config.get("lgbm_ranker_model_path")
     if isinstance(raw_path, str) and raw_path.strip():
@@ -488,7 +509,7 @@ def resolve_lgbm_ranker_model_path(*, config: dict[str, Any], trader_type: str) 
     return candidates[0]
 
 
-def load_lgbm_ranker_payload(*, config: dict[str, Any], trader_type: str) -> dict[str, Any] | None:
+def load_lgbm_ranker_payload(*, config: Mapping[str, object], trader_type: str) -> JsonDict | None:
     path = resolve_lgbm_ranker_model_path(config=config, trader_type=trader_type)
     if path is None:
         return None
@@ -515,17 +536,17 @@ def score_candidates_with_lgbm_ranker(
     data_manager: _StockDataManagerProtocol | object,
     candidates: list[str],
     as_of_date: str,
-    payload: dict[str, Any],
+    payload: Mapping[str, object],
     trader_type: str | None = None,
     lookback_days: int = 120,
     runtime_adapters: LGBMRankerRuntimeAdapters | None = None,
-) -> tuple[list[tuple[str, float]], dict[str, Any]]:
+) -> tuple[list[tuple[str, float]], JsonDict]:
     """Score candidates using an LGBMRanker payload.
 
     Returns (scored_sorted, diagnostics).
     """
     feature_set_version, feature_set_version_source = _resolve_feature_set_version_from_payload(payload)
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "mode": "lgbm_ranker",
         "as_of_date": str(as_of_date),
         "candidate_count": int(len(candidates or [])),
@@ -540,7 +561,7 @@ def score_candidates_with_lgbm_ranker(
         "train_window_months": payload.get("train_window_months"),
         "sample_time_decay_enabled": bool(payload.get("sample_time_decay_enabled", False)),
         "market_state_weight_enabled": bool(payload.get("market_state_weight_enabled", False)),
-        "feature_cols": list(payload.get("feature_cols") or []),
+        "feature_cols": _str_list(payload.get("feature_cols")),
         "trader_type": str(trader_type or ""),
     }
     feature_set_lifecycle = get_stock_selection_feature_set_lifecycle(feature_set_version)
@@ -562,19 +583,24 @@ def score_candidates_with_lgbm_ranker(
     if builder_family != LGBM_RANKER_BUILDER_V11_1_ENERGY:
         return [], {"status": "error", "reason": f"unsupported_feature_set_builder:{builder_family}", **diag}
 
-    model = payload["model"]
-    feature_cols: list[str] = list(payload["feature_cols"])
+    raw_model = payload.get("model")
+    if raw_model is None or not callable(getattr(raw_model, "predict", None)):
+        return [], {"status": "error", "reason": "model_unavailable", **diag}
+    model = cast(_PredictModelProtocol, raw_model)
+    feature_cols = _str_list(payload.get("feature_cols"))
+    if not feature_cols:
+        return [], {"status": "error", "reason": "feature_cols_missing", **diag}
     adapters = runtime_adapters or create_default_lgbm_ranker_runtime_adapters()
 
     # v3/v4 需要 SSOT 快照数据（facts-only）。在一次评分调用内只加载一次，避免按 symbol 重复 IO。
     as_of_yyyymmdd = str(as_of_date).replace("-", "")[:8]
-    fund_map: dict[str, dict[str, Any]] = {}
+    fund_map: dict[str, JsonDict] = {}
     industry_map: dict[str, str] = {}
     industry_code_map: dict[str, int] = {}
-    margin_today: dict[str, dict[str, Any]] = {}
+    margin_today: dict[str, JsonDict] = {}
     margin_buy_by_day: dict[str, dict[str, float]] = {}
-    market_env_row: dict[str, Any] = {}
-    sector_summary_row: dict[str, Any] = {}
+    market_env_row: JsonDict = {}
+    sector_summary_row: JsonDict = {}
     stock_behavior_provider = None
     # A5: sector（同花顺板块；默认启用 best-effort，不依赖“开关”被记住）
     sector_feature_adapter = adapters.sector_feature
@@ -680,7 +706,7 @@ def score_candidates_with_lgbm_ranker(
                     mb_map = {}
                 margin_buy_by_day[str(ymd)] = {str(k): float(v) for k, v in (mb_map or {}).items() if str(k).strip()}
 
-    fina_pit_map: dict[str, dict[str, Any]] = {}
+        fina_pit_map: dict[str, JsonDict] = {}
     if uses_fina_pit:
         try:
             from share.utils.fina_indicator_pit import build_fina_indicator_pit_snapshot
@@ -698,7 +724,7 @@ def score_candidates_with_lgbm_ranker(
             market_env_row, market_env_diag = adapters.market_env_daily_facts.load_active(
                 as_of_date=str(as_of_date),
                 index_symbol=str(payload.get("market_env_index_symbol") or "000001.SH"),
-                lookback_days=int(payload.get("market_env_lookback_days") or 120),
+                lookback_days=_positive_int(payload.get("market_env_lookback_days"), 120),
             )
             diag["market_env_daily_facts"] = dict(market_env_diag or {})
         except LGBM_RANKER_MARKET_ENV_READONLY_EXCEPTIONS as exc:
@@ -714,11 +740,11 @@ def score_candidates_with_lgbm_ranker(
     start = (as_of_dt.date() - timedelta(days=int(lookback_days) + 30)).isoformat()
     end = (as_of_dt.date() + timedelta(days=1)).isoformat()
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     syms: list[str] = []
     drop_reasons: dict[str, int] = {}
     raw_by_symbol: dict[str, pd.DataFrame | None] = {}
-    structure_row_by_symbol: dict[str, dict[str, Any]] = {}
+    structure_row_by_symbol: dict[str, JsonDict] = {}
     local_loader: _LocalLoaderProtocol | None = None
     if uses_v6_base_sources:
         try:
@@ -753,7 +779,7 @@ def score_candidates_with_lgbm_ranker(
             raw_by_symbol[key] = raw_frame
         return raw_by_symbol.get(key)
 
-    def _structure_row_for_symbol(sym: str, raw_frame: pd.DataFrame) -> dict[str, Any]:
+    def _structure_row_for_symbol(sym: str, raw_frame: pd.DataFrame) -> JsonDict:
         key = str(sym)
         if key not in structure_row_by_symbol:
             structure_row_by_symbol[key] = _build_structure_intent_row_from_ohlcv(
@@ -833,7 +859,7 @@ def score_candidates_with_lgbm_ranker(
         if feats is None:
             drop_reasons["missing_features"] = drop_reasons.get("missing_features", 0) + 1
             continue
-        row = dict(feats)
+        row: JsonDict = {str(key): value for key, value in dict(feats).items()}
         rows.append(row)
         syms.append(str(sym))
 
@@ -856,10 +882,10 @@ def score_candidates_with_lgbm_ranker(
 
     raw_score_by_symbol: dict[str, float] = {}
     for sym, sc in zip(syms, scores, strict=True):
-        try:
-            raw_score_by_symbol[str(sym)] = float(sc)
-        except LGBM_RANKER_NUMERIC_PARSE_EXCEPTIONS:
+        parsed_score = _safe_float_or_none(sc)
+        if parsed_score is None:
             continue
+        raw_score_by_symbol[str(sym)] = parsed_score
 
     finite_raw_scores = [float(v) for v in raw_score_by_symbol.values() if np.isfinite(v)]
     if finite_raw_scores:
@@ -881,7 +907,7 @@ def score_candidates_with_lgbm_ranker(
     }
     feature_df = pd.DataFrame(rows)
     feature_df["symbol"] = syms
-    feature_rows_by_symbol: dict[str, dict[str, Any]] = {
+    feature_rows_by_symbol: dict[str, JsonDict] = {
         str(row.get("symbol") or ""): {str(key): value for key, value in row.items()}
         for row in feature_df.to_dict(orient="records")
         if isinstance(row, dict)
@@ -890,12 +916,12 @@ def score_candidates_with_lgbm_ranker(
         runtime_dir=Path("runtime_data"),
         runtime_adapters=adapters,
     )
-    style_models = dict(style_fit_shadow_models.get("models") or {})
+    style_models = _json_dict(style_fit_shadow_models.get("models"))
     trader_style_model_loaded = str(trader_type or "").strip().lower() in style_models
     style_fit_blend_weight = _resolve_style_fit_formal_blend_weight(payload)
     style_fit_blend_requested = bool(style_fit_blend_weight > 0.0)
     style_fit_blend_enabled = bool(trader_style_model_loaded and style_fit_blend_weight > 0.0)
-    style_fit_by_symbol: dict[str, dict[str, Any]] = {}
+    style_fit_by_symbol: dict[str, JsonDict] = {}
     if style_fit_blend_requested and not trader_style_model_loaded:
         diag["score_contract_version"] = STYLE_FIT_FORMAL_SCORE_CONTRACT_VERSION
         diag["score_contract"] = "scores_are_final_style_fit_blended_score; raw_lgbm_score_is_in_diagnostics"
@@ -989,14 +1015,14 @@ def score_candidates_with_lgbm_ranker(
     diag["style_fit_shadow_loaded_trader_count"] = int(len(style_models))
     diag["style_fit_shadow_trader_model_loaded"] = bool(trader_style_model_loaded)
     if scored:
-        diagnostics_rows: list[dict[str, Any]] = []
+        diagnostics_rows: JsonRows = []
         for sym, final_score in scored[:10]:
-            row = feature_rows_by_symbol.get(str(sym), {})
+            feature_row: JsonDict = feature_rows_by_symbol.get(str(sym)) or {}
             raw_lgbm_score = raw_score_by_symbol.get(str(sym), float("nan"))
             lgbm_percentile = lgbm_percentile_by_symbol.get(str(sym), 0.0)
-            crash = _float_or_nan(row.get("crash_tail_ratio_20d")) if "crash_tail_ratio_20d" in row else float("nan")
-            amplitude = _float_or_nan(row.get("amplitude_mean_20d")) if "amplitude_mean_20d" in row else float("nan")
-            skew = _float_or_nan(row.get("return_skew_20d")) if "return_skew_20d" in row else float("nan")
+            crash = _float_or_nan(feature_row.get("crash_tail_ratio_20d")) if "crash_tail_ratio_20d" in feature_row else float("nan")
+            amplitude = _float_or_nan(feature_row.get("amplitude_mean_20d")) if "amplitude_mean_20d" in feature_row else float("nan")
+            skew = _float_or_nan(feature_row.get("return_skew_20d")) if "return_skew_20d" in feature_row else float("nan")
             downside_risk = _nanmean_or_nan(
                 [
                     crash if np.isfinite(crash) else np.nan,
@@ -1045,7 +1071,7 @@ def score_candidates_with_lgbm_ranker(
                     "style_fit_formal_blend_applied": bool(style_fit_blend_applied),
                 }
             )
-        diagnostics_rows.sort(key=lambda item: float(item.get("score_final") or 0.0), reverse=True)
+        diagnostics_rows.sort(key=lambda item: _safe_float_or_none(item.get("score_final")) or 0.0, reverse=True)
         diag["top_candidate_diagnostics"] = diagnostics_rows
 
     diag["status"] = "success"

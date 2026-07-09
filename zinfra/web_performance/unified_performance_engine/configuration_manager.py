@@ -22,12 +22,11 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, TypeVar
 
 # 向后兼容导入
 from share.types.config_types import ConfigurationProfile
 
-T = TypeVar("T")
+JsonDict = dict[str, object]
 
 
 @dataclass
@@ -81,7 +80,7 @@ class OptimizationConfig:
 
     # 容器优化配置
     container_optimization_enabled: bool = True
-    container_resource_limits: dict[str, Any] = field(default_factory=dict)
+    container_resource_limits: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -199,7 +198,7 @@ class ConfigurationManager:
         self.max_history_size = 10
 
         # 配置验证器
-        self.validators: dict[str, Callable[[Any], bool]] = {}
+        self.validators: dict[str, Callable[[object], bool]] = {}
 
         # 初始化默认验证器
         self._initialize_validators()
@@ -579,7 +578,9 @@ class ConfigurationManager:
 
         return True
 
-    def _notify_config_change(self, old_config: PerformanceConfig, new_config: PerformanceConfig):
+    def _notify_config_change(
+        self, old_config: PerformanceConfig, new_config: PerformanceConfig
+    ) -> None:
         """通知配置变更"""
         with self.callback_lock:
             for callback in self.change_callbacks:
@@ -626,7 +627,7 @@ class ConfigurationManager:
             return data.value
         return data
 
-    def _initialize_validators(self):
+    def _initialize_validators(self) -> None:
         """初始化验证器"""
         # 这里可以添加自定义验证器
 

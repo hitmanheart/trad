@@ -16,7 +16,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, cast
+from typing import cast
 
 import pandas as pd
 
@@ -281,7 +281,7 @@ class EvaluationRequest:
     config: EvaluationConfig
     request_id: str | None = None
     timestamp: datetime | None = None
-    strategy_instance: Any | None = None
+    strategy_instance: object | None = None
     market_data: pd.DataFrame | None = None
     population_phenotypes: JsonRows = field(default_factory=list)
 
@@ -342,7 +342,7 @@ class RLEvaluationConfig(EvaluationConfig):
     n_eval_episodes: int = 10
     deterministic: bool = True
     render: bool = False
-    callback: Any = None
+    callback: object | None = None
     reward_threshold: float | None = None
     return_episode_rewards: bool = True
 

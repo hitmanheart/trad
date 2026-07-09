@@ -8,7 +8,6 @@ from abc import ABC, abstractmethod
 from collections import OrderedDict, defaultdict
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
 
 from zinfra.logging import get_logger
 
@@ -70,7 +69,7 @@ class CacheEntry:
     """缓存条目"""
 
     key: str
-    value: Any
+    value: object
     timestamp: float
     access_count: int = 0
     last_access: float = field(default_factory=time.time)

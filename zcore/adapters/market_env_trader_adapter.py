@@ -7,12 +7,27 @@
 - 输入缺失/服务不可用时显式 no_data，并保守回退到 neutral，交由上游决定是否跳过。
 """
 
-from typing import Any
+from collections.abc import Mapping
 
 import pandas as pd
 
 from zcore.market_state import MarketStateProvider
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
+
+JsonDict = dict[str, object]
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int | float):
+        return float(value)
+    try:
+        if isinstance(value, str):
+            return float(value)
+    except ValueError:
+        return default
+    return default
 
 
 class MarketEnvTrader(UnifiedBaseManager):
@@ -22,7 +37,7 @@ class MarketEnvTrader(UnifiedBaseManager):
     内部使用统一的市场状态提供器和映射器
     """
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         """初始化市场环境交易员"""
         super().__init__(name="market_env_trader", config=config)
 
@@ -53,7 +68,7 @@ class MarketEnvTrader(UnifiedBaseManager):
             self.logger.error("获取市场环境失败: %s", e)
             return "neutral"  # 默认返回中性环境
 
-    def analyze_market_trend(self, market_data: pd.DataFrame) -> dict[str, Any]:
+    def analyze_market_trend(self, market_data: pd.DataFrame) -> JsonDict:
         """分析市场趋势
 
         Args:
@@ -72,7 +87,7 @@ class MarketEnvTrader(UnifiedBaseManager):
 
             market_env = self.get_market_environment(market_data)
             confidence = details.get("confidence")
-            confidence_f = float(confidence) if confidence is not None else 0.0
+            confidence_f = _float_or_default(confidence)
             if status != "success":
                 confidence_f = 0.0
 
@@ -121,7 +136,7 @@ class MarketEnvTrader(UnifiedBaseManager):
             return 0.0
 
 
-def get_market_env_trader(config: dict[str, Any] | None = None) -> MarketEnvTrader:
+def get_market_env_trader(config: Mapping[str, object] | None = None) -> MarketEnvTrader:
     """获取MarketEnvTrader实例
 
     Args:

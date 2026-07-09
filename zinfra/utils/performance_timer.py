@@ -10,9 +10,17 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import TracebackType
-from typing import Any, Literal
+from typing import Literal, TypedDict
 
 logger = logging.getLogger(__name__)
+
+
+class PerformanceStats(TypedDict):
+    count: int
+    total: float
+    avg: float
+    min: float
+    max: float
 
 
 class PerformanceTimer:
@@ -108,7 +116,7 @@ class PerformanceMonitor:
             self.metrics[operation] = []
         self.metrics[operation].append(elapsed)
 
-    def get_stats(self, operation: str) -> dict[str, Any] | None:
+    def get_stats(self, operation: str) -> PerformanceStats | None:
         """获取操作的统计信息
 
         Args:
@@ -129,10 +137,15 @@ class PerformanceMonitor:
             "max": max(times),
         }
 
-    def get_all_stats(self) -> dict[str, dict[str, Any]]:
+    def get_all_stats(self) -> dict[str, PerformanceStats]:
         """获取所有操作的统计信息
 
         Returns:
             所有操作的统计信息字典
         """
-        return {op: (self.get_stats(op) or {}) for op in self.metrics}
+        stats: dict[str, PerformanceStats] = {}
+        for operation in self.metrics:
+            operation_stats = self.get_stats(operation)
+            if operation_stats is not None:
+                stats[operation] = operation_stats
+        return stats

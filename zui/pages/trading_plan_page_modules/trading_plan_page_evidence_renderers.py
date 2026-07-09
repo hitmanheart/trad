@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
 
 import streamlit as st
 
@@ -573,6 +572,22 @@ def _fmt_pct_metric(value: object) -> str:
     return f"{number * 100.0:.1f}%" if number is not None else "未知"
 
 
+def _format_symbol_with_name(symbol: object) -> str:
+    text = str(symbol or "").strip()
+    if not text:
+        return ""
+    try:
+        from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
+            _load_stock_name_map_for_ui,
+            _lookup_stock_name_for_ui,
+        )
+
+        name = _lookup_stock_name_for_ui(text, _load_stock_name_map_for_ui())
+    except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        name = ""
+    return f"{name} {text}" if str(name or "").strip() else text
+
+
 def _humanize_position_sizing_reason(reason: object) -> str:
     key = str(reason or "").strip()
     mapping = {
@@ -594,6 +609,115 @@ def _humanize_position_sizing_reason(reason: object) -> str:
         "learning_intent_governed_apply_guard_blocked": "原始学习意图没有直接放行，必须先经过正式控仓/预算/执行约束后才能落到最终仓位",
     }
     return mapping.get(key, key or "未知")
+
+
+def _humanize_trade_permission_mode(value: object) -> str:
+    key = str(value or "").strip().lower()
+    mapping = {
+        "sell_only": "只允许卖出/减仓",
+        "capped_reentry": "受限再入场",
+        "normal": "正常",
+    }
+    return mapping.get(key, key or "未知")
+
+
+def _humanize_auto_review_status(value: object) -> str:
+    key = str(value or "").strip().lower()
+    mapping = {
+        "ok": "正常",
+        "success": "正常",
+        "unchanged": "未切换",
+        "partial_error": "证据不足，沿用基线",
+        "failed": "失败",
+        "error": "异常",
+        "missing": "未生成",
+        "unknown": "未知",
+    }
+    return mapping.get(key, key or "未知")
+
+
+def _humanize_risk_hard_limit_reason(value: object) -> str:
+    text = str(value or "").strip()
+    if text.startswith("peak_drawdown_breached:"):
+        return "峰值回撤超过阈值"
+    if text == "reentry_governance:wait":
+        return "再入场治理仍在等待"
+    if text == "recovery_evidence_not_ready":
+        return "恢复证据未就绪"
+    return text
+
+
+def _build_final_action_summary_line(
+    *,
+    signals: Sequence[Mapping[str, object]] | None,
+    diagnostics: Mapping[str, object] | None,
+    orders: Sequence[Mapping[str, object]] | None,
+) -> str:
+    order_rows = [row for row in (orders or []) if isinstance(row, dict)]
+    signal_rows = [row for row in (signals or []) if isinstance(row, dict)]
+    if not order_rows and not signal_rows:
+        return ""
+
+    buy_actions = {"buy", "new", "add"}
+    sell_actions = {"sell", "clear", "reduce"}
+    buy_order_count = sum(
+        1
+        for row in order_rows
+        if str(row.get("action") or row.get("action_type") or "").strip().lower() in buy_actions
+    )
+    sell_order_count = sum(
+        1
+        for row in order_rows
+        if str(row.get("action") or row.get("action_type") or "").strip().lower() in sell_actions
+    )
+    buy_signal_count = sum(
+        1
+        for row in signal_rows
+        if str(row.get("signal_action") or "").strip().lower() in buy_actions
+    )
+
+    diag = diagnostics if isinstance(diagnostics, dict) else {}
+    exec_diag = _dict_child_value(diag, "executable_orders")
+    exec_summary = _dict_child_value(exec_diag, "summary")
+    reason_code = str(exec_summary.get("reason_code") or "").strip()
+    reason_text = _humanize_executable_orders_reason(reason_code)
+    permissions = _dict_child_value(diag, "risk_trade_permissions")
+    hard_limits = _dict_child_value(diag, "risk_hard_limits")
+    reentry = _dict_child_value(_dict_child_value(hard_limits, "evidence"), "reentry_governance")
+
+    bits: list[str] = []
+    if buy_order_count <= 0:
+        bits.append("没有买入订单")
+    else:
+        bits.append(f"买入订单 {buy_order_count} 条")
+    if sell_order_count > 0:
+        bits.append(f"卖出/减仓订单 {sell_order_count} 条")
+    if reason_text:
+        bits.append(reason_text)
+
+    detail_bits: list[str] = []
+    permission_mode = str(permissions.get("permission_mode") or "").strip()
+    if permission_mode:
+        detail_bits.append(f"交易权限={_humanize_trade_permission_mode(permission_mode)}")
+    if permissions.get("allow_new_buy") is False:
+        detail_bits.append("新买入权限=否")
+    hard_reasons = [
+        _humanize_risk_hard_limit_reason(item)
+        for item in _as_list(hard_limits.get("reasons"))
+        if str(item or "").strip()
+    ]
+    if hard_reasons:
+        detail_bits.append("风控原因=" + "、".join(hard_reasons[:2]))
+    reentry_reason = str(reentry.get("reason") or "").strip()
+    if reentry_reason:
+        detail_bits.append(_humanize_risk_hard_limit_reason(reentry_reason))
+    if buy_order_count <= 0 and buy_signal_count <= 0:
+        detail_bits.append("上游正式信号没有买入/加仓")
+
+    line = "；".join(bits)
+    if detail_bits:
+        line += "。关键原因：" + "；".join(detail_bits)
+    return line
 
 
 def _humanize_position_sizing_target_owner(value: object) -> str:
@@ -699,7 +823,7 @@ def _build_rl_position_reason_rows(full_plan: Mapping[str, object] | None) -> tu
         rl_manifest_path = str(row.get("rl_manifest_path") or "").strip()
         rows.append(
             {
-                "标的": str(row.get("symbol") or ""),
+                "标的": _format_symbol_with_name(row.get("symbol")),
                 "席位": _label_trader(row.get("owner_trader") or row.get("seat_id")),
                 "当前仓位": _fmt_pct_text(row.get("current_position")),
                 "学习意图仓位": _fmt_pct_text(target_value),
@@ -901,6 +1025,9 @@ def _build_step_c_shadow_readout(full_plan: Mapping[str, object] | None) -> Json
 def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) -> JsonDict:
     payload = full_plan if isinstance(full_plan, dict) else {}
     diagnostics = _dict_child_value(payload, "diagnostics")
+    signals = [row for row in _as_list(payload.get("signals")) if isinstance(row, dict)]
+    trading_plan = _dict_child_value(payload, "trading_plan")
+    orders = [row for row in _as_list(trading_plan.get("orders")) if isinstance(row, dict)]
     ps = _dict_child_value(diagnostics, "position_sizing")
     rs = _dict_child_value(diagnostics, "rebalance_scheduler")
     generation_limits = _dict_child_value(diagnostics, "generation_limits")
@@ -986,7 +1113,8 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
 
     auto_rows = []
     auto_mode_resolution = _dict_child_value(ps, "auto_mode_resolution")
-    if auto_mode_resolution:
+    auto_status = str(auto_mode_resolution.get("status") or "").strip().lower()
+    if auto_mode_resolution and auto_status not in {"", "not_applicable"}:
         auto_rows = [
             {"字段": "auto 解析状态", "值": str(auto_mode_resolution.get("status") or "未知")},
             {"字段": "策略选中的模式", "值": str(auto_mode_resolution.get("selected_mode_by_policy") or "未知")},
@@ -1001,7 +1129,8 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
 
     bayes_rows = []
     bayes_gate = _dict_child_value(ps, "bayes_gate")
-    if bayes_gate:
+    bayes_status = str(bayes_gate.get("status") or "").strip().lower()
+    if bayes_gate and bayes_status not in {"", "not_applicable"}:
         cal = _dict_child_value(bayes_gate, "calibration")
         post = _dict_child_value(bayes_gate, "posterior")
         bayes_rows = [
@@ -1018,8 +1147,8 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
     if auto_review:
         reason_metrics = _dict_child_value(compare_batch_summary, "reason_metrics")
         governance_rows = [
-            {"字段": "本周自动复评状态", "值": str(auto_review.get("status") or "未知")},
-            {"字段": "对比结果刷新状态", "值": str(compare_refresh.get("status") or "未知")},
+            {"字段": "本周自动复评状态", "值": _humanize_auto_review_status(auto_review.get("status"))},
+            {"字段": "对比结果刷新状态", "值": _humanize_auto_review_status(compare_refresh.get("status"))},
             {"字段": "对比结果最新窗口", "值": str(reason_metrics.get("window_end_max") or "未知")},
             {"字段": "本周策略结论", "值": str(auto_policy.get("mode_selected") or "未知")},
             {"字段": "本周策略原因", "值": str(auto_policy.get("reason") or "未知")},
@@ -1075,7 +1204,7 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
             continue
         per_symbol_rows.append(
             {
-                "标的": str(sym),
+                "标的": _format_symbol_with_name(sym),
                 "原始目标仓位": _fmt_pct_text(row.get("base_target_position")),
                 "Kelly 上限": _fmt_pct_text(row.get("kelly_cap")),
                 "后验放大系数": (f"{_float_or_default(row.get('posterior_scale')):.3f}" if row.get("posterior_scale") is not None else "未知"),
@@ -1093,11 +1222,16 @@ def _build_position_sizing_reason_sheet(full_plan: Mapping[str, object] | None) 
     formal_boundary = _dict_child_value(ps, "formal_boundary")
     mode_effective = _humanize_position_sizing_mode(ps.get("mode_effective"), formal_boundary=formal_boundary)
     headline = f"今天最终仓位模式：{mode_effective}"
-    if promotion:
-        headline += f"｜本周自动复评：{str(promotion.get('status') or '未知')}"
+    if auto_review:
+        headline += f"｜本周自动复评：{_humanize_auto_review_status(auto_review.get('status'))}"
 
     return {
         "headline": headline,
+        "final_action_summary_line": _build_final_action_summary_line(
+            signals=signals,
+            diagnostics=diagnostics,
+            orders=orders,
+        ),
         "decision_rows": decision_rows,
         "auto_rows": auto_rows,
         "market_regime_rows": market_regime_rows,
@@ -1144,14 +1278,20 @@ def render_position_sizing_reason_sheet(*, full_plan: Mapping[str, object]) -> N
     with c1:
         st.metric("最终模式", decision_map.get("实际模式", "未知"))
     with c2:
-        st.metric("Bayes 门禁", bayes_map.get("Bayes 门禁状态", "未知"))
+        if bayes_map:
+            st.metric("Bayes 门禁", bayes_map.get("Bayes 门禁状态", "未知"))
+        else:
+            st.metric("本周复评", governance_map.get("本周自动复评状态", "无"))
     with c3:
         st.metric("后续压仓层", str(len(downstream_rows)))
 
     reason_line = decision_map.get("今日原因", "未知")
-    auto_status = governance_map.get("本周自动复评状态", "未知")
+    auto_status = governance_map.get("本周自动复评状态", "无")
     downstream_line = downstream_layers or "无"
     st.write(f"今天仓位为什么这样定：{reason_line}")
+    final_action_summary_line = str(sheet.get("final_action_summary_line") or "").strip()
+    if final_action_summary_line:
+        st.write(f"今天最终操作怎么读：{final_action_summary_line}")
     st.write(f"本周自动复评：{auto_status}；后续仍可能继续压仓的层：{downstream_line}")
 
     if sheet.get("decision_rows") or sheet.get("auto_rows") or sheet.get("market_regime_rows") or sheet.get("bayes_rows") or sheet.get("governance_rows") or downstream_rows:
@@ -1584,7 +1724,7 @@ def _build_signal_top_line(row: Mapping[str, object] | None) -> str:
     observation_brief = _build_signal_observation_brief(payload)
     if observation_brief:
         bits.append(observation_brief)
-    prefix = symbol or "未知标的"
+    prefix = _format_symbol_with_name(symbol) or "未知标的"
     return f"{prefix}：" + "｜".join(bits)
 
 
@@ -1646,7 +1786,7 @@ def _build_explicit_sell_readout(
         else:
             scheduler_text = "未记录调度摘要"
         row_readout: JsonDict = {
-            "symbol": symbol,
+            "symbol": _format_symbol_with_name(symbol),
             "trader": _label_trader(row.get("owner_trader") or row.get("seat_id")),
             "plan_action": "清仓卖出",
             "reason": _summarize_sell_reason(row),
@@ -1732,7 +1872,7 @@ def _build_reduce_readout(
             with_order_count += 1
         scheduler_text = f"按调度推进（{urgency_source}）" if urgency_source else "未记录调度摘要"
         row_readout: JsonDict = {
-            "symbol": symbol,
+            "symbol": _format_symbol_with_name(symbol),
             "trader": _label_trader(row.get("owner_trader") or row.get("seat_id")),
             "plan_action": "减仓到计划目标",
             "reason": _summarize_reduce_reason(row),
@@ -1768,7 +1908,7 @@ def _build_reduce_readout(
         symbol = str(row.get("symbol") or "").strip()
         target_text = str(row.get("学习意图仓位") or "").strip()
         if symbol and target_text:
-            preview_bits.append(f"{symbol}->{target_text}")
+            preview_bits.append(f"{_format_symbol_with_name(symbol)}->{target_text}")
     if preview_bits:
         summary_bits.append("学习意图=" + ", ".join(preview_bits))
 
@@ -2490,7 +2630,7 @@ def render_plan_evidence(*, full_plan: Mapping[str, object], expected_trader_typ
                     ps_row = dict(ps_payload)
                     ps_rows.append(
                         {
-                            "标的": str(sym),
+                            "标的": _format_symbol_with_name(sym),
                             "原始目标仓位": ps_row.get("base_target_position"),
                             "仓位上限": ps_row.get("kelly_cap"),
                             "调整后目标仓位": ps_row.get("final_target_position"),
@@ -2531,7 +2671,7 @@ def render_plan_evidence(*, full_plan: Mapping[str, object], expected_trader_typ
                     rs_row = dict(rs_payload)
                     rs_rows.append(
                         {
-                            "标的": str(sym),
+                            "标的": _format_symbol_with_name(sym),
                             "当前仓位": rs_row.get("current_position"),
                             "上游有效目标": rs_row.get("final_target_position"),
                             "推进速度": rs_row.get("local_urgency_before_rebalance_scheduler"),
@@ -2893,7 +3033,7 @@ def render_plan_evidence(*, full_plan: Mapping[str, object], expected_trader_typ
 
         # --- Diagnostics highlights (facts-only)
         st.markdown("**诊断摘要（只读事实，不改变交易行为）**")
-        highlights: list[tuple[str, Any]] = []
+        highlights: list[tuple[str, object]] = []
         for key in (
             "universe_exclusions",
             "candidate_pool_exclusions",

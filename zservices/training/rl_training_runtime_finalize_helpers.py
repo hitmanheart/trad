@@ -9,13 +9,22 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import pandas as pd
 
 from zinfra.utils.run_receipts import RunReceiptWriter
 
 JsonDict = dict[str, object]
+
+
+class _PreparedCachePruneFn(Protocol):
+    def __call__(self, kind: str, *, keep_target_ratio: float = ...) -> dict[str, int]: ...
+
+
+class _PreparedCacheRuntimeDataHelpersLike(Protocol):
+    _prune_rl_training_prepared_cache_dir: _PreparedCachePruneFn
+    _write_rl_training_prepared_cache_pickle: Callable[..., None]
 
 
 class _CompletedManifest(Protocol):
@@ -38,8 +47,8 @@ def _write_rl_training_prepared_cache_pickle(
     cache_path: Path,
     payload: pd.DataFrame,
     kind: str,
-    runtime_data_helpers: Any,
-    prune_fn: Callable[..., Any],
+    runtime_data_helpers: _PreparedCacheRuntimeDataHelpersLike,
+    prune_fn: _PreparedCachePruneFn,
 ) -> None:
     """Keep the historical rl_training_runtime patch surface for prepared-cache tests."""
 
@@ -416,7 +425,7 @@ def _finalize_failed_training_run(
     )
 
 
-def close_training_envs(*, envs: list[Any]) -> None:
+def close_training_envs(*, envs: list[object]) -> None:
     seen_env_ids: set[int] = set()
     for env_obj in envs:
         if env_obj is None:
@@ -425,9 +434,12 @@ def close_training_envs(*, envs: list[Any]) -> None:
         if env_id in seen_env_ids:
             continue
         seen_env_ids.add(env_id)
+        close = getattr(env_obj, "close", None)
+        if not callable(close):
+            continue
         try:
-            env_obj.close()
-        except (AttributeError, RuntimeError, OSError, TypeError, ValueError):
+            close()
+        except (RuntimeError, OSError, TypeError, ValueError):
             pass
 
 

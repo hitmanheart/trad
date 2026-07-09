@@ -6,10 +6,9 @@
 from __future__ import annotations
 
 from importlib import import_module
-from typing import Any
 
 
-def _load_analyzer_class(module_name: str, class_name: str) -> type[Any]:
+def _load_analyzer_class(module_name: str, class_name: str) -> type[object]:
     """Load an analyzer class lazily with an explicit public import surface."""
     try:
         module = import_module(module_name)
@@ -24,7 +23,7 @@ def _load_analyzer_class(module_name: str, class_name: str) -> type[Any]:
     return analyzer_class
 
 
-def get_news_policy_analyzer() -> type[Any]:
+def get_news_policy_analyzer() -> type[object]:
     """懒加载 NewsPolicyAnalyzer，避免新闻分析重依赖拖慢普通启动。"""
     return _load_analyzer_class("news.analyzers.news_policy_analyzer", "NewsPolicyAnalyzer")
 

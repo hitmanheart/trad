@@ -1,6 +1,21 @@
-from typing import Any
+from collections.abc import Mapping
 
 import pandas as pd
+
+JsonDict = dict[str, object]
+FillValue = str | int | float | bool | None
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _fill_value(value: object | None) -> FillValue:
+    if value is None or isinstance(value, str | int | float | bool):
+        return value
+    return str(value)
 
 
 class MissingValueHandler:
@@ -24,27 +39,26 @@ class MissingValueHandler:
     }
     """
 
-    def __init__(self, config: dict[str, Any]):
-        self.config = config or {}
+    def __init__(self, config: Mapping[str, object]):
+        self.config: JsonDict = dict(config or {})
 
-    def _get_strategy_for_col(self, col: str) -> tuple[str, Any]:
+    def _get_strategy_for_col(self, col: str) -> tuple[str, FillValue]:
         """获取列的策略与可能需要的固定值。"""
-        per_field = self.config.get("per_field_strategy", {}) or {}
+        per_field = _json_dict(self.config.get("per_field_strategy", {}))
         if col in per_field:
             v = per_field[col]
-            if isinstance(v, dict):
-                return v.get("method", "fill_forward"), v.get(
-                    "value",
-                    self.config.get("default_value", 0),
-                )
+            if isinstance(v, Mapping):
+                field_config = _json_dict(v)
+                value = field_config.get("value", self.config.get("default_value", 0))
+                return str(field_config.get("method", "fill_forward")), _fill_value(value)
             if isinstance(v, str):
                 if v == "constant":
-                    return v, self.config.get("default_value", 0)
+                    return v, _fill_value(self.config.get("default_value", 0))
                 return v, None
 
         # 默认策略
-        default_strategy = self.config.get("default_strategy", "fill_forward")
-        default_value = self.config.get("default_value", 0)
+        default_strategy = str(self.config.get("default_strategy", "fill_forward"))
+        default_value = _fill_value(self.config.get("default_value", 0))
         return default_strategy, (default_value if default_strategy == "constant" else None)
 
     def handle(self, df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, int]]:

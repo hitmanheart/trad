@@ -406,6 +406,173 @@ def test_event_ledger_snapshot_starts_from_account_epoch_initial_capital(
     assert seat_ledger["seats"]["legacy_unassigned"]["cash"] == pytest.approx(20000.0)
 
 
+def test_event_ledger_snapshot_replays_fills_by_event_time(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base_dir = tmp_path / "accounting"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "trading_reset_demo",
+                "reset_at": "2025-01-01",
+                "initial_capital": 200000.0,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
+    snapshot_paths = AccountSnapshotPaths(base_dir=base_dir)
+    ledger.append_event(
+        {
+            "event_id": "sell_appended_first",
+            "event_time": "2025-01-03T10:00:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "AAA",
+                "side": "sell",
+                "quantity": 40.0,
+                "price": 12.0,
+                "fees_total": 0.12,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+            },
+        }
+    )
+    ledger.append_event(
+        {
+            "event_id": "buy_appended_second",
+            "event_time": "2025-01-02T10:00:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "AAA",
+                "side": "buy",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.12,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+            },
+        }
+    )
+
+    class _DummyDM:
+        def get_stock_data(
+            self,
+            symbol: str,
+            start_date: str,
+            end_date: str,
+            with_indicators: bool = False,
+        ) -> pd.DataFrame:
+            _ = (symbol, start_date, end_date, with_indicators)
+            return pd.DataFrame({"close": pd.Series([12.0], dtype="float64")})
+
+    import zinfra.persistence.unified_data_manager as udm
+
+    monkeypatch.setattr(udm, "get_unified_data_manager", lambda: _DummyDM())
+
+    svc = AccountSnapshotService(
+        ledger=ledger,
+        snapshot_paths=snapshot_paths,
+        timezone="Asia/Shanghai",
+    )
+    account_config = svc.try_build_account_config(as_of_date="2025-01-03")
+
+    assert isinstance(account_config, dict)
+    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
+    assert snap_last["status"] == "ok"
+    assert snap_last["positions"]["AAA"]["shares"] == pytest.approx(60.0)
+    assert float(snap_last["cash"]) == pytest.approx(199479.76)
+    assert float(snap_last["current_portfolio_value"]) == pytest.approx(200199.76)
+
+
+def test_event_ledger_snapshot_fails_closed_on_oversell_fill(tmp_path: Path) -> None:
+    base_dir = tmp_path / "accounting"
+    base_dir.mkdir(parents=True, exist_ok=True)
+    (base_dir / "account_epoch.json").write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "epoch_id": "trading_reset_demo",
+                "reset_at": "2025-01-01",
+                "initial_capital": 200000.0,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
+    snapshot_paths = AccountSnapshotPaths(base_dir=base_dir)
+    snapshot_paths.snapshot_history_dir.mkdir(parents=True, exist_ok=True)
+    prior_snapshot = {
+        "as_of_date": "2025-01-02",
+        "timezone": "Asia/Shanghai",
+        "status": "ok",
+        "reasons": [],
+        "cash": 198999.88,
+        "positions": {"AAA": {"shares": 100.0, "cost_price": 10.0}},
+        "current_portfolio_value": 200199.88,
+        "peak_portfolio_value": 200199.88,
+        "day_start_portfolio_value": 200199.88,
+        "intraday_peak_portfolio_value": 200199.88,
+        "evidence": {"source": "test_prior_snapshot"},
+        "seat_cash_by_id": {"stable": 45000.0, "trend": 45000.0, "opportunistic": 45000.0, "explorer": 45000.0},
+    }
+    snapshot_paths.snapshot_last_path.write_text(json.dumps(prior_snapshot), encoding="utf-8")
+    snapshot_paths.snapshot_history_path(as_of_date="2025-01-02").write_text(
+        json.dumps(prior_snapshot),
+        encoding="utf-8",
+    )
+    ledger.append_event(
+        {
+            "event_id": "buy_100",
+            "event_time": "2025-01-02T10:00:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "AAA",
+                "side": "buy",
+                "quantity": 100.0,
+                "price": 10.0,
+                "fees_total": 0.12,
+            },
+        }
+    )
+    ledger.append_event(
+        {
+            "event_id": "sell_150",
+            "event_time": "2025-01-03T10:00:00",
+            "type": "fill",
+            "payload": {
+                "symbol": "AAA",
+                "side": "sell",
+                "quantity": 150.0,
+                "price": 12.0,
+                "fees_total": 0.12,
+            },
+        }
+    )
+
+    svc = AccountSnapshotService(
+        ledger=ledger,
+        snapshot_paths=snapshot_paths,
+        timezone="Asia/Shanghai",
+    )
+    account_config = svc.try_build_account_config(as_of_date="2025-01-03")
+
+    assert account_config is None
+    snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
+    assert snap_last["status"] == "no_data"
+    assert "oversell_fill" in snap_last["reasons"]
+    oversell_events = snap_last["evidence"]["oversell_events"]
+    assert oversell_events[0]["event_id"] == "sell_150"
+    assert oversell_events[0]["held_quantity_before"] == pytest.approx(100.0)
+
+
 def test_build_account_config_from_manual_ledger_preserves_fill_owner_seat(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base_dir = tmp_path / "accounting"
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))

@@ -6,13 +6,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import pandas as pd
 
 JsonDict = dict[str, object]
+SymbolWindowLoader = Callable[[str], pd.DataFrame | None]
+FineSelectionPolicyResolver = Callable[..., Mapping[str, object]]
+SessionWindowLoaderBuilder = Callable[..., SymbolWindowLoader]
+SelectionArtifactPathResolver = Callable[..., Path | None]
+JsonDictReader = Callable[[Path], object]
+FormalUniverseRestrictor = Callable[..., tuple[list[str], Mapping[str, object]]]
+SymbolDataLoader = Callable[..., tuple[list[str], dict[str, pd.DataFrame], Mapping[str, object]]]
 
 
 class SelectionAndBroadLoadResult(TypedDict):
@@ -23,7 +30,7 @@ class SelectionAndBroadLoadResult(TypedDict):
     selection_requested_broad_train_symbols: list[str]
     selection_requested_fine_symbols: list[str]
     fine_selection_policy: JsonDict
-    load_symbol_window_with_session_cache: Any
+    load_symbol_window_with_session_cache: SymbolWindowLoader
     broad_symbols: list[str]
     broad_map: dict[str, pd.DataFrame]
     broad_stats: JsonDict
@@ -57,13 +64,13 @@ def resolve_selection_and_broad_load(
     window_days: int,
     as_of_date: str,
     pool_filters: JsonDict,
-    resolve_fine_selection_policy_fn: Any,
-    build_session_ohlcv_window_loader_fn: Any,
-    resolve_selection_artifact_path_fn: Any,
-    read_json_dict_fn: Any,
-    restrict_symbols_to_formal_universe_fn: Any,
-    load_fixed_symbols_with_data_fn: Any,
-    pick_symbols_with_data_fn: Any,
+    resolve_fine_selection_policy_fn: FineSelectionPolicyResolver,
+    build_session_ohlcv_window_loader_fn: SessionWindowLoaderBuilder,
+    resolve_selection_artifact_path_fn: SelectionArtifactPathResolver,
+    read_json_dict_fn: JsonDictReader,
+    restrict_symbols_to_formal_universe_fn: FormalUniverseRestrictor,
+    load_fixed_symbols_with_data_fn: SymbolDataLoader,
+    pick_symbols_with_data_fn: SymbolDataLoader,
 ) -> SelectionAndBroadLoadResult:
     selection_reuse_run_id = str(meta.get("selection_reuse_run_id") or "").strip()
     selection_artifact_hint = str(meta.get("selection_artifact_path") or "").strip()
@@ -72,10 +79,12 @@ def resolve_selection_and_broad_load(
     selection_requested_holdout_symbols: list[str] = []
     selection_requested_broad_train_symbols: list[str] = []
     selection_requested_fine_symbols: list[str] = []
-    fine_selection_policy = resolve_fine_selection_policy_fn(
-        trader_type=trader_type,
-        meta=meta,
-        max_loaded=int(max_fine),
+    fine_selection_policy = _json_dict(
+        resolve_fine_selection_policy_fn(
+            trader_type=trader_type,
+            meta=meta,
+            max_loaded=int(max_fine),
+        )
     )
     meta["fine_selection_policy"] = dict(fine_selection_policy)
     load_symbol_window_with_session_cache = build_session_ohlcv_window_loader_fn(

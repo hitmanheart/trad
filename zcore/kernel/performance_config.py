@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import wraps
-from typing import Any, ParamSpec, Protocol, TypeVar
+from typing import ParamSpec, Protocol, TypedDict, TypeVar
 
 from zinfra.web_performance.unified_performance_engine.performance_monitor import MetricType
 
@@ -22,6 +22,27 @@ from zinfra.web_performance.unified_performance_engine.unified_performance_engin
 logger = logging.getLogger(__name__)
 P = ParamSpec("P")
 R = TypeVar("R")
+
+
+class SlowTestRecord(TypedDict):
+    test_name: str
+    duration_seconds: float
+    timestamp: float
+
+
+class PerformanceMetricSummary(TypedDict):
+    count: int
+    avg_seconds: float
+    min_seconds: float
+    max_seconds: float
+    total_seconds: float
+
+
+class PerformanceSummary(TypedDict, total=False):
+    total_metrics: int
+    slow_tests_count: int
+    metrics_summary: dict[str, PerformanceMetricSummary]
+    slow_tests: list[SlowTestRecord]
 
 
 class _ContainerManagerLike(Protocol):
@@ -182,7 +203,7 @@ class PerformanceMonitor:
     def __init__(self, config: TestPerformanceConfig) -> None:
         self.config = config
         self.metrics: dict[str, list[float]] = {}
-        self.slow_tests: list[dict[str, Any]] = []
+        self.slow_tests: list[SlowTestRecord] = []
         self._lock = threading.Lock()
 
     def record_test_duration(self, test_name: str, duration_seconds: float) -> None:
@@ -230,11 +251,11 @@ class PerformanceMonitor:
                 self.metrics[metric_name] = []
             self.metrics[metric_name].append(duration_seconds)
 
-    def get_performance_summary(self) -> dict[str, Any]:
+    def get_performance_summary(self) -> PerformanceSummary:
         """获取性能摘要"""
         with self._lock:
-            metrics_summary: dict[str, dict[str, float | int]] = {}
-            summary: dict[str, Any] = {
+            metrics_summary: dict[str, PerformanceMetricSummary] = {}
+            summary: PerformanceSummary = {
                 "total_metrics": len(self.metrics),
                 "slow_tests_count": len(self.slow_tests),
                 "metrics_summary": metrics_summary,

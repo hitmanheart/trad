@@ -5,7 +5,8 @@
 
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class IGapAnalysisService(ABC):
@@ -19,7 +20,7 @@ class IGapAnalysisService(ABC):
         start_date: datetime,
         end_date: datetime,
         **kwargs: object,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """分析数据缺口
 
         Args:
@@ -30,7 +31,7 @@ class IGapAnalysisService(ABC):
             **kwargs: 其他参数
 
         Returns:
-            Dict[str, Any]: 缺口分析结果
+            JsonDict: 缺口分析结果
 
         """
 
@@ -41,7 +42,7 @@ class IGapAnalysisService(ABC):
         data_type: str,
         start_date: datetime,
         end_date: datetime,
-    ) -> list[dict[str, Any]]:
+    ) -> list[JsonDict]:
         """获取缺失数据范围
 
         Args:
@@ -51,7 +52,7 @@ class IGapAnalysisService(ABC):
             end_date: 结束日期
 
         Returns:
-            List[Dict[str, Any]]: 缺失数据范围列表
+            list[JsonDict]: 缺失数据范围列表
 
         """
 
@@ -80,7 +81,7 @@ class IGapAnalysisService(ABC):
         symbols: list[str],
         data_type: str,
         **kwargs: object,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """获取数据质量报告
 
         Args:
@@ -89,6 +90,6 @@ class IGapAnalysisService(ABC):
             **kwargs: 其他参数
 
         Returns:
-            Dict[str, Any]: 数据质量报告
+            JsonDict: 数据质量报告
 
         """

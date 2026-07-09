@@ -6,14 +6,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION
 from share.utils.asof_window_utils import slice_history_df_until_as_of
+
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, Mapping) else {}
 
 
 def normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:
@@ -339,7 +346,7 @@ FORMAL_MULTI_HORIZON_RANKER_LABEL_FAMILIES: frozenset[str] = frozenset(
     }
 )
 
-MULTI_HORIZON_RANKER_LABEL_DEFAULTS: dict[str, dict[str, Any]] = {
+MULTI_HORIZON_RANKER_LABEL_DEFAULTS: dict[str, JsonDict] = {
     "opportunistic_style_horizon_weighting_v1": {
         "return_horizon_weights": {"5d": 0.30, "10d": 0.35, "20d": 0.25, "60d": 0.10},
         "drawdown_penalty_weights": {"20d": 0.45, "60d": 0.55},
@@ -863,52 +870,65 @@ def build_ranker_label_from_multi_horizon_outcomes(
         except (TypeError, ValueError, OverflowError):
             return text
 
+    def _numeric(value: object) -> float | None:
+        return safe_float(value)
+
+    def _positive_numeric(value: object) -> float | None:
+        parsed = safe_float(value)
+        return parsed if parsed is not None and parsed > 0.0 else None
+
     norm_returns = {
-        _normalize_horizon_key(key): float(val)
+        _normalize_horizon_key(key): parsed
         for key, val in dict(future_returns_by_horizon or {}).items()
-        if _normalize_horizon_key(key) and safe_float(val) is not None
+        for parsed in [_numeric(val)]
+        if _normalize_horizon_key(key) and parsed is not None
     }
     norm_drawdowns = {
-        _normalize_horizon_key(key): float(val)
+        _normalize_horizon_key(key): parsed
         for key, val in dict(future_max_drawdowns_by_horizon or {}).items()
-        if _normalize_horizon_key(key) and safe_float(val) is not None
+        for parsed in [_numeric(val)]
+        if _normalize_horizon_key(key) and parsed is not None
     }
 
     family_defaults = dict(MULTI_HORIZON_RANKER_LABEL_DEFAULTS.get(family) or {})
     resolved_return_weights = {
-        _normalize_horizon_key(key): float(val)
+        _normalize_horizon_key(key): parsed
         for key, val in dict(
             return_horizon_weights
-            or family_defaults.get("return_horizon_weights")
+            or _json_dict(family_defaults.get("return_horizon_weights"))
             or {"5d": 0.30, "10d": 0.35, "20d": 0.25, "60d": 0.10}
         ).items()
-        if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
+        for parsed in [_positive_numeric(val)]
+        if _normalize_horizon_key(key) and parsed is not None
     }
     resolved_drawdown_weights = {
-        _normalize_horizon_key(key): float(val)
+        _normalize_horizon_key(key): parsed
         for key, val in dict(
             drawdown_penalty_weights
-            or family_defaults.get("drawdown_penalty_weights")
+            or _json_dict(family_defaults.get("drawdown_penalty_weights"))
             or {"20d": 0.45, "60d": 0.55}
         ).items()
-        if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
+        for parsed in [_positive_numeric(val)]
+        if _normalize_horizon_key(key) and parsed is not None
     }
     resolved_terminal_loss_weights = {
-        _normalize_horizon_key(key): float(val)
+        _normalize_horizon_key(key): parsed
         for key, val in dict(
             terminal_loss_penalty_weights
-            or family_defaults.get("terminal_loss_penalty_weights")
+            or _json_dict(family_defaults.get("terminal_loss_penalty_weights"))
             or {"20d": 0.40, "60d": 0.60}
         ).items()
-        if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
+        for parsed in [_positive_numeric(val)]
+        if _normalize_horizon_key(key) and parsed is not None
     }
     required_return_horizons = sorted(resolved_return_weights.keys())
     if any(h not in norm_returns for h in required_return_horizons):
         return None
     resolved_return_reward_caps = {
-        _normalize_horizon_key(key): float(val)
-        for key, val in dict(family_defaults.get("return_reward_caps") or {}).items()
-        if _normalize_horizon_key(key) and safe_float(val) is not None and float(val) > 0.0
+        _normalize_horizon_key(key): parsed
+        for key, val in _json_dict(family_defaults.get("return_reward_caps")).items()
+        for parsed in [_positive_numeric(val)]
+        if _normalize_horizon_key(key) and parsed is not None
     }
 
     guards = {
@@ -919,16 +939,18 @@ def build_ranker_label_from_multi_horizon_outcomes(
     }
     guards.update(
         {
-            str(key): float(val)
-            for key, val in dict(family_defaults.get("hard_risk_guards") or {}).items()
-            if str(key or "").strip() and safe_float(val) is not None
+            str(key): parsed
+            for key, val in _json_dict(family_defaults.get("hard_risk_guards")).items()
+            for parsed in [_numeric(val)]
+            if str(key or "").strip() and parsed is not None
         }
     )
     guards.update(
         {
-            str(key): float(val)
+            str(key): parsed
             for key, val in dict(hard_risk_guards or {}).items()
-            if str(key or "").strip() and safe_float(val) is not None
+            for parsed in [_numeric(val)]
+            if str(key or "").strip() and parsed is not None
         }
     )
 
@@ -980,7 +1002,7 @@ def get_default_lgbm_ranker_label_spec(
     horizon_days: int,
     industry_neutral_label: bool = True,
     epsilon: float = 0.005,
-) -> dict[str, Any]:
+) -> JsonDict:
     """返回 4 类 trader 的默认 LGBM 标签规格。"""
     tt = str(trader_type or "stable").strip().lower() or "stable"
     family = str(DEFAULT_LGBM_RANKER_LABEL_FAMILY_BY_TRADER.get(tt, "raw_return_v1"))
@@ -1046,7 +1068,9 @@ def parse_date_ymd(s: str) -> datetime | None:
         return None
 
 
-def safe_float(v: Any) -> float | None:
+def safe_float(v: object) -> float | None:
+    if not isinstance(v, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return None
     try:
         out = float(v)
     except (TypeError, ValueError, OverflowError):

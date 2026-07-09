@@ -1,16 +1,16 @@
-#!/usr/bin/env python3
 """
 文件路径：strategies/ai_traders/trader_trend.py
 文件名：trader_trend.py
 文件职责：实现 trend 正式 trader runtime 的信号生成与学习字段输出。
 """
 
-from typing import Any, cast
+from collections.abc import Mapping
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
-from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
+from strategies.ai_traders.trader_runtime_contracts import JsonDict, TraderSignalPayload
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -48,6 +48,20 @@ _TREND_COMBINE_SIGNAL_EXCEPTIONS = (
     RuntimeError,
     ZeroDivisionError,
 )
+_TREND_NUMERIC_CAST_EXCEPTIONS = (TypeError, ValueError, OverflowError)
+
+
+def _trend_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _trend_float(value: object, default: float = 0.0) -> float:
+    if not isinstance(value, (str, bytes, SupportsFloat, SupportsIndex)):
+        return float(default)
+    try:
+        return float(value)
+    except _TREND_NUMERIC_CAST_EXCEPTIONS:
+        return float(default)
 
 
 class TrendTrader(TraderRuntimeBase):
@@ -74,7 +88,7 @@ class TrendTrader(TraderRuntimeBase):
     COMPAT_MOMENTUM_THRESHOLD = 0.02
     COMPAT_POSITION_SIZE = 0.15
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: Mapping[str, object] | None = None):
         """初始化趋势交易者策略
 
         Args:
@@ -88,7 +102,7 @@ class TrendTrader(TraderRuntimeBase):
 
         logger.info("趋势交易者策略初始化完成，趋势窗口: %s天", self.trend_window)
 
-    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> TraderSignalPayload:
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: object) -> TraderSignalPayload:
         """生成交易信号（兼容壳）
 
         Args:
@@ -103,7 +117,7 @@ class TrendTrader(TraderRuntimeBase):
 
         """
         raw_portfolio_context = kwargs.get("portfolio_context")
-        portfolio_context: dict[str, Any] = dict(raw_portfolio_context) if isinstance(raw_portfolio_context, dict) else {}
+        portfolio_context = _trend_dict(raw_portfolio_context)
         try:
             if ohlcv.empty or len(ohlcv) < self.trend_window:
                 return {"action": "hold", "position": 0.0, "confidence": 0.0}
@@ -151,13 +165,13 @@ class TrendTrader(TraderRuntimeBase):
     def _build_trend_combined_signal(self, ohlcv: pd.DataFrame) -> TraderSignalPayload:
         trend_signals = self._calculate_trend_signals(ohlcv)
         momentum_signals = self._calculate_momentum_signals(ohlcv)
-        return cast(TraderSignalPayload, self._combine_signals(trend_signals, momentum_signals))
+        return self._combine_signals(trend_signals, momentum_signals)
 
     def _build_trend_buy_side_signal(
         self,
         final_signal: TraderSignalPayload,
         *,
-        portfolio_context: dict[str, Any],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload:
         buy_signal = dict(final_signal)
         buy_signal["source"] = "trend.generate_signals"
@@ -168,9 +182,9 @@ class TrendTrader(TraderRuntimeBase):
         *,
         ohlcv: pd.DataFrame,
         final_signal: TraderSignalPayload,
-        portfolio_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-    ) -> dict[str, Any]:
+        portfolio_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+    ) -> JsonDict:
         last_price = float(ohlcv["close"].iloc[-1])
         ma_long = float(ohlcv["close"].rolling(window=self.trend_window).mean().iloc[-1])
         trend_gap = float(max(0.0, (ma_long - last_price) / ma_long)) if ma_long > 0.0 else 0.0
@@ -178,16 +192,17 @@ class TrendTrader(TraderRuntimeBase):
             portfolio_context=portfolio_context,
             last_price=last_price,
         )
+        current_position_ratio = _trend_float(held_context.get("current_position_ratio"))
+        seat_state = _trend_dict(held_context.get("seat_state"))
         seat_budget = self._build_held_add_budget_context(
-            current_position_ratio=float(held_context["current_position_ratio"]),
+            current_position_ratio=current_position_ratio,
             current_symbol_position=current_symbol_position,
-            seat_state=dict(held_context["seat_state"]),
+            seat_state=seat_state,
             last_price=last_price,
         )
-        current_position_ratio = float(held_context["current_position_ratio"])
-        combined_signal = float(final_signal.get("combined_signal") or 0.0)
-        trend_strength = float(final_signal.get("trend_strength") or 0.0)
-        momentum_strength = float(final_signal.get("momentum_strength") or 0.0)
+        combined_signal = _trend_float(final_signal.get("combined_signal"))
+        trend_strength = _trend_float(final_signal.get("trend_strength"))
+        momentum_strength = _trend_float(final_signal.get("momentum_strength"))
         base_target = float(min(0.15, max(0.08, float(self.position_size))))
         add_step = float(min(0.025, max(0.01, base_target * 0.20)))
         desired_add_target = float(min(base_target, current_position_ratio + add_step))
@@ -201,13 +216,13 @@ class TrendTrader(TraderRuntimeBase):
         return {
             "last_price": last_price,
             "trend_gap": trend_gap,
-            "sellable_shares": float(held_context["sellable_shares"]),
-            "locked_shares_today": float(held_context["locked_shares_today"]),
-            "avg_cost": float(held_context["avg_cost"]),
+            "sellable_shares": _trend_float(held_context.get("sellable_shares")),
+            "locked_shares_today": _trend_float(held_context.get("locked_shares_today")),
+            "avg_cost": _trend_float(held_context.get("avg_cost")),
             "current_position_ratio": current_position_ratio,
             "seat_budget": seat_budget,
-            "approved_buying_power": float(seat_budget["approved_buying_power"]),
-            "deployable_cash": float(seat_budget["deployable_cash"]),
+            "approved_buying_power": _trend_float(seat_budget.get("approved_buying_power")),
+            "deployable_cash": _trend_float(seat_budget.get("deployable_cash")),
             "combined_signal": combined_signal,
             "trend_strength": trend_strength,
             "momentum_strength": momentum_strength,
@@ -221,39 +236,45 @@ class TrendTrader(TraderRuntimeBase):
         }
 
     @staticmethod
-    def _trend_metric_items(held_signal_context: dict[str, Any]) -> list[tuple[str, Any, str | None]]:
+    def _trend_metric_items(held_signal_context: Mapping[str, object]) -> list[tuple[str, object, str | None]]:
         return [
-            ("combined_signal", float(held_signal_context["combined_signal"]), ".4f"),
-            ("trend_strength", float(held_signal_context["trend_strength"]), ".4f"),
-            ("momentum_strength", float(held_signal_context["momentum_strength"]), ".4f"),
-            ("trend_gap", float(held_signal_context["trend_gap"]), ".4f"),
+            ("combined_signal", _trend_float(held_signal_context.get("combined_signal")), ".4f"),
+            ("trend_strength", _trend_float(held_signal_context.get("trend_strength")), ".4f"),
+            ("momentum_strength", _trend_float(held_signal_context.get("momentum_strength")), ".4f"),
+            ("trend_gap", _trend_float(held_signal_context.get("trend_gap")), ".4f"),
         ]
 
     def _build_trend_reduce_or_exit_signal(
         self,
         *,
         final_signal: TraderSignalPayload,
-        held_signal_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        held_signal_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload | None:
-        if float(held_signal_context["sellable_shares"]) <= 0.0 or not bool(held_signal_context["weakening"]):
+        sellable_shares = _trend_float(held_signal_context.get("sellable_shares"))
+        locked_shares_today = _trend_float(held_signal_context.get("locked_shares_today"))
+        current_position_ratio = _trend_float(held_signal_context.get("current_position_ratio"))
+        reduce_target = _trend_float(held_signal_context.get("reduce_target"))
+        avg_cost = _trend_float(held_signal_context.get("avg_cost"))
+        sell_conf = _trend_float(held_signal_context.get("sell_conf"))
+        if sellable_shares <= 0.0 or not bool(held_signal_context.get("weakening")):
             return None
 
-        if not bool(held_signal_context["severe_exit"]) and float(held_signal_context["reduce_target"]) > 0.0:
+        if not bool(held_signal_context.get("severe_exit")) and reduce_target > 0.0:
             reasoning_snapshot = self._build_held_reasoning_snapshot(
                 "held_reduce_minimal",
                 metric_items=self._trend_metric_items(held_signal_context),
-                sellable_shares=float(held_signal_context["sellable_shares"]),
-                locked_shares_today=float(held_signal_context["locked_shares_today"]),
-                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                sellable_shares=sellable_shares,
+                locked_shares_today=locked_shares_today,
+                current_position_ratio=current_position_ratio,
                 target_label="reduce_target",
-                target_position=float(held_signal_context["reduce_target"]),
-                avg_cost=float(held_signal_context["avg_cost"]),
+                target_position=reduce_target,
+                avg_cost=avg_cost,
             )
             return self._build_held_reduce_signal(
-                position=float(held_signal_context["reduce_target"]),
-                confidence=float(max(0.30, float(held_signal_context["sell_conf"]))),
+                position=reduce_target,
+                confidence=float(max(0.30, sell_conf)),
                 source="trend.generate_signals",
                 current_symbol_position=current_symbol_position,
                 portfolio_context=portfolio_context,
@@ -265,13 +286,13 @@ class TrendTrader(TraderRuntimeBase):
         reasoning_snapshot = self._build_held_reasoning_snapshot(
             "held_exit_minimal",
             metric_items=self._trend_metric_items(held_signal_context),
-            sellable_shares=float(held_signal_context["sellable_shares"]),
-            locked_shares_today=float(held_signal_context["locked_shares_today"]),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
-            avg_cost=float(held_signal_context["avg_cost"]),
+            sellable_shares=sellable_shares,
+            locked_shares_today=locked_shares_today,
+            current_position_ratio=current_position_ratio,
+            avg_cost=avg_cost,
         )
         return self._build_held_exit_signal(
-            confidence=float(max(0.35, float(held_signal_context["sell_conf"]))),
+            confidence=float(max(0.35, sell_conf)),
             source="trend.generate_signals",
             current_symbol_position=current_symbol_position,
             portfolio_context=portfolio_context,
@@ -284,23 +305,31 @@ class TrendTrader(TraderRuntimeBase):
         self,
         *,
         final_signal: TraderSignalPayload,
-        held_signal_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        held_signal_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload | None:
+        trend_gap = _trend_float(held_signal_context.get("trend_gap"))
+        combined_signal = _trend_float(held_signal_context.get("combined_signal"))
+        trend_strength = _trend_float(held_signal_context.get("trend_strength"))
+        momentum_strength = _trend_float(held_signal_context.get("momentum_strength"))
+        current_position_ratio = _trend_float(held_signal_context.get("current_position_ratio"))
+        base_target = _trend_float(held_signal_context.get("base_target"))
+        capped_add_target = _trend_float(held_signal_context.get("capped_add_target"))
+        seat_budget = _trend_dict(held_signal_context.get("seat_budget"))
         if not (
-            float(held_signal_context["trend_gap"]) <= 0.0
-            and float(held_signal_context["combined_signal"]) >= 0.35
-            and float(held_signal_context["trend_strength"]) >= 0.12
-            and float(held_signal_context["momentum_strength"]) >= 0.08
+            trend_gap <= 0.0
+            and combined_signal >= 0.35
+            and trend_strength >= 0.12
+            and momentum_strength >= 0.08
             and self._has_held_add_budget(
-                budget_context=held_signal_context["seat_budget"],
-                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                budget_context=seat_budget,
+                current_position_ratio=current_position_ratio,
             )
-            and float(held_signal_context["current_position_ratio"]) <= float(held_signal_context["base_target"]) * 0.75
+            and current_position_ratio <= base_target * 0.75
             and self._min_increment_satisfied(
-                target_position=float(held_signal_context["capped_add_target"]),
-                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                target_position=capped_add_target,
+                current_position_ratio=current_position_ratio,
                 min_increment=0.01,
             )
         ):
@@ -309,49 +338,50 @@ class TrendTrader(TraderRuntimeBase):
         reasoning_snapshot = self._build_held_reasoning_snapshot(
             "held_add_minimal",
             metric_items=self._trend_metric_items(held_signal_context),
-            sellable_shares=float(held_signal_context["sellable_shares"]),
-            locked_shares_today=float(held_signal_context["locked_shares_today"]),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            sellable_shares=_trend_float(held_signal_context.get("sellable_shares")),
+            locked_shares_today=_trend_float(held_signal_context.get("locked_shares_today")),
+            current_position_ratio=current_position_ratio,
             target_label="desired_target",
-            target_position=float(held_signal_context["capped_add_target"]),
-            avg_cost=float(held_signal_context["avg_cost"]),
-            approved_buying_power=float(held_signal_context["approved_buying_power"]),
-            deployable_cash=float(held_signal_context["deployable_cash"]),
+            target_position=capped_add_target,
+            avg_cost=_trend_float(held_signal_context.get("avg_cost")),
+            approved_buying_power=_trend_float(held_signal_context.get("approved_buying_power")),
+            deployable_cash=_trend_float(held_signal_context.get("deployable_cash")),
         )
         return self._build_held_add_signal(
-            position=float(held_signal_context["capped_add_target"]),
-            confidence=float(max(0.35, float(held_signal_context["add_conf"]))),
+            position=capped_add_target,
+            confidence=float(max(0.35, _trend_float(held_signal_context.get("add_conf")))),
             source="trend.generate_signals",
             current_symbol_position=current_symbol_position,
             portfolio_context=portfolio_context,
             reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
             reasoning_snapshot=reasoning_snapshot,
-            extra_fields={"last_price": float(held_signal_context["last_price"])},
+            extra_fields={"last_price": _trend_float(held_signal_context.get("last_price"))},
         )
 
     def _build_trend_held_keep_signal(
         self,
         *,
         final_signal: TraderSignalPayload,
-        held_signal_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        held_signal_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload:
+        current_position_ratio = _trend_float(held_signal_context.get("current_position_ratio"))
         reasoning_snapshot = self._build_held_reasoning_snapshot(
             "held_keep_minimal",
             metric_items=[
-                ("combined_signal", float(held_signal_context["combined_signal"]), ".4f"),
-                ("trend_strength", float(held_signal_context["trend_strength"]), ".4f"),
-                ("momentum_strength", float(held_signal_context["momentum_strength"]), ".4f"),
+                ("combined_signal", _trend_float(held_signal_context.get("combined_signal")), ".4f"),
+                ("trend_strength", _trend_float(held_signal_context.get("trend_strength")), ".4f"),
+                ("momentum_strength", _trend_float(held_signal_context.get("momentum_strength")), ".4f"),
             ],
-            sellable_shares=float(held_signal_context["sellable_shares"]),
-            locked_shares_today=float(held_signal_context["locked_shares_today"]),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
-            avg_cost=float(held_signal_context["avg_cost"]),
+            sellable_shares=_trend_float(held_signal_context.get("sellable_shares")),
+            locked_shares_today=_trend_float(held_signal_context.get("locked_shares_today")),
+            current_position_ratio=current_position_ratio,
+            avg_cost=_trend_float(held_signal_context.get("avg_cost")),
         )
         return self._build_held_keep_signal(
-            confidence=float(max(float(final_signal.get("confidence") or 0.0), 0.30)),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            confidence=float(max(_trend_float(final_signal.get("confidence")), 0.30)),
+            current_position_ratio=current_position_ratio,
             source="trend.generate_signals",
             current_symbol_position=current_symbol_position,
             portfolio_context=portfolio_context,
@@ -502,7 +532,7 @@ class TrendTrader(TraderRuntimeBase):
         self,
         trend_signals: dict[str, float],
         momentum_signals: dict[str, float],
-    ) -> dict[str, Any]:
+    ) -> TraderSignalPayload:
         """组合信号生成最终决策"""
         try:
             # 计算趋势强度
@@ -560,7 +590,7 @@ class TrendTrader(TraderRuntimeBase):
             logger.error("组合信号时发生错误: %s", e)
             return {"action": "hold", "position": 0.0, "confidence": 0.0}
 
-    def update_config(self, new_config: dict[str, Any]) -> None:
+    def update_config(self, new_config: Mapping[str, object]) -> None:
         """更新配置参数。
 
         说明：
@@ -574,7 +604,7 @@ class TrendTrader(TraderRuntimeBase):
 
         logger.info("配置已更新: %s", new_config)
 
-def create_trader_trend(config: dict[str, Any] | None = None) -> TrendTrader:
+def create_trader_trend(config: Mapping[str, object] | None = None) -> TrendTrader:
     """创建趋势交易者策略实例
 
     Args:

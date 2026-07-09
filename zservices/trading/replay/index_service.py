@@ -9,7 +9,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from typing import cast
 
 from zservices.trading.held_action_replay_sandbox_service import (
     DEFAULT_RUNTIME_INPUT_ROOT,
@@ -25,14 +26,14 @@ from zservices.trading.trading_plan_backfill_service import (
 )
 
 
-def run_replay_tool(*, tool_kind: str, **kwargs: Any) -> Any:
+def run_replay_tool(*, tool_kind: str, **kwargs: object) -> object:
     kind = str(tool_kind or "").strip().lower()
     if kind == "production_aligned_replay":
-        return generate_production_aligned_replay_report(**kwargs)
+        return cast(Callable[..., object], generate_production_aligned_replay_report)(**kwargs)
     if kind == "held_action_replay_sandbox":
-        return run_held_action_replay_sandbox(**kwargs)
+        return cast(Callable[..., object], run_held_action_replay_sandbox)(**kwargs)
     if kind == "trading_plan_backfill":
-        return backfill_missing_trader_plans(**kwargs)
+        return cast(Callable[..., object], backfill_missing_trader_plans)(**kwargs)
     raise ValueError(f"unsupported_replay_tool_kind:{tool_kind}")
 
 

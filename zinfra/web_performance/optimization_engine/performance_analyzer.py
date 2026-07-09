@@ -9,11 +9,12 @@ from collections import defaultdict, deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
 
 from zinfra.logging import get_logger
 
 from .optimization_strategy_manager import OptimizationType, PerformanceMetrics
+
+JsonDict = dict[str, object]
 
 
 class AnalysisType(Enum):
@@ -60,7 +61,7 @@ class PerformanceIssue:
     threshold_value: float
     optimization_types: list[OptimizationType]
     timestamp: float = field(default_factory=time.time)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -73,7 +74,7 @@ class AnalysisResult:
     confidence: float  # 0.0 - 1.0
     execution_time: float
     timestamp: float = field(default_factory=time.time)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -519,7 +520,7 @@ class PerformanceAnalyzer:
             },
         )
 
-    def get_analysis_summary(self) -> dict[str, Any]:
+    def get_analysis_summary(self) -> JsonDict:
         """获取分析摘要"""
         with self._lock:
             if not self._metrics_history:
@@ -584,7 +585,7 @@ class PerformanceAnalyzer:
             "ui_render_time": {"high": 100.0, "critical": 500.0},  # ms
         }
 
-    def _init_analysis_functions(self) -> dict[AnalysisType, Callable]:
+    def _init_analysis_functions(self) -> dict[AnalysisType, Callable[[], AnalysisResult]]:
         """初始化分析函数"""
         return {
             AnalysisType.THRESHOLD_ANALYSIS: self.analyze_current_performance,

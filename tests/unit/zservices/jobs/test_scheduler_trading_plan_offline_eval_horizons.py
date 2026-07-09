@@ -386,6 +386,113 @@ def test_fair25d_baseline_refresh_skips_when_production_fair25d_is_current(
     assert plan["production_lag_trading_days"] == 0
 
 
+def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprint_is_stale(
+    tmp_path,
+    monkeypatch,
+) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
+        scheduler_training_mixin_trading_plan_offline_eval as mod,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    eval_dir = runtime_dir / "trading_plan_offline_eval_history"
+    eval_dir.mkdir(parents=True)
+    replay_last = (
+        runtime_dir
+        / "production_aligned_replay_last__research_current_incumbents_fair25d_20260706_200kacct.json"
+    )
+    runtime_path = (
+        runtime_dir
+        / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260706_200kacct.json"
+    )
+    history_path = eval_dir / "2026-07-06_demo_trading_plan_offline_eval.json"
+    history_path.write_text(
+        json.dumps(
+            {
+                "window_end": "2026-07-06",
+                "results": _required_weight_results(horizon=25, effective_status="ok"),
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    replay_last.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "results": {
+                    "offline_eval_replay": {
+                        "items": [
+                            {
+                                "status": "ok",
+                                "window_end": "2026-07-06",
+                                "artifacts": {"history": str(history_path)},
+                            }
+                        ]
+                    }
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    runtime_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "phase": "finished",
+                "alignment_mode": "formal-current",
+                "request_fingerprint": "old-incumbent-fp",
+                "report_last_path": str(replay_last),
+                "request": {
+                    "start_date": "2026-06-01",
+                    "end_date": "2026-07-06",
+                    "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                    "horizons": [25],
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "window_sampling": "latest_only",
+                    "alignment_mode": "formal-current",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            del start_date, end_date
+            return [f"2026-06-{day:02d}" for day in range(1, 31)] + [
+                "2026-07-01",
+                "2026-07-02",
+                "2026-07-03",
+                "2026-07-06",
+            ]
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        "zservices.trading.production_aligned_replay_service._build_current_incumbents_snapshot",
+        lambda trader_types: {"rl_incumbents": {"by_trader": {"trend": {"artifact_id": "new"}}}},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.production_aligned_replay_service.build_request_fingerprint",
+        lambda **kwargs: "new-incumbent-fp",
+    )
+    task = DataUpdateTask(
+        task_id="fair25d-fingerprint-stale",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={"as_of_date": "2026-07-06", "max_stale_trading_days": 3},
+    )
+
+    plan = mod._build_fair25d_baseline_refresh_plan(task=task)
+
+    assert plan["should_generate"] is True
+    assert plan["reason"] == "fair25d_baseline_stale_or_missing"
+    assert plan["latest_research_current_incumbents_fair25d"] == {}
+
+
 def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_stale(
     tmp_path,
     monkeypatch,

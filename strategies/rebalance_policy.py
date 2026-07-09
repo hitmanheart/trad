@@ -1,5 +1,4 @@
 from collections.abc import Mapping
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -9,6 +8,8 @@ from zinfra.logging import get_logger
 
 # 全局日志
 logger = get_logger(__name__)
+SignalPayload = dict[str, object]
+SignalMap = dict[str, SignalPayload]
 REBALANCE_POLICY_POSITION_PARSE_EXCEPTIONS = (
     AttributeError,
     TypeError,
@@ -128,7 +129,7 @@ class RebalancePolicy:
     def check_rebalance_needed(
         self,
         portfolio: Mapping[str, object],
-        signals: dict[str, dict[str, Any]],
+        signals: SignalMap,
         market_data: pd.DataFrame,
     ) -> bool:
         """检查是否需要再平衡
@@ -167,9 +168,9 @@ class RebalancePolicy:
     def adjust_for_rebalance(
         self,
         portfolio: Mapping[str, object],
-        signals: dict[str, dict[str, Any]],
+        signals: SignalMap,
         market_data: pd.DataFrame,
-    ) -> dict[str, dict[str, Any]]:
+    ) -> SignalMap:
         """基于 calculate_rebalance 的结果对 signals 进行微调调整
         注意：
         - 仅调整核心的 signal["target_position"]，不修改其他字段和结构
@@ -215,17 +216,20 @@ class RebalancePolicy:
 
             planned_stock_value = 0.0
             for _sym, sig in signals.items():
-                planned_stock_value += total_value * float(sig.get("target_position", 0.0))
+                planned_stock_value += total_value * self._float_from_portfolio_value(
+                    sig.get("target_position", 0.0)
+                )
 
             # 计算缩放因子：将计划股票价值缩放到目标股票价值
             if planned_stock_value > 0:
                 scale_factor = target_stock_value / planned_stock_value
                 # 仅缩放 target_position，保持其他字段和结构不变
-                adjusted_signals: dict[str, dict[str, Any]] = {}
+                adjusted_signals: SignalMap = {}
                 for sym, sig in signals.items():
                     new_sig = sig.copy()
                     new_sig["target_position"] = (
-                        float(sig.get("target_position", 0.0)) * scale_factor
+                        self._float_from_portfolio_value(sig.get("target_position", 0.0))
+                        * scale_factor
                     )
                     adjusted_signals[sym] = new_sig
 

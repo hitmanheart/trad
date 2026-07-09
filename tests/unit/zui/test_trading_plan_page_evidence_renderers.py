@@ -69,6 +69,7 @@ class _FakeStreamlit:
         self.dataframes: list[object] = []
         self.writes: list[str] = []
         self.codes: list[str] = []
+        self.infos: list[str] = []
 
     def expander(self, *_args: object, **_kwargs: object) -> AbstractContextManager[None]:
         return nullcontext()
@@ -109,8 +110,8 @@ class _FakeStreamlit:
     def error(self, *_args: object, **_kwargs: object) -> None:
         return None
 
-    def info(self, *_args: object, **_kwargs: object) -> None:
-        return None
+    def info(self, message: object = "", *_args: object, **_kwargs: object) -> None:
+        self.infos.append(str(message))
 
     def warning(self, *_args: object, **_kwargs: object) -> None:
         return None
@@ -187,6 +188,28 @@ def test_render_plan_evidence_shows_structure_intent_research_summary(
     assert fake_st.tables == []
     assert fake_st.dataframes
     assert any("仅研究态(research_only)=是" in item for item in fake_st.captions)
+
+
+def test_render_distribution_plan_adjustment_summary_hides_missing_same_day_readout() -> None:
+    readonly_panels = importlib.import_module(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels"
+    )
+    fake_st = _FakeStreamlit()
+
+    readonly_panels.render_distribution_plan_adjustment_summary(
+        st=fake_st,
+        readout={"available": False, "status_reason": "该日期暂无盘前修订留痕。"},
+        payload=None,
+        compare_readout={},
+        humanize_distribution_usage_boundary=lambda value: str(value),
+        lookup_stock_name_for_ui=lambda symbol, _name_map: str(symbol or ""),
+        load_stock_name_map_for_ui=lambda: {},
+        format_money_metric=lambda value: str(value or ""),
+        format_ratio_metric=lambda value: str(value or ""),
+    )
+
+    assert not any("盘前修订差异" in item for item in fake_st.markdowns)
+    assert fake_st.infos == []
 
 
 def test_position_sizing_reason_sheet_includes_v32_continuation_summary() -> None:

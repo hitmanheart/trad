@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol, TypedDict, runtime_checkable
+from collections.abc import Mapping
+from typing import Protocol, TypedDict, runtime_checkable
 
 import pandas as pd
+
+JsonDict = dict[str, object]
 
 
 class TraderSignalPayload(TypedDict, total=False):
@@ -35,11 +38,13 @@ class TraderSignalPayload(TypedDict, total=False):
     combined_signal: float
     trend_strength: float
     momentum_strength: float
+    trend_signals: Mapping[str, float]
+    momentum_signals: Mapping[str, float]
     local_intended_target_position_before_position_sizing: float
-    current_symbol_position: dict[str, Any]
+    current_symbol_position: JsonDict
     seat_state_applied: bool
-    held_reasoning_snapshot: dict[str, Any]
-    seat_state_features: dict[str, Any]
+    held_reasoning_snapshot: JsonDict
+    seat_state_features: JsonDict
     cash_reserve_ratio_hint: float
     approved_buying_power: float
     sellable_symbol_count: int
@@ -50,7 +55,7 @@ class TraderSignalPayload(TypedDict, total=False):
 class TraderLearningFieldsPayload(TypedDict, total=False):
     """单 Trader shadow 学习字段输出契约。"""
 
-    technical_feature_snapshot: dict[str, Any]
+    technical_feature_snapshot: JsonDict
     local_intended_target_position_before_position_sizing: float
     local_urgency_before_rebalance_scheduler: float
     training_run_id: str
@@ -131,7 +136,7 @@ class TraderRuntimeStatusPayload(TypedDict, total=False):
 class TraderSignalRuntimeContract(Protocol):
     """4 个 trader 的正式生产信号契约。"""
 
-    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> TraderSignalPayload:
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: object) -> TraderSignalPayload:
         """基于本地 OHLCV 生成确定性交易信号。"""
 
 
@@ -142,7 +147,7 @@ class TraderLearningFieldsRuntimeContract(Protocol):
     def generate_learning_fields(
         self,
         ohlcv: pd.DataFrame,
-        prediction: dict[str, Any] | None = None,
-        portfolio_context: dict[str, Any] | None = None,
+        prediction: JsonDict | None = None,
+        portfolio_context: JsonDict | None = None,
     ) -> TraderLearningFieldsPayload:
         """从正式训练产物中读取 shadow 学习字段。"""

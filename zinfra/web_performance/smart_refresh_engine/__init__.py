@@ -14,7 +14,7 @@ Design principles:
 - Configurable
 """
 
-from typing import Any
+from collections.abc import Mapping
 
 from .refresh_scheduler import RefreshScheduler
 from .refresh_strategy import RefreshStrategy, RefreshStrategyType
@@ -28,6 +28,6 @@ __all__ = [
 ]
 
 
-def get_unified_refresh_manager(config: dict[str, Any] | None = None) -> UnifiedRefreshManager:
+def get_unified_refresh_manager(config: Mapping[str, object] | None = None) -> UnifiedRefreshManager:
     """Get a UnifiedRefreshManager instance."""
     return UnifiedRefreshManager(config or {})

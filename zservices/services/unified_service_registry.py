@@ -17,7 +17,6 @@ Date: 2024-12-19
 import threading
 from collections.abc import Callable
 from datetime import datetime
-from typing import Any
 
 from zinfra.exceptions import ServiceRegistrationError
 from zinfra.logging import get_logger
@@ -33,7 +32,7 @@ logger = get_logger(__name__)
 JsonDict = dict[str, object]
 
 
-class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
+class UnifiedServiceRegistry(IUnifiedServiceRegistry[object]):
     """统一服务注册表基础实现
 
     提供线程安全的服务注册表功能, 支持服务的注册、注销、查询和状态管理.
@@ -48,14 +47,14 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
 
         """
         self._registry_name = registry_name
-        self._services: dict[str, ServiceRegistration[Any]] = {}
+        self._services: dict[str, ServiceRegistration[object]] = {}
         self._lock = threading.RLock()  # 使用可重入锁
-        self._health_checkers: dict[str, Callable[[Any], bool]] = {}
+        self._health_checkers: dict[str, Callable[[object], bool]] = {}
         self._event_listeners: list[Callable[[str, str, ServiceLifecycleState], None]] = []
 
         logger.info("初始化服务注册表: %s", registry_name)
 
-    def register_service(self, registration: ServiceRegistration[Any]) -> bool:
+    def register_service(self, registration: ServiceRegistration[object]) -> bool:
         """注册服务
 
         Args:
@@ -133,14 +132,14 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
 
             return True
 
-    def get_service(self, service_id: str) -> ServiceRegistration[Any] | None:
+    def get_service(self, service_id: str) -> ServiceRegistration[object] | None:
         """获取服务注册信息
 
         Args:
             service_id: 服务ID
 
         Returns:
-            Optional[ServiceRegistration[Any]]: 服务注册信息, 不存在时返回None
+            Optional[ServiceRegistration[object]]: 服务注册信息, 不存在时返回None
 
         """
         with self._lock:
@@ -149,13 +148,13 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
     def list_services(
         self,
         service_type: ServiceType | None = None,
-    ) -> list[ServiceRegistration[Any]]:
+    ) -> list[ServiceRegistration[object]]:
         """列出所有服务
         Args:
             service_type: 可选的服务类型过滤条件
 
         Returns:
-            List[ServiceRegistration[Any]]: 服务注册信息列表
+            List[ServiceRegistration[object]]: 服务注册信息列表
 
         """
         with self._lock:
@@ -253,7 +252,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[Any]):
         with self._lock:
             return len(self._services)
 
-    def register_health_checker(self, service_id: str, checker: Callable[[Any], bool]) -> bool:
+    def register_health_checker(self, service_id: str, checker: Callable[[object], bool]) -> bool:
         """注册服务健康检查器
 
         Args:

@@ -8,11 +8,25 @@
 """
 
 import json
+from collections.abc import Mapping
 from datetime import datetime
 from enum import Enum
-from typing import Any, ClassVar
+from typing import ClassVar
 
 from zcore.utils.trace_utils import generate_trace_id
+
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, Mapping) else {}
+
+
+def _int_or_default(value: object, default: int) -> int:
+    try:
+        return int(value) if isinstance(value, str | int | float) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
 
 
 class ErrorSeverity(Enum):
@@ -126,7 +140,7 @@ class ErrorResponse:
         error_code: str,
         message: str,
         category: ErrorCategory = ErrorCategory.SYSTEM,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         trace_id: str | None = None,
         timestamp: str | None = None,
     ) -> None:
@@ -134,11 +148,11 @@ class ErrorResponse:
         self.error_code = error_code
         self.message = message
         self.category = category
-        self.details = details or {}
+        self.details: JsonDict = dict(details or {})
         self.trace_id = trace_id or generate_trace_id()
         self.timestamp = timestamp or datetime.now().isoformat()
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         return {
             "error": {
@@ -166,7 +180,7 @@ class ErrorResponseBuilder:
     def system_error(
         error_code: str | None = None,
         message: str = "系统内部错误",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         trace_id: str | None = None,
     ) -> ErrorResponse:
         """构建系统错误响应"""
@@ -182,7 +196,7 @@ class ErrorResponseBuilder:
     def business_error(
         error_code: str,
         message: str,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         trace_id: str | None = None,
     ) -> ErrorResponse:
         """构建业务错误响应"""
@@ -198,7 +212,7 @@ class ErrorResponseBuilder:
     def validation_error(
         error_code: str | None = None,
         message: str = "参数验证失败",
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         trace_id: str | None = None,
     ) -> ErrorResponse:
         """构建验证错误响应"""
@@ -215,20 +229,20 @@ class ErrorResponseBuilder:
         exception: Exception,
         error_code: str | None = None,
         trace_id: str | None = None,
-        additional_details: dict[str, Any] | None = None,
+        additional_details: Mapping[str, object] | None = None,
     ) -> ErrorResponse:
         """从异常对象构建错误响应"""
         from share.exceptions import TradingSystemError
 
-        details = additional_details or {}
+        details: JsonDict = dict(additional_details or {})
 
         if isinstance(exception, TradingSystemError):
             # 使用异常对象的信息
             error_dict = exception.to_dict()
-            details.update(error_dict.get("details", {}))
+            details.update(_json_dict(error_dict.get("details")))
 
             # 根据错误码确定分类
-            http_code = error_dict.get("error_code", 500)
+            http_code = _int_or_default(error_dict.get("error_code"), 500)
             if http_code >= 500:
                 category = ErrorCategory.SYSTEM
                 default_code = ErrorCode.SYSTEM_INTERNAL_ERROR
@@ -244,7 +258,7 @@ class ErrorResponseBuilder:
 
             return ErrorResponse(
                 error_code=error_code or default_code.code,
-                message=error_dict.get("message", str(exception)),
+                message=str(error_dict.get("message", str(exception))),
                 category=category,
                 details=details,
                 trace_id=trace_id,
@@ -268,7 +282,7 @@ def create_error_response(
     error_code: str,
     message: str,
     category: ErrorCategory | str = ErrorCategory.SYSTEM,
-    details: dict[str, Any] | None = None,
+    details: Mapping[str, object] | None = None,
     trace_id: str | None = None,
 ) -> ErrorResponse:
     """便捷函数: 创建错误响应"""
@@ -286,7 +300,7 @@ def create_error_response(
 
 def create_validation_error(
     message: str,
-    details: dict[str, Any] | None = None,
+    details: Mapping[str, object] | None = None,
     trace_id: str | None = None,
 ) -> ErrorResponse:
     """便捷函数: 创建验证错误响应"""
@@ -301,7 +315,7 @@ def create_validation_error(
 
 def create_system_error(
     message: str,
-    details: dict[str, Any] | None = None,
+    details: Mapping[str, object] | None = None,
     trace_id: str | None = None,
 ) -> ErrorResponse:
     """便捷函数: 创建系统错误响应"""
@@ -317,7 +331,7 @@ def create_system_error(
 def format_api_error(
     error_response: ErrorResponse,
     include_stack_trace: bool = False,
-) -> dict[str, Any]:
+) -> JsonDict:
     """格式化API错误响应
 
     Args:
@@ -344,7 +358,10 @@ def format_api_error(
 
     response["http_status"] = category_to_http_code.get(error_response.category, 500)
 
-    if not include_stack_trace and "stack_trace" in response["error"]["details"]:
-        del response["error"]["details"]["stack_trace"]
+    error_payload = response.get("error")
+    if isinstance(error_payload, dict):
+        details = error_payload.get("details")
+        if not include_stack_trace and isinstance(details, dict) and "stack_trace" in details:
+            del details["stack_trace"]
 
     return response

@@ -9,8 +9,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import cast
 
 from zservices.preflight.held_action_same_direction_assist_apply_candidate_compare_service import (
     DEFAULT_COMPARE_EVIDENCE_HISTORY_DIR as HELD_ACTION_COMPARE_EVIDENCE_HISTORY_DIR,
@@ -34,12 +34,14 @@ from zservices.preflight.profit_path_diagnostics_service import (
 JsonObject = Mapping[str, object]
 
 
-def generate_offline_eval_compare_artifact(*, artifact_kind: str, **kwargs: Any) -> JsonObject:
+def generate_offline_eval_compare_artifact(*, artifact_kind: str, **kwargs: object) -> JsonObject:
     kind = str(artifact_kind or "").strip().lower()
     if kind == "held_action_same_direction_assist_apply_candidate_compare":
-        return generate_held_action_same_direction_assist_apply_candidate_compare(**kwargs)
+        return cast(Callable[..., JsonObject], generate_held_action_same_direction_assist_apply_candidate_compare)(
+            **kwargs
+        )
     if kind == "profit_path_diagnostics":
-        return generate_profit_path_diagnostics(**kwargs)
+        return cast(Callable[..., JsonObject], generate_profit_path_diagnostics)(**kwargs)
     raise ValueError(f"unsupported_offline_eval_compare_artifact_kind:{artifact_kind}")
 
 

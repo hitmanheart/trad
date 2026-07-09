@@ -6,7 +6,6 @@
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
 
 from ..core.base_enums import HealthStatus
 from ..core.base_fields import BaseEntity, MetricsFields
@@ -48,7 +47,7 @@ class ServiceRegistration(BaseEntity):
     endpoint: str | None = None
     health_check_url: str | None = None
     dependencies: list[str] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -61,4 +60,4 @@ class ServiceHealthFields:
     error_count: int = 0
     uptime: float = 0.0
     metrics: MetricsFields = field(default_factory=MetricsFields)
-    details: dict[str, Any] = field(default_factory=dict)
+    details: dict[str, object] = field(default_factory=dict)

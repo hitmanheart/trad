@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from typing import get_type_hints
 
 import pytest
 
 from share.contracts.reward_function_contracts import (
     IRewardFunction,
+    JsonDict,
     RewardCalculationContext,
     RewardFunctionConfig,
     RewardFunctionType,
@@ -48,6 +50,10 @@ class MockRewardFunction(IRewardFunction):
 
 class TestRewardRegistryBasic:
     """Test basic reward registry functionality."""
+
+    def test_reward_registry_public_payload_annotations_are_narrow(self) -> None:
+        assert get_type_hints(RewardRegistry.get_registry_stats)["return"] == JsonDict
+        assert get_type_hints(RewardRegistry.calculate_rewards)["data"] == Mapping[str, object]
 
     def test_register_and_get_function(self) -> None:
         """Test register and get reward function."""

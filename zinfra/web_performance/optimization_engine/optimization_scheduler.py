@@ -6,19 +6,27 @@ import threading
 import time
 import weakref
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
 
 from share.types import TaskStatus
 from zinfra.logging import get_logger
+from zinfra.web_performance.contracts.optimization_types import JsonDict
 
 from .optimization_strategy_manager import OptimizationLevel, OptimizationResult, OptimizationType
-from .performance_analyzer import IssueSeverity, PerformanceAnalyzer, PerformanceIssue
+from .performance_analyzer import AnalysisResult, IssueSeverity, PerformanceAnalyzer, PerformanceIssue
 
 _OPTIMIZATION_SCHEDULER_INSTANCES: weakref.WeakSet["OptimizationScheduler"] = weakref.WeakSet()
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _analysis_result_or_none(value: object) -> AnalysisResult | None:
+    return value if isinstance(value, AnalysisResult) else None
 
 
 class TaskPriority(Enum):
@@ -49,7 +57,7 @@ class OptimizationTask:
     optimization_level: OptimizationLevel
     priority: TaskPriority
     schedule_mode: ScheduleMode
-    target_config: dict[str, Any]
+    target_config: JsonDict
 
     # 调度相关
     scheduled_time: float | None = None
@@ -73,7 +81,7 @@ class OptimizationTask:
     error: str | None = None
 
     # 元数据
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -303,10 +311,10 @@ class OptimizationScheduler:
         task_ids = []
 
         # 根据分析结果创建优化任务
-        analyses = analysis_summary.get("analyses", {})
+        analyses = _mapping_or_empty(analysis_summary.get("analyses"))
 
         # 处理当前性能问题
-        current_analysis = analyses.get("current")
+        current_analysis = _analysis_result_or_none(analyses.get("current"))
         if current_analysis and current_analysis.issues:
             for issue in current_analysis.issues:
                 if issue.severity in [IssueSeverity.CRITICAL, IssueSeverity.HIGH]:
@@ -315,7 +323,7 @@ class OptimizationScheduler:
                         task_ids.append(task_id)
 
         # 处理瓶颈问题
-        bottleneck_analysis = analyses.get("bottlenecks")
+        bottleneck_analysis = _analysis_result_or_none(analyses.get("bottlenecks"))
         if bottleneck_analysis and bottleneck_analysis.issues:
             for issue in bottleneck_analysis.issues:
                 task_id = self._create_bottleneck_optimization_task(issue)

@@ -10,22 +10,21 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 
 @dataclass
 class TaskContext:
     task_id: str
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
 
 
 class BaseTaskScheduler:
-    def __init__(self, *, max_workers: int, logger: Any, executor: Any) -> None:
+    def __init__(self, *, max_workers: int, logger: object, executor: object) -> None:
         self.max_workers = int(max_workers)
         self.logger = logger
         self.executor = executor
 
-    def register_callback(self, event: str, callback: Callable[..., Any]) -> None:
+    def register_callback(self, event: str, callback: Callable[..., object]) -> None:
         """可选扩展：由具体调度器决定是否使用。"""
         _ = event
         _ = callback

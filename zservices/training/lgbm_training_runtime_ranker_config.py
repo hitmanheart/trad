@@ -11,7 +11,8 @@ import math
 import time
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Protocol, SupportsFloat, SupportsIndex, TypedDict
+from pathlib import Path
+from typing import Protocol, SupportsFloat, SupportsIndex, TypedDict
 
 import numpy as np
 
@@ -166,6 +167,17 @@ def _float_or_zero(value: object) -> float:
         return 0.0
 
 
+def _array_list_parts_or_none(value: object) -> dict[str, list[np.ndarray]] | None:
+    if not isinstance(value, Mapping):
+        return None
+    out: dict[str, list[np.ndarray]] = {}
+    for key, raw_items in value.items():
+        if not isinstance(raw_items, list):
+            continue
+        out[str(key)] = [np.asarray(item) for item in raw_items]
+    return out
+
+
 class _EnsureStockBehaviorRangeReady(Protocol):
     def __call__(
         self,
@@ -175,6 +187,43 @@ class _EnsureStockBehaviorRangeReady(Protocol):
         allow_refresh: bool = True,
         refresh_reason: str = "",
     ) -> Mapping[str, object]: ...
+
+
+class _RankerDatasetConfigLike(Protocol):
+    @property
+    def feature_cols(self) -> tuple[str, ...] | list[str]: ...
+
+
+class _FeatureCoverageGateFn(Protocol):
+    def __call__(
+        self,
+        *,
+        X: np.ndarray,
+        feature_cols: tuple[str, ...],
+        base_feature_cols: tuple[str, ...],
+        min_non_nan_ratio: float,
+        feature_supply_registry: Mapping[str, Mapping[str, object]],
+    ) -> Mapping[str, object]: ...
+
+
+class _RankerPredictModelLike(Protocol):
+    def predict(self, X: np.ndarray) -> np.ndarray: ...
+
+
+class _FutureReturnDiagnosticsFn(Protocol):
+    def __call__(
+        self,
+        *,
+        scores: np.ndarray,
+        group_sizes: list[int],
+        future_return_parts: dict[str, list[np.ndarray]] | None,
+        group_as_of_dates: list[str],
+        runtime_dir: str | Path | None,
+    ) -> Mapping[str, object]: ...
+
+
+class _AsPosixPathLike(Protocol):
+    def as_posix(self) -> str: ...
 
 
 def _default_lgbm_trader_horizon_days() -> dict[str, int]:
@@ -1152,7 +1201,7 @@ def _run_lgbm_stock_behavior_preflight_if_needed(
 def _prepare_lgbm_ranker_training_inputs(
     *,
     trader_type: str,
-    cfg: Any,
+    cfg: _RankerDatasetConfigLike,
     parts_X: dict[str, list[np.ndarray]],
     parts_y: dict[str, list[np.ndarray]],
     group_sizes: dict[str, list[int]],
@@ -1167,7 +1216,7 @@ def _prepare_lgbm_ranker_training_inputs(
     sample_time_decay_weight_max: float,
     market_state_weight_enabled: bool,
     market_state_weight_profile: str,
-    evaluate_new_feature_coverage_gate: Any,
+    evaluate_new_feature_coverage_gate: _FeatureCoverageGateFn,
     base_feature_cols: tuple[str, ...],
     min_new_feature_non_nan_ratio: float,
     feature_supply_registry: Mapping[str, Mapping[str, object]],
@@ -1359,7 +1408,7 @@ def _split_scores_by_group_sizes(*, scores: np.ndarray, group_sizes: list[int]) 
 
 def _compute_lgbm_ranker_post_fit_diagnostics(
     *,
-    model: Any,
+    model: _RankerPredictModelLike,
     X_val: np.ndarray,
     y_val: np.ndarray,
     g_val: list[int],
@@ -1369,8 +1418,8 @@ def _compute_lgbm_ranker_post_fit_diagnostics(
     shared_parts: Mapping[str, object],
     effective_feature_cols: list[str],
     effective_parts_X: dict[str, list[np.ndarray]],
-    runtime_dir: Any,
-    compute_future_return_diagnostics_fn: Any,
+    runtime_dir: str | Path | None,
+    compute_future_return_diagnostics_fn: _FutureReturnDiagnosticsFn,
     model_diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> JsonDict:
     ranking_metrics: JsonDict = {}
@@ -1422,9 +1471,7 @@ def _compute_lgbm_ranker_post_fit_diagnostics(
         future_return_diagnostics["val"] = compute_future_return_diagnostics_fn(
             scores=scores,
             group_sizes=list(g_val),
-            future_return_parts=(
-                future_return_parts.get("val") if isinstance(future_return_parts.get("val"), Mapping) else {}
-            ),
+            future_return_parts=_array_list_parts_or_none(future_return_parts.get("val")),
             group_as_of_dates=list((group_as_of_dates or {}).get("val") or []),
             runtime_dir=runtime_dir,
         )
@@ -1473,7 +1520,7 @@ def _compute_lgbm_ranker_post_fit_diagnostics(
 
 def _build_lgbm_ranker_model_artifact_payload(
     *,
-    model: Any,
+    model: object,
     trader_type: str,
     effective_feature_cols: list[str],
     design_version: str,
@@ -1540,7 +1587,7 @@ def _build_lgbm_ranker_model_artifact_payload(
 def _build_lgbm_ranker_model_result_payload(
     *,
     trader_type: str,
-    model_path: Any,
+    model_path: _AsPosixPathLike,
     label_version: str,
     label_family: str,
     risk_adjusted_label: bool,

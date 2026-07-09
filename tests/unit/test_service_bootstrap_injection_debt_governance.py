@@ -21,6 +21,10 @@ class _IndicatorCalculatorWithLegacyBatch(Protocol):
     ) -> pd.DataFrame: ...
 
 
+class _IndicatorCalculatorWithCacheStats(Protocol):
+    def get_cache_stats(self) -> dict[str, object]: ...
+
+
 class _FakeMarketEnvJudge:
     def judge_market_state(self, **_kwargs: Any) -> None:
         return None
@@ -36,6 +40,9 @@ class _FakeCacheManager:
     def set(self, key: str, value: object, ttl: int | None = None) -> None:
         _ = ttl
         self.values[key] = value
+
+    def get_stats(self) -> dict[str, object]:
+        return {"entries": len(self.values)}
 
 
 def test_market_env_placeholder_does_not_override_existing_real_registration() -> None:
@@ -95,7 +102,7 @@ def test_indicator_calculator_factory_resolves_without_optional_data_dependencie
 
     register_indicator_calculator(container, {"cache_enabled": False})
 
-    calculator = container.resolve(IIndicatorCalculator)
+    calculator = cast(_IndicatorCalculatorWithCacheStats, container.resolve(IIndicatorCalculator))
 
     assert calculator is not None
     assert hasattr(calculator, "calculate_indicators")
@@ -127,6 +134,26 @@ def test_cached_indicator_calculator_generates_columns_from_legacy_configs() -> 
     for col in ("sma_3", "dif_3_5", "dea_3_5_2", "macd_3_5_2"):
         assert col in out.columns
     assert not out.columns.duplicated().any()
+
+
+def test_cached_indicator_calculator_stats_include_cache_manager_payload() -> None:
+    """缓存统计应保留内部 hit/miss/error rate 和外部 cache manager 统计。"""
+    from bootstrap_app_services import register_indicator_calculator
+
+    container = Container()
+    container.register_instance("ICacheManager", _FakeCacheManager(), allow_override=True)
+    register_indicator_calculator(container, {"cache_enabled": True})
+
+    calculator = cast(_IndicatorCalculatorWithCacheStats, container.resolve(IIndicatorCalculator))
+    stats = calculator.get_cache_stats()
+
+    assert stats["hits"] == 0
+    assert stats["misses"] == 0
+    assert stats["errors"] == 0
+    assert stats["hit_rate"] == 0.0
+    assert stats["miss_rate"] == 0.0
+    assert stats["error_rate"] == 0.0
+    assert stats["cache_manager_stats"] == {"entries": 0}
 
 
 def test_service_bootstrap_resolves_indicator_calculator_type_key() -> None:

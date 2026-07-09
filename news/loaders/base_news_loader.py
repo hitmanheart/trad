@@ -6,9 +6,12 @@
 
 import logging
 from abc import ABC, abstractmethod
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 logger = logging.getLogger(__name__)
+
+NewsItem = dict[str, object]
+NewsRows = list[NewsItem]
 
 
 class BaseNewsLoader(ABC):
@@ -26,7 +29,7 @@ class BaseNewsLoader(ABC):
         self.category = "通用"
 
     @abstractmethod
-    def fetch_news_data(self, **kwargs: Any) -> list[dict[str, Any]]:
+    def fetch_news_data(self, **kwargs: object) -> NewsRows:
         """获取新闻数据的抽象方法
 
         Args:
@@ -38,7 +41,7 @@ class BaseNewsLoader(ABC):
                 - end_date: 结束日期
 
         Returns:
-            List[Dict[str, Any]]: 新闻数据列表，每条新闻包含：
+            NewsRows: 新闻数据列表，每条新闻包含：
                 - date: 发布日期 (str, YYYY-MM-DD HH:MM:SS)
                 - title: 新闻标题 (str)
                 - content: 新闻内容 (str)
@@ -56,8 +59,8 @@ class BaseNewsLoader(ABC):
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
-    ) -> list[dict[str, Any]]:
+        **kwargs: object,
+    ) -> NewsRows:
         """获取最新新闻数据的抽象方法
 
         Args:
@@ -66,15 +69,15 @@ class BaseNewsLoader(ABC):
             **kwargs: 其他特定于加载器的参数
 
         Returns:
-            List[Dict[str, Any]]: 新闻数据列表，格式同fetch_news_data
+            NewsRows: 新闻数据列表，格式同fetch_news_data
 
         """
 
-    def get_source_info(self) -> dict[str, Any]:
+    def get_source_info(self) -> NewsItem:
         """获取数据源信息
 
         Returns:
-            Dict[str, Any]: 包含数据源名称、权重、分类等信息
+            NewsItem: 包含数据源名称、权重、分类等信息
 
         """
         return {
@@ -84,17 +87,17 @@ class BaseNewsLoader(ABC):
             "loader_class": self.__class__.__name__,
         }
 
-    def validate_news_data(self, news_list: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def validate_news_data(self, news_list: Sequence[Mapping[str, object]]) -> NewsRows:
         """验证和标准化新闻数据
 
         Args:
             news_list: 原始新闻数据列表
 
         Returns:
-            List[Dict[str, Any]]: 验证后的新闻数据列表
+            NewsRows: 验证后的新闻数据列表
 
         """
-        validated_news: list[dict[str, Any]] = []
+        validated_news: NewsRows = []
 
         for news in news_list:
             try:
@@ -105,7 +108,7 @@ class BaseNewsLoader(ABC):
                     continue
 
                 # 标准化数据格式
-                standardized_news = {
+                standardized_news: NewsItem = {
                     "date": news.get("date", ""),
                     "title": news.get("title", ""),
                     "content": news.get("content", ""),

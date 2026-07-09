@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import logging
-from typing import get_type_hints
+from collections.abc import Mapping
+from typing import get_args, get_origin, get_type_hints
 
 import pytest
 
 from share.types import ServiceHealthStatus
-from zcore.rules.governance.service_base import ServiceGovernanceBase, _ConfigManagerLike
+from zcore.rules.governance.service_base import JsonDict, ServiceGovernanceBase, _ConfigManagerLike
 
 
 class _BrokenConfigManager:
@@ -43,6 +44,9 @@ def test_zcore_service_base_lifecycle_methods_use_typed_contracts() -> None:
     init_hints = get_type_hints(ServiceGovernanceBase.__init__)
     config_value_hints = get_type_hints(ServiceGovernanceBase.get_config_value)
     config_hints = get_type_hints(ServiceGovernanceBase.get_config)
+    audit_hints = get_type_hints(ServiceGovernanceBase.audit_operation)
+    health_hints = get_type_hints(ServiceGovernanceBase.check_health)
+    service_info_hints = get_type_hints(ServiceGovernanceBase.get_service_info)
     shutdown_hints = get_type_hints(ServiceGovernanceBase.shutdown)
     perform_shutdown_hints = get_type_hints(ServiceGovernanceBase._perform_shutdown)
 
@@ -52,6 +56,13 @@ def test_zcore_service_base_lifecycle_methods_use_typed_contracts() -> None:
     assert config_value_hints["return"] is object
     assert config_hints["default"] == object | None
     assert config_hints["return"] is object
+    data_args = get_args(audit_hints["data"])
+    data_mapping = next(arg for arg in data_args if arg is not type(None))
+    assert get_origin(data_mapping) is Mapping
+    assert get_args(data_mapping)[0] is str
+    assert get_args(data_mapping)[1] is object
+    assert health_hints["return"] == JsonDict
+    assert service_info_hints["return"] == JsonDict
     assert "Callable" in str(get_type_hints(ServiceGovernanceBase.with_monitoring)["return"])
     assert shutdown_hints["return"] is type(None)
     assert perform_shutdown_hints["return"] is type(None)

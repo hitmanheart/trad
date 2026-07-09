@@ -3,7 +3,7 @@ data quality checks, orchestrating various validation and cleaning tools.
 """
 
 import logging
-from typing import Any
+from collections.abc import Mapping
 
 import pandas as pd
 
@@ -13,6 +13,23 @@ from .quality_report import DataQualityReport
 
 logger = logging.getLogger(__name__)
 
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    if isinstance(value, int | float | str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
 
 class DataValidator:
     """A unified data validator that acts as a single entry point for data quality checks.
@@ -20,19 +37,19 @@ class DataValidator:
     to provide a complete and configurable data validation workflow.
     """
 
-    def __init__(self, data_type: str, config: dict[str, Any]):
+    def __init__(self, data_type: str, config: Mapping[str, object]):
         """Initializes the DataValidator.
 
         Args:
             data_type (str): The type of data being processed (e.g., 'daily', 'fund_flow').
-            config (Dict[str, Any]): The data quality configuration, typically from
+            config: The data quality configuration, typically from
             the 'data_quality' section of config.json.
 
         """
         self.data_type = data_type
-        self.config = config
-        self.is_enabled = config.get("enabled", False)
-        self.report = DataQualityReport(data_type, config.get("report_config", {}))
+        self.config: JsonDict = dict(config)
+        self.is_enabled = bool(self.config.get("enabled", False))
+        self.report = DataQualityReport(data_type, _json_dict(self.config.get("report_config", {})))
         self.missing_value_handler: MissingValueHandler | None = None
         self.outlier_detector: OutlierDetector | None = None
 
@@ -40,12 +57,12 @@ class DataValidator:
             return
 
         mv_config = self.config.get("missing_values")
-        if isinstance(mv_config, dict) and mv_config.get("enabled", False):
-            self.missing_value_handler = MissingValueHandler(mv_config)
+        if isinstance(mv_config, Mapping) and bool(mv_config.get("enabled", False)):
+            self.missing_value_handler = MissingValueHandler(_json_dict(mv_config))
 
         od_config = self.config.get("outliers")
-        if isinstance(od_config, dict) and od_config.get("enabled", False):
-            self.outlier_detector = OutlierDetector(od_config)
+        if isinstance(od_config, Mapping) and bool(od_config.get("enabled", False)):
+            self.outlier_detector = OutlierDetector(_json_dict(od_config))
 
     def validate(self, df: pd.DataFrame, symbol: str) -> tuple[pd.DataFrame, DataQualityReport]:
         """Executes the full data validation workflow on the given DataFrame.
@@ -129,22 +146,24 @@ class DataValidator:
     def _check_and_warn(self, report: DataQualityReport, symbol: str):
         """Checks the quality report for any issues that exceed thresholds and logs warnings."""
         summary = report.get_summary()
-        thresholds = self.config.get("alert_thresholds", {})
+        thresholds = _json_dict(self.config.get("alert_thresholds", {}))
 
-        missing_ratio_threshold = thresholds.get("missing_value_ratio", 0.05)
-        if summary.get("total_missing_ratio", 0) > missing_ratio_threshold:
+        missing_ratio_threshold = _float_or_default(thresholds.get("missing_value_ratio", 0.05), 0.05)
+        total_missing_ratio = _float_or_default(summary.get("total_missing_ratio", 0.0))
+        if total_missing_ratio > missing_ratio_threshold:
             logger.warning(
                 "DATA_QUALITY_ALERT for %s: Missing value ratio (%.2f%%) exceeds threshold (%.2f%%)",
                 symbol,
-                float(summary["total_missing_ratio"]) * 100.0,
+                total_missing_ratio * 100.0,
                 float(missing_ratio_threshold) * 100.0,
             )
 
-        outlier_ratio_threshold = thresholds.get("outlier_ratio", 0.01)
-        if summary.get("total_outlier_ratio", 0) > outlier_ratio_threshold:
+        outlier_ratio_threshold = _float_or_default(thresholds.get("outlier_ratio", 0.01), 0.01)
+        total_outlier_ratio = _float_or_default(summary.get("total_outlier_ratio", 0.0))
+        if total_outlier_ratio > outlier_ratio_threshold:
             logger.warning(
                 "DATA_QUALITY_ALERT for %s: Outlier ratio (%.2f%%) exceeds threshold (%.2f%%)",
                 symbol,
-                float(summary["total_outlier_ratio"]) * 100.0,
+                total_outlier_ratio * 100.0,
                 float(outlier_ratio_threshold) * 100.0,
             )

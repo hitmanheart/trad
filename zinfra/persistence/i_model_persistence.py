@@ -3,7 +3,9 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
+
+JsonDict = dict[str, object]
+ModelListing = dict[str, JsonDict]
 
 
 class IModelPersistence(ABC):
@@ -17,8 +19,8 @@ class IModelPersistence(ABC):
         self,
         model: object,
         model_id: str,
-        metadata: dict[str, Any] | None = None,
-        **kwargs,
+        metadata: JsonDict | None = None,
+        **kwargs: object,
     ) -> str:
         """保存模型
 
@@ -36,7 +38,7 @@ class IModelPersistence(ABC):
         """
 
     @abstractmethod
-    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> object:
+    def load_model(self, model_id: str, model_class: type | None = None, **kwargs: object) -> object:
         """加载模型
 
         Args:
@@ -44,7 +46,7 @@ class IModelPersistence(ABC):
             model_class: 模型类（用于反序列化）
             **kwargs: 额外的加载参数
         Returns:
-            Any: 加载的模型对象
+            object: 加载的模型对象
         Raises:
             ModelNotFoundError: 模型不存在时抛出
             ModelPersistenceError: 加载失败时抛出
@@ -52,18 +54,18 @@ class IModelPersistence(ABC):
         """
 
     @abstractmethod
-    def get_metadata(self, model_id: str) -> dict[str, Any]:
+    def get_metadata(self, model_id: str) -> JsonDict:
         """获取模型元数据
         Args:
             model_id: 模型唯一标识符
         Returns:
-            Dict[str, Any]: 模型元数据
+            dict[str, object]: 模型元数据
         Raises:
             ModelNotFoundError: 模型不存在时抛出
         """
 
     @abstractmethod
-    def update_metadata(self, model_id: str, metadata: dict[str, Any]) -> None:
+    def update_metadata(self, model_id: str, metadata: JsonDict) -> None:
         """更新模型元数据
         Args:
             model_id: 模型唯一标识符
@@ -99,24 +101,24 @@ class IModelPersistence(ABC):
     @abstractmethod
     def list_models(
         self,
-        filter_criteria: dict[str, Any] | None = None,
-    ) -> dict[str, dict[str, Any]]:
+        filter_criteria: JsonDict | None = None,
+    ) -> ModelListing:
         """列出所有模型
         Args:
             filter_criteria: 过滤条件（可选）
 
         Returns:
-            Dict[str, Dict[str, Any]]: 模型ID到元数据的映射
+            dict[str, dict[str, object]]: 模型ID到元数据的映射
 
         """
 
     @abstractmethod
-    def get_model_versions(self, base_model_id: str) -> dict[str, dict[str, Any]]:
+    def get_model_versions(self, base_model_id: str) -> ModelListing:
         """获取模型的所有版本
         Args:
             base_model_id: 基础模型ID（不含版本号）
         Returns:
-            Dict[str, Dict[str, Any]]: 版本ID到元数据的映射
+            dict[str, dict[str, object]]: 版本ID到元数据的映射
         """
 
     @abstractmethod

@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import json
 import math
-from typing import Any
+from collections.abc import Mapping
+from typing import SupportsFloat, SupportsIndex, cast
 
 import numpy as np
 import pandas as pd
@@ -22,6 +23,9 @@ import pandas as pd
 from share.contracts.sector_moneyflow_feature_contracts import SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES
 from share.utils.asof_window_utils import slice_history_df_until_as_of
 from share.utils.stock_selection_supervised_features import normalise_ohlcv_df
+
+JsonDict = dict[str, object]
+FloatInput = str | bytes | bytearray | SupportsFloat | SupportsIndex
 
 STOCK_SELECTION_FEATURES_V7_SECTOR_RESONANCE_CANDIDATE = "stock_selection_features_v7_sector_resonance_candidate"
 STOCK_SELECTION_FEATURES_V8_LARGE_ORDER_FLOW_CANDIDATE = "stock_selection_features_v8_large_order_flow_candidate"
@@ -131,15 +135,19 @@ def build_stock_selection_features_v2(
     return feats
 
 
-def _safe_get(d: dict[str, Any], k: str, default: float = 0.0) -> float:
+def _json_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _safe_get(d: Mapping[str, object], k: str, default: float = 0.0) -> float:
     try:
-        return float(d.get(k, default) or default)
+        return float(cast(FloatInput, d.get(k, default) or default))
     except (TypeError, ValueError, OverflowError):
         return float(default)
 
-def _safe_float(v: Any) -> float:
+def _safe_float(v: object) -> float:
     try:
-        x = float(v)
+        x = float(cast(FloatInput, v))
     except (TypeError, ValueError, OverflowError):
         return float("nan")
     return float(x) if np.isfinite(x) else float("nan")
@@ -150,7 +158,7 @@ def build_stock_selection_features_v3(
     ohlcv_df: pd.DataFrame,
     as_of_date: str,
     # 基本面（daily_basic SSOT 快照行）
-    fundamental_row: dict[str, Any] | None = None,
+    fundamental_row: Mapping[str, object] | None = None,
     # 行业编码（由训练侧落盘的 mapping 推理复用）
     industry_code: int | float | None = None,
     # 融资融券（margin SSOT 快照）
@@ -176,7 +184,7 @@ def build_stock_selection_features_v3(
     feats: dict[str, float] = dict(base)
 
     # --- A1: fundamental (daily_basic snapshot) ---
-    fr: dict[str, Any] = dict(fundamental_row or {})
+    fr = _json_dict(fundamental_row)
     feats["pe_ttm"] = _safe_float(fr.get("pe_ttm"))
     feats["pb"] = _safe_float(fr.get("pb"))
     feats["ps_ttm"] = _safe_float(fr.get("ps_ttm"))
@@ -231,7 +239,7 @@ def build_stock_selection_features_v4(
     ohlcv_df: pd.DataFrame,
     as_of_date: str,
     # v3 inputs
-    fundamental_row: dict[str, Any] | None = None,
+    fundamental_row: Mapping[str, object] | None = None,
     industry_code: int | float | None = None,
     margin_balance: float | None = None,
     circ_mv: float | None = None,
@@ -242,7 +250,7 @@ def build_stock_selection_features_v4(
     sector_turnover_rate: float | None = None,
     sector_count: int | float | None = None,
     # A4: 财务指标 PIT（fina_indicator 的 as-of 对齐行）
-    fina_indicator_row: dict[str, Any] | None = None,
+    fina_indicator_row: Mapping[str, object] | None = None,
 ) -> dict[str, float] | None:
     """v4 特征：在 v3 基础上追加"财务指标（季报，PIT 对齐）"。
 
@@ -266,7 +274,7 @@ def build_stock_selection_features_v4(
     if feats is None:
         return None
 
-    fr: dict[str, Any] = dict(fina_indicator_row or {})
+    fr = _json_dict(fina_indicator_row)
     feats["roe"] = _safe_float(fr.get("roe"))
     feats["gross_margin"] = _safe_float(fr.get("gross_margin"))
     feats["debt_to_assets"] = _safe_float(fr.get("debt_to_assets"))
@@ -283,13 +291,13 @@ def _extract_hist_until_as_of(*, ohlcv_df: pd.DataFrame, as_of_date: str) -> pd.
     return hist if not hist.empty else None
 
 
-def _resolve_market_env_feature_row(market_env_row: dict[str, Any] | None) -> dict[str, float]:
+def _resolve_market_env_feature_row(market_env_row: Mapping[str, object] | None) -> dict[str, float]:
     from share.contracts.market_env_contracts import (
         D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
         build_market_env_probability_observation_features,
     )
 
-    payload = dict(market_env_row or {})
+    payload = _json_dict(market_env_row)
     direct_vals = []
     for col in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES:
         v = _safe_float(payload.get(col))
@@ -328,7 +336,7 @@ def build_stock_selection_features_v5(
     *,
     ohlcv_df: pd.DataFrame,
     as_of_date: str,
-    fundamental_row: dict[str, Any] | None = None,
+    fundamental_row: Mapping[str, object] | None = None,
     industry_code: int | float | None = None,
     margin_balance: float | None = None,
     circ_mv: float | None = None,
@@ -337,7 +345,7 @@ def build_stock_selection_features_v5(
     sector_pct_change: float | None = None,
     sector_turnover_rate: float | None = None,
     sector_count: int | float | None = None,
-    fina_indicator_row: dict[str, Any] | None = None,
+    fina_indicator_row: Mapping[str, object] | None = None,
     industry_net_amount: float | None = None,
     industry_net_amount_rate: float | None = None,
     industry_flow_balance_ratio: float | None = None,
@@ -353,8 +361,8 @@ def build_stock_selection_features_v5(
     sector_concentration_hhi: float | None = None,
     industry_moneyflow_strength: float | None = None,
     concept_moneyflow_strength: float | None = None,
-    market_env_row: dict[str, Any] | None = None,
-    stock_behavior_row: dict[str, Any] | None = None,
+    market_env_row: Mapping[str, object] | None = None,
+    stock_behavior_row: Mapping[str, object] | None = None,
 ) -> dict[str, float] | None:
     feats = build_stock_selection_features_v4(
         ohlcv_df=ohlcv_df,
@@ -436,7 +444,7 @@ def build_stock_selection_features_v5(
     for key, value in _resolve_market_env_feature_row(market_env_row).items():
         feats[str(key)] = float(value) if np.isfinite(value) else float("nan")
 
-    sbr = dict(stock_behavior_row or {})
+    sbr = _json_dict(stock_behavior_row)
     for col in (
         "amplitude_mean_20d",
         "gap_up_freq_20d",
@@ -456,7 +464,7 @@ def build_stock_selection_features_v6(
     *,
     ohlcv_df: pd.DataFrame,
     as_of_date: str,
-    fundamental_row: dict[str, Any] | None = None,
+    fundamental_row: Mapping[str, object] | None = None,
     industry_code: int | float | None = None,
     margin_balance: float | None = None,
     circ_mv: float | None = None,
@@ -465,7 +473,7 @@ def build_stock_selection_features_v6(
     sector_pct_change: float | None = None,
     sector_turnover_rate: float | None = None,
     sector_count: int | float | None = None,
-    fina_indicator_row: dict[str, Any] | None = None,
+    fina_indicator_row: Mapping[str, object] | None = None,
     industry_net_amount: float | None = None,
     industry_flow_balance_ratio: float | None = None,
     industry_net_amount_per_company: float | None = None,
@@ -476,8 +484,8 @@ def build_stock_selection_features_v6(
     sector_heat_persistence: float | None = None,
     sector_breadth_ratio: float | None = None,
     sector_concentration_hhi: float | None = None,
-    market_env_row: dict[str, Any] | None = None,
-    stock_behavior_row: dict[str, Any] | None = None,
+    market_env_row: Mapping[str, object] | None = None,
+    stock_behavior_row: Mapping[str, object] | None = None,
 ) -> dict[str, float] | None:
     feats = build_stock_selection_features_v5(
         ohlcv_df=ohlcv_df,
@@ -516,7 +524,7 @@ def build_stock_selection_features_v7_sector_resonance_candidate(
     *,
     ohlcv_df: pd.DataFrame,
     as_of_date: str,
-    fundamental_row: dict[str, Any] | None = None,
+    fundamental_row: Mapping[str, object] | None = None,
     industry_code: int | float | None = None,
     margin_balance: float | None = None,
     circ_mv: float | None = None,
@@ -525,7 +533,7 @@ def build_stock_selection_features_v7_sector_resonance_candidate(
     sector_pct_change: float | None = None,
     sector_turnover_rate: float | None = None,
     sector_count: int | float | None = None,
-    fina_indicator_row: dict[str, Any] | None = None,
+    fina_indicator_row: Mapping[str, object] | None = None,
     industry_net_amount: float | None = None,
     industry_flow_balance_ratio: float | None = None,
     industry_net_amount_per_company: float | None = None,
@@ -536,9 +544,9 @@ def build_stock_selection_features_v7_sector_resonance_candidate(
     sector_heat_persistence: float | None = None,
     sector_breadth_ratio: float | None = None,
     sector_concentration_hhi: float | None = None,
-    sector_resonance_row: dict[str, Any] | None = None,
-    market_env_row: dict[str, Any] | None = None,
-    stock_behavior_row: dict[str, Any] | None = None,
+    sector_resonance_row: Mapping[str, object] | None = None,
+    market_env_row: Mapping[str, object] | None = None,
+    stock_behavior_row: Mapping[str, object] | None = None,
 ) -> dict[str, float] | None:
     """v7 candidate = v6 formal base + S2 sector resonance shadow features.
 
@@ -573,14 +581,14 @@ def build_stock_selection_features_v7_sector_resonance_candidate(
     )
     if feats is None:
         return None
-    row = dict(sector_resonance_row or {})
+    row = _json_dict(sector_resonance_row)
     for key in SECTOR_RESONANCE_CANDIDATE_FEATURE_NAMES:
         feats[key] = _safe_float(row.get(key))
     return feats
 
 
-def _resolve_large_order_flow_features(fund_flow_row: dict[str, Any] | None) -> dict[str, float]:
-    row = dict(fund_flow_row or {})
+def _resolve_large_order_flow_features(fund_flow_row: Mapping[str, object] | None) -> dict[str, float]:
+    row = _json_dict(fund_flow_row)
     buy_lg = _safe_float(row.get("buy_lg_amount"))
     buy_elg = _safe_float(row.get("buy_elg_amount"))
     sell_lg = _safe_float(row.get("sell_lg_amount"))
@@ -615,7 +623,7 @@ def build_stock_selection_features_v8_large_order_flow_candidate(
     *,
     ohlcv_df: pd.DataFrame,
     as_of_date: str,
-    fundamental_row: dict[str, Any] | None = None,
+    fundamental_row: Mapping[str, object] | None = None,
     industry_code: int | float | None = None,
     margin_balance: float | None = None,
     circ_mv: float | None = None,
@@ -624,7 +632,7 @@ def build_stock_selection_features_v8_large_order_flow_candidate(
     sector_pct_change: float | None = None,
     sector_turnover_rate: float | None = None,
     sector_count: int | float | None = None,
-    fina_indicator_row: dict[str, Any] | None = None,
+    fina_indicator_row: Mapping[str, object] | None = None,
     industry_net_amount: float | None = None,
     industry_flow_balance_ratio: float | None = None,
     industry_net_amount_per_company: float | None = None,
@@ -635,9 +643,9 @@ def build_stock_selection_features_v8_large_order_flow_candidate(
     sector_heat_persistence: float | None = None,
     sector_breadth_ratio: float | None = None,
     sector_concentration_hhi: float | None = None,
-    fund_flow_row: dict[str, Any] | None = None,
-    market_env_row: dict[str, Any] | None = None,
-    stock_behavior_row: dict[str, Any] | None = None,
+    fund_flow_row: Mapping[str, object] | None = None,
+    market_env_row: Mapping[str, object] | None = None,
+    stock_behavior_row: Mapping[str, object] | None = None,
 ) -> dict[str, float] | None:
     """v8 candidate = v6 formal base + S4 large-order fund-flow fields."""
 

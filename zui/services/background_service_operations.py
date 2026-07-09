@@ -6,12 +6,16 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Protocol, cast
 
 
-def get_service_manager() -> Any:
+class _BackgroundServiceManagerLike(Protocol):
+    def get_all_services_status(self) -> object: ...
+
+
+def get_service_manager() -> _BackgroundServiceManagerLike:
     from zservices.services.background_service_manager import get_service_manager as _get_service_manager
 
-    return _get_service_manager()
+    return cast(_BackgroundServiceManagerLike, _get_service_manager())
 
 __all__ = ["get_service_manager"]

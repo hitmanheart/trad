@@ -454,6 +454,7 @@
     - replay 与 offline eval 成对可读，且能通过同一个 `plan_root` 对上
   - 该放行只改变“正式挑战时用哪份公平 compare 主证据”，不允许 research 结果直接覆盖正式 registry；formal challenger / model_gate / registry_write_gate 的正式登记与留痕步骤仍必须存在。
   - Team Gate 仲裁权重也采用同一证据优先级：生产 fair25d 有效时优先用生产；生产 fair25d 样本不足或 `effective_25d_evidence.status != ok` 时，可用满足上述条件的 `research_current_incumbents_fair25d` 作为二级权重证据；生产与研究均不可用时才等权保底。该规则只影响团队资金/机会倾斜，不代表研究结果已晋级或覆盖正式 incumbent。
+  - `research_current_incumbents_fair25d` baseline 是否仍可复用，必须同时检查窗口新鲜度与 current incumbent fingerprint；若当前 `trader_rl_incumbent_registry.json` / selector 快照变化导致旧 replay `request_fingerprint` 不匹配，即使 `window_end` 未超过滞后阈值，也必须重建 baseline 后再刷新 arbitration weights。
   - 若当前要回答“现任 incumbent 在最近连续交易日 `25d`、`formal-current` 同窗下到底多强”，默认优先读取成对出现的 current-incumbent fairness 产物：
     - replay：`runtime_data/production_aligned_replay_history__research_current_incumbents_fair25d_<window_end>/...json`
     - offline eval：`runtime_data/trading_plan_offline_eval_history/<window_end>_*_trading_plan_offline_eval.json`

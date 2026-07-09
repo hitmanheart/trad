@@ -8,12 +8,15 @@ import datetime
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import ClassVar, Literal, overload
 
 import pandas as pd
 
 # 从统一的evaluation_contracts导入枚举
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType, MetricType
+
+MetricValue = int | float
+JsonDict = dict[str, object]
 
 # === MetricType to PerformanceMetrics field mapping ===
 # Enables grouping metrics by MetricType during generation, persistence, and visualization.
@@ -211,7 +214,7 @@ class PerformanceMetrics:
         return list(cls._METRIC_TYPE_FIELD_MAP.keys())
 
     @classmethod
-    def validate_field_mapping(cls) -> dict[str, Any]:
+    def validate_field_mapping(cls) -> JsonDict:
         """Validate the field mapping integrity and return diagnostic info."""
         all_fields = set()
         duplicate_fields = set()
@@ -231,22 +234,46 @@ class PerformanceMetrics:
             "categories": [mt.value for mt in cls._METRIC_TYPE_FIELD_MAP.keys()],
         }
 
-    def iter_metrics(self) -> Iterator[tuple[str, Any]]:
+    def _get_metric_value(self, field_name: str) -> MetricValue:
+        value = getattr(self, field_name)
+        if isinstance(value, int | float):
+            return value
+        raise TypeError(f"Performance metric field must be numeric: {field_name}")
+
+    def iter_metrics(self) -> Iterator[tuple[str, MetricValue]]:
         """Iterate over (field_name, value) pairs in canonical order."""
         for field_name in self._FIELD_ORDER:
-            yield field_name, getattr(self, field_name)
+            yield field_name, self._get_metric_value(field_name)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> dict[str, MetricValue]:
         """Serialize metrics as a flat dictionary keyed by field name."""
-        return {field_name: getattr(self, field_name) for field_name in self._FIELD_ORDER}
+        return {field_name: self._get_metric_value(field_name) for field_name in self._FIELD_ORDER}
 
-    def to_categorized_dict(self, serialize_keys: bool = True) -> dict[Any, dict[str, Any]]:
+    @overload
+    def to_categorized_dict(self, serialize_keys: Literal[True] = True) -> dict[str, dict[str, MetricValue]]: ...
+
+    @overload
+    def to_categorized_dict(self, serialize_keys: Literal[False]) -> dict[MetricType, dict[str, MetricValue]]: ...
+
+    def to_categorized_dict(
+        self,
+        serialize_keys: bool = True,
+    ) -> dict[str, dict[str, MetricValue]] | dict[MetricType, dict[str, MetricValue]]:
         """Serialize metrics grouped by MetricType for category-aware consumers."""
-        result: dict[Any, dict[str, Any]] = {}
+        if serialize_keys:
+            result_by_name: dict[str, dict[str, MetricValue]] = {}
+            for metric_type, field_names in self._METRIC_TYPE_FIELD_MAP.items():
+                result_by_name[metric_type.value] = {
+                    field_name: self._get_metric_value(field_name) for field_name in field_names
+                }
+            return result_by_name
+
+        result_by_type: dict[MetricType, dict[str, MetricValue]] = {}
         for metric_type, field_names in self._METRIC_TYPE_FIELD_MAP.items():
-            key = metric_type.value if serialize_keys else metric_type
-            result[key] = {field_name: getattr(self, field_name) for field_name in field_names}
-        return result
+            result_by_type[metric_type] = {
+                field_name: self._get_metric_value(field_name) for field_name in field_names
+            }
+        return result_by_type
 
     def aggregate_by_metric_type(self) -> dict[MetricType, float]:
         """Aggregate numeric values per MetricType (simple sum as default policy)."""
@@ -257,7 +284,10 @@ class PerformanceMetrics:
             aggregated[metric_type] = sum(numeric_values) if numeric_values else 0.0
         return aggregated
 
-    def get_metrics_by_category(self, categories: list[MetricType] | None = None) -> dict[str, Any]:
+    def get_metrics_by_category(
+        self,
+        categories: list[MetricType] | None = None,
+    ) -> dict[str, dict[str, MetricValue]]:
         """Get metrics filtered by specific categories.
 
         Args:
@@ -270,7 +300,7 @@ class PerformanceMetrics:
         if categories is None:
             categories = list(MetricType)
 
-        result = {}
+        result: dict[str, dict[str, MetricValue]] = {}
         categorized = self.to_categorized_dict(serialize_keys=True)
         for category in categories:
             category_key = category.value
@@ -301,14 +331,14 @@ class PerformanceMetrics:
         sorted_metrics = sorted(metrics.items(), key=lambda x: abs(x[1]), reverse=True)
         return dict(sorted_metrics[:top_n])
 
-    def get_category_summary(self) -> dict[str, dict[str, Any]]:
+    def get_category_summary(self) -> dict[str, JsonDict]:
         """Get a comprehensive summary of all metric categories.
 
         Returns:
             Dictionary with category summaries including count, sum, average, etc.
 
         """
-        summary = {}
+        summary: dict[str, JsonDict] = {}
 
         for metric_type, field_names in self._METRIC_TYPE_FIELD_MAP.items():
             values = []
@@ -354,13 +384,13 @@ class EvaluationResult:
 
     # 详细数据
     portfolio_history: pd.DataFrame | None = None
-    trade_history: list[dict[str, Any]] | None = None
+    trade_history: list[JsonDict] | None = None
     daily_returns: pd.Series | None = None
     benchmark_returns: pd.Series | None = None
 
     # 统计信息
     confidence_intervals: dict[str, tuple[float, float]] | None = None
-    statistical_tests: dict[str, Any] | None = None
+    statistical_tests: JsonDict | None = None
 
     # 元数据
     evaluation_timestamp: datetime.datetime | None = None
@@ -405,11 +435,11 @@ class IEvaluator(ABC):
         """
 
     @abstractmethod
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         """健康检查
 
         Returns:
-            Dict[str, Any]: 健康状态信息
+            dict[str, object]: 健康状态信息
 
         """
 
@@ -422,8 +452,8 @@ class IEvaluator(ABC):
 IO_ALIGNMENT_MATRIX = {
     "evaluate": {
         "input": {
-            "model_or_engine": "Any - 模型实例或训练引擎",
-            "test_data": "Any - 测试数据（gym.Env或Dict）",
+            "model_or_engine": "object - 模型实例或训练引擎",
+            "test_data": "object - 测试数据（gym.Env或Dict）",
             "config": "Optional[EvaluationConfig] - 评估配置",
             "model_type": "str - 模型类型标识",
         },
@@ -445,7 +475,7 @@ IO_ALIGNMENT_MATRIX = {
     "health_check": {
         "input": {},
         "output": {
-            "type": "Dict[str, Any]",
+            "type": "dict[str, object]",
             "description": "健康状态信息",
         },
     },

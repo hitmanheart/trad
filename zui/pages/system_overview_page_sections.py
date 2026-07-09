@@ -9,16 +9,79 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol, cast
 
 import pandas as pd
 
-JsonDict = dict[str, Any]
-JsonList = list[Any]
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+JsonList = list[object]
 
 
 class _ServiceOrchestratorLike(Protocol):
     def get_orchestration_status(self) -> object: ...
+
+
+class _StreamlitContext(Protocol):
+    def __enter__(self) -> object: ...
+
+    def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> object: ...
+
+
+class _StreamlitSessionState(Protocol):
+    current_page: object
+
+    def get(self, key: str, default: object = None) -> object: ...
+
+
+class _StreamlitLike(Protocol):
+    session_state: _StreamlitSessionState
+
+    def button(self, *args: object, **kwargs: object) -> bool: ...
+
+    def caption(self, *args: object, **kwargs: object) -> object: ...
+
+    def code(self, *args: object, **kwargs: object) -> object: ...
+
+    def columns(self, *args: object, **kwargs: object) -> list[_StreamlitContext]: ...
+
+    def dataframe(self, *args: object, **kwargs: object) -> object: ...
+
+    def divider(self, *args: object, **kwargs: object) -> object: ...
+
+    def error(self, *args: object, **kwargs: object) -> object: ...
+
+    def expander(self, *args: object, **kwargs: object) -> _StreamlitContext: ...
+
+    def info(self, *args: object, **kwargs: object) -> object: ...
+
+    def json(self, *args: object, **kwargs: object) -> object: ...
+
+    def markdown(self, *args: object, **kwargs: object) -> object: ...
+
+    def metric(self, *args: object, **kwargs: object) -> object: ...
+
+    def rerun(self, *args: object, **kwargs: object) -> object: ...
+
+    def subheader(self, *args: object, **kwargs: object) -> object: ...
+
+    def table(self, *args: object, **kwargs: object) -> object: ...
+
+    def warning(self, *args: object, **kwargs: object) -> object: ...
+
+    def write(self, *args: object, **kwargs: object) -> object: ...
+
+
+class _LoggerLike(Protocol):
+    def error(self, *args: object, **kwargs: object) -> object: ...
+
+
+def as_streamlit_like(value: object) -> _StreamlitLike:
+    return cast(_StreamlitLike, value)
+
+
+def as_logger_like(value: object) -> _LoggerLike:
+    return cast(_LoggerLike, value)
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -27,6 +90,21 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 def _list_or_empty(value: object) -> JsonList:
     return list(value) if isinstance(value, list) else []
+
+
+def _dict_rows_or_empty(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [_dict_or_empty(item) for item in value if isinstance(item, dict)]
+
+
+def _int_or_zero(value: object) -> int:
+    return _int_or_none(value) or 0
+
+
+def _text_csv_from_list(value: object) -> str:
+    text = ",".join(str(item) for item in _list_or_empty(value) if str(item))
+    return text or "-"
 
 
 def _clean_text_list(value: object, *, limit: int = 5) -> list[str]:
@@ -123,13 +201,13 @@ def service_state_to_cn(state: str) -> str:
 
 def render_system_status_intro_section(
     *,
-    st: Any,
+    st: _StreamlitLike,
     service_orchestrator: _ServiceOrchestratorLike | None,
-    logger: Any,
+    logger: _LoggerLike,
     coerce_service_states_from_orchestration_status: Callable[[object | None], dict[str, str]],
-    load_latest_trader_rl_training_entries: Callable[[], dict[str, dict[str, Any]]],
-    load_latest_rl_manual_compat_training_report: Callable[[], dict[str, Any] | None],
-    build_rl_workspace_entry_summary: Callable[..., dict[str, Any]],
+    load_latest_trader_rl_training_entries: Callable[[], dict[str, JsonDict]],
+    load_latest_rl_manual_compat_training_report: Callable[[], JsonDict | None],
+    build_rl_workspace_entry_summary: Callable[..., JsonDict],
     text_or_dash: Callable[[object], str],
     status_text: Callable[[object], str],
 ) -> None:
@@ -184,7 +262,7 @@ def render_system_status_intro_section(
     )
     rr1, rr2, rr3, rr4 = st.columns(4)
     with rr1:
-        st.metric("最近有训练记录的 Trader 数", int(rl_workspace_summary.get("latest_ready_trader_count") or 0))
+        st.metric("最近有训练记录的 Trader 数", _int_or_zero(rl_workspace_summary.get("latest_ready_trader_count")))
     with rr2:
         st.metric("最近观察版本", text_or_dash(rl_workspace_summary.get("latest_schema")))
     with rr3:
@@ -196,9 +274,9 @@ def render_system_status_intro_section(
             ),
         )
     with rr4:
-        st.metric("最近晋升数", int(rl_workspace_summary.get("promoted_count") or 0))
+        st.metric("最近晋升数", _int_or_zero(rl_workspace_summary.get("promoted_count")))
     st.write(f"- **手工训练报告文件**：`{text_or_dash(rl_workspace_summary.get('report_path'))}`")
-    promoted_traders = list(rl_workspace_summary.get("promoted_traders") or [])
+    promoted_traders = _list_or_empty(rl_workspace_summary.get("promoted_traders"))
     if promoted_traders:
         st.write(f"- **最近晋升 Trader**：`{','.join(str(item) for item in promoted_traders)}`")
     st.info("需要深入看 RL 时，请转到左侧导航 `选股与模型 -> RL训练总览`。")
@@ -222,12 +300,12 @@ def render_system_status_intro_section(
 
 def render_cognitive_review_summary_section(
     *,
-    st: Any,
-    review_memory: dict[str, Any] | None,
-    strategy_quality: dict[str, Any] | None,
-    rl_attribution: dict[str, Any] | None,
-    cognitive: dict[str, Any],
-    build_cognitive_readout_display_blocks: Callable[[dict[str, Any]], dict[str, Any]],
+    st: _StreamlitLike,
+    review_memory: JsonDict | None,
+    strategy_quality: JsonDict | None,
+    rl_attribution: JsonDict | None,
+    cognitive: JsonDict,
+    build_cognitive_readout_display_blocks: Callable[[JsonDict], JsonDict],
     text_or_dash: Callable[[object], str],
     status_text: Callable[[object], str],
 ) -> None:
@@ -242,9 +320,9 @@ def render_cognitive_review_summary_section(
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
-        st.metric("活跃经验提醒", int(cognitive.get("warning_count") or 0))
+        st.metric("活跃经验提醒", _int_or_zero(cognitive.get("warning_count")))
     with c2:
-        st.metric("案卷样本数", int(cognitive.get("case_count") or 0))
+        st.metric("案卷样本数", _int_or_zero(cognitive.get("case_count")))
     with c3:
         st.metric("当前首要修复点", text_or_dash(cognitive.get("primary_focus_code")))
     with c4:
@@ -256,7 +334,7 @@ def render_cognitive_review_summary_section(
         st.write(str(display_blocks.get("primary_focus_line") or ""))
     if str(display_blocks.get("warning_header") or "").strip():
         st.write(str(display_blocks.get("warning_header") or ""))
-        for line in display_blocks.get("warning_lines") or []:
+        for line in _list_or_empty(display_blocks.get("warning_lines")):
             st.write(str(line))
     if str(display_blocks.get("rl_attribution_header") or "").strip():
         st.write(str(display_blocks.get("rl_attribution_header") or ""))
@@ -274,10 +352,10 @@ def render_cognitive_review_summary_section(
 
 def render_promotion_and_paper_auto_section(
     *,
-    st: Any,
-    promotion_evidence: dict[str, Any],
-    paper_auto_evolution: dict[str, Any],
-    paper_risk_promotion: dict[str, Any],
+    st: _StreamlitLike,
+    promotion_evidence: JsonDict,
+    paper_auto_evolution: JsonDict,
+    paper_risk_promotion: JsonDict,
     text_or_dash: Callable[[object], str],
     status_text: Callable[[object], str],
 ) -> None:
@@ -314,9 +392,9 @@ def render_promotion_and_paper_auto_section(
 
 def render_paper_trading_summary_section(
     *,
-    st: Any,
-    paper_last: dict[str, Any],
-    try_read_json_dict: Callable[[object], dict[str, Any] | None],
+    st: _StreamlitLike,
+    paper_last: JsonDict,
+    try_read_json_dict: Callable[[object], JsonDict | None],
 ) -> None:
     st.subheader("🧾 PaperTrading 虚拟组合摘要（只读事实）")
     if not paper_last:
@@ -326,7 +404,7 @@ def render_paper_trading_summary_section(
     status = str(paper_last.get("status") or "").strip() or "N/A"
     dropped_count = 0
     try:
-        dropped_count = int(paper_last.get("universe_dropped_count") or 0)
+        dropped_count = _int_or_zero(paper_last.get("universe_dropped_count"))
     except (TypeError, ValueError, OverflowError):
         dropped_count = 0
 
@@ -401,9 +479,9 @@ def render_paper_trading_summary_section(
             pc = _dict_or_empty(diag.get("plan_coverage"))
             if pc:
                 try:
-                    present = int(pc.get("plan_days_present") or 0)
-                    expected = int(pc.get("plan_days_expected") or 0)
-                    ratio = float(pc.get("plan_coverage_ratio") or 0.0)
+                    present = _int_or_zero(pc.get("plan_days_present"))
+                    expected = _int_or_zero(pc.get("plan_days_expected"))
+                    ratio = _float_or_none(pc.get("plan_coverage_ratio")) or 0.0
                     hz = pc.get("horizon_requested")
                     mode = str(pc.get("window_mode") or "").strip()
                 except (TypeError, ValueError, OverflowError):
@@ -421,7 +499,7 @@ def render_paper_trading_summary_section(
                     + (f"; 缺失样例: {sample_s}" if sample_s else "")
                 )
                 try:
-                    cf_cnt = int(pc.get("carried_forward_days_count") or 0)
+                    cf_cnt = _int_or_zero(pc.get("carried_forward_days_count"))
                 except (TypeError, ValueError, OverflowError):
                     cf_cnt = 0
                 if cf_cnt > 0:
@@ -462,10 +540,10 @@ def render_paper_trading_summary_section(
             if aud:
                 counts = _dict_or_empty(aud.get("counts"))
                 try:
-                    n_scan = int(counts.get("days_scanned") or 0)
-                    n_emb = int(counts.get("days_policy_embedded_success") or 0)
-                    n_der = int(counts.get("days_policy_derived") or 0)
-                    n_un = int(counts.get("days_policy_unavailable") or 0)
+                    n_scan = _int_or_zero(counts.get("days_scanned"))
+                    n_emb = _int_or_zero(counts.get("days_policy_embedded_success"))
+                    n_der = _int_or_zero(counts.get("days_policy_derived"))
+                    n_un = _int_or_zero(counts.get("days_policy_unavailable"))
                 except (TypeError, ValueError, OverflowError):
                     n_scan, n_emb, n_der, n_un = 0, 0, 0, 0
                 if n_scan > 0:
@@ -515,8 +593,8 @@ def render_paper_trading_summary_section(
 
 def render_trade_gate_offline_compare_section(
     *,
-    st: Any,
-    trade_gate_compare: dict[str, Any],
+    st: _StreamlitLike,
+    trade_gate_compare: JsonDict,
     source_path_text: str,
     acked: bool,
     item_id: str,
@@ -535,24 +613,16 @@ def render_trade_gate_offline_compare_section(
     window_start = text_or_dash(trade_gate_compare.get("window_start"))
     window_end = text_or_dash(trade_gate_compare.get("window_end"))
 
-    ew = (
-        trade_gate_compare.get("evaluation_window")
-        if isinstance(trade_gate_compare.get("evaluation_window"), dict)
-        else {}
-    )
-    ew_start = str((ew or {}).get("start_date") or window_start)
-    ew_end = str((ew or {}).get("end_date") or window_end)
-    ew_meta = (ew or {}).get("meta") if isinstance((ew or {}).get("meta"), dict) else {}
-    ew_adjusted = bool(ew_meta.get("adjusted")) if isinstance(ew_meta, dict) else False
+    ew = _dict_or_empty(trade_gate_compare.get("evaluation_window"))
+    ew_start = str(ew.get("start_date") or window_start)
+    ew_end = str(ew.get("end_date") or window_end)
+    ew_meta = _dict_or_empty(ew.get("meta"))
+    ew_adjusted = bool(ew_meta.get("adjusted"))
 
-    rec = (
-        trade_gate_compare.get("recommendation")
-        if isinstance(trade_gate_compare.get("recommendation"), dict)
-        else {}
-    )
-    rec_status = str((rec or {}).get("status") or "")
-    rec_candidate = text_or_dash((rec or {}).get("recommended_candidate"))
-    rec_action = text_or_dash((rec or {}).get("recommended_action"))
+    rec = _dict_or_empty(trade_gate_compare.get("recommendation"))
+    rec_status = str(rec.get("status") or "")
+    rec_candidate = text_or_dash(rec.get("recommended_candidate"))
+    rec_action = text_or_dash(rec.get("recommended_action"))
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -574,8 +644,8 @@ def render_trade_gate_offline_compare_section(
 
 def render_promotion_evidence_summary_section(
     *,
-    st: Any,
-    promotion_evidence: dict[str, Any],
+    st: _StreamlitLike,
+    promotion_evidence: JsonDict,
     source_path_text: str,
     acked: bool,
     item_id: str,
@@ -671,12 +741,12 @@ def render_promotion_evidence_summary_section(
 
 def render_evidence_progress_and_governance_section(
     *,
-    st: Any,
-    local_data_coverage: dict[str, Any],
+    st: _StreamlitLike,
+    local_data_coverage: JsonDict,
     local_data_coverage_path_text: str,
-    weekly_evidence_progress: dict[str, Any],
+    weekly_evidence_progress: JsonDict,
     weekly_evidence_progress_path_text: str,
-    weekly_governance_review: dict[str, Any],
+    weekly_governance_review: JsonDict,
     weekly_governance_review_path_text: str,
     text_or_dash: Callable[[object], str],
     status_text: Callable[[object], str],
@@ -803,10 +873,10 @@ def render_evidence_progress_and_governance_section(
 
 def render_governance_scan_cards_section(
     *,
-    st: Any,
-    invisible_mainline_scan: dict[str, Any],
+    st: _StreamlitLike,
+    invisible_mainline_scan: JsonDict,
     invisible_mainline_scan_path_text: str,
-    import_surface_audit: dict[str, Any],
+    import_surface_audit: JsonDict,
     import_surface_audit_path_text: str,
     status_text: Callable[[object], str],
 ) -> None:
@@ -856,8 +926,8 @@ def render_governance_scan_cards_section(
 
 def render_background_service_status_section(
     *,
-    st: Any,
-    services: list[dict[str, Any]],
+    st: _StreamlitLike,
+    services: JsonRows,
     service_states: dict[str, str],
     all_status: object | None,
     humanize_service_dataframe: Callable[[pd.DataFrame], pd.DataFrame],
@@ -942,11 +1012,11 @@ def render_background_service_status_section(
 
 def render_trading_plan_offline_eval_section(
     *,
-    st: Any,
-    tp_eval: dict[str, Any],
+    st: _StreamlitLike,
+    tp_eval: JsonDict,
     text_or_dash: Callable[[object], str],
     status_text: Callable[[object], str],
-    extract_team_seat_readout_from_offline_eval: Callable[[dict[str, Any] | None], dict[str, Any] | None],
+    extract_team_seat_readout_from_offline_eval: Callable[[JsonDict | None], JsonDict | None],
 ) -> None:
     st.subheader("📈 交易计划离线评估摘要（只读事实）")
 
@@ -964,67 +1034,68 @@ def render_trading_plan_offline_eval_section(
         "说明：cand=交易计划信号回放；gov=governed 并行产物回放；eq=同 universe 等权基线；delta=cand-eq。默认展示 horizon=60（不足则回退 20/5）。"
     )
 
-    team_readout = extract_team_seat_readout_from_offline_eval(tp_eval)
-    if isinstance(team_readout, dict) and team_readout:
+    team_readout = _dict_or_empty(extract_team_seat_readout_from_offline_eval(tp_eval))
+    if team_readout:
         st.markdown("**团队协作与仓位风险（window_end 人话总览）**")
         st.caption("这块用于解释：最近一轮离线评估所对应的默认团队计划，在总账户层面是否已经出现拥挤或席位限制。")
         c_t1, c_t2, c_t3, c_t4 = st.columns(4)
         with c_t1:
-            st.metric("同票拥挤", int(team_readout.get("same_symbol_count") or 0))
+            st.metric("同票拥挤", _int_or_zero(team_readout.get("same_symbol_count")))
         with c_t2:
-            st.metric("拥挤行业", int(team_readout.get("crowded_industry_count") or 0))
+            st.metric("拥挤行业", _int_or_zero(team_readout.get("crowded_industry_count")))
         with c_t3:
-            st.metric("拥挤主题", int(team_readout.get("crowded_theme_count") or 0))
+            st.metric("拥挤主题", _int_or_zero(team_readout.get("crowded_theme_count")))
         with c_t4:
             st.metric(
                 "受限/冻结席位",
-                int(team_readout.get("limited_count") or 0) + int(team_readout.get("frozen_count") or 0),
+                _int_or_zero(team_readout.get("limited_count")) + _int_or_zero(team_readout.get("frozen_count")),
             )
         summary_bits: list[str] = []
-        if team_readout.get("same_symbol_preview"):
-            summary_bits.append("同票=" + "、".join([str(x) for x in (team_readout.get("same_symbol_preview") or [])[:3]]))
-        if team_readout.get("crowded_industry_preview"):
-            summary_bits.append("行业=" + "、".join([str(x) for x in (team_readout.get("crowded_industry_preview") or [])[:3]]))
-        if team_readout.get("limited_preview") or team_readout.get("frozen_preview"):
+        same_symbol_preview = _list_or_empty(team_readout.get("same_symbol_preview"))
+        crowded_industry_preview = _list_or_empty(team_readout.get("crowded_industry_preview"))
+        limited_preview = _list_or_empty(team_readout.get("limited_preview"))
+        frozen_preview = _list_or_empty(team_readout.get("frozen_preview"))
+        if same_symbol_preview:
+            summary_bits.append("同票=" + "、".join([str(x) for x in same_symbol_preview[:3]]))
+        if crowded_industry_preview:
+            summary_bits.append("行业=" + "、".join([str(x) for x in crowded_industry_preview[:3]]))
+        if limited_preview or frozen_preview:
             seats_preview = [
                 str(x)
-                for x in ((team_readout.get("limited_preview") or [])[:2] + (team_readout.get("frozen_preview") or [])[:2])
+                for x in (limited_preview[:2] + frozen_preview[:2])
             ]
             summary_bits.append("受影响席位=" + "、".join(seats_preview))
         if summary_bits:
             st.write("- " + "；".join(summary_bits))
-        top_constraints = team_readout.get("top_constraints") if isinstance(team_readout.get("top_constraints"), list) else []
+        top_constraints = _dict_rows_or_empty(team_readout.get("top_constraints"))
         if top_constraints:
             st.write(
                 "- 主要限制原因：" + "；".join([
-                    f"{str(x.get('reason') or '未知')}（{int(x.get('seat_count') or 0)}席位）"
+                    f"{str(x.get('reason') or '未知')}（{_int_or_zero(x.get('seat_count'))}席位）"
                     for x in top_constraints[:3]
-                    if isinstance(x, dict)
                 ])
             )
         evidence_status_line = str(team_readout.get("evidence_status_line") or "").strip()
         if evidence_status_line:
             st.caption("证据来源：" + evidence_status_line)
-        trader_feedback_rows = team_readout.get("trader_feedback_rows") if isinstance(team_readout.get("trader_feedback_rows"), list) else []
+        trader_feedback_rows = _dict_rows_or_empty(team_readout.get("trader_feedback_rows"))
         if trader_feedback_rows:
             st.write("- 分 Trader 席位反馈：" + "；".join([
                 f"{str(r.get('trader') or '')}={status_text(r.get('status'))}，限制={str(r.get('constraints') or '')}"
                 for r in trader_feedback_rows[:3]
-                if isinstance(r, dict)
             ]))
-        seat_state_action_rows = team_readout.get("seat_state_action_rows") if isinstance(team_readout.get("seat_state_action_rows"), list) else []
+        seat_state_action_rows = _dict_rows_or_empty(team_readout.get("seat_state_action_rows"))
         if seat_state_action_rows:
             st.write("- Trader 席位动作：" + "；".join([
                 f"{str(r.get('trader') or '')}={str(r.get('headline') or '')}"
                 + (f"（{str(r.get('summary_line') or '').strip()}）" if str(r.get('summary_line') or '').strip() else "")
                 for r in seat_state_action_rows[:3]
-                if isinstance(r, dict)
             ]))
-        action_evidence_rows = team_readout.get("seat_state_action_evidence_rows") if isinstance(team_readout.get("seat_state_action_evidence_rows"), list) else []
+        action_evidence_rows = _dict_rows_or_empty(team_readout.get("seat_state_action_evidence_rows"))
         if action_evidence_rows:
             st.caption("结构化 held 证据：这能直接看出各席位当前仓位、目标仓位和预算事实。")
             st.table(action_evidence_rows[:6])
-        comparison_rows = team_readout.get("seat_state_action_comparison_rows") if isinstance(team_readout.get("seat_state_action_comparison_rows"), list) else []
+        comparison_rows = _dict_rows_or_empty(team_readout.get("seat_state_action_comparison_rows"))
         comparison_summary_line = str(team_readout.get("seat_state_action_comparison_summary_line") or "").strip()
         alert_summary_line = str(team_readout.get("seat_state_action_alert_summary_line") or "").strip()
         if comparison_rows:
@@ -1037,39 +1108,38 @@ def render_trading_plan_offline_eval_section(
         held_add_summary_line = str(team_readout.get("held_add_summary_line") or "").strip()
         if held_add_summary_line:
             st.write("- 加仓动作摘要：" + held_add_summary_line)
-        phase25_readout = team_readout.get("phase25_verify_readout") if isinstance(team_readout.get("phase25_verify_readout"), dict) else {}
+        phase25_readout = _dict_or_empty(team_readout.get("phase25_verify_readout"))
         if phase25_readout:
             st.write("- 学习/赚钱验收：" + str(phase25_readout.get("headline") or ""))
             phase25_summary_line = str(phase25_readout.get("summary_line") or "").strip()
             if phase25_summary_line:
                 st.caption("验收摘要：" + phase25_summary_line)
-            phase25_rows = phase25_readout.get("rows") if isinstance(phase25_readout.get("rows"), list) else []
+            phase25_rows = _dict_rows_or_empty(phase25_readout.get("rows"))
             if phase25_rows:
                 st.write("- Trader 赚钱验证：" + "；".join([
                     f"{str(r.get('trader') or '')}={str(r.get('headline') or '')}"
                     for r in phase25_rows[:3]
-                    if isinstance(r, dict) and str(r.get('headline') or '').strip()
+                    if str(r.get('headline') or '').strip()
                 ]))
-        seat_state_rows = team_readout.get("seat_state_snapshot_rows") if isinstance(team_readout.get("seat_state_snapshot_rows"), list) else []
+        seat_state_rows = _dict_rows_or_empty(team_readout.get("seat_state_snapshot_rows"))
         if seat_state_rows:
             st.write("- 批准后席位状态：" + "；".join([
                 f"{str(r.get('trader') or '')}={status_text(r.get('status'))}，可批新增={str(r.get('approved_buying_power') or '')}，持仓={str(r.get('positions') or '')}"
                 for r in seat_state_rows[:3]
-                if isinstance(r, dict)
             ]))
         seat_state_summary_line = str(team_readout.get("seat_state_snapshot_summary_line") or "").strip()
         if seat_state_summary_line:
             st.caption("批准后席位状态口径：" + seat_state_summary_line)
-        order_policy_scope_summary = team_readout.get("order_policy_scope_summary") if isinstance(team_readout.get("order_policy_scope_summary"), dict) else {}
+        order_policy_scope_summary = _dict_or_empty(team_readout.get("order_policy_scope_summary"))
         if order_policy_scope_summary:
             override_summary_line = str(order_policy_scope_summary.get("override_reason_summary_line") or "").strip()
-            override_counts: dict[str, Any] = {}
+            override_counts: JsonDict = {}
             bits = [
-                f"seat={int(order_policy_scope_summary.get('seat_count') or 0)}",
-                f"global={int(order_policy_scope_summary.get('global_count') or 0)}",
+                f"seat={_int_or_zero(order_policy_scope_summary.get('seat_count'))}",
+                f"global={_int_or_zero(order_policy_scope_summary.get('global_count'))}",
             ]
-            if int(order_policy_scope_summary.get('missing_count') or 0) > 0:
-                bits.append(f"未标作用域={int(order_policy_scope_summary.get('missing_count') or 0)}")
+            if _int_or_zero(order_policy_scope_summary.get('missing_count')) > 0:
+                bits.append(f"未标作用域={_int_or_zero(order_policy_scope_summary.get('missing_count'))}")
             st.write("- 订单动作归因：" + "；".join(bits))
             if not override_summary_line:
                 override_counts_human = _dict_or_empty(
@@ -1079,20 +1149,20 @@ def render_trading_plan_offline_eval_section(
                     order_policy_scope_summary.get("override_reason_counts")
                 )
             if override_counts:
-                ordered = sorted(override_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
-                override_summary_line = "；".join([f"{str(k)}={int(v or 0)}" for k, v in ordered[:3]])
+                ordered = sorted(override_counts.items(), key=lambda kv: (-_int_or_zero(kv[1]), str(kv[0] or "")))
+                override_summary_line = "；".join([f"{str(k)}={_int_or_zero(v)}" for k, v in ordered[:3]])
             if override_summary_line:
                 st.caption("全局覆盖主因：" + override_summary_line)
-        explicit_sell_summary = team_readout.get("explicit_sell_summary") if isinstance(team_readout.get("explicit_sell_summary"), dict) else {}
+        explicit_sell_summary = _dict_or_empty(team_readout.get("explicit_sell_summary"))
         if explicit_sell_summary:
             bits = [
-                f"显式卖出 {int(explicit_sell_summary.get('sell_signal_count') or 0)} 条",
-                f"已落卖单 {int(explicit_sell_summary.get('sell_order_count') or 0)} 条",
+                f"显式卖出 {_int_or_zero(explicit_sell_summary.get('sell_signal_count'))} 条",
+                f"已落卖单 {_int_or_zero(explicit_sell_summary.get('sell_order_count'))} 条",
             ]
-            missing_count = int(explicit_sell_summary.get('missing_sell_order_count') or 0)
+            missing_count = _int_or_zero(explicit_sell_summary.get('missing_sell_order_count'))
             if missing_count > 0:
                 bits.append(f"未落卖单 {missing_count} 条")
-            bypass_count = int(explicit_sell_summary.get('explicit_sell_bypass_count') or 0)
+            bypass_count = _int_or_zero(explicit_sell_summary.get('explicit_sell_bypass_count'))
             if bypass_count > 0:
                 bits.append(f"直通清仓 {bypass_count} 条")
             st.write("- 卖出执行证据：" + "；".join(bits))
@@ -1102,13 +1172,13 @@ def render_trading_plan_offline_eval_section(
                 st.caption("卖出执行摘要：" + reason_human)
             elif reason_code:
                 st.caption("卖出执行摘要：" + reason_code)
-        reduce_summary = team_readout.get("reduce_summary") if isinstance(team_readout.get("reduce_summary"), dict) else {}
+        reduce_summary = _dict_or_empty(team_readout.get("reduce_summary"))
         if reduce_summary:
             bits = [
-                f"减仓信号 {int(reduce_summary.get('reduce_signal_count') or 0)} 条",
-                f"已落减仓卖单 {int(reduce_summary.get('reduce_order_count') or 0)} 条",
+                f"减仓信号 {_int_or_zero(reduce_summary.get('reduce_signal_count'))} 条",
+                f"已落减仓卖单 {_int_or_zero(reduce_summary.get('reduce_order_count'))} 条",
             ]
-            missing_count = int(reduce_summary.get('missing_reduce_order_count') or 0)
+            missing_count = _int_or_zero(reduce_summary.get('missing_reduce_order_count'))
             if missing_count > 0:
                 bits.append(f"未落减仓卖单 {missing_count} 条")
             preview_rows = _list_or_empty(reduce_summary.get('target_positions_preview'))
@@ -1131,7 +1201,7 @@ def render_trading_plan_offline_eval_section(
                 st.caption("减仓执行摘要：" + reason_human)
             elif reason_code:
                 st.caption("减仓执行摘要：" + reason_code)
-        learned_fields_verify_readout = team_readout.get("learned_fields_verify_readout") if isinstance(team_readout.get("learned_fields_verify_readout"), dict) else {}
+        learned_fields_verify_readout = _dict_or_empty(team_readout.get("learned_fields_verify_readout"))
         if learned_fields_verify_readout:
             headline = str(learned_fields_verify_readout.get("headline") or "").strip()
             if headline:
@@ -1142,13 +1212,14 @@ def render_trading_plan_offline_eval_section(
             note = str(learned_fields_verify_readout.get("note") or "").strip()
             if note:
                 st.caption("学习层边界提示：" + note)
-        if int(team_readout.get("legacy_unassigned_symbol_count") or 0) > 0:
+        legacy_unassigned_symbol_count = _int_or_zero(team_readout.get("legacy_unassigned_symbol_count"))
+        if legacy_unassigned_symbol_count > 0:
             st.info(
-                f"还有 {int(team_readout.get('legacy_unassigned_symbol_count') or 0)} 只历史持仓未稳定归属到具体席位；"
+                f"还有 {legacy_unassigned_symbol_count} 只历史持仓未稳定归属到具体席位；"
                 "回放归因可以参考，但不要把它误当成完整席位绩效。"
             )
 
-    rows2: list[dict[str, Any]] = []
+    rows2: JsonRows = []
     for tt2 in trader_types:
         picked_h: int | None = None
         picked_item: JsonDict | None = None
@@ -1250,9 +1321,9 @@ def render_trading_plan_offline_eval_section(
         st.dataframe(df2, use_container_width=True, hide_index=True)
 
     with st.expander("查看全部 horizons（5/20/60）"):
-        rows3: list[dict[str, Any]] = []
+        rows3: JsonRows = []
         for tt3 in trader_types:
-            horizon_row: dict[str, Any] = {"trader_type": tt3}
+            horizon_row: JsonDict = {"trader_type": tt3}
             for h3 in (5, 20, 60):
                 item = results.get(f"{tt3}__{h3}") if isinstance(results, dict) else None
                 item_dict = _dict_or_empty(item)
@@ -1264,8 +1335,8 @@ def render_trading_plan_offline_eval_section(
                 horizon_row[f"eq_ret_{h3}"] = _float_or_none(m_eq.get("total_return")) if m_eq.get("success") else None
                 if m_cand.get("success") and m_eq.get("success"):
                     try:
-                        cand_value = horizon_row[f"cand_ret_{h3}"]
-                        eq_value = horizon_row[f"eq_ret_{h3}"]
+                        cand_value = _float_or_none(horizon_row.get(f"cand_ret_{h3}"))
+                        eq_value = _float_or_none(horizon_row.get(f"eq_ret_{h3}"))
                         if cand_value is None or eq_value is None:
                             horizon_row[f"delta_ret_{h3}"] = None
                         else:
@@ -1281,16 +1352,16 @@ def render_trading_plan_offline_eval_section(
 
 def render_periodic_workbench_section(
     *,
-    st: Any,
+    st: _StreamlitLike,
     get_data_update_schedule_config: Callable[[], dict[str, str]],
-    get_data_update_history_entries: Callable[..., list[dict[str, Any]]],
-    build_periodic_workbench_rows: Callable[..., list[dict[str, Any]]],
-    build_periodic_non_training_workbench_rows: Callable[..., list[dict[str, Any]]],
-    load_active_training_tasks: Callable[[], list[dict[str, Any]]],
+    get_data_update_history_entries: Callable[..., JsonRows],
+    build_periodic_workbench_rows: Callable[..., JsonRows],
+    build_periodic_non_training_workbench_rows: Callable[..., JsonRows],
+    load_active_training_tasks: Callable[[], JsonRows],
     normalize_utc_text: Callable[[object], str],
     format_progress_pct: Callable[[object], str],
     format_eta_compact: Callable[[object], str],
-    summarize_active_training_profile: Callable[[dict[str, Any]], str],
+    summarize_active_training_profile: Callable[[JsonDict], str],
     canonical_training_job_key: Callable[[object], str],
     status_text: Callable[[object], str],
     humanize_periodic_workbench_dataframe: Callable[[pd.DataFrame], pd.DataFrame],
@@ -1330,8 +1401,8 @@ def render_periodic_workbench_section(
                 {
                     "job_name_en": str(name_row.get("job_name_en") or task.get("job_key") or "-"),
                     "job_name_zh": str(name_row.get("job_name_zh") or task.get("job_key") or "-"),
-                    "targets": ",".join(list(task.get("targets") or [])) or "-",
-                    "active_traders": ",".join(list(task.get("active_traders") or [])) or "-",
+                    "targets": _text_csv_from_list(task.get("targets")),
+                    "active_traders": _text_csv_from_list(task.get("active_traders")),
                     "started_at_utc": normalize_utc_text(task.get("started_at_utc")),
                     "progress_pct": format_progress_pct(task.get("progress_pct")),
                     "eta": format_eta_compact(task.get("eta_seconds")),

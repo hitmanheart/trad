@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
 
 import pandas as pd
 
@@ -47,7 +47,11 @@ class TushareUnifiedMapper:
     def map_data_fields(self, df: pd.DataFrame, source: str) -> pd.DataFrame:
         return self.map_general_fields(df, source)
 
-    def standardize_dataframe(self, df: pd.DataFrame, field_spec: Any) -> pd.DataFrame:
+    def standardize_dataframe(
+        self,
+        df: pd.DataFrame,
+        field_spec: Mapping[str, str] | list[str],
+    ) -> pd.DataFrame:
         if df is None or not isinstance(df, pd.DataFrame):
             return pd.DataFrame()
 

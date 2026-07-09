@@ -3,8 +3,9 @@
 提供MarketEnvJudge的统一抽象接口，确保跨模块接口一致性
 """
 
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol
 
 import pandas as pd
 
@@ -16,6 +17,8 @@ from share.types.market_environment_types import (
     SectorHeatInfo,
     TraderEnvironmentAdaptation,
 )
+
+JsonDict = dict[str, object]
 
 
 class IMarketEnvJudge(Protocol):
@@ -127,7 +130,7 @@ class IMarketEnvJudge(Protocol):
         """
         ...
 
-    def get_model_info(self) -> dict[str, Any]:
+    def get_model_info(self) -> JsonDict:
         """获取模型信息
 
         Returns:
@@ -151,7 +154,7 @@ class IMarketEnvJudgeFactory(Protocol):
 
     def create_market_env_judge(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         news_loader: object | None = None,
         entity_extractor: object | None = None,
     ) -> IMarketEnvJudge:

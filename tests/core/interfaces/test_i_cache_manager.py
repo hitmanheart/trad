@@ -5,7 +5,7 @@ Test cache management interface definition and contract validation.
 
 from abc import ABC
 from datetime import timedelta
-from typing import Any, TypeAlias
+from typing import TypeAlias
 
 import pytest
 
@@ -149,7 +149,7 @@ class MockCacheManager(ICacheManager):
             return True
         return False
 
-    def get_stats(self) -> dict[str, int | float]:
+    def get_stats(self) -> dict[str, object]:
         # Calculate hit rate
         total = self._stats.hits + self._stats.misses
         if total > 0:
@@ -159,7 +159,7 @@ class MockCacheManager(ICacheManager):
     def get_size(self) -> int:
         return len(self._cache)
 
-    def health_check(self) -> dict[str, str | int]:
+    def health_check(self) -> dict[str, object]:
         return {
             "status": "healthy",
             "cache_size": len(self._cache),
@@ -211,7 +211,7 @@ class TestICacheManagerContract:
     def test_batch_operations(self, cache_manager: MockCacheManager) -> None:
         """Test batch operations"""
         # Batch set
-        data: dict[str, Any] = {"key1": "value1", "key2": "value2", "key3": "value3"}
+        data: dict[str, object] = {"key1": "value1", "key2": "value2", "key3": "value3"}
         assert cache_manager.set_many(data) is True
 
         # Batch get

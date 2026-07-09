@@ -18,7 +18,6 @@ import threading
 from collections import OrderedDict
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
@@ -28,6 +27,7 @@ from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zinfra.utils.fallback_evidence import write_fallback_evidence
 
 logger = logging.getLogger(__name__)
+JsonDict = dict[str, object]
 
 
 def _timestamp_yyyymmdd(value: object) -> str | None:
@@ -801,7 +801,7 @@ class LocalLoader(BaseDataLoader):
 
             logger.info("Found %s stock data files, extracting info from filenames", len(csv_files))
 
-            stock_info: list[dict[str, Any]] = []
+            stock_info: list[JsonDict] = []
             for csv_file in csv_files:
                 try:
                     filename = csv_file.stem
@@ -1052,7 +1052,7 @@ class LocalLoader(BaseDataLoader):
         _ = (with_indicators, kwargs)
         return self.load_stock_daily(symbol, start_date, end_date)
 
-    def get_data_info(self) -> dict[str, Any]:
+    def get_data_info(self) -> JsonDict:
         """获取数据信息统计。"""
 
         try:

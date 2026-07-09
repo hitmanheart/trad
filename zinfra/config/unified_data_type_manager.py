@@ -16,14 +16,16 @@
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 # 向后兼容导入
 from share.types import DataFormat, DataType
+
+JsonDict = dict[str, object]
 
 
 class _AuditLoggerLike(Protocol):
@@ -129,8 +131,8 @@ class DataTypeConfig:
     format: DataFormat
     compression: CompressionType
     schema_version: str
-    validation_rules: dict[str, Any] = field(default_factory=dict)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    validation_rules: JsonDict = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.validation_rules:
@@ -525,10 +527,10 @@ class UnifiedDataTypeManager:
 
         return issues
 
-    def export_configs(self) -> dict[str, Any]:
+    def export_configs(self) -> dict[str, JsonDict]:
         """导出所有配置为字典格式"""
         self._ensure_initialized()
-        export_data = {}
+        export_data: dict[str, JsonDict] = {}
 
         for data_type, config in self._configurations.items():
             export_data[data_type.name] = {
@@ -541,7 +543,11 @@ class UnifiedDataTypeManager:
 
         return export_data
 
-    def import_configs(self, config_data: dict[str, Any], allow_override: bool = False) -> None:
+    def import_configs(
+        self,
+        config_data: Mapping[str, Mapping[str, object]],
+        allow_override: bool = False,
+    ) -> None:
         """从字典格式导入配置
 
         Args:
@@ -565,14 +571,30 @@ class UnifiedDataTypeManager:
                     self.logger.warning("未找到数据类型: %s", type_name)
                     continue
 
+                format_value = config_dict["format"]
+                compression_value = config_dict["compression"]
+                schema_version = config_dict["schema_version"]
+                validation_rules = config_dict.get("validation_rules", {})
+                metadata = config_dict.get("metadata", {})
+                if not isinstance(format_value, str):
+                    raise TypeError("format must be a string")
+                if not isinstance(compression_value, str):
+                    raise TypeError("compression must be a string")
+                if not isinstance(schema_version, str):
+                    raise TypeError("schema_version must be a string")
+                if not isinstance(validation_rules, Mapping):
+                    raise TypeError("validation_rules must be a mapping")
+                if not isinstance(metadata, Mapping):
+                    raise TypeError("metadata must be a mapping")
+
                 # 创建配置对象
                 config = DataTypeConfig(
                     data_type=data_type,
-                    format=DataFormat(config_dict["format"]),
-                    compression=CompressionType(config_dict["compression"]),
-                    schema_version=config_dict["schema_version"],
-                    validation_rules=config_dict.get("validation_rules", {}),
-                    metadata=config_dict.get("metadata", {}),
+                    format=DataFormat(format_value),
+                    compression=CompressionType(compression_value),
+                    schema_version=schema_version,
+                    validation_rules=dict(validation_rules),
+                    metadata=dict(metadata),
                 )
 
                 # 注册配置
@@ -850,10 +872,10 @@ class UnifiedDataTypeManager:
     # 批量操作和验证接口
     # ============================================================================
 
-    def get_type_mapping_summary(self) -> dict[str, Any]:
+    def get_type_mapping_summary(self) -> JsonDict:
         """获取类型映射摘要"""
         self._ensure_initialized()
-        categories: dict[str, list[dict[str, Any]]] = {}
+        categories: dict[str, list[JsonDict]] = {}
         for dt, info in self._core_types.items():
             if info.category not in categories:
                 categories[info.category] = []
@@ -937,16 +959,17 @@ class UnifiedDataTypeManager:
 
         return issues
 
-    def get_path_mapping_summary(self) -> dict[str, Any]:
+    def get_path_mapping_summary(self) -> JsonDict:
         """获取路径映射摘要
 
         Returns:
-            Dict[str, Any]: 路径映射摘要信息
+            JsonDict: 路径映射摘要信息
         """
         self._ensure_initialized()
-        summary: dict[str, Any] = {
+        primary_type_paths: dict[str, JsonDict] = {}
+        summary: JsonDict = {
             "path_manager_available": False,
-            "primary_type_paths": {},
+            "primary_type_paths": primary_type_paths,
             "path_consistency_issues": [],
         }
 
@@ -959,7 +982,7 @@ class UnifiedDataTypeManager:
                     data_path = self.get_data_path(data_type)
                     processed_path = self.get_processed_data_path(data_type)
 
-                    summary["primary_type_paths"][data_type.name] = {
+                    primary_type_paths[data_type.name] = {
                         "storage_key": self.get_storage_key(data_type),
                         "raw_path": str(data_path),
                         "processed_path": str(processed_path),
@@ -967,7 +990,7 @@ class UnifiedDataTypeManager:
                         "processed_exists": processed_path.exists(),
                     }
                 except (OSError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-                    summary["primary_type_paths"][data_type.name] = {"error": str(e)}
+                    primary_type_paths[data_type.name] = {"error": str(e)}
 
             # 检查路径一致性
             summary["path_consistency_issues"] = self.validate_path_consistency()

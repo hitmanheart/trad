@@ -13,7 +13,7 @@ import json
 from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, Protocol, SupportsFloat, SupportsIndex, SupportsInt, runtime_checkable
+from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, runtime_checkable
 
 import pandas as pd
 
@@ -92,7 +92,7 @@ _STEP_C_SHADOW_ALLOWED_ROW_DIFF_FIELDS: dict[str, set[str]] = {
     "ranked_symbols": set(),
 }
 _EFFECTIVE_SCORES_RANK_BASED_POLICY = "rank_based_effective_score_v1"
-_SERVING_BUNDLE_CACHE: dict[tuple[Any, ...], JsonDict] = {}
+_SERVING_BUNDLE_CACHE: dict[tuple[object, ...], JsonDict] = {}
 _SERVING_BUNDLE_CACHE_MAX_SIZE = 16
 _SAFE_FLOAT_EXCEPTIONS = (TypeError, ValueError)
 _READ_JSON_DICT_EXCEPTIONS = (
@@ -812,7 +812,7 @@ def _predict_live_target_position_ratios(
     slot_rows: JsonRows = []
     for slot_idx, sym in enumerate(risk_symbols):
         risk_meta = dict(risk_meta_by_symbol.get(str(sym)) or {})
-        runtime_max_position_size = float(max(0.0, risk_meta.get("max_position_size") or 0.0))
+        runtime_max_position_size = float(max(0.0, _safe_float(risk_meta.get("max_position_size"), 0.0)))
         target_position_ratio_raw = float(ratios_raw[slot_idx] if slot_idx < len(ratios_raw) else 0.0)
         target_position = float(max(0.0, min(1.0, runtime_max_position_size * target_position_ratio_raw)))
         slot_rows.append(

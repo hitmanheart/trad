@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from typing import Any, SupportsFloat, SupportsIndex
+from collections.abc import Callable
+from typing import SupportsFloat, SupportsIndex
 
 import streamlit as st
 
@@ -20,6 +21,10 @@ _ACTION_CONFIG = {
     "HOLD": {"title": "⚪ 持有", "color": "gray", "icon": "➖"},
 }
 
+JsonDict = dict[str, object]
+StockNameMapLoader = Callable[[], dict[str, str]]
+StockNameLookup = Callable[[object, dict[str, str] | None], str]
+
 
 def _to_float(value: object, default: float = 0.0) -> float:
     try:
@@ -32,9 +37,9 @@ def _to_float(value: object, default: float = 0.0) -> float:
 
 def render_orders_by_action(
     *,
-    orders_by_action: dict[str, list],
-    load_stock_name_map_for_ui: Any,
-    lookup_stock_name_for_ui: Any,
+    orders_by_action: dict[str, list[JsonDict]],
+    load_stock_name_map_for_ui: StockNameMapLoader,
+    lookup_stock_name_for_ui: StockNameLookup,
 ) -> None:
     name_map = load_stock_name_map_for_ui()
     for action_type, config in _ACTION_CONFIG.items():
@@ -54,9 +59,9 @@ def render_orders_by_action(
 
 def render_order_card(
     *,
-    order: dict[str, Any],
+    order: JsonDict,
     config: dict[str, str],
-    lookup_stock_name_for_ui: Any,
+    lookup_stock_name_for_ui: StockNameLookup,
     name_map: dict[str, str] | None = None,
 ) -> None:
     symbol = order.get("symbol", "未知")
@@ -79,7 +84,7 @@ def render_order_card(
             st.markdown(f"**{config['icon']} {description}**")
         with col2:
             value = order.get("value", 0)
-            st.markdown(f"`¥{value:,.0f}`")
+            st.markdown(f"`¥{_to_float(value):,.0f}`")
             ex = order.get("executable")
             if isinstance(ex, dict) and ex.get("status") == "success":
                 try:
@@ -114,10 +119,10 @@ def render_order_card(
         st.markdown("**技术指标**")
         col1, col2, col3 = st.columns(3)
         with col1:
-            st.text(f"信号强度: {order.get('signal_strength', 0):.2f}")
+            st.text(f"信号强度: {_to_float(order.get('signal_strength')):.2f}")
         with col2:
-            st.text(f"优先级: {order.get('priority', 0):.2f}")
+            st.text(f"优先级: {_to_float(order.get('priority')):.2f}")
         with col3:
-            st.text(f"交易成本: ¥{order.get('transaction_cost', 0):.2f}")
+            st.text(f"交易成本: ¥{_to_float(order.get('transaction_cost')):.2f}")
 
     st.markdown("---")

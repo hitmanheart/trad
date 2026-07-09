@@ -6,12 +6,13 @@
 
 from __future__ import annotations
 
+from typing import get_type_hints
 from unittest.mock import patch
 
 import pandas as pd
 
 from trad_data import data_interface as data_interface_module
-from trad_data.data_interface import StandardDataFormat
+from trad_data.data_interface import DataQualityStandards, ShareCapitalValidationResult, StandardDataFormat
 
 
 def test_standardize_data_logs_warning_when_rename_fails() -> None:
@@ -40,3 +41,24 @@ def test_standardize_data_logs_warning_when_date_conversion_fails() -> None:
 
     assert list(out.columns) == ["date"]
     mock_warning.assert_called_once_with("Failed to convert %s to datetime: %s", "date", error)
+
+
+def test_share_capital_validation_uses_typed_readout_contract() -> None:
+    hints = get_type_hints(DataQualityStandards.validate_share_capital_data)
+    df = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ", "000002.SZ"],
+            "date": ["2026-01-01", "2026-01-02"],
+            "total_shares": [100.0, 120.0],
+            "float_shares": [80.0, 90.0],
+            "total_market_value": [1000.0, 1200.0],
+            "float_market_value": [800.0, 900.0],
+        }
+    )
+
+    result = DataQualityStandards.validate_share_capital_data(df)
+
+    assert hints["return"] is ShareCapitalValidationResult
+    assert result["is_valid"] is True
+    assert result["statistics"]["total_records"] == 2
+    assert result["issues"] == []

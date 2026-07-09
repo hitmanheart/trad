@@ -212,6 +212,21 @@ class _FailStockSelectionHost(_Host):
         return False
 
 
+class _StaleImportTraderPlanHost(_Host):
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def _execute_trader_plan_export(self, task: object, trace_id: str) -> bool:
+        _ = (task, trace_id)
+        self.calls += 1
+        if self.calls == 1:
+            raise ImportError(
+                "cannot import name 'exec_diag_from_result' from "
+                "'zservices.trading.trading_plan_generation_shared'"
+            )
+        return True
+
+
 def test_task_registry_business_handler_raises_when_execute_returns_false() -> None:
     registry = SchedulerTaskRegistry(host=_FailStockSelectionHost())
     handlers = registry.build_task_handlers()
@@ -220,3 +235,27 @@ def test_task_registry_business_handler_raises_when_execute_returns_false() -> N
 
     with pytest.raises(RuntimeError, match="selection failed"):
         handlers[DataUpdateTaskType.STOCK_SELECTION](task, context)
+
+
+def test_trader_plan_export_retries_once_after_stale_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.jobs.data_update_scheduler.scheduler_task_registry as registry_mod
+
+    refresh_calls: list[bool] = []
+    monkeypatch.setattr(
+        registry_mod,
+        "_refresh_trader_plan_export_imports",
+        lambda: refresh_calls.append(True),
+    )
+    host = _StaleImportTraderPlanHost()
+    registry = SchedulerTaskRegistry(host=host)
+    handlers = registry.build_task_handlers()
+    task = DataUpdateTask(task_id="trader-plan-export", task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT)
+    context = SimpleNamespace(metadata={"trace_id": "trace-1"})
+
+    handlers[DataUpdateTaskType.TRADER_PLAN_EXPORT](task, context)
+
+    assert host.calls == 2
+    assert refresh_calls == [True]
+    assert task.metadata["stale_import_recovery"]["status"] == "retried_after_refresh"

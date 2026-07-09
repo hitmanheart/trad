@@ -13,11 +13,11 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
 
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
 
 
 class StatusType(Enum):
@@ -49,7 +49,7 @@ class StatusInfo:
     title: str
     message: str
     progress: float | None = None
-    details: dict[str, Any] | None = None
+    details: JsonDict | None = None
     timestamp: float | None = None
     tags: set[str] | None = None
 
@@ -85,7 +85,7 @@ class OptimizedStatusService:
         # 状态存储
         self._status_store: dict[str, StatusInfo] = {}
         self._status_history: list[StatusInfo] = []
-        self._status_cache: dict[str, Any] = {}
+        self._status_cache: dict[str, object] = {}
         self._cache_timestamps: dict[str, float] = {}
 
         # 订阅者管理
@@ -115,7 +115,7 @@ class OptimizedStatusService:
         title: str,
         message: str,
         progress: float | None = None,
-        details: dict[str, Any] | None = None,
+        details: JsonDict | None = None,
         tags: set[str] | None = None,
         notify_subscribers: bool = True,
     ) -> None:
@@ -216,7 +216,9 @@ class OptimizedStatusService:
         # 检查缓存
         if use_cache and self._is_cache_valid(cache_key):
             self._stats["cache_hits"] += 1
-            return self._status_cache[cache_key]
+            cached = self._cached_status_list(cache_key)
+            if cached is not None:
+                return cached
 
         # 从存储中获取
         statuses = [status for status in self._status_store.values() if status.type == status_type]
@@ -251,7 +253,9 @@ class OptimizedStatusService:
         # 检查缓存
         if use_cache and self._is_cache_valid(cache_key):
             self._stats["cache_hits"] += 1
-            return self._status_cache[cache_key]
+            cached = self._cached_status_list(cache_key)
+            if cached is not None:
+                return cached
 
         # 从存储中获取
         statuses = [status for status in self._status_store.values() if status.level == level]
@@ -289,7 +293,9 @@ class OptimizedStatusService:
         # 检查缓存
         if use_cache and self._is_cache_valid(cache_key):
             self._stats["cache_hits"] += 1
-            return self._status_cache[cache_key]
+            cached = self._cached_status_list(cache_key)
+            if cached is not None:
+                return cached
 
         # 从存储中获取
         statuses = [
@@ -323,7 +329,9 @@ class OptimizedStatusService:
         # 检查缓存
         if use_cache and self._is_cache_valid(cache_key):
             self._stats["cache_hits"] += 1
-            return self._status_cache[cache_key]
+            cached = self._cached_status_list(cache_key)
+            if cached is not None:
+                return cached
 
         # 从存储中获取
         statuses = list(self._status_store.values())
@@ -445,7 +453,7 @@ class OptimizedStatusService:
 
         return history
 
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> JsonDict:
         """获取服务统计信息"""
         return {
             **self._stats,
@@ -471,6 +479,14 @@ class OptimizedStatusService:
 
         timestamp = self._cache_timestamps.get(cache_key, 0)
         return time.time() - timestamp < self.cache_ttl
+
+    def _cached_status_list(self, cache_key: str) -> list[StatusInfo] | None:
+        cached = self._status_cache.get(cache_key)
+        if not isinstance(cached, list):
+            return None
+        if not all(isinstance(item, StatusInfo) for item in cached):
+            return None
+        return cached
 
     def _set_cache(self, cache_key: str, data: object) -> None:
         """设置缓存"""
@@ -547,7 +563,7 @@ def update_status(
     title: str,
     message: str,
     progress: float | None = None,
-    details: dict[str, Any] | None = None,
+    details: JsonDict | None = None,
     tags: set[str] | None = None,
 ) -> None:
     """便捷的状态更新函数"""

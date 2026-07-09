@@ -1,7 +1,6 @@
 # 交易策略核心初始化文件
 # 使用惰性加载，避免导入strategies时强制加载所有依赖库，如TensorFlow、SB3等
 from importlib import import_module
-from typing import Any
 
 # 导入子模块以支持直接访问
 from . import ai_traders
@@ -25,7 +24,7 @@ _module_mapping = {
 }
 
 
-def __getattr__(name: str) -> Any:
+def __getattr__(name: str) -> object:
     """PEP 562: module-level __getattr__ for lazy loading."""
     if name in _module_mapping:
         module = import_module(f".{_module_mapping[name]}", __name__)

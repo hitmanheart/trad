@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 _GENERATE_TOP_LEVEL_FUNCTIONS = [
+    "_signals_diag_tuple_or_raise",
     "_apply_reentry_governance_to_risk_hard_limits",
     "_get_shared_risk_manager",
     "_resolve_base_risk_hard_limits",

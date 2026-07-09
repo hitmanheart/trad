@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import importlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import pandas as pd
 import streamlit as st
@@ -31,6 +31,8 @@ from zui.pages.system_overview_cognitive_readout_helpers import (
     build_cognitive_readout_summary as _build_cognitive_readout_summary,
 )
 from zui.pages.system_overview_page_sections import (
+    as_logger_like,
+    as_streamlit_like,
     humanize_service_dataframe as _humanize_service_dataframe,
     render_background_service_status_section,
     render_cognitive_review_summary_section,
@@ -163,17 +165,33 @@ _SERVICE_MANAGEMENT_COLUMN_LABELS: dict[str, str] = {
     "error_message": "错误信息",
 }
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+
+def _try_read_json_dict(path: Path) -> JsonDict | None:
     return _stock_selection_try_read_json_dict(path)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return value if isinstance(value, list) else []
+
+
+def _dict_rows_or_empty(value: object) -> JsonRows:
+    return [_dict_or_empty(item) for item in _list_or_empty(value) if isinstance(item, dict)]
+
+
+def _int_or_zero(value: object) -> int:
+    try:
+        if isinstance(value, str | bytes | bytearray | int | float):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return 0
 
 
 def _to_float_or_none(value: object) -> float | None:
@@ -187,7 +205,7 @@ def _to_float_or_none(value: object) -> float | None:
         return None
 
 
-def _try_read_json_dict_from_object(path: object) -> dict[str, Any] | None:
+def _try_read_json_dict_from_object(path: object) -> JsonDict | None:
     if isinstance(path, Path):
         return _try_read_json_dict(path)
     raw = str(path or "").strip()
@@ -228,7 +246,7 @@ def _humanize_periodic_workbench_dataframe(df: pd.DataFrame) -> pd.DataFrame:
     return view
 
 
-def _load_context_hub_index_readout() -> dict[str, Any]:
+def _load_context_hub_index_readout() -> JsonDict:
     """只读读取 context_hub Mongo 索引状态；Mongo 不可用时回退文件 SSOT。"""
     cache_service = _redis_readout_cache_service
     context_hub_key = (
@@ -258,7 +276,7 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
                 if bool(row.get("required")) and not bool(row.get("exists"))
             ]
             topics = sorted({str(row.get("topic") or "") for row in rows if str(row.get("topic") or "")})
-            payload = {
+            payload: JsonDict = {
                 "source": "mongo",
                 "status": "ok" if not missing_required else "missing_required_assets",
                 "asset_count": len(rows),
@@ -299,17 +317,17 @@ def _load_context_hub_index_readout() -> dict[str, Any]:
         }
 
 
-def _format_context_hub_index_readout(readout: dict[str, Any] | None = None) -> str:
+def _format_context_hub_index_readout(readout: JsonDict | None = None) -> str:
     payload = readout if isinstance(readout, dict) else _load_context_hub_index_readout()
     source = str(payload.get("source") or "-")
     status = str(payload.get("status") or "-")
-    assets = int(payload.get("asset_count") or 0)
-    topics = int(payload.get("topic_count") or 0)
-    missing = int(payload.get("missing_required_count") or 0)
+    assets = _int_or_zero(payload.get("asset_count"))
+    topics = _int_or_zero(payload.get("topic_count"))
+    missing = _int_or_zero(payload.get("missing_required_count"))
     return f"{source}/{status}/assets={assets}/topics={topics}/missing_required={missing}"
 
 
-def _load_trad_data_asset_index_readout() -> dict[str, Any]:
+def _load_trad_data_asset_index_readout() -> JsonDict:
     """只读读取 trad_data Mongo 文件资产索引状态；Mongo 不可用时回退 derived 文件 SSOT。"""
     cache_service = _redis_readout_cache_service
     trad_data_key = (
@@ -332,12 +350,12 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
             summary = summarize_trad_data_asset_index(collection=collection)
         finally:
             client.close()
-        if int(summary.get("asset_count") or 0) > 0:
-            payload = {
+        if _int_or_zero(summary.get("asset_count")) > 0:
+            payload: JsonDict = {
                 "source": "mongo",
                 "status": str(summary.get("status") or "ok"),
-                "asset_count": int(summary.get("asset_count") or 0),
-                "dataset_count": int(summary.get("dataset_count") or 0),
+                "asset_count": _int_or_zero(summary.get("asset_count")),
+                "dataset_count": _int_or_zero(summary.get("dataset_count")),
                 "latest_trade_date": str(summary.get("latest_trade_date") or ""),
             }
             if cache_service is not None:
@@ -377,21 +395,21 @@ def _load_trad_data_asset_index_readout() -> dict[str, Any]:
         }
 
 
-def _format_trad_data_asset_index_readout(readout: dict[str, Any] | None = None) -> str:
+def _format_trad_data_asset_index_readout(readout: JsonDict | None = None) -> str:
     payload = readout if isinstance(readout, dict) else _load_trad_data_asset_index_readout()
     source = str(payload.get("source") or "-")
     status = str(payload.get("status") or "-")
-    assets = int(payload.get("asset_count") or 0)
-    datasets = int(payload.get("dataset_count") or 0)
+    assets = _int_or_zero(payload.get("asset_count"))
+    datasets = _int_or_zero(payload.get("dataset_count"))
     latest = str(payload.get("latest_trade_date") or "-")
     return f"{source}/{status}/assets={assets}/datasets={datasets}/latest={latest}"
 
 
-def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
+def _load_latest_stock_selection_snapshot() -> JsonDict | None:
     return _stock_selection_load_latest_stock_selection_snapshot()
 
 
-def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
+def _load_latest_trader_rl_training_entries() -> dict[str, JsonDict]:
     """Load latest Trader RL training facts grouped by trader_type (facts-only)."""
     path = Path("runtime_data") / "training_history.json"
     try:
@@ -401,11 +419,12 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
         if not isinstance(raw, list) or not raw:
             return {}
         items = [x for x in raw if isinstance(x, dict) and x.get("trainer") == "trader_rl_runtime"]
-        latest: dict[str, dict[str, Any]] = {}
+        latest: dict[str, JsonDict] = {}
         for item in items:
             enriched = dict(item)
             metadata = _dict_or_empty(enriched.get("metadata"))
-            lifecycle = get_rl_observation_schema_lifecycle(metadata.get("observation_schema_version"))
+            schema_version = str(metadata.get("observation_schema_version") or "").strip() or None
+            lifecycle = get_rl_observation_schema_lifecycle(schema_version)
             metadata = dict(metadata)
             metadata.setdefault("observation_schema_lifecycle", str(lifecycle.get("lifecycle") or "unknown"))
             metadata.setdefault("observation_schema_history_only", bool(lifecycle.get("history_only")))
@@ -424,7 +443,7 @@ def _load_latest_trader_rl_training_entries() -> dict[str, dict[str, Any]]:
         return {}
 
 
-def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
+def _batch_request_purposes(batch_obj: JsonDict | None) -> set[str]:
     results = _dict_or_empty(_dict_or_empty(batch_obj).get("results_by_trader_type"))
     purposes: set[str] = set()
     for node in results.values():
@@ -438,7 +457,7 @@ def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
     return purposes
 
 
-def _formal_batch_priority(batch_obj: dict[str, Any] | None) -> int:
+def _formal_batch_priority(batch_obj: JsonDict | None) -> int:
     purposes = _batch_request_purposes(batch_obj)
     if "periodic_scratch_challenger" in purposes:
         return 0
@@ -451,11 +470,11 @@ def _formal_batch_priority(batch_obj: dict[str, Any] | None) -> int:
     return 1
 
 
-def _load_preferred_formal_batch_latest() -> dict[str, Any] | None:
+def _load_preferred_formal_batch_latest() -> JsonDict | None:
     batch_path = Path("runtime_data") / "tmp" / "rl_training_batch_last.json"
     latest_payload = _try_read_json_dict(batch_path)
     batch_dir = Path("runtime_data") / "tmp" / "rl_training_batch"
-    candidates: list[tuple[int, float, Path, dict[str, Any]]] = []
+    candidates: list[tuple[int, float, Path, JsonDict]] = []
     if batch_dir.exists():
         for path in batch_dir.glob("*.json"):
             payload = _try_read_json_dict(path)
@@ -488,7 +507,7 @@ def _load_preferred_formal_batch_latest() -> dict[str, Any] | None:
     return None
 
 
-def _load_latest_rl_manual_compat_training_report() -> dict[str, Any] | None:
+def _load_latest_rl_manual_compat_training_report() -> JsonDict | None:
     """兼容层：优先正式 batch last；若不存在则回退手工正式训练兼容报告。"""
     obj = _load_preferred_formal_batch_latest()
     if isinstance(obj, dict):
@@ -496,7 +515,7 @@ def _load_latest_rl_manual_compat_training_report() -> dict[str, Any] | None:
 
     latest_path = Path("runtime_data") / "tmp" / "rl_manual_compat_training_last.json"
     legacy_latest_path = Path("runtime_data") / "tmp" / "rl_high_budget_training_last.json"
-    candidates: list[tuple[tuple[str, str, str, str], dict[str, Any]]] = []
+    candidates: list[tuple[tuple[str, str, str, str], JsonDict]] = []
 
     def _append_candidate(path: Path) -> None:
         payload = _try_read_json_dict(path)
@@ -531,12 +550,12 @@ def _load_latest_rl_manual_compat_training_report() -> dict[str, Any] | None:
     return candidates[0][1]
 
 
-def _load_latest_rl_high_budget_training_report() -> dict[str, Any] | None:
+def _load_latest_rl_high_budget_training_report() -> JsonDict | None:
     """旧 helper 名兼容包装，便于迁移期测试继续 monkeypatch。"""
     return _load_latest_rl_manual_compat_training_report()
 
 
-def _load_latest_rl_manual_compat_training_progress() -> dict[str, Any] | None:
+def _load_latest_rl_manual_compat_training_progress() -> JsonDict | None:
     """兼容层：旧 manual-compat progress 仍可读，供迁移期工作台展示。"""
     path = Path("runtime_data") / "tmp" / "rl_manual_compat_training_progress_last.json"
     obj = _try_read_json_dict(path)
@@ -551,19 +570,19 @@ def _load_latest_rl_manual_compat_training_progress() -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
-def _load_latest_rl_high_budget_training_progress() -> dict[str, Any] | None:
+def _load_latest_rl_high_budget_training_progress() -> JsonDict | None:
     """旧 helper 名兼容包装，便于迁移期测试继续 monkeypatch。"""
     return _load_latest_rl_manual_compat_training_progress()
 
 
-def _load_active_training_tasks() -> list[dict[str, Any]]:
+def _load_active_training_tasks() -> JsonRows:
     """读取当前运行中训练事实（只读）。"""
     from zui.services.system_overview_operations import list_active_training_tasks
 
-    return list_active_training_tasks()
+    return _dict_rows_or_empty(list_active_training_tasks())
 
 
-def _load_latest_market_env_training_history_entry() -> dict[str, Any] | None:
+def _load_latest_market_env_training_history_entry() -> JsonDict | None:
     path = Path("runtime_data") / "market_env_training_history.json"
     try:
         if not path.exists():
@@ -571,13 +590,13 @@ def _load_latest_market_env_training_history_entry() -> dict[str, Any] | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, list) or not raw:
             return None
-        items = [x for x in raw if isinstance(x, dict)]
+        items = [_dict_or_empty(x) for x in raw if isinstance(x, dict)]
         return items[-1] if items else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _load_latest_sector_env_training_history_entry() -> dict[str, Any] | None:
+def _load_latest_sector_env_training_history_entry() -> JsonDict | None:
     path = Path("runtime_data") / "sector_env_training_history.json"
     try:
         if not path.exists():
@@ -585,13 +604,13 @@ def _load_latest_sector_env_training_history_entry() -> dict[str, Any] | None:
         raw = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(raw, list) or not raw:
             return None
-        items = [x for x in raw if isinstance(x, dict)]
+        items = [_dict_or_empty(x) for x in raw if isinstance(x, dict)]
         return items[-1] if items else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _load_market_env_daily_facts_pointer() -> dict[str, Any] | None:
+def _load_market_env_daily_facts_pointer() -> JsonDict | None:
     path = Path("runtime_data") / "market_env_daily_facts_last.json"
     obj = _try_read_json_dict(path)
     if isinstance(obj, dict):
@@ -599,7 +618,7 @@ def _load_market_env_daily_facts_pointer() -> dict[str, Any] | None:
     return obj if isinstance(obj, dict) else None
 
 
-def _load_sector_env_calibration_snapshot() -> dict[str, Any] | None:
+def _load_sector_env_calibration_snapshot() -> JsonDict | None:
     path = Path("runtime_data") / "sector_env_model_last.json"
     obj = _try_read_json_dict(path)
     if isinstance(obj, dict):
@@ -612,7 +631,7 @@ def _load_review_artifact_snapshot(
     file_name: str,
     history_dir_name: str,
     as_of_date: str | None = None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     review_root = Path("runtime_data") / "review"
     if as_of_date:
         hist_dir = review_root / history_dir_name
@@ -630,7 +649,7 @@ def _load_review_artifact_snapshot(
     return obj if isinstance(obj, dict) else None
 
 
-def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     return _load_review_artifact_snapshot(
         file_name="review_memory_last.json",
         history_dir_name="review_memory_history",
@@ -638,7 +657,7 @@ def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> dict[str, 
     )
 
 
-def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     return _load_review_artifact_snapshot(
         file_name="strategy_quality_last.json",
         history_dir_name="strategy_quality_history",
@@ -646,7 +665,7 @@ def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> dict[st
     )
 
 
-def _load_cloud_review_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_cloud_review_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     return _load_review_artifact_snapshot(
         file_name="cloud_review_last.json",
         history_dir_name="cloud_review_history",
@@ -654,7 +673,7 @@ def _load_cloud_review_snapshot(*, as_of_date: str | None = None) -> dict[str, A
     )
 
 
-def _load_rl_attribution_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_rl_attribution_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     root = Path("runtime_data")
     if as_of_date:
         hist_dir = root / "rl_attribution_history"
@@ -674,13 +693,13 @@ def _load_rl_attribution_snapshot(*, as_of_date: str | None = None) -> dict[str,
 
 def _build_rl_workspace_entry_summary(
     *,
-    rl_latest: dict[str, dict[str, Any]],
-    rl_manual_compat_last: dict[str, Any] | None,
-) -> dict[str, Any]:
+    rl_latest: dict[str, JsonDict],
+    rl_manual_compat_last: JsonDict | None,
+) -> JsonDict:
     latest = rl_latest if isinstance(rl_latest, dict) else {}
     ready_count = sum(1 for item in latest.values() if isinstance(item, dict) and str(item.get("status") or "").strip())
     schema_versions = [
-        str(((item.get("metadata") or {}).get("observation_schema_version")) or "").strip()
+        str(_dict_or_empty(item.get("metadata")).get("observation_schema_version") or "").strip()
         for item in latest.values()
         if isinstance(item, dict) and isinstance(item.get("metadata"), dict)
     ]
@@ -706,7 +725,7 @@ def _build_rl_workspace_entry_summary(
     }
 
 
-def _extract_market_env_pointer_trade_date_max(pointer: dict[str, Any]) -> str:
+def _extract_market_env_pointer_trade_date_max(pointer: JsonDict) -> str:
     return _periodic_extract_market_env_pointer_trade_date_max(pointer)
 
 
@@ -734,7 +753,7 @@ def _format_progress_pct(value: object) -> str:
     return f"{coerced:.1f}%"
 
 
-def _load_manifest_summary(manifest_path: object) -> dict[str, Any]:
+def _load_manifest_summary(manifest_path: object) -> JsonDict:
     raw = str(manifest_path or "").strip()
     if not raw:
         return {}
@@ -745,7 +764,7 @@ def _load_manifest_summary(manifest_path: object) -> dict[str, Any]:
     return obj if isinstance(obj, dict) else {}
 
 
-def _build_rl_regular_training_workbench_row(latest_by_trader: dict[str, dict[str, Any]]) -> dict[str, Any]:
+def _build_rl_regular_training_workbench_row(latest_by_trader: dict[str, JsonDict]) -> JsonDict:
     return _periodic_build_rl_regular_training_workbench_row(
         latest_by_trader,
         load_manifest_summary=_load_manifest_summary,
@@ -764,7 +783,7 @@ def _format_metric_float(value: object, *, digits: int = 6) -> str:
     return f"{coerced:.{digits}f}"
 
 
-def _history_metadata(entry: dict[str, Any]) -> dict[str, Any]:
+def _history_metadata(entry: Mapping[str, object]) -> JsonDict:
     return _periodic_history_metadata(entry)
 
 
@@ -772,11 +791,11 @@ def _canonical_training_job_key(job_key: object) -> str:
     return _periodic_canonical_training_job_key(job_key)
 
 
-def _summarize_active_training_profile(task: dict[str, Any]) -> str:
+def _summarize_active_training_profile(task: Mapping[str, object]) -> str:
     return _periodic_summarize_active_training_profile(task)
 
 
-def _build_active_training_summary(task: dict[str, Any], *, fallback: str) -> str:
+def _build_active_training_summary(task: Mapping[str, object], *, fallback: str) -> str:
     if not isinstance(task, dict) or not task:
         return fallback
     return _periodic_build_active_training_summary(
@@ -785,7 +804,7 @@ def _build_active_training_summary(task: dict[str, Any], *, fallback: str) -> st
     )
 
 
-def _overlay_row_with_active_training_task(row: dict[str, Any], task: dict[str, Any] | None) -> dict[str, Any]:
+def _overlay_row_with_active_training_task(row: Mapping[str, object], task: Mapping[str, object] | None) -> JsonDict:
     return _periodic_overlay_row_with_active_training_task(
         row,
         task,
@@ -797,13 +816,13 @@ def _overlay_row_with_active_training_task(row: dict[str, Any], task: dict[str, 
 
 
 def _match_periodic_history_entries(
-    entries: list[dict[str, Any]],
+    entries: JsonRows,
     *,
     task_type: str,
     schedule_job_id: str | None = None,
     workflow_prefix: str | None = None,
     download_mode: str | None = None,
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     return _periodic_match_periodic_history_entries(
         entries,
         task_type=task_type,
@@ -813,7 +832,7 @@ def _match_periodic_history_entries(
     )
 
 
-def _build_daily_workflow_summary(entry: dict[str, Any]) -> str:
+def _build_daily_workflow_summary(entry: Mapping[str, object]) -> str:
     return _periodic_build_daily_workflow_summary(
         entry,
         format_trad_data_asset_index_readout=_format_trad_data_asset_index_readout,
@@ -822,7 +841,7 @@ def _build_daily_workflow_summary(entry: dict[str, Any]) -> str:
     )
 
 
-def _summarize_periodic_history_entry(entry: dict[str, Any]) -> str:
+def _summarize_periodic_history_entry(entry: Mapping[str, object]) -> str:
     return _periodic_summarize_periodic_history_entry(
         entry,
         build_daily_workflow_summary=_build_daily_workflow_summary,
@@ -831,7 +850,7 @@ def _summarize_periodic_history_entry(entry: dict[str, Any]) -> str:
     )
 
 
-def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], history_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], history_entries: JsonRows) -> JsonRows:
     return _periodic_build_periodic_non_training_workbench_rows(
         schedule=schedule,
         history_entries=history_entries,
@@ -840,7 +859,7 @@ def _build_periodic_non_training_workbench_rows(*, schedule: dict[str, str], his
     )
 
 
-def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries: JsonRows) -> JsonRows:
     return _periodic_build_periodic_workbench_rows(
         schedule=schedule,
         history_entries=history_entries,
@@ -864,24 +883,24 @@ def _build_periodic_workbench_rows(*, schedule: dict[str, str], history_entries:
     )
 
 
-def _extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) -> dict[str, Any] | None:
+def _extract_team_seat_readout_from_offline_eval(tp_eval: JsonDict | None) -> JsonDict | None:
     return extract_team_seat_readout_from_offline_eval(tp_eval)
 
 
-def _load_stock_selector_base_config() -> dict[str, Any]:
+def _load_stock_selector_base_config() -> JsonDict:
     return _stock_selection_load_stock_selector_base_config()
 
 
-def _load_stock_selector_registry(*, env_tag: str = "global") -> dict[str, Any]:
+def _load_stock_selector_registry(*, env_tag: str = "global") -> JsonDict:
     return _stock_selection_load_stock_selector_registry(env_tag=env_tag)
 
 
-def _resolve_effective_stock_selector_config(*, env_tag: str = "global") -> dict[str, Any]:
+def _resolve_effective_stock_selector_config(*, env_tag: str = "global") -> JsonDict:
     return _stock_selection_resolve_effective_stock_selector_config(env_tag=env_tag)
 
 
 class _ServiceOrchestratorLike(Protocol):
-    def get_orchestration_status(self) -> dict[str, Any]: ...
+    def get_orchestration_status(self) -> JsonDict: ...
 
 
 class _ServiceOrchestratorClass(Protocol):
@@ -954,10 +973,11 @@ class SystemOverviewPage(ZBasePage):
             self._render_system_status()
 
     def _render_system_status(self) -> None:
+        st_ui = as_streamlit_like(st)
         render_system_status_intro_section(
-            st=st,
+            st=st_ui,
             service_orchestrator=self.service_orchestrator,
-            logger=logger,
+            logger=as_logger_like(logger),
             coerce_service_states_from_orchestration_status=_coerce_service_states_from_orchestration_status,
             load_latest_trader_rl_training_entries=_load_latest_trader_rl_training_entries,
             load_latest_rl_manual_compat_training_report=_load_latest_rl_manual_compat_training_report,
@@ -969,7 +989,7 @@ class SystemOverviewPage(ZBasePage):
         st.divider()
         tp_eval = _try_read_json_dict(Path("runtime_data") / "trading_plan_offline_eval_last.json") or {}
         render_trading_plan_offline_eval_section(
-            st=st,
+            st=st_ui,
             tp_eval=tp_eval,
             text_or_dash=_text_or_dash,
             status_text=_status_text,
@@ -987,7 +1007,7 @@ class SystemOverviewPage(ZBasePage):
             rl_attribution=rl_attribution,
         )
         render_cognitive_review_summary_section(
-            st=st,
+            st=st_ui,
             review_memory=review_memory,
             strategy_quality=strategy_quality,
             rl_attribution=rl_attribution,
@@ -1004,7 +1024,7 @@ class SystemOverviewPage(ZBasePage):
             Path("runtime_data") / "paper_active" / "paper_risk_management_promotion_last.json"
         ) or {}
         render_promotion_and_paper_auto_section(
-            st=st,
+            st=st_ui,
             promotion_evidence=pe,
             paper_auto_evolution=pae,
             paper_risk_promotion=prp,
@@ -1015,7 +1035,7 @@ class SystemOverviewPage(ZBasePage):
         st.divider()
         paper_last = _try_read_json_dict(Path("runtime_data") / "paper_trading_last.json") or {}
         render_paper_trading_summary_section(
-            st=st,
+            st=st_ui,
             paper_last=paper_last,
             try_read_json_dict=_try_read_json_dict_from_object,
         )
@@ -1029,7 +1049,7 @@ class SystemOverviewPage(ZBasePage):
         )
         item_id = f"trade_gate_offline_compare:{report_id}"
         render_trade_gate_offline_compare_section(
-            st=st,
+            st=st_ui,
             trade_gate_compare=tg,
             source_path_text=TRADE_GATE_OFFLINE_COMPARE_LAST.as_posix(),
             acked=bool(is_acknowledged(item_id=item_id)),
@@ -1047,7 +1067,7 @@ class SystemOverviewPage(ZBasePage):
         )
         item_id2 = f"promotion_evidence:{report_id2}"
         render_promotion_evidence_summary_section(
-            st=st,
+            st=st_ui,
             promotion_evidence=pe,
             source_path_text=pe_path.as_posix(),
             acked=bool(is_acknowledged(item_id=item_id2)),
@@ -1065,7 +1085,7 @@ class SystemOverviewPage(ZBasePage):
         wgr_path = Path("runtime_data") / "weekly_governance_review_last.json"
         wgr = _try_read_json_dict(wgr_path) or {}
         render_evidence_progress_and_governance_section(
-            st=st,
+            st=st_ui,
             local_data_coverage=cov,
             local_data_coverage_path_text=cov_path.as_posix(),
             weekly_evidence_progress=prog,
@@ -1082,7 +1102,7 @@ class SystemOverviewPage(ZBasePage):
         audit_path = Path("runtime_data") / "import_surface_audit_last.json"
         audit = _try_read_json_dict(audit_path) or {}
         render_governance_scan_cards_section(
-            st=st,
+            st=st_ui,
             invisible_mainline_scan=scan,
             invisible_mainline_scan_path_text=scan_path.as_posix(),
             import_surface_audit=audit,
@@ -1100,7 +1120,7 @@ class SystemOverviewPage(ZBasePage):
                 all_status = None
         service_states = _coerce_service_states_from_orchestration_status(all_status)
         render_background_service_status_section(
-            st=st,
+            st=st_ui,
             services=services,
             service_states=service_states,
             all_status=all_status,
@@ -1136,8 +1156,9 @@ class SystemOverviewPage(ZBasePage):
             st.info("暂无任务历史文件。")
 
     def _render_periodic_workbench(self) -> None:
+        st_ui = as_streamlit_like(st)
         render_periodic_workbench_section(
-            st=st,
+            st=st_ui,
             get_data_update_schedule_config=get_data_update_schedule_config,
             get_data_update_history_entries=get_data_update_history_entries,
             build_periodic_workbench_rows=_build_periodic_workbench_rows,
@@ -1277,7 +1298,7 @@ def _coerce_service_states_from_orchestration_status(all_status: object | None) 
     return out
 
 
-def _render_metrics_grid(metrics_data: list[dict[str, Any]], *, num_columns: int) -> None:
+def _render_metrics_grid(metrics_data: JsonRows, *, num_columns: int) -> None:
     cols = st.columns(num_columns)
     for i, metric in enumerate(metrics_data):
         with cols[i % num_columns]:

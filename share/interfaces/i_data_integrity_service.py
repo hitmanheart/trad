@@ -4,13 +4,15 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 # 从统一类型包导入枚举
 from share.types import IntegrityLevel, IntegrityStatus
+
+JsonDict = dict[str, object]
 
 
 @dataclass
@@ -22,8 +24,8 @@ class IntegrityIssue:
     description: str
     file_path: Path | None = None
     field_name: str | None = None
-    expected_value: Any = None
-    actual_value: Any = None
+    expected_value: object = None
+    actual_value: object = None
     suggestion: str | None = None
 
 
@@ -40,7 +42,7 @@ class IntegrityReport:
     failed_checks: int
     warning_checks: int
     issues: list[IntegrityIssue]
-    metadata: dict[str, Any]
+    metadata: JsonDict
 
 
 class IDataIntegrityService(ABC):
@@ -57,7 +59,7 @@ class IDataIntegrityService(ABC):
     def check_integrity(
         self,
         data: object,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         level: IntegrityLevel = IntegrityLevel.STANDARD,
     ) -> IntegrityReport:
         """检查数据完整性
@@ -103,7 +105,7 @@ class IDataIntegrityService(ABC):
         """
 
     @abstractmethod
-    def validate_data_schema(self, data: object, schema: dict[str, Any]) -> IntegrityReport:
+    def validate_data_schema(self, data: object, schema: Mapping[str, object]) -> IntegrityReport:
         """验证数据模式
 
         Args:
@@ -156,7 +158,7 @@ class IDataIntegrityService(ABC):
         """
 
     @abstractmethod
-    def register_rule(self, rule_name: str, rule_config: dict[str, Any]) -> bool:
+    def register_rule(self, rule_name: str, rule_config: Mapping[str, object]) -> bool:
         """注册完整性规则
 
         Args:
@@ -169,7 +171,7 @@ class IDataIntegrityService(ABC):
         """
 
     @abstractmethod
-    def get_rule(self, rule_name: str) -> dict[str, Any] | None:
+    def get_rule(self, rule_name: str) -> JsonDict | None:
         """获取完整性规则
 
         Args:

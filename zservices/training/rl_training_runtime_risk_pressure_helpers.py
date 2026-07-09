@@ -6,12 +6,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import Any, SupportsFloat, SupportsIndex
+from collections.abc import Callable, Mapping, Sequence
+from typing import SupportsFloat, SupportsIndex
 
 RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY = "formal_trading_policy_v1"
 
 JsonDict = dict[str, object]
+SymbolEnvGetter = Callable[[str], object]
+RiskPressureCallback = Callable[..., object]
+StopLossSignalEvaluator = Callable[..., Mapping[str, object]]
+CloseSeriesGetter = Callable[..., list[float]]
+MarketEnvLabelGetter = Callable[..., object]
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -48,12 +53,12 @@ def build_risk_pressure_summary(
     avg_costs: dict[str, float],
     current_step: int,
     slot_action_plans: Sequence[Mapping[str, object]],
-    get_or_create_symbol_env_fn: Any,
-    get_step_price_fn: Any,
+    get_or_create_symbol_env_fn: SymbolEnvGetter,
+    get_step_price_fn: RiskPressureCallback,
     risk_pressure_semantics: str = RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY,
-    evaluate_stop_loss_signal_fn: Any | None = None,
-    get_close_series_fn: Any | None = None,
-    get_market_env_label_fn: Any | None = None,
+    evaluate_stop_loss_signal_fn: StopLossSignalEvaluator | None = None,
+    get_close_series_fn: CloseSeriesGetter | None = None,
+    get_market_env_label_fn: MarketEnvLabelGetter | None = None,
 ) -> tuple[JsonDict, float]:
     semantics = normalize_risk_pressure_semantics(risk_pressure_semantics)
     per_symbol: JsonDict = {}
@@ -66,26 +71,27 @@ def build_risk_pressure_summary(
         if shares <= 0.0 or avg_cost <= 0.0:
             continue
         env = get_or_create_symbol_env_fn(sym)
-        current_price = get_step_price_fn(env=env, current_step=int(current_step), for_trade=True)
+        current_price = _float_or_zero(get_step_price_fn(env=env, current_step=int(current_step), for_trade=True))
         if current_price <= 0.0:
             continue
         formal_stop_loss: JsonDict = {}
-        if callable(evaluate_stop_loss_signal_fn):
+        if evaluate_stop_loss_signal_fn is not None:
             closes = (
                 get_close_series_fn(env=env, current_step=int(current_step), for_trade=True, lookback_days=60)
-                if callable(get_close_series_fn)
+                if get_close_series_fn is not None
                 else None
+            )
+            market_env = (
+                get_market_env_label_fn(env=env, current_step=int(current_step), for_trade=True)
+                if get_market_env_label_fn is not None
+                else "unknown"
             )
             formal_stop_loss = _dict_or_empty(
                 evaluate_stop_loss_signal_fn(
                     symbol=str(sym),
                     cost_price=float(avg_cost),
                     current_price=float(current_price),
-                    market_env=(
-                        get_market_env_label_fn(env=env, current_step=int(current_step), for_trade=True)
-                        if callable(get_market_env_label_fn)
-                        else "unknown"
-                    ),
+                    market_env=str(market_env or "unknown"),
                     closes=closes,
                     plan_context="team",
                 )

@@ -224,16 +224,31 @@ def test_execute_trader_plan_export_fails_closed_when_accounting_health_gate_fai
         "zservices.preflight.local_data_coverage_service.ensure_local_stock_daily_covers_trading_day_window",
         lambda **kwargs: {"status": "ok", "excluded_symbols": []},
     )
-    monkeypatch.setattr(
-        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
-        lambda self, *, as_of_date: {
+    account_config_calls: list[str] = []
+
+    def _fake_try_build_account_config(self: object, *, as_of_date: str) -> dict[str, Any]:
+        account_config_calls.append(str(as_of_date))
+        if len(account_config_calls) == 1:
+            return {
+                "as_of_date": as_of_date,
+                "source": "ssot(runtime_data/accounting)",
+                "total_value": 200000.0,
+                "cash": 100000.0,
+                "available_cash": 100000.0,
+                "positions": {"600900.SH": {"shares": 1000.0, "cost_price": 26.95}},
+            }
+        return {
             "as_of_date": as_of_date,
             "source": "ssot(runtime_data/accounting)",
-            "total_value": 200000.0,
-            "cash": 200000.0,
-            "available_cash": 200000.0,
+            "total_value": 201000.0,
+            "cash": 127410.0,
+            "available_cash": 127410.0,
             "positions": {},
-        },
+        }
+
+    monkeypatch.setattr(
+        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
+        _fake_try_build_account_config,
     )
 
     def _failed_gate(**kwargs: Any) -> dict[str, Any]:
@@ -310,16 +325,31 @@ def test_execute_trader_plan_export_refreshes_paper_report_with_formal_account_l
         "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._run_accounting_health_gate",
         lambda **kwargs: {"enabled": True, "status": "ok", "as_of_date": kwargs.get("as_of_date")},
     )
-    monkeypatch.setattr(
-        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
-        lambda self, *, as_of_date: {
+    account_config_calls: list[str] = []
+
+    def _fake_try_build_account_config(self: object, *, as_of_date: str) -> dict[str, Any]:
+        account_config_calls.append(str(as_of_date))
+        if len(account_config_calls) == 1:
+            return {
+                "as_of_date": as_of_date,
+                "source": "ssot(runtime_data/accounting)",
+                "total_value": 200000.0,
+                "cash": 100000.0,
+                "available_cash": 100000.0,
+                "positions": {"600900.SH": {"shares": 1000.0, "cost_price": 26.95}},
+            }
+        return {
             "as_of_date": as_of_date,
             "source": "ssot(runtime_data/accounting)",
-            "total_value": 200000.0,
-            "cash": 200000.0,
-            "available_cash": 200000.0,
+            "total_value": 201000.0,
+            "cash": 127410.0,
+            "available_cash": 127410.0,
             "positions": {},
-        },
+        }
+
+    monkeypatch.setattr(
+        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
+        _fake_try_build_account_config,
     )
 
     plan_dir = tmp_path / "reports" / "trader_plans" / "2026-06-19"
@@ -336,9 +366,15 @@ def test_execute_trader_plan_export_refreshes_paper_report_with_formal_account_l
         ),
         encoding="utf-8",
     )
+    collect_calls: list[dict[str, Any]] = []
+
+    def _fake_collect_plan_files(**kwargs: Any) -> list[str]:
+        collect_calls.append(dict(kwargs))
+        return [str(plan_path)]
+
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export._collect_plan_files",
-        lambda **kwargs: [str(plan_path)],
+        _fake_collect_plan_files,
     )
 
     captured: dict[str, Any] = {}
@@ -374,3 +410,15 @@ def test_execute_trader_plan_export_refreshes_paper_report_with_formal_account_l
     assert captured["window_end"] == "2026-06-19"
     assert captured["write"] is True
     assert captured["allow_account_ledger_write"] is True
+    assert len(collect_calls) == 2
+    assert collect_calls[0]["account_config"]["positions"] == {
+        "600900.SH": {"shares": 1000.0, "cost_price": 26.95}
+    }
+    assert collect_calls[1]["account_config"]["positions"] == {}
+    assert collect_calls[1]["account_config"]["cash"] == 127410.0
+    assert task.metadata["post_account_materialization_plan_regeneration"] == {
+        "status": "regenerated",
+        "reason": "account_ledger_was_materialized_after_initial_plan",
+        "as_of_date": "2026-06-19",
+        "plan_files": 1,
+    }

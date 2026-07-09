@@ -6,10 +6,12 @@
 import logging
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from ..exceptions import DataLoaderError
+
+JsonDict = dict[str, object]
 
 
 class BaseDataLoader(ABC):
@@ -21,7 +23,7 @@ class BaseDataLoader(ABC):
     def __init__(
         self,
         *args: object,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         name: str | None = None,
         logger: logging.Logger | None = None,
         **_kwargs: object,
@@ -34,17 +36,17 @@ class BaseDataLoader(ABC):
         - `BaseDataLoader(name=..., config=...)`（显式关键字）
         """
         positional_name: str | None = None
-        positional_config: dict[str, Any] | None = None
+        positional_config: Mapping[str, object] | None = None
 
         if len(args) == 1:
             if isinstance(args[0], str) and config is None and name is None:
                 positional_name = args[0]
-            elif isinstance(args[0], dict) and config is None:
+            elif isinstance(args[0], Mapping) and config is None:
                 positional_config = args[0]
         elif len(args) == 2:
             if (
                 isinstance(args[0], str)
-                and isinstance(args[1], dict)
+                and isinstance(args[1], Mapping)
                 and config is None
                 and name is None
             ):
@@ -54,12 +56,10 @@ class BaseDataLoader(ABC):
             raise TypeError("BaseDataLoader accepts at most 2 positional arguments")
 
         resolved_name = name or positional_name or self.__class__.__name__
-        resolved_config = config if isinstance(config, dict) else positional_config
+        resolved_config = config if isinstance(config, Mapping) else positional_config
 
         self._name = resolved_name
-        self._config: dict[str, Any] = (
-            dict(resolved_config) if isinstance(resolved_config, dict) else {}
-        )
+        self._config: JsonDict = dict(resolved_config) if resolved_config is not None else {}
         self._logger = logger or logging.getLogger(self._name)
         self._data: object = None
         self._loaded = False
@@ -76,11 +76,11 @@ class BaseDataLoader(ABC):
         return self._name
 
     @property
-    def config(self) -> dict[str, Any]:
+    def config(self) -> JsonDict:
         """获取配置
 
         Returns:
-            Dict[str, Any]: 配置字典
+            dict[str, object]: 配置字典
         """
         return self._config.copy()
 
@@ -89,7 +89,7 @@ class BaseDataLoader(ABC):
         """获取加载的数据
 
         Returns:
-            Any: 加载的数据
+            object: 加载的数据
 
         Raises:
             DataLoaderError: 如果数据未加载
@@ -124,7 +124,7 @@ class BaseDataLoader(ABC):
             **kwargs: 额外的加载参数
 
         Returns:
-            Any: 加载的数据
+            object: 加载的数据
 
         Raises:
             DataLoaderError: 如果加载失败
@@ -154,7 +154,7 @@ class BaseDataLoader(ABC):
             **kwargs: 额外的加载参数
 
         Returns:
-            Any: 重新加载的数据
+            object: 重新加载的数据
 
         Raises:
             DataLoaderError: 如果重新加载失败
@@ -177,11 +177,11 @@ class BaseDataLoader(ABC):
         self._source = None
         self._logger.info("数据已卸载")
 
-    def get_info(self) -> dict[str, Any]:
+    def get_info(self) -> JsonDict:
         """获取加载器信息
 
         Returns:
-            Dict[str, Any]: 加载器信息字典
+            dict[str, object]: 加载器信息字典
         """
         return {
             "name": self._name,
@@ -191,15 +191,16 @@ class BaseDataLoader(ABC):
             "config": self._config.copy(),
         }
 
-    def update_config(self, config: dict[str, Any]) -> None:
+    def update_config(self, config: Mapping[str, object]) -> None:
         """更新配置
 
         Args:
             config: 新的配置字典
         """
-        self._config.update(config)
+        config_updates = dict(config)
+        self._config.update(config_updates)
         try:
-            self._on_config_updated(config_updates=config)
+            self._on_config_updated(config_updates=config_updates)
         except (RuntimeError, TypeError, ValueError, AttributeError):
             pass
         self._logger.info("更新数据加载器 %s 的配置", self._name)
@@ -240,8 +241,8 @@ class BaseDataLoader(ABC):
         if not self.is_initialized:
             self.initialize()
 
-        max_retries = int(self._config.get("max_retries", 1) or 1)
-        retry_delay = float(self._config.get("retry_delay", 0.0) or 0.0)
+        max_retries = self._config_int("max_retries", default=1, minimum=1)
+        retry_delay = self._config_float("retry_delay", default=0.0, minimum=0.0)
 
         last_error: Exception | None = None
         for attempt in range(1, max_retries + 1):
@@ -291,7 +292,7 @@ class BaseDataLoader(ABC):
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             raise DataLoaderError(f"初始化失败: {e}") from e
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         """健康检查入口（单测期望）。"""
         try:
             result = self._perform_health_check()
@@ -300,7 +301,7 @@ class BaseDataLoader(ABC):
             return {"status": "error", "error": str(e)}
 
     # Hooks expected by tests/derived loaders (optional overrides)
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         return {}
 
     def _initialize(self, **_kwargs: object) -> None:
@@ -309,12 +310,38 @@ class BaseDataLoader(ABC):
     def _validate_config_impl(self) -> None:
         return None
 
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+    def _on_config_updated(self, config_updates: JsonDict) -> None:
         _ = config_updates
         return None
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         return {"status": "ok"}
+
+    def _config_int(self, key: str, *, default: int, minimum: int | None = None) -> int:
+        value = self._config.get(key, default)
+        if not isinstance(value, (int, float, str)):
+            return default
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            return default
+        if minimum is not None:
+            return max(minimum, parsed)
+        return parsed
+
+    def _config_float(
+        self, key: str, *, default: float, minimum: float | None = None
+    ) -> float:
+        value = self._config.get(key, default)
+        if not isinstance(value, (int, float, str)):
+            return default
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return default
+        if minimum is not None:
+            return max(minimum, parsed)
+        return parsed
 
     def _validate_source(self, source: str | Path) -> None:
         """验证数据源

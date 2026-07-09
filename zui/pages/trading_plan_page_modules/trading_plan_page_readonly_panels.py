@@ -9,15 +9,100 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Protocol, cast
 
 import pandas as pd
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+class _StreamlitContext(Protocol):
+    def __enter__(self) -> object: ...
+
+    def __exit__(self, exc_type: object, exc_value: object, traceback: object) -> object: ...
+
+
+class _StreamlitSessionState(Protocol):
+    def get(self, key: str, default: object = None) -> object: ...
+
+
+class _StreamlitLike(Protocol):
+    session_state: _StreamlitSessionState
+
+    def caption(self, *args: object, **kwargs: object) -> object: ...
+
+    def checkbox(self, *args: object, **kwargs: object) -> bool: ...
+
+    def columns(self, *args: object, **kwargs: object) -> list[_StreamlitContext]: ...
+
+    def dataframe(self, *args: object, **kwargs: object) -> object: ...
+
+    def error(self, *args: object, **kwargs: object) -> object: ...
+
+    def expander(self, *args: object, **kwargs: object) -> _StreamlitContext: ...
+
+    def info(self, *args: object, **kwargs: object) -> object: ...
+
+    def json(self, *args: object, **kwargs: object) -> object: ...
+
+    def markdown(self, *args: object, **kwargs: object) -> object: ...
+
+    def metric(self, *args: object, **kwargs: object) -> object: ...
+
+    def selectbox(self, *args: object, **kwargs: object) -> object: ...
+
+    def subheader(self, *args: object, **kwargs: object) -> object: ...
+
+    def success(self, *args: object, **kwargs: object) -> object: ...
+
+    def table(self, *args: object, **kwargs: object) -> object: ...
+
+    def warning(self, *args: object, **kwargs: object) -> object: ...
+
+    def write(self, *args: object, **kwargs: object) -> object: ...
+
+
+def as_streamlit_like(value: object) -> _StreamlitLike:
+    return cast(_StreamlitLike, value)
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _dict_rows_or_empty(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [_dict_or_empty(item) for item in value if isinstance(item, dict)]
+
+
+def _int_or_zero(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _float_or_none(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def render_market_overview_panel(
     *,
-    st: Any,
-    envs: list[tuple[str, dict[str, Any]]],
+    st: _StreamlitLike,
+    envs: list[tuple[str, JsonDict]],
 ) -> None:
     """展示当前大盘/市场环境状态（真实数据优先；无数据则空态）。"""
     st.subheader("📌 大盘状态（市场环境官）")
@@ -32,7 +117,7 @@ def render_market_overview_panel(
         st.caption("如需展示板块/热点/主升板块等，需要先接入可回放的板块识别数据源（本页不会生成模拟数据）。")
         return
 
-    features: dict[str, Any] | None = None
+    features: JsonDict | None = None
     for title, env in envs:
         st.markdown(f"#### {title}")
         col1, col2, col3 = st.columns(3)
@@ -71,8 +156,8 @@ def render_market_overview_panel(
 
 def render_today_workflow_plan_status(
     *,
-    st: Any,
-    status: dict[str, Any],
+    st: _StreamlitLike,
+    status: JsonDict,
 ) -> None:
     st.markdown("### 🗂️ 今日计划状态")
     st.caption("业务主读法只保留两层：基础计划(baseline)=前夜计划；最终计划(final)=今日正式计划。")
@@ -128,31 +213,30 @@ def render_today_workflow_plan_status(
 
 def render_distribution_plan_adjustment_summary(
     *,
-    st: Any,
-    readout: dict[str, Any],
-    payload: dict[str, Any] | None,
-    compare_readout: dict[str, Any],
+    st: _StreamlitLike,
+    readout: JsonDict,
+    payload: JsonDict | None,
+    compare_readout: JsonDict,
     humanize_distribution_usage_boundary: Callable[[object], str],
     lookup_stock_name_for_ui: Callable[[object, dict[str, str] | None], str],
     load_stock_name_map_for_ui: Callable[[], dict[str, str]],
     format_money_metric: Callable[[object], str],
     format_ratio_metric: Callable[[object], str],
 ) -> None:
-    st.markdown("### 🔁 盘前修订差异（T轨，只读）")
     if not bool(readout.get("available")):
-        st.info(str(readout.get("status_reason") or "该日期暂无盘前修订留痕。"))
         return
+    st.markdown("### 🔁 盘前修订差异（T轨，只读）")
     st.caption("这里只显示当天真正发生过的盘前修订；没有修订留痕，不代表当天计划有问题。")
 
     col1, col2, col3, col4 = st.columns(4)
     with col1:
         st.metric("修订状态", str(readout.get("status_label") or "未知"))
     with col2:
-        st.metric("调整股票数", int(readout.get("adjusted_count") or 0))
+        st.metric("调整股票数", _int_or_zero(readout.get("adjusted_count")))
     with col3:
-        st.metric("新买阻断数", int(readout.get("blocked_count") or 0))
+        st.metric("新买阻断数", _int_or_zero(readout.get("blocked_count")))
     with col4:
-        st.metric("持仓下调数", int(readout.get("reduced_held_count") or 0))
+        st.metric("持仓下调数", _int_or_zero(readout.get("reduced_held_count")))
 
     st.caption(f"生成时间：{readout.get('generated_at') or '生成时间缺失'}")
     st.caption(f"原因摘要：{readout.get('status_reason') or '无'}")
@@ -170,27 +254,23 @@ def render_distribution_plan_adjustment_summary(
         f"修订后采用的正式计划=`{readout.get('adopted_formal_plan_path') or ''}`"
     )
 
-    blocked_rows = readout.get("blocked_rows") if isinstance(readout.get("blocked_rows"), list) else []
-    reduced_rows = readout.get("reduced_rows") if isinstance(readout.get("reduced_rows"), list) else []
+    blocked_rows = _dict_rows_or_empty(readout.get("blocked_rows"))
+    reduced_rows = _dict_rows_or_empty(readout.get("reduced_rows"))
     if blocked_rows:
         st.markdown("#### 被阻断的新买票")
         st.dataframe(blocked_rows, use_container_width=True)
     if reduced_rows:
         st.markdown("#### 被下调的持仓票")
         st.dataframe(reduced_rows, use_container_width=True)
-    removed_order_symbols = (
-        readout.get("removed_order_symbols")
-        if isinstance(readout.get("removed_order_symbols"), list)
-        else []
-    )
+    removed_order_symbols = _list_or_empty(readout.get("removed_order_symbols"))
     if removed_order_symbols:
         st.caption("被移除的买入订单：" + ", ".join(str(item) for item in removed_order_symbols))
     snapshot_path = str(readout.get("snapshot_path") or "").strip()
     if snapshot_path:
         st.caption(f"来源：`{snapshot_path}`")
 
-    plan_rows = compare_readout.get("plan_rows") if isinstance(compare_readout.get("plan_rows"), list) else []
-    diff_rows = compare_readout.get("diff_rows") if isinstance(compare_readout.get("diff_rows"), list) else []
+    plan_rows = _dict_rows_or_empty(compare_readout.get("plan_rows"))
+    diff_rows = _dict_rows_or_empty(compare_readout.get("diff_rows"))
     compare_target_label = str(compare_readout.get("compare_target_label") or "final")
     name_map = load_stock_name_map_for_ui()
     if plan_rows:
@@ -204,13 +284,12 @@ def render_distribution_plan_adjustment_summary(
                 {
                     "计划角色": str(row.get("display_label") or ""),
                     "生成时间": str(row.get("generated_at") or ""),
-                    "信号数": int(row.get("signal_count") or 0),
-                    "正向信号数": int(row.get("positive_signal_count") or 0),
-                    "订单数": int(row.get("order_count") or 0),
+                    "信号数": _int_or_zero(row.get("signal_count")),
+                    "正向信号数": _int_or_zero(row.get("positive_signal_count")),
+                    "订单数": _int_or_zero(row.get("order_count")),
                     "计划金额": format_money_metric(row.get("total_order_value")),
                 }
                 for row in plan_rows
-                if isinstance(row, dict)
             ]
         )
     if diff_rows:
@@ -227,15 +306,14 @@ def render_distribution_plan_adjustment_summary(
                     "来源": str(row.get("来源") or ""),
                 }
                 for row in diff_rows
-                if isinstance(row, dict)
             ]
         )
 
 
 def render_paper_lane_status_panel(
     *,
-    st: Any,
-    paper_auto_evolution_payload: dict[str, Any],
+    st: _StreamlitLike,
+    paper_auto_evolution_payload: JsonDict,
     humanize_common_status: Callable[[object], str],
 ) -> None:
     with st.expander("🧬 Paper 通道状态（只读事实）", expanded=False):
@@ -253,13 +331,13 @@ def render_paper_lane_status_panel(
 
 def render_distribution_t_track_manual_entry_panel(
     *,
-    st: Any,
+    st: _StreamlitLike,
     plan_date: date,
     humanize_distribution_usage_boundary: Callable[[object], str],
     humanize_t_track_review_status: Callable[[object], str],
     humanize_yes_no: Callable[[object], str],
-    load_distribution_t_track_formal_pre_review_snapshot: Callable[..., dict[str, Any] | None],
-    build_distribution_t_track_formal_pre_review_readout: Callable[..., dict[str, Any]],
+    load_distribution_t_track_formal_pre_review_snapshot: Callable[..., JsonDict | None],
+    build_distribution_t_track_formal_pre_review_readout: Callable[..., JsonDict],
 ) -> None:
     with st.expander("出货风险盘前修订（T轨；页面手动补跑入口）", expanded=False):
         st.caption("09:00 自动正式修订已在生产链固定运行；这里仅用于从页面手动补跑，或查看手动入口边界。")
@@ -372,8 +450,8 @@ def render_distribution_t_track_manual_entry_panel(
 
 def render_trade_gate_pre_execution_summary(
     *,
-    st: Any,
-    snapshot: dict[str, Any] | None,
+    st: _StreamlitLike,
+    snapshot: JsonDict | None,
     humanize_trade_gate_decision: Callable[[object], str],
     humanize_yes_no: Callable[[object], str],
 ) -> None:
@@ -386,7 +464,7 @@ def render_trade_gate_pre_execution_summary(
         return
 
     decision_raw = snapshot.get("trade_gate_pre_execution")
-    decision: dict[str, Any] = decision_raw if isinstance(decision_raw, dict) else {}
+    decision: JsonDict = decision_raw if isinstance(decision_raw, dict) else {}
     as_of_date = snapshot.get("as_of_date")
     workflow_id = snapshot.get("workflow_id")
     snapshot_path = snapshot.get("_snapshot_path")
@@ -413,9 +491,9 @@ def render_trade_gate_pre_execution_summary(
         st.write(f"阻断或放行原因：{reason}")
 
     evidence_raw = decision.get("evidence")
-    evidence: dict[str, Any] = evidence_raw if isinstance(evidence_raw, dict) else {}
+    evidence: JsonDict = evidence_raw if isinstance(evidence_raw, dict) else {}
     rec_raw = evidence.get("recommendation")
-    rec: dict[str, Any] = rec_raw if isinstance(rec_raw, dict) else {}
+    rec: JsonDict = rec_raw if isinstance(rec_raw, dict) else {}
     if rec:
         st.markdown("**建议摘要（只作证据展示，不直接绑定执行）**")
         st.json(rec)
@@ -426,9 +504,9 @@ def render_trade_gate_pre_execution_summary(
 
 def render_latest_stock_selection_summary(
     *,
-    st: Any,
+    st: _StreamlitLike,
     expected_trader_types: tuple[str, ...],
-    snapshot: dict[str, Any] | None,
+    snapshot: JsonDict | None,
     load_stock_name_map_for_ui: Callable[[], dict[str, str]],
 ) -> None:
     st.subheader("🎯 每日工作流选股落盘摘要（最近一次）")
@@ -444,7 +522,7 @@ def render_latest_stock_selection_summary(
     trace_id = snapshot.get("trace_id")
     snapshot_path = snapshot.get("_snapshot_path")
     by_trader_raw = snapshot.get("stock_selection_by_trader")
-    by_trader: dict[str, Any] = by_trader_raw if isinstance(by_trader_raw, dict) else {}
+    by_trader: JsonDict = by_trader_raw if isinstance(by_trader_raw, dict) else {}
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -469,7 +547,7 @@ def render_latest_stock_selection_summary(
     if trace_id:
         st.caption(f"跟踪 ID：{trace_id}")
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for tt in expected_trader_types:
         item = by_trader.get(tt)
         if not isinstance(item, dict):
@@ -495,13 +573,13 @@ def render_latest_stock_selection_summary(
             if row.get("selection_kind"):
                 st.caption(f"产出口径：{row['selection_kind']}")
 
-    if all(int(r.get("selected_count") or 0) == 0 for r in rows):
+    if all(_int_or_zero(r.get("selected_count")) == 0 for r in rows):
         st.warning("本次快照中所有 Trader 的选股结果均为空（可能是数据缺失/过滤过严/尚未跑通该日期数据链路）。")
 
     with st.expander("查看摘要表与入选样例（只读）", expanded=False):
         st.table(rows)
         name_map = load_stock_name_map_for_ui()
-        top20_rows: list[dict[str, Any]] = []
+        top20_rows: JsonRows = []
         for tt in expected_trader_types:
             item = by_trader.get(tt)
             if not isinstance(item, dict):
@@ -510,7 +588,7 @@ def render_latest_stock_selection_summary(
             if not isinstance(sel, list) or not sel:
                 continue
             scores_raw = item.get("scores")
-            scores: list[Any] = scores_raw if isinstance(scores_raw, list) else []
+            scores: list[object] = scores_raw if isinstance(scores_raw, list) else []
             for rank, symbol in enumerate([str(x) for x in sel[:20] if str(x).strip()], start=1):
                 score_value = scores[rank - 1] if rank - 1 < len(scores) else None
                 top20_rows.append(
@@ -535,9 +613,9 @@ def render_latest_stock_selection_summary(
 
 def render_trader_top3_candidates_summary(
     *,
-    st: Any,
+    st: _StreamlitLike,
     expected_trader_types: tuple[str, ...],
-    snapshot: dict[str, Any] | None,
+    snapshot: JsonDict | None,
     load_stock_name_map_for_ui: Callable[[], dict[str, str]],
 ) -> None:
     if not isinstance(snapshot, dict):
@@ -553,12 +631,12 @@ def render_trader_top3_candidates_summary(
     cols = st.columns(4)
     for idx, trader_type in enumerate(expected_trader_types[:4]):
         item_raw = by_trader.get(trader_type)
-        item: dict[str, Any] = item_raw if isinstance(item_raw, dict) else {}
+        item: JsonDict = item_raw if isinstance(item_raw, dict) else {}
         selected_raw = item.get("selected_symbols")
-        selected: list[Any] = selected_raw if isinstance(selected_raw, list) else []
+        selected: list[object] = selected_raw if isinstance(selected_raw, list) else []
         scores_raw = item.get("scores")
-        scores: list[Any] = scores_raw if isinstance(scores_raw, list) else []
-        top_rows: list[dict[str, Any]] = []
+        scores: list[object] = scores_raw if isinstance(scores_raw, list) else []
+        top_rows: JsonRows = []
         for rank, symbol in enumerate([str(x) for x in selected[:3] if str(x).strip()], start=1):
             score_value = scores[rank - 1] if rank - 1 < len(scores) else None
             top_rows.append(
@@ -579,14 +657,14 @@ def render_trader_top3_candidates_summary(
 
 def render_workflow_history_section(
     *,
-    st: Any,
+    st: _StreamlitLike,
     today: date,
     workflow_plan_root: Path,
-    build_today_workflow_plan_status: Callable[..., dict[str, Any]],
-    load_workflow_plans_index: Callable[[], list[dict[str, Any]]],
-    load_workflow_plan: Callable[[dict[str, Any]], dict[str, Any] | None],
-    build_view_plan_from_raw_plan: Callable[..., dict[str, Any]],
-    render_plan: Callable[[dict[str, Any]], None],
+    build_today_workflow_plan_status: Callable[..., JsonDict],
+    load_workflow_plans_index: Callable[[], JsonRows],
+    load_workflow_plan: Callable[[JsonDict], JsonDict | None],
+    build_view_plan_from_raw_plan: Callable[..., JsonDict],
+    render_plan: Callable[[JsonDict], None],
 ) -> None:
     st.caption(
         "数据来源：reports/trader_plans/YYYY-MM-DD/*.json（每日工作流落盘，近1年）；"
@@ -611,7 +689,7 @@ def render_workflow_history_section(
         st.info("暂无落盘交易计划文件。")
         return
 
-    available_dates = sorted({p["date"] for p in plans if p.get("date")})
+    available_dates = sorted({str(p.get("date")) for p in plans if str(p.get("date") or "").strip()})
     preferred_date = st.session_state.get("workflow_plan_selected_date")
     date_index = (
         available_dates.index(preferred_date)

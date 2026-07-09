@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 
@@ -20,8 +20,11 @@ from zui.services.trading_plan_read_model import (
     resolve_workflow_visible_formal_team_plan_path,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+
+def _try_read_json_dict(path: Path) -> JsonDict | None:
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
         _try_read_json_dict as _impl,
     )
@@ -97,7 +100,7 @@ def _humanize_plan_action(action: object) -> str:
     return mapping.get(text, text or "待定")
 
 
-def _infer_signal_action_for_display(signal: dict[str, Any]) -> str:
+def _infer_signal_action_for_display(signal: JsonDict) -> str:
     signal_action = str(signal.get("signal_action") or "").strip().lower()
     if signal_action == "hold":
         return "持有"
@@ -139,12 +142,16 @@ def _to_int_or_default(value: object, default: int = 0) -> int:
         return int(default)
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return dict(value) if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
+
+
+def _dict_rows_or_empty(value: object) -> JsonRows:
+    return [_dict_or_empty(item) for item in _list_or_empty(value) if isinstance(item, dict)]
 
 
 def _read_plan_generated_at_for_status(path: Path) -> str:
@@ -246,7 +253,7 @@ def _parse_iso_datetime_or_none(value: object) -> datetime | None:
     return parsed.astimezone(timezone.utc)
 
 
-def _task_history_time_key(payload: dict[str, Any]) -> str:
+def _task_history_time_key(payload: JsonDict) -> str:
     for key in ("completed_at", "started_at", "created_at"):
         value = payload.get(key)
         if isinstance(value, str) and value.strip():
@@ -260,10 +267,10 @@ def _build_latest_task_fact_for_as_of_date(
     as_of_date: str,
     task_type: str,
     workflow_prefix: str | None = None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if not history_dir.exists() or not history_dir.is_dir():
         return None
-    latest: dict[str, Any] | None = None
+    latest: JsonDict | None = None
     latest_key = ""
     for path in sorted(history_dir.glob("*.json")):
         payload = _try_read_json_dict(path)
@@ -291,7 +298,7 @@ def _build_today_formal_plan_history_status(
     *,
     as_of_date: str,
     formal_plan_path: Path | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     history_dir = _resolve_data_update_history_dir_for_ui()
     latest_daily_export = _build_latest_task_fact_for_as_of_date(
         history_dir=history_dir,
@@ -359,7 +366,7 @@ def _build_today_formal_plan_history_status(
 
 def _build_formal_plan_account_input_freshness_status(
     formal_plan_path: Path | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     if formal_plan_path is None:
         return {"status": "missing_plan", "mismatch_count": 0, "facts_only": True}
     plan = _try_read_json_dict(formal_plan_path)
@@ -381,23 +388,40 @@ def _build_formal_plan_account_input_freshness_status(
             "facts_only": True,
         }
 
+    plan_metadata = _dict_or_empty(plan.get("plan_metadata"))
+    generated_at = str(plan_metadata.get("generated_at") or team_budget.get("generated_at") or "").strip()
+    generated_dt = _parse_iso_datetime_or_none(generated_at)
+    account_mtime_dt: datetime | None = None
+    try:
+        account_mtime_dt = datetime.fromtimestamp(account_path.stat().st_mtime, tz=timezone.utc)
+    except (OSError, ValueError):
+        account_mtime_dt = None
+    if generated_dt is not None and account_mtime_dt is not None and generated_dt >= account_mtime_dt:
+        return {
+            "status": "fresh",
+            "account_snapshot_path": account_path.as_posix(),
+            "plan_account_source": str(inputs.get("account_source") or ""),
+            "plan_generated_at": generated_at,
+            "account_snapshot_mtime": account_mtime_dt.isoformat(),
+            "comparison_basis": "plan_generated_after_account_snapshot_mtime",
+            "mismatch_count": 0,
+            "facts_only": True,
+        }
+
     checks = [
-        (
-            "available_cash",
-            _to_float_or_none(inputs.get("available_cash")),
-            _to_float_or_none(account.get("cash") if account.get("cash") is not None else account.get("available_cash")),
-        ),
         (
             "total_value",
             _to_float_or_none(inputs.get("total_value")),
             _to_float_or_none(
-                account.get("current_portfolio_value")
+                account.get("day_start_portfolio_value")
+                if account.get("day_start_portfolio_value") is not None
+                else account.get("current_portfolio_value")
                 if account.get("current_portfolio_value") is not None
                 else account.get("total_value")
             ),
         ),
     ]
-    mismatches: list[dict[str, Any]] = []
+    mismatches: JsonRows = []
     for field, plan_value, current_value in checks:
         if plan_value is None or current_value is None:
             continue
@@ -416,6 +440,17 @@ def _build_formal_plan_account_input_freshness_status(
         "status": status,
         "account_snapshot_path": account_path.as_posix(),
         "plan_account_source": str(inputs.get("account_source") or ""),
+        "plan_generated_at": generated_at,
+        "account_snapshot_mtime": account_mtime_dt.isoformat() if account_mtime_dt is not None else "",
+        "comparison_basis": "account_value_mismatch",
+        "cash_comparison": {
+            "status": "skipped_not_comparable",
+            "reason": "team_seat_budget_available_cash_is_budget_layer_not_account_cash",
+            "plan_budget_available_cash": _to_float_or_none(inputs.get("available_cash")),
+            "current_account_cash": _to_float_or_none(
+                account.get("cash") if account.get("cash") is not None else account.get("available_cash")
+            ),
+        },
         "mismatch_count": int(len(mismatches)),
         "mismatches": mismatches[:5],
         "facts_only": True,
@@ -423,16 +458,16 @@ def _build_formal_plan_account_input_freshness_status(
 
 
 def _apply_formal_plan_account_input_freshness_status(
-    status: dict[str, Any],
+    status: JsonDict,
     *,
     formal_plan_path: Path | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     freshness = _build_formal_plan_account_input_freshness_status(formal_plan_path)
     status["formal_plan_account_input_freshness"] = freshness
     if (
         formal_plan_path is not None
         and str(freshness.get("status") or "") == "stale"
-        and int(freshness.get("mismatch_count") or 0) > 0
+        and _to_int_or_default(freshness.get("mismatch_count"), 0) > 0
     ):
         status["today_formal_plan_status_kind"] = "formal_exists_but_account_input_stale"
         status["today_formal_plan_banner_level"] = "warning"
@@ -447,7 +482,7 @@ def _build_formal_plan_status_for_as_of_date(
     *,
     plan_root: Path,
     as_of_date: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     day = str(as_of_date or "").strip()
     if not day:
         return {
@@ -471,7 +506,7 @@ def _build_formal_plan_status_for_as_of_date(
     return status
 
 
-def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = None) -> dict[str, Any]:
+def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = None) -> JsonDict:
     today_date = today or datetime.now().date()
     today_str = today_date.isoformat()
     expected_today_dir = plan_root / today_str
@@ -568,9 +603,9 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
 def _build_distribution_plan_adjustment_readout(
     *,
     plan_date: str,
-    payload: dict[str, Any] | None,
-) -> dict[str, Any]:
-    if not isinstance(payload, dict):
+    payload: JsonDict | None,
+) -> JsonDict:
+    if not payload:
         return {
             "available": False,
             "status_label": "未生成",
@@ -591,8 +626,8 @@ def _build_distribution_plan_adjustment_readout(
     adjustment_raw = payload.get("distribution_plan_adjustment")
     adjustment = _dict_or_empty(adjustment_raw)
     diff_summary = _dict_or_empty(adjustment.get("diff_summary"))
-    blocked_rows = _list_or_empty(diff_summary.get("blocked_buy_rows"))
-    reduced_rows = _list_or_empty(diff_summary.get("reduced_held_rows"))
+    blocked_rows = _dict_rows_or_empty(diff_summary.get("blocked_buy_rows"))
+    reduced_rows = _dict_rows_or_empty(diff_summary.get("reduced_held_rows"))
     removed_order_symbols = _list_or_empty(diff_summary.get("removed_order_symbols"))
     reason_summary = _list_or_empty(adjustment.get("reason_summary"))
     plan_paths = _dict_or_empty(payload.get("plan_paths"))
@@ -628,8 +663,8 @@ def _build_distribution_plan_adjustment_readout(
             or plan_paths.get("default_plan_path_after_apply")
             or ""
         ),
-        "blocked_rows": [dict(item) for item in blocked_rows if isinstance(item, dict)][:10],
-        "reduced_rows": [dict(item) for item in reduced_rows if isinstance(item, dict)][:10],
+        "blocked_rows": blocked_rows[:10],
+        "reduced_rows": reduced_rows[:10],
         "removed_order_symbols": [str(item) for item in removed_order_symbols if str(item).strip()][:20],
         "snapshot_path": str(payload.get("_snapshot_path") or ""),
     }
@@ -638,9 +673,9 @@ def _build_distribution_plan_adjustment_readout(
 def _build_distribution_t_track_formal_pre_review_readout(
     *,
     plan_date: str,
-    payload: dict[str, Any] | None,
-) -> dict[str, Any]:
-    if not isinstance(payload, dict):
+    payload: JsonDict | None,
+) -> JsonDict:
+    if not payload:
         return {
             "available": False,
             "status_reason": "今天没读到 T轨 手动入口预检卡。09:00 自动正式修订仍照常运行；只是当前不建议从页面放开手动 formal 入口。",
@@ -682,25 +717,24 @@ def _build_distribution_t_track_formal_pre_review_readout(
     }
 
 
-def _load_current_holdings_readout() -> dict[str, Any]:
+def _load_current_holdings_readout() -> JsonDict:
     snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
     snap = _dict_or_empty(_try_read_json_dict(snap_path))
     status = str(snap.get("status") or "missing").strip().lower()
     positions = _dict_or_empty(snap.get("positions"))
     name_map = _load_stock_name_map_for_ui()
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for symbol, payload in positions.items():
-        if not isinstance(payload, dict):
-            continue
-        seat_holdings = _list_or_empty(payload.get("seat_holdings"))
+        payload_dict = _dict_or_empty(payload)
+        seat_holdings = _list_or_empty(payload_dict.get("seat_holdings"))
         primary = _dict_or_empty(seat_holdings[0]) if seat_holdings else {}
         rows.append(
             {
                 "symbol": str(symbol or "").strip(),
                 "name": _lookup_stock_name_for_ui(symbol, name_map),
-                "shares": float(primary.get("shares_total") or payload.get("shares") or 0.0),
-                "sellable_shares": float(primary.get("sellable_shares") or 0.0),
+                "shares": _to_float_or_none(primary.get("shares_total") or payload_dict.get("shares")) or 0.0,
+                "sellable_shares": _to_float_or_none(primary.get("sellable_shares")) or 0.0,
                 "avg_cost": primary.get("avg_cost"),
                 "owner_trader": str(primary.get("owner_trader") or primary.get("seat_id") or "-"),
             }
@@ -719,7 +753,7 @@ def _load_current_holdings_readout() -> dict[str, Any]:
     }
 
 
-def _load_account_snapshot_summary_readout() -> dict[str, Any]:
+def _load_account_snapshot_summary_readout() -> JsonDict:
     snap_path = Path("runtime_data") / "accounting" / "account_snapshot_last.json"
     snap = _dict_or_empty(_try_read_json_dict(snap_path))
     status = str(snap.get("status") or "missing").strip().lower()
@@ -728,11 +762,11 @@ def _load_account_snapshot_summary_readout() -> dict[str, Any]:
     seat_symbols = _list_or_empty(evidence.get("seat_holdings_symbols"))
 
     try:
-        cash_value = float(snap.get("cash") or 0.0)
+        cash_value = _to_float_or_none(snap.get("cash")) or 0.0
     except (TypeError, ValueError, OverflowError):
         cash_value = 0.0
     try:
-        total_value = float(snap.get("current_portfolio_value") or 0.0)
+        total_value = _to_float_or_none(snap.get("current_portfolio_value")) or 0.0
     except (TypeError, ValueError, OverflowError):
         total_value = 0.0
 
@@ -768,32 +802,28 @@ def _load_account_snapshot_summary_readout() -> dict[str, Any]:
     }
 
 
-def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, Any]]:
+def _build_final_plan_summary_rows(full_plan: JsonDict) -> JsonRows:
     trading_plan = _dict_or_empty(full_plan.get("trading_plan"))
-    signals = _list_or_empty(full_plan.get("signals"))
-    orders = _list_or_empty(trading_plan.get("orders"))
+    signals = _dict_rows_or_empty(full_plan.get("signals"))
+    orders = _dict_rows_or_empty(trading_plan.get("orders"))
     name_map = _load_stock_name_map_for_ui()
 
-    signal_map: dict[str, dict[str, Any]] = {}
+    signal_map: dict[str, JsonDict] = {}
     for row in signals:
-        if not isinstance(row, dict):
-            continue
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
         signal_map[symbol] = row
 
-    order_map: dict[str, dict[str, Any]] = {}
+    order_map: dict[str, JsonDict] = {}
     for row in orders:
-        if not isinstance(row, dict):
-            continue
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
         order_map[symbol] = row
 
     symbols = sorted(set(signal_map.keys()) | set(order_map.keys()))
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for symbol in symbols:
         signal = _dict_or_empty(signal_map.get(symbol))
         order = _dict_or_empty(order_map.get(symbol))
@@ -852,23 +882,19 @@ def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, 
     return rows
 
 
-def _build_executable_order_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, Any]]:
+def _build_executable_order_summary_rows(full_plan: JsonDict) -> JsonRows:
     trading_plan = _dict_or_empty(full_plan.get("trading_plan"))
-    signals = _list_or_empty(full_plan.get("signals"))
-    orders = _list_or_empty(trading_plan.get("orders"))
+    signals = _dict_rows_or_empty(full_plan.get("signals"))
+    orders = _dict_rows_or_empty(trading_plan.get("orders"))
     name_map = _load_stock_name_map_for_ui()
-    signal_map: dict[str, dict[str, Any]] = {}
+    signal_map: dict[str, JsonDict] = {}
     for row in signals:
-        if not isinstance(row, dict):
-            continue
         symbol = str(row.get("symbol") or "").strip()
         if symbol:
             signal_map[symbol] = row
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for order in orders:
-        if not isinstance(order, dict):
-            continue
         symbol = str(order.get("symbol") or "").strip()
         if not symbol:
             continue
@@ -902,16 +928,14 @@ def _build_same_day_plan_file_row(
     plan_date: str,
     file_name: str,
     path: Path,
-    raw_plan: dict[str, Any],
-) -> dict[str, Any]:
+    raw_plan: JsonDict,
+) -> JsonDict:
     desc = describe_workflow_plan_file(file_name)
     plan_metadata = _dict_or_empty(raw_plan.get("plan_metadata"))
-    signals = _list_or_empty(raw_plan.get("signals"))
+    signals = _dict_rows_or_empty(raw_plan.get("signals"))
     trading_plan = _dict_or_empty(raw_plan.get("trading_plan"))
     positive_signal_count = 0
     for row in signals:
-        if not isinstance(row, dict):
-            continue
         target_position = _to_float_or_none(row.get("target_position"))
         if target_position is not None and target_position > 0.0:
             positive_signal_count += 1
@@ -939,14 +963,12 @@ def _build_same_day_plan_file_row(
     }
 
 
-def _build_signal_target_map(raw_plan: dict[str, Any] | None) -> dict[str, float]:
-    if not isinstance(raw_plan, dict):
+def _build_signal_target_map(raw_plan: JsonDict | None) -> dict[str, float]:
+    if not raw_plan:
         return {}
-    signals = _list_or_empty(raw_plan.get("signals"))
+    signals = _dict_rows_or_empty(raw_plan.get("signals"))
     out: dict[str, float] = {}
     for row in signals:
-        if not isinstance(row, dict):
-            continue
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
@@ -958,8 +980,8 @@ def _build_signal_target_map(raw_plan: dict[str, Any] | None) -> dict[str, float
 
 
 def _resolve_same_day_compare_baseline_plan(
-    raw_by_role: dict[str, dict[str, Any]],
-) -> tuple[dict[str, Any] | None, str]:
+    raw_by_role: dict[str, JsonDict],
+) -> tuple[JsonDict | None, str]:
     baseline_plan = raw_by_role.get("baseline")
     if isinstance(baseline_plan, dict):
         return baseline_plan, "baseline"
@@ -968,14 +990,14 @@ def _resolve_same_day_compare_baseline_plan(
 
 def _build_computed_signal_diff_rows(
     *,
-    baseline_plan: dict[str, Any] | None,
-    final_plan: dict[str, Any] | None,
+    baseline_plan: JsonDict | None,
+    final_plan: JsonDict | None,
     compare_target_label: str = "final",
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     baseline_targets = _build_signal_target_map(baseline_plan)
     final_targets = _build_signal_target_map(final_plan)
     symbols = sorted(set(baseline_targets.keys()) | set(final_targets.keys()))
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for symbol in symbols:
         before = float(baseline_targets.get(symbol, 0.0))
         after = float(final_targets.get(symbol, 0.0))
@@ -1006,8 +1028,8 @@ def _build_same_day_workflow_plan_compare_readout(
     *,
     plan_root: Path,
     plan_date: str,
-    adjustment_payload: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    adjustment_payload: JsonDict | None = None,
+) -> JsonDict:
     date_dir = plan_root / str(plan_date)
     if not date_dir.exists() or not date_dir.is_dir():
         return {
@@ -1017,8 +1039,8 @@ def _build_same_day_workflow_plan_compare_readout(
             "diff_rows": [],
         }
 
-    file_rows: list[dict[str, Any]] = []
-    raw_by_role: dict[str, dict[str, Any]] = {}
+    file_rows: JsonRows = []
+    raw_by_role: dict[str, JsonDict] = {}
     for path in sorted([item for item in date_dir.iterdir() if item.is_file() and item.suffix.lower() == ".json"]):
         raw_plan = _try_read_json_dict(path)
         if not isinstance(raw_plan, dict):
@@ -1044,19 +1066,17 @@ def _build_same_day_workflow_plan_compare_readout(
         )
     )
 
-    diff_rows: list[dict[str, Any]] = []
+    diff_rows: JsonRows = []
     seen_keys: set[tuple[str, str]] = set()
     adjustment_payload_dict = _dict_or_empty(adjustment_payload)
     adjustment = _dict_or_empty(adjustment_payload_dict.get("distribution_plan_adjustment"))
     diff_summary = _dict_or_empty(adjustment.get("diff_summary"))
-    blocked_rows = _list_or_empty(diff_summary.get("blocked_buy_rows"))
-    reduced_rows = _list_or_empty(diff_summary.get("reduced_held_rows"))
+    blocked_rows = _dict_rows_or_empty(diff_summary.get("blocked_buy_rows"))
+    reduced_rows = _dict_rows_or_empty(diff_summary.get("reduced_held_rows"))
     removed_order_symbols = _list_or_empty(diff_summary.get("removed_order_symbols"))
     covered_symbols: set[str] = set()
 
     for row in blocked_rows:
-        if not isinstance(row, dict):
-            continue
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
@@ -1077,8 +1097,6 @@ def _build_same_day_workflow_plan_compare_readout(
         )
 
     for row in reduced_rows:
-        if not isinstance(row, dict):
-            continue
         symbol = str(row.get("symbol") or "").strip()
         if not symbol:
             continue
@@ -1139,16 +1157,16 @@ def _build_same_day_workflow_plan_compare_readout(
         if key in seen_keys:
             continue
         seen_keys.add(key)
-        diff_rows.append(dict(row))
+        diff_rows.append(row)
 
-    display_rows: list[dict[str, Any]] = []
+    display_rows: JsonRows = []
     for row in file_rows:
         role = str(row.get("role") or "")
         if role == "baseline":
-            display_rows.append(dict(row))
+            display_rows.append(row)
             continue
         if role == "final":
-            display_rows.append(dict(row))
+            display_rows.append(row)
             continue
 
     return {

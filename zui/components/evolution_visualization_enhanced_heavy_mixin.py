@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 from types import TracebackType
-from typing import TYPE_CHECKING, Any, Protocol, SupportsFloat, SupportsIndex, cast
+from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
 
 import numpy as np
 import pandas as pd
@@ -79,7 +79,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
     evolution_monitor: object | None
     logger: logging.Logger
     color_palette: dict[TraderType, str]
-    chart_config: dict[str, Any]
+    chart_config: dict[str, object]
 
     if TYPE_CHECKING:
         def _refresh_streamlit_module(self) -> _StreamlitLike: ...
@@ -334,7 +334,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
     def _get_tribe_kpi_data(
         self,
         generation_range: tuple[int, int] | None = None,
-    ) -> dict[str, Any]:
+    ) -> dict[str, object]:
         """获取 Trader KPI 数据"""
         try:
             monitor = self.evolution_monitor
@@ -345,11 +345,11 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                 perf = monitor.get_tribe_performance()
                 if isinstance(perf, pd.DataFrame):
                     kpi_dict = perf.to_dict("records")
-                    result: dict[str, Any] = {}
+                    result: dict[str, object] = {}
                     for kpi_record in kpi_dict:
                         key = kpi_record.get("trader_type")
                         if isinstance(key, str) and key:
-                            result[key] = kpi_record
+                            result[key] = dict(kpi_record)
                     return result
 
             if not hasattr(monitor, "tribe_kpis"):
@@ -358,13 +358,13 @@ class EvolutionVisualizationEnhancedHeavyMixin:
             # 如果有 DataFrame 格式的 Trader KPI 数据
             if hasattr(monitor.tribe_kpis, "to_dict"):
                 kpi_dict = monitor.tribe_kpis.to_dict("records")
-                return {record["trader_type"]: record for record in kpi_dict}
+                return {str(record["trader_type"]): dict(record) for record in kpi_dict}
 
             # 否则从 performance_archive 计算 Trader KPI（兼容只读历史样本）
             archive_monitor = _as_performance_archive_monitor(monitor)
             if archive_monitor is None:
                 return {}
-            kpi_data = {}
+            kpi_data: dict[str, object] = {}
             for trader_type in TraderType:
                 type_key = trader_type.value
                 if type_key in archive_monitor.performance_archive:
@@ -462,7 +462,7 @@ class EvolutionVisualizationEnhancedHeavyMixin:
                         if trader_type is not None
                         else sorted({str(x) for x in raw["trader_type"].dropna().tolist() if str(x).strip()})
                     )
-                    convergence_records: list[dict[str, Any]] = []
+                    convergence_records: list[dict[str, object]] = []
                     for type_key in target_types:
                         type_df = raw[raw["trader_type"] == type_key]
                         if type_df.empty:

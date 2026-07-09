@@ -9,10 +9,9 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 
 from ..contracts.i_refresh_manager import IRefreshManager, RefreshCondition, RefreshTrigger
 from .refresh_scheduler import RefreshScheduler, TaskType
@@ -25,6 +24,20 @@ from .refresh_strategy import (
     StateBasedRefreshStrategy,
     TimeBasedRefreshStrategy,
 )
+
+JsonDict = dict[str, object]
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _dict_from_mapping(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _float_value(value: object, default: float) -> float:
+    return float(value) if isinstance(value, (int, float, str)) else default
 
 
 @dataclass
@@ -41,7 +54,7 @@ class ComponentInfo:
     is_active: bool = True
     last_refresh_time: datetime | None = None
     refresh_count: int = 0
-    last_state: Any = None
+    last_state: object = None
 
     # Stats
     total_refresh_time: float = 0.0
@@ -49,7 +62,7 @@ class ComponentInfo:
     success_count: int = 0
     failure_count: int = 0
 
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -75,8 +88,8 @@ class RefreshStats:
 class UnifiedRefreshManager(IRefreshManager):
     """Unified manager combining strategies and scheduling."""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self.config = config or {}
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
+        self.config: JsonDict = dict(config or {})
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 
         # Component registry
@@ -84,12 +97,15 @@ class UnifiedRefreshManager(IRefreshManager):
         self.components_lock = threading.RLock()
 
         # Global config
-        self.global_refresh_interval = float(self.config.get("global_refresh_interval", 5.0))
+        self.global_refresh_interval = _float_value(
+            self.config.get("global_refresh_interval"),
+            5.0,
+        )
         self.is_paused = False
         self.pause_lock = threading.Lock()
 
         # Scheduler
-        scheduler_config = self.config.get("scheduler", {})
+        scheduler_config = _dict_from_mapping(self.config.get("scheduler"))
         self.scheduler = RefreshScheduler(scheduler_config)
 
         # Default strategy config
@@ -113,19 +129,20 @@ class UnifiedRefreshManager(IRefreshManager):
         self.scheduler.start()
         self.logger.info("UnifiedRefreshManager initialized")
 
-    def _create_refresh_strategy(self, strategy_config: dict[str, Any] | None) -> RefreshStrategy:
-        cfg = strategy_config or self.default_strategy_config
+    def _create_refresh_strategy(self, strategy_config: Mapping[str, object] | None) -> RefreshStrategy:
+        cfg = _mapping_or_empty(strategy_config) or _mapping_or_empty(self.default_strategy_config)
         stype = str(cfg.get("type", "hybrid")).lower()
+        strategies = _mapping_or_empty(cfg.get("strategies"))
         if stype == "time_based":
-            return TimeBasedRefreshStrategy(cfg.get("strategies", {}).get("time_based", {}))
+            return TimeBasedRefreshStrategy(_dict_from_mapping(strategies.get("time_based")))
         if stype == "state_based":
-            return StateBasedRefreshStrategy(cfg.get("strategies", {}).get("state_based", {}))
+            return StateBasedRefreshStrategy(_dict_from_mapping(strategies.get("state_based")))
         if stype == "event_based":
-            return EventBasedRefreshStrategy(cfg.get("strategies", {}).get("event_based", {}))
+            return EventBasedRefreshStrategy(_dict_from_mapping(strategies.get("event_based")))
         if stype == "adaptive":
-            return AdaptiveRefreshStrategy(cfg.get("strategies", {}).get("adaptive", {}))
+            return AdaptiveRefreshStrategy(_dict_from_mapping(strategies.get("adaptive")))
         # default hybrid
-        return HybridRefreshStrategy(cfg.get("strategies", {}))
+        return HybridRefreshStrategy(dict(strategies))
 
     def register_component(
         self,
@@ -291,7 +308,7 @@ class UnifiedRefreshManager(IRefreshManager):
                 comp.refresh_condition.min_interval = float(min_interval)
                 comp.refresh_condition.max_interval = float(max_interval)
 
-    def get_refresh_status(self, component_id: str | None = None) -> dict[str, Any]:
+    def get_refresh_status(self, component_id: str | None = None) -> JsonDict:
         """Get refresh status for a component or all components."""
         with self.components_lock:
             if component_id is not None:

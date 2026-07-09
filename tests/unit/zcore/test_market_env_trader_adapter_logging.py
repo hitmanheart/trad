@@ -6,13 +6,14 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from unittest.mock import Mock
 
 import pandas as pd
 import pytest
 
-from zcore.adapters.market_env_trader_adapter import MarketEnvTrader
+from zcore.adapters.market_env_trader_adapter import JsonDict, MarketEnvTrader
 
 
 def _build_trader_with_provider(provider: Mock) -> MarketEnvTrader:
@@ -51,3 +52,11 @@ def test_analyze_market_trend_logs_and_returns_error_payload_on_provider_error(
     assert out["confidence"] == 0.0
     assert out["reason"] == "trend boom"
     assert "市场趋势分析失败: trend boom" in caplog.text
+
+
+def test_market_env_trader_adapter_public_payload_annotations() -> None:
+    assert inspect.signature(MarketEnvTrader.analyze_market_trend).return_annotation == JsonDict
+    assert (
+        inspect.signature(MarketEnvTrader.__init__).parameters["config"].annotation
+        != dict[str, object] | None
+    )

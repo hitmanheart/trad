@@ -4,10 +4,12 @@
 主要职责：UnifiedDataManager 的 fund/index 相关加载与保存能力（从 unified_data_manager.py 超大文件拆分，保持语义不变）。
 """
 
+import logging
 import os
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 import pandas as pd
 
@@ -15,9 +17,12 @@ from share.types import DataType
 from zinfra.persistence.unified_data_manager_config_mixin import IndicatorBatchAdapter
 
 # 全局实例变量（单例模式）
+FundDataMap = dict[str, object]
+FundDataBatch = dict[str, FundDataMap | None]
+JsonRows = list[Mapping[str, object]]
 
 if TYPE_CHECKING:
-    pass
+    from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
 
 def _normalize_date_arg(value: str | datetime | None) -> str | None:
@@ -45,7 +50,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
     if TYPE_CHECKING:
         base_path: str
         data_loader: object | None
-        logger: Any
+        logger: logging.Logger
 
         @property
         def technical_indicators(self) -> IndicatorBatchAdapter: ...
@@ -68,8 +73,8 @@ class UnifiedDataManagerLoadFundIndexMixin:
         return data if isinstance(data, pd.DataFrame) else None
 
     @staticmethod
-    def _as_fund_data(data: object) -> dict[str, Any] | None:
-        if not isinstance(data, dict):
+    def _as_fund_data(data: object) -> FundDataMap | None:
+        if not isinstance(data, Mapping):
             return None
         return {str(key): value for key, value in data.items()}
 
@@ -126,7 +131,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             self.logger.error("创建Tushare加载器失败 %s", loader_error)
             return None
 
-    def _log_fund_data_summary(self, symbol: str, fund_data_map: dict[str, Any]) -> bool:
+    def _log_fund_data_summary(self, symbol: str, fund_data_map: Mapping[str, object]) -> bool:
         available_keys = self._get_available_fund_data_keys(fund_data_map)
         if not available_keys:
             self.logger.warning("资金数据为空或格式不正确: %s", symbol)
@@ -171,7 +176,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
                     FundDataLoader as LegacyFundDataLoader,
                 )
 
-                loader = LegacyFundDataLoader(cast(Any, self))
+                loader = LegacyFundDataLoader(cast("UnifiedDataManager", self))
                 data_frame = loader.load_data(symbol=symbol, start_date=start_date, end_date=end_date)
             if data_frame is None or data_frame.empty:
                 return None
@@ -189,8 +194,8 @@ class UnifiedDataManagerLoadFundIndexMixin:
         source: str | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
-        **kwargs,
-    ) -> dict[str, Any] | None:
+        **kwargs: object,
+    ) -> FundDataMap | None:
         """获取资金数据（融资融券、大宗交易、大单净流入、北向资金等）
         Args:
             symbol: 股票代码
@@ -241,7 +246,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             self.logger.error("获取资金数据失败 %s: %s", symbol, e)
             return None
 
-    def _get_available_fund_data_keys(self, fund_data: dict[str, Any]) -> list[str]:
+    def _get_available_fund_data_keys(self, fund_data: Mapping[str, object]) -> list[str]:
         available_keys: list[str] = []
         for key in _FUND_DATA_EXPECTED_KEYS:
             df = fund_data.get(key)
@@ -259,8 +264,8 @@ class UnifiedDataManagerLoadFundIndexMixin:
         source: str | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
-        **kwargs,
-    ) -> dict[str, dict[str, Any] | None]:
+        **kwargs: object,
+    ) -> FundDataBatch:
         """批量获取资金数据
 
         Args:
@@ -276,7 +281,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
             资金数据字典, 键为股票代码, 值为对应的资金数据
 
         """
-        results = {}
+        results: FundDataBatch = {}
 
         for symbol in symbols:
             try:
@@ -306,8 +311,8 @@ class UnifiedDataManagerLoadFundIndexMixin:
         use_cache: bool = True,
         force_refresh: bool = False,
         max_workers: int = 4,
-        **kwargs,
-    ) -> dict[str, dict[str, pd.DataFrame] | None]:
+        **kwargs: object,
+    ) -> FundDataBatch:
         """批量加载资金池数据（统一接口风格）
         Args:
             symbols: 股票代码列表
@@ -323,12 +328,13 @@ class UnifiedDataManagerLoadFundIndexMixin:
             资金数据字典, 键为股票代码, 值为对应的资金数据字典
 
         """
-        results = {}
+        results: FundDataBatch = {}
 
         # 目前使用串行处理, 未来可以考虑并行处理
         for symbol in symbols:
             try:
-                fund_data = self.get_fund_data(
+                get_fund_data = cast(Callable[..., FundDataMap | None], self.get_fund_data)
+                fund_data = get_fund_data(
                     symbol=symbol,
                     start_date=start_date,
                     end_date=end_date,
@@ -354,7 +360,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
         start_date: str | None = None,
         end_date: str | None = None,
         with_indicators: bool = False,
-        indicator_configs: list[dict[str, Any]] | None = None,
+        indicator_configs: JsonRows | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
     ) -> pd.DataFrame | None:
@@ -434,7 +440,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
         start_date: str | None = None,
         end_date: str | None = None,
         with_indicators: bool = False,
-        indicator_configs: list[dict[str, Any]] | None = None,
+        indicator_configs: JsonRows | None = None,
         use_cache: bool = True,
         force_refresh: bool = False,
         max_workers: int = 4,
@@ -475,7 +481,7 @@ class UnifiedDataManagerLoadFundIndexMixin:
         symbol: str,
         data_type: str = "stock",
         format: str = "parquet",
-        **kwargs,
+        **kwargs: object,
     ) -> bool:
         """保存数据到文件
         Args:
@@ -496,10 +502,12 @@ class UnifiedDataManagerLoadFundIndexMixin:
 
             if format == "parquet":
                 file_path = os.path.join(save_dir, f"{symbol}.parquet")
-                data.to_parquet(file_path, **kwargs)
+                to_parquet = cast(Callable[..., object], data.to_parquet)
+                to_parquet(file_path, **kwargs)
             elif format == "csv":
                 file_path = os.path.join(save_dir, f"{symbol}.csv")
-                data.to_csv(file_path, **kwargs)
+                to_csv = cast(Callable[..., object], data.to_csv)
+                to_csv(file_path, **kwargs)
             else:
                 raise ValueError(f"不支持的保存格式: {format}")
 
@@ -510,20 +518,22 @@ class UnifiedDataManagerLoadFundIndexMixin:
             self.logger.error("保存数据失败 %s: %s", symbol, e)
             return False
 
-    def export_to_csv(self, data: pd.DataFrame, file_path: str, **kwargs) -> bool:
+    def export_to_csv(self, data: pd.DataFrame, file_path: str, **kwargs: object) -> bool:
         """导出数据到 CSV（兼容测试口径）"""
         try:
             os.makedirs(os.path.dirname(file_path), exist_ok=True)
-            data.to_csv(file_path, index=False, **kwargs)
+            to_csv = cast(Callable[..., object], data.to_csv)
+            to_csv(file_path, index=False, **kwargs)
             return True
         except (OSError, UnicodeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error("导出 CSV 失败 %s: %s", file_path, e)
             return False
 
-    def import_from_csv(self, file_path: str, **kwargs) -> pd.DataFrame:
+    def import_from_csv(self, file_path: str, **kwargs: object) -> pd.DataFrame:
         """从 CSV 导入数据（兼容测试口径）"""
         try:
-            return pd.read_csv(file_path, **kwargs)
+            read_csv = cast(Callable[..., pd.DataFrame], pd.read_csv)
+            return read_csv(file_path, **kwargs)
         except (OSError, UnicodeDecodeError, TypeError, ValueError, AttributeError) as e:
             self.logger.error("导入 CSV 失败 %s: %s", file_path, e)
             return pd.DataFrame()

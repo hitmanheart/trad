@@ -4,11 +4,19 @@
 """
 
 import logging
+from collections.abc import Mapping
 from threading import RLock
-from typing import Any
+from typing import Protocol, runtime_checkable
 
 from zinfra.base import BaseDataLoader
 from zinfra.base.factory_base import SingletonFactory
+
+JsonDict = dict[str, object]
+
+
+@runtime_checkable
+class LoaderStatsProvider(Protocol):
+    def get_cache_stats(self) -> Mapping[str, object]: ...
 
 
 class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
@@ -21,19 +29,19 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
     - 线程安全的实例创建
     """
 
-    def __init__(self, config: dict | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         """初始化工厂"""
         super().__init__(self.__class__.__name__, config)
         self.logger = logging.getLogger(self.__class__.__name__)
         self._loaders: dict[str, BaseDataLoader] = {}
         self._loader_classes: dict[str, type[BaseDataLoader]] = {}
-        self._default_configs: dict[str, dict[str, Any]] = {}
+        self._default_configs: dict[str, JsonDict] = {}
         self._lock = RLock()
 
         # 注册默认的数据加载器类型
         self._register_default_loaders()
 
-    def _create_instance(self, **kwargs) -> BaseDataLoader:
+    def _create_instance(self, **kwargs: object) -> BaseDataLoader:
         """创建实例的抽象方法实现
 
         这个方法是SingletonFactory要求的，但DataLoaderFactory使用不同的创建模式
@@ -84,7 +92,7 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
         self,
         name: str,
         loader_class: type[BaseDataLoader],
-        default_config: dict[str, Any] | None = None,
+        default_config: Mapping[str, object] | None = None,
     ) -> None:
         """注册数据加载器类
 
@@ -97,13 +105,13 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
         with self._lock:
             self._loader_classes[name] = loader_class
             if default_config:
-                self._default_configs[name] = default_config
+                self._default_configs[name] = dict(default_config)
             self.logger.info("注册数据加载器: %s -> %s", name, loader_class.__name__)
 
     def get_loader(
         self,
         name: str,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         force_new: bool = False,
     ) -> BaseDataLoader | None:
         """获取数据加载器实例
@@ -186,26 +194,24 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
             self._loaders.clear()
             self.logger.info("清空所有数据加载器实例")
 
-    def get_loader_stats(self) -> dict[str, Any]:
+    def get_loader_stats(self) -> JsonDict:
         """获取所有加载器的统计信息
         Returns:
             统计信息字典
         """
-        stats = {}
+        stats: JsonDict = {}
         with self._lock:
             for name, loader in self._loaders.items():
                 try:
-                    # 使用getattr安全地访问方法
-                    get_cache_stats_method = getattr(loader, "get_cache_stats", None)
-                    if get_cache_stats_method and callable(get_cache_stats_method):
-                        stats[name] = get_cache_stats_method()
+                    if isinstance(loader, LoaderStatsProvider):
+                        stats[name] = dict(loader.get_cache_stats())
                     else:
                         stats[name] = {"status": "active"}
                 except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                     stats[name] = {"error": str(e)}
         return stats
 
-    def set_default_config(self, name: str, config: dict[str, Any]) -> None:
+    def set_default_config(self, name: str, config: Mapping[str, object]) -> None:
         """设置默认配置
 
         Args:
@@ -214,10 +220,10 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
 
         """
         with self._lock:
-            self._default_configs[name] = config.copy()
+            self._default_configs[name] = dict(config)
             self.logger.info("设置默认配置: %s", name)
 
-    def get_default_config(self, name: str) -> dict[str, Any]:
+    def get_default_config(self, name: str) -> JsonDict:
         """获取默认配置
 
         Args:
@@ -248,7 +254,7 @@ def get_data_loader_factory() -> DataLoaderFactory:
 
 def get_loader(
     name: str,
-    config: dict[str, Any] | None = None,
+    config: Mapping[str, object] | None = None,
     force_new: bool = False,
 ) -> BaseDataLoader | None:
     """便捷函数: 获取数据加载器实例
@@ -266,7 +272,7 @@ def get_loader(
 def register_loader(
     name: str,
     loader_class: type[BaseDataLoader],
-    default_config: dict[str, Any] | None = None,
+    default_config: Mapping[str, object] | None = None,
 ) -> None:
     """便捷函数: 注册数据加载器类
 

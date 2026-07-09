@@ -5,10 +5,11 @@
 """
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime, time
 from enum import Enum
 from functools import cache
-from typing import Any
+from typing import NotRequired, TypedDict
 
 import pandas as pd
 
@@ -46,6 +47,29 @@ class UnifiedMarketState(Enum):
 
 
 logger = logging.getLogger(__name__)
+
+JsonDict = dict[str, object]
+MarketStateInput = str | int | Mapping[str, object]
+
+
+class BatchDataMappingRequest(TypedDict):
+    df: pd.DataFrame
+    source: str
+    type: NotRequired[str]
+
+
+class BatchMarketStateRequest(TypedDict):
+    state: MarketStateInput
+    market: NotRequired[str]
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    if isinstance(value, int | float | str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
 
 
 class UnifiedMapper:
@@ -162,7 +186,7 @@ class UnifiedMapper:
 
     # ==================== 市场状态映射接口 ====================
 
-    def map_market_state(self, raw_state: str | int | dict[str, Any], market: str = "A股") -> str:
+    def map_market_state(self, raw_state: MarketStateInput, market: str = "A股") -> str:
         """映射市场状态
 
         Args:
@@ -173,7 +197,8 @@ class UnifiedMapper:
             标准化的市场状态
 
         """
-        return self.market_state_mapper.map_market_state(raw_state, market)
+        mapper_input = dict(raw_state) if isinstance(raw_state, Mapping) else raw_state
+        return self.market_state_mapper.map_market_state(mapper_input, market)
 
     def map_trading_session(self, current_time: datetime | time | str, market: str = "A股") -> str:
         """映射交易时段
@@ -264,7 +289,7 @@ class UnifiedMapper:
         """
         return self.config_manager.get_data_source_mapping(source)
 
-    def get_market_info(self, market: str) -> dict[str, Any]:
+    def get_market_info(self, market: str) -> JsonDict:
         """获取市场信息
 
         Args:
@@ -274,9 +299,9 @@ class UnifiedMapper:
             市场信息字典
 
         """
-        return self.market_state_mapper.get_market_info(market)
+        return dict(self.market_state_mapper.get_market_info(market))
 
-    def get_strategy_config(self, strategy: str) -> dict[str, Any]:
+    def get_strategy_config(self, strategy: str) -> JsonDict:
         """获取策略配置
 
         Args:
@@ -286,11 +311,11 @@ class UnifiedMapper:
             策略配置字典
 
         """
-        return self.threshold_mapper.get_strategy_config(strategy)
+        return dict(self.threshold_mapper.get_strategy_config(strategy))
 
     # ==================== 验证接口 ====================
 
-    def validate_data_mapping(self, source: str, fields: list[str]) -> dict[str, Any]:
+    def validate_data_mapping(self, source: str, fields: list[str]) -> JsonDict:
         """验证数据字段映射
 
         Args:
@@ -301,7 +326,7 @@ class UnifiedMapper:
             验证结果
 
         """
-        return self.data_field_mapper.validate_mapping(source, fields)
+        return dict(self.data_field_mapper.validate_mapping(source, fields))
 
     def validate_market_state(self, state: str, market: str = "A股") -> bool:
         """验证市场状态
@@ -316,7 +341,7 @@ class UnifiedMapper:
         """
         return self.market_state_mapper.validate_market_state(state, market)
 
-    def validate_thresholds(self, thresholds: dict[str, float], strategy: str) -> dict[str, Any]:
+    def validate_thresholds(self, thresholds: dict[str, float], strategy: str) -> JsonDict:
         """验证策略阈值
 
         Args:
@@ -327,11 +352,11 @@ class UnifiedMapper:
             验证结果
 
         """
-        return self.threshold_mapper.validate_thresholds(thresholds, strategy)
+        return dict(self.threshold_mapper.validate_thresholds(thresholds, strategy))
 
     # ==================== 批量处理接口 ====================
 
-    def batch_map_data(self, data_list: list[dict[str, Any]]) -> list[pd.DataFrame]:
+    def batch_map_data(self, data_list: list[BatchDataMappingRequest]) -> list[pd.DataFrame]:
         """批量映射数据
 
         Args:
@@ -359,11 +384,11 @@ class UnifiedMapper:
 
         return results
 
-    def batch_map_market_states(self, states_list: list[dict[str, Any]]) -> list[str]:
+    def batch_map_market_states(self, states_list: list[BatchMarketStateRequest]) -> list[str]:
         """批量映射市场状态
 
         Args:
-            states_list: 状态列表, 每个元素包含 {'state': Any, 'market': str}
+            states_list: 状态列表, 每个元素包含 {'state': object, 'market': str}
 
         Returns:
             映射后的状态列表
@@ -392,7 +417,7 @@ class UnifiedMapper:
         self.config_manager.reload_config()
         logger.info("配置重新加载完成")
 
-    def update_config(self, config_type: str, config_data: dict[str, Any]) -> None:
+    def update_config(self, config_type: str, config_data: Mapping[str, object]) -> None:
         """更新配置
 
         Args:
@@ -400,12 +425,12 @@ class UnifiedMapper:
             config_data: 配置数据
 
         """
-        self.config_manager.update_config(config_type, config_data)
+        self.config_manager.update_config(config_type, dict(config_data))
         logger.info("配置 %s 更新完成", config_type)
 
     # ==================== 统计和监控接口 ====================
 
-    def get_mapping_statistics(self) -> dict[str, Any]:
+    def get_mapping_statistics(self) -> JsonDict:
         """获取映射统计信息
 
         Returns:
@@ -421,7 +446,7 @@ class UnifiedMapper:
             "strategies": self.get_supported_strategies(),
         }
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         """健康检查
 
         Returns:
@@ -430,7 +455,7 @@ class UnifiedMapper:
         """
         components: dict[str, str] = {}
         errors: list[str] = []
-        health_status: dict[str, Any] = {
+        health_status: JsonDict = {
             "status": "healthy",
             "components": components,
             "errors": errors,
@@ -551,7 +576,7 @@ class UnifiedMapper:
         unified_state = self.marketenv_to_unified(market_env)
         return self.unified_to_news(unified_state)
 
-    def to_unified_format(self, market_state_result: dict[str, Any]) -> dict[str, Any]:
+    def to_unified_format(self, market_state_result: Mapping[str, object]) -> JsonDict:
         """将 MarketEnvJudge 的原始输出映射为统一格式（薄适配）
 
         说明：
@@ -568,17 +593,13 @@ class UnifiedMapper:
         raw_state = str(market_state_result.get("market_state", "")).strip()
         unified_state = self._normalize_to_unified_market_state(raw_state)
 
-        confidence_raw = market_state_result.get("confidence", 0.0)
-        try:
-            confidence = float(confidence_raw)
-        except (TypeError, ValueError):
-            confidence = 0.0
+        confidence = _float_or_default(market_state_result.get("confidence", 0.0))
 
         state_probabilities = self._normalize_state_probabilities(
             market_state_result.get("state_probabilities", {}),
         )
 
-        result: dict[str, Any] = {
+        result: JsonDict = {
             "market_state": unified_state,
             "confidence": confidence,
             "state_probabilities": state_probabilities,
@@ -592,13 +613,13 @@ class UnifiedMapper:
                 result[key] = market_state_result[key]
         return result
 
-    def to_news_format(self, market_state_result: dict[str, Any]) -> dict[str, Any]:
+    def to_news_format(self, market_state_result: Mapping[str, object]) -> JsonDict:
         """将 MarketEnvJudge 的原始输出映射为新闻模块格式（薄适配）"""
         unified_state = self.to_unified_format(market_state_result)
         unified_state_str = str(unified_state.get("market_state", "stable"))
         news_state = self._unified_state_to_news(unified_state_str)
 
-        result: dict[str, Any] = {
+        result: JsonDict = {
             "market_state": news_state,
             "confidence": unified_state.get("confidence", 0.0),
             "state_probabilities": unified_state.get("state_probabilities", {}),
@@ -650,7 +671,7 @@ class UnifiedMapper:
 
     def _normalize_state_probabilities(self, raw: object) -> dict[str, float]:
         """把概率分布统一成 dict[str, float]（容忍 Enum key / 数值字符串）"""
-        if not isinstance(raw, dict):
+        if not isinstance(raw, Mapping):
             return {}
         normalized: dict[str, float] = {}
         for key, value in raw.items():

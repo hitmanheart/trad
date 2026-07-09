@@ -8,10 +8,11 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 
 # 向后兼容导入
 from share.types.business_types import StrategyStatus, StrategyType
+
+JsonDict = dict[str, object]
 
 
 @dataclass
@@ -21,7 +22,7 @@ class StrategyConfig:
     strategy_id: str
     name: str
     description: str = ""
-    parameters: dict[str, Any] = field(default_factory=dict)
+    parameters: JsonDict = field(default_factory=dict)
     symbols: list[str] = field(default_factory=list)
     environment: str = ""
     enabled: bool = True
@@ -44,8 +45,8 @@ class StrategyMetadata:
     updated_at: datetime = field(default_factory=datetime.now)
     tags: list[str] = field(default_factory=list)
     category: str = ""
-    parameters: dict[str, Any] = field(default_factory=dict)
-    performance_metrics: dict[str, Any] = field(default_factory=dict)
+    parameters: JsonDict = field(default_factory=dict)
+    performance_metrics: JsonDict = field(default_factory=dict)
     environment_affinity: dict[str, float] = field(default_factory=dict)
 
 
@@ -55,11 +56,11 @@ class StrategyResult:
 
     strategy_id: str
     success: bool
-    data: Any = None
+    data: object | None = None
     error: str = ""
     execution_time: float = 0.0
     timestamp: datetime = field(default_factory=datetime.now)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -72,5 +73,5 @@ class TaskStatus:
     message: str = ""
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
-    result: Any = None
+    result: object | None = None
     error: str = ""

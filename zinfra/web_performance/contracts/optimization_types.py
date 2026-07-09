@@ -6,7 +6,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class OptimizationType(Enum):
@@ -30,10 +31,10 @@ class OptimizationResult:
     optimization_name: str
     optimization_type: OptimizationType
     success: bool
-    old_config: dict[str, Any]
-    new_config: dict[str, Any]
+    old_config: JsonDict
+    new_config: JsonDict
     performance_improvement: float  # 性能提升百分比
     execution_time: float
     timestamp: float
     error_message: str | None = None
-    metrics: dict[str, Any] = field(default_factory=dict)
+    metrics: JsonDict = field(default_factory=dict)

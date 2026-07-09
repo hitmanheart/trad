@@ -1,9 +1,10 @@
 import json
 import os
 import threading
+from collections.abc import Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Protocol, TypedDict, runtime_checkable
 
 import pandas as pd
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -21,9 +22,76 @@ STOCK_POOL_MANAGER_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _as_object_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+
+class StockPoolErrorStatus(TypedDict):
+    has_error: bool
+    last_error: str | None
+    last_error_time: str | None
+    error_count: int
+    consecutive_error_days: int
+    last_success_time: str | None
+    status_level: str
+
+
+class StockPoolRetryStatus(TypedDict):
+    auto_retry_enabled: bool
+    retry_scheduler_running: bool
+    daily_retry_count: int
+    max_daily_retries: int
+    retry_interval_minutes: int
+    last_retry_date: str | None
+    should_retry: bool
+
+
+class StockPoolFallbackStatus(TypedDict):
+    fallback_usage_days: int
+    last_fallback_date: str | None
+    cached_data_count: int
+    cached_dates: list[str]
+    retention_days: int
+    alert_level: str
+
+
+@runtime_checkable
+class _StockPoolCache(Protocol):
+    def get(self, key: str, default: object | None = None) -> object | None: ...
+
+    def set(self, key: str, value: object, ttl: int | None = None) -> None: ...
+
+
+def _as_object_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        return int(value)
+    raise TypeError(f"cannot convert {type(value).__name__} to int")
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    if value is None or value == "":
+        return default
+    if isinstance(value, bool):
+        return float(value)
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        return float(value)
+    raise TypeError(f"cannot convert {type(value).__name__} to float")
 
 
 def _numeric_or_none(value: object) -> float | None:
@@ -70,7 +138,7 @@ class StockPoolManager(UnifiedBaseManager):
         if hasattr(self, "_retry_lock"):
             self.stop_auto_retry()
 
-    def _initialize(self, data_cache: Any | None = None, **kwargs) -> None:
+    def _initialize(self, data_cache: object | None = None, **kwargs: object) -> None:
         """股票池管理器特定的初始化逻辑
 
         Args:
@@ -106,7 +174,8 @@ class StockPoolManager(UnifiedBaseManager):
         self.update_config({"stock_pool": stock_pool_config})
 
         # 初始化数据缓存（统一配置）
-        if self.data_cache:
+        self.cache: _StockPoolCache | None
+        if isinstance(self.data_cache, _StockPoolCache):
             self.cache = self.data_cache
         else:
             from trad_data.data_cache import get_data_cache
@@ -149,7 +218,7 @@ class StockPoolManager(UnifiedBaseManager):
         if self._auto_retry_enabled:
             self.start_auto_retry()
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取股票池管理器的默认配置
 
         Returns:
@@ -335,7 +404,7 @@ class StockPoolManager(UnifiedBaseManager):
         self,
         *,
         stock_pool: pd.DataFrame,
-        filter_report: list[dict[str, Any]] | None = None,
+        filter_report: JsonRows | None = None,
     ) -> None:
         # 运行态事实（runtime_data），供 Web 只读展示；不改变 unified/raw 的 SSOT。
         # 约束：pytest 环境跳过，避免污染宿主机挂载目录。
@@ -348,7 +417,7 @@ class StockPoolManager(UnifiedBaseManager):
 
             meta_path = runtime_dir / "stock_pool_last.json"
 
-            stock_pool_cfg = self._config.get("stock_pool", {}) if isinstance(self._config, dict) else {}
+            stock_pool_cfg = _as_object_dict(self._config.get("stock_pool"))
             cfg_keys = [
                 "st_threshold",
                 "loss_threshold",
@@ -360,7 +429,7 @@ class StockPoolManager(UnifiedBaseManager):
             ]
             cfg_view = {k: stock_pool_cfg.get(k) for k in cfg_keys if k in stock_pool_cfg}
 
-            meta: dict[str, Any] = {
+            meta: JsonDict = {
                 "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
                 "stock_count": int(len(stock_pool)) if isinstance(stock_pool, pd.DataFrame) else 0,
                 "config": cfg_view,
@@ -374,7 +443,7 @@ class StockPoolManager(UnifiedBaseManager):
                     if not step_name:
                         continue
                     if bool(step.get("executed")):
-                        removed_counts[step_name] = int(step.get("removed_count") or 0)
+                        removed_counts[step_name] = _int_or_default(step.get("removed_count"))
                     elif bool(step.get("enabled")) and str(step.get("skip_reason") or ""):
                         skipped[step_name] = str(step.get("skip_reason") or "")
 
@@ -427,8 +496,8 @@ class StockPoolManager(UnifiedBaseManager):
         self,
         *,
         trade_date: str,
-    ) -> tuple[pd.DataFrame, dict[str, Any]]:
-        diag: dict[str, Any] = {
+    ) -> tuple[pd.DataFrame, JsonDict]:
+        diag: JsonDict = {
             "trade_date": str(trade_date or ""),
             "status": "missing",
             "source_path": "",
@@ -458,21 +527,22 @@ class StockPoolManager(UnifiedBaseManager):
             results = _as_object_dict(payload.get("results")) if isinstance(payload, dict) else {}
             raw_windows = results.get("windows")
             windows = raw_windows if isinstance(raw_windows, list) else []
-            matched_window: dict[str, Any] | None = None
+            matched_window: JsonDict | None = None
             for window in windows:
                 if not isinstance(window, dict):
                     continue
-                if str(window.get("status") or "") != "ready":
+                window_payload = _as_object_dict(window)
+                if str(window_payload.get("status") or "") != "ready":
                     continue
-                if str(window.get("trade_date") or "") != target_trade_date:
+                if str(window_payload.get("trade_date") or "") != target_trade_date:
                     continue
-                matched_window = window
+                matched_window = window_payload
                 break
             if matched_window is None:
                 continue
 
             symbol_readout_map = _as_object_dict(matched_window.get("symbol_readout_map"))
-            rows: list[dict[str, Any]] = []
+            rows: JsonRows = []
             for symbol, row in symbol_readout_map.items():
                 if not isinstance(row, dict):
                     continue
@@ -756,10 +826,10 @@ class StockPoolManager(UnifiedBaseManager):
     def filter_junk_stocks_with_report(
         self,
         stocks: pd.DataFrame,
-    ) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+    ) -> tuple[pd.DataFrame, JsonRows]:
         # 单一 Universe：不再区分轻量/完整模式。
         # 完全离线：不触发外部请求，缺失字段则跳过并在报告中记录原因。
-        report: list[dict[str, Any]] = []
+        report: JsonRows = []
 
         def _add_step(
             *,
@@ -770,7 +840,7 @@ class StockPoolManager(UnifiedBaseManager):
             after_count: int,
             skip_reason: str = "",
             depends_on: list[str] | None = None,
-            details: dict[str, Any] | None = None,
+            details: Mapping[str, object] | None = None,
             error: str = "",
         ) -> None:
             report.append(
@@ -803,14 +873,14 @@ class StockPoolManager(UnifiedBaseManager):
         self.logger.info("开始构建核心股票池（Universe），初始股票数量: %s", len(stocks))
         filtered_stocks = stocks.copy()
 
-        stock_pool_config = self._config.get("stock_pool", {})
+        stock_pool_config = _as_object_dict(self._config.get("stock_pool"))
 
         # 1) ST/*ST
         st_enabled = bool(stock_pool_config.get("st_threshold"))
         before = int(len(filtered_stocks))
         executed = False
         skip_reason = ""
-        details: dict[str, Any] = {}
+        details: JsonDict = {}
         if st_enabled:
             executed = True
             if "is_st" in filtered_stocks.columns:
@@ -894,7 +964,7 @@ class StockPoolManager(UnifiedBaseManager):
         )
 
         # 3) 连续亏损（离线跳过）
-        loss_threshold = int(stock_pool_config.get("loss_threshold", 0) or 0)
+        loss_threshold = _int_or_default(stock_pool_config.get("loss_threshold"))
         enabled = loss_threshold > 0
         before = int(len(filtered_stocks))
         executed = False
@@ -917,7 +987,7 @@ class StockPoolManager(UnifiedBaseManager):
         )
 
         # 4) 流通市值
-        float_cap_threshold = float(stock_pool_config.get("float_cap_threshold", 0) or 0)
+        float_cap_threshold = _float_or_default(stock_pool_config.get("float_cap_threshold"))
         enabled = float_cap_threshold > 0
         before = int(len(filtered_stocks))
         executed = False
@@ -945,7 +1015,7 @@ class StockPoolManager(UnifiedBaseManager):
         )
 
         # 5) 日均成交额
-        avg_volume_threshold = float(stock_pool_config.get("avg_volume_threshold", 0) or 0)
+        avg_volume_threshold = _float_or_default(stock_pool_config.get("avg_volume_threshold"))
         enabled = avg_volume_threshold > 0
         before = int(len(filtered_stocks))
         executed = False
@@ -973,7 +1043,7 @@ class StockPoolManager(UnifiedBaseManager):
         )
 
         # 6) 股价
-        price_threshold = float(stock_pool_config.get("price_threshold", 0) or 0)
+        price_threshold = _float_or_default(stock_pool_config.get("price_threshold"))
         enabled = price_threshold > 0
         before = int(len(filtered_stocks))
         executed = False
@@ -1099,7 +1169,10 @@ class StockPoolManager(UnifiedBaseManager):
         if last_update_date:
             last_update = datetime.strptime(last_update_date, "%Y-%m-%d")
             days_since_update = (datetime.now() - last_update).days
-            update_frequency = self._config.get("stock_pool", {}).get("update_frequency", 30)
+            update_frequency = _int_or_default(
+                _as_object_dict(self._config.get("stock_pool")).get("update_frequency"),
+                default=30,
+            )
             if days_since_update < update_frequency:
                 self.logger.info("核心股票池无需更新，距离上次更新仅%s天", days_since_update)
                 if not current_pool.empty:
@@ -1231,7 +1304,7 @@ class StockPoolManager(UnifiedBaseManager):
             self._last_error = None
         # 备用方案成功时，不完全重置错误状态，但记录成功时间
 
-    def get_error_status(self) -> dict[str, Any]:
+    def get_error_status(self) -> StockPoolErrorStatus:
         """获取当前错误状态信息
         :return: 错误状态字典
         """
@@ -1366,7 +1439,7 @@ class StockPoolManager(UnifiedBaseManager):
 
         return True
 
-    def get_retry_status(self) -> dict[str, Any]:
+    def get_retry_status(self) -> StockPoolRetryStatus:
         """获取重试机制状态信息
         :return: 重试状态字典
         """
@@ -1555,7 +1628,7 @@ class StockPoolManager(UnifiedBaseManager):
             del self._fallback_data_cache[key]
             self.logger.info("清理过期历史数据: %s", key)
 
-    def get_fallback_status(self) -> dict[str, Any]:
+    def get_fallback_status(self) -> StockPoolFallbackStatus:
         """获取历史数据降级状态
         :return: 降级状态信息
         """

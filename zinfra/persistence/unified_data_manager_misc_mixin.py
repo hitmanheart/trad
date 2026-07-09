@@ -14,9 +14,9 @@
 """
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     pass
@@ -28,6 +28,8 @@ import pandas as pd
 # 移除对旧数据管理器的依赖
 
 # 全局实例变量（单例模式）
+JsonDict = dict[str, object]
+JsonRows = list[Mapping[str, object]]
 
 
 class UnifiedDataManagerMiscMixin:
@@ -49,7 +51,7 @@ class UnifiedDataManagerMiscMixin:
             frequency: str = ...,
             source: str | None = ...,
             with_indicators: bool = ...,
-            indicator_configs: list[dict[str, Any]] | None = ...,
+            indicator_configs: JsonRows | None = ...,
             use_cache: bool = ...,
             force_refresh: bool = ...,
             **kwargs: object,
@@ -149,7 +151,7 @@ class UnifiedDataManagerMiscMixin:
         symbols: list[str] | str,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> pd.DataFrame | dict[str, pd.DataFrame]:
         """获取回测数据
 
@@ -163,18 +165,19 @@ class UnifiedDataManagerMiscMixin:
             回测数据DataFrame或字典
         """
         try:
+            load_stock_data: Callable[..., pd.DataFrame | None] = self.load_stock_data
             if isinstance(symbols, str):
                 # 单个股票
-                data = self.load_stock_data(
+                data = load_stock_data(
                     symbol=symbols, start_date=start_date, end_date=end_date, **kwargs
                 )
                 return data if data is not None else pd.DataFrame()
             else:
                 # 多个股票
-                result = {}
+                result: dict[str, pd.DataFrame] = {}
                 for symbol in symbols:
                     try:
-                        data = self.load_stock_data(
+                        data = load_stock_data(
                             symbol=symbol, start_date=start_date, end_date=end_date, **kwargs
                         )
                         if data is not None and not data.empty:

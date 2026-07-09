@@ -4,19 +4,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any
+from collections.abc import Mapping
 
 import pandas as pd
+
+JsonDict = dict[str, object]
+
+
+def _string_steps(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(item for item in value if isinstance(item, str))
 
 
 class DataProcessingPipeline:
     """简单的数据处理管道，实现可配置的预处理与后处理步骤。"""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self.config = config or {}
-        self.preprocessing_steps: Iterable[str] = self.config.get("preprocessing_steps", [])
-        self.postprocessing_steps: Iterable[str] = self.config.get("postprocessing_steps", [])
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
+        self.config: JsonDict = dict(config or {})
+        self.preprocessing_steps = _string_steps(self.config.get("preprocessing_steps"))
+        self.postprocessing_steps = _string_steps(self.config.get("postprocessing_steps"))
 
     def preprocess_data(self, data: pd.DataFrame) -> pd.DataFrame:
         """执行预处理步骤，当前支持 normalization/cleaning。"""

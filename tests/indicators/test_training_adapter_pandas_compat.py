@@ -9,6 +9,9 @@ from __future__ import annotations
 import pandas as pd
 
 from indicators.training_adapter import (
+    IndicatorConfig,
+    IndicatorType,
+    JsonDict,
     TechnicalIndicators,
     get_calculation_fallback_counts,
     reset_calculation_fallback_counts,
@@ -33,3 +36,15 @@ def test_core_indicators_do_not_fallback_on_series_with_missing_values() -> None
     assert len(middle) == len(prices)
     assert len(lower) == len(prices)
     assert get_calculation_fallback_counts() == {}
+
+
+def test_training_adapter_public_config_annotations_are_not_open_any() -> None:
+    assert IndicatorConfig.__annotations__["parameters"] == JsonDict
+    assert TechnicalIndicators._to_series.__annotations__["prices"] is object
+    config = IndicatorConfig(
+        name="rsi",
+        indicator_type=IndicatorType.MOMENTUM,
+        parameters={"period": 14},
+        required_columns=["close"],
+    )
+    assert config.parameters["period"] == 14

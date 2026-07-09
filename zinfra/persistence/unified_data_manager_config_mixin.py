@@ -15,8 +15,8 @@
 
 import logging
 import os
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Protocol, cast
 
 import pandas as pd
 
@@ -24,6 +24,26 @@ from share.interfaces import IIndicatorCalculator
 from share.interfaces.i_cache_manager import ICacheManager
 
 # 全局实例变量（单例模式）
+JsonDict = dict[str, object]
+JsonNestedDict = dict[str, JsonDict]
+
+
+def _indicator_param_dict(configs: object) -> JsonNestedDict:
+    if not isinstance(configs, Mapping):
+        return {}
+
+    params: JsonNestedDict = {}
+    for raw_name, raw_config in configs.items():
+        if not isinstance(raw_name, str):
+            continue
+        if isinstance(raw_config, Mapping):
+            params[raw_name] = {
+                str(config_key): config_value for config_key, config_value in raw_config.items()
+            }
+        else:
+            params[raw_name] = {}
+    return params
+
 
 class IndicatorBatchAdapter(Protocol):
     def calculate_indicators(
@@ -61,11 +81,12 @@ class _TechnicalIndicatorsAdapter:
             result_data = calculator.calculate_indicators(data, params)
             return result_data if isinstance(result_data, pd.DataFrame) else data
         if isinstance(calculator, IIndicatorCalculator):
-            input_data: dict[str, Any] = {"data": data}
+            input_data: JsonDict = {"data": data}
+            batch_params = _indicator_param_dict(params)
             result = calculator.batch_calculate(
-                indicators=list(params.keys()),
+                indicators=list(batch_params.keys()),
                 data=input_data,
-                params=cast(dict[str, dict[str, Any]], params),
+                params=batch_params,
             )
             result_data = result.get("data")
             return result_data if isinstance(result_data, pd.DataFrame) else data
@@ -110,7 +131,7 @@ class _DummyIndicators:
 
 class UnifiedDataManagerConfigMixin:
     if TYPE_CHECKING:
-        _config: dict[str, Any]
+        _config: JsonDict
         logger: logging.Logger
         base_path: str
         cache_dir: str
@@ -129,7 +150,7 @@ class UnifiedDataManagerConfigMixin:
         base_path: str | None = None,
         cache_dir: str | None = None,
         data_loader: object | None = None,
-        config: dict[str, Any] | None = None,
+        config: JsonDict | None = None,
         config_manager: object | None = None,
         logger: object | None = None,
         **kwargs: object,
@@ -147,7 +168,8 @@ class UnifiedDataManagerConfigMixin:
 
         """
         # 调用父类构造函数
-        cast(Any, super()).__init__(
+        base_init = cast(Callable[..., None], super().__init__)
+        base_init(
             name="unified_data_manager",
             config=config,
             logger=logger,
@@ -177,7 +199,7 @@ class UnifiedDataManagerConfigMixin:
         return self._config.get(key, default)
 
     @property
-    def config(self) -> dict[str, Any]:
+    def config(self) -> JsonDict:
         """获取配置（重写父类方法以确保线程安全契约）
 
         Returns:
@@ -185,7 +207,7 @@ class UnifiedDataManagerConfigMixin:
         """
         return self._config
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置"""
         return {
             "base_path": "temp/unified_data_manager",
@@ -204,7 +226,7 @@ class UnifiedDataManagerConfigMixin:
             "default_indicators": ["sma_20", "rsi_14", "macd"],
         }
 
-    def _get_data_sources_config(self) -> dict[str, Any]:
+    def _get_data_sources_config(self) -> JsonDict:
         """统一数据源配置访问
         中央ized management of data_sources configuration access using unified_config_v2
 
@@ -354,7 +376,7 @@ class UnifiedDataManagerConfigMixin:
 
         # cache_metadata 保持为本地 dict + cache_metadata.json 落盘，不与 ICacheManager 混用。
         # 原因：避免"缓存实现 + 元数据落盘"双重入口叠加带来的脑裂与隐式行为。
-        self.cache_metadata: dict[str, dict[str, Any]] = {}
+        self.cache_metadata: dict[str, JsonDict] = {}
 
         # 回测相关目录
         self.data_cache_dir = os.path.join(self.cache_dir, "backtest")
@@ -384,7 +406,7 @@ class UnifiedDataManagerConfigMixin:
         if not isinstance(max_cache_size, (int, float)) or max_cache_size <= 0:
             raise ValueError("max_cache_size_mb 必须是正数")
 
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+    def _on_config_updated(self, config_updates: Mapping[str, object]) -> None:
         """配置更新回调"""
         # 如果基础路径或缓存目录发生变化，重新初始化相关组件
         if "base_path" in config_updates:
@@ -410,9 +432,9 @@ class UnifiedDataManagerConfigMixin:
             self._technical_indicators = None
             self.logger.info("技术指标配置已更新，将在下次使用时重新加载")
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         """执行子类特定的健康检查"""
-        health_info = {"subclass_health": "ok"}
+        health_info: JsonDict = {"subclass_health": "ok"}
 
         try:
             # 检查数据加载器状态

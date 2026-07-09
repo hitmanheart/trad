@@ -8,8 +8,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 _TRADER_LABELS: dict[str, str] = {
     "stable": "稳健席位",
     "trend": "趋势席位",
@@ -17,13 +15,33 @@ _TRADER_LABELS: dict[str, str] = {
     "explorer": "探索席位",
 }
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+
+def _as_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
-    return value if isinstance(value, list) else []
+def _as_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _as_dict_rows(value: object) -> JsonRows:
+    return [_as_dict(item) for item in _as_list(value) if isinstance(item, dict)]
+
+
+def _int_or_zero(value: object) -> int:
+    try:
+        if isinstance(value, str | bytes | bytearray):
+            return int(value)
+        if isinstance(value, int):
+            return int(value)
+        if isinstance(value, float):
+            return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+    return 0
 
 
 def _to_float(value: object) -> float | None:
@@ -102,31 +120,29 @@ def _parse_money_text(value: object) -> float | None:
         return None
 
 
-def _build_held_reasoning_summary_line(summary: dict[str, Any] | None) -> str:
+def _build_held_reasoning_summary_line(summary: JsonDict | None) -> str:
     payload = _as_dict(summary)
     reason_counts = _as_dict(payload.get("held_reasoning_snapshot_reason_counts"))
     if not reason_counts:
         return ""
-    ordered = sorted(reason_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
+    ordered = sorted(reason_counts.items(), key=lambda kv: (-_int_or_zero(kv[1]), str(kv[0] or "")))
     parts = [
-        f"{_label_held_reasoning_key(reason)}{int(count or 0)}次"
+        f"{_label_held_reasoning_key(reason)}{_int_or_zero(count)}次"
         for reason, count in ordered[:2]
-        if int(count or 0) > 0
+        if _int_or_zero(count) > 0
     ]
     if not parts:
         return ""
     return "持仓原因=" + "、".join(parts)
 
 
-def _build_held_reasoning_examples_note(summary: dict[str, Any] | None) -> str:
+def _build_held_reasoning_examples_note(summary: JsonDict | None) -> str:
     payload = _as_dict(summary)
-    examples = _as_list(payload.get("held_reasoning_snapshot_examples"))
+    examples = _as_dict_rows(payload.get("held_reasoning_snapshot_examples"))
     if not examples:
         return ""
     rendered: list[str] = []
     for row in examples[:2]:
-        if not isinstance(row, dict):
-            continue
         symbol = str(row.get("symbol") or "").strip()
         reason_label = _label_held_reasoning_key(row.get("reasoning_key"))
         current_ratio = _fmt_pct_compact(row.get("current_position_ratio"))
@@ -156,13 +172,11 @@ def _build_held_reasoning_examples_note(summary: dict[str, Any] | None) -> str:
     return "样例=" + "；".join(rendered)
 
 
-def _build_single_trader_held_reasoning_rows(summary: dict[str, Any] | None) -> list[dict[str, str]]:
+def _build_single_trader_held_reasoning_rows(summary: JsonDict | None) -> list[dict[str, str]]:
     payload = _as_dict(summary)
-    examples = _as_list(payload.get("held_reasoning_snapshot_examples"))
+    examples = _as_dict_rows(payload.get("held_reasoning_snapshot_examples"))
     rows: list[dict[str, str]] = []
     for row in examples[:5]:
-        if not isinstance(row, dict):
-            continue
         symbol = str(row.get("symbol") or "").strip() or "未知标的"
         reason_label = _label_held_reasoning_key(row.get("reasoning_key"))
         current_ratio = _fmt_pct_compact(row.get("current_position_ratio")) or "未知"
@@ -185,7 +199,7 @@ def _build_single_trader_held_reasoning_rows(summary: dict[str, Any] | None) -> 
     return rows
 
 
-def _build_signal_held_snapshot_brief(row: dict[str, Any] | None) -> str:
+def _build_signal_held_snapshot_brief(row: JsonDict | None) -> str:
     payload = _as_dict(row)
     snapshot = _as_dict(payload.get("held_reasoning_snapshot"))
     if not snapshot:
@@ -214,27 +228,27 @@ def _build_signal_held_snapshot_brief(row: dict[str, Any] | None) -> str:
 
 def _build_single_trader_seat_state_action_readout(
     trader_name: str,
-    summary: dict[str, Any] | None,
-) -> dict[str, Any] | None:
+    summary: JsonDict | None,
+) -> JsonDict | None:
     payload = _as_dict(summary)
     if not payload:
         return None
     action_counts = _as_dict(payload.get("action_counts"))
     mode_counts = _as_dict(payload.get("seat_action_mode_counts"))
     non_buy_counts = _as_dict(payload.get("non_buy_reason_counts"))
-    sell_signal_count = int(payload.get("sell_signal_symbol_count") or 0)
-    blocked_count = int(payload.get("seat_blocked_count") or 0)
-    limited_buy_count = int(mode_counts.get("limited_buy") or 0)
-    active_buy_count = int(mode_counts.get("active_buy") or 0)
-    held_reduce_count = int(mode_counts.get("held_reduce") or 0)
-    held_exit_count = int(mode_counts.get("held_exit") or 0)
-    held_keep_count = int(mode_counts.get("held_keep") or 0)
-    held_add_count = int(payload.get("held_add_count") or 0)
-    hold_count = int(action_counts.get("hold") or 0)
-    buy_count = int(action_counts.get("buy") or 0)
-    sell_count = int(action_counts.get("sell") or 0)
-    sellable_max = int(payload.get("sellable_symbol_count_max") or 0)
-    locked_max = int(payload.get("locked_symbol_count_max") or 0)
+    sell_signal_count = _int_or_zero(payload.get("sell_signal_symbol_count"))
+    blocked_count = _int_or_zero(payload.get("seat_blocked_count"))
+    limited_buy_count = _int_or_zero(mode_counts.get("limited_buy"))
+    active_buy_count = _int_or_zero(mode_counts.get("active_buy"))
+    held_reduce_count = _int_or_zero(mode_counts.get("held_reduce"))
+    held_exit_count = _int_or_zero(mode_counts.get("held_exit"))
+    held_keep_count = _int_or_zero(mode_counts.get("held_keep"))
+    held_add_count = _int_or_zero(payload.get("held_add_count"))
+    hold_count = _int_or_zero(action_counts.get("hold"))
+    buy_count = _int_or_zero(action_counts.get("buy"))
+    sell_count = _int_or_zero(action_counts.get("sell"))
+    sellable_max = _int_or_zero(payload.get("sellable_symbol_count_max"))
+    locked_max = _int_or_zero(payload.get("locked_symbol_count_max"))
     reserve_avg = payload.get("cash_reserve_ratio_avg")
     reserve_max = payload.get("cash_reserve_ratio_max")
 
@@ -292,8 +306,8 @@ def _build_single_trader_seat_state_action_readout(
 
     top_reason = ""
     if non_buy_counts:
-        ordered = sorted(non_buy_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
-        top_reason = "；".join([f"{_label_non_buy_reason(k)}={int(v or 0)}" for k, v in ordered[:2]])
+        ordered = sorted(non_buy_counts.items(), key=lambda kv: (-_int_or_zero(kv[1]), str(kv[0] or "")))
+        top_reason = "；".join([f"{_label_non_buy_reason(k)}={_int_or_zero(v)}" for k, v in ordered[:2]])
     held_reasoning_examples_line = _build_held_reasoning_examples_note(payload)
     if held_reasoning_examples_line:
         top_reason = "；".join([x for x in [top_reason, held_reasoning_examples_line] if str(x).strip()])
@@ -313,10 +327,10 @@ def _build_single_trader_seat_state_action_readout(
 
 
 def _build_team_trader_seat_state_action_rows(
-    window_by_trader: dict[str, Any] | None,
-) -> list[dict[str, Any]]:
+    window_by_trader: JsonDict | None,
+) -> JsonRows:
     payload = _as_dict(window_by_trader)
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     ordered = [x for x in ["stable", "trend", "opportunistic", "explorer"] if x in payload] + [
         x for x in payload.keys() if x not in {"stable", "trend", "opportunistic", "explorer", "default"}
     ]
@@ -332,18 +346,14 @@ def _build_team_trader_seat_state_action_rows(
 
 
 def _build_team_trader_seat_state_action_evidence_rows(
-    action_rows: list[dict[str, Any]] | None,
+    action_rows: JsonRows | None,
 ) -> list[dict[str, str]]:
-    rows = _as_list(action_rows)
+    rows = _as_dict_rows(action_rows)
     out: list[dict[str, str]] = []
     for row in rows:
-        if not isinstance(row, dict):
-            continue
         trader = str(row.get("trader") or "").strip() or "未知席位"
-        detail_rows = _as_list(row.get("held_reasoning_rows"))
+        detail_rows = _as_dict_rows(row.get("held_reasoning_rows"))
         for detail in detail_rows[:3]:
-            if not isinstance(detail, dict):
-                continue
             out.append(
                 {
                     "席位": trader,
@@ -360,15 +370,13 @@ def _build_team_trader_seat_state_action_evidence_rows(
 
 
 def _build_team_trader_held_reasoning_comparison_rows(
-    action_rows: list[dict[str, Any]] | None,
+    action_rows: JsonRows | None,
 ) -> list[dict[str, str]]:
-    rows = _as_list(action_rows)
+    rows = _as_dict_rows(action_rows)
     out: list[dict[str, str]] = []
     for row in rows:
-        if not isinstance(row, dict):
-            continue
         trader = str(row.get("trader") or "").strip() or "未知席位"
-        detail_rows = _as_list(row.get("held_reasoning_rows"))
+        detail_rows = _as_dict_rows(row.get("held_reasoning_rows"))
         lead = _as_dict(detail_rows[0]) if detail_rows else {}
         action_reason = str(lead.get("动作原因") or "").strip()
         if not action_reason:
@@ -436,15 +444,13 @@ def _build_team_trader_held_reasoning_comparison_rows(
 
 
 def _build_team_trader_held_reasoning_comparison_summary_line(
-    rows: list[dict[str, Any]] | None,
+    rows: JsonRows | None,
 ) -> str:
-    payload = _as_list(rows)
+    payload = _as_dict_rows(rows)
     if not payload:
         return ""
     parts: list[str] = []
     for row in payload[:4]:
-        if not isinstance(row, dict):
-            continue
         trader = str(row.get("席位") or "").strip()
         action = str(row.get("主动作") or "").strip()
         if trader and action:
@@ -455,13 +461,11 @@ def _build_team_trader_held_reasoning_comparison_summary_line(
 
 
 def _build_team_trader_held_reasoning_alert_summary_line(
-    rows: list[dict[str, Any]] | None,
+    rows: JsonRows | None,
 ) -> str:
-    payload = _as_list(rows)
+    payload = _as_dict_rows(rows)
     flagged: list[str] = []
     for row in payload[:4]:
-        if not isinstance(row, dict):
-            continue
         alert = str(row.get("异常提示") or "").strip()
         trader = str(row.get("席位") or "").strip()
         if not trader or not alert or alert == "-":
@@ -472,13 +476,11 @@ def _build_team_trader_held_reasoning_alert_summary_line(
     return "重点盯盘：" + "；".join(flagged)
 
 
-def _build_team_trader_held_add_summary_line(action_rows: list[dict[str, Any]] | None) -> str:
-    rows = _as_list(action_rows)
+def _build_team_trader_held_add_summary_line(action_rows: JsonRows | None) -> str:
+    rows = _as_dict_rows(action_rows)
     held_add_rows: list[tuple[str, int]] = []
     for row in rows:
-        if not isinstance(row, dict):
-            continue
-        count = int(row.get("held_add_count") or 0)
+        count = _int_or_zero(row.get("held_add_count"))
         if count <= 0:
             continue
         held_add_rows.append((str(row.get("trader") or "未知席位"), count))

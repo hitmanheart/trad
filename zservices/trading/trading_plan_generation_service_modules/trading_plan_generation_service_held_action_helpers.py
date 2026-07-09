@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 
 from zservices.trading.trading_plan_generation_shared import (
     AttachContractValidation,
@@ -212,9 +212,9 @@ def _load_formal_capital_action_control() -> JsonDict:
 
 
 def _load_held_action_same_direction_assist_runtime_summary(*, trader_type: str) -> JsonDict:
-    build_held_action_same_direction_assist_apply_candidate_compare_summary: Callable[..., Any] | None
-    build_held_action_same_direction_assist_gate_summary: Callable[..., Any] | None
-    build_same_direction_assist_consumer_summary: Callable[..., Any] | None
+    build_held_action_same_direction_assist_apply_candidate_compare_summary: Callable[..., object] | None
+    build_held_action_same_direction_assist_gate_summary: Callable[..., object] | None
+    build_same_direction_assist_consumer_summary: Callable[..., object] | None
     try:
         from zservices.preflight.formal_evidence_summary_service import (
             build_held_action_same_direction_assist_apply_candidate_compare_summary,
@@ -630,11 +630,11 @@ def _build_held_add_experiment_full_plan(
     exp_plan_diagnostics: JsonDict,
     exp_plan_inputs: JsonDict,
     governance: JsonDict | None,
-    build_trader_evidence_snapshot: Callable[..., Any],
-    build_trade_gate_fact: Callable[..., Any],
-    build_signals_summary_func: Callable[..., Any],
-    build_plan_summary_func: Callable[..., Any],
-    to_jsonable_func: Callable[[object], Any],
+    build_trader_evidence_snapshot: Callable[..., object],
+    build_trade_gate_fact: Callable[..., object],
+    build_signals_summary_func: Callable[..., object],
+    build_plan_summary_func: Callable[..., object],
+    to_jsonable_func: Callable[[object], object],
     attach_contract_validation_func: AttachContractValidation,
 ) -> JsonDict:
     held_add_experiment_full_plan: JsonDict = {

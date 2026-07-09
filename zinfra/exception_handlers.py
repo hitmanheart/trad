@@ -8,12 +8,11 @@ import os
 import threading
 import time
 import traceback
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from functools import wraps
-from typing import Any
 
 from .exceptions import (
     AuthenticationError,
@@ -40,6 +39,8 @@ EXCEPTION_HANDLER_RUNTIME_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+JsonDict = dict[str, object]
 
 
 def _record_silent_fallback(counter_name: str) -> None:
@@ -84,7 +85,7 @@ class ExceptionContext:
     user_id: str | None = None
     timestamp: float = field(default_factory=time.time)
     trace_id: str | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: Mapping[str, object] = field(default_factory=dict)
 
 
 class ExceptionClassifier:
@@ -116,7 +117,7 @@ class ExceptionRecoveryManager:
     """异常恢复管理器（最小实现）。"""
 
     def __init__(self) -> None:
-        self.recovery_attempts: list[dict[str, Any]] = []
+        self.recovery_attempts: list[JsonDict] = []
 
     def can_recover(self, exception: Exception, context: ExceptionContext | None = None) -> bool:
         return isinstance(exception, (ConnectionError, TimeoutError, NetworkError, ServiceUnavailableError))
@@ -135,7 +136,7 @@ class ErrorRecoveryStrategy:
     """兼容型恢复策略，提供 recover 接口。"""
 
     def __init__(self) -> None:
-        self.recovery_attempts: list[dict[str, Any]] = []
+        self.recovery_attempts: list[JsonDict] = []
 
     def recover(self, error: Exception, context: ErrorContext | None = None) -> bool:
         self.recovery_attempts.append({"error": error, "context": context, "success": True})
@@ -233,7 +234,7 @@ class ExceptionHandler:
 
         return None
 
-    def handle(self, exception: Exception, context: dict[str, Any] | None = None) -> dict[str, Any]:
+    def handle(self, exception: Exception, context: JsonDict | None = None) -> JsonDict:
         """处理异常
 
         Args:
@@ -241,7 +242,7 @@ class ExceptionHandler:
             context: 上下文信息
 
         Returns:
-            Dict[str, Any]: 错误响应
+            JsonDict: 错误响应
         """
         context = context or {}
 
@@ -255,8 +256,8 @@ class ExceptionHandler:
             return self._handle_unknown_exception(exception, context)
 
     def _handle_base_exception(
-        self, exception: BaseException, context: dict[str, Any]
-    ) -> dict[str, Any]:
+        self, exception: BaseException, context: JsonDict
+    ) -> JsonDict:
         """处理基础异常
 
         Args:
@@ -264,7 +265,7 @@ class ExceptionHandler:
             context: 上下文信息
 
         Returns:
-            Dict[str, Any]: 错误响应
+            JsonDict: 错误响应
         """
         error_code = getattr(exception, "error_code", self.default_error_code)
         error_message = str(exception)
@@ -283,8 +284,8 @@ class ExceptionHandler:
         }
 
     def _handle_specific_exception(
-        self, exception: Exception, context: dict[str, Any]
-    ) -> dict[str, Any]:
+        self, exception: Exception, context: JsonDict
+    ) -> JsonDict:
         """处理特定异常
 
         Args:
@@ -292,7 +293,7 @@ class ExceptionHandler:
             context: 上下文信息
 
         Returns:
-            Dict[str, Any]: 错误响应
+            JsonDict: 错误响应
         """
         error_code = self._error_code_mapping.get(type(exception), self.default_error_code)
         error_message = str(exception)
@@ -311,8 +312,8 @@ class ExceptionHandler:
         }
 
     def _handle_unknown_exception(
-        self, exception: Exception, context: dict[str, Any]
-    ) -> dict[str, Any]:
+        self, exception: Exception, context: JsonDict
+    ) -> JsonDict:
         """处理未知异常
 
         Args:
@@ -320,7 +321,7 @@ class ExceptionHandler:
             context: 上下文信息
 
         Returns:
-            Dict[str, Any]: 错误响应
+            JsonDict: 错误响应
         """
         error_code = self.default_error_code
         error_message = "内部服务器错误"
@@ -342,14 +343,14 @@ class ExceptionHandler:
         }
 
     def _log_exception(
-        self, exception: Exception, error_code: str, context: dict[str, Any]
+        self, exception: Exception, error_code: str, context: JsonDict
     ) -> None:
         """记录异常日志
 
         Args:
             exception: 异常实例
             error_code: 错误代码
-            context: 上下文信息
+        context: 上下文信息
         """
         log_level = getattr(exception, "log_level", logging.ERROR)
 
@@ -432,8 +433,8 @@ class ExceptionHandler:
         error_code: str,
         message: str,
         details: object | None = None,
-        context: dict[str, Any] | None = None,
-    ) -> dict[str, Any]:
+        context: JsonDict | None = None,
+    ) -> JsonDict:
         """创建标准错误响应
 
         Args:
@@ -443,7 +444,7 @@ class ExceptionHandler:
             context: 上下文信息
 
         Returns:
-            Dict[str, Any]: 错误响应
+            JsonDict: 错误响应
         """
         return {
             "success": False,
@@ -522,7 +523,7 @@ def set_default_handler(handler: ExceptionHandler) -> None:
     _default_handler = handler
 
 
-def handle_exception(exception: Exception, context: dict[str, Any] | None = None) -> dict[str, Any]:
+def handle_exception(exception: Exception, context: JsonDict | None = None) -> JsonDict:
     """使用全局处理器处理异常
 
     Args:
@@ -530,7 +531,7 @@ def handle_exception(exception: Exception, context: dict[str, Any] | None = None
         context: 上下文信息
 
     Returns:
-        Dict[str, Any]: 错误响应
+        JsonDict: 错误响应
     """
     return get_default_handler().handle(exception, context)
 
@@ -561,8 +562,8 @@ def wrap_class_methods(cls: type, method_names: list | None = None) -> type:
 
 
 def create_error_response(
-    error_code: str, message: str, details: object | None = None, context: dict[str, Any] | None = None
-) -> dict[str, Any]:
+    error_code: str, message: str, details: object | None = None, context: JsonDict | None = None
+) -> JsonDict:
     """使用全局处理器创建错误响应
 
     Args:
@@ -572,7 +573,7 @@ def create_error_response(
         context: 上下文信息
 
     Returns:
-        Dict[str, Any]: 错误响应
+        JsonDict: 错误响应
     """
     return get_default_handler().create_error_response(error_code, message, details, context)
 
@@ -580,7 +581,7 @@ def create_error_response(
 @contextmanager
 def exception_context(
     operation: str, module: str = "default", category: str = "generic_operation"
-) -> Generator[dict[str, Any], None, None]:
+) -> Generator[JsonDict, None, None]:
     """异常处理上下文管理器
 
     提供统一的异常处理上下文，自动捕获和处理异常。
@@ -599,7 +600,7 @@ def exception_context(
             data = load_data()
             ctx["result"] = data
     """
-    context: dict[str, Any] = {
+    context: JsonDict = {
         "operation": operation,
         "module": module,
         "category": category,

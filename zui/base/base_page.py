@@ -8,8 +8,9 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 import streamlit as st
 
@@ -171,7 +172,7 @@ class BasePage(UnifiedBaseManager, ABC):
     def _render_metrics_grid(
         self,
         title: str | None,
-        metrics_data: list[dict[str, Any]],
+        metrics_data: Sequence[Mapping[str, object]],
         num_columns: int = 2,
     ) -> None:
         """以网格布局渲染指标（数据驱动）"""
@@ -181,8 +182,8 @@ class BasePage(UnifiedBaseManager, ABC):
         cols = st.columns(num_columns)
 
         for idx, metric_data in enumerate(metrics_data):
-            if not isinstance(metric_data, dict):
-                st.error("指标数据格式错误：期望 dict。")
+            if not isinstance(metric_data, Mapping):
+                st.error("指标数据格式错误：期望 Mapping。")
                 continue
             col = cols[idx % num_columns]
             with col:
@@ -192,7 +193,7 @@ class BasePage(UnifiedBaseManager, ABC):
                 help_text = metric_data.get("help")
 
                 format_str = metric_data.get("format")
-                if format_str and isinstance(value, (int, float)):
+                if isinstance(format_str, str) and isinstance(value, (int, float)):
                     try:
                         formatted_value = format_str.format(value)
                     except (ValueError, TypeError):
@@ -201,22 +202,22 @@ class BasePage(UnifiedBaseManager, ABC):
                     formatted_value = str(value)
 
                 st.metric(
-                    label=label,
+                    label=str(label),
                     value=formatted_value,
-                    delta=delta,
-                    help=help_text,
+                    delta=delta if isinstance(delta, (str, int, float)) else None,
+                    help=str(help_text) if help_text else None,
                 )
 
-    def get_page_state(self) -> dict[str, Any]:
+    def get_page_state(self) -> dict[str, object]:
         """获取页面状态
 
         Returns:
-            Dict[str, Any]: 页面状态信息
+            dict[str, object]: 页面状态信息
 
         """
         return st.session_state.get(f"{self.page_name}_page_state", {})
 
-    def update_page_state(self, updates: dict[str, Any]) -> None:
+    def update_page_state(self, updates: dict[str, object]) -> None:
         """更新页面状态
 
         Args:
@@ -226,7 +227,7 @@ class BasePage(UnifiedBaseManager, ABC):
         if f"{self.page_name}_page_state" in st.session_state:
             st.session_state[f"{self.page_name}_page_state"].update(updates)
 
-    def navigate_to(self, route: str, params: dict[str, Any] | None = None) -> None:
+    def navigate_to(self, route: str, params: dict[str, object] | None = None) -> None:
         """导航到指定路由
 
         Args:
@@ -241,10 +242,12 @@ class BasePage(UnifiedBaseManager, ABC):
 
         # 更新导航历史
         page_state = self.get_page_state()
-        if "navigation_history" not in page_state:
-            page_state["navigation_history"] = []
+        navigation_history = page_state.get("navigation_history")
+        if not isinstance(navigation_history, list):
+            navigation_history = []
+            page_state["navigation_history"] = navigation_history
 
-        page_state["navigation_history"].append(
+        navigation_history.append(
             {
                 "from": self.page_name,
                 "to": route,

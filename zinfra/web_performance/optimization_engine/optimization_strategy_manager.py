@@ -5,12 +5,16 @@
 import threading
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
 
 from zinfra.logging import get_logger
-from zinfra.web_performance.contracts.optimization_types import OptimizationResult, OptimizationType
+from zinfra.web_performance.contracts.optimization_types import (
+    JsonDict,
+    OptimizationResult,
+    OptimizationType,
+)
 
 
 class OptimizationLevel(Enum):
@@ -41,7 +45,7 @@ class OptimizationConfig:
     level: OptimizationLevel
     priority: OptimizationPriority
     enabled: bool = True
-    parameters: dict[str, Any] = field(default_factory=dict)
+    parameters: JsonDict = field(default_factory=dict)
     thresholds: dict[str, float] = field(default_factory=dict)
     description: str = ""
 
@@ -76,7 +80,7 @@ class OptimizationStrategy(ABC):
     @abstractmethod
     def optimize(
         self,
-        current_config: dict[str, Any],
+        current_config: JsonDict,
         metrics: PerformanceMetrics,
     ) -> OptimizationResult:
         """执行优化"""
@@ -96,7 +100,7 @@ class UIRenderingOptimizationStrategy(OptimizationStrategy):
 
     def optimize(
         self,
-        current_config: dict[str, Any],
+        current_config: JsonDict,
         metrics: PerformanceMetrics,
     ) -> OptimizationResult:
         """优化UI渲染"""
@@ -182,7 +186,7 @@ class DataLoadingOptimizationStrategy(OptimizationStrategy):
 
     def optimize(
         self,
-        current_config: dict[str, Any],
+        current_config: JsonDict,
         metrics: PerformanceMetrics,
     ) -> OptimizationResult:
         """优化数据加载"""
@@ -272,7 +276,7 @@ class MemoryOptimizationStrategy(OptimizationStrategy):
 
     def optimize(
         self,
-        current_config: dict[str, Any],
+        current_config: JsonDict,
         metrics: PerformanceMetrics,
     ) -> OptimizationResult:
         """优化内存使用"""
@@ -358,7 +362,7 @@ class ContainerOptimizationStrategy(OptimizationStrategy):
 
     def optimize(
         self,
-        current_config: dict[str, Any],
+        current_config: JsonDict,
         metrics: PerformanceMetrics,
     ) -> OptimizationResult:
         """优化容器性能"""
@@ -551,7 +555,7 @@ class OptimizationStrategyManager:
 
         return needed_strategies
 
-    def update_strategy_config(self, name: str, updates: dict[str, Any]) -> bool:
+    def update_strategy_config(self, name: str, updates: Mapping[str, object]) -> bool:
         """更新策略配置"""
         with self._lock:
             if name not in self._configs:
@@ -561,12 +565,28 @@ class OptimizationStrategyManager:
 
             # 更新配置
             for key, value in updates.items():
-                if hasattr(config, key):
-                    setattr(config, key, value)
-                elif key == "parameters":
-                    config.parameters.update(value)
+                if key == "parameters":
+                    if isinstance(value, Mapping):
+                        config.parameters.update(dict(value))
                 elif key == "thresholds":
-                    config.thresholds.update(value)
+                    if isinstance(value, Mapping):
+                        config.thresholds.update(
+                            {
+                                str(threshold_key): float(threshold_value)
+                                for threshold_key, threshold_value in value.items()
+                                if isinstance(threshold_value, (int, float))
+                            }
+                        )
+                elif key == "enabled" and isinstance(value, bool):
+                    config.enabled = value
+                elif key == "description" and isinstance(value, str):
+                    config.description = value
+                elif key == "level" and isinstance(value, OptimizationLevel):
+                    config.level = value
+                elif key == "priority" and isinstance(value, OptimizationPriority):
+                    config.priority = value
+                elif key == "name" and isinstance(value, str):
+                    setattr(config, key, value)
 
             # 重新创建策略
             strategy_class = self._strategy_classes.get(config.optimization_type)

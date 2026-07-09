@@ -6,12 +6,30 @@
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
+
+
+class PathValidationInfo(TypedDict):
+    path: str
+    exists: bool
+    is_dir: bool | None
+    readable: bool | None
+    writable: bool | None
+
+
+class PathValidationResult(TypedDict):
+    valid: bool
+    errors: list[str]
+    warnings: list[str]
+    paths_checked: dict[str, PathValidationInfo]
+
+
+EnvironmentInfo = dict[str, str | bool]
 
 
 class PathManager:
@@ -275,7 +293,7 @@ class PathManager:
         base.mkdir(parents=True, exist_ok=True)
         return base
 
-    def validate_path_config(self) -> dict[str, Any]:
+    def validate_path_config(self) -> PathValidationResult:
         """验证路径配置的有效性
 
         Returns:
@@ -284,8 +302,8 @@ class PathManager:
         """
         errors: list[str] = []
         warnings: list[str] = []
-        paths_checked: dict[str, dict[str, Any]] = {}
-        validation_result: dict[str, Any] = {
+        paths_checked: dict[str, PathValidationInfo] = {}
+        validation_result: PathValidationResult = {
             "valid": True,
             "errors": errors,
             "warnings": warnings,
@@ -303,7 +321,7 @@ class PathManager:
         }
 
         for path_name, path_obj in critical_paths.items():
-            path_info = {
+            path_info: PathValidationInfo = {
                 "path": str(path_obj),
                 "exists": path_obj.exists(),
                 "is_dir": path_obj.is_dir() if path_obj.exists() else None,
@@ -383,7 +401,7 @@ class PathManager:
 
         return "\n".join(report_lines)
 
-    def get_environment_info(self) -> dict[str, Any]:
+    def get_environment_info(self) -> EnvironmentInfo:
         """获取环境信息"""
         return {
             "project_root": str(self._project_root),

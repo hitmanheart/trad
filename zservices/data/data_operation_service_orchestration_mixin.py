@@ -14,7 +14,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
-from typing import Any, Protocol, TypeGuard, cast
+from typing import TYPE_CHECKING, Protocol, TypeGuard, cast
 
 from zinfra.config.mongo_settings import (
     DEFAULT_MONGO_URI,
@@ -22,6 +22,9 @@ from zinfra.config.mongo_settings import (
     mongo_uri_from_env,
 )
 from zinfra.logging import get_logger
+
+if TYPE_CHECKING:
+    from zservices.data.gap_analysis.service import GapAnalysisService
 
 DATA_OPERATION_ORCHESTRATION_EXCEPTIONS = (
     RuntimeError,
@@ -82,7 +85,7 @@ class _AuditLoggerLike(Protocol):
         *,
         stage: str,
         event: str,
-        data: Mapping[str, object],
+        data: JsonDict,
         trace_id: str,
     ) -> None: ...
 
@@ -248,7 +251,7 @@ class DataOperationServiceOrchestrationMixin:
 
     def _log_unified_download_start(
         self,
-        audit_logger: Any,
+        audit_logger: _AuditLoggerLike,
         *,
         dry_run: bool,
         trace_id: str,
@@ -318,7 +321,7 @@ class DataOperationServiceOrchestrationMixin:
 
     def _log_unified_download_dry_run_completed(
         self,
-        audit_logger: Any,
+        audit_logger: _AuditLoggerLike,
         *,
         stock_result: JsonDict,
         fund_result: JsonDict,
@@ -366,7 +369,7 @@ class DataOperationServiceOrchestrationMixin:
 
     def _log_unified_download_execution_completed(
         self,
-        audit_logger: Any,
+        audit_logger: _AuditLoggerLike,
         *,
         result: JsonDict,
         stock_result: JsonDict,
@@ -402,7 +405,7 @@ class DataOperationServiceOrchestrationMixin:
             DataType.SHARE_CAPITAL.value,
         ]
 
-    def _log_gap_service_debug_state(self, gap_service: Any) -> None:
+    def _log_gap_service_debug_state(self, gap_service: GapAnalysisService) -> None:
         logger.info("🔍 [DEBUG] GapAnalysisService 初始化状态:")
         logger.info(f"   - is_initialized: {gap_service.is_initialized}")
         logger.info(f"   - is_started: {gap_service.is_started}")
@@ -414,7 +417,7 @@ class DataOperationServiceOrchestrationMixin:
     def _analyze_multi_type_gaps(
         self,
         *,
-        gap_service: Any,
+        gap_service: GapAnalysisService,
         data_types: list[str],
         stock_symbols: list[str],
         index_symbols: list[str],

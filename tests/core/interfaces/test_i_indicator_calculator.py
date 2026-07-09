@@ -4,22 +4,27 @@ Test technical indicator calculation interface definition and contract validatio
 """
 
 from abc import ABC
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import TypeAlias
 
 import numpy as np
 import pandas as pd
 import pytest
 
-from zcore.kernel.interfaces.indicator_calculator import IIndicatorCalculator
+from zcore.kernel.interfaces.indicator_calculator import (
+    IIndicatorCalculator,
+    IndicatorCalculatorFunc,
+    IndicatorConfigMap,
+    JsonDict,
+)
 
 IndicatorFrame: TypeAlias = pd.DataFrame
-IndicatorParams: TypeAlias = dict[str, int | float | str]
-IndicatorConfig: TypeAlias = dict[str, IndicatorParams]
-IndicatorInfo: TypeAlias = dict[str, str | IndicatorParams | Callable[..., IndicatorFrame]]
+IndicatorParams: TypeAlias = dict[str, object]
+IndicatorConfig: TypeAlias = IndicatorConfigMap
+IndicatorInfo: TypeAlias = JsonDict
 
 
-def _int_param(params: Mapping[str, int | float | str], name: str, default: int) -> int:
+def _int_param(params: Mapping[str, object], name: str, default: int) -> int:
     value = params.get(name, default)
     if not isinstance(value, int):
         raise TypeError(f"{name} must be int")
@@ -78,7 +83,7 @@ class MockIndicatorCalculator(IIndicatorCalculator):
         self,
         data: IndicatorFrame,
         indicator_name: str,
-        **params: int | float | str,
+        **params: object,
     ) -> IndicatorFrame:
         # Mock calculate single indicator
 
@@ -154,7 +159,7 @@ class MockIndicatorCalculator(IIndicatorCalculator):
     def register_indicator(
         self,
         name: str,
-        calculator_func: Callable[..., IndicatorFrame],
+        calculator_func: IndicatorCalculatorFunc,
         description: str = "",
         default_params: IndicatorParams | None = None,
     ) -> bool:
@@ -204,8 +209,8 @@ class MockIndicatorCalculator(IIndicatorCalculator):
 
         return True
 
-    def get_cache_stats(self) -> dict[str, int]:
-        return self._cache_stats.copy()
+    def get_cache_stats(self) -> JsonDict:
+        return dict(self._cache_stats)
 
     def _calculate_sma(
         self,

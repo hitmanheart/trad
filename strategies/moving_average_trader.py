@@ -4,7 +4,8 @@
 基于简单移动平均线交叉的交易策略实现
 """
 
-from typing import Any, SupportsFloat, SupportsIndex, SupportsInt
+from collections.abc import Mapping
+from typing import SupportsFloat, SupportsIndex, SupportsInt
 
 import pandas as pd
 
@@ -22,10 +23,13 @@ _MOVING_AVERAGE_DECISION_EXCEPTIONS = (
 )
 
 
+JsonDict = dict[str, object]
+
+
 class MovingAverageTrader(BaseTrader):
     """移动平均线交易策略类"""
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: Mapping[str, object] | None = None):
         """初始化移动平均线交易策略
 
         Args:
@@ -35,7 +39,7 @@ class MovingAverageTrader(BaseTrader):
                 - position_size: 仓位大小
 
         """
-        super().__init__(config)
+        super().__init__(dict(config) if config is not None else None)
 
         # 策略参数
         self.short_window = self._config_int("short_window", 5)
@@ -51,11 +55,11 @@ class MovingAverageTrader(BaseTrader):
     def _core_decision_logic(
         self,
         data: object,
-        market_data: Any = None,
-        portfolio: Any = None,
-        custom_params: dict[str, Any] | None = None,
+        market_data: object = None,
+        portfolio: object = None,
+        custom_params: dict[str, object] | None = None,
         context: dict[str, object] | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """核心决策逻辑：基于移动平均线交叉生成交易信号
 
         Args:
@@ -64,7 +68,7 @@ class MovingAverageTrader(BaseTrader):
             portfolio: 投资组合状态
 
         Returns:
-            Dict[str, Any]: 交易信号字典，包含:
+            JsonDict: 交易信号字典，包含:
                 - action: 交易动作 ('buy', 'sell', 'hold')
                 - position: 仓位比例
                 - confidence: 信心度 (0-1)
@@ -132,11 +136,11 @@ class MovingAverageTrader(BaseTrader):
                 "reason": f"策略执行异常: {e!s}",
             }
 
-    def get_strategy_status(self) -> dict[str, Any]:
+    def get_strategy_status(self) -> JsonDict:
         """获取策略状态
 
         Returns:
-            Dict[str, Any]: 策略状态信息
+            JsonDict: 策略状态信息
 
         """
         return {
@@ -167,7 +171,9 @@ class MovingAverageTrader(BaseTrader):
             return float(default)
 
 
-def create_moving_average_trader(config: dict[str, Any] | None = None) -> MovingAverageTrader:
+def create_moving_average_trader(
+    config: Mapping[str, object] | None = None,
+) -> MovingAverageTrader:
     """创建移动平均线交易策略实例的工厂函数
 
     Args:

@@ -9,10 +9,10 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex, TypedDict, cast
+from typing import Literal, Protocol, SupportsFloat, SupportsIndex, TypedDict, cast, overload
 
 import pandas as pd
 
@@ -76,19 +76,221 @@ class TeamArbitrationWeightPolicyComparePayload(TypedDict):
     facts_only: bool
 
 
-def _svc_helper(name: str) -> Callable[..., Any]:
+class _TradingPolicyTuningConfigLike(Protocol):
+    @property
+    def horizon_trading_days(self) -> int: ...
+
+    @property
+    def cash_shift_options(self) -> Sequence[float]: ...
+
+    @property
+    def turnover_scale_options(self) -> Sequence[float]: ...
+
+    @property
+    def entry_delta_shift_options(self) -> Sequence[float]: ...
+
+    @property
+    def drawdown_penalty(self) -> float: ...
+
+    @property
+    def turnover_penalty(self) -> float: ...
+
+    @property
+    def max_candidates(self) -> int: ...
+
+
+class _TradingPolicyTuningConfigCtor(Protocol):
+    def __call__(self, *, horizon_trading_days: int) -> _TradingPolicyTuningConfigLike: ...
+
+
+class _CalendarResultLike(Protocol):
+    @property
+    def source(self) -> object: ...
+
+    @property
+    def cache_hit(self) -> bool: ...
+
+    @property
+    def error_message(self) -> object: ...
+
+    @property
+    def trading_days(self) -> object: ...
+
+
+class _CalendarServiceLike(Protocol):
+    def get_trading_days(self, *, start_date: str, end_date: str) -> _CalendarResultLike: ...
+
+
+class _ResolvedCostModelLike(Protocol):
+    @property
+    def commission(self) -> float: ...
+
+    @property
+    def slippage(self) -> float: ...
+
+    @property
+    def source(self) -> str: ...
+
+
+@overload
+def _svc_helper(name: Literal["_try_parse_iso_date"]) -> Callable[[object], date | None]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_utc_now_iso"]) -> Callable[[], str]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_list_plan_days"]) -> Callable[[Path], list[date]]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_try_read_json_dict"]) -> Callable[[Path], JsonDict | None]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_load_account_epoch"]) -> Callable[..., JsonDict]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_resolve_epoch_reset_day"]) -> Callable[[Mapping[str, object] | None], str | None]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_dedup_keep_order"]) -> Callable[[Iterable[str]], list[str]]: ...
+
+
+@overload
+def _svc_helper(
+    name: Literal["_plan_path_for", "_governed_plan_path_for", "_held_add_experiment_plan_path_for"],
+) -> Callable[..., Path]: ...
+
+
+@overload
+def _svc_helper(
+    name: Literal["_extract_signals_list", "_extract_orders_list"],
+) -> Callable[[Mapping[str, object]], JsonRows]: ...
+
+
+@overload
+def _svc_helper(
+    name: Literal["_signals_to_engine_format", "_build_equal_weight_signals"],
+) -> Callable[..., JsonRows]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_load_cash_events_by_date"]) -> Callable[..., dict[str, JsonRows]]: ...
+
+
+@overload
+def _svc_helper(
+    name: Literal[
+        "_resolve_window_end_day_from_plan_dirs",
+    ],
+) -> Callable[..., tuple[date, JsonDict]]: ...
+
+
+@overload
+def _svc_helper(
+    name: Literal["_expand_replay_signals_with_zero_targets"],
+) -> Callable[..., tuple[JsonRows, set[str]]]: ...
+
+
+@overload
+def _svc_helper(
+    name: Literal["_filter_universe_for_calendar_alignment"],
+) -> Callable[..., tuple[list[str], JsonRows]]: ...
+
+
+@overload
+def _svc_helper(
+    name: Literal["_get_ssot_default_cost_model", "_resolve_cost_model_for_report"],
+) -> Callable[..., _ResolvedCostModelLike]: ...
+
+
+@overload
+def _svc_helper(name: Literal["get_calendar_service"]) -> Callable[[], _CalendarServiceLike]: ...
+
+
+@overload
+def _svc_helper(name: Literal["TradingPolicyTuningConfig"]) -> _TradingPolicyTuningConfigCtor: ...
+
+
+@overload
+def _svc_helper(name: Literal["ReplaySignalsStrategy"]) -> Callable[..., object]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_run_backtest_via_unified"]) -> Callable[..., object]: ...
+
+
+@overload
+def _svc_helper(
+    name: Literal[
+        "_cleanup_history",
+        "_cleanup_paper_history",
+        "_safe_write_json",
+    ],
+) -> Callable[..., None]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_avg_nav"]) -> Callable[[Sequence[Mapping[str, object]]], float | None]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_compute_index_baseline_metrics"]) -> Callable[..., JsonDict | None]: ...
+
+
+@overload
+def _svc_helper(name: Literal["_extract_trader_evidence"]) -> Callable[[Mapping[str, object]], JsonDict | None]: ...
+
+
+@overload
+def _svc_helper(
+    name: Literal[
+        "_append_paper_trade_fills_to_account_ledger",
+        "_build_execution_day_owner_snapshots",
+        "_build_execution_snapshot",
+        "_build_official_order_based_paper_replay",
+        "_build_paper_fill_source_context",
+        "_build_plan_fs_diagnostics",
+        "_build_policy_override_from_base",
+        "_build_rolling_20d_profitability_from_daily_returns",
+        "_build_trader_plan_export_history_diagnostics",
+        "_build_window_end_plan_diagnostics_snapshot",
+        "_build_window_end_plan_input_consistency_snapshot",
+        "_compute_periodic_return_summaries_from_portfolio_history",
+        "_extract_engine_facts",
+        "_extract_execution_diagnostics",
+        "_try_load_trading_policy_config_ssot",
+    ],
+) -> Callable[..., JsonDict]: ...
+
+
+@overload
+def _svc_helper(name: str) -> Callable[..., object]: ...
+
+
+def _svc_helper(name: str) -> Callable[..., object]:
     helper = getattr(svc, str(name))
     if not callable(helper):
         raise TypeError(f"service helper is not callable: {name}")
-    return cast(Callable[..., Any], helper)
+    return cast(Callable[..., object], helper)
 
 
 def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
+
+
+def _json_rows_or_empty(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [dict(row) for row in value if isinstance(row, dict)]
 
 
 def _normalize_pandera_strictness(strictness: str | None) -> str:
@@ -571,7 +773,7 @@ def generate_paper_trading_last_report(
         out["window_start"] = window_start
         out["epoch"] = {"epoch_id": epoch.get("epoch_id"), "reset_day": reset_day}
         try:
-            ic = float(epoch.get("initial_capital") or 0.0)
+            ic = _safe_float_for_snapshot_seed(epoch.get("initial_capital"))
         except (TypeError, ValueError, OverflowError):
             ic = 0.0
         if ic > 0.0:
@@ -758,7 +960,7 @@ def generate_paper_trading_last_report(
         for d in days2:
             for ev in cash_events_by_date.get(d, []) if cash_events_by_date else []:
                 typ = str(ev.get("type") or "").strip().lower()
-                amt = float(ev.get("amount") or 0.0)
+                amt = _safe_float_for_snapshot_seed(ev.get("amount"))
                 if amt <= 0.0:
                     continue
                 cash = cash + amt if typ == "deposit" else cash - amt
@@ -907,9 +1109,9 @@ def generate_paper_trading_last_report(
             days=list(days2),
             initial_capital=_safe_float_for_snapshot_seed(inputs.get("initial_capital")),
         )
-        portfolio_history = replay.get("portfolio_history") if isinstance(replay.get("portfolio_history"), list) else []
-        trade_history = replay.get("trade_history") if isinstance(replay.get("trade_history"), list) else []
-        order_history = replay.get("order_history") if isinstance(replay.get("order_history"), list) else []
+        portfolio_history = _json_rows_or_empty(replay.get("portfolio_history"))
+        trade_history = _json_rows_or_empty(replay.get("trade_history"))
+        order_history = _json_rows_or_empty(replay.get("order_history"))
         result_raw = {
             "start_date": str(window_start),
             "end_date": str(window_end2),
@@ -930,8 +1132,8 @@ def generate_paper_trading_last_report(
             "order_history": order_history,
             "facts_only": True,
             "replay_mode": "official_order_based_v1",
-            "blocked_order_count": int(replay.get("blocked_order_count") or 0),
-            "blocked_orders_preview": list(replay.get("blocked_orders") or [])[:10],
+            "blocked_order_count": _int_or_zero(replay.get("blocked_order_count")),
+            "blocked_orders_preview": _list_or_empty(replay.get("blocked_orders"))[:10],
         }
         out["result"] = result_payload
     else:
@@ -971,7 +1173,7 @@ def generate_paper_trading_last_report(
             from zinfra.utils.offline_mode import enforce_offline_env
 
             with enforce_offline_env(reason="paper_trading_replay", enabled=True):
-                res = _svc_helper("_run_backtest_via_unified")(
+                backtest_res = _svc_helper("_run_backtest_via_unified")(
                     ue,
                     config=cfg,
                     strategy_instance=_svc_helper("ReplaySignalsStrategy")(
@@ -1002,14 +1204,14 @@ def generate_paper_trading_last_report(
                 _svc_helper("_safe_write_json")(svc.PAPER_OUT_LAST, out)
             return out
 
-        portfolio_history = res.portfolio_history if isinstance(getattr(res, "portfolio_history", None), list) else []
-        trade_history = res.trade_history if isinstance(getattr(res, "trade_history", None), list) else []
-        ef = _svc_helper("_extract_engine_facts")(res)
+        portfolio_history = _json_rows_or_empty(getattr(backtest_res, "portfolio_history", None))
+        trade_history = _json_rows_or_empty(getattr(backtest_res, "trade_history", None))
+        ef = _svc_helper("_extract_engine_facts")(backtest_res)
         oh = ef.get("order_history")
-        order_history = oh if isinstance(oh, list) else []
+        order_history = _json_rows_or_empty(oh)
         result_raw = {
-            "start_date": getattr(res, "start_date", "") or ef.get("start_date") or str(window_start),
-            "end_date": getattr(res, "end_date", "") or ef.get("end_date") or str(window_end2),
+            "start_date": getattr(backtest_res, "start_date", "") or ef.get("start_date") or str(window_start),
+            "end_date": getattr(backtest_res, "end_date", "") or ef.get("end_date") or str(window_end2),
             "daily_returns": ef.get("daily_returns"),
         }
         execution_diagnostics_source = {
@@ -1021,7 +1223,7 @@ def generate_paper_trading_last_report(
         out["status"] = "partial_data" if dropped else "ok"
         result_payload = {
             "raw": result_raw,
-            "metrics_basic": compute_basic_metrics(res),
+            "metrics_basic": compute_basic_metrics(backtest_res),
             "portfolio_history": portfolio_history,
             "trade_history": trade_history,
             "order_history": order_history,
@@ -1258,7 +1460,7 @@ def generate_trading_plan_offline_evaluation_report(
         else:
             days = [d for d in days_all if d <= wed]
             window_end_day = wed
-            window_end_resolution = {
+            window_end_resolution: JsonDict = {
                 "requested_window_end": str(window_end),
                 "resolved_window_end_day": wed.isoformat(),
                 "reason": "requested_day_exists",
@@ -1896,7 +2098,7 @@ def generate_trading_policy_tuning_report(
     horizon_trading_days: int = 60,
     window_end: str | None = None,
     write: bool = True,
-    tuning: Any | None = None,
+    tuning: _TradingPolicyTuningConfigLike | None = None,
 ) -> JsonDict:
     """Generate a facts-only TradingPolicy tuning report (composite score grid scan).
 
@@ -1907,9 +2109,8 @@ def generate_trading_policy_tuning_report(
     if not days:
         raise RuntimeError(f"No plan day directories found under: {plan_root_path}")
 
-    cfg_t = tuning or _svc_helper("TradingPolicyTuningConfig")(
-        horizon_trading_days=int(horizon_trading_days)
-    )
+    tuning_config_ctor = _svc_helper("TradingPolicyTuningConfig")
+    cfg_t = tuning or tuning_config_ctor(horizon_trading_days=int(horizon_trading_days))
     hz = int(cfg_t.horizon_trading_days)
 
     # Optional override for batch analysis (fix-RL-1 Phase 1.6):
@@ -2122,7 +2323,7 @@ def generate_trading_policy_tuning_report(
             from zinfra.utils.offline_mode import enforce_offline_env
 
             with enforce_offline_env(reason="trading_policy_tuning", enabled=True):
-                res = _svc_helper("_run_backtest_via_unified")(
+                backtest_res = _svc_helper("_run_backtest_via_unified")(
                     ue,
                     config=eval_cfg,
                     strategy_instance=svc.ReplaySignalsWithTradingPolicyStrategy(
@@ -2141,18 +2342,18 @@ def generate_trading_policy_tuning_report(
             results.append(error_row)
             continue
 
-        portfolio_history = res.portfolio_history if isinstance(getattr(res, "portfolio_history", None), list) else []
+        portfolio_history = _json_rows_or_empty(getattr(backtest_res, "portfolio_history", None))
 
-        metrics = compute_basic_metrics(res)
+        metrics = compute_basic_metrics(backtest_res)
         exec_diag = _svc_helper("_extract_execution_diagnostics")(
-            result=res,
+            result=backtest_res,
             signals_by_date=signals_by_date,
             window_end=window_end,
         )
         avg_nav = _svc_helper("_avg_nav")(portfolio_history) or 0.0
         turnover = 0.0
         try:
-            cost_obj = exec_diag.get("cost") if isinstance(exec_diag.get("cost"), dict) else {}
+            cost_obj = _dict_or_empty(exec_diag.get("cost"))
             turnover = _safe_float_for_snapshot_seed(cost_obj.get("turnover"))
         except (AttributeError, TypeError, ValueError, OverflowError):
             turnover = 0.0

@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import queue
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 import pandas as pd
 
@@ -33,6 +34,12 @@ class SignalEventLike(Protocol):
     symbol: str
     quantity: float
     price: float
+
+
+def _number_or_none(value: object) -> float | None:
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
 
 
 class MarketData:
@@ -172,7 +179,7 @@ class Portfolio:
     # ---------- 价格相关 ----------
     def update_market_value(
         self,
-        market_data: dict[str, Any],
+        market_data: Mapping[str, object],
         price_field: str = "close",
         from_snapshot: bool = True,
     ) -> None:
@@ -188,13 +195,18 @@ class Portfolio:
                 continue
             if from_snapshot:
                 info = market_data[asset_id]
-                price = info.get(price_field) if isinstance(info, dict) else None
+                price = info.get(price_field) if isinstance(info, Mapping) else None
                 if price is None:
                     continue
-                self.holdings_value += price * quantity
+                numeric_price = _number_or_none(price)
+                if numeric_price is None:
+                    continue
+                self.holdings_value += numeric_price * quantity
             else:
-                price = market_data[asset_id]
-                self.holdings_value += price * quantity
+                numeric_price = _number_or_none(market_data[asset_id])
+                if numeric_price is None:
+                    continue
+                self.holdings_value += numeric_price * quantity
 
 
 __all__ = [

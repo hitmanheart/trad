@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from zservices.preflight.formal_evidence_summary_core_compacts import (
     _extract_trader_final_score,
@@ -966,7 +966,7 @@ def build_upstream_selection_repair_priority_summary(rootcause: Mapping[str, obj
 
 def _build_selector_capability_top_weaknesses(
     *,
-    priority_rows: list[Any],
+    priority_rows: list[object],
     per_trader: Mapping[str, object],
 ) -> list[JsonDict]:
     top_weaknesses: list[JsonDict] = []
@@ -1281,7 +1281,7 @@ def _build_step_c_field_matrix_for_overview(
     }
 
 
-def _build_rl_step_c_system_review_compact(raw: Any) -> JsonDict | None:
+def _build_rl_step_c_system_review_compact(raw: object) -> JsonDict | None:
     if not isinstance(raw, dict):
         return None
     local_shadow = _as_dict(raw.get("local_shadow"))

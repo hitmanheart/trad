@@ -8,9 +8,9 @@
 """
 
 import os
+from collections.abc import Mapping
 from datetime import datetime
 from types import ModuleType
-from typing import Any
 
 pd: ModuleType | None
 try:
@@ -29,6 +29,18 @@ from zinfra.logging.log_config import get_logger
 from zinfra.persistence.data_validation_framework import DataValidationFramework
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _mapping_or_none(value: object) -> Mapping[str, object] | None:
+    return value if isinstance(value, Mapping) else None
+
+
+def _number_or_none(value: object) -> float | None:
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
 
 
 class DataIntegrityService:
@@ -46,7 +58,7 @@ class DataIntegrityService:
         self._gap_analysis_provider = gap_analysis_provider
         self.validation_framework = DataValidationFramework()
         self._data_validator = None  # 延迟初始化
-        self.default_config = {
+        self.default_config: JsonDict = {
             "small_file_threshold": 100,  # 小文件大小阈值(字节)
             "data_quality_threshold": 0.8,  # 数据质量阈值
             "missing_data_threshold": 0.1,  # 缺失数据阈值
@@ -76,7 +88,7 @@ class DataIntegrityService:
         data_type: str,
         level: IntegrityLevel = IntegrityLevel.BASIC,
         data_dir: str | None = None,
-        validation_rules: dict[str, Any] | None = None,
+        validation_rules: Mapping[str, object] | None = None,
     ) -> IntegrityReport:
         """检查数据完整性
 
@@ -91,11 +103,12 @@ class DataIntegrityService:
             IntegrityReport: 完整性检查报告
 
         """
-        issues = []
-        validation_results: dict[str, Any] = {"rules_applied": [], "issues": []}
+        issues: list[IntegrityIssue] = []
+        rules_applied: list[str] = []
+        validation_issues: JsonRows = []
 
         if validation_rules:
-            validation_results["rules_applied"] = list(validation_rules.keys())
+            rules_applied = list(validation_rules.keys())
 
         for symbol in symbols:
             symbol_files = self._get_symbol_files(symbol, data_dir)
@@ -162,11 +175,15 @@ class DataIntegrityService:
 
                         # 应用自定义验证规则（如果提供）
                         if validation_rules:
-                            symbol_results: list[dict[str, Any]] = []
-                            price_rule = validation_rules.get("price_range")
+                            symbol_results: JsonRows = []
+                            price_rule = _mapping_or_none(validation_rules.get("price_range"))
                             if price_rule and "close" in df.columns:
-                                min_price = price_rule.get("min", float("-inf"))
-                                max_price = price_rule.get("max", float("inf"))
+                                min_price = _number_or_none(price_rule.get("min"))
+                                max_price = _number_or_none(price_rule.get("max"))
+                                if min_price is None:
+                                    min_price = float("-inf")
+                                if max_price is None:
+                                    max_price = float("inf")
                                 out_of_range = df[
                                     (df["close"] < min_price) | (df["close"] > max_price)
                                 ]
@@ -181,8 +198,8 @@ class DataIntegrityService:
                                     )
 
                             volume_rule = validation_rules.get("volume_threshold")
-                            if volume_rule is not None and "volume" in df.columns:
-                                threshold = volume_rule
+                            threshold = _number_or_none(volume_rule)
+                            if threshold is not None and "volume" in df.columns:
                                 below_threshold = df[df["volume"] < threshold]
                                 if not below_threshold.empty:
                                     symbol_results.append(
@@ -195,14 +212,12 @@ class DataIntegrityService:
                                     )
 
                             if symbol_results:
-                                validation_results["issues"].append(
-                                    {"symbol": symbol, "results": symbol_results}
-                                )
+                                validation_issues.append({"symbol": symbol, "results": symbol_results})
                     else:
                         # 如果pandas不可用，跳过数据验证
                         logger.warning("pandas not available, skipping data validation")
                         if validation_rules:
-                            validation_results["issues"].append(
+                            validation_issues.append(
                                 {"symbol": symbol, "results": "validation_skipped_no_pandas"}
                             )
 
@@ -221,6 +236,11 @@ class DataIntegrityService:
                             details={"file_path": file_path},
                         )
                     )
+
+        validation_results: JsonDict = {
+            "rules_applied": rules_applied,
+            "issues": validation_issues,
+        }
 
         return IntegrityReport(
             timestamp=datetime.now(),
@@ -248,7 +268,7 @@ class DataIntegrityService:
         data_type: str = "stock",
         level: IntegrityLevel = IntegrityLevel.BASIC,
         data_dir: str | None = None,
-        validation_rules: dict[str, Any] | None = None,
+        validation_rules: Mapping[str, object] | None = None,
     ) -> IntegrityReport:
         """检查数据完整性（兼容方法）
 

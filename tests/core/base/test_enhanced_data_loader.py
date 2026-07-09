@@ -5,10 +5,10 @@ This module tests `zinfra.base.enhanced_data_loader.EnhancedDataLoader`.
 """
 
 import unittest
+from collections.abc import Mapping
 from inspect import signature
 from logging import Logger
 from pathlib import Path
-from typing import Any
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -22,7 +22,7 @@ class ConcreteEnhancedDataLoader(EnhancedDataLoader):
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: object | None = None,
         logger: Logger | None = None,
     ) -> None:
@@ -62,7 +62,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
 
     def setUp(self) -> None:
         """Set up test environment"""
-        self.config: dict[str, Any] = {
+        self.config: dict[str, object] = {
             "cache_enabled": True,
             "cache_ttl_hours": 24,
             "max_retries": 3,
@@ -99,13 +99,29 @@ class TestEnhancedDataLoader(unittest.TestCase):
 
     def test_enhanced_data_loader_keeps_object_payload_contract(self) -> None:
         """Test open loaded payload contract does not regress to Any."""
+        init_sig = signature(EnhancedDataLoader.__init__)
+        config_property = vars(EnhancedDataLoader)["config"]
+        self.assertIsInstance(config_property, property)
+        assert isinstance(config_property, property)
+        config_getter = config_property.fget
+        assert config_getter is not None
+        config_sig = signature(config_getter)
+        get_info_sig = signature(EnhancedDataLoader.get_info)
+        update_config_sig = signature(EnhancedDataLoader.update_config)
         load_sig = signature(EnhancedDataLoader.load)
         reload_sig = signature(EnhancedDataLoader.reload)
         load_data_sig = signature(EnhancedDataLoader._load_data)
         load_with_retry_sig = signature(EnhancedDataLoader._load_with_retry)
         validate_sig = signature(EnhancedDataLoader._validate_data)
         custom_validate_sig = signature(EnhancedDataLoader._custom_validate_data)
+        cache_key_sig = signature(EnhancedDataLoader._generate_cache_key)
+        config_type = dict[str, object]
+        mapping_type = Mapping[str, object]
 
+        self.assertEqual(init_sig.parameters["config"].annotation, mapping_type | None)
+        self.assertEqual(config_sig.return_annotation, config_type)
+        self.assertEqual(get_info_sig.return_annotation, config_type)
+        self.assertEqual(update_config_sig.parameters["config"].annotation, mapping_type)
         self.assertIs(load_sig.parameters["kwargs"].annotation, object)
         self.assertIs(load_sig.return_annotation, object)
         self.assertIs(reload_sig.parameters["kwargs"].annotation, object)
@@ -116,6 +132,7 @@ class TestEnhancedDataLoader(unittest.TestCase):
         self.assertIs(load_with_retry_sig.return_annotation, object)
         self.assertIs(validate_sig.parameters["data"].annotation, object)
         self.assertIs(custom_validate_sig.parameters["data"].annotation, object)
+        self.assertEqual(cache_key_sig.parameters["kwargs"].annotation, mapping_type)
 
     def test_abstract_class_cannot_be_instantiated(self) -> None:
         """Test abstract class cannot be instantiated directly"""

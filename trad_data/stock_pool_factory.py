@@ -7,7 +7,7 @@
 
 import logging
 from threading import Lock
-from typing import Any
+from typing import TypedDict
 
 from config.unified_config_v2 import get_data_source_config
 from trad_data.loader.data_loader import DataLoader
@@ -22,6 +22,12 @@ STOCK_POOL_FACTORY_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+class StockPoolFactoryStatus(TypedDict):
+    stock_pool_manager_created: bool
+    data_loader_created: bool
+    factory_initialized: bool
 
 
 def _require_data_loader(value: object) -> DataLoader:
@@ -210,7 +216,7 @@ class StockPoolManagerFactory:
             self._data_loader = None
             self.logger.info("StockPoolManagerFactory 状态已重置")
 
-    def get_status(self) -> dict[str, Any]:
+    def get_status(self) -> StockPoolFactoryStatus:
         """获取工厂状态信息
 
         Returns:

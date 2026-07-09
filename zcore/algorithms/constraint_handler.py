@@ -3,9 +3,32 @@
 确保进化过程中生成的策略满足业务约束,包括风险约束、仓位约束和交易频率约束。
 """
 
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict
 
 import numpy as np
+
+JsonDict = dict[str, object]
+NumericMetrics = Mapping[str, float]
+
+
+class ViolationRecord(TypedDict):
+    violations: list[str]
+    details: JsonDict
+    metrics: JsonDict
+    params: JsonDict | None
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int | float):
+        return float(value)
+    return default
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
 
 
 class ConstraintHandler:
@@ -25,7 +48,7 @@ class ConstraintHandler:
 
     def __init__(
         self,
-        constraints: dict[str, Any] | None = None,
+        constraints: Mapping[str, float] | None = None,
         use_repair: bool = True,
         violation_penalty: float = 0.5,
     ) -> None:
@@ -49,7 +72,7 @@ class ConstraintHandler:
         self.violation_penalty = violation_penalty
 
         # 默认约束
-        default_constraints = {
+        default_constraints: dict[str, float] = {
             "max_drawdown": 0.25,  # 最大回撤25%
             "max_position_size": 0.30,  # 单仓位30%
             "max_concentration": 0.50,  # 前5大持仓50%
@@ -60,16 +83,16 @@ class ConstraintHandler:
             "var_95_threshold": -0.10,  # VaR 95% > -10%
         }
 
-        self.constraints = {**default_constraints, **(constraints or {})}
+        self.constraints: dict[str, float] = {**default_constraints, **(constraints or {})}
 
         # 违规记录
-        self.violation_history: list[dict[str, Any]] = []
+        self.violation_history: list[ViolationRecord] = []
 
     def is_valid(
         self,
-        strategy_metrics: dict[str, Any],
-        strategy_params: dict[str, Any] | None = None,
-    ) -> tuple[bool, list[str], dict[str, Any]]:
+        strategy_metrics: NumericMetrics,
+        strategy_params: NumericMetrics | None = None,
+    ) -> tuple[bool, list[str], JsonDict]:
         """检查策略是否满足约束.
 
         Args:
@@ -91,11 +114,11 @@ class ConstraintHandler:
                 - details: 详细违规信息
 
         """
-        violations = []
-        details = {}
+        violations: list[str] = []
+        details: JsonDict = {}
 
         # 1. 风险约束检查
-        max_drawdown = strategy_metrics.get("max_drawdown", 0)
+        max_drawdown = strategy_metrics.get("max_drawdown", 0.0)
         if max_drawdown > self.constraints["max_drawdown"]:
             violations.append("max_drawdown_exceeded")
             details["max_drawdown"] = {
@@ -104,7 +127,7 @@ class ConstraintHandler:
                 "excess": max_drawdown - self.constraints["max_drawdown"],
             }
 
-        sharpe_ratio = strategy_metrics.get("sharpe_ratio", 0)
+        sharpe_ratio = strategy_metrics.get("sharpe_ratio", 0.0)
         if sharpe_ratio < self.constraints["min_sharpe_ratio"]:
             violations.append("sharpe_ratio_too_low")
             details["sharpe_ratio"] = {
@@ -113,7 +136,7 @@ class ConstraintHandler:
                 "deficit": self.constraints["min_sharpe_ratio"] - sharpe_ratio,
             }
 
-        var_95 = strategy_metrics.get("var_95", 0)
+        var_95 = strategy_metrics.get("var_95", 0.0)
         if var_95 < self.constraints["var_95_threshold"]:
             violations.append("var_95_exceeded")
             details["var_95"] = {
@@ -123,7 +146,7 @@ class ConstraintHandler:
             }
 
         # 2. 收益约束检查
-        annualized_return = strategy_metrics.get("annualized_return", 0)
+        annualized_return = strategy_metrics.get("annualized_return", 0.0)
         if annualized_return < self.constraints["min_annualized_return"]:
             violations.append("return_too_low")
             details["annualized_return"] = {
@@ -134,7 +157,7 @@ class ConstraintHandler:
 
         # 3. 仓位约束检查 (如果提供了策略参数)
         if strategy_params:
-            position_size = strategy_params.get("position_size", 0)
+            position_size = strategy_params.get("position_size", 0.0)
             if position_size > self.constraints["max_position_size"]:
                 violations.append("position_size_exceeded")
                 details["position_size"] = {
@@ -143,7 +166,7 @@ class ConstraintHandler:
                     "excess": position_size - self.constraints["max_position_size"],
                 }
 
-            concentration = strategy_params.get("concentration", 0)
+            concentration = strategy_params.get("concentration", 0.0)
             if concentration > self.constraints["max_concentration"]:
                 violations.append("concentration_exceeded")
                 details["concentration"] = {
@@ -153,7 +176,7 @@ class ConstraintHandler:
                 }
 
         # 4. 交易频率约束检查
-        turnover_rate = strategy_metrics.get("turnover_rate", 0)
+        turnover_rate = strategy_metrics.get("turnover_rate", 0.0)
         if turnover_rate > self.constraints["max_turnover"]:
             violations.append("turnover_exceeded")
             details["turnover_rate"] = {
@@ -177,8 +200,8 @@ class ConstraintHandler:
                 {
                     "violations": violations,
                     "details": details,
-                    "metrics": strategy_metrics.copy(),
-                    "params": strategy_params.copy() if strategy_params else None,
+                    "metrics": dict(strategy_metrics),
+                    "params": dict(strategy_params) if strategy_params else None,
                 }
             )
 
@@ -188,10 +211,10 @@ class ConstraintHandler:
 
     def repair_strategy(
         self,
-        strategy_params: dict[str, Any],
+        strategy_params: JsonDict,
         violations: list[str],
-        details: dict[str, Any],
-    ) -> tuple[dict[str, Any], bool]:
+        details: Mapping[str, object],
+    ) -> tuple[JsonDict, bool]:
         """修复违反约束的策略参数.
 
         注意: 只能修复参数相关的违规 (仓位、集中度等)
@@ -239,7 +262,7 @@ class ConstraintHandler:
         self,
         original_fitness: float,
         violations: list[str],
-        details: dict[str, Any],
+        details: Mapping[str, object],
     ) -> float:
         """计算惩罚后的适应度.
 
@@ -267,18 +290,22 @@ class ConstraintHandler:
             if violation not in details:
                 continue
 
-            violation_detail = details[violation]
+            violation_detail = _mapping_or_empty(details[violation])
 
             if "excess" in violation_detail:
                 # 超限类违规: excess / limit
-                if "limit" in violation_detail and violation_detail["limit"] > 0:
-                    severity = violation_detail["excess"] / violation_detail["limit"]
+                limit = _float_or_default(violation_detail.get("limit"))
+                if limit > 0:
+                    severity = _float_or_default(violation_detail.get("excess")) / limit
                 else:
                     severity = 1.0
             elif "deficit" in violation_detail:
                 # 不足类违规: deficit / min_required
-                if "min_required" in violation_detail and violation_detail["min_required"] > 0:
-                    severity = violation_detail["deficit"] / abs(violation_detail["min_required"])
+                min_required = _float_or_default(violation_detail.get("min_required"))
+                if min_required > 0:
+                    severity = _float_or_default(violation_detail.get("deficit")) / abs(
+                        min_required
+                    )
                 else:
                     severity = 1.0
             else:
@@ -290,7 +317,7 @@ class ConstraintHandler:
             return original_fitness
 
         # 计算平均严重程度
-        avg_severity = np.mean(severity_scores)
+        avg_severity = float(np.mean(severity_scores))
 
         # 根据严重程度计算惩罚系数
         # severity = 0: penalty_factor = 1.0 (无惩罚)
@@ -302,7 +329,7 @@ class ConstraintHandler:
 
         return float(penalized_fitness)
 
-    def get_violation_summary(self) -> dict[str, Any]:
+    def get_violation_summary(self) -> JsonDict:
         """获取违规统计摘要.
 
         Returns:
@@ -351,16 +378,16 @@ class ConstraintHandler:
         """重置违规历史记录."""
         self.violation_history = []
 
-    def get_violation_history(self) -> list[dict[str, Any]]:
+    def get_violation_history(self) -> list[ViolationRecord]:
         """获取完整的违规历史记录.
 
         Returns:
             历史记录列表
 
         """
-        return self.violation_history.copy()
+        return list(self.violation_history)
 
-    def update_constraints(self, new_constraints: dict[str, Any]) -> None:
+    def update_constraints(self, new_constraints: Mapping[str, float]) -> None:
         """更新约束配置.
 
         Args:

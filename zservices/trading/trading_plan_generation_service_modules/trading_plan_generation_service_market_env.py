@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import pandas as pd
 
@@ -30,11 +30,37 @@ JsonDict = dict[str, object]
 
 
 class _UnifiedDataManagerGetter(Protocol):
-    def __call__(self) -> Any: ...
+    def __call__(self) -> "_UnifiedDataManagerLike": ...
+
+
+class _UnifiedDataManagerLike(Protocol):
+    def load_index_data(
+        self,
+        symbol: str,
+        *,
+        start_date: str,
+        end_date: str,
+        with_indicators: bool,
+    ) -> pd.DataFrame | None: ...
 
 
 class _MarketEnvJudge(Protocol):
-    def judge_market_state(self, *, index_data: Any) -> Any: ...
+    def judge_market_state(self, *, index_data: pd.DataFrame) -> "_MarketEnvStateLike": ...
+
+
+class _MarketEnvEnumLike(Protocol):
+    @property
+    def value(self) -> object: ...
+
+
+class _MarketEnvStateLike(Protocol):
+    probability_distribution: Mapping[object, object]
+    volatility_state: _MarketEnvEnumLike
+    trend_direction: _MarketEnvEnumLike
+    trend_strength: object
+    legacy_cross_axis_confidence: object
+    model_version: object
+    processing_time_ms: object
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -135,7 +161,7 @@ def _try_get_market_env_evidence(
     """Get MarketEnvJudge evidence using local index SSOT only (facts/evidence only)."""
     import zservices.trading.trading_plan_generation_service as svc
 
-    _get_unified_data_manager: _UnifiedDataManagerGetter = svc.get_unified_data_manager
+    _get_unified_data_manager = cast(_UnifiedDataManagerGetter, svc.get_unified_data_manager)
     _date_minus_days = svc.date_minus_days
     _load_active_market_env_daily_fact = svc.load_active_market_env_daily_fact
     _try_extract_df_max_date_yyyymmdd = svc.try_extract_df_max_date_yyyymmdd
@@ -157,7 +183,7 @@ def _try_get_market_env_evidence(
             or cached_row.get("market_env_probability_distribution")
             or cached_row.get("probability_distribution")
         )
-        axis_read = build_market_env_axis_probability_read(probability_distribution)
+        axis_read = build_market_env_axis_probability_read(cast(Mapping[object, object], probability_distribution))
         out.update(
             {
                 "status": "success",
@@ -166,50 +192,54 @@ def _try_get_market_env_evidence(
                 "start_date": str(as_of_date),
                 "end_date": str(cached_row.get("trade_date") or as_of_date),
                 "probability_market_top1": str(axis_read.get("probability_market_top1") or ""),
-                "probability_market_top1_probability": float(
-                    axis_read.get("probability_market_top1_probability") or 0.0
+                "probability_market_top1_probability": _float_or_default(
+                    axis_read.get("probability_market_top1_probability"), 0.0
                 ),
-                "probability_market_top2_margin": float(axis_read.get("probability_market_top2_margin") or 0.0),
+                "probability_market_top2_margin": _float_or_default(
+                    axis_read.get("probability_market_top2_margin"), 0.0
+                ),
                 "probability_market_top2_margin_scope": str(
                     axis_read.get("probability_market_top2_margin_scope") or ""
                 ),
                 "probability_direction_top1": str(axis_read.get("probability_direction_top1") or ""),
-                "probability_direction_top1_probability": float(
-                    axis_read.get("probability_direction_top1_probability") or 0.0
+                "probability_direction_top1_probability": _float_or_default(
+                    axis_read.get("probability_direction_top1_probability"), 0.0
                 ),
-                "probability_direction_confidence": float(
-                    axis_read.get("probability_direction_confidence") or 0.0
+                "probability_direction_confidence": _float_or_default(
+                    axis_read.get("probability_direction_confidence"), 0.0
                 ),
-                "probability_direction_top2_margin": float(
-                    axis_read.get("probability_direction_top2_margin") or 0.0
+                "probability_direction_top2_margin": _float_or_default(
+                    axis_read.get("probability_direction_top2_margin"), 0.0
                 ),
                 "probability_volatility_top1": str(axis_read.get("probability_volatility_top1") or ""),
-                "probability_volatility_top1_probability": float(
-                    axis_read.get("probability_volatility_top1_probability") or 0.0
+                "probability_volatility_top1_probability": _float_or_default(
+                    axis_read.get("probability_volatility_top1_probability"), 0.0
                 ),
-                "probability_volatility_confidence": float(
-                    axis_read.get("probability_volatility_confidence") or 0.0
+                "probability_volatility_confidence": _float_or_default(
+                    axis_read.get("probability_volatility_confidence"), 0.0
                 ),
-                "probability_volatility_top2_margin": float(
-                    axis_read.get("probability_volatility_top2_margin") or 0.0
+                "probability_volatility_top2_margin": _float_or_default(
+                    axis_read.get("probability_volatility_top2_margin"), 0.0
                 ),
                 "probability_combined_state": str(axis_read.get("probability_combined_state") or ""),
-                "probability_combined_confidence": float(
-                    axis_read.get("probability_combined_confidence") or 0.0
+                "probability_combined_confidence": _float_or_default(
+                    axis_read.get("probability_combined_confidence"), 0.0
                 ),
-                "probability_combined_margin": float(axis_read.get("probability_combined_margin") or 0.0),
+                "probability_combined_margin": _float_or_default(
+                    axis_read.get("probability_combined_margin"), 0.0
+                ),
                 "probability_axis_uncertain": bool(axis_read.get("probability_axis_uncertain")),
-                "confidence": float(axis_read.get("probability_combined_confidence") or 0.0),
+                "confidence": _float_or_default(axis_read.get("probability_combined_confidence"), 0.0),
                 "confidence_semantics": "direction_volatility_axis_combined",
-                "legacy_cross_axis_confidence": float(
+                "legacy_cross_axis_confidence": _float_or_default(
                     cached_row.get("market_env_legacy_cross_axis_confidence")
-                    or cached_row.get("market_env_confidence")
-                    or 0.0
+                    or cached_row.get("market_env_confidence"),
+                    0.0,
                 ),
                 "probability_distribution": probability_distribution,
                 "volatility_state": str(cached_row.get("market_volatility_state") or ""),
                 "trend_direction": str(cached_row.get("market_trend_direction") or ""),
-                "trend_strength": float(cached_row.get("market_trend_strength") or 0.0),
+                "trend_strength": _float_or_default(cached_row.get("market_trend_strength"), 0.0),
                 "model_version": str(cached_row.get("market_env_model_version_id") or cache_diag.get("model_version_id") or ""),
                 "processing_time_ms": 0.0,
                 "source": "market_env_daily_facts",
@@ -300,15 +330,15 @@ def _try_get_market_env_evidence(
         try:
             for env, p in (state.probability_distribution or {}).items():
                 key = getattr(env, "value", None) or str(env)
-                prob[str(key)] = float(p)
+                prob[str(key)] = _float_or_default(p, 0.0)
         except (AttributeError, TypeError, ValueError, OverflowError):
             prob = {}
         top1_label = ""
         top1_probability = 0.0
         if prob:
-            axis_read = build_market_env_axis_probability_read(prob)
+            axis_read = build_market_env_axis_probability_read(cast(Mapping[object, object], prob))
             top1_label = str(axis_read.get("probability_market_top1") or "")
-            top1_probability = float(axis_read.get("probability_market_top1_probability") or 0.0)
+            top1_probability = _float_or_default(axis_read.get("probability_market_top1_probability"), 0.0)
         else:
             axis_read = build_market_env_axis_probability_read({})
 
@@ -319,38 +349,38 @@ def _try_get_market_env_evidence(
             "start_date": str(start_date),
             "end_date": str(as_of_date),
             "probability_market_top1": str(top1_label),
-            "probability_market_top1_probability": float(top1_probability),
-            "probability_market_top2_margin": float(axis_read.get("probability_market_top2_margin") or 0.0),
+            "probability_market_top1_probability": _float_or_default(top1_probability, 0.0),
+            "probability_market_top2_margin": _float_or_default(axis_read.get("probability_market_top2_margin"), 0.0),
             "probability_market_top2_margin_scope": str(
                 axis_read.get("probability_market_top2_margin_scope") or ""
             ),
             "probability_direction_top1": str(axis_read.get("probability_direction_top1") or ""),
-            "probability_direction_top1_probability": float(
-                axis_read.get("probability_direction_top1_probability") or 0.0
+            "probability_direction_top1_probability": _float_or_default(
+                axis_read.get("probability_direction_top1_probability"), 0.0
             ),
-            "probability_direction_confidence": float(axis_read.get("probability_direction_confidence") or 0.0),
-            "probability_direction_top2_margin": float(axis_read.get("probability_direction_top2_margin") or 0.0),
+            "probability_direction_confidence": _float_or_default(axis_read.get("probability_direction_confidence"), 0.0),
+            "probability_direction_top2_margin": _float_or_default(axis_read.get("probability_direction_top2_margin"), 0.0),
             "probability_volatility_top1": str(axis_read.get("probability_volatility_top1") or ""),
-            "probability_volatility_top1_probability": float(
-                axis_read.get("probability_volatility_top1_probability") or 0.0
+            "probability_volatility_top1_probability": _float_or_default(
+                axis_read.get("probability_volatility_top1_probability"), 0.0
             ),
-            "probability_volatility_confidence": float(axis_read.get("probability_volatility_confidence") or 0.0),
-            "probability_volatility_top2_margin": float(axis_read.get("probability_volatility_top2_margin") or 0.0),
+            "probability_volatility_confidence": _float_or_default(axis_read.get("probability_volatility_confidence"), 0.0),
+            "probability_volatility_top2_margin": _float_or_default(axis_read.get("probability_volatility_top2_margin"), 0.0),
             "probability_combined_state": str(axis_read.get("probability_combined_state") or ""),
-            "probability_combined_confidence": float(axis_read.get("probability_combined_confidence") or 0.0),
-            "probability_combined_margin": float(axis_read.get("probability_combined_margin") or 0.0),
+            "probability_combined_confidence": _float_or_default(axis_read.get("probability_combined_confidence"), 0.0),
+            "probability_combined_margin": _float_or_default(axis_read.get("probability_combined_margin"), 0.0),
             "probability_axis_uncertain": bool(axis_read.get("probability_axis_uncertain")),
-            "confidence": float(axis_read.get("probability_combined_confidence") or 0.0),
+            "confidence": _float_or_default(axis_read.get("probability_combined_confidence"), 0.0),
             "confidence_semantics": "direction_volatility_axis_combined",
-            "legacy_cross_axis_confidence": float(
+            "legacy_cross_axis_confidence": _float_or_default(
                 getattr(state, "legacy_cross_axis_confidence", None)
-                or axis_read.get("probability_market_top1_probability")
-                or 0.0
+                or axis_read.get("probability_market_top1_probability"),
+                0.0,
             ),
             "probability_distribution": prob,
             "volatility_state": getattr(state.volatility_state, "value", str(state.volatility_state)),
             "trend_direction": getattr(state.trend_direction, "value", str(state.trend_direction)),
-            "trend_strength": float(state.trend_strength),
+            "trend_strength": _float_or_default(state.trend_strength, 0.0),
             "model_version": getattr(state, "model_version", None),
             "processing_time_ms": getattr(state, "processing_time_ms", None),
             "source": "recomputed_runtime",

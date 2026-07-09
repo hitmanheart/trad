@@ -1,5 +1,6 @@
+from collections.abc import Mapping
 from datetime import datetime, timedelta
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import pandas as pd
 from sklearn.cluster import DBSCAN
@@ -61,7 +62,7 @@ class FundBehaviorAnalyzer:
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         data_processor: object | None = None,
         data_manager: object | None = None,
     ) -> None:
@@ -1017,7 +1018,7 @@ class FundBehaviorAnalyzer:
             from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
 
             # 获取MongoDB连接
-            mongo_client: MongoClient[dict[str, Any]] = MongoClient(
+            mongo_client: MongoClient[dict[str, object]] = MongoClient(
                 resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH)
             )
             db = mongo_client["trad_db"]
@@ -1080,7 +1081,7 @@ class FundBehaviorAnalyzer:
 
             from zinfra.config.mongo_settings import DEFAULT_MONGO_URI_SLASH, resolve_mongo_uri
 
-            mongo_client: MongoClient[dict[str, Any]] = MongoClient(
+            mongo_client: MongoClient[dict[str, object]] = MongoClient(
                 resolve_mongo_uri(default=DEFAULT_MONGO_URI_SLASH)
             )
             db = mongo_client["trad_db"]

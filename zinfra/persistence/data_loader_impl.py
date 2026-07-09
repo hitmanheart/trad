@@ -3,8 +3,9 @@
 """
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, Protocol, TypeGuard
+from typing import TYPE_CHECKING, Protocol, TypeGuard
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -25,11 +26,13 @@ else:
         ICacheManager = None
 from zinfra.interfaces.i_data_manager import IDataManager
 
+JsonDict = dict[str, object]
+
 
 class _CacheManagerRuntime(Protocol):
     def clear(self, pattern: str | None = None) -> int: ...
 
-    def get_stats(self) -> dict[str, Any]: ...
+    def get_stats(self) -> Mapping[str, object]: ...
 
 
 def _is_cache_manager_runtime(value: object) -> TypeGuard[_CacheManagerRuntime]:
@@ -177,7 +180,7 @@ class DataLoaderImpl(IDataManager):
                 return False
         return True
 
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> JsonDict:
         """获取缓存统计信息
 
         Returns:
@@ -186,7 +189,7 @@ class DataLoaderImpl(IDataManager):
         """
         if self._cache_manager:
             try:
-                return self._cache_manager.get_stats()
+                return dict(self._cache_manager.get_stats())
             except (AttributeError, TypeError, ValueError) as e:
                 self._logger.error("获取缓存统计信息失败: %s", e)
                 return {}
@@ -229,8 +232,8 @@ class DataLoaderImpl(IDataManager):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
-    ) -> dict[str, Any]:
+        **kwargs: object,
+    ) -> JsonDict:
         """批量获取多只股票数据
 
         Args:
@@ -244,7 +247,7 @@ class DataLoaderImpl(IDataManager):
             股票代码到数据的映射
 
         """
-        result = {}
+        result: JsonDict = {}
         for symbol in symbols:
             try:
                 data = self.get_stock_data(symbol, start_date, end_date, frequency, **kwargs)
@@ -279,7 +282,7 @@ class DataLoaderImpl(IDataManager):
         """获取验证服务实例（若未注入则返回 None）"""
         return self._validation_provider
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         """健康检查"""
         return {
             "status": "ok",

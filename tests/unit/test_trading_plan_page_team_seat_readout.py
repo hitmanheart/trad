@@ -491,6 +491,50 @@ def test_build_position_sizing_reason_sheet_surfaces_auto_review_and_symbol_scal
     assert per_symbol_rows[0]["最终目标仓位"] == "10.00%"
 
 
+def test_build_position_sizing_reason_sheet_summarizes_sell_only_final_actions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    out = _build_position_sizing_reason_sheet(
+        {
+            "signals": [
+                {"symbol": "300124.SZ", "signal_action": "sell"},
+                {"symbol": "603019.SH", "signal_action": "sell"},
+            ],
+            "trading_plan": {
+                "orders": [
+                    {"symbol": "300124.SZ", "action": "sell"},
+                    {"symbol": "603019.SH", "action": "sell"},
+                ]
+            },
+            "diagnostics": {
+                "position_sizing": {"mode_effective": "market_regime_position_overlay_v1"},
+                "executable_orders": {"summary": {"reason_code": "sell_only"}},
+                "risk_trade_permissions": {
+                    "allow_new_buy": False,
+                    "allow_reduce_sell": True,
+                    "allow_hold": True,
+                    "permission_mode": "sell_only",
+                },
+                "risk_hard_limits": {
+                    "reasons": ["peak_drawdown_breached:0.117696>=0.100000", "reentry_governance:wait"],
+                    "evidence": {"reentry_governance": {"reason": "recovery_evidence_not_ready"}},
+                },
+            },
+        }
+    )
+
+    summary = str(out.get("final_action_summary_line") or "")
+    assert "没有买入订单" in summary
+    assert "卖出/减仓订单 2 条" in summary
+    assert "当天只生成了卖单" in summary
+    assert "交易权限=只允许卖出/减仓" in summary
+    assert "峰值回撤超过阈值" in summary
+    assert "上游正式信号没有买入/加仓" in summary
+
+
 def test_build_position_sizing_reason_sheet_surfaces_market_regime_overlay(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -543,11 +587,58 @@ def test_build_position_sizing_reason_sheet_surfaces_market_regime_overlay(
     assert any(row["字段"] == "边界说明" and "不读取低置信 MarketEnv" in str(row["值"]) for row in rows)
 
 
+def test_build_position_sizing_reason_sheet_hides_not_applicable_bayes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    _write_json(
+        tmp_path / "runtime_data" / "weekly_governance_review_last.json",
+        {
+            "results": {
+                "position_sizing_auto_review": {
+                    "status": "partial_error",
+                    "compare_refresh": {},
+                    "policy": {"mode_selected": "kelly_cap_only", "reason": "valid=0/52 windows"},
+                    "promotion": {"changed": False, "status": "unchanged"},
+                }
+            }
+        },
+    )
+
+    out = _build_position_sizing_reason_sheet(
+        {
+            "diagnostics": {
+                "position_sizing": {
+                    "mode_effective": "market_regime_position_overlay_v1",
+                    "bayes_gate": {"status": "not_applicable"},
+                    "auto_mode_resolution": {"status": "not_applicable"},
+                }
+            }
+        }
+    )
+
+    assert out.get("bayes_rows") == []
+    assert out.get("auto_rows") == []
+    assert (
+        str(out.get("headline") or "")
+        == "今天最终仓位模式：市场四态仓位上限v1（正式默认）｜本周自动复评：证据不足，沿用基线"
+    )
+    governance_rows = _required_row_list(out.get("governance_rows"))
+    assert any(
+        row.get("字段") == "本周自动复评状态" and row.get("值") == "证据不足，沿用基线"
+        for row in governance_rows
+    )
+
+
 def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    stock_basic = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "basic" / "stock_basic_20260704.csv"
+    stock_basic.parent.mkdir(parents=True, exist_ok=True)
+    stock_basic.write_text("ts_code,symbol,name\nAAA.SZ,AAA.SZ,示例股份\n", encoding="utf-8")
     out = _build_position_sizing_reason_sheet(
         {
             "signals": [
@@ -583,7 +674,7 @@ def test_build_position_sizing_reason_sheet_surfaces_rl_signal_reason_rows(
     assert str(out.get("rl_signal_summary_line") or "") == "学习意图信号=1 条｜预算受阻=1 条"
     rows = _required_row_list(out.get("rl_signal_rows"))
     assert len(rows) == 1
-    assert rows[0]["标的"] == "AAA.SZ"
+    assert rows[0]["标的"] == "示例股份 AAA.SZ"
     assert rows[0]["席位"] == "稳健席位"
     assert rows[0]["当前仓位"] == "2.00%"
     assert rows[0]["学习意图仓位"] == "12.00%"

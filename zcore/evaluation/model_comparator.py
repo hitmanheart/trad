@@ -4,7 +4,6 @@
 
 import logging
 from collections.abc import Callable
-from typing import Any
 
 import pandas as pd
 
@@ -13,6 +12,7 @@ from share.contracts.unified_evaluator_schema import PerformanceMetrics
 from zcore.evaluation import compute_trading_fitness
 
 logger = logging.getLogger(__name__)
+JsonDict = dict[str, object]
 RECOVERABLE_MODEL_COMPARATOR_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -115,7 +115,7 @@ class ModelComparator:
         """
         self.logger.info("生成%s个模型的评估摘要", len(evaluation_results))
 
-        summary_data: list[dict[str, Any]] = []
+        summary_data: list[JsonDict] = []
 
         for model_name, result in evaluation_results.items():
             if result.success and result.performance_metrics:
@@ -170,7 +170,7 @@ class ModelComparator:
         """
         self.logger.info("对%s个模型进行排名", len(evaluation_results))
 
-        ranking_data = []
+        ranking_data: list[JsonDict] = []
 
         for model_name, result in evaluation_results.items():
             if result.success and result.performance_metrics:
@@ -252,7 +252,7 @@ class ModelComparator:
         """
         self.logger.info("生成%s个模型的详细比较", len(evaluation_results))
 
-        detailed_data = []
+        detailed_data: list[JsonDict] = []
 
         for model_name, result in evaluation_results.items():
             if result.success and result.performance_metrics:

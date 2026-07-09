@@ -8,35 +8,14 @@ from __future__ import annotations
 
 import math
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import date, datetime
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex, TypeVar, cast
 
 import numpy as np
 import pandas as pd
 
 from zinfra.logging import get_logger
-
-RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS = (
-    ImportError,
-    OSError,
-    RuntimeError,
-    TypeError,
-    ValueError,
-    KeyError,
-    AttributeError,
-    IndexError,
-)
-
-JsonDict = dict[str, object]
-JsonRows = list[JsonDict]
-
-try:
-    import gymnasium as gym
-    from gymnasium import spaces
-except Exception as exc:  # pragma: no cover
-    raise RuntimeError("gymnasium is required for rl_training_runtime_seat_env") from exc
-
 from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_FORMAL,
     RL_REWARD_MODE_LOG_RETURN,
@@ -150,14 +129,55 @@ from zservices.training.rl_training_runtime_tradability_helpers import (
     get_tradability_snapshot_bundle as _helper_get_tradability_snapshot_bundle,
 )
 
+try:
+    import gymnasium as gym
+    from gymnasium import spaces
+except Exception as exc:  # pragma: no cover
+    raise RuntimeError("gymnasium is required for rl_training_runtime_seat_env") from exc
+
 logger = get_logger(__name__)
 _A_SHARE_BUY_LOT_SIZE = 100
 
+RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS = (
+    ImportError,
+    OSError,
+    RuntimeError,
+    TypeError,
+    ValueError,
+    KeyError,
+    AttributeError,
+    IndexError,
+)
 
-def _evaluate_trading_policy_stop_loss_signal(**kwargs: Any) -> JsonDict:
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+PurchaseLot = tuple[pd.Timestamp, float]
+_LegacyAttrT = TypeVar("_LegacyAttrT")
+
+
+def _evaluate_trading_policy_stop_loss_signal(
+    *,
+    symbol: str,
+    cost_price: float,
+    current_price: float,
+    market_env: str | None = None,
+    closes: list[float] | None = None,
+    plan_context: str = "team",
+    policy_config_override: Mapping[str, object] | None = None,
+) -> JsonDict:
     from zservices.trading.trading_policy_service import evaluate_stop_loss_signal
 
-    return dict(evaluate_stop_loss_signal(**kwargs))
+    return dict(
+        evaluate_stop_loss_signal(
+            symbol=str(symbol),
+            cost_price=float(cost_price),
+            current_price=float(current_price),
+            market_env=market_env,
+            closes=closes,
+            plan_context=str(plan_context or "team"),
+            policy_config_override=policy_config_override,
+        )
+    )
 
 
 def _safe_probability_value(value: object) -> float:
@@ -187,21 +207,41 @@ def _safe_int_default(value: object, default: int = 0) -> int:
 
 
 def _dict_or_empty(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, dict) else {}
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
-def _legacy_runtime_public_attr(name: str, default: Any) -> Any:
+def _purchase_lots_or_empty(value: object) -> list[PurchaseLot]:
+    if not isinstance(value, list | tuple):
+        return []
+    lots: list[PurchaseLot] = []
+    for raw_lot in value:
+        if not isinstance(raw_lot, list | tuple) or len(raw_lot) < 2:
+            continue
+        raw_lot_date = raw_lot[0]
+        raw_lot_shares = raw_lot[1]
+        try:
+            lot_ts = pd.Timestamp(raw_lot_date)
+        except (TypeError, ValueError):
+            continue
+        lot_shares = _safe_float_default(raw_lot_shares, 0.0)
+        if lot_shares <= 0.0:
+            continue
+        lots.append((lot_ts, float(lot_shares)))
+    return lots
+
+
+def _legacy_runtime_public_attr(name: str, default: _LegacyAttrT) -> _LegacyAttrT:
     legacy_runtime = sys.modules.get("zservices.training.rl_training_runtime")
     if legacy_runtime is None:
         return default
-    return getattr(legacy_runtime, name, default)
+    return cast(_LegacyAttrT, getattr(legacy_runtime, name, default))
 
 
-class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
+class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
     """席位级多资产训练环境（D1-1 最小版）。"""
 
     metadata = {"render_modes": ["human"]}
@@ -218,7 +258,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         action_space_family: str | None = None,
         risk_params_override: JsonDict | None = None,
         disable_dynamic_risk_scaling: bool = False,
-        risk_manager: Any | None = None,
+        risk_manager: object | None = None,
         enable_fundamental: bool = False,
         enable_sector_features: bool = False,
         enable_sector_weak_moneyflow_features: bool = False,
@@ -230,7 +270,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         enable_market_env_raw_breadth: bool = False,
         enable_stock_behavior_features: bool = False,
         enable_distribution_risk_candidate_features: bool = False,
-        fundamental_analyzer: Any | None = None,
+        fundamental_analyzer: object | None = None,
         fundamental_config: JsonDict | None = None,
         reward_mode: str = RL_REWARD_MODE_FORMAL,
         turnover_penalty_coef: float = 0.0,
@@ -305,12 +345,12 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             fundamental_config=fundamental_config,
         )
 
-        self._env_cache: JsonDict = {}
+        self._env_cache: dict[str, _SeatSymbolRuntimeView] = {}
         self._active_symbols: list[str] = []
         self._balance = float(self._initial_balance)
         self._positions: dict[str, float] = {}
         self._avg_costs: dict[str, float] = {}
-        self._purchase_dates: dict[str, list[tuple[pd.Timestamp, float]]] = {}
+        self._purchase_dates: dict[str, list[PurchaseLot]] = {}
         self._current_step = 0
         self._episode_count = 0
         self._episode_max_steps = 0
@@ -381,7 +421,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         balance_cash: float,
         positions: dict[str, float],
         avg_costs: dict[str, float],
-        purchase_dates: dict[str, list[Any]],
+        purchase_dates: dict[str, list[object]],
         current_step: int,
     ) -> None:
         """Inject a serving live-state snapshot into the seat environment."""
@@ -396,7 +436,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             for sym, avg_cost in avg_costs.items()
         }
         self._purchase_dates = {
-            str(sym): list(lots if isinstance(lots, list) else [])
+            str(sym): _purchase_lots_or_empty(lots)
             for sym, lots in purchase_dates.items()
         }
         self._current_step = int(max(0, int(current_step or 0)))
@@ -405,7 +445,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         self,
         *,
         risk_symbols: list[str],
-        risk_meta_resolver: Callable[[Any], JsonDict] | None = None,
+        risk_meta_resolver: Callable[[object], JsonDict] | None = None,
     ) -> tuple[np.ndarray, dict[str, JsonDict]]:
         """Build the current-step observation and per-symbol runtime risk metadata."""
         obs = np.asarray(self._build_state(), dtype=np.float32)
@@ -531,7 +571,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             lookup_future_price_fn=self._lookup_future_price,
         )
 
-    def _refresh_symbol_env_runtime_state(self, env: Any) -> Any:
+    def _refresh_symbol_env_runtime_state(self, env: _SeatSymbolRuntimeView) -> _SeatSymbolRuntimeView:
         return _helper_refresh_symbol_env_runtime_state(
             env=env,
             risk_manager=self._risk_manager,
@@ -775,7 +815,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             new_sell_execution_summary_fn=self._new_sell_execution_summary,
         )
 
-    def _build_symbol_env(self, symbol: str) -> Any:
+    def _build_symbol_env(self, symbol: str) -> _SeatSymbolRuntimeView:
         env = _SeatSymbolRuntimeView(
             symbol=str(symbol),
             data=self._symbol_to_df[str(symbol)],
@@ -789,7 +829,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         env = self._refresh_symbol_env_runtime_state(env)
         return self._prepare_symbol_env_fast_views(env)
 
-    def _get_or_create_symbol_env(self, symbol: str) -> Any:
+    def _get_or_create_symbol_env(self, symbol: str) -> _SeatSymbolRuntimeView:
         sym = str(symbol)
         env = self._env_cache.get(sym)
         if env is None:
@@ -798,31 +838,35 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         env = self._refresh_symbol_env_runtime_state(env)
         return self._prepare_symbol_env_fast_views(env)
 
-    def _prepare_symbol_env_fast_views(self, env: Any) -> Any:
+    def _prepare_symbol_env_fast_views(self, env: _SeatSymbolRuntimeView) -> _SeatSymbolRuntimeView:
         if bool(getattr(env, "_seat_fast_views_ready", False)):
             return env
-        data = getattr(env, "data", None)
-        fast_view = _legacy_runtime_public_attr(
-            "build_symbol_price_date_fast_view",
-            _default_build_symbol_price_date_fast_view,
-        )(data=data)
-        market_state_payload = _legacy_runtime_public_attr(
-            "build_symbol_market_state_matrix",
-            _default_build_symbol_market_state_matrix,
-        )(
-            data=data,
-            window_size=int(self._window_size),
-            enable_sector_features=bool(self._enable_sector_features),
-            enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
-            enable_sector_raw_facts=bool(self._enable_sector_raw_facts),
-            enable_cyq_features=bool(self._enable_cyq_features),
-            enable_market_env_features=bool(self._enable_market_env_features),
-            enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
-            enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
-            enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
-            enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
-            enable_distribution_risk_candidate_features=bool(self._enable_distribution_risk_candidate_features),
-            state_standardization_mode=str(self._state_standardization_mode),
+        data = env.data
+        fast_view = _dict_or_empty(
+            _legacy_runtime_public_attr(
+                "build_symbol_price_date_fast_view",
+                _default_build_symbol_price_date_fast_view,
+            )(data=data)
+        )
+        market_state_payload = _dict_or_empty(
+            _legacy_runtime_public_attr(
+                "build_symbol_market_state_matrix",
+                _default_build_symbol_market_state_matrix,
+            )(
+                data=data,
+                window_size=int(self._window_size),
+                enable_sector_features=bool(self._enable_sector_features),
+                enable_sector_weak_moneyflow_features=bool(self._enable_sector_weak_moneyflow_features),
+                enable_sector_raw_facts=bool(self._enable_sector_raw_facts),
+                enable_cyq_features=bool(self._enable_cyq_features),
+                enable_market_env_features=bool(self._enable_market_env_features),
+                enable_market_env_probe_features=bool(self._enable_market_env_probe_features),
+                enable_market_env_raw_facts=bool(self._enable_market_env_raw_facts),
+                enable_market_env_raw_breadth=bool(self._enable_market_env_raw_breadth),
+                enable_stock_behavior_features=bool(self._enable_stock_behavior_features),
+                enable_distribution_risk_candidate_features=bool(self._enable_distribution_risk_candidate_features),
+                state_standardization_mode=str(self._state_standardization_mode),
+            )
         )
         open_values = fast_view.get("open_values")
         high_values = fast_view.get("high_values")
@@ -881,7 +925,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         idx = rng.choice(len(self._symbols), size=int(self._seat_symbol_count), replace=False)
         return [self._symbols[int(i)] for i in np.asarray(idx).reshape(-1).tolist()]
 
-    def _get_step_price(self, *, env: Any, current_step: int, for_trade: bool) -> float:
+    def _get_step_price(self, *, env: _SeatSymbolRuntimeView, current_step: int, for_trade: bool) -> float:
         env = self._prepare_symbol_env_fast_views(env)
         offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
         idx = max(0, min(int(current_step) + int(offset), int(len(env.data)) - 1))
@@ -900,7 +944,13 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             return 0.0
 
-    def _get_step_date(self, *, env: Any, current_step: int, for_trade: bool) -> pd.Timestamp | None:
+    def _get_step_date(
+        self,
+        *,
+        env: _SeatSymbolRuntimeView,
+        current_step: int,
+        for_trade: bool,
+    ) -> pd.Timestamp | None:
         env = self._prepare_symbol_env_fast_views(env)
         offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
         data = getattr(env, "data", None)
@@ -931,7 +981,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
     def _get_close_series(
         self,
         *,
-        env: Any,
+        env: _SeatSymbolRuntimeView,
         current_step: int,
         for_trade: bool,
         lookback_days: int,
@@ -954,7 +1004,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
     def _resolve_market_env_label(
         self,
         *,
-        env: Any,
+        env: _SeatSymbolRuntimeView,
         current_step: int,
         for_trade: bool,
     ) -> str:
@@ -984,7 +1034,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         self,
         *,
         symbol: str,
-        env: Any,
+        env: _SeatSymbolRuntimeView,
         current_step: int,
         for_trade: bool,
         avg_cost: float,
@@ -1027,7 +1077,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         self,
         *,
         symbol: str,
-        env: Any,
+        env: _SeatSymbolRuntimeView,
         current_step: int,
         cash: float,
         total_portfolio_value: float,
@@ -1209,7 +1259,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             "action_space_family": str(self._action_space_family),
         }
 
-    def _record_trade(self, *, trades: JsonRows, side: str, symbol: str, executed: bool, **kwargs: Any) -> None:
+    def _record_trade(self, *, trades: JsonRows, side: str, symbol: str, executed: bool, **kwargs: object) -> None:
         payload = {"action": str(side), "symbol": str(symbol), "attempted": True, "executed": bool(executed)}
         payload.update(kwargs)
         trades.append(payload)
@@ -1259,7 +1309,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
             buy_request_count=int(buy_request_count),
         )
 
-    def step(self, action: Any) -> tuple[np.ndarray, float, bool, bool, JsonDict]:
+    def step(self, action: object) -> tuple[np.ndarray, float, bool, bool, JsonDict]:
         bucket_actions: list[int] = []
         continuous_target_position_ratios_raw: list[float] = []
         if self._uses_bucket_action_space():
@@ -1291,7 +1341,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, Any]):
         buy_requests: JsonRows = []
         sell_requests: JsonRows = []
 
-        def _current_trade_price(sym: str) -> tuple[Any, float, pd.Timestamp | None]:
+        def _current_trade_price(sym: str) -> tuple[_SeatSymbolRuntimeView, float, pd.Timestamp | None]:
             env0 = self._get_or_create_symbol_env(sym)
             px0 = self._get_step_price(env=env0, current_step=int(self._current_step), for_trade=True)
             dt0 = self._get_step_date(env=env0, current_step=int(self._current_step), for_trade=True)

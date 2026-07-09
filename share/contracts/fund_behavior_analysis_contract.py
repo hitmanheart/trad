@@ -3,8 +3,11 @@
 定义资金流行为分析的标准输出格式和MongoDB存储规范
 """
 
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import TypedDict
+
+JsonDict = dict[str, object]
 
 # ========== 输出格式定义 ==========
 
@@ -25,7 +28,7 @@ class BehaviorPatternDict(TypedDict, total=False):
     confidence: float  # 置信度（0-1）
     duration_days: int  # 持续天数
     intensity: str  # 强度：strong/medium/weak
-    evidence: dict[str, Any]  # 证据链
+    evidence: JsonDict  # 证据链
 
 
 class LHBSignalsDict(TypedDict, total=False):
@@ -65,7 +68,7 @@ class FundBehaviorAnalysisOutput(TypedDict):
     northbound_flow: NorthboundFlowDict | None  # 北向资金流
 
     # 元数据
-    data_range: dict[str, Any] | None  # 数据范围（start_date, end_date, records_count）
+    data_range: JsonDict | None  # 数据范围（start_date, end_date, records_count）
     error: str | None  # 错误信息（如果有）
     message: str | None  # 提示信息
 
@@ -100,7 +103,7 @@ MONGODB_TTL_INDEX = ("created_at", 180 * 24 * 3600)  # 180天
 # ========== 查询接口规范 ==========
 
 
-def validate_output(output: dict[str, Any]) -> tuple[bool, str]:
+def validate_output(output: Mapping[str, object]) -> tuple[bool, str]:
     """验证输出格式是否符合契约
 
     Args:
@@ -127,20 +130,28 @@ def validate_output(output: dict[str, Any]) -> tuple[bool, str]:
         return False, f"symbol格式错误: {symbol}"
 
     # 检查analysis_date格式（YYYY-MM-DD）
+    analysis_date = output["analysis_date"]
+    if not isinstance(analysis_date, str):
+        return False, f"analysis_date格式错误，应为YYYY-MM-DD: {analysis_date}"
     try:
-        datetime.strptime(output["analysis_date"], "%Y-%m-%d")
+        datetime.strptime(analysis_date, "%Y-%m-%d")
     except ValueError:
-        return False, f"analysis_date格式错误，应为YYYY-MM-DD: {output['analysis_date']}"
+        return False, f"analysis_date格式错误，应为YYYY-MM-DD: {analysis_date}"
 
     # 检查created_at格式（ISO）
+    created_at = output["created_at"]
+    if not isinstance(created_at, str):
+        return False, f"created_at格式错误，应为ISO格式: {created_at}"
     try:
-        datetime.fromisoformat(output["created_at"])
+        datetime.fromisoformat(created_at)
     except ValueError:
-        return False, f"created_at格式错误，应为ISO格式: {output['created_at']}"
+        return False, f"created_at格式错误，应为ISO格式: {created_at}"
 
     # 检查behavior_pattern字段（如果存在）
     if "behavior_pattern" in output and output["behavior_pattern"] is not None:
         bp = output["behavior_pattern"]
+        if not isinstance(bp, Mapping):
+            return False, "behavior_pattern必须是dict"
         if "pattern" not in bp or "confidence" not in bp:
             return False, "behavior_pattern必须包含pattern和confidence字段"
 
@@ -151,7 +162,8 @@ def validate_output(output: dict[str, Any]) -> tuple[bool, str]:
                 f"behavior_pattern.pattern必须是{valid_patterns}之一，当前值: {bp['pattern']}",
             )
 
-        if not (0 <= bp["confidence"] <= 1):
+        confidence = bp["confidence"]
+        if not isinstance(confidence, (int, float)) or not (0 <= confidence <= 1):
             return False, f"behavior_pattern.confidence必须在0-1之间，当前值: {bp['confidence']}"
 
     return True, ""

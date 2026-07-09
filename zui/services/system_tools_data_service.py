@@ -16,7 +16,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Protocol, TypedDict, cast
+from typing import Protocol, TypedDict, cast
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
@@ -75,11 +75,17 @@ except ImportError:
     _SCHEDULER_DEFAULT_SCHEDULE_CONFIG = None
     _resolve_scheduler_history_dir = None
 
-_get_service_manager: Callable[..., Any] | None
+class _BackgroundServiceManagerLike(Protocol):
+    def get_all_services_status(self) -> object: ...
+
+
+_get_service_manager: Callable[[], _BackgroundServiceManagerLike] | None
 try:
-    from zservices.services.background_service_manager import get_service_manager as _get_service_manager
+    from zservices.services.background_service_manager import get_service_manager as _raw_get_service_manager
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
     _get_service_manager = None
+else:
+    _get_service_manager = cast(Callable[[], _BackgroundServiceManagerLike], _raw_get_service_manager)
 
 
 class ServiceStatusRow(TypedDict, total=False):
@@ -164,7 +170,7 @@ def _as_dict(value: object) -> JsonDict:
     return cast(JsonDict, value) if isinstance(value, dict) else {}
 
 
-def _as_list(value: object) -> list[Any]:
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
@@ -1303,9 +1309,10 @@ def build_stock_selection_quality_view_model() -> JsonDict:
     structure_intent_live_latest = load_structure_intent_live_latest(
         input_root=resolve_structure_intent_input_root_from_report_path(structure_intent_path)
     )
-    structure_intent_payload = (
-        structure_intent_live_latest.get("payload")
-        if isinstance(structure_intent_live_latest.get("payload"), dict) and structure_intent_live_latest.get("payload")
+    structure_intent_payload_raw = structure_intent_live_latest.get("payload")
+    structure_intent_payload: JsonDict | None = (
+        _as_dict(structure_intent_payload_raw)
+        if isinstance(structure_intent_payload_raw, dict) and structure_intent_payload_raw
         else None
     )
     factor_governance_payload = _read_json_file(factor_governance_path)
@@ -1664,7 +1671,11 @@ def build_stock_selection_quality_view_model() -> JsonDict:
         str(payload.get("feature_set_version") or "") or None
     )
     canonical_horizon_keys = _sorted_horizon_keys(
-        [f"{int(x)}d" for x in _as_list(payload.get("canonical_horizons_days")) if str(x).strip()]
+        [
+            f"{_safe_int(item)}d"
+            for item in _as_list(payload.get("canonical_horizons_days"))
+            if str(item).strip()
+        ]
     )
     available_horizon_keys = _sorted_horizon_keys(
         [str(row.get("horizon") or "") for row in horizon_rows if _safe_int(row.get("sample_days")) > 0]

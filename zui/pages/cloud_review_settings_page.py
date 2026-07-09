@@ -10,9 +10,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import streamlit as st
@@ -46,23 +46,51 @@ CLOUD_REVIEW_UI_RECOVERABLE_EXCEPTIONS = (
 )
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         raw = path.read_text(encoding="utf-8")
         payload = json.loads(raw) if raw.strip() else None
-        return payload if isinstance(payload, dict) else None
+        return _as_dict(payload) if isinstance(payload, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return {}
 
 
-def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
-    results = _as_dict(batch_obj.get("results_by_trader_type")) if isinstance(batch_obj, dict) else {}
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _int_or_default(value: object, default: int) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        try:
+            return int(value)
+        except (ValueError, OverflowError):
+            return default
+    if isinstance(value, str):
+        try:
+            return int(value.strip() or str(default))
+        except (TypeError, ValueError, OverflowError):
+            return default
+    return default
+
+
+def _batch_request_purposes(batch_obj: Mapping[str, object] | None) -> set[str]:
+    results = _as_dict(batch_obj.get("results_by_trader_type")) if isinstance(batch_obj, Mapping) else {}
     purposes: set[str] = set()
     for node in results.values():
         if not isinstance(node, dict):
@@ -75,7 +103,7 @@ def _batch_request_purposes(batch_obj: dict[str, Any] | None) -> set[str]:
     return purposes
 
 
-def _formal_batch_priority(batch_obj: dict[str, Any] | None) -> int:
+def _formal_batch_priority(batch_obj: Mapping[str, object] | None) -> int:
     purposes = _batch_request_purposes(batch_obj)
     if "periodic_scratch_challenger" in purposes:
         return 0
@@ -88,11 +116,11 @@ def _formal_batch_priority(batch_obj: dict[str, Any] | None) -> int:
     return 1
 
 
-def _select_preferred_formal_batch(runtime_root: Path) -> tuple[Path, dict[str, Any] | None]:
+def _select_preferred_formal_batch(runtime_root: Path) -> tuple[Path, JsonDict | None]:
     latest_path = runtime_root / "tmp" / "rl_training_batch_last.json"
     latest_payload = _read_json(latest_path)
     batch_dir = runtime_root / "tmp" / "rl_training_batch"
-    candidates: list[tuple[int, float, Path, dict[str, Any]]] = []
+    candidates: list[tuple[int, float, Path, JsonDict]] = []
     if batch_dir.exists():
         for path in batch_dir.glob("*.json"):
             payload = _read_json(path)
@@ -122,11 +150,11 @@ def _select_preferred_formal_batch(runtime_root: Path) -> tuple[Path, dict[str, 
     return latest_path, latest_payload
 
 
-def _list_scene_history_rows(*, review_root: Path, scene: str, limit: int = 5) -> list[dict[str, Any]]:
+def _list_scene_history_rows(*, review_root: Path, scene: str, limit: int = 5) -> JsonRows:
     scene_dir = review_root / "cloud_review_scene_history" / str(scene or "")
     if not scene_dir.exists():
         return []
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for path in sorted(scene_dir.glob("*.json"), reverse=True)[: max(int(limit), 1)]:
         payload = _read_json(path)
         if not isinstance(payload, dict):
@@ -282,8 +310,8 @@ def _humanize_api_key_source(value: object) -> str:
     return _API_KEY_SOURCE_LABELS.get(text, text)
 
 
-def _build_delivery_status_rows(payload: dict[str, Any] | None) -> list[dict[str, str]]:
-    if not isinstance(payload, dict):
+def _build_delivery_status_rows(payload: Mapping[str, object] | None) -> list[dict[str, str]]:
+    if not isinstance(payload, Mapping):
         return []
     rows: list[dict[str, str]] = []
     for field_name, zh_name, desc in _STATUS_FIELD_SPECS:
@@ -298,8 +326,8 @@ def _build_delivery_status_rows(payload: dict[str, Any] | None) -> list[dict[str
     return rows
 
 
-def _build_delivery_notice(payload: dict[str, Any] | None) -> dict[str, str] | None:
-    if not isinstance(payload, dict):
+def _build_delivery_notice(payload: Mapping[str, object] | None) -> dict[str, str] | None:
+    if not isinstance(payload, Mapping):
         return None
     status = str(payload.get("status") or "").strip()
     if not status:
@@ -397,8 +425,8 @@ def _path_mtime_display(path: Path) -> str:
         return "-"
 
 
-def _first_present(payload: dict[str, Any] | None, *keys: str) -> str:
-    if not isinstance(payload, dict):
+def _first_present(payload: Mapping[str, object] | None, *keys: str) -> str:
+    if not isinstance(payload, Mapping):
         return ""
     for key in keys:
         value = payload.get(key)
@@ -407,7 +435,7 @@ def _first_present(payload: dict[str, Any] | None, *keys: str) -> str:
     return ""
 
 
-def _semantic_sort_value(path: Path | None, payload: dict[str, Any] | None, *keys: str) -> float | None:
+def _semantic_sort_value(path: Path | None, payload: Mapping[str, object] | None, *keys: str) -> float | None:
     semantic_text = _first_present(payload, *keys)
     semantic_dt = _parse_time_like(semantic_text)
     if semantic_dt is not None:
@@ -420,7 +448,7 @@ def _semantic_sort_value(path: Path | None, payload: dict[str, Any] | None, *key
     return None
 
 
-def _scene_upstream_spec(*, runtime_root: Path, review_root: Path, scene: str) -> dict[str, Any]:
+def _scene_upstream_spec(*, runtime_root: Path, review_root: Path, scene: str) -> JsonDict:
     if scene == "governance_case":
         path = review_root / "review_case_pack_last.json"
         payload = _read_json(path)
@@ -493,8 +521,8 @@ def _scene_upstream_spec(*, runtime_root: Path, review_root: Path, scene: str) -
     }
 
 
-def _build_scene_workbench_rows(*, runtime_root: Path, review_root: Path) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+def _build_scene_workbench_rows(*, runtime_root: Path, review_root: Path) -> JsonRows:
+    rows: JsonRows = []
     for item in _scene_options():
         scene = str(item.get("scene") or "")
         trigger_mode = str(item.get("trigger_mode") or "")
@@ -511,7 +539,15 @@ def _build_scene_workbench_rows(*, runtime_root: Path, review_root: Path) -> lis
             if isinstance(upstream_path_value, str)
             else None
         )
-        upstream_mtime = _semantic_sort_value(upstream_path, upstream.get("payload"), "window_end", "as_of_date", "finished_at_utc", "generated_at", "started_at_utc")
+        upstream_mtime = _semantic_sort_value(
+            upstream_path,
+            _as_dict(upstream.get("payload")),
+            "window_end",
+            "as_of_date",
+            "finished_at_utc",
+            "generated_at",
+            "started_at_utc",
+        )
         scene_last_mtime = _semantic_sort_value(scene_last_path, scene_last, "window_end", "as_of_date", "generated_at")
         receipt_mtime = _semantic_sort_value(receipt_path, receipt, "result_window_end", "result_as_of_date", "generated_at")
         latest_consumed_mtime = max([x for x in [scene_last_mtime, receipt_mtime] if x is not None], default=None)
@@ -608,14 +644,14 @@ class CloudReviewSettingsPage(ZBasePage):
             primary = _as_dict(formal_cloud_review.get("primary_cause"))
             if str(primary.get("summary") or "").strip():
                 st.write(f"- 主因：{str(primary.get('summary') or '')}")
-            for item in list(formal_cloud_review.get("attribution_breakdown") or [])[:3]:
-                if not isinstance(item, dict):
+            for item in _list_or_empty(formal_cloud_review.get("attribution_breakdown"))[:3]:
+                if not isinstance(item, Mapping):
                     continue
                 st.write(
                     f"- 归因：{str(item.get('summary') or item.get('code') or '')}"
                     f"（权重={str(item.get('weight') or '-')}）"
                 )
-            for rec in list(formal_cloud_review.get("recommendations") or [])[:3]:
+            for rec in _list_or_empty(formal_cloud_review.get("recommendations"))[:3]:
                 if str(rec).strip():
                     st.write(f"- 建议：{str(rec)}")
         else:
@@ -710,7 +746,7 @@ class CloudReviewSettingsPage(ZBasePage):
             if selected_history_scene == "training_post_eval" and bool(research_hint.get("is_newer_than_reviewed_training")):
                 st.warning(
                     "该 training_post_eval 复盘没有覆盖更新的 research-only 训练："
-                    f"Trader={','.join(str(x) for x in list(research_hint.get('completed_traders') or []) if str(x).strip()) or '-'}；"
+                    f"Trader={','.join(str(x) for x in _list_or_empty(research_hint.get('completed_traders')) if str(x).strip()) or '-'}；"
                     f"来源文件=`{str(research_hint.get('source_path') or '')}`"
                 )
         else:
@@ -761,7 +797,7 @@ class CloudReviewSettingsPage(ZBasePage):
         active_index = profile_ids.index(selected_default) if selected_default in profile_ids else 0
         st.subheader("已保存的云端 AI")
         st.caption("人话：这里先看当前正式用的是谁、每个 Profile 是否启用、密钥是不是已正确从环境变量解析出来。")
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         summary_profiles = _as_dict(summary.get("profiles"))
         for profile_id in profile_ids:
             payload = _as_dict(profiles.get(profile_id))
@@ -884,7 +920,7 @@ class CloudReviewSettingsPage(ZBasePage):
                 "归因历史保留条数",
                 min_value=1,
                 max_value=500,
-                value=int(config.get("history_keep_limit") or 100),
+                value=_int_or_default(config.get("history_keep_limit"), 100),
                 step=1,
             )
         with c3:
@@ -922,7 +958,7 @@ class CloudReviewSettingsPage(ZBasePage):
             "超时秒数",
             min_value=5,
             max_value=300,
-            value=int(selected_profile.get("timeout_seconds") or 45),
+            value=_int_or_default(selected_profile.get("timeout_seconds"), 45),
             step=1,
             key=f"cloud_review_timeout_{selected_profile_id}",
         )

@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Any, SupportsIndex, SupportsInt
+from typing import SupportsIndex, SupportsInt, cast
 
 import gymnasium as gym
 import numpy as np
@@ -34,6 +34,7 @@ _VECTOR_ENV_ALLOWED_MODES = ("disabled", "diagnostic_only", "active")
 JsonDict = dict[str, object]
 EnvKwargs = dict[str, object]
 EnvFactoryConfig = dict[str, object]
+TrainingGymEnv = gym.Env[np.ndarray, object]
 READONLY_RUNTIME_ENV_EXCEPTIONS = (
     RuntimeError,
     TypeError,
@@ -444,17 +445,20 @@ def _build_training_env_factory_config(
 
 def _build_training_env(
     *,
-    instantiate_env_from_factory_config_fn: Callable[[EnvFactoryConfig], gym.Env[Any, Any]],
+    instantiate_env_from_factory_config_fn: Callable[[EnvFactoryConfig], TrainingGymEnv],
     build_training_env_kwargs_fn: Callable[..., tuple[str, EnvKwargs]] | None = None,
     build_training_env_factory_config_fn: Callable[..., EnvFactoryConfig] | None = None,
-    **kwargs: Any,
-) -> gym.Env[Any, Any]:
-    build_training_env_kwargs_fn = build_training_env_kwargs_fn or _build_training_env_kwargs
+    **kwargs: object,
+) -> TrainingGymEnv:
+    build_training_env_kwargs_fn = cast(
+        Callable[..., tuple[str, EnvKwargs]],
+        build_training_env_kwargs_fn or _build_training_env_kwargs,
+    )
     build_training_env_factory_config_fn = build_training_env_factory_config_fn or _build_training_env_factory_config
     family, env_kwargs = build_training_env_kwargs_fn(**kwargs)
     return instantiate_env_from_factory_config_fn(
         build_training_env_factory_config_fn(
-            seed=int(kwargs.get("seed") or 0),
+            seed=_safe_int(kwargs.get("seed"), 0),
             env_family=str(family),
             kwargs=env_kwargs,
         )
@@ -464,12 +468,12 @@ def _build_training_env(
 def _build_learning_env(
     *,
     vector_env_config: Mapping[str, object] | None = None,
-    instantiate_env_from_factory_config_fn: Callable[[EnvFactoryConfig], gym.Env[Any, Any]],
-    build_training_env_fn: Callable[..., gym.Env[Any, Any]],
+    instantiate_env_from_factory_config_fn: Callable[[EnvFactoryConfig], TrainingGymEnv],
+    build_training_env_fn: Callable[..., TrainingGymEnv],
     build_training_env_kwargs_fn: Callable[..., tuple[str, EnvKwargs]] | None = None,
     build_training_env_factory_config_fn: Callable[..., EnvFactoryConfig] | None = None,
-    **kwargs: Any,
-) -> gym.Env[Any, Any] | VecEnv:
+    **kwargs: object,
+) -> TrainingGymEnv | VecEnv:
     cfg = dict(vector_env_config or {})
     enabled = bool(cfg.get("enabled_effective"))
     if not enabled:
@@ -480,13 +484,16 @@ def _build_learning_env(
             **kwargs,
         )
 
-    build_training_env_kwargs_fn = build_training_env_kwargs_fn or _build_training_env_kwargs
+    build_training_env_kwargs_fn = cast(
+        Callable[..., tuple[str, EnvKwargs]],
+        build_training_env_kwargs_fn or _build_training_env_kwargs,
+    )
     build_training_env_factory_config_fn = build_training_env_factory_config_fn or _build_training_env_factory_config
     family, env_kwargs = build_training_env_kwargs_fn(**kwargs)
     backend = str(cfg.get("backend_effective") or "dummy").strip().lower() or "dummy"
     num_envs = max(1, _safe_int(cfg.get("num_envs_effective"), 1))
     base_seed = _safe_int(env_kwargs.get("seed") or kwargs.get("seed"), 0)
-    env_fns: list[Callable[[], gym.Env[Any, Any]]] = []
+    env_fns: list[Callable[[], TrainingGymEnv]] = []
     for idx in range(int(num_envs)):
         factory_config = build_training_env_factory_config_fn(
             seed=int(base_seed + idx),
@@ -494,7 +501,7 @@ def _build_learning_env(
             kwargs=env_kwargs,
         )
 
-        def _make_env(config: EnvFactoryConfig = factory_config) -> gym.Env[Any, Any]:
+        def _make_env(config: EnvFactoryConfig = factory_config) -> TrainingGymEnv:
             return instantiate_env_from_factory_config_fn(config)
 
         env_fns.append(_make_env)

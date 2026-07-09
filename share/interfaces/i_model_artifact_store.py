@@ -12,7 +12,8 @@ Date: 2025-12-17
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class IModelArtifactStore(ABC):
@@ -33,5 +34,5 @@ class IModelArtifactStore(ABC):
         """加载模型产物。"""
 
     @abstractmethod
-    def list_models(self, *, prefix: str | None = None) -> list[dict[str, Any]]:
+    def list_models(self, *, prefix: str | None = None) -> list[JsonDict]:
         """列出模型产物元信息。"""

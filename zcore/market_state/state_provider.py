@@ -4,7 +4,7 @@
 """
 
 import logging
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -16,6 +16,11 @@ READONLY_MARKET_STATE_EXCEPTIONS = (
     AttributeError,
     KeyError,
 )
+JsonDict = dict[str, object]
+
+
+def _str_or_default(value: object, default: str = "no_data") -> str:
+    return value if isinstance(value, str) and value else default
 
 
 class _MarketEnvJudgeLike(Protocol):
@@ -55,7 +60,7 @@ class MarketStateProvider:
             if market_env_judge is not None
             else self._create_market_env_judge()
         )
-        self._cache: dict[str, Any] = {}
+        self._cache: dict[str, JsonDict] = {}
 
     def _create_market_env_judge(self) -> "_MarketEnvJudgeLike | None":
         """从 DI 中解析市场环境判断服务；不直接依赖 zservices 实现。"""
@@ -130,7 +135,7 @@ class MarketStateProvider:
         """
         cache_key = self._generate_cache_key(index_data, macro_data)
         if use_cache and cache_key in self._cache:
-            return self._cache[cache_key]["news_state"]
+            return _str_or_default(self._cache[cache_key].get("news_state"))
 
         try:
             details = self.get_market_state_with_details(
@@ -139,7 +144,7 @@ class MarketStateProvider:
             )
             if use_cache:
                 self._cache[cache_key] = details
-            return details["news_state"]
+            return _str_or_default(details.get("news_state"))
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logging.warning("get_current_market_state failed (fail-fast): %s", e)
             return "no_data"
@@ -160,7 +165,7 @@ class MarketStateProvider:
                 index_data,
                 macro_data,
             )
-            return details["unified_state"]
+            return _str_or_default(details.get("unified_state"))
         except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             logging.warning("get_unified_market_state failed (fail-fast): %s", e)
             return "no_data"
@@ -169,7 +174,7 @@ class MarketStateProvider:
         self,
         index_data: pd.DataFrame,
         macro_data: pd.DataFrame | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """获取详细的市场状态信息
 
         Returns:

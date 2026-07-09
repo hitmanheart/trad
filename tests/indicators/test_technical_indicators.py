@@ -407,6 +407,18 @@ class TestIndicatorManager:
         assert "rsi_14" in result.columns
         assert not result.columns.duplicated().any()
 
+    def test_calculate_config_annotation_is_mapping_contract(self, sample_data):
+        """IndicatorManager configs should keep the mapping contract."""
+        manager = IndicatorManager(auto_load=True)
+
+        result = manager.calculate(
+            sample_data,
+            ({"name": "rsi", "params": {"period": 14}},),
+        )
+
+        assert "rsi_14" in result.columns
+        assert IndicatorManager.calculate.__annotations__["indicator_configs"].__origin__.__name__ == "Sequence"
+
 
 class TestVolatilityIndicators:
     """Test volatility indicator functions"""

@@ -9,7 +9,6 @@ when optional packages are not installed.
 from __future__ import annotations
 
 from importlib import import_module
-from typing import Any
 
 __all__ = [
     "UnifiedDataDownloadService",
@@ -25,7 +24,7 @@ _SERVICE_IMPORT_SPECS = {
 }
 
 
-def _load_service_class(name: str) -> Any:
+def _load_service_class(name: str) -> object:
     module_name, attr_name = _SERVICE_IMPORT_SPECS[name]
     full_module_name = f"{__name__}.{module_name[1:]}"
     try:
@@ -41,7 +40,7 @@ def _load_service_class(name: str) -> Any:
         raise ImportError(f"Data service class is unavailable: {full_module_name}.{attr_name}") from exc
 
 
-def __getattr__(name: str) -> Any:  # PEP 562 lazy attribute access
+def __getattr__(name: str) -> object:  # PEP 562 lazy attribute access
     if name in _SERVICE_IMPORT_SPECS:
         return _load_service_class(name)
     raise AttributeError(name)

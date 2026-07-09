@@ -1,13 +1,32 @@
-# g:\gp\trad\core\evaluation\feedback_analyzer.py
+# 文件路径：zcore/evaluation/feedback_analyzer.py
+# 文件名：feedback_analyzer.py
+# 文件职责：读取审计日志并分析再平衡、门控决策与决策融合过程。
 
 import json
 import logging
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    try:
+        parsed = float(value) if isinstance(value, str | bytes | bytearray | int | float) else default
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return parsed
 
 
 class FeedbackAnalyzer:
@@ -23,17 +42,17 @@ class FeedbackAnalyzer:
         self.log_dir = Path(log_dir)
         self.log_dir.mkdir(parents=True, exist_ok=True)
 
-    def load_logs(self, date_str: str | None = None) -> list[dict[str, Any]]:
+    def load_logs(self, date_str: str | None = None) -> JsonRows:
         """加载指定日期的审计日志.
 
         Args:
             date_str (str | None, optional): 日期字符串 (YYYYMMDD). 如果为 None, 则加载所有日志.
 
         Returns:
-            List[Dict[str, Any]]: 加载的日志条目列表.
+            list[JsonDict]: 加载的日志条目列表.
 
         """
-        log_entries = []
+        log_entries: JsonRows = []
         if date_str:
             log_files = list(self.log_dir.glob(f"audit_{date_str}_*.log"))
         else:
@@ -44,7 +63,9 @@ class FeedbackAnalyzer:
                 with open(log_file, encoding="utf-8") as f:
                     for line in f:
                         try:
-                            log_entries.append(json.loads(line))
+                            entry = json.loads(line)
+                            if isinstance(entry, Mapping):
+                                log_entries.append(_json_dict(entry))
                         except json.JSONDecodeError:
                             logger.warning("无法解析日志行: %s in file %s", line.strip(), log_file)
             except (OSError, UnicodeDecodeError, json.JSONDecodeError) as e:
@@ -65,23 +86,23 @@ class FeedbackAnalyzer:
 
     def get_rebalance_cycles(
         self,
-        logs: list[dict[str, Any]] | None = None,
+        logs: Sequence[Mapping[str, object]] | None = None,
         trace_id: str | None = None,
-    ) -> dict[str, dict[str, Any]]:
+    ) -> dict[str, JsonDict]:
         """从日志中提取完整的再平衡周期（通过 trace_id 关联）.
 
         Args:
-            logs (List[Dict[str, Any]], optional): 审计日志条目列表. 如果未提供, 将加载所有日志.
+            logs (Sequence[Mapping[str, object]], optional): 审计日志条目列表. 如果未提供, 将加载所有日志.
             trace_id (str, optional): 用于筛选特定周期的 trace_id. 如果提供, 只返回该ID的周期.
 
         Returns:
-            Dict[str, Dict[str, Any]]: 以 trace_id 为键, 包含 before, after, error 事件的字典.
+            dict[str, JsonDict]: 以 trace_id 为键, 包含 before, after, error 事件的字典.
 
         """
         if logs is None:
             logs = self.load_logs()
 
-        cycles: dict[str, dict[str, Any]] = {}
+        cycles: dict[str, JsonDict] = {}
         for log in logs:
             current_trace_id = log.get("trace_id")
             event = log.get("event")
@@ -90,7 +111,7 @@ class FeedbackAnalyzer:
             if trace_id and current_trace_id != trace_id:
                 continue
 
-            if not current_trace_id:
+            if not isinstance(current_trace_id, str) or not current_trace_id:
                 continue
 
             if event in ["before_rebalance", "after_rebalance", "rebalance_error"]:
@@ -102,56 +123,56 @@ class FeedbackAnalyzer:
 
     def get_gating_decisions(
         self,
-        logs: list[dict[str, Any]] | None = None,
+        logs: Sequence[Mapping[str, object]] | None = None,
         trace_id: str | None = None,
-    ) -> dict[str, list[dict[str, Any]]]:
+    ) -> dict[str, JsonRows]:
         """从日志中提取门控网络决策事件.
 
         Args:
-            logs (List[Dict[str, Any]], optional): 审计日志条目列表. 如果未提供, 将加载所有日志.
+            logs (Sequence[Mapping[str, object]], optional): 审计日志条目列表. 如果未提供, 将加载所有日志.
             trace_id (str, optional): 用于筛选特定周期的 trace_id. 如果提供, 只返回该ID的事件.
 
         Returns:
-            Dict[str, List[Dict[str, Any]]]: 以 trace_id 为键, 包含该追踪ID下所有门控决策事件的列表.
+            dict[str, JsonRows]: 以 trace_id 为键, 包含该追踪ID下所有门控决策事件的列表.
 
         """
         if logs is None:
             logs = self.load_logs()
 
-        decisions: dict[str, list[dict[str, Any]]] = {}
+        decisions: dict[str, JsonRows] = {}
         for log in logs:
             if log.get("stage") == "gate_decision":
                 current_trace_id = log.get("trace_id")
                 if trace_id and current_trace_id != trace_id:
                     continue
 
-                if not current_trace_id:
+                if not isinstance(current_trace_id, str) or not current_trace_id:
                     continue
 
                 if current_trace_id not in decisions:
                     decisions[current_trace_id] = []
-                decisions[current_trace_id].append(log)
+                decisions[current_trace_id].append(_json_dict(log))
         return decisions
 
     def get_decision_fusion_cycles(
         self,
-        logs: list[dict[str, Any]] | None = None,
+        logs: Sequence[Mapping[str, object]] | None = None,
         trace_id: str | None = None,
-    ) -> dict[str, dict[str, Any]]:
+    ) -> dict[str, JsonDict]:
         """从日志中提取完整的决策融合周期.
 
         Args:
-            logs (List[Dict[str, Any]], optional): 审计日志条目列表. 如果未提供, 将加载所有日志.
+            logs (Sequence[Mapping[str, object]], optional): 审计日志条目列表. 如果未提供, 将加载所有日志.
             trace_id (str, optional): 用于筛选特定周期的 trace_id. 如果提供, 只返回该ID的周期.
 
         Returns:
-            Dict[str, Dict[str, Any]]: 以 trace_id 为键, 包含融合过程各阶段事件的字典.
+            dict[str, JsonDict]: 以 trace_id 为键, 包含融合过程各阶段事件的字典.
 
         """
         if logs is None:
             logs = self.load_logs()
 
-        cycles: dict[str, dict[str, Any]] = {}
+        cycles: dict[str, JsonDict] = {}
         fusion_events = [
             "fusion_started",
             "strategy_decision_received",
@@ -165,7 +186,7 @@ class FeedbackAnalyzer:
             if trace_id and current_trace_id != trace_id:
                 continue
 
-            if not current_trace_id:
+            if not isinstance(current_trace_id, str) or not current_trace_id:
                 continue
 
             if event in fusion_events:
@@ -174,22 +195,22 @@ class FeedbackAnalyzer:
 
                 # 对于错误, 可能一个周期有多个, 需要累积
                 if event == "strategy_decision_error" and event not in cycles[current_trace_id]:
-                    cycles[current_trace_id][event] = []
-                    cycles[current_trace_id][event].append(log.get("data"))
+                    cycles[current_trace_id][event] = [log.get("data")]
                 else:
                     cycles[current_trace_id][event] = log.get("data")
         return cycles
 
-    def analyze_rebalance_performance(self, cycles: dict[str, dict[str, Any]]) -> None:
+    def analyze_rebalance_performance(self, cycles: Mapping[str, Mapping[str, object]]) -> None:
         """分析再平衡周期的表现."""
         logger.info("分析 %s 个再平衡周期...", len(cycles))
         scaling_factors = []
         for _trace_id, cycle in cycles.items():
-            if "after_rebalance" in cycle and "scaling_factor" in cycle["after_rebalance"]:
+            after_rebalance = cycle.get("after_rebalance")
+            if isinstance(after_rebalance, Mapping) and "scaling_factor" in after_rebalance:
                 scaling_factors.append(
                     {
                         "trace_id": _trace_id,
-                        "scaling_factor": cycle["after_rebalance"]["scaling_factor"],
+                        "scaling_factor": after_rebalance["scaling_factor"],
                     },
                 )
 
@@ -210,15 +231,15 @@ class FeedbackAnalyzer:
 
     def analyze_gating_performance(
         self,
-        decisions: dict[str, list[dict[str, Any]]],
-    ) -> dict[str, Any]:
+        decisions: Mapping[str, Sequence[Mapping[str, object]]],
+    ) -> JsonDict:
         """分析门控网络决策的表现, 并返回结构化的分析结果.
 
         Args:
-            decisions (Dict[str, List[Dict[str, Any]]]): 以 trace_id 为键的门控决策事件列表.
+            decisions (Mapping[str, Sequence[Mapping[str, object]]]): 以 trace_id 为键的门控决策事件列表.
 
         Returns:
-            Dict[str, Any]: 包含门控表现分析结果的字典.
+            JsonDict: 包含门控表现分析结果的字典.
 
         """
         logger.info("分析 %s 个门控网络决策周期...", len(decisions))
@@ -226,7 +247,7 @@ class FeedbackAnalyzer:
         for trace_id, decision_logs in decisions.items():
             for log in decision_logs:
                 if log.get("event") == "decision":
-                    decision_data = log.get("data", {})
+                    decision_data = _json_dict(log.get("data", {}))
                     decision_events.append(
                         {
                             "trace_id": trace_id,
@@ -248,7 +269,7 @@ class FeedbackAnalyzer:
         block_frequency = decision_counts.get("BLOCK", 0) / total_decisions
 
         # 准备返回的分析结果
-        analysis_result = {
+        analysis_result: JsonDict = {
             "decision_counts": decision_counts.to_dict(),
             "total_decisions": total_decisions,
             "warn_frequency": warn_frequency,
@@ -258,7 +279,7 @@ class FeedbackAnalyzer:
 
         return analysis_result
 
-    def analyze_fusion_performance(self, cycles: dict[str, dict[str, Any]]) -> None:
+    def analyze_fusion_performance(self, cycles: Mapping[str, Mapping[str, object]]) -> None:
         """分析决策融合过程的表现."""
         logger.info("分析 %s 个决策融合周期...", len(cycles))
         analysis_data = []
@@ -266,17 +287,22 @@ class FeedbackAnalyzer:
             if "fusion_completed" not in cycle or "fusion_started" not in cycle:
                 continue
 
-            final_signals = cycle["fusion_completed"].get("final_signals", {})
+            fusion_completed = cycle.get("fusion_completed")
+            if not isinstance(fusion_completed, Mapping):
+                continue
+            final_signals = _json_dict(fusion_completed.get("final_signals", {}))
             strategy_decisions = cycle.get("strategy_decision_received", [])
             if not isinstance(strategy_decisions, list):
                 strategy_decisions = [strategy_decisions]
+            decision_rows = [item for item in strategy_decisions if isinstance(item, Mapping)]
 
-            if not final_signals or not strategy_decisions:
+            if not final_signals or not decision_rows:
                 continue
 
             # 分析每个标的
             for symbol, final_pos in final_signals.items():
-                symbol_decisions = [d for d in strategy_decisions if d.get("symbol") == symbol]
+                final_position = _float_or_default(final_pos)
+                symbol_decisions = [d for d in decision_rows if d.get("symbol") == symbol]
                 if not symbol_decisions:
                     continue
 
@@ -284,8 +310,8 @@ class FeedbackAnalyzer:
                 weighted_avg_pos = 0.0
                 total_weight = 0.0
                 for dec in symbol_decisions:
-                    pos = float(dec.get("position", 0.0))
-                    strategy_weight = float(dec.get("weight", 1.0))  # 假设默认为1
+                    pos = _float_or_default(dec.get("position", 0.0))
+                    strategy_weight = _float_or_default(dec.get("weight", 1.0), 1.0)  # 假设默认为1
                     weighted_avg_pos += pos * strategy_weight
                     total_weight += strategy_weight
 
@@ -296,10 +322,10 @@ class FeedbackAnalyzer:
                     {
                         "trace_id": trace_id,
                         "symbol": symbol,
-                        "final_position": final_pos,
+                        "final_position": final_position,
                         "weighted_avg_position": weighted_avg_pos,
                         "decision_count": len(symbol_decisions),
-                        "deviation": final_pos - weighted_avg_pos,
+                        "deviation": final_position - weighted_avg_pos,
                     },
                 )
 

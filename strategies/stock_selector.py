@@ -6,14 +6,14 @@
 """
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import TypedDict, cast
 
 import pandas as pd
 
-from share.interfaces import IMarketEnvJudge
+from share.interfaces import IDataManager, IMarketEnvJudge
 from share.utils.daily_basic_fundamental_service import (
     LocalDailyBasicFundamentalService,
 )
@@ -29,6 +29,8 @@ except ImportError:
     AUDIT_AVAILABLE = False
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class _PerformanceStats(TypedDict):
@@ -125,11 +127,11 @@ class StockSelector:
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         *,
-        data_manager: Any | None = None,
+        data_manager: object | None = None,
         market_judge: IMarketEnvJudge | None = None,
-        lgbm_ranker_runtime_adapters: Any | None = None,
+        lgbm_ranker_runtime_adapters: object | None = None,
     ):
         """初始化股票选择器
 
@@ -150,7 +152,7 @@ class StockSelector:
             try:
                 # TechnicalIndicatorCalculator.set_data_manager 期望 IDataManager；
                 # 这里允许上游传入 IUnifiedDataManager 等兼容实现，运行时由实现方兜底。
-                self.tech_calculator.set_data_manager(data_manager)
+                self.tech_calculator.set_data_manager(cast(IDataManager, data_manager))
             except SELECTOR_DATA_MANAGER_INJECTION_EXCEPTIONS as exc:
                 logger.warning("技术指标计算器注入 data_manager 失败，将使用默认数据源: %s", exc)
         # 约束：strategies 层禁止反向依赖 zservices（避免双向依赖）。
@@ -169,10 +171,10 @@ class StockSelector:
         self.data_manager = data_manager
         self.lgbm_ranker_runtime_adapters = lgbm_ranker_runtime_adapters
         self._as_of_date: str | None = None
-        self._lgbm_ranker_model_cache: dict[str, dict[str, Any] | None] = {}
-        self._last_selection_payload: dict[str, Any] | None = None
+        self._lgbm_ranker_model_cache: dict[str, JsonDict | None] = {}
+        self._last_selection_payload: JsonDict | None = None
         self._pending_scores: list[float] | None = None
-        self._pending_diagnostics: dict[str, Any] | None = None
+        self._pending_diagnostics: JsonDict | None = None
         self._pending_used_supervised: bool = False
         self._daily_basic_fundamental_service = LocalDailyBasicFundamentalService()
 
@@ -192,7 +194,7 @@ class StockSelector:
         self.stock_pool: list[str] | None = None
 
         # 选股历史和性能统计
-        self.selection_history: list[dict[str, Any]] = []
+        self.selection_history: JsonRows = []
         self.performance_stats: _PerformanceStats = {
             "total_selections": 0,
             "traditional_selections": 0,
@@ -240,10 +242,10 @@ class StockSelector:
         if runtime_path == "formal_lgbm_ranker_primary":
             self.performance_stats["formal_lgbm_primary_count"] += 1
 
-    def _build_lgbm_runtime_readiness(self, trader_type: str) -> dict[str, Any]:
+    def _build_lgbm_runtime_readiness(self, trader_type: str) -> JsonDict:
         """只读诊断：汇总 formal LGBM path 的前置可用性，不改变行为。"""
         model_payload = self._load_lgbm_ranker_model(str(trader_type))
-        readiness = {
+        readiness: JsonDict = {
             "enabled": bool(self.config.get("lgbm_ranker_enabled", False)),
             "stock_pool_ready": self.stock_pool is not None,
             "data_manager_ready": self.data_manager is not None
@@ -263,7 +265,7 @@ class StockSelector:
     def _build_lgbm_unavailable_reason(
         self,
         *,
-        readiness: dict[str, Any],
+        readiness: Mapping[str, object],
     ) -> str:
         if not bool(readiness.get("enabled")):
             return "lgbm_ranker_disabled"
@@ -281,7 +283,7 @@ class StockSelector:
         self,
         *,
         trader_type: str,
-        readiness: dict[str, Any],
+        readiness: Mapping[str, object],
     ) -> None:
         diagnostics = (
             dict(self._pending_diagnostics)
@@ -298,7 +300,7 @@ class StockSelector:
         )
         self._pending_diagnostics = diagnostics
 
-    def _get_basic_technical_indicators(self, symbol: str) -> dict[str, Any]:
+    def _get_basic_technical_indicators(self, symbol: str) -> JsonDict:
         """获取轻量技术指标（用于选股过滤）。
 
         说明：
@@ -374,7 +376,7 @@ class StockSelector:
         *,
         symbol: str,
         row: pd.Series,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """把本地 daily_basic 快照统一映射为选股侧稳定消费契约。"""
         return self._daily_basic_fundamental_service.build_analysis_from_row(
             symbol=str(symbol),
@@ -700,7 +702,7 @@ class StockSelector:
     def _select_explorer_stocks(
         self,
         *,
-        market_env: dict[str, Any],
+        market_env: Mapping[str, object],
         market_data: pd.DataFrame,
         trace_id: str,
     ) -> list[str]:
@@ -709,9 +711,9 @@ class StockSelector:
             _select_explorer_stocks as _impl,
         )
 
-        return _impl(self, market_env=market_env, market_data=market_data, trace_id=trace_id)
+        return _impl(self, market_env=dict(market_env), market_data=market_data, trace_id=trace_id)
 
-    def _load_lgbm_ranker_model(self, trader_type: str) -> dict[str, Any] | None:
+    def _load_lgbm_ranker_model(self, trader_type: str) -> JsonDict | None:
         key = str(trader_type).lower()
         if key in self._lgbm_ranker_model_cache:
             return self._lgbm_ranker_model_cache[key]
@@ -758,7 +760,7 @@ class StockSelector:
             return []
 
         try:
-            from .stock_selector_lgbm_ranker import score_candidates_with_lgbm_ranker
+            from .stock_selector_lgbm_ranker import LGBMRankerRuntimeAdapters, score_candidates_with_lgbm_ranker
 
             scored, diag = score_candidates_with_lgbm_ranker(
                 data_manager=self.data_manager,
@@ -766,7 +768,7 @@ class StockSelector:
                 as_of_date=str(self._as_of_date),
                 payload=payload,
                 trader_type=str(trader_type),
-                runtime_adapters=self.lgbm_ranker_runtime_adapters,
+                runtime_adapters=cast(LGBMRankerRuntimeAdapters | None, self.lgbm_ranker_runtime_adapters),
             )
         except SELECTOR_LGBM_SCORING_EXCEPTIONS as exc:
             logger.info("LGBMRanker 评分失败: %s [trace_id=%s]", exc, trace_id)
@@ -845,7 +847,7 @@ class StockSelector:
         trace_id: str,
         start_time: datetime,
         scores: list[float] | None = None,
-        diagnostics: dict[str, Any] | None = None,
+        diagnostics: Mapping[str, object] | None = None,
     ) -> None:
         """记录选股历史"""
         history_record = {
@@ -869,7 +871,7 @@ class StockSelector:
         if len(self.selection_history) > 1000:
             self.selection_history = self.selection_history[-500:]
 
-    def get_last_selection_payload(self) -> dict[str, Any] | None:
+    def get_last_selection_payload(self) -> JsonDict | None:
         return dict(self._last_selection_payload) if isinstance(self._last_selection_payload, dict) else None
 
     def _audit_selection(
@@ -902,7 +904,7 @@ class StockSelector:
 
     def _select_stable_stocks(
         self,
-        market_env: dict[str, Any],
+        market_env: Mapping[str, object],
         trace_id: str | None = None,
     ) -> list[str]:
         """Thin wrapper: implementation moved to stock_selector_modules/stock_selector_trader_lane_selectors.py (avoid drift)."""
@@ -910,11 +912,11 @@ class StockSelector:
             _select_stable_stocks as _impl,
         )
 
-        return _impl(self, market_env=market_env, trace_id=trace_id)
+        return _impl(self, market_env=dict(market_env), trace_id=trace_id)
 
     def _select_trend_stocks(
         self,
-        market_env: dict[str, Any],
+        market_env: Mapping[str, object],
         trace_id: str | None = None,
     ) -> list[str]:
         """Thin wrapper: implementation moved to stock_selector_modules/stock_selector_trader_lane_selectors.py (avoid drift)."""
@@ -922,9 +924,9 @@ class StockSelector:
             _select_trend_stocks as _impl,
         )
 
-        return _impl(self, market_env=market_env, trace_id=trace_id)
+        return _impl(self, market_env=dict(market_env), trace_id=trace_id)
 
-    def _get_market_adaptive_thresholds(self, market_env: dict[str, Any]) -> dict[str, Any]:
+    def _get_market_adaptive_thresholds(self, market_env: Mapping[str, object]) -> JsonDict:
         """根据市场环境动态调整筛选阈值
 
         Args:
@@ -1004,7 +1006,7 @@ class StockSelector:
         min_score: float = 60.0,
         min_rating: str = "C",
         trace_id: str | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> JsonDict | None:
         """Thin wrapper: implementation moved to stock_selector_modules/stock_selector_fundamental_filters.py (avoid drift)."""
         from .stock_selector_modules.stock_selector_fundamental_filters import (
             _fundamental_filter as _impl,
@@ -1014,7 +1016,7 @@ class StockSelector:
 
     def _select_opportunistic_stocks(
         self,
-        market_env: dict[str, Any],
+        market_env: Mapping[str, object],
         trace_id: str | None = None,
     ) -> list[str]:
         """Thin wrapper: implementation moved to stock_selector_modules/stock_selector_trader_lane_selectors.py (avoid drift)."""
@@ -1022,9 +1024,9 @@ class StockSelector:
             _select_opportunistic_stocks as _impl,
         )
 
-        return _impl(self, market_env=market_env, trace_id=trace_id)
+        return _impl(self, market_env=dict(market_env), trace_id=trace_id)
 
-    def get_performance_report(self) -> dict[str, Any]:
+    def get_performance_report(self) -> JsonDict:
         """获取选股性能报告"""
         return {
             "performance_stats": self.performance_stats.copy(),
@@ -1039,7 +1041,7 @@ class StockSelector:
             },
         }
 
-    def update_config(self, new_config: dict[str, Any]) -> None:
+    def update_config(self, new_config: Mapping[str, object]) -> None:
         """更新配置参数"""
         self.config.update(new_config)
         self.config.pop("use_moe", None)
@@ -1049,7 +1051,7 @@ class StockSelector:
         self.min_dividend_yield = self.config.get("min_dividend_yield", self.min_dividend_yield)
         logger.info("配置已更新: %s", new_config)
 
-    def get_status(self) -> dict[str, Any]:
+    def get_status(self) -> JsonDict:
         """获取选择器状态"""
         return {
             "selector_name": "StockSelector",
@@ -1072,11 +1074,11 @@ def generate_trace_id() -> str:
 
 
 def create_stock_selector(
-    config: dict[str, Any] | None = None,
+    config: Mapping[str, object] | None = None,
     *,
-    data_manager: Any | None = None,
+    data_manager: object | None = None,
     market_judge: IMarketEnvJudge | None = None,
-    lgbm_ranker_runtime_adapters: Any | None = None,
+    lgbm_ranker_runtime_adapters: object | None = None,
 ) -> StockSelector:
     """创建股票选择器实例的工厂函数"""
     return StockSelector(

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import date
-from typing import Any, cast
+from typing import SupportsFloat, SupportsIndex
 
 from zservices.training.rl_training_runtime_eval import (
     _normalize_rolling_20d_profitability_after_fee_summary,
@@ -31,9 +31,11 @@ def _safe_float(v: object, default: float) -> float:
     try:
         if v is None:
             return float(default)
-        return float(cast(Any, v))
+        if isinstance(v, str | SupportsFloat | SupportsIndex):
+            return float(v)
     except (TypeError, ValueError, OverflowError):
         return float(default)
+    return float(default)
 
 
 def _list_or_empty(value: object) -> list[object]:

@@ -28,7 +28,7 @@ from collections.abc import Callable, Mapping, MutableMapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import cast
 
 import numpy as np
 import pandas as pd
@@ -48,11 +48,6 @@ RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS = (
 
 JsonDict = dict[str, object]
 TrainingEnvFactoryConfig = dict[str, object]
-
-try:
-    import gymnasium as gym
-except Exception as exc:  # pragma: no cover
-    raise RuntimeError("gymnasium is required for rl_training_runtime") from exc
 
 from stable_baselines3 import A2C, PPO
 from stable_baselines3.common.base_class import BaseAlgorithm
@@ -106,6 +101,7 @@ from zservices.training.rl_training_runtime_data import (
     _restrict_symbols_to_formal_universe,
 )
 from zservices.training.rl_training_runtime_env import (
+    TrainingGymEnv,
     _build_learning_env as _env_build_learning_env,
     _build_training_env as _env_build_training_env,
     _build_training_env_common_kwargs as _env_build_training_env_common_kwargs,
@@ -367,9 +363,14 @@ def _finalize_completed_training_run(
     eval_episodes: int,
     quality_passed: bool,
 ) -> JsonDict:
-    def resolve_training_finish_timing(**kwargs: Any) -> tuple[str | None, int | None]:
+    def resolve_training_finish_timing(
+        *,
+        manifest: TraderRLTrainingRunManifest,
+        started_at_dt: datetime,
+    ) -> tuple[str | None, int | None]:
         return _finalization_resolve_training_finish_timing(
-            **kwargs,
+            manifest=manifest,
+            started_at_dt=started_at_dt,
             elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
         )
 
@@ -433,9 +434,14 @@ def _finalize_failed_training_run(
     stage1_steps: int,
     stage2_steps: int,
 ) -> JsonDict:
-    def resolve_training_finish_timing(**kwargs: Any) -> tuple[str | None, int | None]:
+    def resolve_training_finish_timing(
+        *,
+        manifest: TraderRLTrainingRunManifest,
+        started_at_dt: datetime,
+    ) -> tuple[str | None, int | None]:
         return _finalization_resolve_training_finish_timing(
-            **kwargs,
+            manifest=manifest,
+            started_at_dt=started_at_dt,
             elapsed_seconds_since_fn=_finalization_elapsed_seconds_since,
         )
 
@@ -519,7 +525,7 @@ def _build_latest_seat_shadow_observation(
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
-    fundamental_analyzer: Any | None,
+    fundamental_analyzer: object | None,
     fundamental_config: JsonDict | None,
     state_standardization_mode: str,
 ) -> tuple[np.ndarray | None, dict[str, float], list[str]]:
@@ -577,7 +583,7 @@ def _build_learning_fields_shadow_artifact(
     enable_market_env_raw_breadth: bool = False,
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool = False,
-    fundamental_analyzer: Any | None,
+    fundamental_analyzer: object | None,
     fundamental_config: JsonDict | None,
     state_standardization_mode: str,
     ready_for_learned_fields: bool,
@@ -723,7 +729,7 @@ def _build_training_env_kwargs(
 
 def _instantiate_training_env_from_factory_config(
     factory_config: Mapping[str, object],
-) -> gym.Env[np.ndarray, Any]:
+) -> TrainingGymEnv:
     family = _normalize_env_family_id(factory_config.get("env_family"))
     raw_kwargs = factory_config.get("kwargs")
     kwargs = dict(raw_kwargs) if isinstance(raw_kwargs, Mapping) else {}
@@ -783,74 +789,66 @@ def _build_training_env(
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
     reward_shaping_config: Mapping[str, object] | None = None,
-    instantiate_env_from_factory_config_fn: Callable[[TrainingEnvFactoryConfig], gym.Env[np.ndarray, Any]] | None = None,
+    instantiate_env_from_factory_config_fn: Callable[[TrainingEnvFactoryConfig], TrainingGymEnv] | None = None,
     build_training_env_kwargs_fn: Callable[..., tuple[str, JsonDict]] | None = None,
     build_training_env_factory_config_fn: Callable[..., TrainingEnvFactoryConfig] | None = None,
-) -> gym.Env[np.ndarray, Any]:
-    return cast(
-        gym.Env[np.ndarray, Any],
-        _env_build_training_env(
-            instantiate_env_from_factory_config_fn=(
-                instantiate_env_from_factory_config_fn or _instantiate_training_env_from_factory_config
-            ),
-            build_training_env_kwargs_fn=build_training_env_kwargs_fn or _build_training_env_kwargs,
-            build_training_env_factory_config_fn=(
-                build_training_env_factory_config_fn or _build_training_env_factory_config
-            ),
-            env_family=env_family,
-            seat_symbol_count=seat_symbol_count,
-            action_space_family=action_space_family,
-            symbol_to_df=symbol_to_df,
-            window_size=window_size,
-            initial_balance=initial_balance,
-            trader_id=trader_id,
-            seed=seed,
-            risk_params_override=risk_params_override,
-            disable_dynamic_risk_scaling=disable_dynamic_risk_scaling,
-            risk_manager=risk_manager,
-            enable_fundamental=enable_fundamental,
-            enable_sector_features=enable_sector_features,
-            enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
-            enable_sector_raw_facts=enable_sector_raw_facts,
-            enable_cyq_features=enable_cyq_features,
-            enable_market_env_features=enable_market_env_features,
-            enable_market_env_probe_features=enable_market_env_probe_features,
-            enable_market_env_raw_facts=enable_market_env_raw_facts,
-            enable_market_env_raw_breadth=enable_market_env_raw_breadth,
-            enable_stock_behavior_features=enable_stock_behavior_features,
-            enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
-            fundamental_analyzer=fundamental_analyzer,
-            fundamental_config=fundamental_config,
-            reward_mode=reward_mode,
-            turnover_penalty_coef=turnover_penalty_coef,
-            invalid_action_penalty=invalid_action_penalty,
-            risk_pressure_reward_scale=risk_pressure_reward_scale,
-            risk_pressure_semantics=risk_pressure_semantics,
-            preferred_holding_count_min=preferred_holding_count_min,
-            preferred_holding_count_max=preferred_holding_count_max,
-            holding_count_penalty_coef=holding_count_penalty_coef,
-            target_position_buckets=target_position_buckets,
-            state_standardization_mode=state_standardization_mode,
-            reward_shaping_config=reward_shaping_config,
+) -> TrainingGymEnv:
+    return _env_build_training_env(
+        instantiate_env_from_factory_config_fn=(
+            instantiate_env_from_factory_config_fn or _instantiate_training_env_from_factory_config
         ),
+        build_training_env_kwargs_fn=build_training_env_kwargs_fn or _build_training_env_kwargs,
+        build_training_env_factory_config_fn=(build_training_env_factory_config_fn or _build_training_env_factory_config),
+        env_family=env_family,
+        seat_symbol_count=seat_symbol_count,
+        action_space_family=action_space_family,
+        symbol_to_df=symbol_to_df,
+        window_size=window_size,
+        initial_balance=initial_balance,
+        trader_id=trader_id,
+        seed=seed,
+        risk_params_override=risk_params_override,
+        disable_dynamic_risk_scaling=disable_dynamic_risk_scaling,
+        risk_manager=risk_manager,
+        enable_fundamental=enable_fundamental,
+        enable_sector_features=enable_sector_features,
+        enable_sector_weak_moneyflow_features=enable_sector_weak_moneyflow_features,
+        enable_sector_raw_facts=enable_sector_raw_facts,
+        enable_cyq_features=enable_cyq_features,
+        enable_market_env_features=enable_market_env_features,
+        enable_market_env_probe_features=enable_market_env_probe_features,
+        enable_market_env_raw_facts=enable_market_env_raw_facts,
+        enable_market_env_raw_breadth=enable_market_env_raw_breadth,
+        enable_stock_behavior_features=enable_stock_behavior_features,
+        enable_distribution_risk_candidate_features=enable_distribution_risk_candidate_features,
+        fundamental_analyzer=fundamental_analyzer,
+        fundamental_config=fundamental_config,
+        reward_mode=reward_mode,
+        turnover_penalty_coef=turnover_penalty_coef,
+        invalid_action_penalty=invalid_action_penalty,
+        risk_pressure_reward_scale=risk_pressure_reward_scale,
+        risk_pressure_semantics=risk_pressure_semantics,
+        preferred_holding_count_min=preferred_holding_count_min,
+        preferred_holding_count_max=preferred_holding_count_max,
+        holding_count_penalty_coef=holding_count_penalty_coef,
+        target_position_buckets=target_position_buckets,
+        state_standardization_mode=state_standardization_mode,
+        reward_shaping_config=reward_shaping_config,
     )
 
 
 def _build_learning_env(
     *,
     vector_env_config: Mapping[str, object] | None = None,
-    **kwargs: Any,
-) -> gym.Env[np.ndarray, Any] | VecEnv:
-    return cast(
-        gym.Env[np.ndarray, Any] | VecEnv,
-        _env_build_learning_env(
-            vector_env_config=vector_env_config,
-            instantiate_env_from_factory_config_fn=_instantiate_training_env_from_factory_config,
-            build_training_env_fn=_build_training_env,
-            build_training_env_kwargs_fn=_build_training_env_kwargs,
-            build_training_env_factory_config_fn=_build_training_env_factory_config,
-            **kwargs,
-        ),
+    **kwargs: object,
+) -> TrainingGymEnv | VecEnv:
+    return _env_build_learning_env(
+        vector_env_config=vector_env_config,
+        instantiate_env_from_factory_config_fn=_instantiate_training_env_from_factory_config,
+        build_training_env_fn=_build_training_env,
+        build_training_env_kwargs_fn=_build_training_env_kwargs,
+        build_training_env_factory_config_fn=_build_training_env_factory_config,
+        **kwargs,
     )
 
 
@@ -1567,8 +1565,8 @@ def run_scheduled_trader_rl_training_job(
     _finalization_write_training_run_manifest(manifest=manifest, manifest_path=run_dir / "manifest.json")
 
     history_path = runtime_dir / "training_history.json"
-    env1: Any | None = None
-    env2: Any | None = None
+    env1: object | None = None
+    env2: object | None = None
 
     try:
         algo_cls, algo_cfg = _select_algo(tt, meta=meta)

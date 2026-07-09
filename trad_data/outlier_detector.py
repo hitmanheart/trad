@@ -1,7 +1,30 @@
-from typing import Any
+from collections.abc import Mapping
 
 import numpy as np
 import pandas as pd
+
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _string_list(value: object) -> list[str] | None:
+    if not isinstance(value, list):
+        return None
+    return [str(item) for item in value]
+
+
+def _float_or_default(value: object, default: float) -> float:
+    if isinstance(value, int | float | str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
 
 
 class OutlierDetector:
@@ -21,34 +44,37 @@ class OutlierDetector:
     }
     """
 
-    def __init__(self, config: dict[str, Any]):
-        if not isinstance(config, dict):
+    def __init__(self, config: Mapping[str, object]):
+        if not isinstance(config, Mapping):
             raise ValueError("OutlierDetector config must be a dict")
         if not config:
             # 允许空配置，但给出合理默认值
             config = {"method": "iqr", "threshold": 1.5}
 
-        self.config = config
-        self.default_method = config.get("method", "iqr")
+        self.config: JsonDict = dict(config)
+        self.default_method = str(self.config.get("method", "iqr"))
         # 统一使用一个键名 threshold 表示阈值
-        self.default_threshold = config.get(
+        self.default_threshold = self.config.get(
             "threshold",
             1.5 if self.default_method == "iqr" else 3.0,
         )
 
         # 覆盖规则：list[{field, method?, threshold?}] -> dict[field] = {...}
-        overrides = config.get("override", []) or []
-        self.overrides: dict[str, dict[str, Any]] = {}
+        overrides_raw = self.config.get("override", []) or []
+        overrides = overrides_raw if isinstance(overrides_raw, list) else []
+        self.overrides: dict[str, JsonDict] = {}
         for item in overrides:
-            if not isinstance(item, dict):
+            if not isinstance(item, Mapping):
                 continue
-            f = item.get("field")
+            item_config = _json_dict(item)
+            f = item_config.get("field")
             if not f:
                 continue
-            self.overrides[f] = item
+            self.overrides[str(f)] = item_config
 
-        self.columns = config.get("columns")  # 可能为 None
-        self.handle_method = config.get("handle_method")  # 可能为 None 或 "clip"
+        self.columns = _string_list(self.config.get("columns"))  # 可能为 None
+        handle_method = self.config.get("handle_method")  # 可能为 None 或 "clip"
+        self.handle_method = str(handle_method) if handle_method is not None else None
 
     def handle(self, df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, list[int]]]:
         """检测并（可选）处理异常值。
@@ -100,19 +126,14 @@ class OutlierDetector:
 
     def _resolve_method_and_threshold(self, col: str) -> tuple[str, float]:
         o = self.overrides.get(col) or {}
-        method = o.get("method", self.default_method)
+        method = str(o.get("method", self.default_method))
         threshold = o.get("threshold", self.default_threshold)
 
         # 合理兜底
         if method not in ("iqr", "z_score"):
             method = self.default_method if self.default_method in ("iqr", "z_score") else "iqr"
 
-        try:
-            threshold = float(threshold)
-        except (ValueError, TypeError):
-            threshold = 1.5 if method == "iqr" else 3.0
-
-        return method, threshold
+        return method, _float_or_default(threshold, 1.5 if method == "iqr" else 3.0)
 
     def _iqr_bounds(self, series: pd.Series, multiplier: float) -> tuple[float, float]:
         q1 = series.quantile(0.25)

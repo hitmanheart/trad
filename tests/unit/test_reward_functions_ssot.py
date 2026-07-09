@@ -7,10 +7,12 @@ These tests validate the current reward function contract used by `zcore.evaluat
 """
 
 import math
+from collections.abc import Mapping
+from typing import get_type_hints
 
 import pytest
 
-from share.contracts.reward_function_contracts import RewardCalculationContext
+from share.contracts.reward_function_contracts import JsonDict, RewardCalculationContext
 from share.types.business_types import TraderType
 from zcore.evaluation.reward_functions import (
     MaxDrawdownPenalty,
@@ -20,6 +22,13 @@ from zcore.evaluation.reward_functions import (
     VolatilityPenaltyReward,
     WinRateReward,
 )
+
+
+def test_base_reward_function_payload_annotations_are_narrow() -> None:
+    hints = get_type_hints(SharpeRatioReward._get_metric)
+
+    assert hints["metrics"] == Mapping[str, object]
+    assert JsonDict == dict[str, object]
 
 
 def test_sharpe_ratio_reward_uses_precomputed_metric() -> None:

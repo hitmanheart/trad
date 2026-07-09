@@ -1,6 +1,5 @@
 import os
 import sys
-from typing import Any
 
 import baostock as bs
 import pandas as pd
@@ -18,7 +17,7 @@ logger = get_logger(__name__)
 class BaostockLoader(BaseDataLoader):
     """Baostock数据源加载器。"""
 
-    def __init__(self, cfg: Any = None) -> None:
+    def __init__(self, cfg: object = None) -> None:
         super().__init__(cfg)
         # 测试/离线模式下跳过网络登录，避免阻塞 pytest
         if os.getenv("PYTEST_CURRENT_TEST") or "pytest" in sys.modules:
@@ -214,7 +213,7 @@ class BaostockLoader(BaseDataLoader):
         symbol: str,
         start_date: str,
         end_date: str,
-        **kwargs: Any,
+        **kwargs: object,
     ) -> pd.DataFrame | None:
         """从Baostock获取指数日线数据。
 

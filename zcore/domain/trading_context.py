@@ -1,8 +1,8 @@
-from typing import Any
+from collections.abc import Mapping
 
 
 class TradingContext:
-    def __init__(self, config: dict[str, Any]) -> None:
+    def __init__(self, config: Mapping[str, object]) -> None:
         self.config = config
 
     def size_positions(self, positions: dict[str, float], cash: float) -> dict[str, float]:

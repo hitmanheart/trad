@@ -60,7 +60,7 @@ class SubPageComponent(ABC):
             service_name: 服务名称
 
         Returns:
-            Any: 服务实例
+            object: 服务实例
 
         Raises:
             KeyError: 服务未注册时抛出

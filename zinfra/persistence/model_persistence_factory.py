@@ -3,8 +3,10 @@
 """
 
 import os
+from collections.abc import Mapping
 from enum import Enum
-from typing import Any, cast
+from pathlib import Path
+from typing import cast
 
 from zinfra.config.mongo_settings import (
     DEFAULT_MONGO_URI,
@@ -19,6 +21,8 @@ from .i_model_persistence import IModelPersistence, ModelPersistenceError
 from .mongodb_model_persistence import MongoDBModelPersistence
 
 logger = get_logger(__name__)
+
+JsonDict = dict[str, object]
 
 
 class PersistenceType(Enum):
@@ -39,7 +43,7 @@ class ModelPersistenceFactory:
     """
 
     _instances: dict[str, IModelPersistence] = {}
-    _default_config: dict[str, Any] = {
+    _default_config: JsonDict = {
         "type": PersistenceType.AUTO,
         "filesystem": {
             "base_dir": None,  # 使用PathManager默认路径
@@ -58,7 +62,7 @@ class ModelPersistenceFactory:
     @classmethod
     def create_persistence(
         cls,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         persistence_type: PersistenceType | None = None,
         instance_name: str = "default",
     ) -> IModelPersistence:
@@ -90,9 +94,13 @@ class ModelPersistenceFactory:
         try:
             instance: IModelPersistence
             if target_type == PersistenceType.FILESYSTEM:
-                instance = cls._create_filesystem_persistence(final_config["filesystem"])
+                instance = cls._create_filesystem_persistence(
+                    cls._nested_config(final_config, "filesystem")
+                )
             elif target_type == PersistenceType.MONGODB:
-                instance = cls._create_mongodb_persistence(final_config["mongodb"])
+                instance = cls._create_mongodb_persistence(
+                    cls._nested_config(final_config, "mongodb")
+                )
             else:
                 raise ModelPersistenceError(f"不支持的持久化类型: {target_type}")
 
@@ -107,17 +115,21 @@ class ModelPersistenceFactory:
             raise ModelPersistenceError(f"创建持久化实例失败: {e}") from e
 
     @classmethod
-    def _merge_config(cls, user_config: dict[str, Any] | None) -> dict[str, Any]:
+    def _merge_config(cls, user_config: Mapping[str, object] | None) -> JsonDict:
         """合并用户配置和默认配置"""
-        config: dict[str, Any] = cls._default_config.copy()
+        config: JsonDict = {
+            key: dict(value) if isinstance(value, Mapping) else value
+            for key, value in cls._default_config.items()
+        }
 
         if user_config:
             # 深度合并配置
-                for key, value in user_config.items():
-                    if key in config and isinstance(config[key], dict) and isinstance(value, dict):
-                        cast(dict[str, Any], config[key]).update(value)
-                    else:
-                        config[key] = value
+            for key, value in user_config.items():
+                str_key = str(key)
+                if str_key in config and isinstance(config[str_key], dict) and isinstance(value, Mapping):
+                    cast(JsonDict, config[str_key]).update(dict(value))
+                else:
+                    config[str_key] = value
 
         # 从环境变量读取配置
         cls._load_env_config(config)
@@ -125,7 +137,7 @@ class ModelPersistenceFactory:
         return config
 
     @classmethod
-    def _load_env_config(cls, config: dict[str, Any]) -> None:
+    def _load_env_config(cls, config: JsonDict) -> None:
         """从环境变量加载配置"""
         # 持久化类型
         env_type = os.getenv("MODEL_PERSISTENCE_TYPE")
@@ -138,27 +150,27 @@ class ModelPersistenceFactory:
         # MongoDB配置
         env_mongo_uri = mongo_uri_from_env()
         if env_mongo_uri:
-            cast(dict[str, Any], config["mongodb"])["connection_string"] = env_mongo_uri
+            cls._mutable_nested_config(config, "mongodb")["connection_string"] = env_mongo_uri
 
         env_mongo_db = mongo_db_name_from_env()
         if env_mongo_db:
-            cast(dict[str, Any], config["mongodb"])["database_name"] = env_mongo_db
+            cls._mutable_nested_config(config, "mongodb")["database_name"] = env_mongo_db
 
         # 文件系统配置
         fs_base_dir = os.getenv("MODEL_BASE_DIR")
         if fs_base_dir:
-            cast(dict[str, Any], config["filesystem"])["base_dir"] = fs_base_dir
+            cls._mutable_nested_config(config, "filesystem")["base_dir"] = fs_base_dir
 
         compress_models = os.getenv("MODEL_COMPRESS")
         if compress_models:
-            cast(dict[str, Any], config["filesystem"])["compress_models"] = compress_models.lower() in (
+            cls._mutable_nested_config(config, "filesystem")["compress_models"] = compress_models.lower() in (
                 "true",
                 "1",
                 "yes",
             )
 
     @classmethod
-    def _determine_persistence_type(cls, config: dict[str, Any]) -> PersistenceType:
+    def _determine_persistence_type(cls, config: Mapping[str, object]) -> PersistenceType:
         """自动确定最佳持久化类型"""
         config_type = config.get("type", PersistenceType.AUTO)
 
@@ -170,13 +182,14 @@ class ModelPersistenceFactory:
                 logger.warning("未知的持久化类型: %s, 使用AUTO模式", config_type)
                 config_type = PersistenceType.AUTO
 
-        if config_type != PersistenceType.AUTO:
+        if isinstance(config_type, PersistenceType) and config_type != PersistenceType.AUTO:
             return config_type
+        config_type = PersistenceType.AUTO
 
         # 自动检测逻辑
         try:
             # 优先尝试MongoDB（如果在Docker环境中）
-            if cls._is_mongodb_available(config["mongodb"]):
+            if cls._is_mongodb_available(cls._nested_config(config, "mongodb")):
                 logger.info("检测到MongoDB可用, 使用MongoDB持久化")
                 return PersistenceType.MONGODB
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
@@ -187,14 +200,48 @@ class ModelPersistenceFactory:
         return PersistenceType.FILESYSTEM
 
     @classmethod
-    def _is_mongodb_available(cls, mongo_config: dict[str, Any]) -> bool:
+    def _nested_config(cls, config: Mapping[str, object], key: str) -> JsonDict:
+        value = config.get(key, {})
+        return dict(value) if isinstance(value, Mapping) else {}
+
+    @classmethod
+    def _mutable_nested_config(cls, config: JsonDict, key: str) -> JsonDict:
+        value = config.get(key)
+        if isinstance(value, dict):
+            return cast(JsonDict, value)
+        nested: JsonDict = {}
+        config[key] = nested
+        return nested
+
+    @classmethod
+    def _str_config_value(cls, config: Mapping[str, object], key: str, default: str) -> str:
+        value = config.get(key, default)
+        return value if isinstance(value, str) else default
+
+    @classmethod
+    def _bool_config_value(cls, config: Mapping[str, object], key: str, default: bool) -> bool:
+        value = config.get(key, default)
+        return value if isinstance(value, bool) else default
+
+    @classmethod
+    def _int_config_value(cls, config: Mapping[str, object], key: str, default: int) -> int:
+        value = config.get(key, default)
+        return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+    @classmethod
+    def _path_config_value(cls, config: Mapping[str, object], key: str) -> str | Path | None:
+        value = config.get(key)
+        return value if isinstance(value, str | Path) else None
+
+    @classmethod
+    def _is_mongodb_available(cls, mongo_config: Mapping[str, object]) -> bool:
         """检测MongoDB是否可用"""
         try:
             from pymongo import MongoClient
             from pymongo.errors import PyMongoError
 
-            client: Any = MongoClient(
-                mongo_config["connection_string"],
+            client: MongoClient[dict[str, object]] = MongoClient(
+                cls._str_config_value(mongo_config, "connection_string", DEFAULT_MONGO_URI),
                 serverSelectionTimeoutMS=3000,  # 3秒超时
             )
 
@@ -207,33 +254,37 @@ class ModelPersistenceFactory:
             return False
 
     @classmethod
-    def _create_filesystem_persistence(cls, config: dict[str, Any]) -> FileSystemModelPersistence:
+    def _create_filesystem_persistence(cls, config: Mapping[str, object]) -> FileSystemModelPersistence:
         """创建文件系统持久化实例"""
         return FileSystemModelPersistence(
-            base_dir=config.get("base_dir"),
-            compress_models=config.get("compress_models", True),
-            auto_backup=config.get("auto_backup", True),
+            base_dir=cls._path_config_value(config, "base_dir"),
+            compress_models=cls._bool_config_value(config, "compress_models", True),
+            auto_backup=cls._bool_config_value(config, "auto_backup", True),
         )
 
     @classmethod
-    def _create_mongodb_persistence(cls, config: dict[str, Any]) -> MongoDBModelPersistence:
+    def _create_mongodb_persistence(cls, config: Mapping[str, object]) -> MongoDBModelPersistence:
         """创建MongoDB持久化实例"""
         return MongoDBModelPersistence(
-            connection_string=config.get("connection_string")
+            connection_string=cls._str_config_value(config, "connection_string", "")
             or resolve_mongo_uri(default=DEFAULT_MONGO_URI),
-            database_name=config.get("database_name", "trading_models"),
-            collection_name=config.get("collection_name", "model_metadata"),
-            gridfs_bucket=config.get("gridfs_bucket", "model_files"),
-            use_gridfs_threshold=config.get("use_gridfs_threshold", 16 * 1024 * 1024),
+            database_name=cls._str_config_value(config, "database_name", "trading_models"),
+            collection_name=cls._str_config_value(config, "collection_name", "model_metadata"),
+            gridfs_bucket=cls._str_config_value(config, "gridfs_bucket", "model_files"),
+            use_gridfs_threshold=cls._int_config_value(
+                config,
+                "use_gridfs_threshold",
+                16 * 1024 * 1024,
+            ),
         )
 
     @classmethod
-    def create(cls, config: dict[str, Any] | None = None) -> IModelPersistence:
+    def create(cls, config: Mapping[str, object] | None = None) -> IModelPersistence:
         """创建持久化实例的简化接口（兼容测试）"""
         return cls.create_persistence(config=config)
 
     @classmethod
-    def _detect_type(cls, config: dict[str, Any]) -> PersistenceType:
+    def _detect_type(cls, config: Mapping[str, object]) -> PersistenceType:
         """从配置检测持久化类型（兼容测试）"""
         # 检测MongoDB配置
         if "connection_string" in config or "mongodb" in config:
@@ -298,7 +349,7 @@ class ModelPersistenceFactory:
 
         # 检查MongoDB
         try:
-            if cls._is_mongodb_available(cast(dict[str, Any], cls._default_config["mongodb"])):
+            if cls._is_mongodb_available(cls._nested_config(cls._default_config, "mongodb")):
                 available.append(PersistenceType.MONGODB)
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             logger.debug("MongoDB不可用: %s", e)
@@ -306,14 +357,17 @@ class ModelPersistenceFactory:
         return available
 
     @classmethod
-    def get_config_template(cls) -> dict[str, Any]:
+    def get_config_template(cls) -> JsonDict:
         """获取配置模板"""
-        return cls._default_config.copy()
+        return {
+            key: dict(value) if isinstance(value, Mapping) else value
+            for key, value in cls._default_config.items()
+        }
 
 
 # 便捷函数
 def get_model_persistence(
-    config: dict[str, Any] | None = None,
+    config: Mapping[str, object] | None = None,
     persistence_type: str | None = None,
 ) -> IModelPersistence:
     """获取模型持久化实例的便捷函数

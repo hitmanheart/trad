@@ -5,11 +5,10 @@
 """
 
 from datetime import datetime
-from typing import Any
 
 import akshare as ak
 
-from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.analyzers.news_policy_baseloader import BaseNewsLoader, NewsItem, NewsRows
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
@@ -24,6 +23,15 @@ NBS_NEWS_RECOVERABLE_EXCEPTIONS = (
 )
 
 
+def _int_or_default(value: object, default: int) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int)):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
 class NBSNewsLoader(BaseNewsLoader):
     """国家统计局新闻加载器
     基于AkShare的news_cctv接口，获取国家统计局相关新闻数据。
@@ -36,17 +44,17 @@ class NBSNewsLoader(BaseNewsLoader):
         self.source_weight = 0.95  # 官方数据源权重最高
         self.category = "政策"
 
-    def fetch_news(self, limit: int = 20) -> list[dict[str, Any]]:
+    def fetch_news(self, limit: int = 20) -> NewsRows:
         """获取国家统计局新闻数据
 
         Args:
             limit: 获取新闻数量限制
 
         Returns:
-            List[Dict[str, Any]]: 新闻数据列表
+            NewsRows: 新闻数据列表
 
         """
-        news_list: list[dict[str, Any]] = []
+        news_list: NewsRows = []
 
         try:
             # 使用AkShare获取央视新闻数据（包含国家统计局相关新闻）
@@ -59,7 +67,7 @@ class NBSNewsLoader(BaseNewsLoader):
             # 限制数据条数并转换格式
             news_list = []
             for i, (_index, row) in enumerate(news_df.head(limit).iterrows()):
-                news_item = {
+                news_item: NewsItem = {
                     "date": row.get("date", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
                     "title": row.get("title", "无标题"),
                     "content": row.get("content", "无内容"),
@@ -76,35 +84,35 @@ class NBSNewsLoader(BaseNewsLoader):
 
         return news_list
 
-    def fetch_policy_news(self, limit: int = 15) -> list[dict[str, Any]]:
+    def fetch_policy_news(self, limit: int = 15) -> NewsRows:
         """获取政策相关新闻的快捷方法
 
         Args:
             limit: 新闻数量限制
 
         Returns:
-            List[Dict[str, Any]]: 政策新闻列表
+            NewsRows: 政策新闻列表
 
         """
         return self.fetch_news(limit=limit)
 
-    def fetch_economic_data_news(self, limit: int = 10) -> list[dict[str, Any]]:
+    def fetch_economic_data_news(self, limit: int = 10) -> NewsRows:
         """获取经济数据发布相关新闻的快捷方法
 
         Args:
             limit: 新闻数量限制
 
         Returns:
-            List[Dict[str, Any]]: 经济数据新闻列表
+            NewsRows: 经济数据新闻列表
 
         """
         return self.fetch_news(limit=limit)
 
-    def get_source_info(self) -> dict[str, Any]:
+    def get_source_info(self) -> NewsItem:
         """获取数据源信息
 
         Returns:
-            Dict[str, Any]: 包含数据源名称、权重、分类等信息
+            NewsItem: 包含数据源名称、权重、分类等信息
 
         """
         return {
@@ -121,8 +129,8 @@ class NBSNewsLoader(BaseNewsLoader):
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
-    ) -> list[dict[str, Any]]:
+        **kwargs: object,
+    ) -> NewsRows:
         """获取最新的新闻数据，实现BaseNewsLoader的抽象方法
 
         Args:
@@ -131,9 +139,9 @@ class NBSNewsLoader(BaseNewsLoader):
             **kwargs: 其他参数，如limit等
 
         Returns:
-            List[Dict[str, Any]]: 新闻列表
+            NewsRows: 新闻列表
 
         """
         _ = (start_date, end_date)
-        limit = kwargs.get("limit", 20)
+        limit = _int_or_default(kwargs.get("limit", 20), 20)
         return self.fetch_news(limit=limit)

@@ -7,12 +7,14 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
 
 from zinfra.logging import get_logger
+
+JsonDict = dict[str, object]
 
 logger = get_logger(__name__)
 AI_ROLE_REGISTRY_EXCEPTIONS = (
@@ -63,9 +65,9 @@ class AIRoleMetadata:
     created_at: datetime = field(default_factory=datetime.now)  # 创建时间
     updated_at: datetime = field(default_factory=datetime.now)  # 更新时间
     tags: list[str] = field(default_factory=list)  # 标签
-    config_schema: dict[str, Any] | None = None  # 配置模式
+    config_schema: JsonDict | None = None  # 配置模式
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         """后处理：确保类型正确"""
         if isinstance(self.role_type, str):
             self.role_type = AIRoleType(self.role_type)
@@ -80,7 +82,7 @@ class AIRoleRegistry:
     支持角色元数据管理、版本控制、依赖关系等。
     """
 
-    def __init__(self):
+    def __init__(self) -> None:
         """初始化注册中心"""
         self._roles: dict[str, AIRoleMetadata] = {}
         self._load_builtin_roles()
@@ -184,7 +186,7 @@ class AIRoleRegistry:
 
         return [role for role in self._roles.values() if role.status == status]
 
-    def search_roles(self, **criteria) -> list[AIRoleMetadata]:
+    def search_roles(self, **criteria: object) -> list[AIRoleMetadata]:
         """搜索AI角色
 
         Args:
@@ -200,7 +202,7 @@ class AIRoleRegistry:
 
             # 检查各种条件
             for key, value in criteria.items():
-                if key == "name" and value.lower() not in role.name.lower():
+                if key == "name" and str(value).lower() not in role.name.lower():
                     match = False
                     break
                 elif key == "role_type" and role.role_type != value:
@@ -209,10 +211,12 @@ class AIRoleRegistry:
                 elif key == "status" and role.status != value:
                     match = False
                     break
-                elif key == "capabilities" and not any(cap in role.capabilities for cap in value):
+                elif key == "capabilities" and not any(
+                    cap in role.capabilities for cap in self._string_iterable(value)
+                ):
                     match = False
                     break
-                elif key == "tags" and not any(tag in role.tags for tag in value):
+                elif key == "tags" and not any(tag in role.tags for tag in self._string_iterable(value)):
                     match = False
                     break
                 elif key == "ml_enabled" and role.ml_enabled != value:
@@ -227,11 +231,21 @@ class AIRoleRegistry:
 
         return results
 
-    def get_registry_summary(self) -> dict[str, Any]:
+    @staticmethod
+    def _string_iterable(value: object) -> list[str]:
+        if isinstance(value, str):
+            return [value]
+        if isinstance(value, Mapping):
+            return [str(key) for key in value.keys()]
+        if isinstance(value, Iterable):
+            return [str(item) for item in value]
+        return [str(value)]
+
+    def get_registry_summary(self) -> JsonDict:
         """获取注册中心摘要
 
         Returns:
-            Dict[str, Any]: 注册中心统计信息
+            dict[str, object]: 注册中心统计信息
         """
         total_roles = len(self._roles)
         type_counts: dict[str, int] = {}
@@ -301,7 +315,7 @@ class AIRoleRegistry:
             logger.error("验证元数据失败: %s", e)
             return False
 
-    def _load_builtin_roles(self):
+    def _load_builtin_roles(self) -> None:
         """加载内置AI角色"""
         try:
             # 注册现有的AI角色

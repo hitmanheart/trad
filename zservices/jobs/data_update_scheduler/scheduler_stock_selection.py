@@ -79,8 +79,20 @@ class _SchedulerLike(Protocol):
     def _persist_stock_selection_snapshot(self, **kwargs: object) -> dict[str, str]: ...
 
 
+class _StockPoolManagerLike(Protocol):
+    is_initialized: bool
+
+    def initialize(self) -> object: ...
+
+    def get_stock_pool(self) -> object: ...
+
+
 class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
+    def get_stock_pool_manager(
+        self,
+        config_manager: object | None = None,
+        force_recreate: bool = False,
+    ) -> _StockPoolManagerLike: ...
 
 
 class _MarketDataManagerLike(Protocol):
@@ -205,7 +217,7 @@ def _get_stock_pool_factory(scheduler: object) -> _StockPoolManagerFactoryLike:
 
     from trad_data.stock_pool_factory import get_stock_pool_manager_factory
 
-    return get_stock_pool_manager_factory()
+    return cast(_StockPoolManagerFactoryLike, get_stock_pool_manager_factory())
 
 
 def _normalize_trader_types(metadata: Mapping[str, object]) -> tuple[list[str], str]:

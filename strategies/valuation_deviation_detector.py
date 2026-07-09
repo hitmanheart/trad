@@ -1,6 +1,7 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, TypeAlias
+from typing import TypeAlias, cast
 
 import numpy as np
 import pandas as pd
@@ -69,7 +70,7 @@ class ValuationDeviationDetector:
     def __init__(
         self,
         config: ValuationDeviationConfig | None = None,
-        fundamental_analyzer: Any | None = None,
+        fundamental_analyzer: object | None = None,
         fund_behavior_analyzer: FundBehaviorAnalyzer | None = None,
     ):
         self.config = config or ValuationDeviationConfig()
@@ -467,16 +468,20 @@ class ValuationDeviationDetector:
             return "medium"
         return "low"
 
-    def batch_detect_deviation(self, symbols: list[str], **kwargs) -> dict[str, dict]:
+    def batch_detect_deviation(self, symbols: list[str], **kwargs: object) -> dict[str, dict[str, object]]:
         """批量检测估值偏差"""
-        results = {}
+        results: dict[str, dict[str, object]] = {}
+        detect_fn = cast(
+            Callable[..., dict[str, object]],
+            self.detect_valuation_deviation,
+        )
 
         for symbol in symbols:
             try:
                 # 约束：不在生产链路内生成任何模拟/随机数据。
                 # 调用方需显式传入所需数据（例如 valuation_data / fund_flow_data），
                 # 若缺失则 detect_valuation_deviation 内部应返回 no_data / error。
-                result = self.detect_valuation_deviation(symbol, **kwargs)
+                result = detect_fn(symbol, **kwargs)
                 results[symbol] = result
             except READONLY_VALUATION_DEVIATION_EXCEPTIONS as e:
                 logger.error("股票 %s 偏差检测失败: %s", symbol, e)

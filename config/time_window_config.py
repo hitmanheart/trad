@@ -13,15 +13,16 @@
 import json
 import logging
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Any
 
 from zinfra.base.audit import audit_logger, generate_trace_id
 
 logger = logging.getLogger(__name__)
+JsonDict = dict[str, object]
 TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -30,6 +31,10 @@ TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
 class TimeWindowType(Enum):
@@ -248,7 +253,7 @@ class TimeWindowConfigManager:
     def __init__(self) -> None:
         self.logger = logging.getLogger(__name__)
         self._config_cache: dict[str, TimeWindowConfig] = {}
-        self._global_settings: dict[str, Any] = {}
+        self._global_settings: JsonDict = {}
         self.config_file = self._get_config_file_path()
         self._config: TimeWindowConfig | None = TimeWindowConfig()
         self._load_config()
@@ -282,10 +287,10 @@ class TimeWindowConfigManager:
     def _load_from_file(self):
         """从JSON文件加载配置"""
         with open(self.config_file, encoding="utf-8") as f:
-            config_data = json.load(f)
+            config_data = _dict_or_empty(json.load(f))
 
         # 加载全局设置
-        self._global_settings = config_data.get("global_settings", {})
+        self._global_settings = _dict_or_empty(config_data.get("global_settings"))
 
         # 解析并加载配置
         self._config = self._parse_config(config_data)
@@ -311,7 +316,7 @@ class TimeWindowConfigManager:
                 "audit_enabled": True,
             }
 
-    def _parse_config(self, config_data: dict[str, Any]) -> TimeWindowConfig:
+    def _parse_config(self, config_data: Mapping[str, object]) -> TimeWindowConfig:
         """解析配置数据"""
         # 这里可以添加更复杂的配置解析逻辑
         # 目前使用默认配置
@@ -428,7 +433,7 @@ class TimeWindowConfigManager:
 
         # 记录增强的审计日志
         try:
-            audit_data: dict[str, Any] = {
+            audit_data: JsonDict = {
                 "window_type": (
                     window_type.value
                     if window_type and hasattr(window_type, "value")
@@ -512,7 +517,7 @@ class TimeWindowConfigManager:
         self,
         data_state: str,
         decision_result: str,
-        decision_factors: dict[str, Any],
+        decision_factors: Mapping[str, object],
         trace_id: str | None = None,
     ) -> None:
         """记录数据状态判定的审计日志
@@ -531,7 +536,7 @@ class TimeWindowConfigManager:
             if trace_id is None:
                 trace_id = generate_trace_id()
 
-            audit_data = {
+            audit_data: JsonDict = {
                 "data_state": data_state,
                 "decision_result": decision_result,
                 "decision_factors": decision_factors,
@@ -571,8 +576,8 @@ class TimeWindowConfigManager:
     def audit_config_usage(
         self,
         usage_context: str,
-        config_details: dict[str, Any],
-        performance_metrics: dict[str, Any] | None = None,
+        config_details: Mapping[str, object],
+        performance_metrics: Mapping[str, object] | None = None,
         trace_id: str | None = None,
     ) -> None:
         """记录配置使用情况的审计日志
@@ -591,7 +596,7 @@ class TimeWindowConfigManager:
             if trace_id is None:
                 trace_id = generate_trace_id()
 
-            audit_data = {
+            audit_data: JsonDict = {
                 "usage_context": usage_context,
                 "config_details": config_details,
                 "timestamp": datetime.now().isoformat(),
@@ -625,7 +630,7 @@ class TimeWindowConfigManager:
     def save_config(self) -> None:
         """保存当前配置到文件"""
         try:
-            config_data = {"time_windows": {}, "global_settings": self._global_settings}
+            config_data: JsonDict = {"time_windows": {}, "global_settings": self._global_settings}
 
             # 确保配置目录存在
             self.config_file.parent.mkdir(parents=True, exist_ok=True)
@@ -663,7 +668,7 @@ class TimeWindowConfigManager:
             if trace_id is None:
                 trace_id = generate_trace_id()
 
-            audit_data: dict[str, Any] = {
+            audit_data: JsonDict = {
                 "action": action,
                 "config_name": config_name,
                 "timestamp": datetime.now().isoformat(),
@@ -698,7 +703,7 @@ class TimeWindowConfigManager:
         except TIME_WINDOW_AUDIT_RECOVERABLE_EXCEPTIONS as e:
             self.logger.warning("记录审计日志失败: %s", e)
 
-    def _summarize_config(self, config: TimeWindowConfig) -> dict[str, Any]:
+    def _summarize_config(self, config: TimeWindowConfig) -> dict[str, int]:
         """生成配置摘要"""
         return {
             "default_window_days": config.default_window.days

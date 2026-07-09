@@ -4,9 +4,10 @@
 """
 
 import pickle
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from types import TracebackType
-from typing import Any
+from typing import cast
 
 import gridfs
 from bson import ObjectId
@@ -18,7 +19,7 @@ from pymongo.errors import DuplicateKeyError, PyMongoError
 from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, mongo_uri_from_env
 from zinfra.logging.log_config import get_logger
 
-from .i_model_persistence import IModelPersistence, ModelNotFoundError, ModelPersistenceError
+from .i_model_persistence import IModelPersistence, JsonDict, ModelListing, ModelNotFoundError, ModelPersistenceError
 
 logger = get_logger(__name__)
 
@@ -65,7 +66,7 @@ class MongoDBModelPersistence(IModelPersistence):
         # 初始化连接
         self._client: MongoClient | None = None
         self._database: Database | None = None
-        self._collection: Collection | None = None
+        self._collection: Collection[JsonDict] | None = None
         self._gridfs: gridfs.GridFS | None = None
 
         self._connect()
@@ -85,11 +86,28 @@ class MongoDBModelPersistence(IModelPersistence):
             raise ModelPersistenceError("MongoDB database 未初始化（连接未建立或已关闭）")
         return database
 
-    def _collection_or_raise(self) -> Collection[Any]:
+    def _collection_or_raise(self) -> Collection[JsonDict]:
         collection = self._collection
         if collection is None:
             raise ModelPersistenceError("MongoDB collection 未初始化（连接未建立或已关闭）")
         return collection
+
+    @staticmethod
+    def _json_dict(raw: object) -> JsonDict:
+        if not isinstance(raw, Mapping):
+            return {}
+        return {str(key): value for key, value in raw.items()}
+
+    @classmethod
+    def _metadata_document(cls, raw: object) -> JsonDict:
+        document = cls._json_dict(raw)
+        if "_id" in document:
+            document["_id"] = str(document["_id"])
+        for field in ["saved_at", "updated_at"]:
+            value = document.get(field)
+            if isinstance(value, datetime):
+                document[field] = value.isoformat()
+        return document
 
     def _gridfs_or_raise(self) -> gridfs.GridFS:
         fs = self._gridfs
@@ -169,7 +187,8 @@ class MongoDBModelPersistence(IModelPersistence):
                     try:
                         tmp_file.write(data)
                         tmp_file.flush()
-                        return model_class.load(tmp_file.name)
+                        load_model = cast(Callable[..., object], model_class.load)
+                        return load_model(tmp_file.name)
                     finally:
                         os.unlink(tmp_file.name)
             else:
@@ -179,12 +198,12 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.warning("模型原生反序列化失败，使用pickle: %s", e)
             return pickle.loads(data)  # noqa: S301 # 反序列化内部保存的可信模型数据
 
-    def _store_model_data(self, model: object, model_id: str) -> dict[str, Any]:
+    def _store_model_data(self, model: object, model_id: str) -> JsonDict:
         """存储模型数据"""
         model_data = self._serialize_model(model)
         model_size = len(model_data)
 
-        storage_info: dict[str, Any] = {
+        storage_info: JsonDict = {
             "size_bytes": model_size,
             "storage_type": "gridfs" if model_size > self.use_gridfs_threshold else "inline",
         }
@@ -203,22 +222,25 @@ class MongoDBModelPersistence(IModelPersistence):
 
         return storage_info
 
-    def _retrieve_model_data(self, storage_info: dict[str, Any]) -> bytes:
+    def _retrieve_model_data(self, storage_info: Mapping[str, object]) -> bytes:
         """检索模型数据"""
         if storage_info["storage_type"] == "gridfs":
             # 从GridFS读取
-            file_id = ObjectId(storage_info["gridfs_id"])
+            file_id = ObjectId(str(storage_info["gridfs_id"]))
             grid_out = self._gridfs_or_raise().get(file_id)
             return grid_out.read()
         # 从文档中读取
-        return storage_info["data"]
+        data = storage_info["data"]
+        if not isinstance(data, bytes):
+            raise ModelPersistenceError("inline model data is not bytes")
+        return data
 
     def save_model(
         self,
         model: object,
         model_id: str,
-        metadata: dict[str, Any] | None = None,
-        **kwargs,
+        metadata: JsonDict | None = None,
+        **kwargs: object,
     ) -> str:
         """保存模型"""
         try:
@@ -226,15 +248,14 @@ class MongoDBModelPersistence(IModelPersistence):
             storage_info = self._store_model_data(model, model_id)
 
             # 准备元数据文档
-            if metadata is None:
-                metadata = {}
+            metadata_to_save: JsonDict = dict(metadata or {})
 
-            document = {
+            document: JsonDict = {
                 "model_id": model_id,
                 "model_type": type(model).__name__,
                 "saved_at": datetime.now(),
                 "storage_info": storage_info,
-                "metadata": metadata,
+                "metadata": metadata_to_save,
                 "version": kwargs.get("version", "1.0.0"),
                 "tags": kwargs.get("tags", []),
                 "description": kwargs.get("description", ""),
@@ -252,10 +273,10 @@ class MongoDBModelPersistence(IModelPersistence):
                 existing_doc = collection.find_one({"model_id": model_id})
                 if existing_doc:
                     # 清理旧的GridFS文件
-                    old_storage = existing_doc.get("storage_info", {})
+                    old_storage = self._json_dict(existing_doc.get("storage_info", {}))
                     if old_storage.get("storage_type") == "gridfs":
                         try:
-                            self._gridfs_or_raise().delete(ObjectId(old_storage["gridfs_id"]))
+                            self._gridfs_or_raise().delete(ObjectId(str(old_storage["gridfs_id"])))
                         except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError) as e:
                             logger.warning("清理旧GridFS文件失败: %s", e)
 
@@ -272,7 +293,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.error("模型 %s 保存失败: %s", model_id, e)
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
-    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> object:
+    def load_model(self, model_id: str, model_class: type | None = None, **kwargs: object) -> object:
         """加载模型"""
         if not self.exists(model_id):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
@@ -284,7 +305,7 @@ class MongoDBModelPersistence(IModelPersistence):
                 raise ModelNotFoundError(f"模型 {model_id} 不存在")
 
             # 检索模型数据
-            storage_info = document["storage_info"]
+            storage_info = self._json_dict(document["storage_info"])
             model_data = self._retrieve_model_data(storage_info)
 
             # 反序列化模型
@@ -297,7 +318,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.error("模型 %s 加载失败: %s", model_id, e)
             raise ModelPersistenceError(f"模型加载失败: {e}") from e
 
-    def get_metadata(self, model_id: str) -> dict[str, Any]:
+    def get_metadata(self, model_id: str) -> JsonDict:
         """获取模型元数据"""
         if not self.exists(model_id):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
@@ -311,27 +332,18 @@ class MongoDBModelPersistence(IModelPersistence):
             if not document:
                 raise ModelNotFoundError(f"模型 {model_id} 不存在")
 
-            # 转换ObjectId为字符串
-            if "_id" in document:
-                document["_id"] = str(document["_id"])
-
-            # 转换datetime为ISO字符串
-            for field in ["saved_at", "updated_at"]:
-                if field in document and isinstance(document[field], datetime):
-                    document[field] = document[field].isoformat()
-
-            return document
+            return self._metadata_document(document)
 
         except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             raise ModelPersistenceError(f"元数据读取失败: {e}") from e
 
-    def update_metadata(self, model_id: str, metadata: dict[str, Any]) -> None:
+    def update_metadata(self, model_id: str, metadata: JsonDict) -> None:
         """更新模型元数据"""
         if not self.exists(model_id):
             raise ModelNotFoundError(f"模型 {model_id} 不存在")
 
         try:
-            update_doc = {"$set": {"metadata": metadata, "updated_at": datetime.now()}}
+            update_doc: JsonDict = {"$set": {"metadata": metadata, "updated_at": datetime.now()}}
 
             result = self._collection_or_raise().update_one({"model_id": model_id}, update_doc)
 
@@ -364,10 +376,10 @@ class MongoDBModelPersistence(IModelPersistence):
 
             # 清理GridFS文件
             if document:
-                storage_info = document.get("storage_info", {})
+                storage_info = self._json_dict(document.get("storage_info", {}))
                 if storage_info.get("storage_type") == "gridfs":
                     try:
-                        self._gridfs_or_raise().delete(ObjectId(storage_info["gridfs_id"]))
+                        self._gridfs_or_raise().delete(ObjectId(str(storage_info["gridfs_id"])))
                     except (ModelPersistenceError, PyMongoError, RuntimeError, TypeError, ValueError, KeyError) as e:
                         logger.warning("清理GridFS文件失败: %s", e)
 
@@ -386,12 +398,12 @@ class MongoDBModelPersistence(IModelPersistence):
 
     def list_models(
         self,
-        filter_criteria: dict[str, Any] | None = None,
-    ) -> dict[str, dict[str, Any]]:
+        filter_criteria: JsonDict | None = None,
+    ) -> ModelListing:
         """列出所有模型"""
         try:
             # 构建查询条件
-            query = {}
+            query: JsonDict = {}
             if filter_criteria:
                 for key, value in filter_criteria.items():
                     if key == "model_type":
@@ -411,19 +423,12 @@ class MongoDBModelPersistence(IModelPersistence):
                 -1,
             )
 
-            models = {}
+            models: ModelListing = {}
             for document in cursor:
-                model_id = document["model_id"]
+                metadata = self._metadata_document(document)
+                model_id = str(metadata["model_id"])
 
-                # 转换ObjectId和datetime
-                if "_id" in document:
-                    document["_id"] = str(document["_id"])
-
-                for field in ["saved_at", "updated_at"]:
-                    if field in document and isinstance(document[field], datetime):
-                        document[field] = document[field].isoformat()
-
-                models[model_id] = document
+                models[model_id] = metadata
 
             return models
 
@@ -431,7 +436,7 @@ class MongoDBModelPersistence(IModelPersistence):
             logger.error("列出模型失败: %s", e)
             raise ModelPersistenceError(f"列出模型失败: {e}") from e
 
-    def get_model_versions(self, base_model_id: str) -> dict[str, dict[str, Any]]:
+    def get_model_versions(self, base_model_id: str) -> ModelListing:
         """获取模型的所有版本"""
         try:
             # 使用正则表达式匹配版本
@@ -444,19 +449,12 @@ class MongoDBModelPersistence(IModelPersistence):
                 {"storage_info.data": 0},
             ).sort("saved_at", -1)
 
-            versions = {}
+            versions: ModelListing = {}
             for document in cursor:
-                model_id = document["model_id"]
+                metadata = self._metadata_document(document)
+                model_id = str(metadata["model_id"])
 
-                # 转换数据类型
-                if "_id" in document:
-                    document["_id"] = str(document["_id"])
-
-                for field in ["saved_at", "updated_at"]:
-                    if field in document and isinstance(document[field], datetime):
-                        document[field] = document[field].isoformat()
-
-                versions[model_id] = document
+                versions[model_id] = metadata
 
             return versions
 
@@ -475,7 +473,7 @@ class MongoDBModelPersistence(IModelPersistence):
             # 按保存时间排序
             sorted_versions = sorted(
                 versions.items(),
-                key=lambda x: x[1].get("saved_at", ""),
+                key=lambda x: str(x[1].get("saved_at", "")),
                 reverse=True,
             )
 

@@ -1,9 +1,15 @@
 """贴近A股现行规则的费用模型实现"""
 
-from typing import Any
+from typing import SupportsFloat, SupportsIndex, cast
 
 from .i_fee_model import IFeeModel
+from .i_order import JsonDict
 from .i_trade import ITrade
+
+
+def _float_config(config: JsonDict, key: str, default: float) -> float:
+    value = config.get(key, default)
+    return float(cast(str | bytes | bytearray | SupportsFloat | SupportsIndex, value))
 
 
 class RealisticFeeModel(IFeeModel):
@@ -14,16 +20,16 @@ class RealisticFeeModel(IFeeModel):
     - 过户费: 仅沪市股票收取（asset_id 包含 'SH' 或 '.SH'）, 按成交额*过户费率
     """
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: JsonDict | None = None) -> None:
         cfg = config or {}
         # 佣金率（canonical key: commission），默认万分之 1.2
-        self.commission: float = float(cfg.get("commission", 0.00012))
+        self.commission: float = _float_config(cfg, "commission", 0.00012)
         # 最低佣金, 默认 5 元
-        self.min_commission: float = float(cfg.get("min_commission", 5.0))
+        self.min_commission: float = _float_config(cfg, "min_commission", 5.0)
         # 印花税率, 默认千分之一（仅卖出）
-        self.stamp_duty_rate: float = float(cfg.get("stamp_duty_rate", 0.001))
+        self.stamp_duty_rate: float = _float_config(cfg, "stamp_duty_rate", 0.001)
         # 过户费率, 默认十万分之二（仅沪市）
-        self.transfer_fee_rate: float = float(cfg.get("transfer_fee_rate", 0.00002))
+        self.transfer_fee_rate: float = _float_config(cfg, "transfer_fee_rate", 0.00002)
 
     def calculate_fee(self, trade: ITrade) -> float:
         """按成交计算总费用.
@@ -57,7 +63,7 @@ class RealisticFeeModel(IFeeModel):
         # 返回四舍五入到分更贴近日常结算; 测试使用近似比较, 2位精度即可
         return round(total_fee, 4)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "model_name": "RealisticFeeModel",
             "commission": self.commission,

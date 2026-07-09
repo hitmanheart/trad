@@ -1,8 +1,13 @@
 import math
-from typing import Any
+from typing import SupportsFloat, SupportsIndex, cast
 
-from .i_order import IOrder
+from .i_order import IOrder, JsonDict
 from .i_slippage_model import ISlippageModel
+
+
+def _float_config(config: JsonDict, key: str, default: float) -> float:
+    value = config.get(key, default)
+    return float(cast(str | bytes | bytearray | SupportsFloat | SupportsIndex, value))
 
 
 class VolumeBasedSlippageModel(ISlippageModel):
@@ -14,12 +19,12 @@ class VolumeBasedSlippageModel(ISlippageModel):
     - 卖出为 -price_offset（压低成交价）
     """
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: JsonDict | None = None) -> None:
         cfg = config or {}
         # 与测试用例对齐的参数名
-        self.price_impact_factor: float = float(cfg.get("price_impact_factor", 0.001))
+        self.price_impact_factor: float = _float_config(cfg, "price_impact_factor", 0.001)
 
-    def calculate_slippage(self, order: IOrder, market_data: dict[str, Any]) -> float:
+    def calculate_slippage(self, order: IOrder, market_data: JsonDict) -> float:
         """基于平方根冲击的滑点价格偏移（绝对价格差）."""
         base_price = float(order.limit_price or 0.0)
         qty = float(order.quantity)
@@ -33,7 +38,7 @@ class VolumeBasedSlippageModel(ISlippageModel):
 
         return round(offset, 4)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "model_name": "VolumeBasedSlippageModel",
             "price_impact_factor": self.price_impact_factor,

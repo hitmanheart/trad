@@ -15,7 +15,7 @@ import csv
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Protocol
+from typing import Callable, Protocol, cast
 
 from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS, STORAGE_MODE_CONFIG
 from share.types import DataType
@@ -24,7 +24,27 @@ logger = get_logger(__name__)
 
 
 class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
+    def get_stock_pool_manager(
+        self,
+        config_manager: object | None = None,
+        force_recreate: bool = False,
+    ) -> "_StockPoolManagerLike": ...
+
+
+class _StockPoolManagerLike(Protocol):
+    is_initialized: bool
+
+    def initialize(self) -> None: ...
+
+    def get_stock_pool(self) -> object: ...
+
+
+class _MetadataManagerLike(Protocol):
+    def get_all_keys(self, data_type: DataType) -> list[str]: ...
+
+
+class _SymbolUniverseServiceLike(Protocol):
+    metadata_manager: _MetadataManagerLike
 
 
 def _get_stock_pool_factory(
@@ -35,7 +55,7 @@ def _get_stock_pool_factory(
 
     from trad_data.stock_pool_factory import get_stock_pool_manager_factory
 
-    return get_stock_pool_manager_factory()
+    return cast(_StockPoolManagerFactoryLike, get_stock_pool_manager_factory())
 
 
 def load_base_stock_pool_symbols(
@@ -46,13 +66,15 @@ def load_base_stock_pool_symbols(
         spm = factory.get_stock_pool_manager(config_manager=None)
         if not getattr(spm, "is_initialized", False):
             spm.initialize()
-        df = spm.get_stock_pool()
-        if df is None or getattr(df, "empty", True):
+        import pandas as pd
+
+        df_obj = spm.get_stock_pool()
+        if not isinstance(df_obj, pd.DataFrame) or df_obj.empty:
             return []
-        if "symbol" in df.columns:
-            raw = df["symbol"].astype(str).tolist()
+        if "symbol" in df_obj.columns:
+            raw = df_obj["symbol"].astype(str).tolist()
         else:
-            raw = [str(x) for x in list(df.index)]
+            raw = [str(x) for x in list(df_obj.index)]
         out = [str(s).strip() for s in raw if str(s).strip()]
         seen: set[str] = set()
         uniq: list[str] = []
@@ -69,7 +91,7 @@ def load_base_stock_pool_symbols(
 
 def resolve_symbols_for_data_type(
     *,
-    service: Any,
+    service: _SymbolUniverseServiceLike,
     current_type: DataType,
     snapshot_first_types: set[DataType],
     record_fallback: Callable[[str], int],

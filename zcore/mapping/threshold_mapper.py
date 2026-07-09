@@ -5,24 +5,76 @@
 """
 
 import logging
-from typing import TYPE_CHECKING, Any, TypeAlias
+from collections.abc import Mapping
+from typing import Protocol, TypedDict
 
 import numpy as np
 
-from .config_manager import MappingConfigManager
+from .config_manager import JsonDict, MappingConfigManager
 from .exceptions import MappingError, MappingNotFoundError
 
 logger = logging.getLogger(__name__)
 
-if TYPE_CHECKING:
-    from sklearn.preprocessing import MinMaxScaler, RobustScaler, StandardScaler
 
-    Scaler: TypeAlias = StandardScaler | MinMaxScaler | RobustScaler
-else:
-    Scaler: TypeAlias = Any
+class Scaler(Protocol):
+    def fit(self, x: object) -> object: ...
+
+    def transform(self, x: object) -> object: ...
 
 
-def _load_sklearn_preprocessors() -> tuple[type[Any], type[Any], type[Any]]:
+class ScalerFactory(Protocol):
+    def __call__(self) -> Scaler: ...
+
+
+class MinMaxScalerFactory(Protocol):
+    def __call__(self, feature_range: tuple[float, float] = (0.0, 1.0)) -> Scaler: ...
+
+
+class ThresholdValidationResult(TypedDict):
+    valid: bool
+    violations: list[str]
+    warnings: list[str]
+
+
+def _json_dict(value: object, *, config_name: str) -> JsonDict:
+    if not isinstance(value, Mapping):
+        raise MappingError(f"阈值配置 '{config_name}' 必须是字典")
+    return {str(key): item for key, item in value.items()}
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    if isinstance(value, int | float | str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float | str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
+
+
+def _rule_rows(value: object, *, config_name: str) -> list[JsonDict]:
+    if not isinstance(value, list):
+        raise MappingError(f"阈值配置 '{config_name}' 必须是列表")
+    return [_json_dict(item, config_name=f"{config_name}[]") for item in value]
+
+
+def _target_range(value: object) -> tuple[float, float]:
+    if isinstance(value, list | tuple) and len(value) >= 2:
+        return (_float_or_default(value[0], 0.0), _float_or_default(value[1], 1.0))
+    return (0.0, 1.0)
+
+
+def _load_sklearn_preprocessors() -> tuple[ScalerFactory, MinMaxScalerFactory, ScalerFactory]:
     """按需导入 sklearn 预处理器。
 
     轻量字段映射、统一映射导入不应被阈值缩放依赖阻断；
@@ -77,15 +129,28 @@ class ThresholdMapper:
             if strategy not in self._threshold_config:
                 raise MappingNotFoundError(f"不支持的策略: {strategy}")
 
-            strategy_config = self._threshold_config[strategy]
-            mapping_rules = strategy_config["mapping_rules"]
+            strategy_config = _json_dict(
+                self._threshold_config[strategy],
+                config_name=f"thresholds.{strategy}",
+            )
+            mapping_rules = _json_dict(
+                strategy_config["mapping_rules"],
+                config_name=f"thresholds.{strategy}.mapping_rules",
+            )
 
             # 执行映射
-            thresholds = {}
+            thresholds: dict[str, float] = {}
 
             for threshold_name, rule in mapping_rules.items():
-                threshold_value = self._apply_mapping_rule(env_indicators, rule, threshold_name)
-                thresholds[threshold_name] = threshold_value
+                threshold_value = self._apply_mapping_rule(
+                    env_indicators,
+                    _json_dict(
+                        rule,
+                        config_name=f"thresholds.{strategy}.mapping_rules.{threshold_name}",
+                    ),
+                    threshold_name,
+                )
+                thresholds[str(threshold_name)] = threshold_value
 
             # 应用约束
             thresholds = self._apply_constraints(thresholds, strategy_config)
@@ -106,7 +171,7 @@ class ThresholdMapper:
     def _apply_mapping_rule(
         self,
         env_indicators: dict[str, float],
-        rule: dict[str, Any],
+        rule: Mapping[str, object],
         threshold_name: str,
     ) -> float:
         """应用映射规则
@@ -120,7 +185,7 @@ class ThresholdMapper:
             计算得到的阈值
 
         """
-        rule_type = rule.get("type", "linear")
+        rule_type = str(rule.get("type", "linear"))
 
         if rule_type == "linear":
             return self._apply_linear_rule(env_indicators, rule)
@@ -134,7 +199,7 @@ class ThresholdMapper:
             return self._apply_conditional_rule(env_indicators, rule)
         raise MappingError(f"不支持的映射规则类型: {rule_type}")
 
-    def _apply_linear_rule(self, env_indicators: dict[str, float], rule: dict[str, Any]) -> float:
+    def _apply_linear_rule(self, env_indicators: dict[str, float], rule: Mapping[str, object]) -> float:
         """应用线性映射规则
 
         Args:
@@ -145,14 +210,14 @@ class ThresholdMapper:
             线性映射结果
 
         """
-        base_value = rule.get("base", 0.0)
-        coefficients = rule.get("coefficients", {})
+        base_value = _float_or_default(rule.get("base", 0.0))
+        coefficients = _json_dict(rule.get("coefficients", {}), config_name="linear.coefficients")
 
         result = base_value
 
         for indicator, coeff in coefficients.items():
             if indicator in env_indicators:
-                result += coeff * env_indicators[indicator]
+                result += _float_or_default(coeff) * env_indicators[indicator]
             else:
                 logger.warning("环境指标 %s 不存在, 跳过", indicator)
 
@@ -161,7 +226,7 @@ class ThresholdMapper:
     def _apply_polynomial_rule(
         self,
         env_indicators: dict[str, float],
-        rule: dict[str, Any],
+        rule: Mapping[str, object],
     ) -> float:
         """应用多项式映射规则
 
@@ -173,15 +238,15 @@ class ThresholdMapper:
             多项式映射结果
 
         """
-        base_value = rule.get("base", 0.0)
-        terms = rule.get("terms", [])
+        base_value = _float_or_default(rule.get("base", 0.0))
+        terms = _rule_rows(rule.get("terms", []), config_name="polynomial.terms")
 
         result = base_value
 
         for term in terms:
-            indicator = term["indicator"]
-            power = term.get("power", 1)
-            coefficient = term.get("coefficient", 1.0)
+            indicator = str(term["indicator"])
+            power = _float_or_default(term.get("power", 1.0), 1.0)
+            coefficient = _float_or_default(term.get("coefficient", 1.0), 1.0)
 
             if indicator in env_indicators:
                 result += coefficient * (env_indicators[indicator] ** power)
@@ -193,7 +258,7 @@ class ThresholdMapper:
     def _apply_piecewise_rule(
         self,
         env_indicators: dict[str, float],
-        rule: dict[str, Any],
+        rule: Mapping[str, object],
     ) -> float:
         """应用分段映射规则
 
@@ -205,9 +270,9 @@ class ThresholdMapper:
             分段映射结果
 
         """
-        indicator = rule["indicator"]
-        segments = rule["segments"]
-        default_value = rule.get("default", 0.0)
+        indicator = str(rule["indicator"])
+        segments = _rule_rows(rule["segments"], config_name="piecewise.segments")
+        default_value = _float_or_default(rule.get("default", 0.0))
 
         if indicator not in env_indicators:
             logger.warning("环境指标 %s 不存在, 使用默认值", indicator)
@@ -216,17 +281,17 @@ class ThresholdMapper:
         value = env_indicators[indicator]
 
         for segment in segments:
-            min_val = segment.get("min", float("-inf"))
-            max_val = segment.get("max", float("inf"))
+            min_val = _float_or_default(segment.get("min", float("-inf")), float("-inf"))
+            max_val = _float_or_default(segment.get("max", float("inf")), float("inf"))
 
             if min_val <= value < max_val:
                 # 可以是固定值或线性插值
                 if "value" in segment:
-                    return segment["value"]
+                    return _float_or_default(segment["value"])
                 if "linear" in segment:
-                    linear_config = segment["linear"]
-                    slope = linear_config["slope"]
-                    intercept = linear_config["intercept"]
+                    linear_config = _json_dict(segment["linear"], config_name="piecewise.segment.linear")
+                    slope = _float_or_default(linear_config["slope"])
+                    intercept = _float_or_default(linear_config["intercept"])
                     return slope * value + intercept
 
         return default_value
@@ -234,7 +299,7 @@ class ThresholdMapper:
     def _apply_scaled_rule(
         self,
         env_indicators: dict[str, float],
-        rule: dict[str, Any],
+        rule: Mapping[str, object],
         threshold_name: str,
     ) -> float:
         """应用缩放映射规则
@@ -248,13 +313,13 @@ class ThresholdMapper:
             缩放映射结果
 
         """
-        indicator = rule["indicator"]
-        scaler_type = rule.get("scaler", "standard")
-        target_range = rule.get("target_range", [0.0, 1.0])
+        indicator = str(rule["indicator"])
+        scaler_type = str(rule.get("scaler", "standard"))
+        target_range = _target_range(rule.get("target_range", [0.0, 1.0]))
 
         if indicator not in env_indicators:
             logger.warning("环境指标 %s 不存在, 使用默认值", indicator)
-            return rule.get("default", 0.0)
+            return _float_or_default(rule.get("default", 0.0))
 
         # 获取或创建缩放器
         scaler_key = f"{threshold_name}_{indicator}_{scaler_type}"
@@ -264,7 +329,7 @@ class ThresholdMapper:
             if scaler_type == "standard":
                 self._scalers[scaler_key] = StandardScaler()
             elif scaler_type == "minmax":
-                self._scalers[scaler_key] = MinMaxScaler(feature_range=tuple(target_range))
+                self._scalers[scaler_key] = MinMaxScaler(feature_range=target_range)
             elif scaler_type == "robust":
                 self._scalers[scaler_key] = RobustScaler()
             else:
@@ -281,7 +346,7 @@ class ThresholdMapper:
             scaler.fit(sample_data)
 
         # 应用缩放
-        scaled_value = scaler.transform([[value]])[0][0]
+        scaled_value = float(np.asarray(scaler.transform([[value]]), dtype=float)[0][0])
 
         # 如果是标准缩放器, 需要映射到目标范围
         if scaler_type == "standard":
@@ -290,12 +355,12 @@ class ThresholdMapper:
             normalized = (scaled_value + 3) / 6  # 映射到[0, 1]
             scaled_value = target_range[0] + normalized * (target_range[1] - target_range[0])
 
-        return scaled_value
+        return float(scaled_value)
 
     def _apply_conditional_rule(
         self,
         env_indicators: dict[str, float],
-        rule: dict[str, Any],
+        rule: Mapping[str, object],
     ) -> float:
         """应用条件映射规则
 
@@ -307,19 +372,22 @@ class ThresholdMapper:
             条件映射结果
 
         """
-        conditions = rule["conditions"]
-        default_value = rule.get("default", 0.0)
+        conditions = _rule_rows(rule["conditions"], config_name="conditional.conditions")
+        default_value = _float_or_default(rule.get("default", 0.0))
 
         for condition in conditions:
-            if self._evaluate_condition(env_indicators, condition["if"]):
-                return condition["then"]
+            if self._evaluate_condition(
+                env_indicators,
+                _json_dict(condition["if"], config_name="conditional.condition.if"),
+            ):
+                return _float_or_default(condition["then"])
 
         return default_value
 
     def _evaluate_condition(
         self,
         env_indicators: dict[str, float],
-        condition: dict[str, Any],
+        condition: Mapping[str, object],
     ) -> bool:
         """评估条件
 
@@ -331,9 +399,9 @@ class ThresholdMapper:
             条件是否满足
 
         """
-        indicator = condition["indicator"]
-        operator = condition["operator"]
-        value = condition["value"]
+        indicator = str(condition["indicator"])
+        operator = str(condition["operator"])
+        value = _float_or_default(condition["value"])
 
         if indicator not in env_indicators:
             return False
@@ -357,7 +425,7 @@ class ThresholdMapper:
     def _apply_constraints(
         self,
         thresholds: dict[str, float],
-        strategy_config: dict[str, Any],
+        strategy_config: Mapping[str, object],
     ) -> dict[str, float]:
         """应用阈值约束
 
@@ -369,23 +437,26 @@ class ThresholdMapper:
             应用约束后的阈值
 
         """
-        constraints = strategy_config.get("constraints", {})
+        constraints = _json_dict(strategy_config.get("constraints", {}), config_name="constraints")
 
         for threshold_name, value in thresholds.items():
             if threshold_name in constraints:
-                constraint = constraints[threshold_name]
+                constraint = _json_dict(
+                    constraints[threshold_name],
+                    config_name=f"constraints.{threshold_name}",
+                )
 
                 # 应用最小值约束
                 if "min" in constraint:
-                    value = max(value, constraint["min"])
+                    value = max(value, _float_or_default(constraint["min"]))
 
                 # 应用最大值约束
                 if "max" in constraint:
-                    value = min(value, constraint["max"])
+                    value = min(value, _float_or_default(constraint["max"]))
 
                 # 应用精度约束
                 if "precision" in constraint:
-                    precision = constraint["precision"]
+                    precision = _int_or_default(constraint["precision"])
                     value = round(value, precision)
 
                 thresholds[threshold_name] = value
@@ -439,7 +510,7 @@ class ThresholdMapper:
         """
         return list(self._threshold_config.keys())
 
-    def get_strategy_config(self, strategy: str) -> dict[str, Any]:
+    def get_strategy_config(self, strategy: str) -> JsonDict:
         """获取策略配置
 
         Args:
@@ -452,9 +523,16 @@ class ThresholdMapper:
         if strategy not in self._threshold_config:
             raise MappingNotFoundError(f"不支持的策略: {strategy}")
 
-        return self._threshold_config[strategy].copy()
+        return _json_dict(
+            self._threshold_config[strategy],
+            config_name=f"thresholds.{strategy}",
+        ).copy()
 
-    def validate_thresholds(self, thresholds: dict[str, float], strategy: str) -> dict[str, Any]:
+    def validate_thresholds(
+        self,
+        thresholds: dict[str, float],
+        strategy: str,
+    ) -> ThresholdValidationResult:
         """验证阈值
 
         Args:
@@ -468,8 +546,11 @@ class ThresholdMapper:
         if strategy not in self._threshold_config:
             raise MappingNotFoundError(f"不支持的策略: {strategy}")
 
-        strategy_config = self._threshold_config[strategy]
-        constraints = strategy_config.get("constraints", {})
+        strategy_config = _json_dict(
+            self._threshold_config[strategy],
+            config_name=f"thresholds.{strategy}",
+        )
+        constraints = _json_dict(strategy_config.get("constraints", {}), config_name="constraints")
 
         valid = True
         violations: list[str] = []
@@ -477,17 +558,20 @@ class ThresholdMapper:
 
         for threshold_name, value in thresholds.items():
             if threshold_name in constraints:
-                constraint = constraints[threshold_name]
+                constraint = _json_dict(
+                    constraints[threshold_name],
+                    config_name=f"constraints.{threshold_name}",
+                )
 
                 # 检查最小值约束
-                if "min" in constraint and value < constraint["min"]:
+                if "min" in constraint and value < _float_or_default(constraint["min"]):
                     valid = False
                     violations.append(
                         f"{threshold_name} 值 {value} 小于最小值 {constraint['min']}",
                     )
 
                 # 检查最大值约束
-                if "max" in constraint and value > constraint["max"]:
+                if "max" in constraint and value > _float_or_default(constraint["max"]):
                     valid = False
                     violations.append(
                         f"{threshold_name} 值 {value} 大于最大值 {constraint['max']}",

@@ -6,8 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Protocol, cast, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 
 import pandas as pd
 
@@ -16,9 +17,11 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 from zinfra.interfaces.i_data_manager import IDataManager
 from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
+JsonDict = dict[str, object]
+
 
 class _ConfigManagerLike(Protocol):
-    def get_config(self, key: str, default: object | None = None) -> dict[str, Any] | None:
+    def get_config(self, key: str, default: object | None = None) -> JsonDict | None:
         """Return config mapping for the requested key."""
 
 
@@ -36,23 +39,27 @@ class _AvailableSymbolsManagerLike(Protocol):
 
 
 class _DataInfoManagerLike(Protocol):
-    def get_data_info(self, symbol: str) -> dict[str, Any]: ...
+    def get_data_info(self, symbol: str) -> Mapping[str, object]: ...
 
 
 class _StockDataManagerLike(Protocol):
-    def load_stock_data(self, **kwargs: Any) -> object: ...
+    def load_stock_data(self, **kwargs: object) -> object: ...
 
 
 class _IndexDataManagerLike(Protocol):
-    def load_index_data(self, **kwargs: Any) -> object: ...
+    def load_index_data(self, **kwargs: object) -> object: ...
 
 
 class _FundDataManagerLike(Protocol):
-    def get_fund_data(self, **kwargs: Any) -> pd.DataFrame | dict[str, pd.DataFrame] | None: ...
+    def get_fund_data(self, **kwargs: object) -> pd.DataFrame | dict[str, pd.DataFrame] | None: ...
 
 
 class _StockPoolDataManagerLike(Protocol):
-    def load_stock_pool_data(self, **kwargs: Any) -> dict[str, pd.DataFrame]: ...
+    def load_stock_pool_data(self, **kwargs: object) -> dict[str, pd.DataFrame]: ...
+
+
+class _UnifiedDataManagerCtor(Protocol):
+    def __call__(self, **kwargs: object) -> UnifiedDataManager: ...
 
 
 @runtime_checkable
@@ -67,12 +74,12 @@ class _CacheClearableManagerLike(Protocol):
 
 @runtime_checkable
 class _CacheStatsManagerLike(Protocol):
-    def get_cache_stats(self) -> dict[str, Any]: ...
+    def get_cache_stats(self) -> Mapping[str, object]: ...
 
 
 @runtime_checkable
 class _HealthCheckManagerLike(Protocol):
-    def health_check(self) -> dict[str, Any]: ...
+    def health_check(self) -> Mapping[str, object]: ...
 
 
 @runtime_checkable
@@ -82,7 +89,7 @@ class _GenericDataManagerLike(Protocol):
 
 @runtime_checkable
 class _DataSaveManagerLike(Protocol):
-    def save_data(self, *, data: pd.DataFrame, symbol: str, data_type: str, **kwargs: Any) -> object: ...
+    def save_data(self, *, data: pd.DataFrame, symbol: str, data_type: str, **kwargs: object) -> object: ...
 
 
 class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
@@ -124,6 +131,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         self._cache_manager: ICacheManager | None
         self._enhanced_manager: object
         unified_kwargs = self._unified_manager_kwargs(kwargs)
+        unified_manager_ctor = cast(_UnifiedDataManagerCtor, UnifiedDataManager)
 
         # 使用现有实例或通过DI容器获取新实例
         if enhanced_manager is not None:
@@ -134,10 +142,10 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 from zinfra.di.bootstrap import get_container
 
                 resolved = get_container().try_resolve(UnifiedDataManager)
-                self._enhanced_manager = resolved or UnifiedDataManager(**unified_kwargs)
+                self._enhanced_manager = resolved or unified_manager_ctor(**unified_kwargs)
             except (ImportError, RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
                 self.logger.warning("通过DI容器获取UnifiedDataManager失败: %s", e)
-                self._enhanced_manager = UnifiedDataManager(**unified_kwargs)
+                self._enhanced_manager = unified_manager_ctor(**unified_kwargs)
 
         # 获取缓存管理器（通过DI容器）
         if cache_manager is not None:
@@ -170,7 +178,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             },
         )
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置"""
         return {
             "cache_enabled": True,
@@ -185,7 +193,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         }
 
     @staticmethod
-    def _unified_manager_kwargs(kwargs: dict[str, object]) -> dict[str, Any]:
+    def _unified_manager_kwargs(kwargs: dict[str, object]) -> JsonDict:
         allowed_keys = {
             "base_path",
             "cache_dir",
@@ -199,16 +207,16 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         return {key: value for key, value in kwargs.items() if key in allowed_keys}
 
     @staticmethod
-    def _load_data_kwargs(kwargs: dict[str, object]) -> dict[str, Any]:
+    def _load_data_kwargs(kwargs: dict[str, object]) -> JsonDict:
         allowed_keys = {"source", "use_cache", "force_refresh", "with_indicators", "indicator_configs"}
         return {key: value for key, value in kwargs.items() if key in allowed_keys}
 
     @staticmethod
-    def _fund_data_kwargs(kwargs: dict[str, object]) -> dict[str, Any]:
+    def _fund_data_kwargs(kwargs: dict[str, object]) -> JsonDict:
         allowed_keys = {"source", "use_cache", "force_refresh"}
         return {key: value for key, value in kwargs.items() if key in allowed_keys}
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """执行子类特定的初始化"""
         # 初始化逻辑已经在__init__中完成
         # 这里只需要标记初始化成功
@@ -241,7 +249,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
                 return ["000001.SH", "399001.SZ", "399006.SZ"]
             return []
 
-    def get_data_range(self, symbol: str) -> dict[str, Any]:
+    def get_data_range(self, symbol: str) -> JsonDict:
         """获取数据时间范围"""
         try:
             manager = cast(_DataInfoManagerLike, self._enhanced_manager)
@@ -429,7 +437,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         start_date: str | datetime,
         end_date: str | datetime,
         frequency: str = "daily",
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, pd.DataFrame]:
         """批量获取多只股票数据
 
@@ -478,7 +486,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         symbols: list[str],
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs,
+        **kwargs: object,
     ) -> dict[str, pd.DataFrame]:
         """批量获取股票数据(异步版本)
 
@@ -492,11 +500,15 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             股票数据字典
 
         """
+        batch_kwargs = {key: value for key, value in kwargs.items() if key != "frequency"}
+        raw_frequency = kwargs.get("frequency", "daily")
+        frequency = raw_frequency if isinstance(raw_frequency, str) else "daily"
         return self.get_multiple_stocks_data(
             symbols=symbols,
             start_date=start_date or "2020-01-01",
             end_date=end_date or datetime.now().strftime("%Y-%m-%d"),
-            **kwargs,
+            frequency=frequency,
+            **batch_kwargs,
         )
 
     async def get_batch_index_data(
@@ -607,7 +619,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
             return None
 
-    def validate_data_integrity(self, symbol: str, data_type: str = "stock") -> dict[str, Any]:
+    def validate_data_integrity(self, symbol: str, data_type: str = "stock") -> JsonDict:
         """验证数据完整性"""
         try:
             if self._validation_service:
@@ -645,11 +657,11 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
             return False
 
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> JsonDict:
         """获取缓存统计信息"""
         try:
             if isinstance(self._enhanced_manager, _CacheStatsManagerLike):
-                return self._enhanced_manager.get_cache_stats()
+                return dict(self._enhanced_manager.get_cache_stats())
             return {"status": "not_supported"}
         except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error(
@@ -662,10 +674,10 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             )
             return {"status": "error", "error": str(e)}
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonDict:
         """健康检查"""
         try:
-            health_info = {
+            health_info: JsonDict = {
                 "service_name": self.manager_name,
                 "status": "healthy",
                 "timestamp": datetime.now().isoformat(),
@@ -676,9 +688,12 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
             if self._enhanced_manager:
                 if isinstance(self._enhanced_manager, _HealthCheckManagerLike):
                     enhanced_health = self._enhanced_manager.health_check()
-                    health_info["enhanced_manager_status"] = enhanced_health.get(
+                    enhanced_status = enhanced_health.get(
                         "status",
                         "unknown",
+                    )
+                    health_info["enhanced_manager_status"] = (
+                        enhanced_status if isinstance(enhanced_status, str) else "unknown"
                     )
                 else:
                     health_info["enhanced_manager_status"] = "healthy"
@@ -832,7 +847,7 @@ class EnhancedDataManagerImpl(UnifiedBaseManager, IDataManager):
         if not isinstance(self._enhanced_manager, _DataSaveManagerLike):
             return False
         # 迁移期兼容：底层 save_data 不接受 frequency/未知参数，过滤后再落盘
-        sanitized_kwargs: dict[str, Any] = {
+        sanitized_kwargs: JsonDict = {
             key: value for key, value in kwargs.items() if key in {"format"}
         }
         return bool(

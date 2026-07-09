@@ -5,10 +5,12 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class ValidationStatus(Enum):
@@ -37,11 +39,11 @@ class ValidationCacheEntry:
     cache_key: str
     validation_id: str
     status: ValidationStatus
-    result: Any
+    result: object
     created_at: datetime
     expires_at: datetime | None
     scope: CacheScope
-    metadata: dict[str, Any]
+    metadata: JsonDict
     tags: list[str]
 
 
@@ -215,7 +217,7 @@ class IValidationCacheManager(ABC):
         """
 
     @abstractmethod
-    def update_cache_metadata(self, cache_key: str, metadata: dict[str, Any]) -> bool:
+    def update_cache_metadata(self, cache_key: str, metadata: Mapping[str, object]) -> bool:
         """更新缓存元数据
 
         Args:

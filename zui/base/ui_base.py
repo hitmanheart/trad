@@ -9,8 +9,9 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import streamlit as st
 
@@ -33,6 +34,29 @@ UI_BASE_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return {}
+
+
+def _metric_threshold_rows(value: object) -> list[tuple[float, str, str]]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        return []
+    rows: list[tuple[float, str, str]] = []
+    for item in value:
+        if not isinstance(item, Sequence) or isinstance(item, (str, bytes)) or len(item) < 3:
+            continue
+        threshold, status, message = item[0], item[1], item[2]
+        if isinstance(threshold, bool) or not isinstance(threshold, (int, float)):
+            continue
+        rows.append((float(threshold), str(status), str(message)))
+    return rows
 
 
 class _StatusProxy:
@@ -347,16 +371,16 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         if f"{self.component_name}_state" in st.session_state:
             st.session_state[f"{self.component_name}_state"]["cache_valid"] = False
 
-    def get_component_state(self) -> dict[str, Any]:
+    def get_component_state(self) -> JsonDict:
         """获取组件状态
 
         Returns:
-            Dict[str, Any]: 组件状态信息
+            dict[str, object]: 组件状态信息
 
         """
-        return st.session_state.get(f"{self.component_name}_state", {})
+        return _dict_or_empty(st.session_state.get(f"{self.component_name}_state", {}))
 
-    def update_component_state(self, updates: dict[str, Any]) -> None:
+    def update_component_state(self, updates: Mapping[str, object]) -> None:
         """更新组件状态
 
         Args:
@@ -440,7 +464,7 @@ class UIUtils:
     def _render_metrics_grid(
         self,
         title: str | None,
-        metrics_data: list[dict[str, Any]],
+        metrics_data: Sequence[Mapping[str, object]],
         num_columns: int = 2,
     ) -> None:
         """Render metrics in a grid layout with data-driven configuration
@@ -462,6 +486,9 @@ class UIUtils:
         cols = st.columns(num_columns)
 
         for idx, metric_data in enumerate(metrics_data):
+            if not isinstance(metric_data, Mapping):
+                st.error("指标数据格式错误：期望 Mapping。")
+                continue
             col = cols[idx % num_columns]
 
             with col:
@@ -473,7 +500,7 @@ class UIUtils:
 
                 # Format value if format string provided
                 format_str = metric_data.get("format")
-                if format_str and isinstance(value, (int, float)):
+                if isinstance(format_str, str) and isinstance(value, (int, float)):
                     try:
                         formatted_value = format_str.format(value)
                     except (ValueError, TypeError):
@@ -483,14 +510,14 @@ class UIUtils:
 
                 # Render metric
                 st.metric(
-                    label=label,
+                    label=str(label),
                     value=formatted_value,
-                    delta=delta,
-                    help=help_text,
+                    delta=delta if isinstance(delta, (str, int, float)) else None,
+                    help=str(help_text) if help_text else None,
                 )
 
                 # Evaluate against thresholds if provided
-                thresholds = metric_data.get("thresholds", [])
+                thresholds = _metric_threshold_rows(metric_data.get("thresholds", []))
                 if thresholds and isinstance(value, (int, float)):
                     for threshold, status, message in thresholds:
                         if value > threshold:

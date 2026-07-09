@@ -15,7 +15,8 @@ Date: 2024-12-19
 """
 
 from abc import ABC, abstractmethod
-from typing import Any, Protocol, TypeVar, runtime_checkable
+from collections.abc import Mapping
+from typing import Protocol, TypeVar, runtime_checkable
 
 # 类型变量
 T = TypeVar("T")
@@ -95,7 +96,7 @@ class IServiceRegistry(ABC):
         self,
         service_name: str,
         service_instance: object,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
     ) -> bool:
         """注册服务实例
 
@@ -206,7 +207,7 @@ class IUnifiedServiceFactory(Protocol):
         self,
         service_class: type[T],
         service_name: str,
-        service_config: dict[str, Any] | None = None,
+        service_config: Mapping[str, object] | None = None,
         auto_register: bool = True,
         **kwargs: object,
     ) -> T:
@@ -232,7 +233,7 @@ class IUnifiedServiceFactory(Protocol):
         self,
         service_class: type[T],
         service_name: str,
-        service_config: dict[str, Any] | None = None,
+        service_config: Mapping[str, object] | None = None,
         **kwargs: object,
     ) -> T:
         """获取服务实例（可能是单例）
@@ -264,7 +265,7 @@ class IUnifiedServiceFactory(Protocol):
     def register_service(
         self,
         service: object,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
     ) -> None:
         """注册服务实例
 
@@ -296,13 +297,13 @@ class ServiceFactoryContract:
     UNIFIED_CREATE_SERVICE_INPUT = {
         "service_class": type,  # 必需，服务类型
         "service_name": str,  # 必需，服务名称
-        "service_config": dict[str, Any] | None,  # 可选，服务配置
+        "service_config": Mapping[str, object] | None,  # 可选，服务配置
         "auto_register": bool,  # 可选，是否自动注册，默认True
-        "kwargs": dict[str, Any],  # 可选，服务构造参数
+        "kwargs": dict[str, object],  # 可选，服务构造参数
     }
 
     UNIFIED_CREATE_SERVICE_OUTPUT = {
-        "success": Any,  # 成功时返回服务实例
+        "success": object,  # 成功时返回服务实例
         "exception": ServiceCreationError,  # 失败时抛出异常
     }
 
@@ -311,12 +312,12 @@ class ServiceFactoryContract:
     }
 
     UNIFIED_GET_SERVICE_OUTPUT = {
-        "success": Any | None,  # 成功时返回服务实例或None
+        "success": object | None,  # 成功时返回服务实例或None
     }
 
     UNIFIED_REGISTER_SERVICE_INPUT = {
-        "service": Any,  # 必需，服务实例
-        "config": dict[str, Any] | None,  # 可选，服务配置
+        "service": object,  # 必需，服务实例
+        "config": Mapping[str, object] | None,  # 可选，服务配置
     }
 
     UNIFIED_REGISTER_SERVICE_OUTPUT = {
@@ -327,20 +328,20 @@ class ServiceFactoryContract:
     # 原有契约（向后兼容）
     CREATE_SERVICE_INPUT = {
         "service_type": str,  # 必需，服务类型标识
-        "kwargs": dict[str, Any],  # 可选，服务创建参数
+        "kwargs": dict[str, object],  # 可选，服务创建参数
     }
 
     # 输出契约
     CREATE_SERVICE_OUTPUT = {
-        "success": Any | None,  # 成功时返回服务实例
+        "success": object | None,  # 成功时返回服务实例
         "failure": None,  # 失败时返回None
     }
 
     # 注册服务契约
     REGISTER_SERVICE_INPUT = {
         "service_name": str,  # 必需，服务名称
-        "service_instance": Any,  # 必需，服务实例
-        "config": dict[str, Any] | None,  # 可选，服务配置
+        "service_instance": object,  # 必需，服务实例
+        "config": Mapping[str, object] | None,  # 可选，服务配置
     }
 
     REGISTER_SERVICE_OUTPUT = {

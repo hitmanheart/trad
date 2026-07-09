@@ -4,10 +4,12 @@
 """
 
 import logging
-from typing import Any, cast
+from collections.abc import Mapping
+from typing import cast
 
 from share.contracts.reward_function_contracts import (
     IRewardFunction,
+    JsonDict,
     RewardFunctionConfig,
     RewardFunctionType,
 )
@@ -53,9 +55,9 @@ def _as_bool(value: object, default: bool) -> bool:
     return default
 
 
-def _as_parameters(value: object) -> dict[str, Any]:
+def _as_parameters(value: object) -> JsonDict:
     if isinstance(value, dict):
-        return cast(dict[str, Any], value)
+        return cast(JsonDict, value)
     return {}
 
 
@@ -114,7 +116,7 @@ class RewardFunctionFactory:
         return True
 
     # 默认配置
-    _DEFAULT_CONFIGS: dict[str, dict[str, dict[str, Any]]] = {
+    _DEFAULT_CONFIGS: dict[str, dict[str, JsonDict]] = {
         "conservative": {
             "sharpe_ratio": {"weight": 0.3, "parameters": {"risk_free_rate": 0.02}},
             "max_drawdown_penalty": {
@@ -236,7 +238,7 @@ class RewardFunctionFactory:
     def create_function(
         cls,
         function_type: RewardFunctionType,
-        parameters: dict[str, Any] | None = None,
+        parameters: Mapping[str, object] | None = None,
         *,
         config: RewardFunctionConfig | None = None,
     ) -> IRewardFunction:
@@ -248,7 +250,7 @@ class RewardFunctionFactory:
 
         function_class = cls._FUNCTION_CLASSES[function_type]
 
-        kwargs = parameters or {}
+        kwargs = dict(parameters or {})
         if config is not None:
             try:
                 reward_func = function_class(config=config, **kwargs)
@@ -280,13 +282,13 @@ class RewardFunctionFactory:
         return TraderTypeSpecificReward(trader_type)
 
     @classmethod
-    def get_default_parameters(cls, function_type: RewardFunctionType) -> dict[str, Any]:
+    def get_default_parameters(cls, function_type: RewardFunctionType) -> JsonDict:
         """获取奖励函数类型的默认参数"""
         # 验证function_type参数
         if not isinstance(function_type, RewardFunctionType):
             raise ValueError("Unsupported function type")
 
-        default_params = {
+        default_params: dict[RewardFunctionType, JsonDict] = {
             RewardFunctionType.SHARPE_RATIO: {"risk_free_rate": 0.02},
             RewardFunctionType.MAX_DRAWDOWN: {"max_acceptable_drawdown": 0.2},
             RewardFunctionType.VOLATILITY_PENALTY: {"target_volatility": 0.15},
@@ -304,7 +306,7 @@ class RewardFunctionFactory:
         name: str,
         function_type: RewardFunctionType,
         weight: float = 1.0,
-        parameters: dict[str, Any] | None = None,
+        parameters: Mapping[str, object] | None = None,
         trader_types: list[TraderType] | None = None,
         enabled: bool = True,
         description: str | None = None,
@@ -322,7 +324,7 @@ class RewardFunctionFactory:
             name=name,
             function_type=function_type,
             weight=weight,
-            parameters=parameters or {},
+            parameters=dict(parameters or {}),
             trader_types=trader_types or [],
             enabled=enabled,
             description=description,
@@ -414,7 +416,10 @@ class RewardFunctionFactory:
         return registry
 
     @classmethod
-    def create_registry_from_configs(cls, configs: list[dict[str, Any]]) -> RewardFunctionRegistry:
+    def create_registry_from_configs(
+        cls,
+        configs: list[Mapping[str, object]],
+    ) -> RewardFunctionRegistry:
         """从配置字典创建注册表"""
         registry = RewardFunctionRegistry()
         factory_instance = cls()  # 创建工厂实例
@@ -423,23 +428,27 @@ class RewardFunctionFactory:
             try:
                 name = config_data["name"]
                 function_type_str = config_data["function_type"]
+                if not isinstance(name, str):
+                    raise TypeError("name must be a string")
+                if not isinstance(function_type_str, str):
+                    raise TypeError("function_type must be a string")
                 function_type = RewardFunctionType(function_type_str)
 
                 # 创建配置
                 config = factory_instance.create_config(
                     name=name,
                     function_type=function_type,
-                    weight=config_data.get("weight", 1.0),
-                    parameters=config_data.get("parameters", {}),
-                    trader_types=config_data.get("trader_types"),
-                    enabled=config_data.get("enabled", True),
+                    weight=_as_float(config_data.get("weight", 1.0), 1.0),
+                    parameters=_as_parameters(config_data.get("parameters", {})),
+                    trader_types=_as_trader_types(config_data.get("trader_types")),
+                    enabled=_as_bool(config_data.get("enabled", True), True),
                 )
 
                 # 创建函数实例
                 if function_type == RewardFunctionType.CUSTOM:
                     # 自定义函数需要特殊处理
                     trader_type_str = config_data.get("trader_type")
-                    if trader_type_str:
+                    if isinstance(trader_type_str, str) and trader_type_str:
                         trader_type = TraderType(trader_type_str)
                         function = cls.create_trader_specific_function(trader_type)
                     else:

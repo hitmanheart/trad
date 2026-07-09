@@ -6,7 +6,8 @@
 
 import contextlib
 import logging
-from typing import Any
+from collections.abc import Mapping
+from typing import TypedDict
 
 import pandas as pd
 
@@ -14,6 +15,27 @@ from .config_manager import MappingConfigManager
 from .exceptions import MappingError, UnsupportedSourceError
 
 logger = logging.getLogger(__name__)
+
+
+class MappedField(TypedDict):
+    source_field: str
+    target_field: str
+
+
+class MappingValidationResult(TypedDict):
+    source: str
+    total_fields: int
+    mapped_count: int
+    unmapped_count: int
+    mapped_fields: list[MappedField]
+    unmapped_fields: list[str]
+    mapping_coverage: float
+
+
+def _string_mapping(value: object, *, config_name: str) -> dict[str, str]:
+    if not isinstance(value, Mapping):
+        raise MappingError(f"字段映射配置 '{config_name}' 必须是字典")
+    return {str(key): str(item) for key, item in value.items()}
 
 
 class DataFieldMapper:
@@ -98,12 +120,18 @@ class DataFieldMapper:
 
             if mapping_type == "minute":
                 # 合并基础映射和分钟级映射
-                minute_mapping = special_config["minute_extra"]
+                minute_mapping = _string_mapping(
+                    special_config["minute_extra"],
+                    config_name="tushare_special.minute_extra",
+                )
                 return {**base_mapping, **minute_mapping}
 
             if mapping_type == "financial":
                 # 使用财务数据映射
-                return special_config["financial"]
+                return _string_mapping(
+                    special_config["financial"],
+                    config_name="tushare_special.financial",
+                )
 
         return base_mapping
 
@@ -264,7 +292,7 @@ class DataFieldMapper:
         """
         return self._supported_sources.copy()
 
-    def validate_mapping(self, source: str, fields: list[str]) -> dict[str, Any]:
+    def validate_mapping(self, source: str, fields: list[str]) -> MappingValidationResult:
         """验证字段映射
 
         Args:
@@ -280,8 +308,8 @@ class DataFieldMapper:
 
         mapping_dict = self.config_manager.get_data_source_mapping(source)
 
-        mapped_fields = []
-        unmapped_fields = []
+        mapped_fields: list[MappedField] = []
+        unmapped_fields: list[str] = []
 
         for field in fields:
             if field in mapping_dict:

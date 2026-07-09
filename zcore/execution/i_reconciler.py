@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
-from typing import Any
 
+from .i_order import JsonDict
 from .i_portfolio import IPortfolio
 from .i_trade import ITrade
 
@@ -9,7 +9,7 @@ class IReconciler(ABC):
     """对账接口定义"""
 
     @abstractmethod
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: JsonDict | None = None) -> None:
         """初始化对账器
 
         Args:
@@ -24,7 +24,7 @@ class IReconciler(ABC):
         portfolio: IPortfolio,
         expected_positions: dict[str, float],
         executed_trades: list[ITrade],
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """执行对账
 
         Args:
@@ -39,7 +39,7 @@ class IReconciler(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def generate_reconciliation_report(self) -> dict[str, Any]:
+    def generate_reconciliation_report(self) -> JsonDict:
         """生成对账报告
 
         Returns:

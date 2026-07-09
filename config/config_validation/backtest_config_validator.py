@@ -3,7 +3,7 @@
 协调各种回测配置验证逻辑，提供统一的验证入口。
 """
 
-from typing import Any
+from collections.abc import Mapping
 
 from .date_validators import DateValidator
 from .field_validators import ConfigFieldValidator
@@ -17,7 +17,7 @@ class BacktestConfigValidator:
         self.field_validator = ConfigFieldValidator()
         self.date_validator = DateValidator()
 
-    def validate_basic_fields(self, config: dict[str, Any]) -> list[str]:
+    def validate_basic_fields(self, config: Mapping[str, object]) -> list[str]:
         """验证基础必填字段
 
         Args:
@@ -36,7 +36,7 @@ class BacktestConfigValidator:
         ]
         return self.field_validator.validate_required_fields(config, required_fields)
 
-    def validate_field_types(self, config: dict[str, Any]) -> list[str]:
+    def validate_field_types(self, config: Mapping[str, object]) -> list[str]:
         """验证字段类型
 
         Args:
@@ -75,7 +75,7 @@ class BacktestConfigValidator:
 
         return errors
 
-    def validate_numeric_ranges(self, config: dict[str, Any]) -> list[str]:
+    def validate_numeric_ranges(self, config: Mapping[str, object]) -> list[str]:
         """验证数值范围
 
         Args:
@@ -95,7 +95,7 @@ class BacktestConfigValidator:
 
         return self.field_validator.validate_numeric_ranges(config, range_rules)
 
-    def validate_enum_values(self, config: dict[str, Any]) -> list[str]:
+    def validate_enum_values(self, config: Mapping[str, object]) -> list[str]:
         """验证枚举值
 
         Args:
@@ -113,7 +113,7 @@ class BacktestConfigValidator:
 
         return self.field_validator.validate_enum_values(config, enum_rules)
 
-    def validate_dates(self, config: dict[str, Any]) -> list[str]:
+    def validate_dates(self, config: Mapping[str, object]) -> list[str]:
         """验证日期相关字段
 
         Args:
@@ -135,7 +135,7 @@ class BacktestConfigValidator:
 
         return errors
 
-    def validate_risk_management(self, config: dict[str, Any]) -> list[str]:
+    def validate_risk_management(self, config: Mapping[str, object]) -> list[str]:
         """验证风险管理配置
 
         Args:
@@ -162,7 +162,7 @@ class BacktestConfigValidator:
 
         return errors
 
-    def validate_strategy_params(self, config: dict[str, Any]) -> list[str]:
+    def validate_strategy_params(self, config: Mapping[str, object]) -> list[str]:
         """验证策略参数
 
         Args:
@@ -179,7 +179,7 @@ class BacktestConfigValidator:
             return ["strategy_params 必须是字典类型"]
 
         # 根据策略类型验证不同参数
-        strategy_name = config.get("strategy_name", "")
+        strategy_name = str(config.get("strategy_name", "") or "")
 
         if "momentum" in strategy_name.lower():
             errors.extend(self._validate_momentum_params(strategy_params))
@@ -188,7 +188,7 @@ class BacktestConfigValidator:
 
         return errors
 
-    def validate_reporting_config(self, config: dict[str, Any]) -> list[str]:
+    def validate_reporting_config(self, config: Mapping[str, object]) -> list[str]:
         """验证报告配置
 
         Args:
@@ -214,7 +214,7 @@ class BacktestConfigValidator:
 
         return errors
 
-    def _validate_momentum_params(self, params: dict[str, Any]) -> list[str]:
+    def _validate_momentum_params(self, params: Mapping[str, object]) -> list[str]:
         """验证动量策略参数"""
         errors = []
 
@@ -228,7 +228,7 @@ class BacktestConfigValidator:
 
         return errors
 
-    def _validate_mean_reversion_params(self, params: dict[str, Any]) -> list[str]:
+    def _validate_mean_reversion_params(self, params: Mapping[str, object]) -> list[str]:
         """验证均值回归策略参数"""
         errors = []
 

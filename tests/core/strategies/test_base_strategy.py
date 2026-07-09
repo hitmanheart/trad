@@ -8,12 +8,23 @@ BaseStrategy 基础策略类单元测试
 4. 策略接口规范性测试
 """
 
+import inspect
+from collections.abc import Mapping
 from datetime import datetime
 from unittest.mock import Mock
 
 import pytest
 
 from zcore.algorithms.strategies.base_strategy import BaseStrategy
+
+
+def test_base_strategy_annotations_use_object_payload_boundaries():
+    init_signature = inspect.signature(BaseStrategy.__init__)
+    signal_signature = inspect.signature(BaseStrategy.generate_signals)
+
+    assert init_signature.parameters["config"].annotation == Mapping[str, object]
+    assert signal_signature.parameters["market_snapshot"].annotation == Mapping[str, object]
+    assert signal_signature.parameters["market_data"].annotation is object
 
 
 class ConcreteStrategy(BaseStrategy):

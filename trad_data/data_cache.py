@@ -2,8 +2,9 @@ import logging
 import os
 import time
 from collections import defaultdict
+from collections.abc import Mapping
 from threading import Lock
-from typing import Any, Protocol, cast
+from typing import Protocol, TypedDict, runtime_checkable
 
 import psutil
 
@@ -13,8 +14,27 @@ from trad_data.cache_decorators import (
 )
 
 
+@runtime_checkable
 class _QualityReportLike(Protocol):
-    def to_dict(self) -> dict[str, Any]: ...
+    def to_dict(self) -> Mapping[str, object]: ...
+
+
+class CachePerformanceRecord(TypedDict):
+    operation: str
+    elapsed_time: float
+    timestamp: float
+
+
+class CacheStats(TypedDict):
+    hit_rate: float
+    error_rate: float
+    total_requests: int
+    hit_count: int
+    miss_count: int
+    error_count: int
+    memory_percent: float
+    cpu_percent: float
+    performance_history_count: int
 
 logger = logging.getLogger(__name__)
 
@@ -31,13 +51,13 @@ class DataCache:
         cache_dir: str = "./cache",
         mongodb_uri: str | None = None,
         db_name: str = "stock_data",
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
     ) -> None:
         self.cache_dir = cache_dir
         os.makedirs(self.cache_dir, exist_ok=True)
         self.mongodb_uri = mongodb_uri
         self.db_name = db_name
-        self.config = config or {}
+        self.config = dict(config or {})
 
         # 历史兼容属性：旧三层后端已退役，避免隐式激活未声明依赖。
         self.memory_cache = None
@@ -46,7 +66,7 @@ class DataCache:
 
         # 缓存统计信息
         self.cache_stats: defaultdict[str, int] = defaultdict(int)
-        self._kv_dict: dict[str, Any] = {}
+        self._kv_dict: dict[str, object] = {}
         self._mongo_lock = Lock()
 
         # 监控统计
@@ -55,10 +75,10 @@ class DataCache:
         self._miss_count = 0
         self._error_count = 0
         self._last_stats_time = time.time()
-        self._performance_history: list[dict[str, Any]] = []
+        self._performance_history: list[CachePerformanceRecord] = []
 
         # 报警阈值配置
-        self._alert_config = {
+        self._alert_config: dict[str, float] = {
             "hit_rate_threshold": 0.5,  # 命中率低于50%报警
             "memory_threshold": 80,  # 内存使用率超过80%报警
             "error_rate_threshold": 0.1,  # 错误率超过10%报警
@@ -74,7 +94,9 @@ class DataCache:
     # 业务接口：保存数据质量报告（尽力而为，不抛异常）
     def save_quality_report(self, report: object) -> None:
         try:
-            data = cast(_QualityReportLike, report).to_dict()
+            if not isinstance(report, _QualityReportLike):
+                raise TypeError("quality report must expose to_dict()")
+            data = dict(report.to_dict())
         except (AttributeError, TypeError, ValueError):
             data = {"report": str(report)}
 
@@ -90,7 +112,7 @@ class DataCache:
         try:
             if key in self._kv_dict:
                 self._record_hit()
-                return cast(object, self._kv_dict[key])
+                return self._kv_dict[key]
 
             self._record_miss()
             return default
@@ -261,7 +283,7 @@ class DataCache:
         else:
             logger.info("DataCache 统计: 命中率 %.2f%%, 总请求 %s", hit_rate * 100.0, total_requests)
 
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> CacheStats:
         """获取缓存统计信息"""
         with self._stats_lock:
             total_requests = self._hit_count + self._miss_count
@@ -305,18 +327,18 @@ class DataCache:
     # 批量操作接口
     @cache_operation_monitor(operation_type="get_many")
     @cache_exception_handler(fallback_value={})
-    def get_many(self, keys: list[str]) -> dict[str, Any]:
+    def get_many(self, keys: list[str]) -> dict[str, object]:
         """批量获取缓存数据
 
         Args:
             keys: 缓存键列表
 
         Returns:
-            Dict[str, Any]: 键值对字典，不存在的键不会包含在结果中
+            dict[str, object]: 键值对字典，不存在的键不会包含在结果中
 
         """
         start_time = time.time()
-        result: dict[str, Any] = {}
+        result: dict[str, object] = {}
 
         try:
             for key in keys:
@@ -337,7 +359,7 @@ class DataCache:
 
     @cache_operation_monitor(operation_type="set_many")
     @cache_exception_handler(fallback_value=False)
-    def set_many(self, mapping: dict[str, Any], ttl: int | None = None) -> bool:
+    def set_many(self, mapping: Mapping[str, object], ttl: int | None = None) -> bool:
         """批量设置缓存数据
 
         Args:
@@ -412,7 +434,7 @@ _data_cache: DataCache | None = None
 _data_cache_lock = Lock()
 
 
-def get_data_cache(config: dict[str, Any] | None = None) -> DataCache:
+def get_data_cache(config: Mapping[str, object] | None = None) -> DataCache:
     """获取进程内默认 DataCache 实例。"""
     global _data_cache
 

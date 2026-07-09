@@ -9,9 +9,10 @@ from __future__ import annotations
 import logging
 import functools
 import re
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol, cast
 
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
 
@@ -20,7 +21,21 @@ from share.exceptions import GapAnalysisException
 from zservices.data.gap_analysis.types import GapInfo, JsonDict
 
 
-def _to_iso_date(value: str | None) -> str | None:
+class _MetadataManagerLike(Protocol):
+    _cache: Mapping[str, object]
+
+    def load(self, data_type: GapDataType) -> object: ...
+
+    def get_index_mapping(self, data_type: GapDataType) -> object: ...
+
+    def _get_storage_mode(self, data_type: GapDataType) -> str: ...
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _to_iso_date(value: object) -> str | None:
     s = str(value or "").strip()
     if not s:
         return None
@@ -139,7 +154,7 @@ class GapAnalysisDetectionMixin:
     def _get_symbol_based_existing_dates(
         self,
         *,
-        mm: Any,
+        mm: _MetadataManagerLike,
         symbol: str,
         data_type: GapDataType,
         start_date: str,
@@ -153,7 +168,8 @@ class GapAnalysisDetectionMixin:
         if not isinstance(entry, dict):
             entry = mm.get_index_mapping(data_type)
             index_cache[data_type.value] = entry
-        symbol_entry = entry.get(symbol) if isinstance(entry, dict) else None
+        entry_dict = _dict_or_empty(entry)
+        symbol_entry = _dict_or_empty(entry_dict.get(symbol))
         if not symbol_entry or symbol_entry.get("downloaded") is False:
             return []
 
@@ -171,7 +187,7 @@ class GapAnalysisDetectionMixin:
     def _get_date_existing_dates(
         self,
         *,
-        mm: Any,
+        mm: _MetadataManagerLike,
         data_type: GapDataType,
         start_date: str,
         end_date: str,
@@ -179,8 +195,8 @@ class GapAnalysisDetectionMixin:
         cache_key: tuple[str, str, str, str],
     ) -> list[str]:
         mm.load(data_type)
-        md = getattr(mm, "_cache", {}).get(data_type.value, {}) or {}
-        idx = md.get("date_index", {}) or {}
+        md = _dict_or_empty(_dict_or_empty(mm._cache).get(data_type.value))
+        idx = _dict_or_empty(md.get("date_index"))
         keys = [
             k
             for k, v in idx.items()
@@ -193,7 +209,7 @@ class GapAnalysisDetectionMixin:
     def _get_global_versioned_existing_dates(
         self,
         *,
-        mm: Any,
+        mm: _MetadataManagerLike,
         data_type: GapDataType,
         start_date: str,
         end_date: str,
@@ -201,8 +217,8 @@ class GapAnalysisDetectionMixin:
         cache_key: tuple[str, str, str, str],
     ) -> list[str]:
         mm.load(data_type)
-        md = getattr(mm, "_cache", {}).get(data_type.value, {}) or {}
-        idx = md.get("version_index", {}) or {}
+        md = _dict_or_empty(_dict_or_empty(mm._cache).get(data_type.value))
+        idx = _dict_or_empty(md.get("version_index"))
 
         if data_type == GapDataType.MACRO:
             keys = [
@@ -239,14 +255,15 @@ class GapAnalysisDetectionMixin:
         mm = getattr(self, "metadata_manager", None)
         if mm is None:
             return None
+        metadata_manager = cast(_MetadataManagerLike, mm)
 
         try:
             # MetadataManager 的“存储模式”分类是内部接口；此处只用于读侧诊断与缺口判断分支。
-            mode = getattr(mm, "_get_storage_mode")(data_type)
+            mode = metadata_manager._get_storage_mode(data_type)
 
             if mode in {"symbol_based", "event_based"}:
                 return self._get_symbol_based_existing_dates(
-                    mm=mm,
+                    mm=metadata_manager,
                     symbol=symbol,
                     data_type=data_type,
                     start_date=start_date,
@@ -264,7 +281,7 @@ class GapAnalysisDetectionMixin:
 
             if mode in {"date_based", "period_based"}:
                 return self._get_date_existing_dates(
-                    mm=mm,
+                    mm=metadata_manager,
                     data_type=data_type,
                     start_date=start_date,
                     end_date=end_date,
@@ -277,7 +294,7 @@ class GapAnalysisDetectionMixin:
                 # - MACRO：按日期版本（YYYYMMDD）视作“日快照”，可做交易日缺口判断；
                 # - STOCK_BASIC：变化慢，缺口分析只关心“是否存在任一版本”，不按交易日判缺口，避免产生虚假缺口。
                 return self._get_global_versioned_existing_dates(
-                    mm=mm,
+                    mm=metadata_manager,
                     data_type=data_type,
                     start_date=start_date,
                     end_date=end_date,

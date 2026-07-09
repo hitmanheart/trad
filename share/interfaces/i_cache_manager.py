@@ -10,7 +10,6 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import Enum
-from typing import Any
 
 
 @dataclass
@@ -56,11 +55,11 @@ class ICacheManager(ABC):
         """检查缓存是否存在。"""
 
     @abstractmethod
-    def get_many(self, keys: list[str]) -> dict[str, Any]:
+    def get_many(self, keys: list[str]) -> dict[str, object]:
         """批量获取缓存。"""
 
     @abstractmethod
-    def set_many(self, mapping: dict[str, Any], ttl: int | timedelta | None = None) -> bool:
+    def set_many(self, mapping: dict[str, object], ttl: int | timedelta | None = None) -> bool:
         """批量设置缓存。"""
 
     @abstractmethod
@@ -80,7 +79,7 @@ class ICacheManager(ABC):
         """设置缓存 TTL（秒）。"""
 
     @abstractmethod
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> dict[str, object]:
         """获取缓存统计信息。"""
 
     @abstractmethod
@@ -88,7 +87,7 @@ class ICacheManager(ABC):
         """获取缓存项目数量。"""
 
     @abstractmethod
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> dict[str, object]:
         """缓存健康检查。"""
 
     @abstractmethod

@@ -6,12 +6,35 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import Protocol
 
 import numpy as np
 import pandas as pd
 
 JsonDict = dict[str, object]
+
+
+class _SymbolEnvLike(Protocol):
+    data: pd.DataFrame
+    _seat_cached_open_values: object
+    _seat_cached_high_values: object
+    _seat_cached_low_values: object
+    _seat_cached_close_values: object
+    _seat_cached_volume_values: object
+
+
+SymbolEnvGetter = Callable[[str], _SymbolEnvLike]
+StepDateGetter = Callable[..., pd.Timestamp | None]
+SuspendSnapshotLoader = Callable[[str], set[str] | None]
+StkLimitSnapshotLoader = Callable[[str], dict[str, dict[str, float]] | None]
+MarketSnapshotBuilder = Callable[..., pd.DataFrame]
+TradabilityBundleGetter = Callable[..., Mapping[str, object]]
+TradabilitySnapshotChecker = Callable[..., object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def build_tradability_market_snapshot(
@@ -20,8 +43,8 @@ def build_tradability_market_snapshot(
     current_step: int,
     for_trade: bool,
     window_size: int,
-    get_or_create_symbol_env_fn: Any,
-    get_step_date_fn: Any,
+    get_or_create_symbol_env_fn: SymbolEnvGetter,
+    get_step_date_fn: StepDateGetter,
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> pd.DataFrame:
     sym = str(symbol)
@@ -78,8 +101,8 @@ def get_tradability_snapshot_bundle(
     *,
     current_date: pd.Timestamp | None,
     tradability_snapshot_cache: dict[str, JsonDict],
-    load_suspend_snapshot_fn: Any,
-    load_stk_limit_snapshot_fn: Any,
+    load_suspend_snapshot_fn: SuspendSnapshotLoader,
+    load_stk_limit_snapshot_fn: StkLimitSnapshotLoader,
     diagnostic_exceptions: tuple[type[BaseException], ...],
 ) -> JsonDict:
     dt = pd.Timestamp(current_date).strftime("%Y%m%d") if current_date is not None else ""
@@ -110,16 +133,16 @@ def check_symbol_tradability(
     current_step: int,
     current_date: pd.Timestamp | None,
     for_trade: bool,
-    build_tradability_market_snapshot_fn: Any,
-    get_tradability_snapshot_bundle_fn: Any,
-    check_tradability_from_snapshot_fn: Any,
+    build_tradability_market_snapshot_fn: MarketSnapshotBuilder,
+    get_tradability_snapshot_bundle_fn: TradabilityBundleGetter,
+    check_tradability_from_snapshot_fn: TradabilitySnapshotChecker,
 ) -> JsonDict:
     snapshot = build_tradability_market_snapshot_fn(
         symbol=str(symbol),
         current_step=int(current_step),
         for_trade=bool(for_trade),
     )
-    tradability_bundle = get_tradability_snapshot_bundle_fn(current_date=current_date)
+    tradability_bundle = _dict_or_empty(get_tradability_snapshot_bundle_fn(current_date=current_date))
     dt = str(tradability_bundle.get("as_of_date") or "")
     result = check_tradability_from_snapshot_fn(
         symbol=str(symbol),
@@ -134,5 +157,5 @@ def check_symbol_tradability(
     return {
         "is_tradable": bool(getattr(result, "is_tradable", True)),
         "reasons": list(getattr(result, "reasons", []) or []),
-        "details": dict(getattr(result, "details", {}) or {}),
+        "details": _dict_or_empty(getattr(result, "details", {}) or {}),
     }

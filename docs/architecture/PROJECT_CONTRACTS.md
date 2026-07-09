@@ -1937,6 +1937,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - Team Gate 资金/席位权重默认不再要求或消费同 universe `equal_weight` 结果；`equal_weight` 只允许人工显式诊断时生成，并作为 `diagnostic_only` 参照保存。
   - fair25d 有效证据门（强约束）：`plan_coverage_ratio=1.0` 只表示计划文件齐，不表示 25d 交易证据充分；正式/研究 fair25d 都必须写 `effective_25d_evidence`。当 `signals_window.days_total < 25`、`days_with_any_signal < 20`、有效信号天数比例 `< 0.80`，或 `effective_25d_evidence.status != ok` 时，该 25d 结果只能作为不足告警/诊断事实，不得用于 Team Gate 权重、席位预算、UI 强弱结论、RL compare baseline 或“是否达到目标”的赚钱结论。
   - 权重证据读取优先级（强约束，避免生产样本不足误导）：先读生产链 `trading_plan_offline_eval_last/history` 的 fair25d；若生产 fair25d 因计划缺口、有效信号天数不足或 `effective_25d_evidence.status != ok` 不可用，则允许回退读取研究链 `research_current_incumbents_fair25d` 中 `formal-current + current incumbents + 20万账户 + latest_only + horizons=[25]` 的成对 replay/offline_eval；生产与研究均不可用时才等权保底。
+  - `research_current_incumbents_fair25d` 的“新鲜”不仅看 `window_end` 滞后天数，还必须与当前 stock selector / RL incumbent fingerprint 对齐；若 `trader_rl_incumbent_registry.json` 已晋级新冠军导致 replay `request_fingerprint` 不再匹配，必须视为旧 baseline 过期并重建，避免权重继续消费旧冠军 25d 表现。
   - 若离线评估证据满足新鲜度门槛（默认：`<= 10` 交易日滞后）且质量门槛满足：从该证据源计算权重并写入 weights SSOT，`meta.evidence_source` 必须标明 `production_fair25d` 或 `research_current_incumbents_fair25d`；
     - 质量门槛：effective_25d_evidence / evidence_quality / data_quality / plan_coverage；
     - 允许最多 `<= 1` 个 trader 质量不足不阻断更新（默认常见是 `explorer`），超过则视为质量不足。

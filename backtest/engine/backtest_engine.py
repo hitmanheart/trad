@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+import pandas as pd
 
 from backtest.engine.real_daily_backtest import BacktestResultPayload, RealDailyBacktestEngine
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
@@ -27,8 +27,8 @@ class BacktestEngine:
         self,
         request_or_config: EvaluationRequest | EvaluationConfig,
         *,
-        strategy_instance: Any | None = None,
-        market_data: Any | None = None,
+        strategy_instance: object | None = None,
+        market_data: pd.DataFrame | dict[str, pd.DataFrame] | None = None,
     ) -> BacktestResultPayload:
         cfg = (
             request_or_config.config

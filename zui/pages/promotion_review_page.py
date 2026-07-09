@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import streamlit as st
@@ -33,6 +32,9 @@ from zui.services.promotion_review_read_model import (
     describe_execution_sanity_scope_caption,
     humanize_rejection_reason_category,
 )
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 PAPER_AUTO_EVOLUTION_LAST = Path("runtime_data/paper_active/paper_auto_evolution_last.json")
 STOCK_SELECTOR_AUTO_PROMOTION_LAST = Path("runtime_data/stock_selector_auto_promotion_last.json")
@@ -59,7 +61,7 @@ _STATUS_LABELS: dict[str, str] = {
 }
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+def _read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -82,26 +84,56 @@ def _text_or_dash(value: object) -> str:
     return text or "-"
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
+def _dict_or_empty(value: object) -> JsonDict:
     if not isinstance(value, dict):
         return {}
     return {str(key): item for key, item in value.items()}
 
 
-def _dict_field(payload: dict[str, Any] | None, key: str) -> dict[str, Any]:
+def _dict_field(payload: JsonDict | None, key: str) -> JsonDict:
     if not isinstance(payload, dict):
         return {}
     return _dict_or_empty(payload.get(key))
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
-def _list_field(payload: dict[str, Any] | None, key: str) -> list[Any]:
+def _dict_rows_or_empty(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [_dict_or_empty(item) for item in value if isinstance(item, dict)]
+
+
+def _list_field(payload: JsonDict | None, key: str) -> list[object]:
     if not isinstance(payload, dict):
         return []
     return _list_or_empty(payload.get(key))
+
+
+def _dict_rows_field(payload: JsonDict | None, key: str) -> JsonRows:
+    if not isinstance(payload, dict):
+        return []
+    return _dict_rows_or_empty(payload.get(key))
+
+
+def _int_or_zero(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _float_or_none(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
 
 
 def _clean_text_list(value: object, *, limit: int = 5) -> list[str]:
@@ -117,7 +149,7 @@ def _clean_text_list(value: object, *, limit: int = 5) -> list[str]:
     return out
 
 
-def _format_backtest_validity_line(validity: dict[str, Any]) -> str:
+def _format_backtest_validity_line(validity: JsonDict) -> str:
     if not validity:
         return ""
     reasons = _clean_text_list(validity.get("reasons"))
@@ -145,7 +177,7 @@ def _load_review_artifact_snapshot(
     file_name: str,
     history_dir_name: str,
     as_of_date: str | None = None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     if as_of_date:
         hist_dir = REVIEW_ROOT / history_dir_name
         candidates = sorted(hist_dir.glob(f"{str(as_of_date)}__*.json")) if hist_dir.exists() else []
@@ -162,7 +194,7 @@ def _load_review_artifact_snapshot(
     return obj
 
 
-def _load_review_case_pack_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_review_case_pack_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     return _load_review_artifact_snapshot(
         file_name="review_case_pack_last.json",
         history_dir_name="review_case_pack_history",
@@ -170,7 +202,7 @@ def _load_review_case_pack_snapshot(*, as_of_date: str | None = None) -> dict[st
     )
 
 
-def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     return _load_review_artifact_snapshot(
         file_name="review_memory_last.json",
         history_dir_name="review_memory_history",
@@ -178,7 +210,7 @@ def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> dict[str, 
     )
 
 
-def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     return _load_review_artifact_snapshot(
         file_name="strategy_quality_last.json",
         history_dir_name="strategy_quality_history",
@@ -186,7 +218,7 @@ def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> dict[st
     )
 
 
-def _load_cloud_review_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_cloud_review_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     return _load_review_artifact_snapshot(
         file_name="cloud_review_last.json",
         history_dir_name="cloud_review_history",
@@ -194,7 +226,7 @@ def _load_cloud_review_snapshot(*, as_of_date: str | None = None) -> dict[str, A
     )
 
 
-def _load_rl_attribution_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_rl_attribution_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     root = Path("runtime_data")
     if as_of_date:
         hist_dir = root / "rl_attribution_history"
@@ -214,12 +246,12 @@ def _load_rl_attribution_snapshot(*, as_of_date: str | None = None) -> dict[str,
 
 def _build_review_cognitive_summary(
     *,
-    review_case_pack: dict[str, Any] | None,
-    review_memory: dict[str, Any] | None,
-    strategy_quality: dict[str, Any] | None,
-    cloud_review: dict[str, Any] | None = None,
-    rl_attribution: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    review_case_pack: JsonDict | None,
+    review_memory: JsonDict | None,
+    strategy_quality: JsonDict | None,
+    cloud_review: JsonDict | None = None,
+    rl_attribution: JsonDict | None = None,
+) -> JsonDict:
     case_meta = _dict_field(review_case_pack, "case_meta")
     hypotheses = _list_field(review_case_pack, "local_hypothesis_candidates")
     warnings = _list_field(review_memory, "active_experience_warnings")[:3]
@@ -258,8 +290,8 @@ def _build_review_cognitive_summary(
         ],
         "warning_count": int(len(warnings)),
         "warnings": warnings,
-        "case_count": int(quality_summary.get("case_count") or 0),
-        "issue_type_count": int(quality_summary.get("issue_type_count") or 0),
+        "case_count": _int_or_zero(quality_summary.get("case_count")),
+        "issue_type_count": _int_or_zero(quality_summary.get("issue_type_count")),
         "primary_focus_code": str(quality_summary.get("primary_focus_code") or ""),
         "primary_focus_summary": str(quality_summary.get("primary_focus_summary") or ""),
         "source_lane_priority_order": memory_priority_order if memory_priority_order else quality_priority_order,
@@ -324,7 +356,7 @@ def _build_review_cognitive_summary(
     }
 
 
-def _format_review_warning_line(item: dict[str, Any]) -> str:
+def _format_review_warning_line(item: JsonDict) -> str:
     source_lane = str(item.get("source_lane") or "unknown")
     research_candidate = bool(item.get("research_candidate"))
     return (
@@ -332,7 +364,7 @@ def _format_review_warning_line(item: dict[str, Any]) -> str:
         f"｜影响范围：{str(item.get('scope') or 'scope=unknown')}"
         f"｜来源：{_humanize_cognitive_source_lane(source_lane)}"
         f"｜性质：{'研究候选' if research_candidate else '正式优先'}"
-        f"｜命中次数：{int(item.get('hit_count') or 0)}"
+        f"｜命中次数：{_int_or_zero(item.get('hit_count'))}"
         + (f"｜最近命中：{str(item.get('last_hit_date') or '')}" if str(item.get('last_hit_date') or '').strip() else "")
     )
 
@@ -377,8 +409,8 @@ def _humanize_rl_root_cause_code(code: str) -> str:
 
 def _build_rl_attribution_trader_lines(
     *,
-    priority_items: list[dict[str, Any]],
-    by_trader: dict[str, Any],
+    priority_items: JsonRows,
+    by_trader: JsonDict,
 ) -> list[str]:
     ordered: list[str] = []
     for item in priority_items[:2]:
@@ -396,7 +428,7 @@ def _build_rl_attribution_trader_lines(
 
     lines: list[str] = []
     for trader_type in ordered[:2]:
-        row = by_trader.get(trader_type) if isinstance(by_trader.get(trader_type), dict) else {}
+        row = _dict_or_empty(by_trader.get(trader_type))
         if not row:
             continue
         root_cause_code = str(row.get("root_cause_code") or "")
@@ -424,7 +456,7 @@ def _describe_cloud_review_scene(scene: str) -> str:
     return str(describe_cloud_review_scene(scene) or "").strip()
 
 
-def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) -> dict[str, Any]:
+def _build_review_cognitive_display_blocks(cognitive_summary: JsonDict) -> JsonDict:
     case_bits: list[str] = []
     if str(cognitive_summary.get("as_of_date") or "").strip():
         case_bits.append(f"复盘日期={str(cognitive_summary.get('as_of_date') or '')}")
@@ -432,8 +464,9 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         lane = str(cognitive_summary.get("source_lane") or "")
         case_bits.append(f"来源链路={_humanize_cognitive_source_lane(lane)}")
         case_bits.append(f"性质={'研究候选' if lane in {'backfill', 'replay'} else '正式优先'}")
-    if int(cognitive_summary.get("local_hypothesis_count") or 0) > 0:
-        case_bits.append(f"候选原因数={int(cognitive_summary.get('local_hypothesis_count') or 0)}")
+    local_hypothesis_count = _int_or_zero(cognitive_summary.get("local_hypothesis_count"))
+    if local_hypothesis_count > 0:
+        case_bits.append(f"候选原因数={local_hypothesis_count}")
 
     hypothesis_codes = _list_field(cognitive_summary, "local_hypothesis_codes")
     warnings = _list_field(cognitive_summary, "warnings")
@@ -476,7 +509,7 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
     if governance_market_env_profile:
         if governance_market_env_feature_count is not None:
             governance_market_env_bits.append(
-                f"特征画像={governance_market_env_profile}/{int(governance_market_env_feature_count)}维"
+                f"特征画像={governance_market_env_profile}/{_int_or_zero(governance_market_env_feature_count)}维"
             )
         else:
             governance_market_env_bits.append(f"特征画像={governance_market_env_profile}")
@@ -530,7 +563,7 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
         )
     ]
 
-    blocks: dict[str, Any] = {
+    blocks: JsonDict = {
         "case_summary_line": "- 案卷摘要：" + "；".join(case_bits) if case_bits else "",
         "lane_priority_line": _build_cognitive_lane_priority_line(
             [str(item) for item in _list_field(cognitive_summary, "source_lane_priority_order")]
@@ -703,7 +736,7 @@ def _build_review_cognitive_display_blocks(cognitive_summary: dict[str, Any]) ->
     return blocks
 
 
-def _load_team_seat_feedback_review() -> dict[str, Any] | None:
+def _load_team_seat_feedback_review() -> JsonDict | None:
     payload = _read_json(TRADING_PLAN_OFFLINE_EVAL_LAST)
     if not isinstance(payload, dict) or not payload:
         return None
@@ -730,7 +763,7 @@ def _yes_no_text(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
-def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None) -> None:
+def _render_stock_selector_auto_promotion_notice(payload: JsonDict | None) -> None:
     st.subheader("LGBM 自动晋级通知（已生效）")
     if not isinstance(payload, dict) or not payload:
         st.info("尚未生成 LGBM 自动晋级通知。")
@@ -758,9 +791,9 @@ def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None)
         st.write("- 版本变化：" + "、".join([str(x) for x in changed_fields if str(x).strip()]))
     st.write(
         "- 结构门禁："
-        f"要求覆盖 Trader 数={len(gate.get('required_traders') or [])}，"
-        f"已成功={len(gate.get('successful_traders') or [])}，"
-        f"缺失={len(gate.get('missing_traders') or [])}"
+        f"要求覆盖 Trader 数={len(_list_field(gate, 'required_traders'))}，"
+        f"已成功={len(_list_field(gate, 'successful_traders'))}，"
+        f"缺失={len(_list_field(gate, 'missing_traders'))}"
     )
     if recent_window:
         st.caption(
@@ -773,7 +806,7 @@ def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None)
         st.caption(
             "旧模型清理："
             f"状态={_status_text(cleanup.get('status'))}，"
-            f"已删文件数={len(cleanup.get('deleted_model_files') or [])}"
+            f"已删文件数={len(_list_field(cleanup, 'deleted_model_files'))}"
         )
 
     item_id = stock_selector_auto_promotion_item_id(payload)
@@ -794,7 +827,7 @@ def _render_stock_selector_auto_promotion_notice(payload: dict[str, Any] | None)
         st.json(payload)
 
 
-def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
+def _render_execution_sanity_summary(payload: JsonDict) -> None:
     ex = _dict_field(payload, "execution_sanity")
     if not ex:
         return
@@ -828,7 +861,7 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
 
     by_trader = _dict_field(ex, "by_trader")
     if by_trader:
-        rows: list[dict[str, Any]] = []
+        rows: JsonRows = []
         for tt in sorted(by_trader.keys()):
             info = _dict_field(by_trader, str(tt))
             orders = _dict_field(info, "orders")
@@ -879,14 +912,14 @@ def _render_execution_sanity_summary(payload: dict[str, Any]) -> None:
                 "当前阈值",
                 f"ratio_fail={thr.get('rejected_ratio_fail')}, min_total={thr.get('min_total_orders_for_ratio')}",
             )
-        top_cat2 = obs.get("top_rejection_reason_categories") if isinstance(obs.get("top_rejection_reason_categories"), list) else []
+        top_cat2 = _dict_rows_field(obs, "top_rejection_reason_categories")
         if top_cat2:
-            txt = ", ".join(f"{str((it or {}).get('key') or '')}:{int((it or {}).get('count') or 0)}" for it in top_cat2 if isinstance(it, dict))
+            txt = ", ".join(f"{str(it.get('key') or '')}:{_int_or_zero(it.get('count'))}" for it in top_cat2)
             if txt.strip():
                 st.caption(f"历史拒单分类（top）：{txt}")
 
 
-def _render_fitness_summary(payload: dict[str, Any]) -> None:
+def _render_fitness_summary(payload: JsonDict) -> None:
     summary = _dict_field(payload, "summary")
     if not summary:
         return
@@ -908,14 +941,12 @@ def _render_fitness_summary(payload: dict[str, Any]) -> None:
             f"版本(version)={fp.get('policy_version_id')}, 模式(mode)={fp.get('mode')}"
         )
 
-    rows = payload.get("rows") if isinstance(payload.get("rows"), list) else []
+    rows = _dict_rows_field(payload, "rows")
     if not rows:
         return
 
-    view: list[dict[str, Any]] = []
+    view: JsonRows = []
     for r in rows:
-        if not isinstance(r, dict):
-            continue
         view.append(
                 {
                     "Trader": r.get("trader_type"),
@@ -1103,11 +1134,12 @@ class PromotionReviewPage(ZBasePage):
             if order_policy_scope_summary:
                 st.caption("这块补充回答：今天下单到底主要是席位自主，还是被全局护栏/覆盖改过。")
                 bits = [
-                    f"席位自主(seat)={int(order_policy_scope_summary.get('seat_count') or 0)}",
-                    f"全局覆盖(global)={int(order_policy_scope_summary.get('global_count') or 0)}",
+                    f"席位自主(seat)={_int_or_zero(order_policy_scope_summary.get('seat_count'))}",
+                    f"全局覆盖(global)={_int_or_zero(order_policy_scope_summary.get('global_count'))}",
                 ]
-                if int(order_policy_scope_summary.get('missing_count') or 0) > 0:
-                    bits.append(f"未标作用域={int(order_policy_scope_summary.get('missing_count') or 0)}")
+                missing_scope_count = _int_or_zero(order_policy_scope_summary.get('missing_count'))
+                if missing_scope_count > 0:
+                    bits.append(f"未标作用域={missing_scope_count}")
                 st.write("- 订单动作归因：" + "；".join(bits))
                 override_summary_line = str(order_policy_scope_summary.get("override_reason_summary_line") or "").strip()
                 if not override_summary_line:
@@ -1118,21 +1150,21 @@ class PromotionReviewPage(ZBasePage):
                         else _dict_field(order_policy_scope_summary, "override_reason_counts")
                     )
                     if override_counts:
-                        ordered = sorted(override_counts.items(), key=lambda kv: (-int(kv[1] or 0), str(kv[0] or "")))
-                        override_summary_line = "；".join([f"{str(k)}={int(v or 0)}" for k, v in ordered[:3]])
+                        ordered = sorted(override_counts.items(), key=lambda kv: (-_int_or_zero(kv[1]), str(kv[0] or "")))
+                        override_summary_line = "；".join([f"{str(k)}={_int_or_zero(v)}" for k, v in ordered[:3]])
                 if override_summary_line:
                     st.caption("全局覆盖主因：" + override_summary_line)
             explicit_sell_summary = _dict_field(team_review, "explicit_sell_summary")
             if explicit_sell_summary:
                 st.caption("这块补充回答：最近一轮团队计划里，显式清仓有没有真正落成卖单。")
                 bits = [
-                    f"显式卖出 {int(explicit_sell_summary.get('sell_signal_count') or 0)} 条",
-                    f"已落卖单 {int(explicit_sell_summary.get('sell_order_count') or 0)} 条",
+                    f"显式卖出 {_int_or_zero(explicit_sell_summary.get('sell_signal_count'))} 条",
+                    f"已落卖单 {_int_or_zero(explicit_sell_summary.get('sell_order_count'))} 条",
                 ]
-                missing_count = int(explicit_sell_summary.get('missing_sell_order_count') or 0)
+                missing_count = _int_or_zero(explicit_sell_summary.get('missing_sell_order_count'))
                 if missing_count > 0:
                     bits.append(f"未落卖单 {missing_count} 条")
-                bypass_count = int(explicit_sell_summary.get('explicit_sell_bypass_count') or 0)
+                bypass_count = _int_or_zero(explicit_sell_summary.get('explicit_sell_bypass_count'))
                 if bypass_count > 0:
                     bits.append(f"直通清仓 {bypass_count} 条")
                 st.write("- 卖出执行证据：" + "；".join(bits))
@@ -1146,10 +1178,10 @@ class PromotionReviewPage(ZBasePage):
             if reduce_summary:
                 st.caption("这块补充回答：最近一轮团队计划里，减仓建议有没有真正落成卖单。")
                 bits = [
-                    f"减仓信号 {int(reduce_summary.get('reduce_signal_count') or 0)} 条",
-                    f"已落减仓卖单 {int(reduce_summary.get('reduce_order_count') or 0)} 条",
+                    f"减仓信号 {_int_or_zero(reduce_summary.get('reduce_signal_count'))} 条",
+                    f"已落减仓卖单 {_int_or_zero(reduce_summary.get('reduce_order_count'))} 条",
                 ]
-                missing_count = int(reduce_summary.get('missing_reduce_order_count') or 0)
+                missing_count = _int_or_zero(reduce_summary.get('missing_reduce_order_count'))
                 if missing_count > 0:
                     bits.append(f"未落减仓卖单 {missing_count} 条")
                 preview_rows = _list_field(reduce_summary, "target_positions_preview")
@@ -1158,9 +1190,8 @@ class PromotionReviewPage(ZBasePage):
                     if not isinstance(row, dict):
                         continue
                     symbol = str(row.get('symbol') or '').strip()
-                    try:
-                        target_position = float(row.get('target_position') or 0.0)
-                    except (TypeError, ValueError, OverflowError):
+                    target_position = _float_or_none(row.get('target_position'))
+                    if target_position is None:
                         continue
                     if symbol:
                         preview_bits.append(f"{symbol}→{target_position * 100:.1f}%")
@@ -1219,7 +1250,7 @@ class PromotionReviewPage(ZBasePage):
             with cc1:
                 st.metric("案卷ID", _text_or_dash(cognitive_summary.get("case_id")))
             with cc2:
-                st.metric("活跃经验提醒", int(cognitive_summary.get("warning_count") or 0))
+                st.metric("活跃经验提醒", _int_or_zero(cognitive_summary.get("warning_count")))
             with cc3:
                 st.metric("当前首要修复点", _text_or_dash(cognitive_summary.get("primary_focus_code")))
             with cc4:
@@ -1241,15 +1272,15 @@ class PromotionReviewPage(ZBasePage):
                 st.write(str(display_blocks.get("cloud_primary_cause_line") or ""))
             if str(display_blocks.get("cloud_attribution_header") or "").strip():
                 st.write(str(display_blocks.get("cloud_attribution_header") or ""))
-                for line in display_blocks.get("cloud_attribution_lines") or []:
+                for line in _list_field(display_blocks, "cloud_attribution_lines"):
                     st.write(str(line))
             if str(display_blocks.get("cloud_recommendation_header") or "").strip():
                 st.write(str(display_blocks.get("cloud_recommendation_header") or ""))
-                for line in display_blocks.get("cloud_recommendation_lines") or []:
+                for line in _list_field(display_blocks, "cloud_recommendation_lines"):
                     st.write(str(line))
             if str(display_blocks.get("warning_header") or "").strip():
                 st.write(str(display_blocks.get("warning_header") or ""))
-                for line in display_blocks.get("warning_lines") or []:
+                for line in _list_field(display_blocks, "warning_lines"):
                     st.write(str(line))
             if str(display_blocks.get("governance_market_env_header") or "").strip():
                 st.write(str(display_blocks.get("governance_market_env_header") or ""))
@@ -1267,12 +1298,12 @@ class PromotionReviewPage(ZBasePage):
                 st.write(str(display_blocks.get("distribution_phase5_summary_line") or ""))
             if str(display_blocks.get("distribution_phase5_track_bucket_line") or "").strip():
                 st.write(str(display_blocks.get("distribution_phase5_track_bucket_line") or ""))
-            for line in display_blocks.get("distribution_phase5_track_lines") or []:
+            for line in _list_field(display_blocks, "distribution_phase5_track_lines"):
                 if str(line).strip():
                     st.write(str(line))
             if str(display_blocks.get("distribution_track_review_header") or "").strip():
                 st.write(str(display_blocks.get("distribution_track_review_header") or ""))
-                for line in display_blocks.get("distribution_track_review_lines") or []:
+                for line in _list_field(display_blocks, "distribution_track_review_lines"):
                     st.write(str(line))
             if str(display_blocks.get("rl_attribution_header") or "").strip():
                 st.write(str(display_blocks.get("rl_attribution_header") or ""))
@@ -1284,11 +1315,11 @@ class PromotionReviewPage(ZBasePage):
                 st.write(str(display_blocks.get("rl_attribution_next_focus_line") or ""))
             if str(display_blocks.get("rl_attribution_priority_header") or "").strip():
                 st.write(str(display_blocks.get("rl_attribution_priority_header") or ""))
-                for line in display_blocks.get("rl_attribution_priority_lines") or []:
+                for line in _list_field(display_blocks, "rl_attribution_priority_lines"):
                     st.write(str(line))
             if str(display_blocks.get("rl_attribution_trader_header") or "").strip():
                 st.write(str(display_blocks.get("rl_attribution_trader_header") or ""))
-                for line in display_blocks.get("rl_attribution_trader_lines") or []:
+                for line in _list_field(display_blocks, "rl_attribution_trader_lines"):
                     st.write(str(line))
             if str(display_blocks.get("source_caption") or "").strip():
                 st.caption(str(display_blocks.get("source_caption") or ""))

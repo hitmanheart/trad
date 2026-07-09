@@ -1,6 +1,7 @@
 import json
+from collections.abc import Mapping
 from datetime import date
-from typing import Any, Protocol, cast
+from typing import Protocol
 
 import pandas as pd
 
@@ -19,28 +20,40 @@ SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 class _DataCache(Protocol):
     def get_data_from_cache(self, namespace: str, key: str) -> object: ...
 
-    def set(self, key: str, value: dict[str, Any]) -> None: ...
+    def set(self, key: str, value: Mapping[str, object]) -> None: ...
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    if isinstance(value, dict):
-        return cast(dict[str, Any], value)
+def _as_dict(value: object) -> JsonDict:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
     return {}
+
+
+def _float_or_default(value: object, default: float) -> float:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
 
 
 class SignalFuser:
     """信号融合器，负责将不同来源的信号融合成最终决策信号"""
 
-    def __init__(self, config_path: str = "news/config/signal_caps.json"):
+    def __init__(self, config_path: str = "news/config/signal_caps.json") -> None:
         """初始化信号融合器
         :param config_path: 配置文件路径
         """
         self.config = self._load_config(config_path)
-        self.audit_logs: list[dict[str, Any]] = []
+        self.audit_logs: JsonRows = []
         self.data_cache: _DataCache | None = None
         self.market_state_provider: MarketStateProvider | None = None
 
@@ -95,7 +108,7 @@ class SignalFuser:
             logger.error("获取市场状态失败: %s", e)
             return fallback_regime
 
-    def _load_config(self, config_path: str) -> dict[str, Any]:
+    def _load_config(self, config_path: str) -> JsonDict:
         """加载配置文件"""
         try:
             with open(config_path, encoding="utf-8") as f:
@@ -120,7 +133,7 @@ class SignalFuser:
                 "default_cap_pct": 0.06,
             }
 
-    def get_cached_fused_signal(self, target_date: date) -> dict[str, Any] | None:
+    def get_cached_fused_signal(self, target_date: date) -> JsonDict | None:
         """从缓存中获取融合信号
         :param target_date: 目标日期
         :return: 融合结果
@@ -137,13 +150,17 @@ class SignalFuser:
                 if isinstance(cached_result, pd.Series):
                     return {str(key): value for key, value in cached_result.to_dict().items()}
                 if isinstance(cached_result, dict):
-                    return cast(dict[str, Any], cached_result)
+                    return _as_dict(cached_result)
         except SIGNAL_FUSER_RECOVERABLE_EXCEPTIONS as e:
             logger.error("加载缓存的融合信号失败: %s", e)
 
         return None
 
-    def save_fused_signal_to_cache(self, target_date: date, result: dict[str, Any]) -> None:
+    def save_fused_signal_to_cache(
+        self,
+        target_date: date,
+        result: Mapping[str, object],
+    ) -> None:
         """将融合信号保存到缓存
         :param target_date: 目标日期
         :param result: 融合结果
@@ -168,7 +185,7 @@ class SignalFuser:
         index_data: pd.DataFrame | None = None,
         macro_data: pd.DataFrame | None = None,
         fallback_regime: str = "choppy",
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """自动融合信号，自动获取市场状态"""
         market_regime = self._get_market_regime_auto(
             index_data,
@@ -183,7 +200,7 @@ class SignalFuser:
         news_signal: float,
         signal_type: str = "news",
         market_regime: str = "choppy",
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """融合信号
         :param base_signal: 基础信号
         :param news_signal: 新闻信号
@@ -192,12 +209,15 @@ class SignalFuser:
         :return: 融合结果字典
         """
         signal_config = _as_dict(self.config.get(signal_type, self.config["news"]))
-        signal_weight = signal_config.get("weight", 1.0)
+        signal_weight = _float_or_default(signal_config.get("weight"), 1.0)
 
         regime_adjustments = _as_dict(signal_config.get("regime_adjustments", {}))
-        max_contrib_pct = regime_adjustments.get(
-            market_regime,
-            signal_config.get("max_contrib_pct_default", self.config["default_cap_pct"]),
+        max_contrib_pct = _float_or_default(
+            regime_adjustments.get(
+                market_regime,
+                signal_config.get("max_contrib_pct_default", self.config["default_cap_pct"]),
+            ),
+            0.06,
         )
 
         signal_contribution = news_signal * signal_weight
@@ -208,7 +228,7 @@ class SignalFuser:
 
         final_signal = base_signal + clipped_contribution
 
-        audit_entry = {
+        audit_entry: JsonDict = {
             "timestamp": pd.Timestamp.now(),
             "market_regime": market_regime,
             "signal_type": signal_type,
@@ -231,7 +251,7 @@ class SignalFuser:
             "audit_entry": audit_entry,
         }
 
-    def get_audit_logs(self) -> list[dict[str, Any]]:
+    def get_audit_logs(self) -> JsonRows:
         """获取审计日志"""
         return self.audit_logs.copy()
 
@@ -239,7 +259,7 @@ class SignalFuser:
         """清空审计日志"""
         self.audit_logs.clear()
 
-    def get_clipping_stats(self) -> dict[str, Any]:
+    def get_clipping_stats(self) -> JsonDict:
         """获取剪裁统计信息"""
         if not self.audit_logs:
             return {"total_signals": 0, "clipped_count": 0, "clip_rate": 0.0}
@@ -254,7 +274,7 @@ class SignalFuser:
             "clip_rate": clip_rate,
         }
 
-    def get_top_source_contributions(self, top_n: int = 5) -> list[dict[str, Any]]:
+    def get_top_source_contributions(self, top_n: int = 5) -> JsonRows:
         """获取贡献Top-N (占位符)"""
         # 需要实现 NewsPolicyAnalyzer 模块来获取详细的信息
         logger.warning("get_top_source_contributions 是一个占位符")
@@ -265,11 +285,14 @@ class SignalFuser:
         # 需要完善与不同类型信号相关的处理
         logger.warning("get_policy_contribution_ratio 是一个占位符")
         policy_contrib = sum(
-            float(e["clipped_contribution"])
+            _float_or_default(e.get("clipped_contribution"), 0.0)
             for e in self.audit_logs
-            if e["signal_type"] in ["policy", "nda", "nbs"]
+            if str(e.get("signal_type")) in ["policy", "nda", "nbs"]
         )
-        total_contrib = sum(float(e["clipped_contribution"]) for e in self.audit_logs)
+        total_contrib = sum(
+            _float_or_default(e.get("clipped_contribution"), 0.0)
+            for e in self.audit_logs
+        )
 
         if total_contrib == 0:
             return 0.0

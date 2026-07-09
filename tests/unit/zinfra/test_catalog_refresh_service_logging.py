@@ -8,11 +8,11 @@ from __future__ import annotations
 
 import logging
 from threading import Event
-from typing import cast
+from typing import cast, get_type_hints
 
 import pytest
 
-from zinfra.persistence.catalog_refresh_service import CatalogRefreshService
+from zinfra.persistence.catalog_refresh_service import CatalogRefreshService, JsonDict
 
 
 class _SinglePassStopEvent:
@@ -44,3 +44,12 @@ def test_catalog_refresh_service_logs_refresh_error(
     service._refresh_loop()
 
     assert "刷新错误: refresh boom" in caplog.text
+
+
+def test_catalog_refresh_service_annotations_do_not_regress() -> None:
+    assert get_type_hints(CatalogRefreshService.get_test_config)["return"] == JsonDict
+    assert get_type_hints(CatalogRefreshService.get_metrics)["return"] == JsonDict
+
+    service = CatalogRefreshService()
+    assert service.get_test_config()["test_mode"] is True
+    assert service.get_metrics() == {}

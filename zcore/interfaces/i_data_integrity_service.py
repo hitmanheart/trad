@@ -4,7 +4,8 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class IntegrityLevel(Enum):
@@ -24,7 +25,7 @@ class IntegrityIssue:
     message: str  # 问题描述
     symbol: str | None = None  # 相关股票代码
     file_path: str | None = None  # 相关文件路径
-    details: dict[str, Any] | None = None  # 详细信息
+    details: JsonDict | None = None  # 详细信息
 
 
 @dataclass
@@ -37,7 +38,7 @@ class IntegrityReport:
     passed_symbols: int
     failed_symbols: int
     issues: list[IntegrityIssue]
-    summary: dict[str, Any]
+    summary: JsonDict
     recommendations: list[str]
 
 
@@ -70,7 +71,7 @@ class IDataIntegrityService(ABC):
         self,
         symbols: list[str],
         data_type: str = "stock",
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """显示前验证（不下载）
 
         Args:

@@ -7,9 +7,13 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import Protocol, SupportsFloat, SupportsIndex
 
 JsonDict = dict[str, object]
+
+
+class FuturePriceLookup(Protocol):
+    def __call__(self, *, symbol: str, current_step: int, horizon_days: int) -> float | None: ...
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -28,7 +32,7 @@ def build_reward_candidate_shaping(
     reward_shaping_config: Mapping[str, object] | None,
     current_step: int,
     symbol_views: Sequence[Mapping[str, object]],
-    lookup_future_price_fn: Any,
+    lookup_future_price_fn: FuturePriceLookup,
 ) -> JsonDict:
     cfg = _dict_or_empty(reward_shaping_config)
     if not bool(cfg.get("enabled")):

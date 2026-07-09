@@ -1,6 +1,6 @@
 import os
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, timedelta
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -12,7 +12,7 @@ from trad_data.data_cache import DataCache
 from zinfra.logging.log_config import get_logger
 
 from ..entity_relation_extractor import EntityRelationExtractor
-from .news_policy_baseloader import BaseNewsLoader
+from .news_policy_baseloader import BaseNewsLoader, NewsItem, NewsRows
 
 logger = get_logger(__name__)
 
@@ -28,6 +28,62 @@ NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS = (
 
 # 初始化情感分析器
 vader_analyzer = SentimentIntensityAnalyzer()
+
+JsonDict = dict[str, object]
+ImpactRecord = dict[str, object]
+ImpactRows = list[ImpactRecord]
+KeywordStrengths = dict[str, dict[str, float]]
+
+
+def _as_dict(value: object) -> JsonDict:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _float_or_default(value: object, default: float) -> float:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int, float)):
+            return float(default)
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return float(default)
+
+
+def _int_or_default(value: object, default: int) -> int:
+    try:
+        if not isinstance(value, (str, bytes, bytearray, int)):
+            return int(default)
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return int(default)
+
+
+def _str_list_or_empty(value: object) -> list[str]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        return []
+    return [str(item) for item in value]
+
+
+def _ngram_range(value: object, default: tuple[int, int]) -> tuple[int, int]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)):
+        return default
+    items = list(value)
+    if len(items) < 2:
+        return default
+    return (_int_or_default(items[0], default[0]), _int_or_default(items[1], default[1]))
+
+
+def _topic_groups(value: object) -> dict[str, list[str]]:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): _str_list_or_empty(items) for key, items in value.items()}
+
+
+def _date_value(value: object) -> date:
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    return pd.to_datetime(str(value)).date()
 
 
 class NewsPolicyAnalyzer:
@@ -46,8 +102,8 @@ class NewsPolicyAnalyzer:
         :param config_path: 配置文件路径。
         """
         self.config = self._load_news_config(config_path)
-        self.news_topics = self.config.get("news_topics", {})
-        self.source_weights = self.config.get("source_weights", {})
+        self.news_topics = _as_dict(self.config.get("news_topics", {}))
+        self.source_weights = _as_dict(self.config.get("source_weights", {}))
         self.news_loader = news_loader  # 依赖注入
         self.entity_extractor = entity_extractor  # 依赖注入
         self.data_cache = DataCache()
@@ -61,7 +117,7 @@ class NewsPolicyAnalyzer:
         self.news_cache = self._load_cached_news()
         self.policy_cache = self._load_cached_policies()
 
-    def _load_news_config(self, config_path: str) -> dict[str, Any]:
+    def _load_news_config(self, config_path: str) -> JsonDict:
         """加载新闻分析器配置。"""
         try:
             # 修正路径，使其相对于当前文件
@@ -69,7 +125,7 @@ class NewsPolicyAnalyzer:
             full_path = os.path.join(current_dir, config_path)
             with open(full_path, encoding="utf-8") as f:
                 raw_config = yaml.safe_load(f)
-            config = raw_config if isinstance(raw_config, dict) else {}
+            config = _as_dict(raw_config)
             logger.info("Successfully loaded news config from %s", full_path)
             return config
         except FileNotFoundError:
@@ -89,9 +145,9 @@ class NewsPolicyAnalyzer:
         """初始化新闻TF-IDF向量化器。"""
         try:
             vectorizer = TfidfVectorizer(
-                max_features=self.config.get("max_features", 5000),
-                stop_words=self.config.get("stop_words", []),
-                ngram_range=tuple(self.config.get("ngram_range", (1, 2))),
+                max_features=_int_or_default(self.config.get("max_features"), 5000),
+                stop_words=_str_list_or_empty(self.config.get("stop_words")),
+                ngram_range=_ngram_range(self.config.get("ngram_range"), (1, 2)),
             )
             # 在这里可以预先训练一个词汇表, 但目前我们动态处理
             # feature_names = vectorizer.get_feature_names_out().tolist()
@@ -105,9 +161,9 @@ class NewsPolicyAnalyzer:
         """初始化政策TF-IDF向量化器。"""
         try:
             policy_vectorizer = TfidfVectorizer(
-                max_features=self.config.get("policy_max_features", 2000),
-                stop_words=self.config.get("policy_stop_words", []),
-                ngram_range=tuple(self.config.get("policy_ngram_range", (1, 1))),
+                max_features=_int_or_default(self.config.get("policy_max_features"), 2000),
+                stop_words=_str_list_or_empty(self.config.get("policy_stop_words")),
+                ngram_range=_ngram_range(self.config.get("policy_ngram_range"), (1, 1)),
             )
             # feature_names = policy_vectorizer.get_feature_names_out().tolist()
             logger.info("TF-IDF vectorizer for policy initialized successfully.")
@@ -120,7 +176,7 @@ class NewsPolicyAnalyzer:
         self,
         text: str,
         vectorizer: TfidfVectorizer,
-    ) -> dict[str, dict[str, float]]:
+    ) -> KeywordStrengths:
         """计算文本中各类关键词的强度。"""
         keyword_strengths: dict[str, dict[str, float]] = {"macro": {}, "events": {}}
         try:
@@ -131,16 +187,16 @@ class NewsPolicyAnalyzer:
 
             for i, word in enumerate(feature_names):
                 if tfidf_scores[i] > 0:
-                    if "macro" in self.news_topics:
-                        for topic, keywords in self.news_topics["macro"].items():
-                            if word in keywords:
-                                keyword_strengths["macro"].setdefault(topic, 0.0)
-                                keyword_strengths["macro"][topic] += float(tfidf_scores[i])
-                    if "events" in self.news_topics:
-                        for topic, keywords in self.news_topics["events"].items():
-                            if word in keywords:
-                                keyword_strengths["events"].setdefault(topic, 0.0)
-                                keyword_strengths["events"][topic] += float(tfidf_scores[i])
+                    macro_topics = _topic_groups(self.news_topics.get("macro"))
+                    for topic, keywords in macro_topics.items():
+                        if word in keywords:
+                            keyword_strengths["macro"].setdefault(topic, 0.0)
+                            keyword_strengths["macro"][topic] += float(tfidf_scores[i])
+                    event_topics = _topic_groups(self.news_topics.get("events"))
+                    for topic, keywords in event_topics.items():
+                        if word in keywords:
+                            keyword_strengths["events"].setdefault(topic, 0.0)
+                            keyword_strengths["events"][topic] += float(tfidf_scores[i])
         except NEWS_ANALYZER_RECOVERABLE_EXCEPTIONS as e:
             logger.error("Failed to calculate keyword strength: %s", e)
         return keyword_strengths
@@ -203,7 +259,7 @@ class NewsPolicyAnalyzer:
         title: str,
         content: str,
         source: str,
-    ) -> dict[str, Any]:
+    ) -> ImpactRecord:
         """评估单条新闻的市场影响。"""
         full_text = title + " " + content
         sentiment_score = self.analyze_sentiment(full_text)
@@ -218,17 +274,17 @@ class NewsPolicyAnalyzer:
 
         impact_direction = (
             "positive"
-            if sentiment_score > self.config.get("sentiment_threshold", 0.1)
+            if sentiment_score > _float_or_default(self.config.get("sentiment_threshold"), 0.1)
             else "negative"
-            if sentiment_score < -self.config.get("sentiment_threshold", 0.1)
+            if sentiment_score < -_float_or_default(self.config.get("sentiment_threshold"), 0.1)
             else "neutral"
         )
 
         entities, relations = self.entity_extractor.extract_entities_and_relations(full_text)
 
-        max_duration = int(self.config.get("news_max_duration", 3))
+        max_duration = _int_or_default(self.config.get("news_max_duration"), 3)
 
-        result = {
+        result: ImpactRecord = {
             "date": news_date,
             "title": title,
             "sentiment_score": sentiment_score,
@@ -257,7 +313,7 @@ class NewsPolicyAnalyzer:
         title: str,
         content: str,
         source: str = "国家统计局",
-    ) -> dict[str, Any]:
+    ) -> ImpactRecord:
         """评估单条政策的市场影响。"""
         full_text = title + " " + content
         sentiment_score = self.analyze_sentiment(full_text)
@@ -275,17 +331,17 @@ class NewsPolicyAnalyzer:
 
         impact_direction = (
             "positive"
-            if sentiment_score > self.config.get("sentiment_threshold", 0.05)
+            if sentiment_score > _float_or_default(self.config.get("sentiment_threshold"), 0.05)
             else "negative"
-            if sentiment_score < -self.config.get("sentiment_threshold", 0.05)
+            if sentiment_score < -_float_or_default(self.config.get("sentiment_threshold"), 0.05)
             else "neutral"
         )
 
         entities, relations = self.entity_extractor.extract_entities_and_relations(full_text)
 
-        max_duration = int(self.config.get("policy_max_duration", 7))
+        max_duration = _int_or_default(self.config.get("policy_max_duration"), 7)
 
-        result = {
+        result: ImpactRecord = {
             "date": policy_date,
             "title": title,
             "sentiment_score": sentiment_score,
@@ -312,8 +368,8 @@ class NewsPolicyAnalyzer:
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
-    ) -> list[dict[str, Any]]:
+        **kwargs: object,
+    ) -> NewsRows:
         """通过注入的新闻加载器获取最新新闻。"""
         logger.info(
             "Fetching latest news via %s (start_date: %s, end_date: %s)",
@@ -339,11 +395,11 @@ class NewsPolicyAnalyzer:
                 return []
 
             # 确保返回的数据格式符合要求
-            formatted_list: list[dict[str, Any]] = []
+            formatted_list: NewsRows = []
             for item in news_list:
                 if all(k in item for k in ["date", "title", "content", "source"]):
-                    formatted_item = dict(item)
-                    formatted_item["date"] = pd.to_datetime(formatted_item["date"]).date()
+                    formatted_item: NewsItem = dict(item)
+                    formatted_item["date"] = _date_value(formatted_item["date"])
                     formatted_list.append(formatted_item)
                 else:
                     logger.warning("Skipping malformed news item: %s", item)
@@ -364,25 +420,23 @@ class NewsPolicyAnalyzer:
 
     def _get_source_weight(self, source: str) -> float:
         """获取新闻来源权重。"""
-        sources = self.source_weights.get("sources", {})
-        if not isinstance(sources, dict):
-            sources = {}
-        return float(sources.get(
+        sources = _as_dict(self.source_weights.get("sources", {}))
+        return _float_or_default(sources.get(
             source,
             self.source_weights.get("default_weight", 1.0),
-        ))
+        ), 1.0)
 
     def _calculate_decay_factor(self, days_since: int, max_duration: int) -> float:
         """计算时效衰减因子。"""
         if days_since < 0 or days_since >= max_duration:
             return 0.0
-        decay_rate = self.config.get("decay_rate", 0.5)
-        return float(max(0, 1 - (days_since / max_duration) ** float(decay_rate)))
+        decay_rate = _float_or_default(self.config.get("decay_rate"), 0.5)
+        return float(max(0, 1 - (days_since / max_duration) ** decay_rate))
 
-    def get_impact_on_date(self, target_date: date) -> list[dict[str, Any]]:
+    def get_impact_on_date(self, target_date: date) -> ImpactRows:
         """获取特定日期的综合影响。"""
         target_date = self._coerce_date(target_date)
-        relevant_impacts: list[dict[str, Any]] = []
+        relevant_impacts: ImpactRows = []
 
         # 处理新闻
         for _, row in self.news_cache.iterrows():
@@ -406,7 +460,7 @@ class NewsPolicyAnalyzer:
 
         return relevant_impacts
 
-    def get_daily_news_impact(self, target_date: date | str | pd.Timestamp) -> list[dict[str, Any]]:
+    def get_daily_news_impact(self, target_date: date | str | pd.Timestamp) -> ImpactRows:
         """获取某日新闻类影响，供 INewsFeatureProvider 适配层消费。"""
         day = self._coerce_date(target_date)
         return [item for item in self.get_impact_on_date(day) if item.get("type") == "news"]
@@ -416,7 +470,10 @@ class NewsPolicyAnalyzer:
         day = self._coerce_date(target_date)
         return float(
             sum(
-                item.get("decayed_impact_score", item.get("impact_score", 0.0))
+                _float_or_default(
+                    item.get("decayed_impact_score", item.get("impact_score", 0.0)),
+                    0.0,
+                )
                 for item in self.get_impact_on_date(day)
                 if item.get("type") == "policy"
             )
@@ -431,11 +488,16 @@ class NewsPolicyAnalyzer:
         total_signal = 0.0
         total_weight = 0.0
 
-        scores = [float(item["decayed_impact_score"]) for item in impacts]
+        scores = [
+            _float_or_default(item.get("decayed_impact_score"), 0.0)
+            for item in impacts
+        ]
 
         # 归一化得分
         if max(scores) > min(scores):
-            normalized_scores = (scores - np.min(scores)) / (np.max(scores) - np.min(scores))
+            normalized_scores = (
+                (np.array(scores) - np.min(scores)) / (np.max(scores) - np.min(scores))
+            ).tolist()
         else:
             normalized_scores = [0.5] * len(scores)
 
@@ -447,7 +509,7 @@ class NewsPolicyAnalyzer:
             )
             # 政策的权重更高
             type_weight = 1.5 if item["type"] == "policy" else 1.0
-            final_weight = item["source_weight"] * type_weight
+            final_weight = _float_or_default(item.get("source_weight"), 0.0) * type_weight
 
             total_signal += signed_score * final_weight
             total_weight += final_weight
@@ -459,7 +521,12 @@ class NewsPolicyAnalyzer:
         logger.info("Updating news cache with last %s items.", limit)
         news_list = self.fetch_latest_news()  # 不再硬编码 'src'
         for news in news_list:
-            self.evaluate_news_impact(news["date"], news["title"], news["content"], news["source"])
+            self.evaluate_news_impact(
+                _date_value(news.get("date")),
+                str(news.get("title", "")),
+                str(news.get("content", "")),
+                str(news.get("source", "")),
+            )
         self._save_news_to_cache()
 
     def update_policy_cache(self) -> None:
@@ -491,15 +558,16 @@ if __name__ == "__main__":
 
         # 在无法导入时，可以提供一个备用的空加载器
         class EmptyLoader(BaseNewsLoader):
-            def fetch_news_data(self, **kwargs: Any) -> list[dict[str, Any]]:
+            def fetch_news_data(self, **kwargs: object) -> NewsRows:
+                _ = kwargs
                 return []
 
             def fetch_latest_news(
                 self,
                 start_date: str | None = None,
                 end_date: str | None = None,
-                **kwargs: Any,
-            ) -> list[dict[str, Any]]:
+                **kwargs: object,
+            ) -> NewsRows:
                 _ = (start_date, end_date, kwargs)
                 return []
 
@@ -532,7 +600,11 @@ if __name__ == "__main__":
     logger.info("Step 3: Getting detailed impacts for %s...", target_date)
     impacts = analyzer.get_impact_on_date(target_date)
     if impacts:
-        for impact in sorted(impacts, key=lambda x: x["decayed_impact_score"], reverse=True):
+        for impact in sorted(
+            impacts,
+            key=lambda x: _float_or_default(x.get("decayed_impact_score"), 0.0),
+            reverse=True,
+        ):
             logger.info(
                 "  - Title: %s\n    Type: %s\n    Direction: %s\n    Decayed Score: %.4f",
                 impact["title"],

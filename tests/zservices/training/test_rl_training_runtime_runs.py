@@ -1629,6 +1629,151 @@ def test_resolve_incumbent_candidate_filters_no_write_fallback_best(
     assert str(source) == "none"
 
 
+def test_resolve_incumbent_candidate_allows_promoted_registry_current_with_no_write_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = runtime_dir / "training_runs" / "promoted_no_write"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    _write_formal_no_write_manifest(manifest_path)
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-07-09T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "registry_artifact",
+                        "trader_type": "stable",
+                        "manifest_path": str(manifest_path.as_posix()),
+                        "signature": {
+                            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                        },
+                        "summary": {
+                            "status": "ready",
+                            "quality_gate_passed": True,
+                            "evidence_gate_passed": True,
+                        },
+                        "promotion_decision": {
+                            "promoted": True,
+                            "model_gate_passed": True,
+                            "reason": "model_gate_passed",
+                        },
+                        "formal_reference_eval": {
+                            "alignment_mode": "formal-current",
+                            "plan_coverage_ratio": 1.0,
+                        },
+                        "compare_score": 0.42,
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _install_raw_fallback_candidate(
+        monkeypatch,
+        artifact_id="fallback_artifact",
+        manifest_path=str(manifest_path.as_posix()),
+        signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_score=0.99,
+    )
+
+    candidate, source = _resolve_incumbent_candidate(
+        store=_fake_model_store(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_cfg={},
+    )
+
+    assert str(source) == "registry"
+    assert str((candidate or {}).get("artifact_id") or "") == "registry_artifact"
+
+
+def test_resolve_incumbent_candidate_allows_summary_backed_promoted_registry_current(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    run_dir = runtime_dir / "training_runs" / "summary_backed_promoted_no_write"
+    run_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    _write_formal_no_write_manifest(manifest_path)
+    registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-07-09T00:00:00Z",
+                "incumbents": {
+                    "stable": {
+                        "artifact_id": "registry_artifact",
+                        "trader_type": "stable",
+                        "manifest_path": str(manifest_path.as_posix()),
+                        "signature": {
+                            "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+                        },
+                        "summary": {
+                            "status": "ready",
+                            "quality_gate_passed": True,
+                            "evidence_gate_passed": True,
+                            "plan_coverage_ratio": 1.0,
+                            "window_start": "2026-06-02",
+                            "window_end": "2026-07-07",
+                            "formal_reference_eval_report_path": (
+                                "runtime_data/trading_plan_offline_eval_history/"
+                                "2026-07-07_summary_backed_trading_plan_offline_eval.json"
+                            ),
+                        },
+                        "promotion_decision": {
+                            "promoted": True,
+                            "model_gate_passed": True,
+                            "reason": "model_gate_passed",
+                            "challenger_artifact_id": "registry_artifact",
+                            "challenger_compare_summary": {
+                                "status": "ready",
+                                "artifact_id": "registry_artifact",
+                                "plan_coverage_ratio": 1.0,
+                            },
+                        },
+                        "compare_score": 0.42,
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    _install_raw_fallback_candidate(
+        monkeypatch,
+        artifact_id="fallback_artifact",
+        manifest_path=str(manifest_path.as_posix()),
+        signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_score=0.99,
+    )
+
+    candidate, source = _resolve_incumbent_candidate(
+        store=_fake_model_store(),
+        runtime_dir=runtime_dir,
+        trader_type="stable",
+        required_signature={"observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL},
+        compare_cfg={},
+    )
+
+    assert str(source) == "registry"
+    assert str((candidate or {}).get("artifact_id") or "") == "registry_artifact"
+
+
 def test_evaluate_fallback_incumbent_continue_guard_blocks_research_only_lane() -> None:
     guard = _evaluate_fallback_incumbent_continue_guard(
         meta={

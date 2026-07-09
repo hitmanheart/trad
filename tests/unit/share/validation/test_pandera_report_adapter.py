@@ -301,8 +301,12 @@ def test_validation_service_factory_registered_rules_execute_only_when_explicitl
     assert report_with_rules.is_valid is False
     assert report_with_rules.error_files == 1
     assert any("缺少必填字段: date" in issue.message for issue in report_with_rules.issues)
-    assert "registered_rules" in report_with_rules.summary["validation_sources"]
-    assert report_with_rules.summary["registered_rule_count"] >= 1
+    validation_sources = report_with_rules.summary.get("validation_sources")
+    registered_rule_count = report_with_rules.summary.get("registered_rule_count")
+    assert isinstance(validation_sources, list)
+    assert "registered_rules" in validation_sources
+    assert isinstance(registered_rule_count, int)
+    assert registered_rule_count >= 1
 
 
 def test_unified_validation_service_uses_pandera_for_registered_data_type() -> None:

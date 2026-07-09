@@ -5,9 +5,16 @@
 # 文件职责：验证 zinfra 异常基础设施开放载荷类型收窄为 object 后仍保持详情透传。
 
 import inspect
+from collections.abc import Mapping
 
 from zinfra.exception_handlers import ExceptionHandler, exception_handler
 from zinfra.exceptions import BaseException, ConfigurationError, ValidationError
+
+
+def _mapping_value(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = payload[key]
+    assert isinstance(value, Mapping)
+    return value
 
 
 def test_exception_details_use_object_contract() -> None:
@@ -33,5 +40,6 @@ def test_exception_details_still_pass_through_response() -> None:
         {"stage": "unit"},
     )
 
-    assert response["error"]["details"] is details
-    assert response["error"]["context"] == {"stage": "unit"}
+    error_payload = _mapping_value(response, "error")
+    assert error_payload["details"] is details
+    assert error_payload["context"] == {"stage": "unit"}

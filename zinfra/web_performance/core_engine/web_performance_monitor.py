@@ -19,10 +19,10 @@ import logging
 import statistics
 import threading
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import TypedDict
 
 from ..contracts.i_performance_monitor import (
     AlertLevel,
@@ -41,13 +41,21 @@ WEB_PERFORMANCE_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
+JsonDict = dict[str, object]
+
+
+class CollectionStats(TypedDict):
+    total_metrics: int
+    collection_errors: int
+    last_collection_time: datetime | None
+
 
 @dataclass
 class MetricCollector:
     """指标收集器"""
 
     name: str
-    collect_func: Callable[[], dict[str, Any]]
+    collect_func: Callable[[], JsonDict]
     interval: float = 60.0  # 收集间隔（秒）
     enabled: bool = True
 
@@ -75,8 +83,8 @@ class WebPerformanceMonitor(IPerformanceMonitor):
     4. 指标数据导出
     """
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self.config = config or {}
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
+        self.config: JsonDict = dict(config or {})
         self.logger = logging.getLogger(__name__)
 
         # 监控状态
@@ -85,7 +93,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
 
         # 指标存储
         self._metrics: dict[str, list[PerformanceMetric]] = defaultdict(list)
-        self._metric_metadata: dict[str, dict[str, Any]] = {}
+        self._metric_metadata: dict[str, JsonDict] = {}
 
         # 告警管理
         self._alert_rules: dict[str, AlertRule] = {}
@@ -96,20 +104,44 @@ class WebPerformanceMonitor(IPerformanceMonitor):
         self._custom_collectors: dict[str, MetricCollector] = {}
 
         # 后台任务
-        self._background_tasks: list[asyncio.Task[Any]] = []
+        self._background_tasks: list[asyncio.Task[object]] = []
         self._shutdown_event = asyncio.Event()
 
         # 性能统计
-        self._collection_stats: dict[str, Any] = {
+        self._collection_stats: CollectionStats = {
             "total_metrics": 0,
             "collection_errors": 0,
             "last_collection_time": None,
         }
 
         # 配置参数
-        self._max_metrics_per_type = self.config.get("max_metrics_per_type", 1000)
-        self._collection_interval = self.config.get("collection_interval", 30.0)
-        self._alert_check_interval = self.config.get("alert_check_interval", 10.0)
+        self._max_metrics_per_type = self._int_config_value("max_metrics_per_type", 1000)
+        self._collection_interval = self._float_config_value("collection_interval", 30.0)
+        self._alert_check_interval = self._float_config_value("alert_check_interval", 10.0)
+
+    def _int_config_value(self, key: str, default: int) -> int:
+        value = self.config.get(key)
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, int):
+            return value
+        return default
+
+    def _float_config_value(self, key: str, default: float) -> float:
+        value = self.config.get(key)
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, int | float):
+            return float(value)
+        return default
+
+    @staticmethod
+    def _metric_float_value(value: object) -> float:
+        if isinstance(value, bool):
+            raise TypeError("boolean metric values are not supported")
+        if isinstance(value, int | float):
+            return float(value)
+        raise TypeError(f"metric value must be numeric, got {type(value).__name__}")
 
     async def start_monitoring(self) -> bool:
         """启动性能监控"""
@@ -200,7 +232,10 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             # 记录收集到的指标
             timestamp = datetime.now()
             for metric_name, value in metrics_data.items():
-                await self.record_gauge(f"{collector.name}.{metric_name}", value)
+                await self.record_gauge(
+                    f"{collector.name}.{metric_name}",
+                    self._metric_float_value(value),
+                )
 
             self._collection_stats["last_collection_time"] = timestamp
 
@@ -310,32 +345,28 @@ class WebPerformanceMonitor(IPerformanceMonitor):
 
     # IPerformanceMonitor 接口实现
 
-    async def record_counter(
-        self, name: str, value: float = 1.0, tags: dict[str, Any] | None = None
-    ) -> bool:
+    async def record_counter(self, name: str, value: float = 1.0, tags: dict[str, str] | None = None) -> bool:
         """记录计数器指标"""
         return await self._record_metric(name, MetricType.COUNTER, value, tags)
 
-    async def record_gauge(
-        self, name: str, value: float, tags: dict[str, Any] | None = None
-    ) -> bool:
+    async def record_gauge(self, name: str, value: float, tags: dict[str, str] | None = None) -> bool:
         """记录仪表盘指标"""
         return await self._record_metric(name, MetricType.GAUGE, value, tags)
 
     async def record_histogram(
-        self, name: str, value: float, tags: dict[str, Any] | None = None
+        self, name: str, value: float, tags: dict[str, str] | None = None
     ) -> bool:
         """记录直方图指标"""
         return await self._record_metric(name, MetricType.HISTOGRAM, value, tags)
 
     async def record_timer(
-        self, name: str, duration: float, tags: dict[str, Any] | None = None
+        self, name: str, duration: float, tags: dict[str, str] | None = None
     ) -> bool:
         """记录计时器指标"""
         return await self._record_metric(name, MetricType.TIMER, duration, tags)
 
     async def _record_metric(
-        self, name: str, metric_type: MetricType, value: float, tags: dict[str, Any] | None = None
+        self, name: str, metric_type: MetricType, value: float, tags: dict[str, str] | None = None
     ) -> bool:
         """记录指标的通用方法"""
         try:
@@ -423,7 +454,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
 
     async def get_performance_report(
         self, start_time: datetime | None = None, end_time: datetime | None = None
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """生成性能报告"""
         try:
             if start_time is None:
@@ -431,14 +462,21 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             if end_time is None:
                 end_time = datetime.now()
 
-            report = {
+            metrics_summary: dict[str, JsonDict] = {}
+            alerts_by_level: dict[str, int] = {}
+            alerts_by_metric: dict[str, int] = {}
+            report: JsonDict = {
                 "period": {
                     "start": start_time.isoformat(),
                     "end": end_time.isoformat(),
                 },
-                "metrics_summary": {},
-                "alerts_summary": {},
-                "collection_stats": self._collection_stats.copy(),
+                "metrics_summary": metrics_summary,
+                "alerts_summary": {
+                    "total_alerts": 0,
+                    "by_level": alerts_by_level,
+                    "by_metric": alerts_by_metric,
+                },
+                "collection_stats": dict(self._collection_stats),
             }
 
             # 生成指标摘要
@@ -449,7 +487,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
 
                     if period_metrics:
                         values = [m.value for m in period_metrics]
-                        report["metrics_summary"][_metric_name] = {
+                        metrics_summary[_metric_name] = {
                             "count": len(values),
                             "min": min(values),
                             "max": max(values),
@@ -466,22 +504,18 @@ class WebPerformanceMonitor(IPerformanceMonitor):
 
                 report["alerts_summary"] = {
                     "total_alerts": len(period_alerts),
-                    "by_level": {},
-                    "by_metric": {},
+                    "by_level": alerts_by_level,
+                    "by_metric": alerts_by_metric,
                 }
 
                 for alert in period_alerts:
                     # 按级别统计
                     level_key = alert.level.value
-                    report["alerts_summary"]["by_level"][level_key] = (
-                        report["alerts_summary"]["by_level"].get(level_key, 0) + 1
-                    )
+                    alerts_by_level[level_key] = alerts_by_level.get(level_key, 0) + 1
 
                     # 按指标统计
                     metric_key = alert.metric_name
-                    report["alerts_summary"]["by_metric"][metric_key] = (
-                        report["alerts_summary"]["by_metric"].get(metric_key, 0) + 1
-                    )
+                    alerts_by_metric[metric_key] = alerts_by_metric.get(metric_key, 0) + 1
 
             return report
 
@@ -538,7 +572,7 @@ class WebPerformanceMonitor(IPerformanceMonitor):
             return None
 
     async def register_custom_collector(
-        self, name: str, collect_func: Callable[[], dict[str, Any]], interval: float | None = 60.0
+        self, name: str, collect_func: Callable[[], JsonDict], interval: float | None = 60.0
     ) -> bool:
         """注册自定义指标收集器"""
         try:

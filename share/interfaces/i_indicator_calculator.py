@@ -15,10 +15,12 @@ Date: 2024-12-19
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
 
 import numpy as np
 import pandas as pd
+
+JsonDict = dict[str, object]
+JsonNestedDict = dict[str, JsonDict]
 
 
 class IIndicatorCalculator(ABC):
@@ -189,8 +191,8 @@ class IIndicatorCalculator(ABC):
     def calculate_custom_indicator(
         self,
         indicator_name: str,
-        data: dict[str, Any],
-        params: dict[str, Any],
+        data: JsonDict,
+        params: JsonDict,
         **kwargs: object,
     ) -> object:
         """计算自定义指标
@@ -210,10 +212,10 @@ class IIndicatorCalculator(ABC):
     def batch_calculate(
         self,
         indicators: list[str],
-        data: dict[str, Any],
-        params: dict[str, dict[str, Any]],
+        data: JsonDict,
+        params: JsonNestedDict,
         **kwargs: object,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """批量计算指标
 
         Args:

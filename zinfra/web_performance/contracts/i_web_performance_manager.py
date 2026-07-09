@@ -3,7 +3,7 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
+from collections.abc import Mapping
 
 from share.interfaces.i_cache_manager import ICacheManager
 
@@ -11,12 +11,14 @@ from .i_optimizer import IOptimizer
 from .i_performance_monitor import IPerformanceMonitor
 from .i_refresh_manager import IRefreshManager
 
+JsonDict = dict[str, object]
+
 
 class IWebPerformanceManager(ABC):
     """Web性能管理器接口"""
 
     @abstractmethod
-    def initialize(self, config: dict[str, Any] | None = None) -> None:
+    def initialize(self, config: Mapping[str, object] | None = None) -> None:
         """初始化性能管理器
 
         Args:
@@ -49,7 +51,7 @@ class IWebPerformanceManager(ABC):
         """停止性能监控"""
 
     @abstractmethod
-    def get_performance_report(self) -> dict[str, Any]:
+    def get_performance_report(self) -> JsonDict:
         """获取性能报告"""
 
     @abstractmethod

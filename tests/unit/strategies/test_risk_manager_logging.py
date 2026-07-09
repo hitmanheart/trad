@@ -78,8 +78,8 @@ def test_risk_manager_hard_limit_eval_and_cash_logging(
     caplog.set_level(logging.INFO)
 
     monkeypatch.setattr(rm, "_calc_drawdown_bundle", lambda market_data: (_ for _ in ()).throw(RuntimeError("hard boom")))
-    out = rm.get_hard_risk_limits({})
-    assert out["status"] == "error"
+    hard_limit_out = rm.get_hard_risk_limits({})
+    assert hard_limit_out["status"] == "error"
     assert "计算风控限制失败: hard boom" in caplog.text
 
     caplog.clear()
@@ -94,14 +94,14 @@ def test_risk_manager_hard_limit_eval_and_cash_logging(
 
     caplog.clear()
     monkeypatch.setattr(rm, "_calculate_adjusted_position", lambda *args, **kwargs: 0.05)
-    out = rm.size_positions({"AAA": 0.1}, available_cash=1000.0)
-    assert out == {"AAA": 0.05}
+    sized_positions = rm.size_positions({"AAA": 0.1}, available_cash=1000.0)
+    assert sized_positions == {"AAA": 0.05}
     assert "已根据可用现金 1000.0 调整仓位" in caplog.text
 
     caplog.clear()
     monkeypatch.setattr(rm, "_calculate_adjusted_position", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("cash boom")))
-    out = rm.size_positions({"AAA": 0.1}, available_cash=1000.0)
-    assert out == {"AAA": 0.1}
+    fallback_positions = rm.size_positions({"AAA": 0.1}, available_cash=1000.0)
+    assert fallback_positions == {"AAA": 0.1}
     assert "现金约束仓位调整失败，回退为原目标仓位: cash boom" in caplog.text
 
 

@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable
-from typing import Any, Protocol, TypeVar, cast
+from collections.abc import Callable, Mapping
+from typing import Protocol, TypeVar, cast
 
 from zinfra.logging import get_logger
 from zinfra.web_performance import get_web_performance_manager
@@ -13,6 +13,9 @@ from zinfra.web_performance import get_web_performance_manager
 logger = get_logger(__name__)
 
 T = TypeVar('T')
+JsonDict = dict[str, object]
+CacheStatsRow = dict[str, int | float]
+CacheStats = dict[str, CacheStatsRow]
 UI_CACHE_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -21,6 +24,12 @@ UI_CACHE_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+def _dict_or_none(value: object) -> JsonDict | None:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return None
 
 
 class UICacheManager:
@@ -39,39 +48,39 @@ class UICacheManager:
 
         self.logger.info('UI缓存管理器（统一架构适配器）初始化完成')
 
-    def get_service_status(self, service_key: str = 'all_services') -> dict[str, Any] | None:
+    def get_service_status(self, service_key: str = 'all_services') -> JsonDict | None:
         with self._lock:
             value = self._unified_cache_manager.get(f'ui_service_status:{service_key}')
-            return cast(dict[str, Any] | None, value)
+            return _dict_or_none(value)
 
-    def set_service_status(self, data: dict[str, Any], service_key: str = 'all_services') -> bool:
+    def set_service_status(self, data: Mapping[str, object], service_key: str = 'all_services') -> bool:
         with self._lock:
             return bool(self._unified_cache_manager.set(f'ui_service_status:{service_key}', data, ttl=30))
 
-    def get_system_metrics(self, metrics_key: str = 'current_metrics') -> dict[str, Any] | None:
+    def get_system_metrics(self, metrics_key: str = 'current_metrics') -> JsonDict | None:
         with self._lock:
             value = self._unified_cache_manager.get(f'ui_system_metrics:{metrics_key}')
-            return cast(dict[str, Any] | None, value)
+            return _dict_or_none(value)
 
-    def set_system_metrics(self, data: dict[str, Any], metrics_key: str = 'current_metrics') -> bool:
+    def set_system_metrics(self, data: Mapping[str, object], metrics_key: str = 'current_metrics') -> bool:
         with self._lock:
             return bool(self._unified_cache_manager.set(f'ui_system_metrics:{metrics_key}', data, ttl=15))
 
-    def get_alert_data(self, alert_key: str = 'current_alerts') -> dict[str, Any] | None:
+    def get_alert_data(self, alert_key: str = 'current_alerts') -> JsonDict | None:
         with self._lock:
             value = self._unified_cache_manager.get(f'ui_alert_data:{alert_key}')
-            return cast(dict[str, Any] | None, value)
+            return _dict_or_none(value)
 
-    def set_alert_data(self, data: dict[str, Any], alert_key: str = 'current_alerts') -> bool:
+    def set_alert_data(self, data: Mapping[str, object], alert_key: str = 'current_alerts') -> bool:
         with self._lock:
             return bool(self._unified_cache_manager.set(f'ui_alert_data:{alert_key}', data, ttl=60))
 
-    def get_chart_data(self, chart_key: str) -> dict[str, Any] | None:
+    def get_chart_data(self, chart_key: str) -> JsonDict | None:
         with self._lock:
             value = self._unified_cache_manager.get(f'ui_chart_data:{chart_key}')
-            return cast(dict[str, Any] | None, value)
+            return _dict_or_none(value)
 
-    def set_chart_data(self, data: dict[str, Any], chart_key: str) -> bool:
+    def set_chart_data(self, data: Mapping[str, object], chart_key: str) -> bool:
         with self._lock:
             return bool(self._unified_cache_manager.set(f'ui_chart_data:{chart_key}', data, ttl=300))
 
@@ -126,11 +135,11 @@ class UICacheManager:
             self._unified_cache_manager.invalidate_pattern(pattern)
             self.logger.info('已清空缓存类型: %s', cache_type)
 
-    def get_cache_stats(self) -> dict[str, dict[str, Any]]:
+    def get_cache_stats(self) -> CacheStats:
         with self._lock:
             cache_info = self._unified_cache_manager.get_cache_info()
 
-            stats: dict[str, dict[str, Any]] = {
+            stats: CacheStats = {
                 'service_status': {'hit_count': 0, 'miss_count': 0, 'hit_rate': 0.0, 'size': 0},
                 'system_metrics': {'hit_count': 0, 'miss_count': 0, 'hit_rate': 0.0, 'size': 0},
                 'alert_data': {'hit_count': 0, 'miss_count': 0, 'hit_rate': 0.0, 'size': 0},
@@ -166,7 +175,7 @@ class _UIUnifiedCacheManager(Protocol):
     def set(self, key: str, value: object, ttl: int | None = None) -> bool: ...
     def delete(self, key: str) -> bool: ...
     def invalidate_pattern(self, pattern: str) -> int: ...
-    def get_cache_info(self) -> dict[str, Any]: ...
+    def get_cache_info(self) -> JsonDict: ...
 
 
 _ui_cache_manager: UICacheManager | None = None
@@ -189,32 +198,32 @@ def reset_ui_cache_manager() -> None:
 
 
 def cached_service_status(
-    data_loader: Callable[[], dict[str, Any]],
+    data_loader: Callable[[], JsonDict],
     service_key: str = 'all_services',
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     cache_manager = get_ui_cache_manager()
     return cache_manager.cached_data_loader(service_key, data_loader, 'service_status')
 
 
 def cached_system_metrics(
-    data_loader: Callable[[], dict[str, Any]],
+    data_loader: Callable[[], JsonDict],
     metrics_key: str = 'current_metrics',
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     cache_manager = get_ui_cache_manager()
     return cache_manager.cached_data_loader(metrics_key, data_loader, 'system_metrics')
 
 
 def cached_alert_data(
-    data_loader: Callable[[], dict[str, Any]],
+    data_loader: Callable[[], JsonDict],
     alert_key: str = 'current_alerts',
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     cache_manager = get_ui_cache_manager()
     return cache_manager.cached_data_loader(alert_key, data_loader, 'alert_data')
 
 
 def cached_chart_data(
     chart_key: str,
-    data_loader: Callable[[], dict[str, Any]],
-) -> dict[str, Any] | None:
+    data_loader: Callable[[], JsonDict],
+) -> JsonDict | None:
     cache_manager = get_ui_cache_manager()
     return cache_manager.cached_data_loader(chart_key, data_loader, 'chart_data')

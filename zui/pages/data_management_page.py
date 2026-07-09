@@ -12,8 +12,7 @@
 - 保持核心类结构和模块化架构
 """
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Callable, Mapping, Sequence
 
 import streamlit as st
 
@@ -26,6 +25,8 @@ from zui.pages.data_management_page_modules.download_business_logic import (
 )
 
 _module_logger = get_logger(__name__)
+JsonDict = dict[str, object]
+
 DATA_MANAGEMENT_UI_RECOVERABLE_EXCEPTIONS = (
     ImportError,
     Exception,
@@ -49,6 +50,15 @@ class _ImmediateFuture:
 
     def result(self) -> object:
         return self._result
+
+
+def _int_or_zero(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def submit_task(
@@ -82,7 +92,7 @@ class _UIDataAdapter:
     def get_stock_codes(self) -> list[str]:
         return get_stock_symbols_for_download()
 
-    def get_stock_data(self) -> dict[str, Any]:
+    def get_stock_data(self) -> JsonDict:
         # Legacy placeholder: real stock data retrieval is handled by UnifiedDataManager paths.
         return {}
 
@@ -99,7 +109,7 @@ def get_data_adapter() -> _UIDataAdapter:
 class DataManagementPage(BasePage, DownloadMixin):
     """数据管理页面"""
 
-    def __init__(self, metadata: dict[str, Any] | None = None) -> None:
+    def __init__(self, metadata: JsonDict | None = None) -> None:
         """初始化数据管理页面"""
         super().__init__(page_name="data_management", title="数据管理")
         DownloadMixin.__init__(self)
@@ -199,7 +209,7 @@ class DataManagementPage(BasePage, DownloadMixin):
             st.error(f"获取股票代码失败: {e!s}")
             return []
 
-    def _get_stock_data(self) -> dict[str, Any]:
+    def _get_stock_data(self) -> JsonDict:
         try:
             if self.data_adapter is not None and hasattr(self.data_adapter, "get_stock_data"):
                 return self.data_adapter.get_stock_data()
@@ -233,7 +243,7 @@ class DataManagementPage(BasePage, DownloadMixin):
     def _is_download_task_running(self) -> bool:
         return self._is_any_download_running()
 
-    def _refresh_download_cache_summary(self) -> dict[str, Any]:
+    def _refresh_download_cache_summary(self) -> JsonDict:
         results = self._refresh_download_caches()
         if isinstance(results, dict):
             return dict(results)
@@ -243,14 +253,14 @@ class DataManagementPage(BasePage, DownloadMixin):
 
     def _refresh_all_caches(self) -> None:
         results = self._refresh_download_cache_summary()
-        total = int(results.get("success_count", 0)) + int(results.get("error_count", 0))
+        total = _int_or_zero(results.get("success_count")) + _int_or_zero(results.get("error_count"))
 
         st.progress(0)
         st.success(
             f"Successfully refreshed {results.get('success_count', 0)}/{max(total, 1)} caches"
         )
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置"""
         return {
             "page_name": "data_management",
@@ -266,17 +276,17 @@ class DataManagementPage(BasePage, DownloadMixin):
     def _validate_config_impl(self) -> None:
         """配置验证的具体实现"""
 
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+    def _on_config_updated(self, config_updates: Mapping[str, object]) -> None:
         """配置更新回调"""
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         """执行页面特定的健康检查"""
         return {"page_health": "ok", "data_sources": "connected"}
 
     def _render_metrics_grid(
         self,
         title: str | None,
-        metrics_data: list[dict[str, Any]],
+        metrics_data: Sequence[Mapping[str, object]],
         num_columns: int = 4,
     ) -> None:
         """渲染数据驱动的指标网格
@@ -298,14 +308,14 @@ class DataManagementPage(BasePage, DownloadMixin):
                 # 支持metric类型的指标
                 if metric.get("type") == "metric" or "type" not in metric:
                     st.metric(
-                        label=metric["label"],
-                        value=metric["value"],
-                        delta=metric.get("delta"),
-                        help=metric.get("help"),
+                        label=str(metric["label"]),
+                        value=str(metric["value"]),
+                        delta=str(metric.get("delta")) if metric.get("delta") is not None else None,
+                        help=str(metric.get("help")) if metric.get("help") is not None else None,
                     )
                 # 支持chart类型的指标
                 elif metric.get("type") == "chart":
-                    st.subheader(metric["label"])
+                    st.subheader(str(metric["label"]))
                     if "chart_data" in metric:
                         st.plotly_chart(metric["chart_data"], use_container_width=True)
 

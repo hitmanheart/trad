@@ -3,9 +3,7 @@
 提供基础的数据验证规则实现。
 """
 
-from typing import Any
-
-from share.interfaces.i_unified_data_validation_service import ValidationRule
+from share.interfaces.i_unified_data_validation_service import JsonDict, ValidationRule
 from share.types import ValidationIssue, ValidationSeverity
 from share.types.validation_types import ValidationResult
 
@@ -16,7 +14,7 @@ class RequiredFieldsRule(ValidationRule):
     def __init__(self, required_fields: list[str]) -> None:
         self.required_fields = required_fields
 
-    def validate(self, data: dict[str, Any]) -> ValidationResult:
+    def validate(self, data: JsonDict) -> ValidationResult:
         """验证必填字段"""
         issues: list[ValidationIssue] = []
         missing_fields: list[str] = []
@@ -50,7 +48,7 @@ class DataTypeValidationRule(ValidationRule):
     def __init__(self, field_types: dict[str, str]) -> None:
         self.field_types = field_types
 
-    def validate(self, data: dict[str, Any]) -> ValidationResult:
+    def validate(self, data: JsonDict) -> ValidationResult:
         """验证数据类型"""
         issues: list[ValidationIssue] = []
 

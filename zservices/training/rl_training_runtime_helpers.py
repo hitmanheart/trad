@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Protocol, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -28,6 +28,10 @@ from zservices.training.rl_training_runtime_registry import (
 )
 
 JsonDict = dict[str, object]
+
+
+class _SupportsRelease(Protocol):
+    def release(self) -> None: ...
 
 
 class BroadSplitResult(TypedDict):
@@ -57,7 +61,7 @@ _DEFAULT_DIAGNOSTIC_EXCEPTIONS = (
 )
 
 
-def _get_symbol_env_fundamental_values(env: Any, row_idx: int) -> Any | None:
+def _get_symbol_env_fundamental_values(env: object, row_idx: int) -> object | None:
     if not bool(getattr(env, "enable_fundamental", False)):
         return None
     get_cached_trade_date = getattr(env, "_get_cached_trade_date", None)
@@ -67,14 +71,14 @@ def _get_symbol_env_fundamental_values(env: Any, row_idx: int) -> Any | None:
     return get_fundamental_features(get_cached_trade_date(int(row_idx)))
 
 
-def _normalize_optimization_lane(raw: Any) -> str:
+def _normalize_optimization_lane(raw: object) -> str:
     lane = str(raw or "").strip().lower()
     if lane in _OPTIMIZATION_LANE_LABELS:
         return lane
     return "baseline"
 
 
-def _normalize_reward_mode(value: Any) -> str:
+def _normalize_reward_mode(value: object) -> str:
     raw = str(value or "").strip()
     if not raw:
         return RL_REWARD_MODE_FORMAL
@@ -95,9 +99,9 @@ def _reward_mode_uses_rate_only_fee_reward(reward_mode: str) -> bool:
 def _resolve_optional_fundamental_analyzer(
     *,
     enable_requested: bool,
-    fundamental_analyzer: Any | None = None,
+    fundamental_analyzer: object | None = None,
     fundamental_config: Mapping[str, object] | None = None,
-) -> tuple[bool, Any | None, str | None, str]:
+) -> tuple[bool, object | None, str | None, str]:
     enabled = bool(enable_requested)
     analyzer = fundamental_analyzer
     disabled_reason: str | None = None
@@ -110,29 +114,29 @@ def _resolve_optional_fundamental_analyzer(
     return False, None, disabled_reason, "legacy_runtime_auto_init_disabled"
 
 
-def _safe_int(v: Any, default: int) -> int:
+def _safe_int(v: object, default: int) -> int:
     parsed = safe_int(v, default)
     if parsed is None:
         return int(default)
     return int(parsed)
 
 
-def _safe_float(v: Any, default: float) -> float:
+def _safe_float(v: object, default: float) -> float:
     parsed = safe_float(v, default)
     if parsed is None:
         return float(default)
     return float(parsed)
 
 
-def _clamp_unit_float(value: Any, default: float = 0.0) -> float:
+def _clamp_unit_float(value: object, default: float = 0.0) -> float:
     return float(max(0.0, min(1.0, _safe_float(value, default))))
 
 
 def _normalize_preferred_holding_count_band(
     *,
     seat_symbol_count: int,
-    preferred_min: Any,
-    preferred_max: Any,
+    preferred_min: object,
+    preferred_max: object,
 ) -> tuple[int | None, int | None]:
     seat_slots = max(1, int(seat_symbol_count))
     min_eff = None if preferred_min is None else max(0, min(seat_slots, _safe_int(preferred_min, 0)))
@@ -188,7 +192,7 @@ def _split_broad_symbols_for_training(
     }
 
 
-def _extract_runtime_risk_meta_from_env(env: Any) -> JsonDict:
+def _extract_runtime_risk_meta_from_env(env: object) -> JsonDict:
     cached = getattr(env, "_seat_runtime_risk_meta", None)
     if isinstance(cached, dict):
         return _build_runtime_risk_metadata_view(
@@ -211,7 +215,7 @@ def _init_cyq_feature_provider(
     *,
     enabled_requested: bool,
     diagnostic_exceptions: tuple[type[BaseException], ...] = _DEFAULT_DIAGNOSTIC_EXCEPTIONS,
-) -> tuple[bool, Any | None, str | None]:
+) -> tuple[bool, object | None, str | None]:
     if not enabled_requested:
         return False, None, None
     try:
@@ -227,7 +231,7 @@ def _init_stock_behavior_feature_provider(
     *,
     enabled_requested: bool,
     diagnostic_exceptions: tuple[type[BaseException], ...] = _DEFAULT_DIAGNOSTIC_EXCEPTIONS,
-) -> tuple[bool, Any | None, str | None]:
+) -> tuple[bool, object | None, str | None]:
     if not enabled_requested:
         return False, None, None
     try:
@@ -243,7 +247,7 @@ def _init_distribution_risk_feature_provider(
     enabled_requested: bool,
     runtime_root: str | Path = "runtime_data",
     diagnostic_exceptions: tuple[type[BaseException], ...] = _DEFAULT_DIAGNOSTIC_EXCEPTIONS,
-) -> tuple[bool, Any | None, str | None]:
+) -> tuple[bool, object | None, str | None]:
     if not enabled_requested:
         return False, None, None
     try:
@@ -261,7 +265,7 @@ def _acquire_runtime_process_lock_with_retry(
     path: Path,
     timeout_seconds: float = 30.0,
     poll_seconds: float = 0.1,
-) -> Any:
+) -> _SupportsRelease:
     return _registry_acquire_runtime_process_lock_with_retry(
         path=path,
         timeout_seconds=float(timeout_seconds),

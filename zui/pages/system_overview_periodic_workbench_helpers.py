@@ -6,17 +6,43 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> JsonDict:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return {}
 
 
-def _as_list(value: object) -> list[Any]:
-    return value if isinstance(value, list) else []
+def _as_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _string_list(value: object) -> list[str]:
+    return [str(item) for item in _as_list(value) if str(item).strip()]
+
+
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        try:
+            return int(value)
+        except (ValueError, OverflowError):
+            return 0
+    if isinstance(value, str):
+        try:
+            return int(value.strip() or "0")
+        except (TypeError, ValueError, OverflowError):
+            return 0
+    return 0
 
 
 def _optional_text(value: object) -> str | None:
@@ -24,7 +50,7 @@ def _optional_text(value: object) -> str | None:
     return text or None
 
 
-def history_metadata(entry: dict[str, Any]) -> dict[str, Any]:
+def history_metadata(entry: Mapping[str, object]) -> JsonDict:
     return _as_dict(entry.get("metadata"))
 
 
@@ -35,7 +61,7 @@ def canonical_training_job_key(job_key: object) -> str:
     return raw
 
 
-def summarize_active_training_profile(task: dict[str, Any]) -> str:
+def summarize_active_training_profile(task: Mapping[str, object]) -> str:
     chunks: list[str] = []
     current_pass = task.get("current_pass_index")
     sequential_passes = task.get("sequential_passes")
@@ -59,26 +85,26 @@ def summarize_active_training_profile(task: dict[str, Any]) -> str:
 
 
 def build_active_training_summary(
-    task: dict[str, Any],
+    task: Mapping[str, object],
     *,
-    summarize_profile: Callable[[dict[str, Any]], str],
+    summarize_profile: Callable[[Mapping[str, object]], str],
 ) -> str:
-    targets = ",".join(list(task.get("targets") or [])) or "-"
-    active = ",".join(list(task.get("active_traders") or [])) or "-"
+    targets = ",".join(_string_list(task.get("targets"))) or "-"
+    active = ",".join(_string_list(task.get("active_traders"))) or "-"
     last_event = str(task.get("last_event") or "running")
     return f"运行中：对象={targets}；当前活跃={active}；事件={last_event}；参数={summarize_profile(task) or '-'}"
 
 
 def overlay_row_with_active_training_task(
-    row: dict[str, Any],
-    task: dict[str, Any] | None,
+    row: Mapping[str, object],
+    task: Mapping[str, object] | None,
     *,
     normalize_utc_text: Callable[[object], str],
     format_progress_pct: Callable[[object], str],
     format_eta_compact: Callable[[object], str],
-    summarize_profile: Callable[[dict[str, Any]], str],
-) -> dict[str, Any]:
-    if not isinstance(task, dict) or not task:
+    summarize_profile: Callable[[Mapping[str, object]], str],
+) -> JsonDict:
+    if not isinstance(task, Mapping) or not task:
         return dict(row)
     out = dict(row)
     out["last_started_at"] = normalize_utc_text(task.get("started_at_utc") or row.get("last_started_at"))
@@ -91,20 +117,20 @@ def overlay_row_with_active_training_task(
     out["progress_pct"] = format_progress_pct(task.get("progress_pct"))
     out["eta"] = format_eta_compact(task.get("eta_seconds"))
     out["artifact_path"] = str(task.get("result_path") or row.get("artifact_path") or "-")
-    out["current_targets"] = ",".join(list(task.get("targets") or [])) or "-"
+    out["current_targets"] = ",".join(_string_list(task.get("targets"))) or "-"
     out["current_profile_summary"] = summarize_profile(task)
     return out
 
 
 def match_periodic_history_entries(
-    entries: list[dict[str, Any]],
+    entries: Sequence[Mapping[str, object]],
     *,
     task_type: str,
     schedule_job_id: str | None = None,
     workflow_prefix: str | None = None,
     download_mode: str | None = None,
-) -> list[dict[str, Any]]:
-    matched: list[dict[str, Any]] = []
+) -> JsonRows:
+    matched: JsonRows = []
     for entry in entries:
         if str(entry.get("task_type") or "") != str(task_type):
             continue
@@ -119,11 +145,11 @@ def match_periodic_history_entries(
             continue
         if download_mode and str(metadata.get("download_mode") or "").strip() != str(download_mode):
             continue
-        matched.append(entry)
+        matched.append(_as_dict(entry))
     return matched
 
 
-def extract_market_env_pointer_trade_date_max(pointer: dict[str, Any]) -> str:
+def extract_market_env_pointer_trade_date_max(pointer: Mapping[str, object]) -> str:
     files_by_index_symbol = _as_dict(pointer.get("files_by_index_symbol"))
     values = [
         str((node or {}).get("trade_date_max") or "").strip()
@@ -135,12 +161,12 @@ def extract_market_env_pointer_trade_date_max(pointer: dict[str, Any]) -> str:
 
 
 def build_rl_regular_training_workbench_row(
-    latest_by_trader: dict[str, dict[str, Any]],
+    latest_by_trader: Mapping[str, object],
     *,
-    load_manifest_summary: Callable[[object], dict[str, Any]],
+    load_manifest_summary: Callable[[object], Mapping[str, object]],
     normalize_utc_text: Callable[[object], str],
-) -> dict[str, Any]:
-    items = [node for node in latest_by_trader.values() if isinstance(node, dict)]
+) -> JsonDict:
+    items = [_as_dict(node) for node in latest_by_trader.values() if isinstance(node, Mapping)]
     if not items:
         return {
             "job_key": "rl_formal_training",
@@ -198,10 +224,10 @@ def build_rl_regular_training_workbench_row(
 
 
 def build_daily_workflow_summary(
-    entry: dict[str, Any],
+    entry: Mapping[str, object],
     *,
     format_trad_data_asset_index_readout: Callable[[], str],
-    build_formal_plan_status_for_as_of_date: Callable[..., dict[str, Any]],
+    build_formal_plan_status_for_as_of_date: Callable[..., Mapping[str, object]],
     plan_root: Path,
 ) -> str:
     metadata = history_metadata(entry)
@@ -228,8 +254,8 @@ def build_daily_workflow_summary(
     if str(entry.get("task_type") or "") == "stock_selection":
         refresh = _as_dict(metadata.get("style_fit_shadow_refresh"))
         if refresh:
-            fit_count = int(refresh.get("fit_trader_count") or 0)
-            mismatch_count = int(refresh.get("mismatch_trader_count") or 0)
+            fit_count = _int_or_zero(refresh.get("fit_trader_count"))
+            mismatch_count = _int_or_zero(refresh.get("mismatch_trader_count"))
             return (
                 f"workflow={workflow_id}；步骤={step_name}；"
                 f"shadow={refresh.get('status') or '-'}；"
@@ -252,9 +278,9 @@ def build_daily_workflow_summary(
 
 
 def summarize_periodic_history_entry(
-    entry: dict[str, Any],
+    entry: Mapping[str, object],
     *,
-    build_daily_workflow_summary: Callable[[dict[str, Any]], str],
+    build_daily_workflow_summary: Callable[[Mapping[str, object]], str],
     format_context_hub_index_readout: Callable[[], str],
     format_trad_data_asset_index_readout: Callable[[], str],
 ) -> str:
@@ -375,11 +401,11 @@ def summarize_periodic_history_entry(
 def build_periodic_non_training_workbench_rows(
     *,
     schedule: dict[str, str],
-    history_entries: list[dict[str, Any]],
+    history_entries: Sequence[Mapping[str, object]],
     normalize_utc_text: Callable[[object], str],
-    summarize_periodic_history_entry: Callable[[dict[str, Any]], str],
-) -> list[dict[str, Any]]:
-    job_specs: list[dict[str, Any]] = [
+    summarize_periodic_history_entry: Callable[[Mapping[str, object]], str],
+) -> JsonRows:
+    job_specs: JsonRows = [
         {
             "job_key": "daily_data_collection",
             "job_name_en": "Daily Data Collection",
@@ -512,7 +538,7 @@ def build_periodic_non_training_workbench_rows(
         },
     ]
 
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for spec in job_specs:
         match_kwargs = _as_dict(spec.get("match"))
         matched = match_periodic_history_entries(
@@ -550,26 +576,26 @@ def build_periodic_non_training_workbench_rows(
 def build_periodic_workbench_rows(
     *,
     schedule: dict[str, str],
-    history_entries: list[dict[str, Any]],
-    rl_latest: dict[str, dict[str, Any]],
-    manual_training_report: dict[str, Any],
-    manual_training_progress: dict[str, Any],
-    active_training_tasks: list[dict[str, Any]],
-    market_env_last: dict[str, Any],
-    sector_env_last: dict[str, Any],
-    market_env_pointer: dict[str, Any],
-    sector_env_snapshot: dict[str, Any],
-    weekly_evidence: dict[str, Any],
-    weekly_governance: dict[str, Any],
-    load_manifest_summary: Callable[[object], dict[str, Any]],
+    history_entries: Sequence[Mapping[str, object]],
+    rl_latest: Mapping[str, object],
+    manual_training_report: Mapping[str, object],
+    manual_training_progress: Mapping[str, object],
+    active_training_tasks: Sequence[Mapping[str, object]],
+    market_env_last: Mapping[str, object],
+    sector_env_last: Mapping[str, object],
+    market_env_pointer: Mapping[str, object],
+    sector_env_snapshot: Mapping[str, object],
+    weekly_evidence: Mapping[str, object],
+    weekly_governance: Mapping[str, object],
+    load_manifest_summary: Callable[[object], Mapping[str, object]],
     normalize_utc_text: Callable[[object], str],
     format_metric_float: Callable[[object], str],
     format_progress_pct: Callable[[object], str],
     format_eta_compact: Callable[[object], str],
-    summarize_periodic_history_entry: Callable[[dict[str, Any]], str],
-    summarize_active_training_profile: Callable[[dict[str, Any]], str],
-) -> list[dict[str, Any]]:
-    rows: list[dict[str, Any]] = []
+    summarize_periodic_history_entry: Callable[[Mapping[str, object]], str],
+    summarize_active_training_profile: Callable[[Mapping[str, object]], str],
+) -> JsonRows:
+    rows: JsonRows = []
     rows.append(
         build_rl_regular_training_workbench_row(
             rl_latest,
@@ -583,24 +609,22 @@ def build_periodic_workbench_rows(
     manual_training_completed = sorted(
         str(trader)
         for trader, node in manual_training_results.items()
-        if isinstance(node, dict) and str(node.get("status") or "").strip().lower() == "done"
+        if isinstance(node, Mapping) and str(node.get("status") or "").strip().lower() == "done"
     )
-    manual_training_quality = sorted(
-        str(trader)
-        for trader, node in manual_training_results.items()
-        for result in [_as_dict(node.get("result"))]
-        for promotion in [_as_dict(result.get("promotion_decision"))]
-        for challenger_compare in [_as_dict(promotion.get("challenger_compare_summary"))]
-        if isinstance(node, dict)
-        and challenger_compare.get("quality_gate_passed") is True
-    )
-    manual_training_promoted = sorted(
-        str(trader)
-        for trader, node in manual_training_results.items()
-        for result in [_as_dict(node.get("result"))]
-        for promotion in [_as_dict(result.get("promotion_decision"))]
-        if isinstance(node, dict) and promotion.get("promoted") is True
-    )
+    manual_training_quality: list[str] = []
+    manual_training_promoted: list[str] = []
+    for trader, node in manual_training_results.items():
+        if not isinstance(node, Mapping):
+            continue
+        result = _as_dict(node.get("result"))
+        promotion = _as_dict(result.get("promotion_decision"))
+        challenger_compare = _as_dict(promotion.get("challenger_compare_summary"))
+        if challenger_compare.get("quality_gate_passed") is True:
+            manual_training_quality.append(str(trader))
+        if promotion.get("promoted") is True:
+            manual_training_promoted.append(str(trader))
+    manual_training_quality = sorted(manual_training_quality)
+    manual_training_promoted = sorted(manual_training_promoted)
     if not manual_training_completed:
         manual_training_completed = sorted(
             str(x) for x in _as_list(manual_training_acceptance.get("completed_traders")) if str(x).strip()
@@ -718,6 +742,7 @@ def build_periodic_workbench_rows(
     latest_lgbm = lgbm_histories[0] if lgbm_histories else {}
     lgbm_meta = history_metadata(latest_lgbm)
     lgbm_train = _as_dict(lgbm_meta.get("lgbm_weekly_training"))
+    weekly_evidence_summary = _as_dict(weekly_evidence.get("summary"))
     rows.append(
         {
             "job_key": "lgbm_weekly_training",
@@ -755,8 +780,8 @@ def build_periodic_workbench_rows(
             "last_finished_at": normalize_utc_text(weekly_evidence.get("generated_at")),
             "last_status": str(weekly_evidence.get("status") or "N/A"),
             "last_result_summary": (
-                f"unique_weeks={((weekly_evidence.get('summary') or {}).get('unique_window_ends') or '-')}; "
-                f"weeks_remaining={((weekly_evidence.get('summary') or {}).get('weeks_remaining') or '-')}"
+                f"unique_weeks={weekly_evidence_summary.get('unique_window_ends') or '-'}; "
+                f"weeks_remaining={weekly_evidence_summary.get('weeks_remaining') or '-'}"
             ),
             "progress_pct": "-",
             "eta": "-",

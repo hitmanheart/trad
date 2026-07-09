@@ -8,10 +8,13 @@
 
 from __future__ import annotations
 
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
-def _dict_or_empty(value: object) -> dict[str, object]:
+def _dict_or_empty(value: object) -> JsonDict:
     if not isinstance(value, dict):
         return {}
     narrowed: dict[str, object] = {}
@@ -27,7 +30,11 @@ def _list_or_empty(value: object) -> list[object]:
     return list(value)
 
 
-def _build_portfolio_view_from_raw_plan(raw_plan: dict[str, Any]) -> dict[str, Any]:
+def _dict_rows_or_empty(value: object) -> JsonRows:
+    return [_dict_or_empty(item) for item in _list_or_empty(value) if isinstance(item, dict)]
+
+
+def _build_portfolio_view_from_raw_plan(raw_plan: JsonDict) -> JsonDict:
     """从正式落盘计划里提取可展示的账户事实。"""
     portfolio = _dict_or_empty(raw_plan.get("portfolio"))
     diagnostics = _dict_or_empty(raw_plan.get("diagnostics"))
@@ -76,9 +83,9 @@ def _build_portfolio_view_from_raw_plan(raw_plan: dict[str, Any]) -> dict[str, A
 def _build_view_plan_from_raw_plan(
     *,
     as_of_date: str,
-    raw_plan: dict[str, Any],
+    raw_plan: JsonDict,
     plan_path: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """将 production 落盘计划（正式入口或历史兼容文件）包装成 UI 展示模型。"""
     import zui.pages.trading_plan_page as svc
 
@@ -147,9 +154,9 @@ def _to_float(value: object) -> float | None:
         return None
 
 
-def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, Any]:
+def _build_trader_raw_plan_compare_view(full_plan: JsonDict) -> JsonDict:
     """构造交易计划页“两层计划”只读对照视图。"""
-    signals = _list_or_empty(full_plan.get("signals"))
+    signals = _dict_rows_or_empty(full_plan.get("signals"))
     trading_plan = _dict_or_empty(full_plan.get("trading_plan"))
     portfolio = _dict_or_empty(full_plan.get("portfolio"))
 
@@ -157,7 +164,7 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
     if total_value is None or total_value <= 0.0:
         total_value = 100000.0
 
-    raw_rows: list[dict[str, Any]] = []
+    raw_rows: JsonRows = []
     raw_target_gross = 0.0
     raw_symbol_count = 0
     trader_target_map: dict[str, float] = {}
@@ -185,8 +192,6 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
         return reason
 
     for row in signals:
-        if not isinstance(row, dict):
-            continue
         raw_target = _to_float(row.get("local_intended_target_position_before_position_sizing"))
         if raw_target is None:
             raw_target = _to_float(row.get("policy_original_target_position"))
@@ -237,9 +242,9 @@ def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, 
     if formal_ratio is None and formal_total_value and formal_total_value > 0.0 and formal_position_value is not None:
         formal_ratio = float(formal_position_value / formal_total_value)
 
-    formal_orders = _list_or_empty(trading_plan.get("orders"))
+    formal_orders = _dict_rows_or_empty(trading_plan.get("orders"))
     formal_total_order_value = _to_float(trading_plan.get("total_value")) or 0.0
-    raw_total_order_value = float(sum(float(item.get("implied_value") or 0.0) for item in raw_rows))
+    raw_total_order_value = float(sum(_to_float(item.get("implied_value")) or 0.0 for item in raw_rows))
 
     per_trader_rows = [
         {

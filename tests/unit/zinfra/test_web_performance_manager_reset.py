@@ -3,7 +3,11 @@
 文件职责：覆盖 Web 性能管理器全局单例 reset 契约。
 """
 
+from datetime import datetime
+
 from zinfra.web_performance.core_engine.web_performance_manager import (
+    PerformanceReport,
+    WebPerformanceManager,
     get_web_performance_manager,
     reset_web_performance_manager,
 )
@@ -20,3 +24,33 @@ def test_reset_web_performance_manager_recreates_global_instance() -> None:
         assert second is not first
     finally:
         reset_web_performance_manager()
+
+
+def test_performance_report_to_dict_copies_payloads() -> None:
+    report = PerformanceReport(
+        timestamp=datetime(2026, 1, 1, 9, 30),
+        refresh_stats={"status": "ok"},
+        cache_stats={"hit_rate": 0.8},
+        optimization_stats={"history_count": 1},
+        monitor_stats={"status": "no_data"},
+        overall_score=0.8,
+        recommendations=["check cache"],
+    )
+
+    payload = report.to_dict()
+    recommendations = payload["recommendations"]
+
+    assert payload["cache_stats"] == {"hit_rate": 0.8}
+    assert isinstance(recommendations, list)
+    recommendations.append("changed")
+    assert report.recommendations == ["check cache"]
+
+
+def test_web_performance_manager_report_is_facts_only_without_components() -> None:
+    manager = WebPerformanceManager()
+
+    payload = manager.get_performance_report()
+
+    assert payload["status"] == "no_data"
+    assert payload["overall_score"] is None
+    assert payload["reason"] == "insufficient_metrics_for_score"

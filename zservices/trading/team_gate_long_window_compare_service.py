@@ -33,7 +33,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex
+from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
 
 from zinfra.logging import get_logger
 from zservices.trading.team_gate_long_window_compare_summary.index_service import (
@@ -64,8 +64,20 @@ class _MarketDataManager(Protocol):
     def load_equity_market_data(self, *, as_of_date: str, universe: list[str]) -> object: ...
 
 
+class _StockPoolManagerLike(Protocol):
+    is_initialized: bool
+
+    def initialize(self) -> object: ...
+
+    def get_stock_pool(self) -> DataFrame: ...
+
+
 class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
+    def get_stock_pool_manager(
+        self,
+        config_manager: object | None = None,
+        force_recreate: bool = False,
+    ) -> _StockPoolManagerLike: ...
 
 
 RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS = (
@@ -275,7 +287,7 @@ def _get_stock_pool_factory(
 
     from trad_data.stock_pool_factory import get_stock_pool_manager_factory
 
-    return get_stock_pool_manager_factory()
+    return cast(_StockPoolManagerFactoryLike, get_stock_pool_manager_factory())
 
 
 def _build_selection_runner_context(

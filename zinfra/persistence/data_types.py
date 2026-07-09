@@ -2,7 +2,8 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class HealthStatus(Enum):
@@ -19,6 +20,6 @@ class IndicatorResult:
 
     status: HealthStatus
     timestamp: str
-    details: dict[str, Any]
+    details: JsonDict
     recommendations: list[str]
     quality_score: float = 1.0

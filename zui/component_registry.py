@@ -7,7 +7,7 @@
 - 组件生命周期管理
 """
 
-from typing import Any
+from typing import Protocol
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
@@ -21,24 +21,39 @@ COMPONENT_REGISTRY_RECOVERABLE_EXCEPTIONS = (
 )
 
 
+JsonDict = dict[str, object]
+
+
+class _ComponentFactory(Protocol):
+    __name__: str
+    __module__: str
+
+    def __call__(self, **kwargs: object) -> object: ...
+
+
 class ComponentRegistry(UnifiedBaseManager):
     """组件注册表
 
     管理所有UI组件的注册、实例化和生命周期
     """
 
-    def _initialize(self, **kwargs) -> None:
+    def _initialize(self, **kwargs: object) -> None:
         """初始化组件注册表
 
         Args:
             **kwargs: 初始化参数
 
         """
-        self._components: dict[str, type] = {}
-        self._instances: dict[str, Any] = {}
+        self._components: dict[str, _ComponentFactory] = {}
+        self._instances: dict[str, object] = {}
         self._dependencies: dict[str, list[str]] = {}
 
-    def register_component(self, name: str, component_class: type[Any], dependencies: list[str] | None = None) -> None:
+    def register_component(
+        self,
+        name: str,
+        component_class: _ComponentFactory,
+        dependencies: list[str] | None = None,
+    ) -> None:
         """注册组件
 
         Args:
@@ -118,7 +133,7 @@ class ComponentRegistry(UnifiedBaseManager):
             self.logger.error("创建组件实例失败 %s: %s", name, e)
             return None
 
-    def _resolve_dependencies(self, name: str) -> dict[str, Any]:
+    def _resolve_dependencies(self, name: str) -> JsonDict:
         """解析组件依赖
 
         Args:
@@ -128,7 +143,7 @@ class ComponentRegistry(UnifiedBaseManager):
             依赖实例字典
 
         """
-        dependencies: dict[str, Any] = {}
+        dependencies: JsonDict = {}
         dep_names = self._dependencies.get(name, [])
 
         for dep_name in dep_names:
@@ -173,7 +188,7 @@ class ComponentRegistry(UnifiedBaseManager):
         self._dependencies.clear()
         self.logger.info("组件注册表已清空")
 
-    def get_component_info(self, name: str) -> dict[str, Any] | None:
+    def get_component_info(self, name: str) -> JsonDict | None:
         """获取组件信息
 
         Args:
@@ -194,7 +209,7 @@ class ComponentRegistry(UnifiedBaseManager):
             "has_instance": name in self._instances,
         }
 
-    def get_registry_status(self) -> dict[str, Any]:
+    def get_registry_status(self) -> JsonDict:
         """获取注册表状态信息
 
         Returns:
@@ -207,7 +222,7 @@ class ComponentRegistry(UnifiedBaseManager):
             "components": [self.get_component_info(name) for name in self._components.keys()],
         }
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取组件注册表的默认配置
 
         Returns:
@@ -243,7 +258,11 @@ def get_component_registry() -> ComponentRegistry:
     return _component_registry
 
 
-def register_component(name: str, component_class: type[Any], dependencies: list[str] | None = None) -> None:
+def register_component(
+    name: str,
+    component_class: _ComponentFactory,
+    dependencies: list[str] | None = None,
+) -> None:
     """注册组件的便捷函数
 
     Args:

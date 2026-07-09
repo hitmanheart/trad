@@ -537,6 +537,15 @@ def _rank_repeat_candidate_report(node: Mapping[str, object]) -> tuple[int, int,
     )
 
 
+def _repeat_candidate_is_continue_eligible(node: Mapping[str, object]) -> bool:
+    return (
+        bool(node.get("artifact_id"))
+        and bool(node.get("manifest_path"))
+        and node.get("quality_gate_passed") is True
+        and node.get("evidence_gate_passed") is True
+    )
+
+
 def merge_best_repeat_candidate_reports(
     *,
     current_best: Mapping[str, Mapping[str, object]],
@@ -546,6 +555,8 @@ def merge_best_repeat_candidate_reports(
     merged: dict[str, JsonDict] = {str(k): dict(v) for k, v in current_best.items() if isinstance(v, Mapping)}
     for trader, node in candidate_reports.items():
         if not isinstance(node, dict):
+            continue
+        if not _repeat_candidate_is_continue_eligible(node):
             continue
         existing = merged.get(str(trader))
         if not isinstance(existing, dict) or _rank_repeat_candidate_report(node) >= _rank_repeat_candidate_report(existing):
@@ -564,6 +575,8 @@ def build_continue_overrides_from_candidate_reports(
     overrides: dict[str, JsonDict] = {}
     for trader, node in trader_reports.items():
         if not isinstance(node, dict):
+            continue
+        if not _repeat_candidate_is_continue_eligible(node):
             continue
         artifact_id = str(node.get("artifact_id") or "").strip()
         manifest_path = str(node.get("manifest_path") or "").strip()

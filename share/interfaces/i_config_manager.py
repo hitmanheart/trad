@@ -8,7 +8,9 @@ Date: 2025-01-25
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
+from collections.abc import Mapping
+
+JsonDict = dict[str, object]
 
 
 class IConfigManager(ABC):
@@ -91,18 +93,18 @@ class IConfigManager(ABC):
         """
 
     @abstractmethod
-    def get_all_configs(self) -> dict[str, Any]:
+    def get_all_configs(self) -> JsonDict:
         """获取所有配置
 
         Returns:
-            dict[str, Any]: 所有配置项的字典
+            dict[str, object]: 所有配置项的字典
 
         Raises:
             ConfigurationError: 当配置获取出错时
         """
 
     @abstractmethod
-    def validate_config(self, config: dict[str, Any] | None = None) -> bool:
+    def validate_config(self, config: Mapping[str, object] | None = None) -> bool:
         """验证配置有效性
 
         Args:

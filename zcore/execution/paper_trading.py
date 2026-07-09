@@ -1,9 +1,10 @@
 import uuid
+from collections.abc import Mapping
 from datetime import date, datetime
-from typing import Any
+from typing import SupportsFloat, SupportsIndex, cast
 
 from .i_fee_model import IFeeModel
-from .i_order import IOrder, OrderStatus
+from .i_order import IOrder, JsonDict, OrderStatus
 from .i_slippage_model import ISlippageModel
 from .i_trade import ITrade
 from .realistic_fee_model import RealisticFeeModel
@@ -18,6 +19,28 @@ PAPER_TRADING_PRICE_LIMIT_CHECK_EXCEPTIONS = (
 )
 
 
+def _float_config(config: JsonDict, key: str, default: float) -> float:
+    value = config.get(key, default)
+    return float(cast(str | bytes | bytearray | SupportsFloat | SupportsIndex, value))
+
+
+def _float_or_none(value: object) -> float | None:
+    if value is None:
+        return None
+    return float(cast(str | bytes | bytearray | SupportsFloat | SupportsIndex, value))
+
+
+def _json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _str_config(config: JsonDict, key: str, default: str) -> str:
+    value = config.get(key, default)
+    return value if isinstance(value, str) else default
+
+
 class PaperTradingOrder(IOrder):
     """模拟订单实体, 支持限价/市价（测试中使用限价）, 买/卖方向与基本字段."""
 
@@ -30,7 +53,7 @@ class PaperTradingOrder(IOrder):
         side: str,
         timestamp: datetime,
         order_id: str | None = None,
-        tags: dict[str, Any] | None = None,
+        tags: JsonDict | None = None,
     ) -> None:
         self.asset_id = asset_id
         self.quantity = float(quantity)
@@ -39,7 +62,7 @@ class PaperTradingOrder(IOrder):
         self.side = str(side).lower()
         self.timestamp = timestamp
         self.order_id = order_id or str(uuid.uuid4())
-        self.tags: dict[str, Any] = tags or {}
+        self.tags: JsonDict = tags or {}
         self.status: OrderStatus = OrderStatus.PENDING
         self.fee: float = 0.0
         self.executed_price: float = 0.0
@@ -56,7 +79,7 @@ class PaperTradingOrder(IOrder):
         else:
             self.status = OrderStatus.PARTIALLY_FILLED
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "order_id": self.order_id,
             "asset_id": self.asset_id,
@@ -95,7 +118,7 @@ class PaperTradingTrade(ITrade):
         fees: float | None = None,
         slippage: float | None = None,
         pnl: float | None = None,
-        tags: dict[str, Any] | None = None,
+        tags: JsonDict | None = None,
     ) -> None:
         self.order = order
         self.executed_quantity = float(executed_quantity)
@@ -107,7 +130,7 @@ class PaperTradingTrade(ITrade):
         self.pnl = pnl
         self.tags = tags or {}
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "trade_id": self.trade_id,
             "order_id": self.order.order_id,
@@ -137,26 +160,26 @@ class PositionLot:
 class ConstantFeeModel(IFeeModel):
     """常量费率模型: 按成交额*fee_rate 收费（双边）."""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: JsonDict | None = None) -> None:
         cfg = config or {}
-        self.fee_rate: float = float(cfg.get("fee_rate", 0.0))
+        self.fee_rate: float = _float_config(cfg, "fee_rate", 0.0)
 
     def calculate_fee(self, trade: ITrade) -> float:
         value = float(trade.executed_quantity) * float(trade.executed_price)
         return round(value * self.fee_rate, 4)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {"model_name": "ConstantFeeModel", "fee_rate": self.fee_rate}
 
 
 class ConstantSlippageModel(ISlippageModel):
     """常量基点滑点: price_offset = price * bps/10000（买入+, 卖出-）."""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: JsonDict | None = None) -> None:
         cfg = config or {}
-        self.slippage_bps: float = float(cfg.get("slippage_bps", 0.0))
+        self.slippage_bps: float = _float_config(cfg, "slippage_bps", 0.0)
 
-    def calculate_slippage(self, order: IOrder, market_data: dict[str, Any]) -> float:
+    def calculate_slippage(self, order: IOrder, market_data: JsonDict) -> float:
         price = float(order.limit_price or 0.0)
         offset = price * (self.slippage_bps / 10000.0)
         side = str(getattr(order, "side", "")).lower()
@@ -164,7 +187,7 @@ class ConstantSlippageModel(ISlippageModel):
             offset = -offset
         return round(offset, 4)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {"model_name": "ConstantSlippageModel", "slippage_bps": self.slippage_bps}
 
 
@@ -236,31 +259,36 @@ class PaperTradingPortfolio:
 class PaperTradingVenue:
     """撮合场内: 负责校验规则、撮合成交、记录订单与成交."""
 
-    def __init__(self, name: str, config: dict[str, Any], _match_on_send: bool = False) -> None:
+    def __init__(
+        self,
+        name: str,
+        config: Mapping[str, object] | None,
+        _match_on_send: bool = False,
+    ) -> None:
         self.name = name
-        self.config = config or {}
+        self.config: JsonDict = dict(config or {})
         self._match_on_send = bool(_match_on_send)
-        initial_capital = float(self.config.get("initial_capital", 1_000_000.0))
+        initial_capital = _float_config(self.config, "initial_capital", 1_000_000.0)
         self.portfolio = PaperTradingPortfolio(initial_capital=initial_capital)
         self.trades: list[PaperTradingTrade] = []
         self.orders: dict[str, PaperTradingOrder] = {}
         self.now: datetime = datetime(1970, 1, 1)
         self.prev_close: dict[str, float] = {}
-        self.market_data: dict[str, Any] = {}
+        self.market_data: JsonDict = {}
         self.price_limits: dict[str, dict[str, float]] = {}
         self.suspended_stocks: set[str] = set()
 
-        fee_cfg = self.config.get("fee", {})
-        fee_model_name = fee_cfg.get("model", "ConstantFeeModel")
-        fee_params = fee_cfg.get("params", fee_cfg) if isinstance(fee_cfg, dict) else {}
+        fee_cfg = _json_dict(self.config.get("fee", {}))
+        fee_model_name = _str_config(fee_cfg, "model", "ConstantFeeModel")
+        fee_params = _json_dict(fee_cfg.get("params", fee_cfg))
         if fee_model_name == "RealisticFeeModel":
             self.fee_model: IFeeModel = RealisticFeeModel(fee_params)
         else:
             self.fee_model = ConstantFeeModel(fee_params)
 
-        slp_cfg = self.config.get("slippage", {})
-        slp_model_name = slp_cfg.get("model", "ConstantSlippageModel")
-        slp_params = slp_cfg.get("params", slp_cfg) if isinstance(slp_cfg, dict) else {}
+        slp_cfg = _json_dict(self.config.get("slippage", {}))
+        slp_model_name = _str_config(slp_cfg, "model", "ConstantSlippageModel")
+        slp_params = _json_dict(slp_cfg.get("params", slp_cfg))
         if slp_model_name == "VolumeBasedSlippageModel":
             self.slippage_model: ISlippageModel = VolumeBasedSlippageModel(slp_params)
         else:
@@ -272,7 +300,7 @@ class PaperTradingVenue:
     def set_previous_close_prices(self, mapping: dict[str, float]) -> None:
         self.prev_close = {k: float(v) for k, v in (mapping or {}).items()}
 
-    def update_market_data(self, market_data: dict[str, Any]) -> None:
+    def update_market_data(self, market_data: Mapping[str, object] | None) -> None:
         """更新撮合所使用的最新行情快照（逐日回测引擎会在撮合前注入）。"""
         self.market_data = dict(market_data or {})
 
@@ -316,10 +344,8 @@ class PaperTradingVenue:
             # meaningfully beyond the injected limits, treat the snapshot as unreliable and
             # fall back to prev_close-derived limits (best-effort).
             try:
-                h = self.market_data.get("high")
-                low = self.market_data.get("low")
-                h = float(h) if h is not None else None
-                low = float(low) if low is not None else None
+                h = _float_or_none(self.market_data.get("high"))
+                low = _float_or_none(self.market_data.get("low"))
                 if h is not None and h > upper + 1e-6:
                     limit = None
                 if low is not None and low < lower - 1e-6:

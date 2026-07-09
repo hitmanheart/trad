@@ -5,8 +5,9 @@
 
 import json
 import logging
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import Protocol, TypedDict, runtime_checkable
 
 # 配置日志
 logging.basicConfig(level=logging.INFO)
@@ -22,42 +23,67 @@ NEWS_AUDIT_RECOVERABLE_EXCEPTIONS = (
 )
 
 
+JsonDict = dict[str, object]
+
+
+class AuditEvent(TypedDict):
+    trace_id: str
+    stage: str
+    status: str
+    timestamp: str
+    details: JsonDict
+
+
+@runtime_checkable
+class SupportsInsertOne(Protocol):
+    def insert_one(self, event: Mapping[str, object]) -> object: ...
+
+
+@runtime_checkable
+class SupportsGetCollection(Protocol):
+    def get_collection(self, name: str) -> SupportsInsertOne: ...
+
+
 class NewsAuditTrail:
     """新闻审计追踪记录器"""
 
-    def __init__(self, trace_id: str, db_connection: Any | None = None) -> None:
+    def __init__(
+        self,
+        trace_id: str,
+        db_connection: SupportsGetCollection | SupportsInsertOne | None = None,
+    ) -> None:
         """初始化审计追踪实例。
         Args:
             trace_id (str): 唯一的追踪ID，用于关联本次处理流程中的所有日志。
-            db_connection (Optional[Any]): 数据库连接实例，用于持久化存储。
+            db_connection: 数据库连接或集合实例，用于持久化存储。
         """
         if not trace_id:
             raise ValueError("trace_id 不能为空")
 
         self.trace_id = trace_id
         self.db_connection = db_connection
-        self.logs: list[dict[str, Any]] = []
+        self.logs: list[AuditEvent] = []
         self.start_time = datetime.now()
 
     def log_event(
         self,
         stage: str,
         status: str,
-        details: dict[str, Any],
+        details: JsonDict,
         event_time: datetime | None = None,
     ) -> None:
         """记录一个审计事件。
         Args:
             stage (str): 处理阶段 (e.g., 'fetch', 'sentiment_analysis', 'signal_fusion')。
             status (str): 事件状态 ('SUCCESS', 'FAILURE', 'INFO')。
-            details (Dict[str, Any]): 事件相关的详细信息。
+            details: 事件相关的详细信息。
             event_time (Optional[datetime]): 事件发生时间，默认为当前时间。
         """
         if not all([stage, status, details is not None]):
             logger.warning("审计事件的关键字段（stage, status, details）不能为空")
             return
 
-        event = {
+        event: AuditEvent = {
             "trace_id": self.trace_id,
             "stage": stage,
             "status": status,
@@ -76,10 +102,10 @@ class NewsAuditTrail:
         if self.db_connection:
             self._write_to_db(event)
 
-    def _write_to_db(self, event: dict[str, Any]) -> None:
+    def _write_to_db(self, event: AuditEvent) -> None:
         """将事件写入数据库（真实写入；不可用则 fail-fast）。
         Args:
-            event (Dict[str, Any]): 要写入的事件。
+            event: 要写入的事件。
         """
         try:
             conn = self.db_connection
@@ -89,10 +115,10 @@ class NewsAuditTrail:
             # Support either a MongoDB-like client (get_collection) or a
             # collection object (insert_one).
             collection = conn
-            if hasattr(conn, "get_collection"):
+            if isinstance(conn, SupportsGetCollection):
                 collection = conn.get_collection("audit_trails")
 
-            if not hasattr(collection, "insert_one"):
+            if not isinstance(collection, SupportsInsertOne):
                 raise NotImplementedError(
                     "db_connection does not provide insert_one/get_collection"
                 )
@@ -102,10 +128,10 @@ class NewsAuditTrail:
         except NEWS_AUDIT_RECOVERABLE_EXCEPTIONS as e:
             logger.error("数据库写入失败: %s", e, exc_info=True)
 
-    def get_logs(self) -> list[dict[str, Any]]:
+    def get_logs(self) -> list[AuditEvent]:
         """获取当前追踪实例的所有日志。
         Returns:
-            List[Dict[str, Any]]: 日志列表。
+            审计日志列表。
         """
         return self.logs
 

@@ -14,6 +14,16 @@ import pytest
 from strategies.stock_selector import StockSelector
 
 
+def _float_value(value: object) -> float:
+    assert isinstance(value, str | int | float)
+    return float(value)
+
+
+def _dict_value(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return value
+
+
 def _write_daily_basic_snapshot(base: Path, *, as_of_yyyymmdd: str, rows: list[dict[str, object]]) -> None:
     p = (
         base
@@ -59,10 +69,10 @@ def test_fundamental_filter_uses_local_daily_basic_contract(
     assert out is not None
     assert out["data_mode"] == "daily_basic"
     assert out["symbol"] == "000001.SZ"
-    assert float(out["comprehensive_score"]) > 0.0
+    assert _float_value(out["comprehensive_score"]) > 0.0
     assert out["rating"] in {"A+", "A", "B", "C", "D"}
     assert out["recommendation"] in {"强烈推荐", "推荐", "谨慎推荐", "观望", "不推荐"}
-    assert out["advanced_valuation"]["dividend_yield"] == 0.03
+    assert _dict_value(out["advanced_valuation"])["dividend_yield"] == 0.03
     assert out["raw_daily_basic"] == {
         "pe": 10.0,
         "pb": 1.2,

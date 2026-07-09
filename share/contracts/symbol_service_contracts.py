@@ -8,7 +8,8 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class SymbolType(Enum):
@@ -32,7 +33,7 @@ class SymbolServiceConfig:
 
     source: SymbolSource = SymbolSource.STOCK_POOL_MANAGER  # 数据源
     filter_st_stocks: bool = False  # 是否过滤ST股票
-    config_manager: Any = None  # 配置管理器实例
+    config_manager: object | None = None  # 配置管理器实例
 
 
 @dataclass
@@ -44,7 +45,7 @@ class SymbolResult:
     total_count: int = 0  # 总数量，缺省时按 symbols 长度回填
     source: str = ""  # 数据来源
     cached: bool = False  # 是否来自缓存
-    metadata: dict[str, Any] | None = None  # 额外信息
+    metadata: JsonDict | None = None  # 额外信息
 
     def __post_init__(self) -> None:
         if self.total_count == 0:
@@ -117,7 +118,7 @@ class IUnifiedSymbolService(ABC):
         """
 
     @abstractmethod
-    def get_service_status(self) -> dict[str, Any]:
+    def get_service_status(self) -> JsonDict:
         """获取服务状态信息
 
         Returns:

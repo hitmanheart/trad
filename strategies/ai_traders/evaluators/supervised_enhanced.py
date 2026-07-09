@@ -5,7 +5,8 @@
 """
 
 import datetime
-from typing import Any, Protocol, cast
+from collections.abc import Iterable, Mapping
+from typing import Protocol, cast
 from unittest.mock import Mock
 
 import numpy as np
@@ -34,6 +35,9 @@ from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRes
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
 logger = get_logger(__name__)
+ConfigDict = Mapping[str, object]
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 SUPERVISED_ENHANCED_EVALUATION_EXCEPTIONS = (
     AttributeError,
@@ -87,9 +91,9 @@ class _TrainingEngineLike(Protocol):
 
 def evaluate_supervised_enhanced(
     model_or_engine: _PredictModel | _TrainingEngineLike | object,
-    test_data: dict[str, Any],
+    test_data: ConfigDict,
     config: EvaluationConfig,
-    enhanced_config: dict[str, Any] | None = None,
+    enhanced_config: ConfigDict | None = None,
 ) -> EvaluationResult:
     """监督学习模型增强评估
 
@@ -123,12 +127,13 @@ def evaluate_supervised_enhanced(
             y_test = test_data.get("y_test")
         if X_test is None or y_test is None:
             raise KeyError("test_data must include X/X_test and y/y_test")
+        y_true = np.asarray(y_test, dtype=float)
 
         # 执行预测
-        predictions: NDArray[np.float64] = _safe_predict(model, X_test, expected_len=len(y_test))
+        predictions: NDArray[np.float64] = _safe_predict(model, X_test, expected_len=len(y_true))
 
         # 计算增强的预测准确性指标
-        accuracy_metrics = _calculate_enhanced_accuracy(y_test, predictions, enhanced_config)
+        accuracy_metrics = _calculate_enhanced_accuracy(y_true, predictions, enhanced_config)
 
         # 执行增强的交易模拟
         portfolio_history, trade_history = _simulate_enhanced_trading(
@@ -138,12 +143,13 @@ def evaluate_supervised_enhanced(
         )
 
         # 计算增强性能指标
-        metrics = _calculate_supervised_enhanced_metrics(
+        raw_metrics: object = _calculate_supervised_enhanced_metrics(
             portfolio_history,
             trade_history,
             accuracy_metrics,
             enhanced_config,
         )
+        metrics = raw_metrics if isinstance(raw_metrics, PerformanceMetrics) else PerformanceMetrics()
 
         # 创建增强评估结果
         result = EvaluationResult(
@@ -229,7 +235,7 @@ def _safe_predict(model: _PredictModel, X_test: object, expected_len: int | None
 def _calculate_enhanced_accuracy(
     y_true: NDArray[np.float64],
     y_pred: NDArray[np.float64],
-    enhanced_config: dict[str, Any],
+    enhanced_config: ConfigDict,
 ) -> dict[str, float]:
     """计算增强的预测准确性指标"""
     # 输入验证
@@ -256,7 +262,7 @@ def _calculate_enhanced_accuracy(
             logger.warning("标签和预测形状不匹配: %s vs %s", y_true.shape, y_pred.shape)
             return _create_empty_metrics()
 
-        metrics = {}
+        metrics: dict[str, float] = {}
 
         # 判断是分类还是回归任务
         is_classification = _is_classification_task(y_true, enhanced_config)
@@ -300,9 +306,9 @@ def _calculate_enhanced_accuracy(
 
 def _simulate_enhanced_trading(
     predictions: NDArray[np.float64],
-    test_data: dict[str, Any],
-    enhanced_config: dict[str, Any],
-) -> tuple[pd.DataFrame, list[dict[str, Any]]]:
+    test_data: ConfigDict,
+    enhanced_config: ConfigDict,
+) -> tuple[pd.DataFrame, JsonRows]:
     """执行增强的交易模拟"""
     price_source = test_data.get("prices") or test_data.get("price_data")
     if price_source is None:
@@ -321,28 +327,31 @@ def _simulate_enhanced_trading(
             else:
                 dates = list(price_source.index)
     else:
-        prices = price_source
+        prices = np.asarray(price_source, dtype=float)
+    dates_values = _object_list_or_none(dates)
 
     # 交易参数
-    initial_capital = enhanced_config.get("initial_capital", 100000)
-    transaction_cost = enhanced_config.get("transaction_cost", 0.001)
-    position_size = enhanced_config.get("position_size", 0.1)
+    initial_capital = _float_config_value(enhanced_config, "initial_capital", 100000.0)
+    transaction_cost = _float_config_value(enhanced_config, "transaction_cost", 0.001)
+    position_size = _float_config_value(enhanced_config, "position_size", 0.1)
 
-    portfolio_values = []
-    trades = []
+    portfolio_values: JsonRows = []
+    trades: JsonRows = []
 
     current_capital = initial_capital
-    current_position = 0
+    current_position = 0.0
 
     try:
         for i, (prediction, price) in enumerate(zip(predictions, prices, strict=False)):
+            prediction_value = float(prediction)
+            price_value = float(price)
             # 生成交易信号
-            signal = _generate_trading_signal(prediction, enhanced_config)
+            signal = _generate_trading_signal(prediction_value, enhanced_config)
 
             # 执行交易
             if signal != 0:  # 0表示持有
                 trade_size = current_capital * position_size * signal
-                shares_to_trade = trade_size / price
+                shares_to_trade = trade_size / price_value
 
                 # 考虑交易成本
                 cost = abs(trade_size) * transaction_cost
@@ -354,9 +363,9 @@ def _simulate_enhanced_trading(
 
                         trades.append(
                             {
-                                "date": dates[i] if dates is not None else i,
+                                "date": dates_values[i] if dates_values is not None else i,
                                 "action": "buy",
-                                "price": price,
+                                "price": price_value,
                                 "shares": shares_to_trade,
                                 "value": abs(trade_size),
                                 "cost": cost,
@@ -366,16 +375,16 @@ def _simulate_enhanced_trading(
                 elif signal < 0:  # 卖出
                     if current_position > 0:
                         shares_to_sell = min(abs(shares_to_trade), current_position)
-                        sell_value = shares_to_sell * price
+                        sell_value = shares_to_sell * price_value
 
                         current_position -= shares_to_sell
                         current_capital += sell_value - cost
 
                         trades.append(
                             {
-                                "date": dates[i] if dates is not None else i,
+                                "date": dates_values[i] if dates_values is not None else i,
                                 "action": "sell",
-                                "price": price,
+                                "price": price_value,
                                 "shares": shares_to_sell,
                                 "value": sell_value,
                                 "cost": cost,
@@ -383,17 +392,17 @@ def _simulate_enhanced_trading(
                         )
 
             # 计算当前投资组合价值
-            portfolio_value = current_capital + current_position * price
+            portfolio_value = current_capital + current_position * price_value
 
             portfolio_values.append(
                 {
-                    "date": dates[i] if dates is not None else i,
+                    "date": dates_values[i] if dates_values is not None else i,
                     "portfolio_value": portfolio_value,
                     "cash": current_capital,
-                    "position_value": current_position * price,
+                    "position_value": current_position * price_value,
                     "position_shares": current_position,
-                    "price": price,
-                    "prediction": prediction,
+                    "price": price_value,
+                    "prediction": prediction_value,
                     "signal": signal,
                 }
             )
@@ -407,9 +416,9 @@ def _simulate_enhanced_trading(
 
 def _calculate_supervised_enhanced_metrics(
     portfolio_history: pd.DataFrame,
-    trade_history: list[dict[str, Any]],
+    trade_history: JsonRows,
     accuracy_metrics: dict[str, float],
-    enhanced_config: dict[str, Any],
+    enhanced_config: ConfigDict,
 ) -> PerformanceMetrics:
     """计算增强的监督学习性能指标"""
     # 基础指标
@@ -444,8 +453,10 @@ def _calculate_supervised_enhanced_metrics(
         trade_returns = []
         for i in range(1, len(trade_history)):
             if trade_history[i]["action"] == "sell" and trade_history[i - 1]["action"] == "buy":
-                buy_price = trade_history[i - 1]["price"]
-                sell_price = trade_history[i]["price"]
+                buy_price = _float_object_value(trade_history[i - 1]["price"])
+                sell_price = _float_object_value(trade_history[i]["price"])
+                if buy_price == 0.0:
+                    continue
                 trade_return = (sell_price - buy_price) / buy_price
                 trade_returns.append(trade_return)
 
@@ -468,7 +479,7 @@ def _calculate_supervised_enhanced_metrics(
 
 
 # 辅助函数
-def _is_classification_task(y_true: NDArray[np.float64], enhanced_config: dict[str, Any]) -> bool:
+def _is_classification_task(y_true: NDArray[np.float64], enhanced_config: ConfigDict) -> bool:
     """判断是否为分类任务"""
     if enhanced_config.get("task_type") == "classification":
         return True
@@ -480,9 +491,9 @@ def _is_classification_task(y_true: NDArray[np.float64], enhanced_config: dict[s
     return bool(len(unique_values) <= 10 and np.all(unique_values == unique_values.astype(int)))
 
 
-def _generate_trading_signal(prediction: float, enhanced_config: dict[str, Any]) -> int:
+def _generate_trading_signal(prediction: float, enhanced_config: ConfigDict) -> int:
     """生成交易信号"""
-    threshold = enhanced_config.get("signal_threshold", 0.5)
+    threshold = _float_config_value(enhanced_config, "signal_threshold", 0.5)
 
     if prediction > threshold:
         return 1  # 买入
@@ -557,7 +568,7 @@ def _create_empty_metrics() -> dict[str, float]:
     }
 
 
-def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, Any]]:
+def _safe_to_dict(df: pd.DataFrame) -> JsonRows:
     """安全地将DataFrame转换为字典列表"""
     if df is None or df.empty:
         return []
@@ -568,6 +579,30 @@ def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, Any]]:
     except SUPERVISED_ENHANCED_TO_DICT_EXCEPTIONS as e:
         logger.warning("DataFrame转换失败: %s", e)
         return []
+
+
+def _float_config_value(config: ConfigDict, key: str, default: float) -> float:
+    return _float_object_value(config.get(key), default=default)
+
+
+def _float_object_value(value: object, default: float = 0.0) -> float:
+    if isinstance(value, str | int | float):
+        try:
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return default
+    return default
+
+
+def _object_list_or_none(value: object) -> list[object] | None:
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return None
+    try:
+        return list(cast(Iterable[object], value))
+    except TypeError:
+        return None
 
 
 def _create_fallback_result(

@@ -3,9 +3,9 @@
 定义市场环境相关的数据契约，确保数据结构一致性和类型安全
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -16,6 +16,8 @@ from share.types.market_environment_types import (
     TrendDirection,
     VolatilityState,
 )
+
+JsonDict = dict[str, object]
 
 MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
     "high_volatility",
@@ -110,7 +112,7 @@ def _rank_probability_items(distribution: dict[str, float]) -> list[tuple[str, f
 def _axis_probability_top_read(
     distribution: dict[str, float],
     labels: tuple[str, ...],
-) -> dict[str, Any]:
+) -> JsonDict:
     values = {label: float(distribution.get(label, 0.0) or 0.0) for label in labels}
     total = float(sum(values.values()))
     if total <= 0.0:
@@ -133,8 +135,8 @@ def _axis_probability_top_read(
 
 
 def build_market_env_axis_probability_read(
-    probability_distribution: dict[str, Any] | None,
-) -> dict[str, Any]:
+    probability_distribution: Mapping[object, object] | None,
+) -> JsonDict:
     """Build a two-axis read from the existing MarketEnv probability vector.
 
     This is a readout helper only. It does not change formal probability features:
@@ -181,10 +183,10 @@ def build_market_env_axis_probability_read(
         if direction_top1 and volatility_top1
         else ""
     )
-    direction_confidence = float(direction.get("top1_probability") or 0.0)
-    volatility_confidence = float(volatility.get("top1_probability") or 0.0)
-    direction_margin = float(direction.get("top2_margin") or 0.0)
-    volatility_margin = float(volatility.get("top2_margin") or 0.0)
+    direction_confidence = float(_safe_probability_float(direction.get("top1_probability")) or 0.0)
+    volatility_confidence = float(_safe_probability_float(volatility.get("top1_probability")) or 0.0)
+    direction_margin = float(_safe_probability_float(direction.get("top2_margin")) or 0.0)
+    volatility_margin = float(_safe_probability_float(volatility.get("top2_margin")) or 0.0)
     combined_confidence = float(min(direction_confidence, volatility_confidence)) if combined_state else 0.0
     combined_margin = float(min(direction_margin, volatility_margin)) if combined_state else 0.0
     return {
@@ -213,7 +215,7 @@ def build_market_env_axis_probability_read(
 
 def build_market_env_probability_observation_features(
     *,
-    probability_distribution: dict[str, Any] | None,
+    probability_distribution: Mapping[object, object] | None,
     market_env_confidence: float | None = None,
     market_trend_direction: str | None = None,
     market_volatility_state: str | None = None,
@@ -544,7 +546,7 @@ class IOAlignmentMatrix:
     """I/O对齐矩阵"""
 
     @staticmethod
-    def get_input_schema() -> dict[str, Any]:
+    def get_input_schema() -> JsonDict:
         """获取输入数据Schema"""
         return {
             "index_data": {
@@ -602,7 +604,7 @@ class IOAlignmentMatrix:
         }
 
     @staticmethod
-    def get_output_schema() -> dict[str, Any]:
+    def get_output_schema() -> JsonDict:
         """获取输出数据Schema"""
         return {
             "environment": {

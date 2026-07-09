@@ -6,9 +6,8 @@
 import logging
 import time
 from abc import ABC, abstractmethod
-from collections.abc import Sized
+from collections.abc import Mapping, Sized
 from pathlib import Path
-from typing import Any
 
 from ..exceptions import DataLoaderError
 from ..persistence.cache_strategy_manager import (
@@ -17,6 +16,8 @@ from ..persistence.cache_strategy_manager import (
     CacheStrategy,
     UnifiedCacheManager,
 )
+
+JsonDict = dict[str, object]
 
 
 class EnhancedDataLoader(ABC):
@@ -28,7 +29,7 @@ class EnhancedDataLoader(ABC):
     def __init__(
         self,
         name: str = "enhanced_data_loader",
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         logger: logging.Logger | None = None,
     ) -> None:
         """初始化增强数据加载器
@@ -39,29 +40,27 @@ class EnhancedDataLoader(ABC):
             logger: 日志记录器，默认为None
         """
         self._name = name
-        self._config = config or {}
+        self._config: JsonDict = dict(config) if config is not None else {}
         self._logger = logger or logging.getLogger(name)
         self._data: object = None
         self._loaded = False
         self._source: str | None = None
 
         # 缓存管理器
-        cache_ttl = self._config.get("cache_ttl", 3600)
-        cache_max_size = self._config.get("cache_max_size", 1000)
+        cache_ttl = self._config_int("cache_ttl", default=3600, minimum=0)
+        cache_max_size = self._config_int("cache_max_size", default=1000, minimum=1)
         cache_strategy = CacheStrategy(
             name=f"{name}_cache",
-            ttl_seconds=cache_ttl if isinstance(cache_ttl, int) else 3600,
+            ttl_seconds=cache_ttl,
             level=CacheLevel.MEMORY_ONLY,
             priority=CachePriority.MEDIUM,
-            max_size=cache_max_size if isinstance(cache_max_size, int) else 1000,
+            max_size=cache_max_size,
         )
         self._cache_manager = UnifiedCacheManager(cache_strategy)
 
         # 重试配置
-        retry_attempts = self._config.get("retry_attempts", 3)
-        retry_delay = self._config.get("retry_delay", 1.0)
-        self._retry_attempts = retry_attempts if isinstance(retry_attempts, int) else 3
-        self._retry_delay = float(retry_delay) if isinstance(retry_delay, int | float) else 1.0
+        self._retry_attempts = self._config_int("retry_attempts", default=3, minimum=1)
+        self._retry_delay = self._config_float("retry_delay", default=1.0, minimum=0.0)
 
         # 统计信息
         self._stats = {
@@ -82,11 +81,11 @@ class EnhancedDataLoader(ABC):
         return self._name
 
     @property
-    def config(self) -> dict[str, Any]:
+    def config(self) -> JsonDict:
         """获取配置
 
         Returns:
-            Dict[str, Any]: 配置字典
+            dict[str, object]: 配置字典
         """
         return self._config.copy()
 
@@ -95,7 +94,7 @@ class EnhancedDataLoader(ABC):
         """获取加载的数据
 
         Returns:
-            Any: 加载的数据
+            object: 加载的数据
 
         Raises:
             DataLoaderError: 如果数据未加载
@@ -139,7 +138,7 @@ class EnhancedDataLoader(ABC):
             **kwargs: 额外的加载参数
 
         Returns:
-            Any: 加载的数据
+            object: 加载的数据
 
         Raises:
             DataLoaderError: 如果加载失败
@@ -190,7 +189,7 @@ class EnhancedDataLoader(ABC):
             **kwargs: 额外的加载参数
 
         Returns:
-            Any: 重新加载的数据
+            object: 重新加载的数据
 
         Raises:
             DataLoaderError: 如果重新加载失败
@@ -225,11 +224,11 @@ class EnhancedDataLoader(ABC):
         self._cache_manager.clear()
         self._logger.info("缓存已清除")
 
-    def get_info(self) -> dict[str, Any]:
+    def get_info(self) -> JsonDict:
         """获取加载器信息
 
         Returns:
-            Dict[str, Any]: 加载器信息字典
+            dict[str, object]: 加载器信息字典
         """
         return {
             "name": self._name,
@@ -245,13 +244,14 @@ class EnhancedDataLoader(ABC):
             },
         }
 
-    def update_config(self, config: dict[str, Any]) -> None:
+    def update_config(self, config: Mapping[str, object]) -> None:
         """更新配置
 
         Args:
             config: 新的配置字典
         """
-        self._config.update(config)
+        config_updates = dict(config)
+        self._config.update(config_updates)
 
         # 更新缓存配置
         if "cache_max_size" in config:
@@ -285,7 +285,7 @@ class EnhancedDataLoader(ABC):
             **kwargs: 额外的加载参数
 
         Returns:
-            Any: 加载的数据
+            object: 加载的数据
         """
         pass
 
@@ -297,7 +297,7 @@ class EnhancedDataLoader(ABC):
             **kwargs: 额外的加载参数
 
         Returns:
-            Any: 加载的数据
+            object: 加载的数据
 
         Raises:
             DataLoaderError: 如果所有重试都失败
@@ -352,7 +352,7 @@ class EnhancedDataLoader(ABC):
         """
         pass
 
-    def _generate_cache_key(self, source: str | Path, kwargs: dict[str, Any]) -> str:
+    def _generate_cache_key(self, source: str | Path, kwargs: Mapping[str, object]) -> str:
         """生成缓存键
 
         Args:
@@ -370,6 +370,32 @@ class EnhancedDataLoader(ABC):
             key_parts.append(f"{key}={kwargs[key]}")
 
         return "::".join(key_parts)
+
+    def _config_int(self, key: str, *, default: int, minimum: int | None = None) -> int:
+        value = self._config.get(key, default)
+        if not isinstance(value, (int, float, str)):
+            return default
+        try:
+            parsed = int(value)
+        except (TypeError, ValueError):
+            return default
+        if minimum is not None:
+            return max(minimum, parsed)
+        return parsed
+
+    def _config_float(
+        self, key: str, *, default: float, minimum: float | None = None
+    ) -> float:
+        value = self._config.get(key, default)
+        if not isinstance(value, (int, float, str)):
+            return default
+        try:
+            parsed = float(value)
+        except (TypeError, ValueError):
+            return default
+        if minimum is not None:
+            return max(minimum, parsed)
+        return parsed
 
     def _get_data_size(self) -> int:
         """获取数据大小

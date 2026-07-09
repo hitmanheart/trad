@@ -6,10 +6,10 @@
 
 import logging
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping, Sized
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol, TypedDict, runtime_checkable
 
 import numpy as np
 import pandas as pd
@@ -23,6 +23,39 @@ TRAINING_UTILS_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+JsonDict = dict[str, object]
+
+
+class PredictionResult(TypedDict, total=False):
+    predictions: object | None
+    timestamp: pd.Timestamp
+    status: str
+    confidence: object
+    error: str
+
+
+@runtime_checkable
+class _RollingCorrWindow(Protocol):
+    def corr(self, other: object) -> pd.Series: ...
+
+
+@runtime_checkable
+class _RollingCorrInput(Protocol):
+    def rolling(self, window: int) -> _RollingCorrWindow: ...
+
+
+@runtime_checkable
+class _FeatureImportanceModel(Protocol):
+    @property
+    def feature_importances_(self) -> object: ...
+
+
+@runtime_checkable
+class _CoefficientModel(Protocol):
+    @property
+    def coef_(self) -> object: ...
+
 
 def _as_2d_float(x):  # noqa: ANN001
     if isinstance(x, pd.DataFrame):
@@ -90,6 +123,14 @@ def _take_rows(value: object, row_idx: np.ndarray) -> object:
     if isinstance(value, (pd.DataFrame, pd.Series)):
         return value.iloc[row_idx]
     return np.asarray(value)[row_idx]
+
+
+def _zero_series_like(value: object) -> pd.Series:
+    if isinstance(value, (pd.DataFrame, pd.Series)):
+        return pd.Series([0.0] * len(value), index=value.index)
+    if isinstance(value, Sized):
+        return pd.Series([0.0] * len(value))
+    return pd.Series([0.0])
 
 
 def _fallback_train_test_split(
@@ -460,20 +501,20 @@ class FeatureEngineering:
 
     @staticmethod
     def create_rolling_correlation(
-        data: Any,
-        col_x: Any | None = None,
-        col_y: Any | None = None,
+        data: object,
+        col_x: object | None = None,
+        col_y: object | None = None,
         window: int = 20,
     ) -> pd.Series:
         """创建滚动相关系数特征（用于训练域特征工程兼容）。"""
         try:
             # Calling convention A: (series_x, series_y, window=...)
-            if hasattr(data, "rolling") and col_x is not None and hasattr(col_x, "rolling"):
+            if isinstance(data, _RollingCorrInput) and isinstance(col_x, _RollingCorrInput):
                 corr = data.rolling(window=window).corr(col_x)
                 return corr.fillna(0.0)
 
             # Calling convention B: (dataframe, "col_x", "col_y", window=...)
-            if hasattr(data, "columns") and isinstance(col_x, str) and isinstance(col_y, str):
+            if isinstance(data, pd.DataFrame) and isinstance(col_x, str) and isinstance(col_y, str):
                 if col_x not in data.columns or col_y not in data.columns:
                     logger.warning("列 %s 或 %s 不存在，无法计算滚动相关", col_x, col_y)
                     return pd.Series([0.0] * len(data), index=data.index)
@@ -481,14 +522,10 @@ class FeatureEngineering:
                 return corr.fillna(0.0)
 
             logger.warning("create_rolling_correlation received unsupported inputs")
-            if hasattr(data, "index") and hasattr(data, "__len__"):
-                return pd.Series([0.0] * len(data), index=data.index)
-            return pd.Series([0.0])
+            return _zero_series_like(data)
         except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error("创建滚动相关特征失败: %s", e)
-            if hasattr(data, "index") and hasattr(data, "__len__"):
-                return pd.Series([0.0] * len(data), index=data.index)
-            return pd.Series([0.0])
+            return _zero_series_like(data)
 
     @staticmethod
     def create_trend_features(data: pd.DataFrame, price_column: str = "close") -> pd.DataFrame:
@@ -668,7 +705,7 @@ class DataPreprocessing:
         data: pd.DataFrame,
         method: str = "standard",
         columns: list[str] | None = None,
-    ) -> tuple[pd.DataFrame, Any]:
+    ) -> tuple[pd.DataFrame, _ScalerLike | None]:
         """数据标准化
 
         Args:
@@ -996,7 +1033,7 @@ class ModelUtils:
     """模型工具函数类"""
 
     @staticmethod
-    def validate_model_parameters(params: dict[str, Any]) -> bool:
+    def validate_model_parameters(params: Mapping[str, object]) -> bool:
         """验证模型参数"""
         try:
             # 基本参数检查
@@ -1018,10 +1055,13 @@ class ModelUtils:
             return False
 
     @staticmethod
-    def format_prediction_results(predictions: Any, confidence: Any = None) -> dict[str, Any]:
+    def format_prediction_results(
+        predictions: object,
+        confidence: object | None = None,
+    ) -> PredictionResult:
         """格式化预测结果"""
         try:
-            result = {
+            result: PredictionResult = {
                 "predictions": predictions,
                 "timestamp": pd.Timestamp.now(),
                 "status": "success",
@@ -1042,7 +1082,7 @@ class ModelUtils:
             }
 
     @staticmethod
-    def validate_training_data(data: dict) -> tuple:
+    def validate_training_data(data: object) -> tuple[bool, list[str]]:
         """验证训练数据
 
         Args:
@@ -1054,7 +1094,7 @@ class ModelUtils:
         """
         errors = []
 
-        if not isinstance(data, dict):
+        if not isinstance(data, Mapping):
             errors.append("数据必须是字典格式")
             return False, errors
 
@@ -1086,24 +1126,34 @@ class ModelUtils:
 
         X, y = data[feature_key], data[label_key]
 
+        if not isinstance(X, Sized) or not isinstance(y, Sized):
+            errors.append("特征或标签数据必须支持长度检查")
+            return False, errors
+
         if len(X) == 0 or len(y) == 0:
             errors.append("特征或标签数据为空")
 
         if len(X) != len(y):
             errors.append("特征和标签数据长度不匹配")
 
-        if np.any(np.isnan(X)) or np.any(np.isnan(y)):
-            errors.append("数据包含 NaN 值")
+        try:
+            x_array = np.asarray(X, dtype=float)
+            y_array = np.asarray(y, dtype=float)
+        except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS:
+            errors.append("特征或标签数据无法转换为数值数组")
+        else:
+            if np.any(np.isnan(x_array)) or np.any(np.isnan(y_array)):
+                errors.append("数据包含 NaN 值")
 
         return len(errors) == 0, errors
 
     @staticmethod
     def format_training_result(
         success: bool,
-        metrics: dict | None = None,
+        metrics: Mapping[str, object] | None = None,
         model_path: str | None = None,
         training_time: float | None = None,
-    ) -> dict:
+    ) -> JsonDict:
         """格式化训练结果
 
         Args:
@@ -1118,7 +1168,7 @@ class ModelUtils:
         """
         result = {
             "success": success,
-            "metrics": metrics or {},
+            "metrics": dict(metrics or {}),
             "model_path": model_path,
             "training_time": training_time,
             "timestamp": pd.Timestamp.now().isoformat(),
@@ -1126,14 +1176,14 @@ class ModelUtils:
         return result
 
     @staticmethod
-    def calculate_feature_importance(model: Any, feature_names: list[str]) -> dict[str, float]:
+    def calculate_feature_importance(model: object, feature_names: list[str]) -> dict[str, float]:
         """计算特征重要性"""
         try:
             # 尝试获取特征重要性
-            if hasattr(model, "feature_importances_"):
-                importances = model.feature_importances_
-            elif hasattr(model, "coef_"):
-                importances = np.abs(model.coef_).flatten()
+            if isinstance(model, _FeatureImportanceModel):
+                importances = np.asarray(model.feature_importances_, dtype=float).flatten()
+            elif isinstance(model, _CoefficientModel):
+                importances = np.abs(np.asarray(model.coef_, dtype=float)).flatten()
             else:
                 logger.warning("模型不支持特征重要性计算")
                 uniform_importance = 1.0 / len(feature_names) if feature_names else 0.0
@@ -1145,13 +1195,19 @@ class ModelUtils:
                 uniform_importance = 1.0 / len(feature_names) if feature_names else 0.0
                 return dict.fromkeys(feature_names, uniform_importance)
 
-            total_importance = np.sum(importances)
+            if not feature_names:
+                return {}
+
+            total_importance = float(np.sum(importances))
             if total_importance > 0:
                 normalized_importances = importances / total_importance
             else:
                 normalized_importances = np.ones(len(importances)) / len(importances)
 
-            return dict(zip(feature_names, normalized_importances, strict=False))
+            return {
+                feature_name: float(importance)
+                for feature_name, importance in zip(feature_names, normalized_importances, strict=False)
+            }
 
         except TRAINING_UTILS_RECOVERABLE_EXCEPTIONS as e:
             logger.error("计算特征重要性失败: %s", e)

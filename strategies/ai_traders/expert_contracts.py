@@ -8,10 +8,13 @@ from __future__ import annotations
 
 import uuid
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import TypedDict, Unpack
+
+JsonDict = dict[str, object]
 
 
 class ExpertType(Enum):
@@ -37,6 +40,23 @@ class ActionType(Enum):
     STRONG_SELL = "strong_sell"
 
 
+class ExpertPredictionKwargs(TypedDict, total=False):
+    reasoning: str
+    probability_distribution: dict[str, float]
+    feature_importance: dict[str, float]
+    expert_id: str
+    expert_type: ExpertType | None
+    prediction_timestamp: datetime
+    model_version: str
+    trace_id: str | None
+    selected_stocks: list[str]
+    technical_signals: JsonDict
+    market_regime: str | None
+    volatility_forecast: float | None
+    prediction_quality: float
+    uncertainty: float
+
+
 @dataclass
 class ExpertPrediction:
     """标准化专家预测输出。"""
@@ -54,7 +74,7 @@ class ExpertPrediction:
     model_version: str = "1.0"
     trace_id: str | None = None
     selected_stocks: list[str] = field(default_factory=list)
-    technical_signals: dict[str, Any] = field(default_factory=dict)
+    technical_signals: JsonDict = field(default_factory=dict)
     market_regime: str | None = None
     volatility_forecast: float | None = None
     prediction_quality: float = 1.0
@@ -72,7 +92,7 @@ class ExpertPrediction:
             except ValueError:
                 self.action = ActionType.HOLD
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "action": (
                 self.action.value if isinstance(self.action, ActionType) else str(self.action)
@@ -108,12 +128,12 @@ class ModelInfo:
     training_date: datetime | None = None
     last_update: datetime | None = None
     performance_metrics: dict[str, float] = field(default_factory=dict)
-    hyperparameters: dict[str, Any] = field(default_factory=dict)
+    hyperparameters: JsonDict = field(default_factory=dict)
     feature_names: list[str] = field(default_factory=list)
     is_trained: bool = False
     is_active: bool = True
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         return {
             "model_id": self.model_id,
             "model_name": self.model_name,
@@ -147,7 +167,7 @@ class IExpertModel(ABC):
     """统一专家预测接口。"""
 
     @abstractmethod
-    def predict(self, features: dict[str, Any], **kwargs: Any) -> ExpertPrediction:
+    def predict(self, features: Mapping[str, object], **kwargs: object) -> ExpertPrediction:
         """执行标准化预测。"""
 
     @abstractmethod
@@ -166,7 +186,7 @@ class IExpertModel(ABC):
     def is_ready(self) -> bool:
         """检查模型是否准备就绪。"""
 
-    def validate_features(self, features: dict[str, Any]) -> bool:
+    def validate_features(self, features: Mapping[str, object]) -> bool:
         return True
 
     def get_feature_importance(self) -> dict[str, float]:
@@ -187,7 +207,7 @@ class IExpertModel(ABC):
     def get_supported_actions(self) -> list[ActionType]:
         return list(ActionType)
 
-    def calibrate_confidence(self, raw_confidence: float, features: dict[str, Any]) -> float:
+    def calibrate_confidence(self, raw_confidence: float, features: Mapping[str, object]) -> float:
         return max(0.0, min(1.0, raw_confidence))
 
     def get_prediction_latency(self) -> float:
@@ -202,7 +222,7 @@ def create_expert_prediction(
     confidence: float,
     expected_return: float,
     risk_score: float,
-    **kwargs: Any,
+    **kwargs: Unpack[ExpertPredictionKwargs],
 ) -> ExpertPrediction:
     """创建标准化专家预测结果。"""
 

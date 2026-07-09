@@ -6,12 +6,31 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from typing import Any, cast
 
 import pytest
 
 from share.exceptions import StrategyError as RiskException
 from strategies.risk.risk_manager import RiskManager
+
+
+def _mapping_value(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = payload.get(key)
+    assert isinstance(value, Mapping)
+    return value
+
+
+def _asset_risk(rm: RiskManager, symbol: str) -> Mapping[str, object]:
+    value = rm.asset_specific_risk[symbol]
+    assert isinstance(value, Mapping)
+    return value
+
+
+def _float_value(payload: Mapping[str, object], key: str) -> float:
+    value = payload[key]
+    assert isinstance(value, int | float)
+    return float(value)
 
 
 def test_optimize_risk_params_invalid_input_falls_back_to_config_snapshot() -> None:
@@ -136,8 +155,9 @@ def test_check_portfolio_risk_limits_fail_closed_on_invalid_asset_payload() -> N
     out = rm._check_portfolio_risk_limits({"000001.SZ": object()})
 
     assert out["is_compliant"] is False
-    assert out["details"]["error"] == "invalid_portfolio_input"
-    assert "asset_data 非法" in str(out["details"]["error_message"])
+    details = _mapping_value(out, "details")
+    assert details["error"] == "invalid_portfolio_input"
+    assert "asset_data 非法" in str(details["error_message"])
 
 
 def test_check_portfolio_risk_limits_fail_closed_on_nonfinite_asset_value() -> None:
@@ -146,8 +166,9 @@ def test_check_portfolio_risk_limits_fail_closed_on_nonfinite_asset_value() -> N
     out = rm._check_portfolio_risk_limits({"000001.SZ": {"value": math.inf, "volatility": 0.2}})
 
     assert out["is_compliant"] is False
-    assert out["details"]["error"] == "invalid_portfolio_input"
-    assert "asset_value 非法" in str(out["details"]["error_message"])
+    details = _mapping_value(out, "details")
+    assert details["error"] == "invalid_portfolio_input"
+    assert "asset_value 非法" in str(details["error_message"])
 
 
 def test_check_risk_limits_fail_closed_on_invalid_position_input() -> None:
@@ -175,7 +196,8 @@ def test_check_portfolio_risk_limits_fail_closed_on_invalid_risk_limit_config() 
     out = rm._check_portfolio_risk_limits({"000001.SZ": {"value": 100.0, "volatility": 0.2}})
 
     assert out["is_compliant"] is False
-    assert out["details"]["error"] == "invalid_portfolio_risk_limit_config"
+    details = _mapping_value(out, "details")
+    assert details["error"] == "invalid_portfolio_risk_limit_config"
 
 
 def test_update_risk_parameters_raises_on_invalid_payload() -> None:
@@ -198,8 +220,9 @@ def test_adjust_risk_params_based_on_volatility_updates_nested_limit_without_typ
 
     rm._adjust_risk_params_based_on_volatility("000001.SZ", 0.2)
 
-    assert abs(float(rm.asset_specific_risk["000001.SZ"]["max_position_size"]) - 0.08) < 1e-12
-    assert abs(float(rm.asset_specific_risk["000001.SZ"]["stop_loss_threshold"]) - 0.05) < 1e-12
+    asset_risk = _asset_risk(rm, "000001.SZ")
+    assert abs(_float_value(asset_risk, "max_position_size") - 0.08) < 1e-12
+    assert abs(_float_value(asset_risk, "stop_loss_threshold") - 0.05) < 1e-12
 
 
 def test_adjust_risk_params_based_on_low_volatility_relaxes_limit() -> None:
@@ -208,7 +231,8 @@ def test_adjust_risk_params_based_on_low_volatility_relaxes_limit() -> None:
 
     rm._adjust_risk_params_based_on_volatility("000001.SZ", 0.04)
 
-    assert abs(float(rm.asset_specific_risk["000001.SZ"]["max_position_size"]) - 0.11) < 1e-12
+    asset_risk = _asset_risk(rm, "000001.SZ")
+    assert abs(_float_value(asset_risk, "max_position_size") - 0.11) < 1e-12
 
 
 def test_set_asset_specific_risk_raises_on_invalid_payload() -> None:

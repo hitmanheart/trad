@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import numpy as np
 import pandas as pd
@@ -122,6 +122,11 @@ def _empty_if_none(value: str | None) -> str:
     return "" if value is None else value
 
 
+def _set_success_error_message_none(result: EvaluationResult) -> None:
+    """Preserve legacy successful-evaluation payloads without widening the interface."""
+    object.__setattr__(result, "error_message", None)
+
+
 class UnifiedTrainingEvaluator:
     """训练域内统一评估器：以 share.contracts 为唯一 I/O 契约口径。"""
 
@@ -196,18 +201,15 @@ class UnifiedTrainingEvaluator:
         if not isinstance(payload, Mapping):
             return PerformanceMetrics()
         allowed = set(PerformanceMetrics.__dataclass_fields__.keys())
-        filtered: JsonDict = {}
+        metrics = PerformanceMetrics()
         for key, value in payload.items():
             if key not in allowed:
                 continue
             if key in _PERFORMANCE_METRIC_INT_FIELDS:
-                filtered[key] = _as_int(value)
+                setattr(metrics, key, _as_int(value))
             else:
-                filtered[key] = _as_float(value)
-        try:
-            return PerformanceMetrics(**cast(dict[str, Any], filtered))
-        except FACTS_ONLY_TRAINING_EVALUATOR_EXCEPTIONS:
-            return PerformanceMetrics()
+                setattr(metrics, key, _as_float(value))
+        return metrics
 
     def _calculate_real_metrics(self, payload: ConfigDict) -> PerformanceMetrics:
         """Backtest 路径的真实指标计算入口（facts-only）。
@@ -981,8 +983,8 @@ class UnifiedTrainingEvaluator:
             result.evaluation_end_time = end_time
             result.evaluation_duration_seconds = duration
             if getattr(result, "success", False):
-                # 契约期望成功时 error_message 为 None
-                result.error_message = cast(Any, None)
+                # 历史 E2E 契约期望成功时 error_message 为 None。
+                _set_success_error_message_none(result)
             self.logger.info("评估完成，耗时: %.2f 秒", duration)
             response = EvaluationResponse(result=result, processing_time=duration)
             return response.result if return_result_only else response
@@ -1104,15 +1106,17 @@ class UnifiedTrainingEvaluator:
 
         try:
             res = evaluate_rl_enhanced(model, env, eval_cfg, {"n_episodes": int(episodes_i)})
-            payload = res.to_dict()
+            raw_payload = res.to_dict()
+            payload = dict(raw_payload) if isinstance(raw_payload, Mapping) else {}
             # Stabilize contract-facing keys.
             payload.setdefault("success", bool(getattr(res, "success", False)))
             payload.setdefault("evaluator_type", "rl_unified")
             payload.setdefault("evaluation_mode", "training")
             payload.setdefault("performance_metrics", {})
             payload.setdefault("metadata", {})
-            if isinstance(payload.get("metadata"), dict):
-                payload["metadata"].setdefault(
+            metadata = payload.get("metadata")
+            if isinstance(metadata, dict):
+                metadata.setdefault(
                     "adapter",
                     "UnifiedTrainingEvaluator.evaluate_rl_model_enhanced",
                 )

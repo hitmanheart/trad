@@ -11,7 +11,13 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from news.entity_relation_extractor import Entity, EntityRelationExtractor, Relation
+from news.entity_relation_extractor import (
+    ConfigurationInfo,
+    Entity,
+    EntityRelationExtractor,
+    ProcessTextResult,
+    Relation,
+)
 
 
 class TestEntityRelationExtractor(unittest.TestCase):
@@ -372,6 +378,17 @@ class TestEntityRelationExtractor(unittest.TestCase):
         relation = Relation(subject=subject, predicate="belongs_to", object=obj)
 
         self.assertEqual(relation.confidence, 0.0)
+
+    def test_public_readout_annotations_are_not_any(self):
+        """Public readout methods should keep fixed result contracts."""
+        self.assertEqual(
+            EntityRelationExtractor.get_configuration_info.__annotations__["return"],
+            ConfigurationInfo,
+        )
+        self.assertEqual(
+            EntityRelationExtractor.process_text.__annotations__["return"],
+            ProcessTextResult,
+        )
 
 
 if __name__ == "__main__":

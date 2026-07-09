@@ -5,10 +5,11 @@
 """
 
 import time
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from importlib import import_module
 from types import TracebackType
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol, cast
 
 import streamlit as st
 
@@ -21,7 +22,7 @@ class _ProgressBarLike(Protocol):
     def progress(self, value: float) -> object: ...
 
 
-def _get_streamlit_callable(name: str):
+def _get_streamlit_callable(name: str) -> Callable[..., object] | None:
     """Resolve a Streamlit callable from the live module so tests can patch it."""
     try:
         streamlit_module = import_module("streamlit")
@@ -30,8 +31,22 @@ def _get_streamlit_callable(name: str):
 
     candidate = getattr(streamlit_module, name, None)
     if callable(candidate):
-        return candidate
+        return cast(Callable[..., object], candidate)
     return None
+
+
+def _float_or_zero(value: object) -> float:
+    if isinstance(value, bool):
+        return 0.0
+    if isinstance(value, int | float):
+        return float(value)
+    return 0.0
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return {}
 
 
 class ProgressRenderer:
@@ -168,7 +183,11 @@ class ProgressRenderer:
             st.write(current_step)
 
     def render_download_progress(
-        self, task_name: str, progress: float, status: str = "进行中", details: dict | None = None
+        self,
+        task_name: str,
+        progress: float,
+        status: str = "进行中",
+        details: Mapping[str, object] | None = None,
     ) -> None:
         """渲染下载进度
 
@@ -255,7 +274,7 @@ class ProgressRenderer:
             logger.error("渲染批处理进度失败: %s", e)
             st.error(f"显示批处理进度时出错: {e!s}")
 
-    def render_multi_task_progress(self, tasks: list[dict[str, Any]]) -> None:
+    def render_multi_task_progress(self, tasks: Sequence[Mapping[str, object]]) -> None:
         """渲染多任务进度
 
         Args:
@@ -270,7 +289,7 @@ class ProgressRenderer:
                 return
 
             # 总体进度
-            total_progress = sum(task.get("progress", 0) for task in tasks) / len(tasks)
+            total_progress = sum(_float_or_zero(task.get("progress", 0.0)) for task in tasks) / len(tasks)
             st.progress(total_progress)
             st.write(f"总体进度: {total_progress:.1%}")
 
@@ -283,7 +302,7 @@ class ProgressRenderer:
                         st.write(task.get("name", f"任务 {i + 1}"))
 
                     with col2:
-                        progress = task.get("progress", 0)
+                        progress = _float_or_zero(task.get("progress", 0.0))
                         st.write(f"{progress:.1%}")
 
                     with col3:
@@ -307,7 +326,7 @@ class ProgressRenderer:
                                 st.info(f"已恢复任务: {task.get('name')}")
 
                     # 任务进度条
-                    st.progress(task.get("progress", 0))
+                    st.progress(progress)
 
                     st.divider()
 
@@ -315,7 +334,7 @@ class ProgressRenderer:
             logger.error("渲染多任务进度失败: %s", e)
             st.error(f"显示多任务进度时出错: {e!s}")
 
-    def render_system_status(self, status_data: dict[str, Any]) -> None:
+    def render_system_status(self, status_data: Mapping[str, object]) -> None:
         """渲染系统状态
 
         Args:
@@ -329,19 +348,19 @@ class ProgressRenderer:
             col1, col2, col3, col4 = st.columns(4)
 
             with col1:
-                cpu_usage = status_data.get("cpu_usage", 0)
+                cpu_usage = _float_or_zero(status_data.get("cpu_usage", 0.0))
                 st.metric("CPU使用率", f"{cpu_usage:.1f}%")
                 if cpu_usage > 80:
                     st.warning("CPU使用率较高")
 
             with col2:
-                memory_usage = status_data.get("memory_usage", 0)
+                memory_usage = _float_or_zero(status_data.get("memory_usage", 0.0))
                 st.metric("内存使用率", f"{memory_usage:.1f}%")
                 if memory_usage > 85:
                     st.warning("内存使用率较高")
 
             with col3:
-                disk_usage = status_data.get("disk_usage", 0)
+                disk_usage = _float_or_zero(status_data.get("disk_usage", 0.0))
                 st.metric("磁盘使用率", f"{disk_usage:.1f}%")
                 if disk_usage > 90:
                     st.error("磁盘空间不足")
@@ -351,7 +370,7 @@ class ProgressRenderer:
                 st.metric("活跃任务", str(active_tasks))
 
             # 服务状态
-            services = status_data.get("services", {})
+            services = _mapping_or_empty(status_data.get("services", {}))
             if services:
                 st.write("**服务状态:**")
                 for service_name, service_status in services.items():
@@ -486,7 +505,7 @@ class ProgressRenderer:
 
 
 # 全局进度渲染器实例
-_progress_renderer = None
+_progress_renderer: ProgressRenderer | None = None
 
 
 def get_progress_renderer() -> ProgressRenderer:
@@ -499,7 +518,10 @@ def get_progress_renderer() -> ProgressRenderer:
 
 # 便捷函数
 def show_download_progress(
-    task_name: str, progress: float, status: str = "进行中", details: dict | None = None
+    task_name: str,
+    progress: float,
+    status: str = "进行中",
+    details: Mapping[str, object] | None = None,
 ) -> None:
     """显示下载进度的便捷函数"""
     renderer = get_progress_renderer()
@@ -514,7 +536,7 @@ def show_batch_progress(
     renderer.render_batch_progress(batch_name, completed, total, current_item)
 
 
-def show_system_status(status_data: dict[str, Any]) -> None:
+def show_system_status(status_data: Mapping[str, object]) -> None:
     """显示系统状态的便捷函数"""
     renderer = get_progress_renderer()
     renderer.render_system_status(status_data)

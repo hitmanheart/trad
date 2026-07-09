@@ -16,12 +16,13 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
-from strategies.ai_traders.trader_runtime_contracts import TraderSignalPayload
+from strategies.ai_traders.trader_runtime_contracts import JsonDict, TraderSignalPayload
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -40,7 +41,9 @@ TRADER_EXPLORER_READONLY_EXCEPTIONS = (
 )
 
 
-def _safe_float(v: Any, default: float = 0.0) -> float:
+def _safe_float(v: object, default: float = 0.0) -> float:
+    if not isinstance(v, (str, bytes, SupportsFloat, SupportsIndex)):
+        return float(default)
     try:
         x = float(v)
         if x != x:  # NaN
@@ -48,6 +51,10 @@ def _safe_float(v: Any, default: float = 0.0) -> float:
         return x
     except TRADER_EXPLORER_NUMERIC_EXCEPTIONS:
         return float(default)
+
+
+def _explorer_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _normalize_ohlcv(df: pd.DataFrame) -> pd.DataFrame | None:
@@ -96,7 +103,7 @@ class ExplorerTrader(TraderRuntimeBase):
     COMPAT_VOLUME_WINDOW = 20
     COMPAT_BUY_THRESHOLD = 0.03
 
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: Mapping[str, object]):
         super().__init__(config)
         self.position_size = _safe_float(self.COMPAT_POSITION_SIZE, 0.12)
         self.short_window = int(self.COMPAT_SHORT_WINDOW)
@@ -107,7 +114,7 @@ class ExplorerTrader(TraderRuntimeBase):
         # 导致 explorer 永远退化为 b1_scores fallback。
         self.buy_threshold = _safe_float(self.COMPAT_BUY_THRESHOLD, 0.03)
 
-    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: Any) -> TraderSignalPayload:
+    def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: object) -> TraderSignalPayload:
         """生成单标的确定性兼容决策。
 
         说明：
@@ -115,7 +122,7 @@ class ExplorerTrader(TraderRuntimeBase):
         - 当前正式 team plan 主链默认由 RL serving 先产出 trader 建议，再进入 team fusion。
         """
         raw_portfolio_context = kwargs.get("portfolio_context")
-        portfolio_context: dict[str, Any] = dict(raw_portfolio_context) if isinstance(raw_portfolio_context, dict) else {}
+        portfolio_context = _explorer_dict(raw_portfolio_context)
         current_symbol_position = self._extract_current_symbol_position(portfolio_context)
         df = _normalize_ohlcv(ohlcv)
         if df is None:
@@ -190,7 +197,7 @@ class ExplorerTrader(TraderRuntimeBase):
         except TRADER_EXPLORER_READONLY_EXCEPTIONS:
             return None
 
-    def _build_explorer_signal_context(self, df: pd.DataFrame) -> dict[str, Any]:
+    def _build_explorer_signal_context(self, df: pd.DataFrame) -> JsonDict:
         close = df["close"]
         r_short = self._window_return(close, self.short_window)
         r_mid = self._window_return(close, self.mid_window)
@@ -234,26 +241,27 @@ class ExplorerTrader(TraderRuntimeBase):
     def _build_explorer_held_signal_context(
         self,
         *,
-        signal_context: dict[str, Any],
-        portfolio_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-    ) -> dict[str, Any]:
-        strength = float(signal_context["strength"])
-        r_short = float(signal_context["r_short"])
-        r_mid = float(signal_context["r_mid"])
-        last_price = float(signal_context["last_price"])
-        last_vs_short_ma = float(signal_context["last_vs_short_ma"])
+        signal_context: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+    ) -> JsonDict:
+        strength = _safe_float(signal_context.get("strength"))
+        r_short = _safe_float(signal_context.get("r_short"))
+        r_mid = _safe_float(signal_context.get("r_mid"))
+        last_price = _safe_float(signal_context.get("last_price"))
+        last_vs_short_ma = _safe_float(signal_context.get("last_vs_short_ma"))
         held_context = self._build_held_position_context(
             portfolio_context=portfolio_context,
             last_price=last_price,
         )
-        current_position_ratio = float(held_context["current_position_ratio"])
+        current_position_ratio = _safe_float(held_context.get("current_position_ratio"))
         anomaly_fade = bool(strength < float(self.buy_threshold) * 0.75)
         weakening = bool(r_short <= 0.0 or r_mid < 0.0 or last_vs_short_ma < 0.0 or anomaly_fade)
+        seat_state = _explorer_dict(held_context.get("seat_state"))
         seat_budget = self._build_held_add_budget_context(
             current_position_ratio=current_position_ratio,
             current_symbol_position=current_symbol_position,
-            seat_state=dict(held_context["seat_state"]),
+            seat_state=seat_state,
             last_price=last_price,
         )
         desired_target = float(min(1.0, max(current_position_ratio + 0.03, current_position_ratio)))
@@ -266,9 +274,9 @@ class ExplorerTrader(TraderRuntimeBase):
         )
         return {
             **signal_context,
-            "sellable_shares": float(held_context["sellable_shares"]),
-            "locked_shares_today": float(held_context["locked_shares_today"]),
-            "avg_cost": float(held_context["avg_cost"]),
+            "sellable_shares": _safe_float(held_context.get("sellable_shares")),
+            "locked_shares_today": _safe_float(held_context.get("locked_shares_today")),
+            "avg_cost": _safe_float(held_context.get("avg_cost")),
             "current_position_ratio": current_position_ratio,
             "anomaly_fade": anomaly_fade,
             "weakening": weakening,
@@ -281,91 +289,100 @@ class ExplorerTrader(TraderRuntimeBase):
             "sell_conf": float(min(1.0, max(0.0, abs(min(0.0, r_short)) * 6.0 + abs(min(0.0, r_mid)) * 3.0 + (0.20 if anomaly_fade else 0.0)))),
             "reduce_target": float(max(0.0, min(current_position_ratio * 0.5, current_position_ratio - 0.01, self.position_size))),
             "seat_budget": seat_budget,
-            "approved_buying_power": float(seat_budget["approved_buying_power"]),
-            "deployable_cash": float(seat_budget["deployable_cash"]),
+            "approved_buying_power": _safe_float(seat_budget.get("approved_buying_power")),
+            "deployable_cash": _safe_float(seat_budget.get("deployable_cash")),
             "capped_target": capped_target,
             "add_conf": float(max(0.35, min(0.85, 0.45 + max(0.0, strength - float(self.buy_threshold)) * 4.0))),
         }
 
     @staticmethod
-    def _explorer_metric_items(held_signal_context: dict[str, Any]) -> list[tuple[str, Any, str | None]]:
+    def _explorer_metric_items(held_signal_context: Mapping[str, object]) -> list[tuple[str, object, str | None]]:
         return [
-            ("r_short", float(held_signal_context["r_short"]), ".4f"),
-            ("r_mid", float(held_signal_context["r_mid"]), ".4f"),
-            ("r_long", float(held_signal_context["r_long"]), ".4f"),
-            ("strength", float(held_signal_context["strength"]), ".4f"),
-            ("last_vs_ma_short", float(held_signal_context["last_vs_short_ma"]), ".4f"),
+            ("r_short", _safe_float(held_signal_context.get("r_short")), ".4f"),
+            ("r_mid", _safe_float(held_signal_context.get("r_mid")), ".4f"),
+            ("r_long", _safe_float(held_signal_context.get("r_long")), ".4f"),
+            ("strength", _safe_float(held_signal_context.get("strength")), ".4f"),
+            ("last_vs_ma_short", _safe_float(held_signal_context.get("last_vs_short_ma")), ".4f"),
         ]
 
     def _build_explorer_reduce_or_exit_signal(
         self,
         *,
-        held_signal_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        held_signal_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload | None:
-        if not (float(held_signal_context["sellable_shares"]) > 0.0 and bool(held_signal_context["weakening"])):
+        sellable_shares = _safe_float(held_signal_context.get("sellable_shares"))
+        locked_shares_today = _safe_float(held_signal_context.get("locked_shares_today"))
+        current_position_ratio = _safe_float(held_signal_context.get("current_position_ratio"))
+        reduce_target = _safe_float(held_signal_context.get("reduce_target"))
+        avg_cost = _safe_float(held_signal_context.get("avg_cost"))
+        sell_conf = _safe_float(held_signal_context.get("sell_conf"))
+        if not (sellable_shares > 0.0 and bool(held_signal_context.get("weakening"))):
             return None
 
         reason = "anomaly_exit"
-        if not bool(held_signal_context["severe_exit"]) and float(held_signal_context["reduce_target"]) > 0.0:
+        if not bool(held_signal_context.get("severe_exit")) and reduce_target > 0.0:
             reason = "anomaly_reduce"
             reasoning_snapshot = self._build_held_reasoning_snapshot(
                 "held_reduce_minimal",
                 metric_items=self._explorer_metric_items(held_signal_context),
-                sellable_shares=float(held_signal_context["sellable_shares"]),
-                locked_shares_today=float(held_signal_context["locked_shares_today"]),
-                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                sellable_shares=sellable_shares,
+                locked_shares_today=locked_shares_today,
+                current_position_ratio=current_position_ratio,
                 target_label="reduce_target",
-                target_position=float(held_signal_context["reduce_target"]),
-                avg_cost=float(held_signal_context["avg_cost"]),
+                target_position=reduce_target,
+                avg_cost=avg_cost,
             )
             return self._build_held_reduce_signal(
-                position=float(held_signal_context["reduce_target"]),
-                confidence=float(max(0.30, float(held_signal_context["sell_conf"]))),
+                position=reduce_target,
+                confidence=float(max(0.30, sell_conf)),
                 source="explorer.generate_signals",
                 current_symbol_position=current_symbol_position,
                 portfolio_context=portfolio_context,
                 reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
                 reasoning_snapshot=reasoning_snapshot,
-                extra_fields={"raw": held_signal_context["raw"], "reason": reason},
+                extra_fields={"raw": held_signal_context.get("raw"), "reason": reason},
             )
 
         reasoning_snapshot = self._build_held_reasoning_snapshot(
             "held_exit_minimal",
             metric_items=self._explorer_metric_items(held_signal_context),
-            sellable_shares=float(held_signal_context["sellable_shares"]),
-            locked_shares_today=float(held_signal_context["locked_shares_today"]),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
-            avg_cost=float(held_signal_context["avg_cost"]),
+            sellable_shares=sellable_shares,
+            locked_shares_today=locked_shares_today,
+            current_position_ratio=current_position_ratio,
+            avg_cost=avg_cost,
         )
         return self._build_held_exit_signal(
-            confidence=float(max(0.35, float(held_signal_context["sell_conf"]))),
+            confidence=float(max(0.35, sell_conf)),
             source="explorer.generate_signals",
             current_symbol_position=current_symbol_position,
             portfolio_context=portfolio_context,
             reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
             reasoning_snapshot=reasoning_snapshot,
-            extra_fields={"raw": held_signal_context["raw"], "reason": reason},
+            extra_fields={"raw": held_signal_context.get("raw"), "reason": reason},
         )
 
     def _build_explorer_held_add_signal(
         self,
         *,
-        held_signal_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        held_signal_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload | None:
+        current_position_ratio = _safe_float(held_signal_context.get("current_position_ratio"))
+        capped_target = _safe_float(held_signal_context.get("capped_target"))
+        seat_budget = _explorer_dict(held_signal_context.get("seat_budget"))
         if not (
             self._experiment_enabled(portfolio_context, "explorer_held_add")
-            and not bool(held_signal_context["weakening"])
+            and not bool(held_signal_context.get("weakening"))
             and self._has_held_add_budget(
-                budget_context=held_signal_context["seat_budget"],
-                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                budget_context=seat_budget,
+                current_position_ratio=current_position_ratio,
             )
             and self._min_increment_satisfied(
-                target_position=float(held_signal_context["capped_target"]),
-                current_position_ratio=float(held_signal_context["current_position_ratio"]),
+                target_position=capped_target,
+                current_position_ratio=current_position_ratio,
                 min_increment=0.005,
             )
         ):
@@ -374,62 +391,63 @@ class ExplorerTrader(TraderRuntimeBase):
         reasoning_snapshot = self._build_held_reasoning_snapshot(
             "held_add_minimal",
             metric_items=[*self._explorer_metric_items(held_signal_context), ("experiment", "explorer_held_add", None)],
-            sellable_shares=float(held_signal_context["sellable_shares"]),
-            locked_shares_today=float(held_signal_context["locked_shares_today"]),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            sellable_shares=_safe_float(held_signal_context.get("sellable_shares")),
+            locked_shares_today=_safe_float(held_signal_context.get("locked_shares_today")),
+            current_position_ratio=current_position_ratio,
             target_label="desired_target",
-            target_position=float(held_signal_context["capped_target"]),
-            avg_cost=float(held_signal_context["avg_cost"]),
-            approved_buying_power=float(held_signal_context["approved_buying_power"]),
-            deployable_cash=float(held_signal_context["deployable_cash"]),
+            target_position=capped_target,
+            avg_cost=_safe_float(held_signal_context.get("avg_cost")),
+            approved_buying_power=_safe_float(held_signal_context.get("approved_buying_power")),
+            deployable_cash=_safe_float(held_signal_context.get("deployable_cash")),
         )
         return self._build_held_add_signal(
-            position=float(held_signal_context["capped_target"]),
-            confidence=float(held_signal_context["add_conf"]),
+            position=capped_target,
+            confidence=_safe_float(held_signal_context.get("add_conf")),
             source="explorer.generate_signals",
             current_symbol_position=current_symbol_position,
             portfolio_context=portfolio_context,
             reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
             reasoning_snapshot=reasoning_snapshot,
-            extra_fields={"raw": held_signal_context["raw"], "reason": "anomaly_held_add_experiment"},
+            extra_fields={"raw": held_signal_context.get("raw"), "reason": "anomaly_held_add_experiment"},
         )
 
     def _build_explorer_held_keep_signal(
         self,
         *,
-        held_signal_context: dict[str, Any],
-        current_symbol_position: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        held_signal_context: Mapping[str, object],
+        current_symbol_position: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload:
+        current_position_ratio = _safe_float(held_signal_context.get("current_position_ratio"))
         reasoning_snapshot = self._build_held_reasoning_snapshot(
             "held_keep_minimal",
             metric_items=self._explorer_metric_items(held_signal_context),
-            sellable_shares=float(held_signal_context["sellable_shares"]),
-            locked_shares_today=float(held_signal_context["locked_shares_today"]),
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
-            avg_cost=float(held_signal_context["avg_cost"]),
+            sellable_shares=_safe_float(held_signal_context.get("sellable_shares")),
+            locked_shares_today=_safe_float(held_signal_context.get("locked_shares_today")),
+            current_position_ratio=current_position_ratio,
+            avg_cost=_safe_float(held_signal_context.get("avg_cost")),
         )
         return self._build_held_keep_signal(
             confidence=0.5,
-            current_position_ratio=float(held_signal_context["current_position_ratio"]),
+            current_position_ratio=current_position_ratio,
             source="explorer.generate_signals",
             current_symbol_position=current_symbol_position,
             portfolio_context=portfolio_context,
             reasoning=self._build_reasoning_text_from_snapshot(reasoning_snapshot),
             reasoning_snapshot=reasoning_snapshot,
-            extra_fields={"raw": held_signal_context["raw"], "reason": "anomaly_keep"},
+            extra_fields={"raw": held_signal_context.get("raw"), "reason": "anomaly_keep"},
         )
 
     def _build_explorer_buy_side_signal(
         self,
         *,
-        signal_context: dict[str, Any],
-        portfolio_context: dict[str, Any],
+        signal_context: Mapping[str, object],
+        portfolio_context: Mapping[str, object],
     ) -> TraderSignalPayload:
-        r_short = float(signal_context["r_short"])
-        r_mid = float(signal_context["r_mid"])
-        strength = float(signal_context["strength"])
-        raw = dict(signal_context["raw"])
+        r_short = _safe_float(signal_context.get("r_short"))
+        r_mid = _safe_float(signal_context.get("r_mid"))
+        strength = _safe_float(signal_context.get("strength"))
+        raw = _explorer_dict(signal_context.get("raw"))
         if r_short <= 0.0:
             return {"action": "hold", "position": 0.0, "confidence": 0.0, "raw": raw, "reason": "negative_short_return"}
         if r_mid < -0.05:

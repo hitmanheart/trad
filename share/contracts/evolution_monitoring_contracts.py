@@ -9,11 +9,13 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, EnumMeta, FlagBoundary
-from typing import Any, NoReturn, Protocol, overload
+from typing import NoReturn, Protocol, overload
 
 import pandas as pd
 
 from share.types.business_types import TraderType
+
+JsonDict = dict[str, object]
 
 
 @dataclass
@@ -36,13 +38,13 @@ class EvolutionTimeRangeMeta(EnumMeta):
     """扩展枚举元类，允许通过关键字参数创建自定义时间范围对象。"""
 
     @overload
-    def __call__(cls, value: Any, names: None = None) -> NoReturn: ...
+    def __call__(cls, value: object, names: None = None) -> NoReturn: ...
 
     @overload
     def __call__(
         cls,
         value: str,
-        names: str | Iterable[str] | Iterable[Iterable[str | Any]] | Mapping[str, Any],
+        names: str | Iterable[str] | Iterable[Iterable[str | object]] | Mapping[str, object],
         *,
         module: str | None = None,
         qualname: str | None = None,
@@ -61,7 +63,7 @@ class EvolutionTimeRangeMeta(EnumMeta):
         end_time: datetime | None = None,
     ) -> EvolutionCustomTimeRange: ...
 
-    def __call__(cls, value: Any = None, names: object = None, **kwargs: Any) -> object:
+    def __call__(cls, value: object = None, names: object = None, **kwargs: object) -> object:
         if kwargs:
             return EvolutionCustomTimeRange(
                 start_generation=_optional_int(kwargs.get("start_generation")),
@@ -182,7 +184,7 @@ class EvolutionSummaryStats:
     last_update: datetime | None = None
     last_updated: datetime | None = None
     current_generation: int | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         # 兼容 active_tribes 传入整数或列表两种形态
@@ -223,10 +225,10 @@ class EvolutionVisualizationRequest:
 class EvolutionVisualizationResponse:
     """进化可视化响应"""
 
-    chart_data: dict[str, Any]
-    chart_config: dict[str, Any]
+    chart_data: JsonDict
+    chart_config: JsonDict
     summary_stats: EvolutionSummaryStats
-    metadata: dict[str, Any]
+    metadata: JsonDict
     generation_count: int
     data_quality_score: float
 

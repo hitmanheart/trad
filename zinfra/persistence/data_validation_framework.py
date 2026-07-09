@@ -4,12 +4,13 @@
 
 import logging
 from pathlib import Path
-from typing import Any, cast
 
 import pandas as pd
 
 # 导入系统唯一权威的验证结果类型
 from share.types import ValidationIssue, ValidationLevel, ValidationReport, ValidationSeverity
+
+JsonDict = dict[str, object]
 
 
 class DataValidationFramework:
@@ -20,7 +21,7 @@ class DataValidationFramework:
         self.logger = logging.getLogger(__name__)
 
         # 验证规则配置
-        self.validation_rules: dict[str, Any] = {
+        self.validation_rules: JsonDict = {
             "min_rows": 1,
             "max_missing_ratio": 0.1,  # 最大缺失数据比例
             "price_range": (0.01, 10000),  # 价格合理范围
@@ -158,7 +159,7 @@ class DataValidationFramework:
         issues: list[ValidationIssue] = []
 
         # 检查行数
-        min_rows = int(self.validation_rules.get("min_rows", 1))
+        min_rows = self._rule_int("min_rows", default=1)
         if len(df) < min_rows:
             issues.append(
                 ValidationIssue(
@@ -212,6 +213,7 @@ class DataValidationFramework:
 
         try:
             # 转换日期列
+            df = df.copy()
             df["date"] = pd.to_datetime(df["date"], errors="coerce")
             df = df.sort_values("date")
 
@@ -228,8 +230,7 @@ class DataValidationFramework:
                 )
 
             # 检查日期间隔
-            date_series = cast(Any, df["date"])
-            date_diff_days = cast(Any, date_series.diff()).dt.days
+            date_diff_days = df["date"].diff().dt.days
             large_gaps = date_diff_days[date_diff_days > 7]  # 超过7天的间隔
             if not large_gaps.empty:
                 issues.append(
@@ -252,7 +253,7 @@ class DataValidationFramework:
 
         return issues
 
-    def validate_dataframe(self, df: pd.DataFrame) -> dict[str, Any]:
+    def validate_dataframe(self, df: pd.DataFrame) -> JsonDict:
         """验证DataFrame (兼容旧接口)"""
         from tempfile import NamedTemporaryFile
 
@@ -264,7 +265,7 @@ class DataValidationFramework:
             issues = self._validate_single_file(temp_path)
 
             # 转换为旧格式
-            missing_values: dict[str, Any] = {}
+            missing_values: JsonDict = {}
             validation_issues: list[str] = []
 
             for issue in issues:
@@ -280,3 +281,12 @@ class DataValidationFramework:
         finally:
             if temp_path.exists():
                 temp_path.unlink()
+
+    def _rule_int(self, key: str, *, default: int) -> int:
+        value = self.validation_rules.get(key, default)
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            return default
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return default

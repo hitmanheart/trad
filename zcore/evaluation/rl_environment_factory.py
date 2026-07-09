@@ -6,7 +6,7 @@
 
 import logging
 from collections.abc import Callable
-from typing import Any, cast
+from typing import TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -44,11 +44,33 @@ except ImportError:
 # 旧单票 TradingEnv 已从正式/评估创建路径退役；真实训练入口见 rl_training_runtime.py。
 HAS_TRADING_ENV = False
 
-GymEnvFactory = Callable[[], "Env[Any, Any]"]
+JsonDict = dict[str, object]
 
 
-def _as_gym_env(env: object) -> "Env[Any, Any]":
-    return cast("Env[Any, Any]", env)
+class RLEnvironmentValidationResult(TypedDict):
+    """RL environment config validation readout."""
+
+    valid: bool
+    errors: list[str]
+    warnings: list[str]
+
+
+class MockTradingStepInfo(TypedDict):
+    """Stable info payload returned by MockTradingEnv.step()."""
+
+    step: int
+    portfolio_value: float
+
+
+GymEnvFactory = Callable[[], "Env[object, object]"]
+
+
+def _as_gym_env(env: object) -> "Env[object, object]":
+    return cast("Env[object, object]", env)
+
+
+def _getattr_object(obj: object, name: str, default: object = None) -> object:
+    return getattr(obj, name, default)
 
 
 class RLEnvironmentFactory:
@@ -118,9 +140,9 @@ class RLEnvironmentFactory:
                 env = self._create_mock_trading_env(config)
 
             # 3. 环境包装与向量化
-            if hasattr(config, "vectorize") and config.vectorize and HAS_SB3_SUPPORT:
+            if bool(_getattr_object(config, "vectorize", False)) and HAS_SB3_SUPPORT:
                 try:
-                    def env_factory(env=env) -> "Env[Any, Any]":
+                    def env_factory(env: object = env) -> "Env[object, object]":
                         return _as_gym_env(env)
 
                     env = DummyVecEnv([env_factory])
@@ -129,8 +151,9 @@ class RLEnvironmentFactory:
                     self.logger.warning("向量化失败: %s，使用原始环境", e)
 
             # 4. 缓存环境（如果配置了缓存）
-            if hasattr(config, "cache_key") and config.cache_key:
-                self._env_cache[config.cache_key] = env
+            cache_key_value = _getattr_object(config, "cache_key", None)
+            if isinstance(cache_key_value, str) and cache_key_value:
+                self._env_cache[cache_key_value] = env
 
             return env
 
@@ -289,7 +312,7 @@ class RLEnvironmentFactory:
             "macd",
         ]
 
-    def validate_config(self, config: RLEnvironmentConfig) -> dict[str, Any]:
+    def validate_config(self, config: RLEnvironmentConfig) -> RLEnvironmentValidationResult:
         """验证环境配置
 
         Args:
@@ -299,7 +322,7 @@ class RLEnvironmentFactory:
             验证结果
 
         """
-        validation_result: dict[str, Any] = {
+        validation_result: RLEnvironmentValidationResult = {
             "valid": True,
             "errors": [],
             "warnings": [],
@@ -369,14 +392,14 @@ class MockTradingEnv:
         self.logger = logging.getLogger(f"{__name__}.MockTradingEnv")
         self.logger.info("模拟交易环境初始化完成")
 
-    def reset(self) -> tuple[np.ndarray, dict[str, Any]]:
+    def reset(self) -> tuple[np.ndarray, JsonDict]:
         """重置环境"""
         self.current_step = 0
         state = np.zeros(self.config.lookback_window * 5, dtype=np.float32)
-        info: dict[str, Any] = {}
+        info: JsonDict = {}
         return state, info
 
-    def step(self, action: object) -> tuple[np.ndarray, float, bool, bool, dict[str, Any]]:
+    def step(self, action: object) -> tuple[np.ndarray, float, bool, bool, MockTradingStepInfo]:
         """执行动作"""
         self.current_step += 1
 
@@ -391,7 +414,7 @@ class MockTradingEnv:
         terminated = self.current_step >= self.max_steps
         truncated = False
 
-        info = {
+        info: MockTradingStepInfo = {
             "step": self.current_step,
             "portfolio_value": float(getattr(self.config, "initial_capital", 100000.0)),
         }

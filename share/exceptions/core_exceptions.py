@@ -12,16 +12,17 @@
 """
 
 from datetime import datetime
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 def _pop_base_error_kwargs(
     kwargs: dict[str, object],
-) -> tuple[dict[str, Any], str | None, Exception | None]:
+) -> tuple[JsonDict, str | None, Exception | None]:
     context_raw = kwargs.pop("context", None)
     error_code_raw = kwargs.pop("error_code", None)
     cause_raw = kwargs.pop("cause", None)
-    context = dict(context_raw) if isinstance(context_raw, dict) else {}
+    context: JsonDict = dict(context_raw) if isinstance(context_raw, dict) else {}
     error_code = str(error_code_raw) if error_code_raw is not None else None
     cause = cause_raw if isinstance(cause_raw, Exception) else None
     return context, error_code, cause
@@ -37,7 +38,7 @@ class BaseError(Exception):
         self,
         message: str,
         error_code: str | None = None,
-        context: dict[str, Any] | None = None,
+        context: JsonDict | None = None,
         cause: Exception | None = None,
         **metadata: object,
     ):
@@ -65,7 +66,7 @@ class BaseError(Exception):
 
         return " | ".join(parts)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         return {
             "error_type": self.__class__.__name__,
@@ -709,13 +710,13 @@ def create_timeout_error(
 def convert_exception(
     e: Exception,
     error_code: str | None = None,
-    additional_details: dict[str, Any] | None = None,
+    additional_details: JsonDict | None = None,
 ) -> TradingSystemError:
     """将普通异常转换为交易系统异常, 保持统一的异常结构."""
     if isinstance(e, TradingSystemError):
         return e
 
-    context: dict[str, Any] = dict(additional_details or {})
+    context: JsonDict = dict(additional_details or {})
     context["original_exception"] = str(e)
 
     return TradingSystemError(

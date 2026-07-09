@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import importlib
+import sys
 from collections.abc import Callable
 from typing import cast
 
@@ -15,6 +17,42 @@ from .task_defs import DataUpdateTaskType
 
 TaskHandler = Callable[[DataUpdateTask, object], None]
 BusinessTaskExecutor = Callable[[DataUpdateTask, str], bool]
+
+_TRADER_PLAN_EXPORT_IMPORT_MODULES = (
+    "zservices.jobs.data_update_scheduler.context_utils",
+    "zservices.trading.trading_plan_generation_shared",
+    "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_generate",
+    "zservices.trading.trading_plan_generation_service",
+    "zservices.jobs.data_update_scheduler.scheduler_trader_plan_export",
+)
+_TRADER_PLAN_EXPORT_STALE_IMPORT_SYMBOLS = (
+    "CompletedTaskLike",
+    "exec_diag_from_result",
+    "trading_plan_from_result",
+)
+
+
+def _is_trader_plan_export_stale_import(
+    *,
+    exec_fn: BusinessTaskExecutor,
+    exc: ImportError,
+) -> bool:
+    if getattr(exec_fn, "__name__", "") != "_execute_trader_plan_export":
+        return False
+    message = str(exc)
+    if "cannot import name" not in message:
+        return False
+    return any(symbol in message for symbol in _TRADER_PLAN_EXPORT_STALE_IMPORT_SYMBOLS)
+
+
+def _refresh_trader_plan_export_imports() -> None:
+    importlib.invalidate_caches()
+    for module_name in _TRADER_PLAN_EXPORT_IMPORT_MODULES:
+        module = sys.modules.get(module_name)
+        if module is None:
+            importlib.import_module(module_name)
+            continue
+        importlib.reload(module)
 
 
 class SchedulerTaskRegistry:
@@ -40,7 +78,18 @@ class SchedulerTaskRegistry:
                 from zinfra.base.audit import generate_trace_id
 
                 trace_id = generate_trace_id()
-            ok = exec_fn(task, trace_id)
+            try:
+                ok = exec_fn(task, trace_id)
+            except ImportError as exc:
+                if not _is_trader_plan_export_stale_import(exec_fn=exec_fn, exc=exc):
+                    raise
+                _refresh_trader_plan_export_imports()
+                task.metadata["stale_import_recovery"] = {
+                    "status": "retried_after_refresh",
+                    "reason": "trader_plan_export_import_cache_stale",
+                    "original_error": str(exc),
+                }
+                ok = exec_fn(task, trace_id)
             if not ok:
                 raise RuntimeError(task.error_message or f"{exec_fn.__name__} 执行失败")
 

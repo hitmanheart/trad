@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol, SupportsFloat, cast
+from collections.abc import Mapping
+from typing import Protocol, SupportsFloat, cast
 
 import numpy as np
 import pandas as pd
@@ -12,6 +13,8 @@ from share.interfaces import IMarketEnvJudge
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 MARKET_PROBABILITY_NORMALIZATION_EXCEPTIONS = (
     TypeError,
     ValueError,
@@ -29,8 +32,8 @@ READONLY_STRATEGY_EVALUATION_EXCEPTIONS = (
 )
 
 
-def _normalize_market_probability_distribution(value: Any) -> dict[str, float]:
-    if not isinstance(value, dict):
+def _normalize_market_probability_distribution(value: object) -> dict[str, float]:
+    if not isinstance(value, Mapping):
         return {}
     out: dict[str, float] = {}
     for key, item in value.items():
@@ -43,21 +46,38 @@ def _normalize_market_probability_distribution(value: Any) -> dict[str, float]:
     return out
 
 
+def _json_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _json_rows(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [dict(item) for item in value if isinstance(item, Mapping)]
+
+
+def _float_or_zero(value: object) -> float:
+    try:
+        return float(cast(SupportsFloat, value))
+    except READONLY_STRATEGY_EVALUATION_EXCEPTIONS:
+        return 0.0
+
+
 class _StrategyEvaluatorLike(Protocol):
     def evaluate_strategy(
         self,
         strategy_name: str,
         market_data: pd.DataFrame,
-        config: dict[str, Any],
-    ) -> dict[str, Any]: ...
+        config: Mapping[str, object],
+    ) -> JsonDict: ...
 
 
 class _EvolutionaryFrameworkWithAiEvaluation(Protocol):
     def evaluate_ai_strategy(
         self,
         strategy_name: str,
-        backtest_result: dict[str, Any],
-    ) -> dict[str, Any]: ...
+        backtest_result: Mapping[str, object],
+    ) -> JsonDict: ...
 
 
 def _scalar_float(value: object) -> float:
@@ -71,7 +91,7 @@ class StrategySelector:
         self,
         evaluator: _StrategyEvaluatorLike | None = None,
         market_judge: IMarketEnvJudge | None = None,
-        evolutionary_framework: Any | None = None,
+        evolutionary_framework: object | None = None,
     ):
         """初始化策略评估器和选择器
 
@@ -85,8 +105,8 @@ class StrategySelector:
         self.evolutionary_framework = evolutionary_framework
 
         # 策略配置
-        self.strategy_configs: dict[str, dict[str, Any]] = {}
-        self.performance_history: dict[str, list[dict[str, Any]]] = {}
+        self.strategy_configs: dict[str, JsonDict] = {}
+        self.performance_history: dict[str, JsonRows] = {}
         self.selection_criteria = {
             "sharpe_ratio_weight": 0.3,
             "max_drawdown_weight": 0.2,
@@ -101,7 +121,7 @@ class StrategySelector:
     # 轻量级契约实现（不依赖 evaluator/market_judge/evolutionary_framework）
     # =====================================================================
 
-    def evaluate_performance(self, performance_data: pd.DataFrame) -> dict[str, Any]:
+    def evaluate_performance(self, performance_data: pd.DataFrame) -> JsonDict:
         """评估策略表现（契约：返回 dict 且包含关键指标）。"""
         if (
             performance_data is None
@@ -138,7 +158,7 @@ class StrategySelector:
             "drawdown_recovery": drawdown_recovery,
         }
 
-    def assess_risk(self, portfolio_returns: pd.Series) -> dict[str, Any]:
+    def assess_risk(self, portfolio_returns: pd.Series) -> JsonDict:
         """风险评估（契约：包含 var/cvar/volatility/beta/correlation_risk）。"""
         if portfolio_returns is None:
             return {
@@ -193,8 +213,8 @@ class StrategySelector:
         return {str(key): float(value) for key, value in weights.to_dict().items()}
 
     def should_rebalance(
-        self, current_portfolio: dict[str, float], market_conditions: dict[str, Any]
-    ) -> dict[str, Any]:
+        self, current_portfolio: Mapping[str, float], market_conditions: Mapping[str, object]
+    ) -> JsonDict:
         """是否需要再平衡（契约：返回 dict 且包含字段）。"""
         current_portfolio = current_portfolio or {}
         market_conditions = market_conditions or {}
@@ -215,7 +235,7 @@ class StrategySelector:
 
     def rank_strategies(
         self, strategy_metrics: dict[str, dict[str, float]]
-    ) -> list[dict[str, Any]]:
+    ) -> JsonRows:
         """策略排序（契约：返回 list[dict]，包含 strategy/score/rank）。"""
         strategy_metrics = strategy_metrics or {}
         scored: list[tuple[str, float]] = []
@@ -229,7 +249,7 @@ class StrategySelector:
         scored.sort(key=lambda x: x[1], reverse=True)
         return [{"strategy": n, "score": s, "rank": i + 1} for i, (n, s) in enumerate(scored)]
 
-    def analyze_correlations(self, strategy_returns: pd.DataFrame) -> dict[str, Any]:
+    def analyze_correlations(self, strategy_returns: pd.DataFrame) -> JsonDict:
         """相关性分析（契约：返回 dict，含矩阵/分散度/聚类结果）。"""
         if (
             strategy_returns is None
@@ -259,7 +279,7 @@ class StrategySelector:
             "cluster_analysis": {"status": "no_data", "reason": "not_implemented", "clusters": []},
         }
 
-    def detect_market_regime(self, market_data: pd.DataFrame) -> dict[str, Any]:
+    def detect_market_regime(self, market_data: pd.DataFrame) -> JsonDict:
         """市场状态检测（契约：返回 dict，含当前状态/概率/历史/信号）。"""
         if market_data is None or not isinstance(market_data, pd.DataFrame) or market_data.empty:
             return {
@@ -324,7 +344,7 @@ class StrategySelector:
         self,
         strategies: list[str],
         market_data: pd.DataFrame,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """评估多个策略的表现
 
         Args:
@@ -341,7 +361,7 @@ class StrategySelector:
             if not strategies:
                 return {"status": "no_strategies", "results": {}}
 
-            evaluation_results = {}
+            evaluation_results: dict[str, JsonDict] = {}
 
             for strategy_name in strategies:
                 logger.info("开始评估策略: %s", strategy_name)
@@ -374,8 +394,8 @@ class StrategySelector:
         self,
         strategy_name: str,
         market_data: pd.DataFrame,
-        config: dict[str, Any],
-    ) -> dict[str, Any]:
+        config: Mapping[str, object],
+    ) -> JsonDict:
         """评估单个策略"""
         try:
             evaluator, market_judge = self._require_dependencies()
@@ -433,7 +453,7 @@ class StrategySelector:
             logger.error("评估策略 %s 时发生错误: %s", strategy_name, e)
             return {"strategy_name": strategy_name, "error": str(e), "performance_metrics": {}}
 
-    def _calculate_performance_metrics(self, backtest_result: dict[str, Any]) -> dict[str, Any]:
+    def _calculate_performance_metrics(self, backtest_result: Mapping[str, object]) -> JsonDict:
         """计算性能指标"""
         try:
             if "returns" not in backtest_result:
@@ -496,34 +516,35 @@ class StrategySelector:
 
     def _calculate_strategy_rankings(
         self,
-        evaluation_results: dict[str, Any],
-    ) -> list[dict[str, Any]]:
+        evaluation_results: Mapping[str, object],
+    ) -> JsonRows:
         """计算策略排名"""
         try:
-            rankings = []
+            rankings: JsonRows = []
 
             for strategy_name, result in evaluation_results.items():
-                if "performance_metrics" not in result or not result["performance_metrics"]:
+                result_payload = _json_dict(result)
+                metrics = _json_dict(result_payload.get("performance_metrics"))
+                if not metrics:
                     continue
 
-                metrics = result["performance_metrics"]
-
                 # 计算综合得分
-                score = 0
+                score = 0.0
                 score += (
-                    metrics.get("sharpe_ratio", 0) * self.selection_criteria["sharpe_ratio_weight"]
+                    _float_or_zero(metrics.get("sharpe_ratio"))
+                    * self.selection_criteria["sharpe_ratio_weight"]
                 )
-                score += (1 - abs(metrics.get("max_drawdown", 0))) * self.selection_criteria[
+                score += (1 - abs(_float_or_zero(metrics.get("max_drawdown")))) * self.selection_criteria[
                     "max_drawdown_weight"
                 ]
-                score += metrics.get("win_rate", 0) * self.selection_criteria["win_rate_weight"]
+                score += _float_or_zero(metrics.get("win_rate")) * self.selection_criteria["win_rate_weight"]
                 score += (
-                    min(metrics.get("profit_factor", 0), 5)
+                    min(_float_or_zero(metrics.get("profit_factor")), 5)
                     / 5
                     * self.selection_criteria["profit_factor_weight"]
                 )
                 score += (
-                    min(metrics.get("stability_score", 0), 10)
+                    min(_float_or_zero(metrics.get("stability_score")), 10)
                     / 10
                     * self.selection_criteria["stability_weight"]
                 )
@@ -533,7 +554,7 @@ class StrategySelector:
                 )
 
             # 按得分排序
-            rankings.sort(key=lambda x: x["score"], reverse=True)
+            rankings.sort(key=lambda x: _float_or_zero(x.get("score")), reverse=True)
 
             # 添加排名
             for i, ranking in enumerate(rankings):
@@ -550,7 +571,7 @@ class StrategySelector:
         ai_keywords = ["ai", "ml", "neural", "deep", "lstm", "transformer"]
         return any(keyword in strategy_name.lower() for keyword in ai_keywords)
 
-    def _update_performance_history(self, strategy_name: str, result: dict[str, Any]):
+    def _update_performance_history(self, strategy_name: str, result: Mapping[str, object]) -> None:
         """更新策略性能历史"""
         try:
             if strategy_name not in self.performance_history:
@@ -558,9 +579,9 @@ class StrategySelector:
 
             history_entry = {
                 "timestamp": pd.Timestamp.now(),
-                "performance_metrics": result.get("performance_metrics", {}),
-                "market_env_probability_distribution": dict(
-                    result.get("market_env_probability_distribution") or {}
+                "performance_metrics": _json_dict(result.get("performance_metrics")),
+                "market_env_probability_distribution": _normalize_market_probability_distribution(
+                    result.get("market_env_probability_distribution")
                 ),
             }
 
@@ -579,16 +600,16 @@ class StrategySelector:
         self,
         strategies: list[str],
         market_data: pd.DataFrame,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """选择最佳策略"""
         try:
             # 评估所有策略
             evaluation_results = self.evaluate_strategies(strategies, market_data)
 
-            if evaluation_results["status"] != "success":
+            if str(evaluation_results.get("status") or "") != "success":
                 return evaluation_results
 
-            rankings = evaluation_results["rankings"]
+            rankings = _json_rows(evaluation_results.get("rankings"))
 
             if not rankings:
                 return {"status": "no_valid_strategies", "selected_strategy": None}
@@ -608,9 +629,9 @@ class StrategySelector:
             logger.error("选择最佳策略时发生错误: %s", e)
             return {"status": "error", "error": str(e)}
 
-    def update_strategy_config(self, strategy_name: str, config: dict[str, Any]) -> None:
+    def update_strategy_config(self, strategy_name: str, config: Mapping[str, object]) -> None:
         """更新策略配置"""
-        self.strategy_configs[strategy_name] = config
+        self.strategy_configs[strategy_name] = dict(config)
         logger.info("策略 %s 配置已更新", strategy_name)
 
     def update_selection_criteria(self, criteria: dict[str, float]) -> None:
@@ -625,11 +646,11 @@ class StrategySelector:
 
         logger.info("选择标准已更新: %s", self.selection_criteria)
 
-    def get_performance_history(self, strategy_name: str) -> list[dict[str, Any]]:
+    def get_performance_history(self, strategy_name: str) -> JsonRows:
         """获取策略性能历史"""
         return self.performance_history.get(strategy_name, [])
 
-    def get_status(self) -> dict[str, Any]:
+    def get_status(self) -> JsonDict:
         """获取选择器状态"""
         return {
             "selector_name": "StrategySelector",
@@ -644,7 +665,7 @@ class StrategySelector:
 def create_strategy_selector(
     evaluator: _StrategyEvaluatorLike,
     market_judge: IMarketEnvJudge,
-    evolutionary_framework: Any | None = None,
+    evolutionary_framework: object | None = None,
 ) -> StrategySelector:
     """创建策略选择器实例
 

@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 import json as json
+from collections.abc import Iterable  # noqa: F401 - used by rebound service export globals
 from pathlib import Path
 from types import FunctionType
-from typing import Any
+from typing import Protocol
 
 from zservices.governance.manual_review_item_ids import (
     rl_step_c_bounded_transfer_item_id as rl_step_c_bounded_transfer_item_id,
@@ -27,6 +28,12 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
 
 DEFAULT_INPUT_ROOT = Path("runtime_data")
 _RL_STEP_C_SYSTEM_REVIEW_FIELDS = RL_STEP_C_SYSTEM_REVIEW_FIELDS
+
+
+class _ServiceExportModule(Protocol):
+    @property
+    def SERVICE_EXPORT_NAMES(self) -> tuple[str, ...]: ...
+
 
 from zservices.preflight import (
     formal_evidence_summary_core_compacts as _formal_evidence_summary_core_compacts,
@@ -57,7 +64,7 @@ def _bind_service_export(function: FunctionType) -> FunctionType:
     return rebound
 
 
-def _install_service_exports(*modules: Any) -> None:
+def _install_service_exports(*modules: _ServiceExportModule) -> None:
     for module in modules:
         for name in module.SERVICE_EXPORT_NAMES:
             value = getattr(module, name)

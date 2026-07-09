@@ -19,7 +19,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol, SupportsFloat, SupportsIndex, SupportsInt, TypedDict, cast
+from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -60,6 +60,38 @@ from zinfra.logging import get_logger
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.training.lgbm_training_runtime_output_helpers import (
     finalize_ssot_ranker_training_outputs,
+)
+from zservices.training.lgbm_training_runtime_ranker_config import (
+    _base_v2_lgbm_ranker_feature_cols,  # noqa: F401 - legacy test/import surface
+    _build_feature_scope_signature,  # noqa: F401 - legacy test/import surface
+    _build_feature_scope_tracking_by_trader,  # noqa: F401 - legacy test/import surface
+    _build_lgbm_ranker_failure_payload,
+    _build_lgbm_ranker_model_artifact_payload,
+    _build_lgbm_ranker_model_result_payload,
+    _build_lgbm_training_parameter_snapshot,
+    _build_sample_weights_for_ranker,  # noqa: F401 - legacy test/import surface
+    _calc_market_state_multiplier,  # noqa: F401 - legacy test/import surface
+    _calc_time_decay_multiplier,  # noqa: F401 - legacy test/import surface
+    _compute_lgbm_ranker_post_fit_diagnostics,
+    _default_formal_v11_feature_scope_spec_by_trader,
+    _default_lgbm_ranker_feature_cols,  # noqa: F401 - legacy test/import surface
+    _default_lgbm_trader_horizon_days,
+    _emit_lgbm_ranker_progress,
+    _extract_group_market_state,  # noqa: F401 - legacy test/import surface
+    _normalize_feature_scope_items,  # noqa: F401 - legacy test/import surface
+    _normalize_feature_scope_spec_by_trader,  # noqa: F401 - legacy test/import surface
+    _prepare_lgbm_ranker_training_inputs,
+    _RankerDatasetConfigLike,
+    _resolve_anchor_market_state,  # noqa: F401 - legacy test/import surface
+    _resolve_feature_scope_for_lgbm_training,  # noqa: F401 - legacy test/import surface
+    _resolve_feature_scope_plan_for_traders,
+    _resolve_lgbm_ranker_feature_contract,
+    _resolve_lgbm_train_window,
+    _resolve_lgbm_training_profile_id,
+    _run_lgbm_stock_behavior_preflight_if_needed,
+    _safe_market_code,  # noqa: F401 - legacy test/import surface
+    _shift_yyyymm,  # noqa: F401 - legacy test/import surface
+    _yyyymm_to_first_day,  # noqa: F401 - legacy test/import surface
 )
 from zservices.training.lgbm_training_runtime_shared_dataset_helpers import (
     _detect_paired_control_target_traders,
@@ -230,39 +262,6 @@ def _str_list_parts_or_empty(value: object) -> dict[str, list[str]]:
     if isinstance(value, dict):
         return cast(dict[str, list[str]], value)
     return {"train": [], "val": [], "test": []}
-
-
-from zservices.training.lgbm_training_runtime_ranker_config import (
-    _base_v2_lgbm_ranker_feature_cols,  # noqa: F401 - legacy test/import surface
-    _build_feature_scope_signature,  # noqa: F401 - legacy test/import surface
-    _build_feature_scope_tracking_by_trader,  # noqa: F401 - legacy test/import surface
-    _build_lgbm_ranker_failure_payload,
-    _build_lgbm_ranker_model_artifact_payload,
-    _build_lgbm_ranker_model_result_payload,
-    _build_lgbm_training_parameter_snapshot,
-    _build_sample_weights_for_ranker,  # noqa: F401 - legacy test/import surface
-    _calc_market_state_multiplier,  # noqa: F401 - legacy test/import surface
-    _calc_time_decay_multiplier,  # noqa: F401 - legacy test/import surface
-    _compute_lgbm_ranker_post_fit_diagnostics,
-    _default_formal_v11_feature_scope_spec_by_trader,
-    _default_lgbm_ranker_feature_cols,  # noqa: F401 - legacy test/import surface
-    _default_lgbm_trader_horizon_days,
-    _emit_lgbm_ranker_progress,
-    _extract_group_market_state,  # noqa: F401 - legacy test/import surface
-    _normalize_feature_scope_items,  # noqa: F401 - legacy test/import surface
-    _normalize_feature_scope_spec_by_trader,  # noqa: F401 - legacy test/import surface
-    _prepare_lgbm_ranker_training_inputs,
-    _resolve_anchor_market_state,  # noqa: F401 - legacy test/import surface
-    _resolve_feature_scope_for_lgbm_training,  # noqa: F401 - legacy test/import surface
-    _resolve_feature_scope_plan_for_traders,
-    _resolve_lgbm_ranker_feature_contract,
-    _resolve_lgbm_train_window,
-    _resolve_lgbm_training_profile_id,
-    _run_lgbm_stock_behavior_preflight_if_needed,
-    _safe_market_code,  # noqa: F401 - legacy test/import surface
-    _shift_yyyymm,  # noqa: F401 - legacy test/import surface
-    _yyyymm_to_first_day,  # noqa: F401 - legacy test/import surface
-)
 
 
 def _compute_ranker_future_return_diagnostics(
@@ -962,8 +961,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             or f"{STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION}_raw_return_v1_h{horizon_days}"
         )
         label_family = str(label_spec.get("label_family") or "raw_return_v1")
-        label_epsilon = float(label_spec.get("label_epsilon") or risk_adjusted_epsilon)
-        tail_risk_threshold = float(label_spec.get("tail_risk_threshold") or 0.08)
+        label_epsilon = _float_or_default(label_spec.get("label_epsilon"), float(risk_adjusted_epsilon))
+        tail_risk_threshold = _float_or_default(label_spec.get("tail_risk_threshold"), 0.08)
         requires_experimental_label_gate = requires_experimental_multi_horizon_label_gate(label_family)
         if requires_experimental_label_gate and not bool(
             allow_experimental_research_label_families
@@ -1205,7 +1204,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     def _train_one(*, trader_type: str, trader_index: int) -> tuple[JsonDict, JsonDict | None, JsonDict]:
         tt = str(trader_type or "").lower().strip() or "stable"
         spec = _dict_or_empty(trader_runtime_specs.get(tt))
-        cfg = spec.get("cfg")
+        cfg = cast(_RankerDatasetConfigLike, spec.get("cfg"))
         label_version = str(spec.get("label_version") or "")
         label_family = str(spec.get("label_family") or "raw_return_v1")
         label_epsilon = _float_or_default(spec.get("label_epsilon"), float(risk_adjusted_epsilon))
@@ -1300,7 +1299,18 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 "val_group_count": int(len(g_val)),
             }
         )
-        model = LGBMRanker(**cast(Any, _resolve_lgbm_ranker_hyperparams(lgbm_ranker_overrides)))
+        ranker_params = _resolve_lgbm_ranker_hyperparams(lgbm_ranker_overrides)
+        model = LGBMRanker(
+            objective=str(ranker_params.get("objective") or "lambdarank"),
+            n_estimators=_int_or_default(ranker_params.get("n_estimators"), 400),
+            learning_rate=_float_or_default(ranker_params.get("learning_rate"), 0.05),
+            num_leaves=_int_or_default(ranker_params.get("num_leaves"), 63),
+            subsample=_float_or_default(ranker_params.get("subsample"), 0.9),
+            colsample_bytree=_float_or_default(ranker_params.get("colsample_bytree"), 0.9),
+            random_state=_int_or_default(ranker_params.get("random_state"), 42),
+            max_depth=_int_or_default(ranker_params.get("max_depth"), -1),
+            min_child_samples=_int_or_default(ranker_params.get("min_child_samples"), 20),
+        )
         model.fit(
             X_train,
             y_train,

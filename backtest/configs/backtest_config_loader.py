@@ -1,10 +1,13 @@
 import json
 import os
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+from typing import SupportsFloat, SupportsIndex, cast
 
 from config.config_validator import ConfigValidator
 from zinfra.logging import get_logger
+
+JsonDict = dict[str, object]
 
 
 class BacktestConfigLoader:
@@ -18,7 +21,7 @@ class BacktestConfigLoader:
         self.config_validator = ConfigValidator()
         self.default_config_path = os.path.join(self.config_dir, "backtest_config_template.json")
 
-    def load_config(self, config_path: str | None = None) -> dict[str, Any] | None:
+    def load_config(self, config_path: str | None = None) -> JsonDict | None:
         """Load backtest configuration.
 
         Args:
@@ -40,7 +43,7 @@ class BacktestConfigLoader:
         try:
             if config_path is not None:
                 with open(config_path) as f:
-                    config = json.load(f)
+                    raw_config: object = json.load(f)
             else:
                 # Handle the case when config_path is None
                 return None
@@ -49,13 +52,15 @@ class BacktestConfigLoader:
             return None
 
         # Validate configuration
-        if not self._validate_config(config):
+        if not self._validate_config(raw_config):
             self.logger.error("Configuration validation failed")
             return None
+        config = cast(JsonDict, raw_config)
 
         # Ensure output directory exists
-        if "reporting" in config and "output_dir" in config["reporting"]:
-            output_dir = config["reporting"]["output_dir"]
+        reporting = config.get("reporting")
+        if isinstance(reporting, dict) and "output_dir" in reporting:
+            output_dir = reporting["output_dir"]
             os.makedirs(output_dir, exist_ok=True)
 
         return config
@@ -81,6 +86,9 @@ class BacktestConfigLoader:
             return False
 
         backtest_config = config["backtest"]
+        if not isinstance(backtest_config, Mapping):
+            self.logger.error("Backtest configuration must be a dictionary")
+            return False
         required_fields = ["start_date", "end_date", "initial_capital"]
         for field in required_fields:
             if field not in backtest_config:
@@ -98,14 +106,17 @@ class BacktestConfigLoader:
         # Validate risk configuration
         if "risk_management" in config:
             risk_config = config["risk_management"]
-            if "risk_level" in risk_config and not (1 <= risk_config["risk_level"] <= 5):
+            if not isinstance(risk_config, Mapping):
+                self.logger.error("Risk configuration must be a dictionary")
+                return False
+            risk_level = self._float_or_none(risk_config.get("risk_level"))
+            if risk_level is not None and not (1 <= risk_level <= 5):
                 self.logger.error("Risk level must be between 1-5")
                 return False
 
             # Validate position limits
-            if "max_position_per_stock" in risk_config and not (
-                0 < risk_config["max_position_per_stock"] <= 1
-            ):
+            max_position_per_stock = self._float_or_none(risk_config.get("max_position_per_stock"))
+            if max_position_per_stock is not None and not (0 < max_position_per_stock <= 1):
                 self.logger.error(
                     "Maximum position per stock must be between 0-1"
                 )
@@ -114,7 +125,18 @@ class BacktestConfigLoader:
         # Use config validator for more detailed validation
         return self.config_validator.validate_backtest_config(config)
 
-    def save_config(self, config: dict[str, Any], output_path: str) -> bool:
+    @staticmethod
+    def _float_or_none(value: object) -> float | None:
+        try:
+            if value is None or value == "":
+                return None
+            if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+                return None
+            return float(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    def save_config(self, config: Mapping[str, object], output_path: str) -> bool:
         """Save configuration.
 
         Args:
@@ -137,8 +159,8 @@ class BacktestConfigLoader:
     def create_custom_config(
         self,
         base_config_path: str | None = None,
-        **kwargs: Any,
-    ) -> dict[str, Any] | None:
+        **kwargs: object,
+    ) -> JsonDict | None:
         """Create custom configuration.
 
         Args:
@@ -159,7 +181,7 @@ class BacktestConfigLoader:
 
         return base_config
 
-    def _update_config(self, config: dict[str, Any], updates: dict[str, Any]) -> None:
+    def _update_config(self, config: JsonDict, updates: Mapping[str, object]) -> None:
         """Update configuration.
 
         Args:
@@ -168,8 +190,9 @@ class BacktestConfigLoader:
 
         """
         for key, value in updates.items():
-            if isinstance(value, dict) and key in config and isinstance(config[key], dict):
-                self._update_config(config[key], value)
+            current = config.get(key)
+            if isinstance(value, dict) and isinstance(current, dict):
+                self._update_config(cast(JsonDict, current), value)
             else:
                 config[key] = value
 

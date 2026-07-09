@@ -9,7 +9,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable
+from typing import cast
 
 from zservices.preflight.data_readiness_service import ensure_trading_calendar_ready
 from zservices.preflight.local_data_coverage_service import (
@@ -17,12 +18,12 @@ from zservices.preflight.local_data_coverage_service import (
 )
 
 
-def ensure_coverage_readiness(*, kind: str, **kwargs: Any) -> Any:
+def ensure_coverage_readiness(*, kind: str, **kwargs: object) -> object:
     normalized = str(kind or "").strip().lower()
     if normalized == "trading_calendar":
-        return ensure_trading_calendar_ready(**kwargs)
+        return cast(Callable[..., object], ensure_trading_calendar_ready)(**kwargs)
     if normalized == "local_stock_daily_coverage":
-        return ensure_local_stock_daily_covers_trading_day_window(**kwargs)
+        return cast(Callable[..., object], ensure_local_stock_daily_covers_trading_day_window)(**kwargs)
     raise ValueError(f"unsupported_coverage_readiness_kind:{kind}")
 
 

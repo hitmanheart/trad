@@ -7,8 +7,8 @@
 from __future__ import annotations
 
 import inspect
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, cast
 
 import pandas as pd
 import pytest
@@ -32,6 +32,23 @@ def test_sector_date_based_snapshots_use_data_type_contract() -> None:
     assert signature.parameters["data_type"].annotation is DataType
 
 
+def test_fund_index_mixin_public_payload_annotations_are_narrowed() -> None:
+    assert (
+        inspect.signature(UnifiedDataManagerLoadFundIndexMixin.get_fund_data).return_annotation
+        == dict[str, object] | None
+    )
+    assert (
+        inspect.signature(UnifiedDataManagerLoadFundIndexMixin.get_fund_data_batch).return_annotation
+        == dict[str, dict[str, object] | None]
+    )
+    assert (
+        inspect.signature(UnifiedDataManagerLoadFundIndexMixin.load_index_data)
+        .parameters["indicator_configs"]
+        .annotation
+        == list[Mapping[str, object]] | None
+    )
+
+
 def test_unified_data_manager_loads_ths_sector_snapshots(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -44,7 +61,7 @@ def test_unified_data_manager_loads_ths_sector_snapshots(
     from config.path_manager import PathManager
     from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 
-    pm = cast(Any, PathManager)()
+    pm = PathManager()
     raw_root = pm.get_data_dir("raw")
 
     # global_versioned snapshots

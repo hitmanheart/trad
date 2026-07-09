@@ -8,7 +8,7 @@ Date: 2024-12-19
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
+from collections.abc import Mapping
 
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 
@@ -44,7 +44,7 @@ class IDataManagerFactory(ABC):
         base_path: str | None = None,
         cache_dir: str | None = None,
         data_loader: object = None,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         **kwargs: object,
     ) -> IUnifiedDataManager:
         """创建数据管理器实例

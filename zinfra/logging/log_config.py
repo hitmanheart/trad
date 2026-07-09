@@ -13,10 +13,10 @@ import os
 import sys
 import time
 import traceback
+from collections.abc import Mapping
 from dataclasses import dataclass
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from typing import Any
 
 import yaml
 
@@ -41,6 +41,7 @@ DEFAULT_AUDIT_LOG_BACKUP_COUNT = 5
 
 _MANAGED_HANDLER_TAG = "_trad_managed_handler"
 _MANAGED_HANDLER_NAME = "_trad_handler_name"
+JsonDict = dict[str, object]
 
 
 def _ensure_dir(path: Path) -> None:
@@ -52,6 +53,16 @@ def _coerce_level_name(level: str | None) -> str:
     if raw not in {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}:
         return DEFAULT_LOG_LEVEL
     return raw
+
+
+def _config_int(config: Mapping[str, object], key: str, default: int) -> int:
+    value = config.get(key, default)
+    if not isinstance(value, (int, float, str)):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
 
 
 def _mark_managed_handler(handler: logging.Handler, name: str) -> logging.Handler:
@@ -85,7 +96,7 @@ class JsonFormatter(logging.Formatter):
     """结构化 JSON 日志格式化器。"""
 
     def format(self, record: logging.LogRecord) -> str:
-        payload: dict[str, Any] = {
+        payload: JsonDict = {
             "timestamp": self.formatTime(record, datefmt="%Y-%m-%dT%H:%M:%S"),
             "level": record.levelname,
             "logger_name": record.name,
@@ -127,7 +138,7 @@ class LogConfig:
     def configure(
         self,
         config_file: str | Path | None = None,
-        config_dict: dict[str, Any] | None = None,
+        config_dict: Mapping[str, object] | None = None,
         log_level: str | None = None,
         *,
         force: bool = False,
@@ -135,10 +146,10 @@ class LogConfig:
         """配置正式 root logger。"""
         try:
             level_name = _coerce_level_name(log_level)
+            config_values: JsonDict = dict(config_dict) if config_dict is not None else {}
             if config_file:
                 file_config = self._load_config_file(config_file)
-                if isinstance(file_config, dict):
-                    config_dict = {**file_config, **(config_dict or {})}
+                config_values = {**file_config, **config_values}
 
             _ensure_dir(APP_LOG_DIR)
             _ensure_dir(AUDIT_LOG_DIR)
@@ -168,14 +179,15 @@ class LogConfig:
             file_handler = _mark_managed_handler(
                 RotatingFileHandler(
                     APP_LOG_PATH,
-                    maxBytes=int(
-                        (config_dict or {}).get("app_log_max_bytes", DEFAULT_APP_LOG_MAX_BYTES)
+                    maxBytes=_config_int(
+                        config_values,
+                        "app_log_max_bytes",
+                        DEFAULT_APP_LOG_MAX_BYTES,
                     ),
-                    backupCount=int(
-                        (config_dict or {}).get(
-                            "app_log_backup_count",
-                            DEFAULT_APP_LOG_BACKUP_COUNT,
-                        )
+                    backupCount=_config_int(
+                        config_values,
+                        "app_log_backup_count",
+                        DEFAULT_APP_LOG_BACKUP_COUNT,
                     ),
                     encoding="utf-8",
                 ),
@@ -286,10 +298,10 @@ class LogConfig:
             LOGGER.error("添加控制台处理器失败: %s: %s", logger_name, exc)
             return False
 
-    def get_config(self) -> dict[str, Any]:
+    def get_config(self) -> JsonDict:
         return dict(self._default_config)
 
-    def _load_config_file(self, config_file: str | Path) -> dict[str, Any]:
+    def _load_config_file(self, config_file: str | Path) -> JsonDict:
         path = Path(config_file)
         if not path.exists():
             raise ConfigurationError(f"配置文件不存在: {path}")
@@ -297,11 +309,11 @@ class LogConfig:
         if suffix == ".json":
             with open(path, encoding="utf-8") as fh:
                 payload = json.load(fh)
-                return dict(payload) if isinstance(payload, dict) else {}
+                return dict(payload) if isinstance(payload, Mapping) else {}
         if suffix in {".yaml", ".yml"}:
             with open(path, encoding="utf-8") as fh:
                 payload = yaml.safe_load(fh)
-                return dict(payload) if isinstance(payload, dict) else {}
+                return dict(payload) if isinstance(payload, Mapping) else {}
         raise ConfigurationError(f"不支持的配置文件格式: {suffix}")
 
 
@@ -361,7 +373,7 @@ class LoggerService(ILogger):
 
 def configure_logging(
     config_file: str | Path | None = None,
-    config_dict: dict[str, Any] | None = None,
+    config_dict: Mapping[str, object] | None = None,
     log_level: str | None = None,
     *,
     force: bool = False,
@@ -403,7 +415,7 @@ def add_console_handler(
     return _default_log_config.add_console_handler(logger_name, level, formatter)
 
 
-def get_logging_config() -> dict[str, Any]:
+def get_logging_config() -> JsonDict:
     return _default_log_config.get_config()
 
 

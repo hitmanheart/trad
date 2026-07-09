@@ -5,13 +5,14 @@
 import hashlib
 import uuid
 from pathlib import Path
-from typing import Any
 
 from zinfra.base.audit import AuditAction, audit_logger
 from zinfra.logging.log_config import get_logger
 
 # 创建标准logger用于错误日志
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class SymbolDataStatus:
@@ -31,7 +32,7 @@ class SymbolDataStatus:
         self.total_files = total_files
         self.error = error
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         return {
             "success": self.success,
@@ -61,7 +62,7 @@ class UnifiedDataEntry:
         self.file_path = file_path
         self.file_size = file_size
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         return {
             "symbol": self.symbol,
@@ -122,7 +123,7 @@ class UnifiedDataAccessService:
         """
         return self.get_registered_data_types()
 
-    def get_coverage_info(self, data_type: str, symbols: list[str] | None = None) -> dict[str, Any]:
+    def get_coverage_info(self, data_type: str, symbols: list[str] | None = None) -> JsonDict:
         """获取数据覆盖信息
 
         Args:
@@ -139,7 +140,7 @@ class UnifiedDataAccessService:
             "coverage_symbols": 0,
         }
 
-    def get_data_coverage_info(self, data_type: str) -> dict[str, Any]:
+    def get_data_coverage_info(self, data_type: str) -> JsonDict:
         """获取数据覆盖信息
 
         Args:
@@ -181,7 +182,7 @@ class UnifiedDataAccessService:
 
             # 获取消费者信息
             consumers = governance_manager.get_consumers_by_data_type(dt)
-            consumer_info = []
+            consumer_info: JsonRows = []
             for consumer in consumers:
                 requirement = consumer.consumer.data_requirements.get(dt.value)
                 requirement_value = getattr(requirement, "value", None)
@@ -199,7 +200,7 @@ class UnifiedDataAccessService:
                 )
 
             # 构建覆盖信息
-            coverage_info = {
+            coverage_info: JsonDict = {
                 "data_type": data_type,
                 "status": "registered",
                 "api_info": {
@@ -237,7 +238,7 @@ class UnifiedDataAccessService:
                 "error": str(e),
             }
 
-    def initialize_governance_system(self) -> dict[str, Any]:
+    def initialize_governance_system(self) -> JsonDict:
         """初始化数据治理系统
 
         Returns:
@@ -275,22 +276,24 @@ class UnifiedDataAccessService:
                 ]
             )
 
-            result = {
+            consumer_details: JsonRows = [
+                {
+                    "id": c.consumer.consumer_id,
+                    "name": c.consumer.consumer_name,
+                    "type": c.consumer.consumer_type.value,
+                    "data_requirements_count": len(c.consumer.data_requirements),
+                }
+                for c in registered_consumers
+            ]
+
+            result: JsonDict = {
                 "status": "success",
                 "initialized_data_types": len(registered_data_types),
                 "data_types": [dt.value for dt in registered_data_types],
                 "initialized_consumers": len(registered_consumers),
                 "ai_roles": ai_role_count,
                 "system_components": system_component_count,
-                "consumer_details": [
-                    {
-                        "id": c.consumer.consumer_id,
-                        "name": c.consumer.consumer_name,
-                        "type": c.consumer.consumer_type.value,
-                        "data_requirements_count": len(c.consumer.data_requirements),
-                    }
-                    for c in registered_consumers
-                ],
+                "consumer_details": consumer_details,
             }
 
             self.logger.info("数据治理系统初始化完成: %s", result)
@@ -310,7 +313,7 @@ class UnifiedDataAccessService:
                 "error": str(e),
             }
 
-    def get_governance_summary(self) -> dict[str, Any]:
+    def get_governance_summary(self) -> JsonDict:
         """获取数据治理系统概览
 
         Returns:
@@ -359,7 +362,7 @@ class UnifiedDataAccessService:
             # 排序获取Top 5
             top_data_types = sorted(data_type_usage.items(), key=lambda x: x[1], reverse=True)[:5]
 
-            summary = {
+            summary: JsonDict = {
                 "status": "active",
                 "data_types": {
                     "total": len(registered_data_types),

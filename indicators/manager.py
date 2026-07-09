@@ -2,7 +2,7 @@ import importlib
 import inspect
 import logging
 import pkgutil
-from typing import Any
+from collections.abc import Mapping, Sequence
 
 import pandas as pd
 
@@ -19,6 +19,14 @@ INDICATOR_MANAGER_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+IndicatorParams = dict[str, object]
+
+
+def _as_params(value: object) -> IndicatorParams:
+    if not isinstance(value, Mapping):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 class IndicatorManager:
@@ -100,7 +108,7 @@ class IndicatorManager:
     def calculate(
         self,
         data: pd.DataFrame,
-        indicator_configs: list[dict[str, Any]],
+        indicator_configs: Sequence[Mapping[str, object]],
     ) -> pd.DataFrame:
         """Calculates the specified indicators on the given data.
 
@@ -119,8 +127,8 @@ class IndicatorManager:
         """
         df = data.copy()
         for config in indicator_configs:
-            name = config.get("name")
-            params = config.get("params", {})
+            name = str(config.get("name", ""))
+            params = _as_params(config.get("params", {}))
             if not name:
                 continue
             indicator_entry = self.indicators.get(name.lower())

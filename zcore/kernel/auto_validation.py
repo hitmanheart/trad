@@ -12,8 +12,9 @@
 import logging
 import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TypedDict
 
 from share.types.validation_types import ValidationResult
 
@@ -21,6 +22,16 @@ from .contracts import DataContract, ServiceContract
 from .validation_decorators import ContractValidationResult, ValidationConfig
 
 logger = logging.getLogger(__name__)
+
+JsonDict = dict[str, object]
+
+
+class ContractValidationStats(TypedDict):
+    total: int
+    successful: int
+    failed: int
+    avg_time: float
+    last_validation: float | None
 
 
 @dataclass
@@ -35,7 +46,7 @@ class ValidationMetrics:
     min_validation_time: float = float("inf")
 
     # 按契约分组的统计
-    contract_stats: dict[str, dict[str, Any]] = field(default_factory=dict)
+    contract_stats: dict[str, ContractValidationStats] = field(default_factory=dict)
 
     def add_validation_result(self, result: ContractValidationResult) -> None:
         """添加验证结果到统计"""
@@ -156,7 +167,7 @@ class ValidationRegistry:
     def validate_data_with_cache(
         self,
         contract_name: str,
-        data: dict[str, Any],
+        data: Mapping[str, object],
         version: str = "latest",
     ) -> ContractValidationResult:
         """带缓存的数据验证"""
@@ -189,7 +200,7 @@ class ValidationRegistry:
 
         # 执行验证
         start_time = time.time()
-        validation_result = contract.validate_data(data)
+        validation_result = contract.validate_data(dict(data))
         end_time = time.time()
 
         result = ContractValidationResult(
@@ -234,7 +245,7 @@ class ValidationRegistry:
             self._metrics = ValidationMetrics()
         logger.info("验证指标已重置")
 
-    def _generate_cache_key(self, contract: DataContract, data: dict[str, Any]) -> str:
+    def _generate_cache_key(self, contract: DataContract, data: Mapping[str, object]) -> str:
         """生成缓存键"""
         # 简单的哈希策略：契约名称+版本+数据键的排序字符串
         data_keys = sorted(data.keys())
@@ -269,7 +280,7 @@ def register_service_contract(contract: ServiceContract) -> None:
 
 def validate_data(
     contract_name: str,
-    data: dict[str, Any],
+    data: Mapping[str, object],
     version: str = "latest",
     use_cache: bool = True,
 ) -> ContractValidationResult:
@@ -288,7 +299,7 @@ def validate_data(
         )
 
     start_time = time.time()
-    validation_result = contract.validate_data(data)
+    validation_result = contract.validate_data(dict(data))
     end_time = time.time()
 
     return ContractValidationResult(
@@ -301,7 +312,7 @@ def validate_data(
     )
 
 
-def get_validation_metrics() -> dict[str, Any]:
+def get_validation_metrics() -> JsonDict:
     """获取验证指标（字典格式，便于序列化）"""
     metrics = _global_registry.get_metrics()
     return {

@@ -15,7 +15,8 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 from math import erf, sqrt
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 def _try_float(v: object) -> float | None:
@@ -86,7 +87,7 @@ class BayesPosteriorConfig:
     z_lcb: float = 1.28
 
 
-def compute_win_posterior(*, wins: int, losses: int, cfg: BayesPosteriorConfig) -> dict[str, Any]:
+def compute_win_posterior(*, wins: int, losses: int, cfg: BayesPosteriorConfig) -> JsonDict:
     w = int(max(0, int(wins)))
     losses_count = int(max(0, int(losses)))
     a = float(cfg.alpha0) + float(w)
@@ -101,7 +102,7 @@ def compute_win_posterior(*, wins: int, losses: int, cfg: BayesPosteriorConfig) 
     }
 
 
-def compute_edge_posterior(*, edges: Iterable[float], cfg: BayesPosteriorConfig) -> dict[str, Any]:
+def compute_edge_posterior(*, edges: Iterable[float], cfg: BayesPosteriorConfig) -> JsonDict:
     xs = _valid_floats(edges)
     n = int(len(xs))
     m = _mean(xs)

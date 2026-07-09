@@ -6,11 +6,19 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any, SupportsFloat, SupportsIndex
+from collections.abc import Callable, Mapping
+from datetime import date, datetime
+from typing import SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
+
+JsonDict = dict[str, object]
+SymbolEnvGetter = Callable[[str], object]
+ObservationCallback = Callable[..., object]
+MarketObservationViewBuilder = Callable[..., Mapping[str, object]]
+PortfolioFeatureBuilder = Callable[..., object]
+SlotPositionContextBuilder = Callable[..., np.ndarray]
 
 
 def _float_or_zero(value: object) -> float:
@@ -22,6 +30,17 @@ def _float_or_zero(value: object) -> float:
 
 def _mapping_or_empty(value: object) -> Mapping[str, object]:
     return value if isinstance(value, Mapping) else {}
+
+
+def _timestamp_or_none(value: object) -> pd.Timestamp | None:
+    if value is None:
+        return None
+    if not isinstance(value, (str, int, float, date, datetime, np.datetime64, pd.Timestamp)):
+        return None
+    try:
+        return pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def build_slot_position_context_features_from_view(
@@ -68,13 +87,13 @@ def build_slot_position_context_features(
     for_trade: bool,
     positions: dict[str, float],
     avg_costs: dict[str, float],
-    get_or_create_symbol_env_fn: Any,
-    get_step_price_fn: Any,
-    get_step_date_fn: Any,
-    get_sellable_shares_fn: Any,
-    risk_manager: Any,
-    resolve_symbol_risk_threshold_fn: Any,
-    resolve_risk_signal_fn: Any | None = None,
+    get_or_create_symbol_env_fn: SymbolEnvGetter,
+    get_step_price_fn: ObservationCallback,
+    get_step_date_fn: ObservationCallback,
+    get_sellable_shares_fn: ObservationCallback,
+    risk_manager: object,
+    resolve_symbol_risk_threshold_fn: ObservationCallback,
+    resolve_risk_signal_fn: ObservationCallback | None = None,
     slot_position_context_feature_count: int,
 ) -> np.ndarray:
     sym = str(symbol)
@@ -82,13 +101,15 @@ def build_slot_position_context_features(
     if shares <= 0.0:
         return np.zeros(int(slot_position_context_feature_count), dtype=np.float32)
     env = get_or_create_symbol_env_fn(sym)
-    current_price = get_step_price_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade))
+    current_price = _float_or_zero(get_step_price_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade)))
     current_date = get_step_date_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade))
     if current_price <= 0.0:
         return np.zeros(int(slot_position_context_feature_count), dtype=np.float32)
-    sellable_shares = get_sellable_shares_fn(
-        symbol=sym,
-        current_date=pd.Timestamp(current_date) if current_date is not None else None,
+    sellable_shares = _float_or_zero(
+        get_sellable_shares_fn(
+            symbol=sym,
+            current_date=_timestamp_or_none(current_date),
+        )
     )
     locked_shares = float(max(0.0, shares - sellable_shares))
     pv = float(max(0.0, float(total_portfolio_value or 0.0)))
@@ -113,28 +134,32 @@ def build_slot_position_context_features(
             if callable(resolve_risk_signal_fn)
             else None
         )
-        if isinstance(resolved_signal, dict):
+        if isinstance(resolved_signal, Mapping):
             signal = str(resolved_signal.get("signal") or "hold")
             risk_pressure_semantics = str(resolved_signal.get("risk_pressure_semantics") or "")
         elif str(resolved_signal or "").strip():
             signal = str(resolved_signal or "hold")
         if not signal:
             signal = "hold"
-        env_risk_params = dict(getattr(env, "risk_params", {}) or {})
-        stop_loss_threshold = resolve_symbol_risk_threshold_fn(
-            symbol=str(sym),
-            env_risk_params=env_risk_params,
-            key="stop_loss_threshold",
-            default=0.06,
+        env_risk_params = _mapping_or_empty(getattr(env, "risk_params", {}))
+        stop_loss_threshold = _float_or_zero(
+            resolve_symbol_risk_threshold_fn(
+                symbol=str(sym),
+                env_risk_params=dict(env_risk_params),
+                key="stop_loss_threshold",
+                default=0.06,
+            )
         )
         take_profit_threshold = (
             0.0
             if str(risk_pressure_semantics) == "formal_trading_policy_v1"
-            else resolve_symbol_risk_threshold_fn(
-                symbol=str(sym),
-                env_risk_params=env_risk_params,
-                key="take_profit_threshold",
-                default=0.15,
+            else _float_or_zero(
+                resolve_symbol_risk_threshold_fn(
+                    symbol=str(sym),
+                    env_risk_params=dict(env_risk_params),
+                    key="take_profit_threshold",
+                    default=0.15,
+                )
             )
         )
         if stop_loss_threshold > 0.0:
@@ -162,7 +187,7 @@ def build_slot_position_context_features(
 def build_symbol_block(
     *,
     symbol: str,
-    env: Any,
+    env: object,
     current_step: int,
     cash: float,
     total_portfolio_value: float,
@@ -170,8 +195,8 @@ def build_symbol_block(
     market_state_cache: dict[tuple[str, int], np.ndarray],
     window_size: int,
     symbol_to_df: dict[str, pd.DataFrame],
-    get_symbol_env_fundamental_values_fn: Any,
-    build_symbol_market_observation_view_fn: Any,
+    get_symbol_env_fundamental_values_fn: ObservationCallback,
+    build_symbol_market_observation_view_fn: MarketObservationViewBuilder,
     diagnostic_exceptions: tuple[type[BaseException], ...],
     enable_sector_features: bool,
     enable_sector_weak_moneyflow_features: bool,
@@ -184,12 +209,12 @@ def build_symbol_block(
     enable_stock_behavior_features: bool,
     enable_distribution_risk_candidate_features: bool,
     state_standardization_mode: str,
-    extract_runtime_risk_meta_from_env_fn: Any,
-    build_portfolio_observation_features_fn: Any,
-    build_slot_position_context_features_from_view_fn: Any,
-    build_slot_position_context_features_fn: Any,
+    extract_runtime_risk_meta_from_env_fn: ObservationCallback,
+    build_portfolio_observation_features_fn: PortfolioFeatureBuilder,
+    build_slot_position_context_features_from_view_fn: SlotPositionContextBuilder,
+    build_slot_position_context_features_fn: SlotPositionContextBuilder,
     positions: dict[str, float],
-    get_step_price_fn: Any,
+    get_step_price_fn: ObservationCallback,
 ) -> np.ndarray:
     cache_key = (str(symbol), int(max(0, current_step)))
     market_state = market_state_cache.get(cache_key)
@@ -224,7 +249,7 @@ def build_symbol_block(
     close0 = (
         _float_or_zero(view.get("current_price"))
         if view
-        else float(get_step_price_fn(env=env, current_step=int(current_step), for_trade=False))
+        else _float_or_zero(get_step_price_fn(env=env, current_step=int(current_step), for_trade=False))
     )
     shares = _float_or_zero(view.get("shares")) if view else float(positions.get(str(symbol), 0.0) or 0.0)
     runtime_risk_meta = (

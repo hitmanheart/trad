@@ -11,11 +11,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, cast
 
 from zservices.governance.manual_review_ack_service import (
     acknowledge as _acknowledge,
@@ -31,7 +30,9 @@ from zservices.governance.manual_review_item_ids import (
     stock_selector_quality_repair_item_id,
 )
 
-_summarize_d1d2_evidence_chain_issues: Callable[[dict[str, Any]], dict[str, Any]] | None
+JsonDict = dict[str, object]
+
+_summarize_d1d2_evidence_chain_issues: Callable[[Mapping[str, object]], Mapping[str, object]] | None
 try:
     from zservices.preflight.readout.index_service import (
         summarize_d1d2_evidence_chain_issues as _summarize_d1d2_evidence_chain_issues,
@@ -102,12 +103,14 @@ def _clean_string_list(raw: object) -> list[str]:
     return [str(item).strip() for item in raw if str(item).strip()]
 
 
-def _dict_or_empty(raw: object) -> dict[str, Any]:
-    return cast("dict[str, Any]", raw) if isinstance(raw, dict) else {}
+def _dict_or_empty(raw: object) -> JsonDict:
+    if isinstance(raw, Mapping):
+        return {str(key): item for key, item in raw.items()}
+    return {}
 
 
-def _list_or_empty(raw: object) -> list[Any]:
-    return raw if isinstance(raw, list) else []
+def _list_or_empty(raw: object) -> list[object]:
+    return list(raw) if isinstance(raw, list) else []
 
 
 def _int_or_zero(raw: object) -> int:
@@ -131,7 +134,7 @@ def _int_or_zero(raw: object) -> int:
         return 0
 
 
-def _summarize_backtest_validity_for_review(backtest_validity: dict[str, Any]) -> str:
+def _summarize_backtest_validity_for_review(backtest_validity: Mapping[str, object]) -> str:
     if not backtest_validity:
         return ""
     if not bool(backtest_validity.get("manual_review_required")):
@@ -150,7 +153,7 @@ def _summarize_backtest_validity_for_review(backtest_validity: dict[str, Any]) -
     return "；".join(parts)
 
 
-def _promotion_backtest_validity_review_line(payload: dict[str, Any]) -> str:
+def _promotion_backtest_validity_review_line(payload: Mapping[str, object]) -> str:
     execution_sanity = _dict_or_empty(payload.get("execution_sanity"))
     by_trader = _dict_or_empty(execution_sanity.get("by_trader"))
     lines: list[str] = []
@@ -185,19 +188,19 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _append_jsonl(path: Path, payload: dict[str, Any]) -> None:
+def _append_jsonl(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(payload, ensure_ascii=False) + "\n")
 
 
-def _read_json(path: Path) -> dict[str, Any] | None:
+def _read_json(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
         raw = path.read_text(encoding="utf-8")
         obj = json.loads(raw) if raw.strip() else None
-        return obj if isinstance(obj, dict) else None
+        return _dict_or_empty(obj) if isinstance(obj, dict) else None
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError):
         return None
 
@@ -212,7 +215,7 @@ def _safe_mtime_iso(path: Path) -> str | None:
         return None
 
 
-def _load_ack() -> dict[str, Any]:
+def _load_ack() -> JsonDict:
     obj = _read_json(MANUAL_REVIEW_ACK_PATH) or {}
     if not isinstance(obj, dict):
         return {"version": 1, "ack": {}}
@@ -237,7 +240,7 @@ def format_ack_status_caption(*, acked: bool, ack_at: str | None = None) -> str:
     return base + (f"（ack_at={ts}）" if ts else "")
 
 
-def get_ack_info(*, item_id: str) -> dict[str, Any] | None:
+def get_ack_info(*, item_id: str) -> JsonDict | None:
     """Best-effort ack detail for UI display (facts-only; no behavior changes)."""
     try:
         obj = _load_ack()
@@ -245,7 +248,7 @@ def get_ack_info(*, item_id: str) -> dict[str, Any] | None:
         if not isinstance(ack, dict):
             return None
         ent = ack.get(str(item_id))
-        return dict(ent) if isinstance(ent, dict) else None
+        return _dict_or_empty(ent) if isinstance(ent, dict) else None
     except (OSError, TypeError, ValueError):
         return None
 
@@ -582,7 +585,7 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
     return items
 
 
-def _summarize_team_seat_feedback_snapshot(payload: dict[str, Any] | None) -> str:
+def _summarize_team_seat_feedback_snapshot(payload: Mapping[str, object] | None) -> str:
     obj = payload if isinstance(payload, dict) else {}
     inputs = _dict_or_empty(obj.get("inputs"))
     trader_evidence_window_end = _dict_or_empty(inputs.get("trader_evidence_window_end"))
@@ -617,7 +620,7 @@ def _summarize_team_seat_feedback_snapshot(payload: dict[str, Any] | None) -> st
 
 
 
-def _summarize_phase25_profitability_snapshot(payload: dict[str, Any] | None) -> str:
+def _summarize_phase25_profitability_snapshot(payload: Mapping[str, object] | None) -> str:
     obj = payload if isinstance(payload, dict) else {}
     inputs = _dict_or_empty(obj.get("inputs"))
     plan_diag = _dict_or_empty(inputs.get("plan_diagnostics_window_end"))

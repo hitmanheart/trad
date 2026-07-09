@@ -10,15 +10,12 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import Protocol, cast
 
 import pandas as pd
-
-if TYPE_CHECKING:
-    from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
 ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
     ImportError,
@@ -32,6 +29,19 @@ ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
 )
 
 JsonDict = dict[str, object]
+
+
+class _OfflineEvalWeightConfigLike(Protocol):
+    enable_offline_eval_weights: bool
+    offline_eval_report_path: str
+    offline_eval_horizon: int
+    offline_eval_max_staleness_trading_days: int
+    offline_eval_min_evidence_quality: float
+    offline_eval_min_data_quality: float
+    offline_eval_min_plan_coverage: float
+    offline_eval_max_low_quality_traders: int
+    offline_eval_weight_ema_alpha: float
+    offline_eval_weight_max_delta_per_update: float
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -54,7 +64,7 @@ def _as_yyyymmdd(v: object) -> str:
 
 def _load_trader_weights_from_offline_eval(
     *,
-    cfg: TradingPlanGenerationConfig,
+    cfg: _OfflineEvalWeightConfigLike,
     trader_types: list[str],
     as_of_date: str,
     market_env_trader_suggestions: Mapping[str, object] | None = None,
@@ -313,36 +323,41 @@ def _load_trader_weights_from_offline_eval(
 
     def _clone_cfg_with_offline_eval_report_path(
         *,
-        cfg: TradingPlanGenerationConfig,
+        cfg: _OfflineEvalWeightConfigLike,
         offline_eval_report_path: str,
-    ) -> Any:
+    ) -> _OfflineEvalWeightConfigLike:
         try:
             from dataclasses import replace
 
-            return replace(cfg, offline_eval_report_path=str(offline_eval_report_path))
+            replace_config: Callable[..., object] = replace
+            cloned = replace_config(cfg, offline_eval_report_path=str(offline_eval_report_path))
+            return cast(_OfflineEvalWeightConfigLike, cloned)
         except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
             pass
 
         class _ConfigProxy:
+            enable_offline_eval_weights: bool
             offline_eval_report_path: str
-
-            pass
+            offline_eval_horizon: int
+            offline_eval_max_staleness_trading_days: int
+            offline_eval_min_evidence_quality: float
+            offline_eval_min_data_quality: float
+            offline_eval_min_plan_coverage: float
+            offline_eval_max_low_quality_traders: int
+            offline_eval_weight_ema_alpha: float
+            offline_eval_weight_max_delta_per_update: float
 
         proxy = _ConfigProxy()
-        for name in dir(cfg):
-            if name.startswith("_"):
-                continue
-            try:
-                value = getattr(cfg, name)
-            except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
-                continue
-            if callable(value):
-                continue
-            try:
-                setattr(proxy, name, value)
-            except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS:
-                continue
+        proxy.enable_offline_eval_weights = bool(cfg.enable_offline_eval_weights)
         proxy.offline_eval_report_path = str(offline_eval_report_path)
+        proxy.offline_eval_horizon = int(cfg.offline_eval_horizon)
+        proxy.offline_eval_max_staleness_trading_days = int(cfg.offline_eval_max_staleness_trading_days)
+        proxy.offline_eval_min_evidence_quality = float(cfg.offline_eval_min_evidence_quality)
+        proxy.offline_eval_min_data_quality = float(cfg.offline_eval_min_data_quality)
+        proxy.offline_eval_min_plan_coverage = float(cfg.offline_eval_min_plan_coverage)
+        proxy.offline_eval_max_low_quality_traders = int(cfg.offline_eval_max_low_quality_traders)
+        proxy.offline_eval_weight_ema_alpha = float(cfg.offline_eval_weight_ema_alpha)
+        proxy.offline_eval_weight_max_delta_per_update = float(cfg.offline_eval_weight_max_delta_per_update)
         return proxy
 
     def _find_research_current_incumbents_fair25d_report(*, primary_reason: str) -> JsonDict | None:

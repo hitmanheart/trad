@@ -4,7 +4,8 @@ import logging
 import threading
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
 
 CATALOG_REFRESH_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -50,9 +51,9 @@ class CatalogRefreshService:
         self._stop_event = threading.Event()
         self._lock = threading.Lock()
         self._tasks: list[RefreshTask] = []
-        self._metrics: dict[str, Any] = {}
+        self._metrics: JsonDict = {}
 
-    def get_test_config(self) -> dict[str, Any]:
+    def get_test_config(self) -> JsonDict:
         """返回测试模式配置"""
         return {
             "test_mode": True,
@@ -85,12 +86,12 @@ class CatalogRefreshService:
         with self._lock:
             return self._tasks[-limit:]
 
-    def get_metrics(self) -> dict[str, Any]:
+    def get_metrics(self) -> JsonDict:
         """获取服务指标"""
         with self._lock:
             return self._metrics
 
-    def _refresh_loop(self):
+    def _refresh_loop(self) -> None:
         """刷新循环"""
         while not self._stop_event.is_set():
             try:
@@ -102,6 +103,6 @@ class CatalogRefreshService:
                 # 记录错误但继续运行
                 self.logger.warning("刷新错误: %s", e)
 
-    def _perform_refresh(self):
+    def _perform_refresh(self) -> None:
         """执行刷新操作"""
         # 实现具体的刷新逻辑

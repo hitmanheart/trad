@@ -676,7 +676,7 @@ def _safe_to_dict(df: pd.DataFrame) -> list[dict[str, object]]:
         return []
     try:
         records = df.to_dict("records")
-        # 确保返回类型为 list[dict[str, Any]]
+        # 确保返回类型为 list[dict[str, object]]
         return [{str(k): v for k, v in record.items()} for record in records]
     except RL_ENHANCED_DF_TO_DICT_EXCEPTIONS as e:
         logger.warning("DataFrame转换失败: %s", e)

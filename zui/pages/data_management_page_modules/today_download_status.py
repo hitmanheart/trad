@@ -14,6 +14,12 @@ from zinfra.logging import get_logger
 
 _module_logger = get_logger(__name__)
 
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
 
 def _get_today_download_status() -> dict:
     """获取今日下载状态
@@ -48,12 +54,13 @@ def _get_today_download_status() -> dict:
         # 优先查找运行中的任务
         for task in today_tasks:
             if task.get("status") == "running":
+                metadata = _dict_or_empty(task.get("metadata"))
                 return {
                     "status": "running",
                     "task_id": str(task["_id"]),
                     "progress": task.get("progress", 0),
                     "current_step": task.get("current_step", "处理中..."),
-                    "total_gaps": task.get("metadata", {}).get("total_gaps"),
+                    "total_gaps": metadata.get("total_gaps"),
                     "started_at": task.get("started_at"),
                 }
 
@@ -73,7 +80,7 @@ def _get_today_download_status() -> dict:
                     "status": "completed",
                     "task_id": str(task["_id"]),
                     "completed_at": completed_at,
-                    "total_gaps": task.get("metadata", {}).get("total_gaps"),
+                    "total_gaps": _dict_or_empty(task.get("metadata")).get("total_gaps"),
                     "duration_minutes": duration_minutes,
                 }
 
@@ -83,7 +90,7 @@ def _get_today_download_status() -> dict:
                 return {
                     "status": "pending",
                     "task_id": str(task["_id"]),
-                    "total_gaps": task.get("metadata", {}).get("total_gaps"),
+                    "total_gaps": _dict_or_empty(task.get("metadata")).get("total_gaps"),
                 }
 
         # 如果有任务但都是其他状态（比如failed/cancelled）

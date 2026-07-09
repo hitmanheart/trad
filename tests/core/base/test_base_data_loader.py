@@ -11,9 +11,9 @@
 import logging
 import tempfile
 import unittest
+from collections.abc import Mapping
 from inspect import Parameter, signature
 from pathlib import Path
-from typing import Any
 from unittest.mock import Mock, patch
 
 import pandas as pd
@@ -73,7 +73,7 @@ class TestBaseDataLoader(unittest.TestCase):
     def setUp(self) -> None:
         """测试前准备"""
         self.temp_dir = tempfile.mkdtemp()
-        self.config: dict[str, Any] = {
+        self.config: dict[str, object] = {
             "cache_dir": self.temp_dir,
             "cache_enabled": True,
             "cache_ttl_hours": 24,
@@ -101,15 +101,33 @@ class TestBaseDataLoader(unittest.TestCase):
     def test_base_data_loader_keeps_object_payload_contract(self) -> None:
         """测试开放加载值契约不会退回 Any"""
         init_sig = signature(BaseDataLoader.__init__)
+        config_property = vars(BaseDataLoader)["config"]
+        self.assertIsInstance(config_property, property)
+        assert isinstance(config_property, property)
+        config_getter = config_property.fget
+        assert config_getter is not None
+        config_sig = signature(config_getter)
+        get_info_sig = signature(BaseDataLoader.get_info)
+        update_config_sig = signature(BaseDataLoader.update_config)
+        health_check_sig = signature(BaseDataLoader.health_check)
+        default_config_sig = signature(BaseDataLoader._get_default_config)
         load_sig = signature(BaseDataLoader.load)
         load_data_sig = signature(BaseDataLoader.load_data)
         load_from_source_sig = signature(BaseDataLoader._load_from_source)
         initialize_sig = signature(BaseDataLoader.initialize)
+        config_type = dict[str, object]
+        mapping_type = Mapping[str, object]
 
         self.assertEqual(init_sig.parameters["args"].kind, Parameter.VAR_POSITIONAL)
         self.assertIs(init_sig.parameters["args"].annotation, object)
+        self.assertEqual(init_sig.parameters["config"].annotation, mapping_type | None)
         self.assertEqual(init_sig.parameters["_kwargs"].kind, Parameter.VAR_KEYWORD)
         self.assertIs(init_sig.parameters["_kwargs"].annotation, object)
+        self.assertEqual(config_sig.return_annotation, config_type)
+        self.assertEqual(get_info_sig.return_annotation, config_type)
+        self.assertEqual(update_config_sig.parameters["config"].annotation, mapping_type)
+        self.assertEqual(health_check_sig.return_annotation, config_type)
+        self.assertEqual(default_config_sig.return_annotation, config_type)
         self.assertIs(load_sig.parameters["kwargs"].annotation, object)
         self.assertIs(load_sig.return_annotation, object)
         self.assertIs(load_data_sig.parameters["kwargs"].annotation, object)

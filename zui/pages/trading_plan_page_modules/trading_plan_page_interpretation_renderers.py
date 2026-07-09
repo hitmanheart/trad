@@ -8,10 +8,16 @@
 
 from __future__ import annotations
 
-from typing import Any, SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex
 
 import pandas as pd
 import streamlit as st
+
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
 def _to_float_or_none(value: object) -> float | None:
@@ -44,7 +50,7 @@ def _status_text(value: object) -> str:
     return mapping.get(key, str(value or "-"))
 
 
-def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
+def _render_market_env_interpretation(*, market_env: JsonDict) -> None:
     """市场环境解读：把 facts-only 证据变成"人能看懂"的解释。
 
     约束：
@@ -66,10 +72,8 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
 
     idx = str(market_env.get("index_symbol") or "").strip() or "-"
     rows = market_env.get("input_rows")
-    try:
-        rows_s = str(int(rows)) if rows is not None else "-"
-    except (TypeError, ValueError, OverflowError):
-        rows_s = "-"
+    rows_value = _to_float_or_none(rows)
+    rows_s = str(int(rows_value)) if rows_value is not None else "-"
 
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("模型置信度", f"{confidence:.0%}" if isinstance(confidence, float) else "-")
@@ -138,7 +142,7 @@ def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
             st.json(evidence)
 
 
-def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, Any]) -> None:
+def _render_local_market_data_preflight_interpretation(*, preflight: JsonDict) -> None:
     """本地行情覆盖预检解读：把 facts-only 证据变成"人能看懂"的解释。
 
     约束：
@@ -168,11 +172,11 @@ def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, A
         st.caption("状态：成功（本地 SSOT 覆盖满足计划生成/回放的最小要求；允许小幅可解释降级剔除）。")
 
     excluded_raw = preflight.get("excluded")
-    excluded: dict[str, Any] = excluded_raw if isinstance(excluded_raw, dict) else {}
+    excluded = _dict_or_empty(excluded_raw)
     pre_raw = preflight.get("preflight")
-    pre: dict[str, Any] = pre_raw if isinstance(pre_raw, dict) else {}
+    pre = _dict_or_empty(pre_raw)
     pfe_raw = preflight.get("preflight_error")
-    pfe: dict[str, Any] = pfe_raw if isinstance(pfe_raw, dict) else {}
+    pfe = _dict_or_empty(pfe_raw)
 
     c1, c2, c3, c4 = st.columns(4)
     with c1:
@@ -207,7 +211,7 @@ def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, A
             st.json(pfe)
 
     artifacts_raw = preflight.get("artifacts")
-    artifacts: dict[str, Any] = artifacts_raw if isinstance(artifacts_raw, dict) else {}
+    artifacts = _dict_or_empty(artifacts_raw)
     last_path = str(artifacts.get("last") or "").strip()
     if last_path:
         st.caption(f"预检 SSOT 落盘：`{last_path}`（失败也会写，便于排障）")

@@ -5,7 +5,6 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 from uuid import uuid4
 
 
@@ -23,7 +22,7 @@ class AuditFields:
     trace_id: str = field(default_factory=lambda: str(uuid4()))
     user_id: str | None = None
     operation: str | None = None
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -37,6 +36,6 @@ class StatusFields:
 @dataclass
 class MetricsFields:
     """指标字段"""
-    metrics: dict[str, Any] = field(default_factory=dict)
+    metrics: dict[str, object] = field(default_factory=dict)
     performance_data: dict[str, float] = field(default_factory=dict)
     counters: dict[str, int] = field(default_factory=dict)

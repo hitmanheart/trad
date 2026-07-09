@@ -22,13 +22,15 @@ import importlib.util
 import json
 import os
 import uuid
+from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol, SupportsFloat, SupportsIndex, cast
+from typing import Protocol, SupportsFloat, SupportsIndex, cast
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 import streamlit as st
+from pandas.io.formats.style import Styler
 
 from share.types import TradingActionType
 from zinfra.logging import get_logger
@@ -53,6 +55,8 @@ TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class _TradingPlanMarketEnvJudge(Protocol):
@@ -72,22 +76,30 @@ class _TradingPlanMarketEnvJudge(Protocol):
     def get_environment_features(self, data: pd.DataFrame, window: int = 20) -> dict[str, float]: ...
 
 
-def _as_dict(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+class _AccountLedgerLike(Protocol):
+    def append_event(self, event: Mapping[str, object]) -> None: ...
 
 
-def _as_list(value: object) -> list[Any]:
+class _StylerApplyMap(Protocol):
+    def __call__(self, func: Callable[[object], str], *, subset: list[str]) -> Styler: ...
+
+
+def _as_dict(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
 
 
 @st.cache_data(show_spinner=False, max_entries=32)
-def _load_workflow_plan_json_cached(path: str, mtime_ns: int, size: int) -> dict[str, Any] | None:
+def _load_workflow_plan_json_cached(path: str, mtime_ns: int, size: int) -> JsonDict | None:
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
-    return raw if isinstance(raw, dict) else None
+    return _as_dict(raw) if isinstance(raw, dict) else None
 
 
-def _as_dict_rows(value: object) -> list[dict[str, Any]]:
-    return [item for item in _as_list(value) if isinstance(item, dict)]
+def _as_dict_rows(value: object) -> JsonRows:
+    return [_as_dict(item) for item in _as_list(value) if isinstance(item, dict)]
 
 
 def _as_str_dict_rows(value: object) -> list[dict[str, str]]:
@@ -160,7 +172,7 @@ def _build_trading_account_reset_auth_proof(
     return hmac.new(str(secret).encode("utf-8"), raw, hashlib.sha256).hexdigest()
 
 
-def _load_data_update_task_history(task_id: str) -> dict[str, Any] | None:
+def _load_data_update_task_history(task_id: str) -> JsonDict | None:
     tid = str(task_id or "").strip()
     if not tid:
         return None
@@ -175,7 +187,7 @@ def _load_data_update_task_history(task_id: str) -> dict[str, Any] | None:
     return _try_read_json_dict(history_dir / f"{tid}.json")
 
 
-def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
+def _try_read_json_dict(path: Path) -> JsonDict | None:
     # Delegation shim to keep import surface stable while shrinking this file.
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
         _try_read_json_dict as _impl,
@@ -184,7 +196,7 @@ def _try_read_json_dict(path: Path) -> dict[str, Any] | None:
     return _impl(path)
 
 
-def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
+def _load_latest_stock_selection_snapshot() -> JsonDict | None:
     """读取最近一次 stock_selection_by_trader 的落盘事实（只读）。"""
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
         _load_latest_stock_selection_snapshot as _impl,
@@ -193,7 +205,7 @@ def _load_latest_stock_selection_snapshot() -> dict[str, Any] | None:
     return _impl()
 
 
-def _load_stock_selection_snapshot_for_date(as_of_date: str) -> dict[str, Any] | None:
+def _load_stock_selection_snapshot_for_date(as_of_date: str) -> JsonDict | None:
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
         _load_stock_selection_snapshot_for_date as _impl,
     )
@@ -217,7 +229,7 @@ def _lookup_stock_name_for_ui(symbol: object, name_map: dict[str, str] | None) -
     return _impl(symbol, name_map)
 
 
-def _load_trade_gate_pre_execution_snapshot() -> dict[str, Any] | None:
+def _load_trade_gate_pre_execution_snapshot() -> JsonDict | None:
     """Read latest TradeGate pre-execution snapshot (facts-only)."""
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
         _load_trade_gate_pre_execution_snapshot as _impl,
@@ -226,7 +238,7 @@ def _load_trade_gate_pre_execution_snapshot() -> dict[str, Any] | None:
     return _impl()
 
 
-def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     """读取长期记忆快照（优先同日 history，其次 latest；只读）。"""
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
         _load_review_memory_snapshot as _impl,
@@ -235,7 +247,7 @@ def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> dict[str, 
     return _impl(as_of_date=as_of_date)
 
 
-def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     """读取策略质量摘要（优先同日 history，其次 latest；只读）。"""
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
         _load_strategy_quality_snapshot as _impl,
@@ -244,7 +256,7 @@ def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> dict[st
     return _impl(as_of_date=as_of_date)
 
 
-def _load_distribution_plan_adjustment_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_distribution_plan_adjustment_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     """读取盘前修订 latest/history（优先同日 history，其次 latest；只读）。"""
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
         _load_distribution_plan_adjustment_snapshot as _impl,
@@ -253,7 +265,7 @@ def _load_distribution_plan_adjustment_snapshot(*, as_of_date: str | None = None
     return _impl(as_of_date=as_of_date)
 
 
-def _load_distribution_t_track_formal_pre_review_snapshot(*, as_of_date: str | None = None) -> dict[str, Any] | None:
+def _load_distribution_t_track_formal_pre_review_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     """读取 T轨 formal pre-review latest/history（优先同日 history，其次 latest；只读）。"""
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
         _load_distribution_t_track_formal_pre_review_snapshot as _impl,
@@ -262,11 +274,11 @@ def _load_distribution_t_track_formal_pre_review_snapshot(*, as_of_date: str | N
     return _impl(as_of_date=as_of_date)
 
 
-def _format_trading_plan_warning_line(item: dict[str, Any]) -> str:
+def _format_trading_plan_warning_line(item: JsonDict) -> str:
     summary_text = str(item.get("summary") or "暂无摘要")
     scope = str(item.get("scope") or "scope=unknown")
     source_lane = str(item.get("source_lane") or "unknown")
-    hit_count = int(item.get("hit_count") or 0)
+    hit_count = _int_or_default(item.get("hit_count"))
     last_hit_date = str(item.get("last_hit_date") or "")
     research_candidate = bool(item.get("research_candidate"))
     return (
@@ -296,7 +308,7 @@ def _build_cognitive_lane_priority_line(priority_order: list[str]) -> str:
     return "- 经验优先级：正式真实(real) > 纸面验证(paper) > 历史回放(backfill/replay，研究候选)"
 
 
-def _build_trading_plan_experience_display(full_plan: dict[str, Any]) -> dict[str, Any]:
+def _build_trading_plan_experience_display(full_plan: JsonDict) -> JsonDict:
     warnings = _as_list(full_plan.get("active_experience_warnings"))
     strategy_quality = _as_dict(full_plan.get("strategy_quality"))
     summary = _as_dict(strategy_quality.get("summary"))
@@ -324,7 +336,7 @@ def _build_trading_plan_experience_display(full_plan: dict[str, Any]) -> dict[st
     }
 
 
-def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+def _market_env_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     """将 diagnostics.market_env（SSOT证据）转换为交易计划页的展示口径。
 
     关键语义：
@@ -338,7 +350,7 @@ def _market_env_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> 
     return _impl(diagnostics)
 
 
-def _render_market_env_interpretation(*, market_env: dict[str, Any]) -> None:
+def _render_market_env_interpretation(*, market_env: JsonDict) -> None:
     """市场环境解读：把 facts-only 证据变成"人能看懂"的解释。
 
     约束：
@@ -456,7 +468,7 @@ def _resolve_today_workflow_plan_source_dir(
     return _impl(plan_root=plan_root, today_str=today_str)
 
 
-def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = None) -> dict[str, Any]:
+def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = None) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _build_today_workflow_plan_status as _impl,
     )
@@ -467,8 +479,8 @@ def _build_today_workflow_plan_status(*, plan_root: Path, today: date | None = N
 def _build_distribution_plan_adjustment_readout(
     *,
     plan_date: str,
-    payload: dict[str, Any] | None,
-) -> dict[str, Any]:
+    payload: JsonDict | None,
+) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _build_distribution_plan_adjustment_readout as _impl,
     )
@@ -479,8 +491,8 @@ def _build_distribution_plan_adjustment_readout(
 def _build_distribution_t_track_formal_pre_review_readout(
     *,
     plan_date: str,
-    payload: dict[str, Any] | None,
-) -> dict[str, Any]:
+    payload: JsonDict | None,
+) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _build_distribution_t_track_formal_pre_review_readout as _impl,
     )
@@ -614,7 +626,7 @@ def _humanize_t_track_review_status(value: object) -> str:
     return mapping.get(key, _display_text_or_dash(value))
 
 
-def _load_current_holdings_readout() -> dict[str, Any]:
+def _load_current_holdings_readout() -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _load_current_holdings_readout as _impl,
     )
@@ -622,7 +634,7 @@ def _load_current_holdings_readout() -> dict[str, Any]:
     return _impl()
 
 
-def _load_account_snapshot_summary_readout() -> dict[str, Any]:
+def _load_account_snapshot_summary_readout() -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _load_account_snapshot_summary_readout as _impl,
     )
@@ -630,7 +642,7 @@ def _load_account_snapshot_summary_readout() -> dict[str, Any]:
     return _impl()
 
 
-def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, Any]]:
+def _build_final_plan_summary_rows(full_plan: JsonDict) -> JsonRows:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _build_final_plan_summary_rows as _impl,
     )
@@ -638,12 +650,24 @@ def _build_final_plan_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, 
     return _impl(full_plan)
 
 
-def _build_executable_order_summary_rows(full_plan: dict[str, Any]) -> list[dict[str, Any]]:
+def _build_executable_order_summary_rows(full_plan: JsonDict) -> JsonRows:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _build_executable_order_summary_rows as _impl,
     )
 
     return _impl(full_plan)
+
+
+def _plan_stock_selection_as_of_date(full_plan: JsonDict) -> str:
+    source = _as_dict(full_plan.get("_source"))
+    plan_metadata = _as_dict(full_plan.get("plan_metadata"))
+    return str(
+        full_plan.get("source_as_of_date")
+        or full_plan.get("date")
+        or source.get("as_of_date")
+        or plan_metadata.get("as_of_date")
+        or ""
+    ).strip()
 
 
 def _humanize_team_weight_source_mode(value: object) -> str:
@@ -670,15 +694,15 @@ def _humanize_arbitration_reason(value: object) -> str:
 
 
 def _build_trader_weight_rows(
-    weights_raw: dict[str, Any],
+    weights_raw: JsonDict,
     *,
-    performance_by_trader: dict[str, Any] | None = None,
-) -> list[dict[str, Any]]:
+    performance_by_trader: JsonDict | None = None,
+) -> JsonRows:
     performance = performance_by_trader if isinstance(performance_by_trader, dict) else {}
-    rows: list[dict[str, Any]] = []
+    rows: JsonRows = []
     for trader in _EXPECTED_TRADER_TYPES:
         weight = _to_float_or_none(weights_raw.get(trader))
-        row = {
+        row: JsonDict = {
             "Trader": _humanize_trader_label(trader),
             "权重": _format_ratio_metric(weight),
             "原始值": round(float(weight), 6) if weight is not None else None,
@@ -702,7 +726,7 @@ def _build_trader_weight_rows(
     return rows
 
 
-def _style_training_alert_rows(rows: list[dict[str, Any]]) -> Any:
+def _style_training_alert_rows(rows: JsonRows) -> pd.DataFrame | Styler:
     df = pd.DataFrame(rows)
     if df.empty or "训练提醒" not in df.columns:
         return df
@@ -713,7 +737,13 @@ def _style_training_alert_rows(rows: list[dict[str, Any]]) -> Any:
     styler = df.style
     if hasattr(styler, "map"):
         return styler.map(_style_alert, subset=["训练提醒"])
-    return styler.applymap(_style_alert, subset=["训练提醒"])
+    applymap = getattr(styler, "applymap", None)
+    if callable(applymap):
+        return cast(_StylerApplyMap, applymap)(
+            _style_alert,
+            subset=["训练提醒"],
+        )
+    return styler
 
 
 def _trader_type_sort_index(value: object) -> tuple[int, str]:
@@ -724,17 +754,18 @@ def _trader_type_sort_index(value: object) -> tuple[int, str]:
         return (len(_EXPECTED_TRADER_TYPES), key)
 
 
-def _sort_rows_by_trader_type(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _sort_rows_by_trader_type(rows: JsonRows) -> JsonRows:
     return sorted(rows, key=lambda row: _trader_type_sort_index(row.get("owner_trader")))
 
 
-def _style_action_order_rows(rows: list[dict[str, Any]]) -> Any:
+def _style_action_order_rows(rows: JsonRows) -> pd.DataFrame | Styler:
     df = pd.DataFrame(rows)
-    if df.empty or "动作" not in df.columns:
+    action_column = "计划动作" if "计划动作" in df.columns else "动作"
+    if df.empty or action_column not in df.columns:
         return df
 
     def _row_style(row: pd.Series) -> list[str]:
-        action = str(row.get("动作") or "").strip().upper()
+        action = str(row.get(action_column) or "").strip().upper()
         if any(marker in action for marker in ("买", "增", "NEW", "ADD", "BUY")):
             style = "color: #dc2626; font-weight: 700;"
         elif any(marker in action for marker in ("卖", "减", "清仓", "退出", "REDUCE", "CLEAR", "SELL")):
@@ -759,9 +790,9 @@ def _humanize_fair25d_evidence_source(value: object) -> str:
 
 def _extract_plan_team_gate_weights(
     *,
-    team_gate: dict[str, Any],
-    arbitration: dict[str, Any],
-) -> dict[str, Any]:
+    team_gate: JsonDict,
+    arbitration: JsonDict,
+) -> JsonDict:
     weights_raw = team_gate.get("weights_by_trader")
     if isinstance(weights_raw, dict) and weights_raw:
         return weights_raw
@@ -771,7 +802,7 @@ def _extract_plan_team_gate_weights(
     return {}
 
 
-def _load_fair25d_performance_from_report(report_path: str) -> dict[str, Any]:
+def _load_fair25d_performance_from_report(report_path: str) -> JsonDict:
     path_text = str(report_path or "").strip()
     if not path_text:
         return {}
@@ -779,7 +810,7 @@ def _load_fair25d_performance_from_report(report_path: str) -> dict[str, Any]:
     if not isinstance(payload, dict) or not payload:
         return {}
     results = _as_dict(payload.get("results"))
-    by_trader: dict[str, Any] = {}
+    by_trader: JsonDict = {}
     window_start = ""
     window_end = str(payload.get("window_end") or "")
     for trader in _EXPECTED_TRADER_TYPES:
@@ -815,7 +846,7 @@ def _load_fair25d_performance_from_report(report_path: str) -> dict[str, Any]:
     }
 
 
-def _load_latest_arbitration_weight_snapshot() -> dict[str, Any]:
+def _load_latest_arbitration_weight_snapshot() -> JsonDict:
     payload = _try_read_json_dict(Path("runtime_data") / "trading_plan_arbitration_weights_last.json")
     if not isinstance(payload, dict) or not payload:
         return {}
@@ -840,7 +871,7 @@ def _load_latest_arbitration_weight_snapshot() -> dict[str, Any]:
     }
 
 
-def _weights_differ(left: dict[str, Any], right: dict[str, Any]) -> bool:
+def _weights_differ(left: JsonDict, right: JsonDict) -> bool:
     for trader in _EXPECTED_TRADER_TYPES:
         left_value = _to_float_or_none(left.get(trader))
         right_value = _to_float_or_none(right.get(trader))
@@ -851,7 +882,7 @@ def _weights_differ(left: dict[str, Any], right: dict[str, Any]) -> bool:
     return False
 
 
-def _build_team_gate_weight_strategy_readout(full_plan: dict[str, Any]) -> dict[str, Any]:
+def _build_team_gate_weight_strategy_readout(full_plan: JsonDict) -> JsonDict:
     diagnostics = _as_dict(full_plan.get("diagnostics"))
     team_gate = _as_dict(diagnostics.get("team_gate"))
     arbitration = _as_dict(diagnostics.get("arbitration_weights"))
@@ -887,7 +918,7 @@ def _build_team_gate_weight_strategy_readout(full_plan: dict[str, Any]) -> dict[
     if original_weights:
         try:
             top_key, top_value = max(
-                ((str(k), float(v or 0.0)) for k, v in original_weights.items()),
+                ((str(k), _float_or_zero(v)) for k, v in original_weights.items()),
                 key=lambda item: item[1],
             )
             original_top = f"{_humanize_trader_label(top_key)} {_format_ratio_metric(top_value)}"
@@ -938,8 +969,8 @@ def _build_same_day_plan_file_row(
     plan_date: str,
     file_name: str,
     path: Path,
-    raw_plan: dict[str, Any],
-) -> dict[str, Any]:
+    raw_plan: JsonDict,
+) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _build_same_day_plan_file_row as _impl,
     )
@@ -947,7 +978,7 @@ def _build_same_day_plan_file_row(
     return _impl(plan_date=plan_date, file_name=file_name, path=path, raw_plan=raw_plan)
 
 
-def _build_signal_target_map(raw_plan: dict[str, Any] | None) -> dict[str, float]:
+def _build_signal_target_map(raw_plan: JsonDict | None) -> dict[str, float]:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _build_signal_target_map as _impl,
     )
@@ -955,7 +986,7 @@ def _build_signal_target_map(raw_plan: dict[str, Any] | None) -> dict[str, float
     return _impl(raw_plan)
 
 
-def _fingerprint_jsonable_plan(raw_plan: dict[str, Any] | None) -> str | None:
+def _fingerprint_jsonable_plan(raw_plan: JsonDict | None) -> str | None:
     if not isinstance(raw_plan, dict):
         return None
     try:
@@ -966,8 +997,8 @@ def _fingerprint_jsonable_plan(raw_plan: dict[str, Any] | None) -> str | None:
 
 
 def _resolve_same_day_compare_baseline_plan(
-    raw_by_role: dict[str, dict[str, Any]],
-) -> tuple[dict[str, Any] | None, str]:
+    raw_by_role: dict[str, JsonDict],
+) -> tuple[JsonDict | None, str]:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _resolve_same_day_compare_baseline_plan as _impl,
     )
@@ -977,10 +1008,10 @@ def _resolve_same_day_compare_baseline_plan(
 
 def _build_computed_signal_diff_rows(
     *,
-    baseline_plan: dict[str, Any] | None,
-    final_plan: dict[str, Any] | None,
+    baseline_plan: JsonDict | None,
+    final_plan: JsonDict | None,
     compare_target_label: str = "final",
-) -> list[dict[str, Any]]:
+) -> JsonRows:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _build_computed_signal_diff_rows as _impl,
     )
@@ -996,8 +1027,8 @@ def _build_same_day_workflow_plan_compare_readout(
     *,
     plan_root: Path,
     plan_date: str,
-    adjustment_payload: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    adjustment_payload: JsonDict | None = None,
+) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _build_same_day_workflow_plan_compare_readout as _impl,
     )
@@ -1009,7 +1040,7 @@ def _build_same_day_workflow_plan_compare_readout(
     )
 
 
-def _format_readonly_source_caption(payload: dict[str, Any], *, label: str) -> str:
+def _format_readonly_source_caption(payload: JsonDict, *, label: str) -> str:
     source_date = (
         payload.get("source_trade_date")
         or payload.get("as_of_date")
@@ -1027,7 +1058,7 @@ def _format_readonly_source_caption(payload: dict[str, Any], *, label: str) -> s
     )
 
 
-def _load_market_breadth_crosscheck_for_display() -> dict[str, Any]:
+def _load_market_breadth_crosscheck_for_display() -> JsonDict:
     for path in (
         Path("runtime_data") / "trading_plan_brief_last.json",
         Path("runtime_data") / "market_breadth_daily_last.json",
@@ -1064,7 +1095,7 @@ def _load_market_breadth_crosscheck_for_display() -> dict[str, Any]:
     return {}
 
 
-def _load_stable_env_shadow_summary_for_display() -> dict[str, Any]:
+def _load_stable_env_shadow_summary_for_display() -> JsonDict:
     for path in (
         Path("runtime_data") / "trading_plan_brief_last.json",
         Path("runtime_data") / "weekly_governance_review_last.json",
@@ -1087,7 +1118,7 @@ def _load_stable_env_shadow_summary_for_display() -> dict[str, Any]:
     return {}
 
 
-def _load_sector_env_validation_for_display() -> dict[str, Any]:
+def _load_sector_env_validation_for_display() -> JsonDict:
     path = Path("runtime_data") / "sector_env_validation_last.json"
     payload = _try_read_json_dict(path)
     if not isinstance(payload, dict):
@@ -1098,7 +1129,7 @@ def _load_sector_env_validation_for_display() -> dict[str, Any]:
     return out
 
 
-def _build_sector_env_status_readout(sector_env_validation: dict[str, Any] | None) -> dict[str, Any]:
+def _build_sector_env_status_readout(sector_env_validation: JsonDict | None) -> JsonDict:
     payload = sector_env_validation if isinstance(sector_env_validation, dict) else {}
     summary = _as_dict(payload.get("summary"))
     resonance = _as_dict(payload.get("resonance_shadow_summary"))
@@ -1122,7 +1153,7 @@ def _build_sector_env_status_readout(sector_env_validation: dict[str, Any] | Non
     }
 
 
-def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+def _trading_policy_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
         _trading_policy_display_from_diagnostics as _impl,
     )
@@ -1130,7 +1161,7 @@ def _trading_policy_display_from_diagnostics(diagnostics: dict[str, Any] | None)
     return _impl(diagnostics)
 
 
-def _local_market_data_preflight_display_from_diagnostics(diagnostics: dict[str, Any] | None) -> dict[str, Any]:
+def _local_market_data_preflight_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
         _local_market_data_preflight_display_from_diagnostics as _impl,
     )
@@ -1138,7 +1169,7 @@ def _local_market_data_preflight_display_from_diagnostics(diagnostics: dict[str,
     return _impl(diagnostics)
 
 
-def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, Any]) -> None:
+def _render_local_market_data_preflight_interpretation(*, preflight: JsonDict) -> None:
     """本地行情覆盖预检解读：把 facts-only 证据变成"人能看懂"的解释。
 
     约束：
@@ -1155,9 +1186,9 @@ def _render_local_market_data_preflight_interpretation(*, preflight: dict[str, A
 def _build_view_plan_from_raw_plan(
     *,
     as_of_date: str,
-    raw_plan: dict[str, Any],
+    raw_plan: JsonDict,
     plan_path: str | None,
-) -> dict[str, Any]:
+) -> JsonDict:
     """将 production 落盘计划（正式入口或历史兼容文件）包装成 UI 展示模型。"""
     from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
         _build_view_plan_from_raw_plan as _impl,
@@ -1174,7 +1205,7 @@ def _resolve_next_trading_day_for_display(as_of_date: str) -> str:
     return _impl(as_of_date)
 
 
-def _build_trader_raw_plan_compare_view(full_plan: dict[str, Any]) -> dict[str, Any]:
+def _build_trader_raw_plan_compare_view(full_plan: JsonDict) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_view_models import (
         _build_trader_raw_plan_compare_view as _impl,
     )
@@ -1186,7 +1217,7 @@ def _build_formal_plan_status_for_as_of_date(
     *,
     plan_root: Path,
     as_of_date: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
         _build_formal_plan_status_for_as_of_date as _impl,
     )
@@ -1194,7 +1225,7 @@ def _build_formal_plan_status_for_as_of_date(
     return _impl(plan_root=plan_root, as_of_date=as_of_date)
 
 
-def export_trading_plan_as_csv(full_plan: dict[str, Any]) -> str:
+def export_trading_plan_as_csv(full_plan: JsonDict) -> str:
     from zui.pages.trading_plan_page_modules.trading_plan_page_exporters import (
         export_trading_plan_as_csv as _impl,
     )
@@ -1210,7 +1241,7 @@ def _get_learning_intent_source_labels() -> dict[str, str]:
     return dict(_labels)
 
 
-def _humanize_position_sizing_mode(value: object, *, formal_boundary: dict[str, Any] | None = None) -> str:
+def _humanize_position_sizing_mode(value: object, *, formal_boundary: JsonDict | None = None) -> str:
     result = _call_trading_plan_evidence_renderer(
         "_humanize_position_sizing_mode",
         value,
@@ -1219,7 +1250,7 @@ def _humanize_position_sizing_mode(value: object, *, formal_boundary: dict[str, 
     return result if isinstance(result, str) else str(result or "")
 
 
-def _refresh_view_plan_if_stale(view_plan: dict[str, Any]) -> dict[str, Any]:
+def _refresh_view_plan_if_stale(view_plan: JsonDict) -> JsonDict:
     """对 session 中旧的 current_plan 做一次轻量刷新，避免继续展示空 portfolio。"""
     if not isinstance(view_plan, dict):
         return view_plan
@@ -1256,38 +1287,38 @@ def _call_trading_plan_seat_state_readout(name: str, /, *args: object, **kwargs:
     return getattr(_mod, name)(*args, **kwargs)
 
 
-def _build_d1_observation_contract_brief(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_d1_observation_contract_brief(diagnostics: JsonDict | None) -> JsonDict | None:
     result = _call_trading_plan_evidence_renderer("_build_d1_observation_contract_brief", diagnostics)
     return result if isinstance(result, dict) else None
 
 
-def _build_signal_observation_brief(row: dict[str, Any] | None) -> str:
+def _build_signal_observation_brief(row: JsonDict | None) -> str:
     result = _call_trading_plan_evidence_renderer("_build_signal_observation_brief", row)
     return result if isinstance(result, str) else str(result or "")
 
 
-def _build_team_seat_risk_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_team_seat_risk_readout(diagnostics: JsonDict | None) -> JsonDict | None:
     result = _call_trading_plan_evidence_renderer("_build_team_seat_risk_readout", diagnostics)
     return result if isinstance(result, dict) else None
 
 
-def _build_trader_team_seat_feedback_rows(diagnostics: dict[str, Any] | None) -> list[dict[str, Any]]:
+def _build_trader_team_seat_feedback_rows(diagnostics: JsonDict | None) -> JsonRows:
     result = _call_trading_plan_evidence_renderer("_build_trader_team_seat_feedback_rows", diagnostics)
     return _as_dict_rows(result)
 
 
-def _build_seat_state_snapshot_readout(evidence: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_seat_state_snapshot_readout(evidence: JsonDict | None) -> JsonDict | None:
     result = _call_trading_plan_evidence_renderer("_build_seat_state_snapshot_readout", evidence)
     return result if isinstance(result, dict) else None
 
 
 def _build_opening_overview_readout(
     *,
-    full_plan: dict[str, Any],
-    market_breadth_crosscheck: dict[str, Any] | None = None,
-    stable_env_shadow: dict[str, Any] | None = None,
-    sector_env_validation: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    full_plan: JsonDict,
+    market_breadth_crosscheck: JsonDict | None = None,
+    stable_env_shadow: JsonDict | None = None,
+    sector_env_validation: JsonDict | None = None,
+) -> JsonDict:
     """Build the default-visible pre-open readout from existing read-only facts."""
     payload = full_plan if isinstance(full_plan, dict) else {}
     diagnostics = _as_dict(payload.get("diagnostics"))
@@ -1380,10 +1411,10 @@ def _build_opening_overview_readout(
 
 def _build_explicit_sell_readout(
     *,
-    signals: list[dict[str, Any]] | None,
-    diagnostics: dict[str, Any] | None,
-    orders: list[dict[str, Any]] | None,
-) -> dict[str, Any] | None:
+    signals: JsonRows | None,
+    diagnostics: JsonDict | None,
+    orders: JsonRows | None,
+) -> JsonDict | None:
     result = _call_trading_plan_evidence_renderer(
         "_build_explicit_sell_readout",
         signals=signals,
@@ -1395,10 +1426,10 @@ def _build_explicit_sell_readout(
 
 def _build_reduce_readout(
     *,
-    signals: list[dict[str, Any]] | None,
-    diagnostics: dict[str, Any] | None,
-    orders: list[dict[str, Any]] | None,
-) -> dict[str, Any] | None:
+    signals: JsonRows | None,
+    diagnostics: JsonDict | None,
+    orders: JsonRows | None,
+) -> JsonDict | None:
     result = _call_trading_plan_evidence_renderer(
         "_build_reduce_readout",
         signals=signals,
@@ -1442,7 +1473,7 @@ def _humanize_reduce_execution_reason(
 
 
 def _humanize_override_reason_counts(
-    reason_counts: dict[str, Any] | None,
+    reason_counts: JsonDict | None,
 ) -> tuple[dict[str, int], str]:
     result = _call_trading_plan_evidence_renderer("_humanize_override_reason_counts", reason_counts)
     if not isinstance(result, tuple) or len(result) != 2:
@@ -1465,27 +1496,27 @@ def _sell_readout_scope_caption() -> str:
     return result if isinstance(result, str) else str(result or "")
 
 
-def _build_learned_fields_verify_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_learned_fields_verify_readout(diagnostics: JsonDict | None) -> JsonDict | None:
     result = _call_trading_plan_evidence_renderer("_build_learned_fields_verify_readout", diagnostics)
     return result if isinstance(result, dict) else None
 
 
-def _build_phase25_verify_readout(diagnostics: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_phase25_verify_readout(diagnostics: JsonDict | None) -> JsonDict | None:
     result = _call_trading_plan_evidence_renderer("_build_phase25_verify_readout", diagnostics)
     return result if isinstance(result, dict) else None
 
 
-def _build_position_sizing_reason_sheet(full_plan: dict[str, Any] | None) -> dict[str, Any]:
+def _build_position_sizing_reason_sheet(full_plan: JsonDict | None) -> JsonDict:
     result = _call_trading_plan_evidence_renderer("_build_position_sizing_reason_sheet", full_plan)
     return result if isinstance(result, dict) else {}
 
 
-def _build_h2_soft_gate_ui_readout(full_plan: dict[str, Any] | None) -> dict[str, Any] | None:
+def _build_h2_soft_gate_ui_readout(full_plan: JsonDict | None) -> JsonDict | None:
     result = _call_trading_plan_evidence_renderer("_build_h2_soft_gate_ui_readout", full_plan)
     return result if isinstance(result, dict) else None
 
 
-def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tuple[str, ...]) -> None:
+def render_plan_evidence(*, full_plan: JsonDict, expected_trader_types: tuple[str, ...]) -> None:
     _call_trading_plan_evidence_renderer(
         "render_plan_evidence",
         full_plan=full_plan,
@@ -1495,8 +1526,8 @@ def render_plan_evidence(*, full_plan: dict[str, Any], expected_trader_types: tu
 
 def _build_single_trader_seat_state_action_readout(
     trader_name: str,
-    row: dict[str, Any] | None,
-) -> dict[str, Any]:
+    row: JsonDict | None,
+) -> JsonDict:
     result = _call_trading_plan_seat_state_readout(
         "_build_single_trader_seat_state_action_readout",
         trader_name,
@@ -1506,56 +1537,56 @@ def _build_single_trader_seat_state_action_readout(
 
 
 def _build_team_trader_seat_state_action_rows(
-    window_by_trader: dict[str, Any] | None,
-) -> list[dict[str, Any]]:
+    window_by_trader: JsonDict | None,
+) -> JsonRows:
     result = _call_trading_plan_seat_state_readout("_build_team_trader_seat_state_action_rows", window_by_trader)
     return _as_dict_rows(result)
 
 
-def _build_team_trader_held_add_summary_line(action_rows: list[dict[str, Any]] | None) -> str:
+def _build_team_trader_held_add_summary_line(action_rows: JsonRows | None) -> str:
     result = _call_trading_plan_seat_state_readout("_build_team_trader_held_add_summary_line", action_rows)
     return result if isinstance(result, str) else str(result or "")
 
 
 def _build_team_trader_seat_state_action_evidence_rows(
-    action_rows: list[dict[str, Any]] | None,
+    action_rows: JsonRows | None,
 ) -> list[dict[str, str]]:
     result = _call_trading_plan_seat_state_readout("_build_team_trader_seat_state_action_evidence_rows", action_rows)
     return _as_str_dict_rows(result)
 
 
 def _build_team_trader_held_reasoning_comparison_rows(
-    action_rows: list[dict[str, Any]] | None,
+    action_rows: JsonRows | None,
 ) -> list[dict[str, str]]:
     result = _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_comparison_rows", action_rows)
     return _as_str_dict_rows(result)
 
 
 def _build_team_trader_held_reasoning_comparison_summary_line(
-    rows: list[dict[str, Any]] | None,
+    rows: JsonRows | None,
 ) -> str:
     result = _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_comparison_summary_line", rows)
     return result if isinstance(result, str) else str(result or "")
 
 
 def _build_team_trader_held_reasoning_alert_summary_line(
-    rows: list[dict[str, Any]] | None,
+    rows: JsonRows | None,
 ) -> str:
     result = _call_trading_plan_seat_state_readout("_build_team_trader_held_reasoning_alert_summary_line", rows)
     return result if isinstance(result, str) else str(result or "")
 
 
-def _build_signal_held_snapshot_brief(row: dict[str, Any] | None) -> str:
+def _build_signal_held_snapshot_brief(row: JsonDict | None) -> str:
     result = _call_trading_plan_seat_state_readout("_build_signal_held_snapshot_brief", row)
     return result if isinstance(result, str) else str(result or "")
 
 
-def _build_order_policy_scope_readout(orders: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+def _build_order_policy_scope_readout(orders: JsonRows | None) -> JsonDict | None:
     result = _call_trading_plan_evidence_renderer("_build_order_policy_scope_readout", orders)
     return result if isinstance(result, dict) else None
 
 
-def _build_signal_top_line(row: dict[str, Any] | None) -> str:
+def _build_signal_top_line(row: JsonDict | None) -> str:
     result = _call_trading_plan_evidence_renderer("_build_signal_top_line", row)
     return result if isinstance(result, str) else str(result or "")
 
@@ -1578,7 +1609,7 @@ class TradingPlanPage(ZBasePage):
         # 延迟初始化服务
         self._services_initialized = False
         self._market_env_judge: _TradingPlanMarketEnvJudge | None = None
-        self._workflow_plan_cache: dict[tuple[str, int, int], dict[str, Any]] = {}
+        self._workflow_plan_cache: dict[tuple[str, int, int], JsonDict] = {}
 
     def _init_services(self):
         """延迟初始化服务
@@ -1715,12 +1746,13 @@ class TradingPlanPage(ZBasePage):
         self._render_today_workflow_plan_status(today=datetime.now().date())
 
         from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            as_streamlit_like,
             render_distribution_t_track_manual_entry_panel,
             render_paper_lane_status_panel,
         )
 
         render_paper_lane_status_panel(
-            st=st,
+            st=as_streamlit_like(st),
             paper_auto_evolution_payload=_try_read_json_dict(
                 Path("runtime_data") / "paper_active" / "paper_auto_evolution_last.json"
             )
@@ -1745,7 +1777,7 @@ class TradingPlanPage(ZBasePage):
 
         # 生成计划按钮
         render_distribution_t_track_manual_entry_panel(
-            st=st,
+            st=as_streamlit_like(st),
             plan_date=plan_date,
             humanize_distribution_usage_boundary=_humanize_distribution_usage_boundary,
             humanize_t_track_review_status=_humanize_t_track_review_status,
@@ -1775,7 +1807,7 @@ class TradingPlanPage(ZBasePage):
             st.subheader("📊 当前计划")
             self._render_plan(st.session_state["current_plan"])
 
-    def _render_portfolio_input(self) -> dict[str, Any]:
+    def _render_portfolio_input(self) -> JsonDict:
         """展示/管理账户资金 SSOT（PaperTrading 模拟盘）。
 
         关键语义（长期方案，避免"100000 假资金"误导）：
@@ -1804,7 +1836,7 @@ class TradingPlanPage(ZBasePage):
         snap_updated_at = str(summary.get("updated_at") or "")
         status = str(summary.get("status") or "missing").strip().lower()
         reasons = _as_list(snap.get("reasons"))
-        position_count = int(summary.get("position_count") or 0)
+        position_count = _int_or_default(summary.get("position_count"))
 
         c1, c2, c3, c4, c5 = st.columns(5)
         with c1:
@@ -1839,7 +1871,7 @@ class TradingPlanPage(ZBasePage):
         with st.expander("正式账户操作（SSOT：出入金 / 正式账户重置）", expanded=False):
             epoch_path = Path("runtime_data") / "accounting" / "account_epoch.json"
             epoch = _try_read_json_dict(epoch_path) or {}
-            epoch_initial = float(epoch.get("initial_capital") or 100000.0)
+            epoch_initial = _float_or_none(epoch.get("initial_capital")) or 100000.0
             reset_password_secret = _read_trading_account_reset_password()
 
             st.info(
@@ -1965,11 +1997,7 @@ class TradingPlanPage(ZBasePage):
                             "resolved": receipt.get("resolved") if isinstance(receipt, dict) else None,
                         }
                     )
-                    created_task_ids = (
-                        receipt.get("created_task_ids")
-                        if isinstance(receipt, dict) and isinstance(receipt.get("created_task_ids"), list)
-                        else []
-                    )
+                    created_task_ids = _as_list(receipt.get("created_task_ids")) if isinstance(receipt, dict) else []
                     reset_task_id = str(created_task_ids[0] if created_task_ids else "").strip()
                     if reset_task_id:
                         task_history = _load_data_update_task_history(reset_task_id)
@@ -2043,7 +2071,7 @@ class TradingPlanPage(ZBasePage):
                         except ImportError as exc:
                             raise RuntimeError(f"account_ledger_import_error:{exc}") from exc
 
-                        ledger = AccountLedger()
+                        ledger = cast(_AccountLedgerLike, AccountLedger())
                         ledger.append_event(
                             {
                                 "event_id": uuid.uuid4().hex,
@@ -2059,11 +2087,11 @@ class TradingPlanPage(ZBasePage):
 
         # Return a display-only portfolio dict; production plan sizing uses scheduler/account_config.
         try:
-            total_value = float(snap.get("current_portfolio_value") or 0.0)
+            total_value = _float_or_zero(snap.get("current_portfolio_value"))
         except (TypeError, ValueError, OverflowError):
             total_value = 0.0
         try:
-            available_cash = float(snap.get("cash") or 0.0)
+            available_cash = _float_or_zero(snap.get("cash"))
         except (TypeError, ValueError, OverflowError):
             available_cash = 0.0
         position_value = max(total_value - available_cash, 0.0)
@@ -2082,11 +2110,12 @@ class TradingPlanPage(ZBasePage):
 
     def _render_market_overview_panel(self) -> None:
         from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            as_streamlit_like,
             render_market_overview_panel,
         )
 
         render_market_overview_panel(
-            st=st,
+            st=as_streamlit_like(st),
             envs=self._get_market_environment_multi(),
         )
 
@@ -2098,14 +2127,16 @@ class TradingPlanPage(ZBasePage):
 
     def _render_today_workflow_plan_status(self, *, today: date | None = None) -> None:
         from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            as_streamlit_like,
             render_today_workflow_plan_status,
         )
 
         status = _build_today_workflow_plan_status(plan_root=self._workflow_plan_root(), today=today)
-        render_today_workflow_plan_status(st=st, status=status)
+        render_today_workflow_plan_status(st=as_streamlit_like(st), status=status)
 
     def _render_distribution_plan_adjustment_summary(self, *, plan_date: str) -> None:
         from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            as_streamlit_like,
             render_distribution_plan_adjustment_summary,
         )
 
@@ -2117,7 +2148,7 @@ class TradingPlanPage(ZBasePage):
             adjustment_payload=payload,
         )
         render_distribution_plan_adjustment_summary(
-            st=st,
+            st=as_streamlit_like(st),
             readout=readout,
             payload=payload,
             compare_readout=compare_readout,
@@ -2128,13 +2159,13 @@ class TradingPlanPage(ZBasePage):
             format_ratio_metric=_format_ratio_metric,
         )
 
-    def _load_workflow_plans_index(self) -> list[dict[str, Any]]:
+    def _load_workflow_plans_index(self) -> JsonRows:
         """扫描落盘交易计划文件索引（不读取正文）。"""
         root = self._workflow_plan_root()
         if not root.exists() or not root.is_dir():
             return []
 
-        plans: list[dict[str, Any]] = []
+        plans: JsonRows = []
         cutoff = self._workflow_history_cutoff_date()
         for date_dir in sorted([p for p in root.iterdir() if p.is_dir()]):
             date_str = date_dir.name
@@ -2165,14 +2196,14 @@ class TradingPlanPage(ZBasePage):
         )
         return plans
 
-    def _load_workflow_plan(self, meta: dict[str, str]) -> dict[str, Any] | None:
+    def _load_workflow_plan(self, meta: JsonDict) -> JsonDict | None:
         """读取单个落盘计划文件并返回 full_plan dict。"""
         path = meta.get("path")
         if not path:
             return None
 
         try:
-            plan_path = Path(path)
+            plan_path = Path(str(path))
             stat = plan_path.stat()
             cache_key = (str(plan_path), int(stat.st_mtime_ns), int(stat.st_size))
             cached = self._workflow_plan_cache.get(cache_key)
@@ -2188,7 +2219,7 @@ class TradingPlanPage(ZBasePage):
             logger.error("读取落盘计划失败: %s", e, exc_info=True)
             return None
 
-    def _generate_and_display_plan(self, plan_date: date, portfolio: dict[str, Any]):
+    def _generate_and_display_plan(self, plan_date: date, portfolio: JsonDict):
         """提交后台任务并展示落盘交易计划（production SSOT）。
 
         重要变更（Plan B）：
@@ -2337,7 +2368,7 @@ class TradingPlanPage(ZBasePage):
             return False
         return True
 
-    def _get_market_environment_for_symbol(self, symbol: str) -> dict[str, Any]:
+    def _get_market_environment_for_symbol(self, symbol: str) -> JsonDict:
         """基于本地指数数据（SSOT）推导市场环境（facts-only）。
 
         注意：
@@ -2446,8 +2477,8 @@ class TradingPlanPage(ZBasePage):
         except (OSError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
             return {}
 
-    def _get_market_environment_multi(self) -> list[tuple[str, dict[str, Any]]]:
-        envs: list[tuple[str, dict[str, Any]]] = []
+    def _get_market_environment_multi(self) -> list[tuple[str, JsonDict]]:
+        envs: list[tuple[str, JsonDict]] = []
         e1 = self._get_market_environment_for_symbol("000001.SH")
         if e1:
             envs.append(("上证综指（000001.SH）", e1))
@@ -2456,7 +2487,7 @@ class TradingPlanPage(ZBasePage):
             envs.append(("沪深300（000300.SH）", e2))
         return envs
 
-    def _render_current_holdings_vs_plan_section(self, full_plan: dict[str, Any]) -> None:
+    def _render_current_holdings_vs_plan_section(self, full_plan: JsonDict) -> None:
         holdings = _load_current_holdings_readout()
         order_rows = _build_executable_order_summary_rows(full_plan)
         holdings_rows = _sort_rows_by_trader_type(_as_dict_rows(holdings.get("rows")))
@@ -2480,8 +2511,8 @@ class TradingPlanPage(ZBasePage):
                                 if str(row.get("name") or "").strip()
                                 else ""
                             ) + str(row.get("symbol") or ""),
-                            "持股(股)": int(float(row.get("shares") or 0.0)),
-                            "可卖(股)": int(float(row.get("sellable_shares") or 0.0)),
+                            "持股(股)": _int_or_default(row.get("shares")),
+                            "可卖(股)": _int_or_default(row.get("sellable_shares")),
                             "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
                             "成本": _format_money_metric(row.get("avg_cost")),
                         }
@@ -2496,18 +2527,18 @@ class TradingPlanPage(ZBasePage):
             st.caption(f"来源：`{holdings.get('source_path') or ''}`")
 
         with right:
-            st.markdown(f"#### 今日最终订单 {plan_date_label}")
-            st.caption("这张表只显示今天真正会执行的订单；候选信号、RL 意图和目标仓位不在这里。")
+            st.markdown(f"#### 今日计划订单 {plan_date_label}")
+            st.caption("这张表显示计划下达的订单，不等于已成交；实际买卖以后以账户成交账本和当前持仓为准。")
             if order_rows:
                 display_rows = [
                     {
-                        "动作": str(row.get("action") or "待定"),
+                        "计划动作": str(row.get("action") or "待定"),
                         "股票": (
                             (str(row.get("name") or "").strip() + " ")
                             if str(row.get("name") or "").strip()
                             else ""
                         ) + str(row.get("symbol") or ""),
-                        "股数": int(float(row.get("quantity") or 0.0)) if row.get("quantity") not in {None, ""} else 0,
+                        "股数": _int_or_default(row.get("quantity")) if row.get("quantity") not in {None, ""} else 0,
                         "计划金额": _format_money_metric(row.get("value")),
                         "席位": _humanize_trader_label(row.get("owner_trader") or "-"),
                     }
@@ -2524,7 +2555,7 @@ class TradingPlanPage(ZBasePage):
 
         self._render_team_gate_weight_strategy(full_plan)
 
-    def _render_team_gate_weight_strategy(self, full_plan: dict[str, Any]) -> None:
+    def _render_team_gate_weight_strategy(self, full_plan: JsonDict) -> None:
         readout = _build_team_gate_weight_strategy_readout(full_plan)
         if not bool(readout.get("available")):
             return
@@ -2571,14 +2602,14 @@ class TradingPlanPage(ZBasePage):
                 f"更新：{_display_text_or_dash(latest.get('generated_at'))}",
             ]
             st.caption("最新 SSOT 权重（" + "；".join(latest_parts) + "）")
-            st.dataframe(_style_training_alert_rows(latest_rows), use_container_width=True, hide_index=True)
+            st.dataframe(_style_training_alert_rows(_as_dict_rows(latest_rows)), use_container_width=True, hide_index=True)
         else:
-            plan_rows = readout.get("plan_rows") if isinstance(readout.get("plan_rows"), list) else []
+            plan_rows = _as_dict_rows(readout.get("plan_rows"))
             if plan_rows:
                 st.caption("本计划生成时采用的权重")
                 st.dataframe(plan_rows, use_container_width=True, hide_index=True)
 
-    def _render_funding_status_section(self, full_plan: dict[str, Any]) -> None:
+    def _render_funding_status_section(self, full_plan: JsonDict) -> None:
         title_col, note_col = st.columns(2)
         with title_col:
             st.markdown("### 💰 资金状况")
@@ -2718,7 +2749,7 @@ class TradingPlanPage(ZBasePage):
         else:
             st.warning("当前仓位暂缺。账户快照缺失或状态异常，不能把缺快照误读成空仓或零资金。")
 
-    def _render_plan(self, full_plan: dict[str, Any]):
+    def _render_plan(self, full_plan: JsonDict):
         """渲染完整的交易计划
 
         Args:
@@ -2763,19 +2794,13 @@ class TradingPlanPage(ZBasePage):
 
         self._render_current_holdings_vs_plan_section(full_plan)
         st.markdown("---")
-        show_low_priority_sections = st.checkbox(
-            "显示开盘前总览和低频诊断",
-            value=False,
-            key=f"trading_plan_show_low_priority_sections_{self._plan_section_key_suffix(full_plan)}",
-            help="默认先显示当前持仓、今日最终订单和最新权重；勾选后再渲染候选摘要、开盘前总览、长期记忆、仓位原因和只读证据。",
-        )
-        if show_low_priority_sections is True:
-            self._render_low_priority_plan_sections(full_plan)
-
-    def _render_low_priority_plan_sections(self, full_plan: dict[str, Any]) -> None:
-        """渲染低频详情区；默认延后，避免拖慢交易计划首屏。"""
-        self._render_trader_top3_candidates_summary(as_of_date=str(full_plan.get("date") or ""))
+        self._render_trader_top3_candidates_summary(as_of_date=_plan_stock_selection_as_of_date(full_plan))
         st.markdown("---")
+        st.caption("下面的开盘前总览和低频诊断会自动继续加载；上面的持仓、计划订单和候选摘要已经可以先读。")
+        self._render_low_priority_plan_sections(full_plan)
+
+    def _render_low_priority_plan_sections(self, full_plan: JsonDict) -> None:
+        """渲染低频详情区；放在核心读板之后，避免打断首屏阅读。"""
         market_breadth_crosscheck = _load_market_breadth_crosscheck_for_display()
         stable_env_shadow = _load_stable_env_shadow_summary_for_display()
         sector_env_validation = _load_sector_env_validation_for_display()
@@ -2797,10 +2822,10 @@ class TradingPlanPage(ZBasePage):
     def _render_opening_overview(
         self,
         *,
-        full_plan: dict[str, Any],
-        market_breadth_crosscheck: dict[str, Any] | None = None,
-        stable_env_shadow: dict[str, Any] | None = None,
-        sector_env_validation: dict[str, Any] | None = None,
+        full_plan: JsonDict,
+        market_breadth_crosscheck: JsonDict | None = None,
+        stable_env_shadow: JsonDict | None = None,
+        sector_env_validation: JsonDict | None = None,
     ) -> None:
         """默认展示开盘前最关键的环境、板块和仓位事实。"""
         readout = _build_opening_overview_readout(
@@ -2866,7 +2891,7 @@ class TradingPlanPage(ZBasePage):
         else:
             st.info("当前计划未提供 Trader 席位快照；请展开下方证据区查看 team_seat_budget / seat_state_snapshot 是否缺失。")
 
-    def _render_experience_readout(self, full_plan: dict[str, Any]) -> None:
+    def _render_experience_readout(self, full_plan: JsonDict) -> None:
         """渲染长期记忆提醒与滚动质量摘要（只读）。"""
         warnings = _as_list(full_plan.get("active_experience_warnings"))
         strategy_quality = _as_dict(full_plan.get("strategy_quality"))
@@ -2904,8 +2929,8 @@ class TradingPlanPage(ZBasePage):
     def _render_pending_research_sections(
         self,
         *,
-        full_plan: dict[str, Any],
-        stable_env_shadow: dict[str, Any] | None = None,
+        full_plan: JsonDict,
+        stable_env_shadow: JsonDict | None = None,
     ) -> None:
         has_experience = bool(full_plan.get("active_experience_warnings")) or bool(full_plan.get("strategy_quality"))
         has_shadow = isinstance(stable_env_shadow, dict) and bool(stable_env_shadow)
@@ -2930,7 +2955,7 @@ class TradingPlanPage(ZBasePage):
             if has_experience:
                 self._render_experience_readout(full_plan)
 
-    def _render_plan_detail_sections(self, full_plan: dict[str, Any]) -> None:
+    def _render_plan_detail_sections(self, full_plan: JsonDict) -> None:
         """默认先展示最常看的仓位原因，证据与诊断折叠按需展开。"""
         self._render_position_sizing_reason_sheet(full_plan)
         with st.expander("📚 只读证据与诊断", expanded=False):
@@ -2938,7 +2963,7 @@ class TradingPlanPage(ZBasePage):
             self._render_plan_evidence(full_plan)
 
     @staticmethod
-    def _plan_section_key_suffix(full_plan: dict[str, Any]) -> str:
+    def _plan_section_key_suffix(full_plan: JsonDict) -> str:
         source = _as_dict(full_plan.get("_source"))
         raw = "|".join(
             [
@@ -2950,7 +2975,7 @@ class TradingPlanPage(ZBasePage):
         )
         return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
 
-    def _render_plan_evidence(self, full_plan: dict[str, Any]) -> None:
+    def _render_plan_evidence(self, full_plan: JsonDict) -> None:
         """渲染证据字段(只读展示, 不参与交易语义生成)。
 
         目标：默认展示'人类可读摘要'，原始 JSON 仅在需要时展开查看，避免用户感知为'代码'。
@@ -2964,7 +2989,7 @@ class TradingPlanPage(ZBasePage):
 
         return _impl(full_plan=full_plan, expected_trader_types=_EXPECTED_TRADER_TYPES)
 
-    def _render_position_sizing_reason_sheet(self, full_plan: dict[str, Any]) -> None:
+    def _render_position_sizing_reason_sheet(self, full_plan: JsonDict) -> None:
         from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
             render_position_sizing_reason_sheet as _impl,
         )
@@ -2972,8 +2997,8 @@ class TradingPlanPage(ZBasePage):
         return _impl(full_plan=full_plan)
 
     def _group_orders_by_action(
-        self, orders: list[dict[str, Any]]
-    ) -> dict[str, list[dict[str, Any]]]:
+        self, orders: JsonRows
+    ) -> dict[str, JsonRows]:
         """按操作类型分组订单
 
         Args:
@@ -2982,7 +3007,7 @@ class TradingPlanPage(ZBasePage):
         Returns:
             按操作类型分组的订单字典
         """
-        grouped: dict[str, list[dict[str, Any]]] = {
+        grouped: dict[str, JsonRows] = {
             "CLEAR": [],
             "REDUCE": [],
             "ADD": [],
@@ -3031,7 +3056,7 @@ class TradingPlanPage(ZBasePage):
 
     def _render_order_card(
         self,
-        order: dict[str, Any],
+        order: JsonDict,
         config: dict[str, str],
         *,
         name_map: dict[str, str] | None = None,
@@ -3048,7 +3073,7 @@ class TradingPlanPage(ZBasePage):
             lookup_stock_name_for_ui=_lookup_stock_name_for_ui,
         )
 
-    def _render_export_options(self, full_plan: dict[str, Any]):
+    def _render_export_options(self, full_plan: JsonDict):
         """渲染导出选项
 
         Args:
@@ -3060,7 +3085,7 @@ class TradingPlanPage(ZBasePage):
 
         return _impl(full_plan=full_plan)
 
-    def _export_as_text(self, full_plan: dict[str, Any]) -> str:
+    def _export_as_text(self, full_plan: JsonDict) -> str:
         """导出为文本格式
 
         Args:
@@ -3075,7 +3100,7 @@ class TradingPlanPage(ZBasePage):
 
         return _impl(full_plan)
 
-    def _export_as_csv(self, full_plan: dict[str, Any]) -> str:
+    def _export_as_csv(self, full_plan: JsonDict) -> str:
         """导出为CSV格式
 
         Args:
@@ -3098,11 +3123,12 @@ class TradingPlanPage(ZBasePage):
 
     def _render_workflow_history_section(self) -> None:
         from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            as_streamlit_like,
             render_workflow_history_section as _impl,
         )
 
         return _impl(
-            st=st,
+            st=as_streamlit_like(st),
             today=datetime.now().date(),
             workflow_plan_root=self._workflow_plan_root(),
             build_today_workflow_plan_status=_build_today_workflow_plan_status,
@@ -3114,11 +3140,12 @@ class TradingPlanPage(ZBasePage):
 
     def _render_trade_gate_pre_execution_summary(self) -> None:
         from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            as_streamlit_like,
             render_trade_gate_pre_execution_summary as _impl,
         )
 
         return _impl(
-            st=st,
+            st=as_streamlit_like(st),
             snapshot=_load_trade_gate_pre_execution_snapshot(),
             humanize_trade_gate_decision=_humanize_trade_gate_decision,
             humanize_yes_no=_humanize_yes_no,
@@ -3126,11 +3153,12 @@ class TradingPlanPage(ZBasePage):
 
     def _render_latest_stock_selection_summary(self) -> None:
         from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            as_streamlit_like,
             render_latest_stock_selection_summary as _impl,
         )
 
         return _impl(
-            st=st,
+            st=as_streamlit_like(st),
             expected_trader_types=_EXPECTED_TRADER_TYPES,
             snapshot=_load_latest_stock_selection_snapshot(),
             load_stock_name_map_for_ui=_load_stock_name_map_for_ui,
@@ -3138,11 +3166,12 @@ class TradingPlanPage(ZBasePage):
 
     def _render_trader_top3_candidates_summary(self, *, as_of_date: str) -> None:
         from zui.pages.trading_plan_page_modules.trading_plan_page_readonly_panels import (
+            as_streamlit_like,
             render_trader_top3_candidates_summary as _impl,
         )
 
         return _impl(
-            st=st,
+            st=as_streamlit_like(st),
             expected_trader_types=_EXPECTED_TRADER_TYPES,
             snapshot=_load_stock_selection_snapshot_for_date(as_of_date) or {},
             load_stock_name_map_for_ui=_load_stock_name_map_for_ui,

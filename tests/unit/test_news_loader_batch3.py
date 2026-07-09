@@ -12,6 +12,7 @@ from datetime import datetime
 import pandas as pd
 import pytest
 
+from news.loaders.base_news_loader import NewsRows
 from news.loaders.cls_xinhua_loader import CLSXinhuaNewsLoader
 from news.loaders.nda_policy_loader import NDAPolicyLoader
 
@@ -21,8 +22,8 @@ class _ConcreteCLSXinhuaNewsLoader(CLSXinhuaNewsLoader):
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs,
-    ):
+        **kwargs: object,
+    ) -> NewsRows:
         return self.fetch_news_data(
             start_date=start_date,
             end_date=end_date,
@@ -36,7 +37,8 @@ def test_cls_xinhua_fetch_news_data_logs_and_keeps_xinhua_results_when_cls_fails
 ) -> None:
     loader = _ConcreteCLSXinhuaNewsLoader()
 
-    def _raise_cls(*args, **kwargs):  # noqa: ANN002, ANN003
+    def _raise_cls(*args: object, **kwargs: object) -> NewsRows:
+        _ = args, kwargs
         raise RuntimeError("cls-down")
 
     monkeypatch.setattr(loader, "fetch_cls_news", _raise_cls)
@@ -70,7 +72,8 @@ def test_nda_policy_loader_falls_back_to_global_news_when_cctv_fails(
 ) -> None:
     loader = NDAPolicyLoader()
 
-    def _raise_cctv(*args, **kwargs):  # noqa: ANN002, ANN003
+    def _raise_cctv(*args: object, **kwargs: object) -> pd.DataFrame:
+        _ = args, kwargs
         raise RuntimeError("cctv-down")
 
     fallback_df = pd.DataFrame(

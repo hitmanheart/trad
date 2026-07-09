@@ -9,9 +9,8 @@ import pickle
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
 
 from zinfra.logging import get_logger
 
@@ -26,6 +25,36 @@ from .cache_strategy_manager import (
     CacheStrategyManager,
     get_cache_strategy_manager,
 )
+
+JsonDict = dict[str, object]
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
+
+def _bool_value(value: object, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    return default
+
+
+def _metadata_expired(metadata: Mapping[str, object]) -> bool:
+    ttl = metadata.get("ttl")
+    if ttl is None:
+        return False
+    timestamp = _float_value(metadata.get("timestamp"))
+    ttl_seconds = _float_value(ttl)
+    return timestamp > 0 and ttl_seconds > 0 and time.time() - timestamp > ttl_seconds
 
 
 class CacheBackend:
@@ -72,7 +101,7 @@ class PersistentCacheBackend(CacheBackend):
         self._lock = threading.RLock()
 
         # 内存索引
-        self._index: dict[str, dict[str, Any]] = {}
+        self._index: dict[str, JsonDict] = {}
         self._load_index()
 
     def get(self, key: str) -> object:
@@ -99,7 +128,15 @@ class PersistentCacheBackend(CacheBackend):
         if index_file.exists():
             try:
                 with open(index_file, encoding="utf-8") as f:
-                    self._index = json.load(f)
+                    index_data: object = json.load(f)
+                if isinstance(index_data, Mapping):
+                    self._index = {
+                        str(key): dict(value)
+                        for key, value in index_data.items()
+                        if isinstance(value, Mapping)
+                    }
+                else:
+                    self._index = {}
             except (OSError, json.JSONDecodeError) as e:
                 self.logger.warning("加载索引文件失败: %s", e)
                 self._index = {}
@@ -588,12 +625,12 @@ class UnifiedCacheEngine:
             self.set(key, value, ttl, level)
         return value
 
-    def get_cache_info(self, level: CacheLevel | None = None) -> dict[str, Any]:
+    def get_cache_info(self, level: CacheLevel | None = None) -> JsonDict:
         """获取缓存信息"""
-        info = {}
+        info: JsonDict = {}
         try:
             for cache_name, backends in self._backends.items():
-                cache_info = {}
+                cache_info: JsonDict = {}
                 for cache_level, backend in backends.items():
                     if not level or cache_level == level:
                         cache_info[cache_level.value] = {
@@ -622,7 +659,7 @@ class UnifiedCacheEngine:
             self.logger.warning("获取缓存命中率失败: %s", e)
             return 0.0
 
-    def preload_cache(self, keys: list[str], factory: Callable[[str], Any]) -> dict[str, bool]:
+    def preload_cache(self, keys: list[str], factory: Callable[[str], object]) -> dict[str, bool]:
         """预加载缓存"""
         results = {}
         try:
@@ -657,7 +694,7 @@ class UnifiedCacheEngine:
             self.logger.warning("获取缓存大小失败: %s", e)
             return 0
 
-    def optimize_cache(self) -> dict[str, Any]:
+    def optimize_cache(self) -> JsonDict:
         """优化缓存"""
         try:
             optimizations = self.optimizer.optimize_all_caches(self._cache_configs)
@@ -727,7 +764,7 @@ class PersistentCacheBackendImpl(PersistentCacheBackend):
             metadata = self._index[key]
 
             # 检查过期
-            if metadata.get("ttl") and time.time() - metadata["timestamp"] > metadata["ttl"]:
+            if _metadata_expired(metadata):
                 self._remove_from_index(key)
                 return None
 
@@ -736,7 +773,7 @@ class PersistentCacheBackendImpl(PersistentCacheBackend):
                 file_path = self.cache_dir / f"{key}.cache"
                 if file_path.exists():
                     with open(file_path, "rb") as f:
-                        if metadata.get("compressed", False):
+                        if _bool_value(metadata.get("compressed")):
                             data = gzip.decompress(f.read())
                         else:
                             data = f.read()
@@ -816,7 +853,7 @@ class PersistentCacheBackendImpl(PersistentCacheBackend):
                 return False
 
             metadata = self._index[key]
-            if metadata.get("ttl") and time.time() - metadata["timestamp"] > metadata["ttl"]:
+            if _metadata_expired(metadata):
                 self._remove_from_index(key)
                 return False
 

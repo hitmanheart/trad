@@ -10,15 +10,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from typing import TypedDict
+
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: Mapping[str, object]) -> JsonDict:
+    return {str(key): item for key, item in value.items()}
 
 
 class CandidateGenerationRequestDict(TypedDict, total=False):
     as_of_date: str
     universe_symbols: list[str]
     trader_types: list[str]
-    market_env: dict[str, Any] | None
+    market_env: JsonDict | None
     max_candidates_by_trader: dict[str, int]
     trace_id: str | None
 
@@ -28,7 +35,7 @@ class CandidateScoreDict(TypedDict, total=False):
     score: float
     rank: int
     factors: dict[str, float]
-    meta: dict[str, Any]
+    meta: JsonDict
 
 
 class CandidateGenerationResultDict(TypedDict, total=False):
@@ -36,7 +43,7 @@ class CandidateGenerationResultDict(TypedDict, total=False):
     base_trade_date: str | None
     candidate_symbols_by_trader: dict[str, list[str]]
     candidate_scores_by_trader: dict[str, list[CandidateScoreDict]]
-    diagnostics: dict[str, Any]
+    diagnostics: JsonDict
 
 
 @dataclass
@@ -45,7 +52,7 @@ class CandidateGenerationRequest:
     universe_symbols: list[str]
     trader_types: list[str]
     max_candidates_by_trader: dict[str, int] = field(default_factory=dict)
-    market_env: dict[str, Any] | None = None
+    market_env: JsonDict | None = None
     trace_id: str | None = None
 
     def to_dict(self) -> CandidateGenerationRequestDict:
@@ -56,7 +63,7 @@ class CandidateGenerationRequest:
             "max_candidates_by_trader": dict(self.max_candidates_by_trader),
         }
         if self.market_env is not None:
-            data["market_env"] = dict(self.market_env)
+            data["market_env"] = _json_dict(self.market_env)
         if self.trace_id is not None:
             data["trace_id"] = self.trace_id
         return data
@@ -68,7 +75,7 @@ class CandidateGenerationResult:
     base_trade_date: str | None
     candidate_symbols_by_trader: dict[str, list[str]] = field(default_factory=dict)
     candidate_scores_by_trader: dict[str, list[CandidateScoreDict]] = field(default_factory=dict)
-    diagnostics: dict[str, Any] = field(default_factory=dict)
+    diagnostics: JsonDict = field(default_factory=dict)
 
     def to_dict(self) -> CandidateGenerationResultDict:
         return {
@@ -76,7 +83,7 @@ class CandidateGenerationResult:
             "base_trade_date": self.base_trade_date,
             "candidate_symbols_by_trader": self.candidate_symbols_by_trader,
             "candidate_scores_by_trader": self.candidate_scores_by_trader,
-            "diagnostics": self.diagnostics,
+            "diagnostics": _json_dict(self.diagnostics),
         }
 
 

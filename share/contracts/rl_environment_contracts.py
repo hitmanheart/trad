@@ -4,11 +4,33 @@
 为RL评估提供标准化的环境和模型适配接口。
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
 
 import pandas as pd
+
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _str_value(value: object, default: str) -> str:
+    return str(value) if isinstance(value, str) and value else default
+
+
+def _float_value(value: object, default: float) -> float:
+    if isinstance(value, int | float):
+        return float(value)
+    return default
+
+
+def _int_value(value: object, default: int) -> int:
+    if isinstance(value, int):
+        return int(value)
+    return default
 
 
 class RLEnvironmentType(Enum):
@@ -71,7 +93,7 @@ class RLEnvironmentConfig:
     state_normalization: bool = True
 
     # 自定义参数
-    custom_params: dict[str, Any] = field(default_factory=dict)
+    custom_params: JsonDict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """后初始化验证"""
@@ -130,8 +152,8 @@ class RLModelConfig:
     exploration_noise: float = 0.1
 
     # 网络配置
-    policy_kwargs: dict[str, Any] = field(default_factory=dict)
-    algorithm_kwargs: dict[str, Any] = field(default_factory=dict)
+    policy_kwargs: JsonDict = field(default_factory=dict)
+    algorithm_kwargs: JsonDict = field(default_factory=dict)
 
     # 系统配置
     device: str = "auto"
@@ -226,23 +248,23 @@ class EnhancedRLModelConfig:
     n_epochs: int = 10  # PPO专用
 
     # 网络架构配置（111目录增强）
-    policy_kwargs: dict[str, Any] = field(default_factory=dict)
-    network_arch: dict[str, Any] = field(default_factory=lambda: {"pi": [64, 64], "vf": [64, 64]})
+    policy_kwargs: JsonDict = field(default_factory=dict)
+    network_arch: JsonDict = field(default_factory=lambda: {"pi": [64, 64], "vf": [64, 64]})
     features_extractor_class: str | None = None
-    features_extractor_kwargs: dict[str, Any] = field(default_factory=dict)
+    features_extractor_kwargs: JsonDict = field(default_factory=dict)
 
     # 高级训练配置
-    algorithm_kwargs: dict[str, Any] = field(default_factory=dict)
-    train_params: dict[str, Any] = field(default_factory=dict)
+    algorithm_kwargs: JsonDict = field(default_factory=dict)
+    train_params: JsonDict = field(default_factory=dict)
     verbose: int = 1
 
     # 多模型支持
     model_comparison: bool = False
-    comparison_models: list[dict[str, Any]] = field(default_factory=list)
+    comparison_models: list[JsonDict] = field(default_factory=list)
 
     # 环境和数据配置
-    env_config: dict[str, Any] = field(default_factory=dict)
-    data_config: dict[str, Any] = field(default_factory=dict)
+    env_config: JsonDict = field(default_factory=dict)
+    data_config: JsonDict = field(default_factory=dict)
 
     # 系统配置
     device: str = "auto"
@@ -302,10 +324,10 @@ class EnhancedRLModelConfig:
             if algo_name in self.train_params:
                 algo_params = self.train_params[algo_name]
                 # 合并到algorithm_kwargs
-                self.algorithm_kwargs.update(algo_params)
+                self.algorithm_kwargs.update(_json_dict(algo_params))
 
     @classmethod
-    def from_111_config(cls, config_dict: dict[str, Any]) -> "EnhancedRLModelConfig":
+    def from_111_config(cls, config_dict: Mapping[str, object]) -> "EnhancedRLModelConfig":
         """从111目录格式的配置创建EnhancedRLModelConfig
 
         Args:
@@ -316,27 +338,27 @@ class EnhancedRLModelConfig:
 
         """
         # 提取模型配置
-        models_config = config_dict.get("models", {})
-        default_model_type = models_config.get("default_model_type", "PPO")
-        model_config = models_config.get(default_model_type, {})
+        models_config = _json_dict(config_dict.get("models"))
+        default_model_type = _str_value(models_config.get("default_model_type"), "PPO")
+        model_config = _json_dict(models_config.get(default_model_type))
 
         # 创建配置实例
         enhanced_config = cls(
             algorithm=RLAlgorithmType(default_model_type.lower()),
-            policy=model_config.get("policy", "MlpPolicy"),
-            learning_rate=model_config.get("learning_rate", 3e-4),
-            batch_size=model_config.get("batch_size", 64),
-            total_timesteps=config_dict.get("total_timesteps", 100000),
-            policy_kwargs=model_config.get("policy_kwargs", {}),
-            verbose=model_config.get("verbose", 1),
-            train_params=config_dict.get("train_params", {}),
-            env_config=config_dict.get("env_config", {}),
-            data_config=config_dict.get("data_config", {}),
+            policy=_str_value(model_config.get("policy"), "MlpPolicy"),
+            learning_rate=_float_value(model_config.get("learning_rate"), 3e-4),
+            batch_size=_int_value(model_config.get("batch_size"), 64),
+            total_timesteps=_int_value(config_dict.get("total_timesteps"), 100000),
+            policy_kwargs=_json_dict(model_config.get("policy_kwargs")),
+            verbose=_int_value(model_config.get("verbose"), 1),
+            train_params=_json_dict(config_dict.get("train_params")),
+            env_config=_json_dict(config_dict.get("env_config")),
+            data_config=_json_dict(config_dict.get("data_config")),
         )
 
         return enhanced_config
 
-    def to_stable_baselines3_kwargs(self) -> dict[str, Any]:
+    def to_stable_baselines3_kwargs(self) -> JsonDict:
         """转换为stable_baselines3模型初始化参数
 
         Returns:

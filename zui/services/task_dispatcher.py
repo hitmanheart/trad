@@ -5,20 +5,26 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
-from typing import Any, Protocol, TypeVar, cast
+from typing import Protocol, TypeGuard, TypeVar, cast
 
 import streamlit as st
 
 R = TypeVar("R")
 R_co = TypeVar("R_co", covariant=True)
+JsonDict = dict[str, object]
 
 
 class _SessionStateLike(Protocol):
     def __contains__(self, key: object) -> bool: ...
-    def __getitem__(self, key: str) -> Any: ...
-    def __setitem__(self, key: str, value: Any) -> None: ...
-    def get(self, key: str, default: object = None) -> Any: ...
-    def setdefault(self, key: str, default: Any) -> Any: ...
+    def __getitem__(self, key: str) -> object: ...
+    def __setitem__(self, key: str, value: object) -> None: ...
+    def get(self, key: str, default: object = None) -> object: ...
+    def setdefault(self, key: str, default: object) -> object: ...
+
+
+class _FutureLike(Protocol):
+    def done(self) -> bool: ...
+    def result(self) -> object: ...
 
 
 class _CacheDecorator(Protocol):
@@ -69,6 +75,19 @@ def _session_state() -> _SessionStateLike:
     return cast(_SessionStateLike, st.session_state)
 
 
+def _background_tasks() -> dict[str, JsonDict]:
+    session_state = _session_state()
+    raw_tasks = session_state.get("background_tasks")
+    if not isinstance(raw_tasks, dict):
+        session_state["background_tasks"] = {}
+        raw_tasks = session_state["background_tasks"]
+    return cast(dict[str, JsonDict], raw_tasks)
+
+
+def _is_future_like(value: object) -> TypeGuard[_FutureLike]:
+    return callable(getattr(value, "done", None)) and callable(getattr(value, "result", None))
+
+
 @cache_resource(show_spinner=False)
 def get_task_executor(max_workers: int = 4) -> ThreadPoolExecutor:
     """Return a process-wide thread pool for background tasks."""
@@ -77,15 +96,15 @@ def get_task_executor(max_workers: int = 4) -> ThreadPoolExecutor:
 
 def submit_background_task(
     task_key: str,
-    func: Callable[..., Any],
+    func: Callable[..., object],
     *args: object,
     **kwargs: object,
-) -> Future:
+) -> Future[object]:
     """Submit a background task and keep track of it in session state."""
     executor = get_task_executor()
     future = executor.submit(func, *args, **kwargs)
 
-    tasks = _session_state().setdefault("background_tasks", {})
+    tasks = _background_tasks()
     tasks[task_key] = {
         "future": future,
         "submitted_at": datetime.now(),
@@ -93,14 +112,17 @@ def submit_background_task(
     return future
 
 
-def get_task_status(task_key: str) -> dict[str, Any] | None:
+def get_task_status(task_key: str) -> JsonDict | None:
     """Return the latest status snapshot for a background task."""
-    tasks = _session_state().get("background_tasks", {})
+    tasks = _background_tasks()
     task_info = tasks.get(task_key)
     if not task_info:
         return None
 
-    future: Future = task_info["future"]
+    future_raw = task_info.get("future")
+    if not _is_future_like(future_raw):
+        return None
+    future = future_raw
 
     if "state" not in task_info and future.done():
         try:
@@ -124,14 +146,9 @@ def get_task_status(task_key: str) -> dict[str, Any] | None:
 
 def clear_task(task_key: str) -> None:
     """Remove a finished task from session state."""
-    tasks = _session_state().get("background_tasks")
-    if not tasks:
-        return
-    tasks.pop(task_key, None)
+    _background_tasks().pop(task_key, None)
 
 
 def clear_all_tasks() -> None:
     """Clear all task bookkeeping from session state."""
-    session_state = _session_state()
-    if "background_tasks" in session_state:
-        session_state["background_tasks"].clear()
+    _background_tasks().clear()

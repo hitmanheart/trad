@@ -7,8 +7,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, TypedDict
+from typing import TypedDict
+
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: Mapping[str, object]) -> JsonDict:
+    return {str(key): item for key, item in value.items()}
 
 
 class StockSelectionRequestDict(TypedDict, total=False):
@@ -16,8 +23,8 @@ class StockSelectionRequestDict(TypedDict, total=False):
     as_of_date: str
     risk_profile: str
     universe: list[str]
-    market_context: dict[str, Any] | None
-    symbol_config: dict[str, Any] | None
+    market_context: JsonDict | None
+    symbol_config: JsonDict | None
     trace_id: str | None
 
 
@@ -27,7 +34,7 @@ class StockSelectionResultDict(TypedDict, total=False):
     scores: list[float]
     used_moe: bool
     trace_id: str | None
-    diagnostics: dict[str, Any]
+    diagnostics: JsonDict
 
 
 @dataclass
@@ -36,8 +43,8 @@ class StockSelectionRequest:
     as_of_date: str
     risk_profile: str = "neutral"
     universe: list[str] = field(default_factory=list)
-    market_context: dict[str, Any] | None = None
-    symbol_config: dict[str, Any] | None = None
+    market_context: JsonDict | None = None
+    symbol_config: JsonDict | None = None
     trace_id: str | None = None
 
     def to_dict(self) -> StockSelectionRequestDict:
@@ -48,9 +55,9 @@ class StockSelectionRequest:
             "universe": list(self.universe),
         }
         if self.market_context is not None:
-            data["market_context"] = dict(self.market_context)
+            data["market_context"] = _json_dict(self.market_context)
         if self.symbol_config is not None:
-            data["symbol_config"] = dict(self.symbol_config)
+            data["symbol_config"] = _json_dict(self.symbol_config)
         if self.trace_id is not None:
             data["trace_id"] = str(self.trace_id)
         return data
@@ -63,7 +70,7 @@ class StockSelectionResult:
     scores: list[float] = field(default_factory=list)
     used_moe: bool = False
     trace_id: str | None = None
-    diagnostics: dict[str, Any] = field(default_factory=dict)
+    diagnostics: JsonDict = field(default_factory=dict)
 
     def to_dict(self) -> StockSelectionResultDict:
         return {
@@ -72,7 +79,7 @@ class StockSelectionResult:
             "scores": list(self.scores),
             "used_moe": bool(self.used_moe),
             "trace_id": self.trace_id,
-            "diagnostics": dict(self.diagnostics),
+            "diagnostics": _json_dict(self.diagnostics),
         }
 
 

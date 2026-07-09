@@ -9,10 +9,26 @@ import threading
 from collections.abc import Callable
 from enum import Enum
 from types import TracebackType
-from typing import Any, TypeVar, cast
+from typing import TypedDict, TypeVar, cast
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
+
+
+class RegistrationInfo(TypedDict):
+    interface: str
+    implementation: str
+    scope: str
+    name: str | None
+    is_instance: bool
+
+
+class ContainerDiagnostics(TypedDict):
+    registrations_count: int
+    singletons_count: int
+    registration_keys: list[str]
+
+
 CONTAINER_FACTORY_EXECUTION_EXCEPTIONS = (
     AttributeError,
     RuntimeError,
@@ -88,7 +104,7 @@ class Container:
 
     def __init__(self) -> None:
         self._registrations: dict[str, ComponentRegistration] = {}
-        self._singletons: dict[str, Any] = {}
+        self._singletons: dict[str, object] = {}
         self._resolution_stack: list[str] = []  # 用于检测循环依赖
         self._lock = threading.RLock()
 
@@ -295,9 +311,9 @@ class Container:
         """检查组件是否已注册（别名方法）"""
         return self.is_registered(interface, name)
 
-    def get_registrations(self, interface: type | None = None) -> list[dict[str, Any]]:
+    def get_registrations(self, interface: type | None = None) -> list[RegistrationInfo]:
         """获取注册信息"""
-        registrations = []
+        registrations: list[RegistrationInfo] = []
 
         for _key, reg in self._registrations.items():
             if interface is None or reg.interface == interface:
@@ -332,7 +348,7 @@ class Container:
         with self._lock:
             return len(self._singletons)
 
-    def get_diagnostics(self) -> dict[str, Any]:
+    def get_diagnostics(self) -> ContainerDiagnostics:
         """获取容器只读诊断信息。"""
         with self._lock:
             return {
@@ -525,7 +541,7 @@ class DependencyScope(IDependencyScope):
 
     def __init__(self, container: Container) -> None:
         self._container = container
-        self._scoped_instances: dict[str, Any] = {}
+        self._scoped_instances: dict[str, object] = {}
         self._disposed = False
 
     def resolve(self, interface: type[T], name: str | None = None) -> T:

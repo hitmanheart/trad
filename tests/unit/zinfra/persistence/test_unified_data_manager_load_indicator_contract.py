@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import Any
+from collections.abc import Mapping
 from unittest.mock import Mock
 
 import pandas as pd
@@ -35,7 +35,7 @@ class _LoadHarness(UnifiedDataManagerLoadStockMixin):
         frequency: str = "daily",
         source: str | None = None,
         with_indicators: bool = False,
-        indicator_configs: list[dict[str, Any]] | None = None,
+        indicator_configs: object = None,
         use_cache: bool = True,
         force_refresh: bool = False,
         **kwargs: object,
@@ -99,9 +99,30 @@ def test_load_and_indicator_methods_expose_object_kwargs_contract() -> None:
     assert inspect.signature(
         UnifiedDataManagerLoadStockMixin.load_equity_market_data
     ).parameters["kwargs"].annotation is object
+    assert (
+        inspect.signature(UnifiedDataManagerLoadStockMixin.load_stock_data)
+        .parameters["indicator_configs"]
+        .annotation
+        == list[Mapping[str, object]] | None
+    )
+    assert (
+        inspect.signature(UnifiedDataManagerLoadStockMixin.load_stock_pool_data)
+        .parameters["indicator_configs"]
+        .annotation
+        == list[Mapping[str, object]] | None
+    )
     assert inspect.signature(
         UnifiedDataManagerIndicatorsMixin.add_technical_indicators
     ).parameters["kwargs"].annotation is object
+    assert inspect.signature(
+        UnifiedDataManagerIndicatorsMixin.get_data_info
+    ).return_annotation == dict[str, object]
+    assert (
+        inspect.signature(UnifiedDataManagerIndicatorsMixin.add_technical_indicators)
+        .parameters["indicator_configs"]
+        .annotation
+        == dict[str, object] | None
+    )
 
 
 def test_load_equity_market_data_keeps_snapshot_delegation() -> None:

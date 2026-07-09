@@ -1,13 +1,15 @@
 """数据完整性服务接口"""
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any
+
+JsonMapping = Mapping[str, object]
 
 
-def _summary_int(summary: dict[str, Any], key: str, default: int) -> int:
+def _summary_int(summary: Mapping[str, object], key: str, default: int) -> int:
     value = summary.get(key, default)
     if isinstance(value, bool):
         return int(value)
@@ -33,7 +35,7 @@ class IntegrityIssue:
     issue_type: str  # 问题类型：missing_file, empty_data, invalid_data_type等
     level: str  # error, warning, info
     message: str  # 问题描述
-    details: dict[str, Any] | None = None  # 详细信息
+    details: JsonMapping | None = None  # 详细信息
 
     def __str__(self) -> str:
         return f"[{self.level.upper()}] {self.symbol}: {self.message}"
@@ -48,7 +50,7 @@ class IntegrityReport:
     data_type: str
     level: IntegrityLevel
     issues: list[IntegrityIssue]
-    summary: dict[str, Any]
+    summary: JsonMapping
     recommendations: list[str]
 
     def has_errors(self) -> bool:
@@ -70,7 +72,7 @@ class IntegrityReport:
     @property
     def quality_issues(self) -> int:
         """数据质量问题数量（兼容契约）"""
-        return int(self.summary.get("quality_issues", len(self.issues)))
+        return _summary_int(self.summary, "quality_issues", len(self.issues))
 
     @property
     def validation_results(self) -> object:
@@ -122,7 +124,7 @@ class IDataIntegrityService(ABC):
         self,
         symbols: list[str],
         data_type: str = "stock",
-    ) -> dict[str, Any]:
+    ) -> JsonMapping:
         """验证数据完整性以确定是否需要下载
 
         Args:
@@ -139,7 +141,7 @@ class IDataIntegrityService(ABC):
         self,
         report: IntegrityReport,
         auto_fix: bool = False,
-    ) -> dict[str, Any]:
+    ) -> JsonMapping:
         """修复完整性问题
 
         Args:
@@ -156,7 +158,7 @@ class IDataIntegrityService(ABC):
         self,
         symbols: list[str],
         data_type: str = "stock",
-    ) -> dict[str, Any]:
+    ) -> JsonMapping:
         """生成完整性摘要
 
         Args:

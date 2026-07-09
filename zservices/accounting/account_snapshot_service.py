@@ -29,6 +29,26 @@ SeatLotsBySymbol = dict[str, dict[str, JsonRows]]
 SeatHoldingsBySymbol = dict[str, JsonRows]
 
 
+def _event_sort_key(event: Mapping[str, object]) -> tuple[datetime, str]:
+    event_time_text = str(event.get("event_time") or "")
+    try:
+        event_time = datetime.fromisoformat(event_time_text.replace("Z", "+00:00"))
+    except ValueError:
+        event_time = datetime.max
+    return event_time, str(event.get("event_id") or "")
+
+
+def _events_in_time_order(events: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
+    return sorted(list(events or []), key=_event_sort_key)
+
+
+def _has_terminal_snapshot_reason(snapshot: Mapping[str, object] | None) -> bool:
+    if not isinstance(snapshot, Mapping):
+        return False
+    reasons = {str(item) for item in _list_or_empty(snapshot.get("reasons")) if str(item)}
+    return bool(reasons & {"oversell_fill"})
+
+
 @dataclass(frozen=True)
 class AccountSnapshotPaths:
     base_dir: Path
@@ -305,7 +325,7 @@ def _build_seat_holdings_from_events(
 ) -> tuple[SeatHoldingsBySymbol, list[str]]:
     seat_lots_by_symbol: SeatLotsBySymbol = {}
     missing_fees_event_ids: list[str] = []
-    for ev in events or []:
+    for ev in _events_in_time_order(events or []):
         if not isinstance(ev, dict):
             continue
         try:
@@ -548,7 +568,7 @@ class AccountSnapshotService:
             events = self.ledger.load_events()
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
             events = []
-        for ev in events:
+        for ev in _events_in_time_order(events):
             if not isinstance(ev, dict):
                 continue
             try:
@@ -606,7 +626,7 @@ class AccountSnapshotService:
             events = self.ledger.load_events()
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
             events = []
-        for ev in events:
+        for ev in _events_in_time_order(events):
             if not isinstance(ev, dict):
                 continue
             try:
@@ -862,21 +882,22 @@ class AccountSnapshotService:
             isinstance(snap, dict)
             and str(snap.get("status") or "").strip().lower() != "ok"
         ):
-            if str(snap.get("status") or "").strip().lower() == "no_data":
-                paper_seed_snapshot = self._try_build_snapshot_from_paper_trading(as_of_date=str(as_of_date))
-                if isinstance(paper_seed_snapshot, dict):
-                    paper_status = str(paper_seed_snapshot.get("status") or "").strip().lower()
-                    if paper_status == "ok":
-                        snap = paper_seed_snapshot
-                    elif "account_epoch_cold_start_seed_expired" in _list_or_empty(paper_seed_snapshot.get("reasons")):
-                        snap = paper_seed_snapshot
-            carried = self._try_build_snapshot_from_latest_snapshot(as_of_date=str(as_of_date))
-            if isinstance(carried, dict):
-                snap = carried
-            else:
-                carried = self._try_build_snapshot_from_latest_cash_only_snapshot(as_of_date=str(as_of_date))
+            if not _has_terminal_snapshot_reason(snap):
+                if str(snap.get("status") or "").strip().lower() == "no_data":
+                    paper_seed_snapshot = self._try_build_snapshot_from_paper_trading(as_of_date=str(as_of_date))
+                    if isinstance(paper_seed_snapshot, dict):
+                        paper_status = str(paper_seed_snapshot.get("status") or "").strip().lower()
+                        if paper_status == "ok":
+                            snap = paper_seed_snapshot
+                        elif "account_epoch_cold_start_seed_expired" in _list_or_empty(paper_seed_snapshot.get("reasons")):
+                            snap = paper_seed_snapshot
+                carried = self._try_build_snapshot_from_latest_snapshot(as_of_date=str(as_of_date))
                 if isinstance(carried, dict):
                     snap = carried
+                else:
+                    carried = self._try_build_snapshot_from_latest_cash_only_snapshot(as_of_date=str(as_of_date))
+                    if isinstance(carried, dict):
+                        snap = carried
         elif not isinstance(snap, dict):
             snap = self._try_build_snapshot_from_latest_snapshot(as_of_date=str(as_of_date))
             if not isinstance(snap, dict):
@@ -1171,7 +1192,7 @@ class AccountSnapshotService:
         missing_fees: list[str] = []
         processed_event_count = 0
 
-        for ev in events:
+        for ev in _events_in_time_order(events):
             try:
                 dt = datetime.fromisoformat(str(ev.get("event_time")).replace("Z", "+00:00"))
             except ValueError:
@@ -1202,6 +1223,21 @@ class AccountSnapshotService:
                     missing_fees.append(str(ev.get("event_id") or ""))
                     continue
                 fee_v = _to_float(fees, 0.0)
+                if side == "sell":
+                    held_before = float(pt.get_total_position(sym))
+                    if qty > held_before + 1e-6:
+                        out["status"] = "no_data"
+                        reasons.append("oversell_fill")
+                        evidence["oversell_events"] = [
+                            {
+                                "event_id": str(ev.get("event_id") or ""),
+                                "symbol": str(sym),
+                                "sell_quantity": float(qty),
+                                "held_quantity_before": float(held_before),
+                                "event_time": str(ev.get("event_time") or ""),
+                            }
+                        ]
+                        return out
                 owner_trader, _seat_id = _resolve_fill_seat_fields(
                     payload if isinstance(payload, dict) else {}
                 )

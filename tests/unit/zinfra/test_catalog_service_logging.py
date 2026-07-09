@@ -9,10 +9,19 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from pathlib import Path
+from typing import get_type_hints
 
 import pytest
 
-from zinfra.persistence.catalog_service import CatalogEntry, CatalogService, CatalogSnapshot
+from zinfra.persistence.catalog_service import (
+    CatalogEntry,
+    CatalogEntryPayload,
+    CatalogInfo,
+    CatalogService,
+    CatalogSnapshot,
+    CatalogSnapshotPayload,
+    CatalogSnapshotSummary,
+)
 
 
 def test_catalog_service_logs_snapshot_saved(caplog: pytest.LogCaptureFixture, tmp_path: Path) -> None:
@@ -45,3 +54,18 @@ def test_catalog_service_logs_snapshot_save_failure(
     service._save_snapshot(snapshot)
 
     assert "保存快照失败: disk boom" in caplog.text
+
+
+def test_catalog_service_payload_annotations_do_not_regress(tmp_path: Path) -> None:
+    assert get_type_hints(CatalogEntry.to_dict)["return"] is CatalogEntryPayload
+    assert get_type_hints(CatalogSnapshot.get_summary)["return"] is CatalogSnapshotSummary
+    assert get_type_hints(CatalogSnapshot.to_dict)["return"] is CatalogSnapshotPayload
+    assert get_type_hints(CatalogService.get_catalog_info)["return"] == CatalogInfo
+
+    entry = CatalogEntry(file_path="demo.csv", file_size=12, mtime=datetime(2026, 1, 1), metadata={"source": "unit"})
+    restored = CatalogEntry.from_dict(entry.to_dict())
+    assert restored.file_path == "demo.csv"
+    assert restored.metadata == {"source": "unit"}
+
+    service = CatalogService(cache_dir=tmp_path)
+    assert service.get_catalog_info()["status"] == "no_snapshot"

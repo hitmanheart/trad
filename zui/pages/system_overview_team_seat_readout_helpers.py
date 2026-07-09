@@ -6,15 +6,25 @@
 
 from __future__ import annotations
 
-from typing import Any
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _list_or_empty(value: object) -> list[Any]:
+def _list_or_empty(value: object) -> list[object]:
     return value if isinstance(value, list) else []
+
+
+def _int_or_zero(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def _normalize_system_overview_action_headline(text: object) -> str:
@@ -60,7 +70,7 @@ def _normalize_system_overview_seat_snapshot_summary_line(text: object) -> str:
     )
 
 
-def extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) -> dict[str, Any] | None:
+def extract_team_seat_readout_from_offline_eval(tp_eval: JsonDict | None) -> JsonDict | None:
     """从 offline-eval 报告中提取团队席位管理的人话摘要（只读）。"""
     payload = tp_eval if isinstance(tp_eval, dict) else {}
     inputs = _dict_or_empty(payload.get("inputs"))
@@ -94,54 +104,42 @@ def extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) 
     out = _build_team_seat_risk_readout(diagnostics)
     if not isinstance(out, dict) or not out:
         return None
-    out = dict(out)
-    explicit_sell_summary = (
-        diagnostics.get("explicit_sell_summary")
-        if isinstance(diagnostics.get("explicit_sell_summary"), dict)
-        else {}
-    )
+    out = _dict_or_empty(out)
+    explicit_sell_summary = _dict_or_empty(diagnostics.get("explicit_sell_summary"))
     if explicit_sell_summary:
-        explicit_sell_summary = dict(explicit_sell_summary)
         if not str(explicit_sell_summary.get("execution_reason_human") or "").strip():
             explicit_sell_summary["execution_reason_human"] = _humanize_explicit_sell_execution_reason(
                 reason_code=str(explicit_sell_summary.get("execution_reason_code") or ""),
-                missing_sell_order_count=int(explicit_sell_summary.get("missing_sell_order_count") or 0),
-                explicit_sell_bypass_count=int(explicit_sell_summary.get("explicit_sell_bypass_count") or 0),
+                missing_sell_order_count=_int_or_zero(explicit_sell_summary.get("missing_sell_order_count")),
+                explicit_sell_bypass_count=_int_or_zero(explicit_sell_summary.get("explicit_sell_bypass_count")),
             )
-        out["explicit_sell_summary"] = dict(explicit_sell_summary)
-    reduce_summary = (
-        diagnostics.get("reduce_summary") if isinstance(diagnostics.get("reduce_summary"), dict) else {}
-    )
+        out["explicit_sell_summary"] = explicit_sell_summary
+    reduce_summary = _dict_or_empty(diagnostics.get("reduce_summary"))
     if reduce_summary:
-        reduce_summary = dict(reduce_summary)
         if not str(reduce_summary.get("execution_reason_human") or "").strip():
             reduce_summary["execution_reason_human"] = _humanize_reduce_execution_reason(
                 reason_code=str(reduce_summary.get("execution_reason_code") or ""),
-                missing_reduce_order_count=int(reduce_summary.get("missing_reduce_order_count") or 0),
+                missing_reduce_order_count=_int_or_zero(reduce_summary.get("missing_reduce_order_count")),
             )
-        out["reduce_summary"] = dict(reduce_summary)
+        out["reduce_summary"] = reduce_summary
     out["window_end"] = payload.get("window_end")
     out["generated_at"] = payload.get("generated_at")
-    trader_feedback_rows = _build_trader_team_seat_feedback_rows(diagnostics)
-    order_policy_scope_summary = (
-        diagnostics.get("order_policy_scope_summary")
-        if isinstance(diagnostics.get("order_policy_scope_summary"), dict)
-        else {}
-    )
+    trader_feedback_rows: list[object] = _list_or_empty(_build_trader_team_seat_feedback_rows(diagnostics))
+    order_policy_scope_summary = _dict_or_empty(diagnostics.get("order_policy_scope_summary"))
     if order_policy_scope_summary:
-        order_policy_scope_summary = dict(order_policy_scope_summary)
         if not isinstance(order_policy_scope_summary.get("override_reason_counts_human"), dict) or not str(
             order_policy_scope_summary.get("override_reason_summary_line") or ""
         ).strip():
+            override_reason_counts = order_policy_scope_summary.get("override_reason_counts")
             human_counts, summary_line = _humanize_override_reason_counts(
-                order_policy_scope_summary.get("override_reason_counts")
+                override_reason_counts if isinstance(override_reason_counts, dict) else None
             )
             human_counts_map = _dict_or_empty(human_counts)
             if human_counts_map:
                 order_policy_scope_summary["override_reason_counts_human"] = human_counts_map
             if summary_line:
                 order_policy_scope_summary["override_reason_summary_line"] = summary_line
-        out["order_policy_scope_summary"] = dict(order_policy_scope_summary)
+        out["order_policy_scope_summary"] = order_policy_scope_summary
     trader_evidence_window_end = _dict_or_empty(inputs.get("trader_evidence_window_end"))
     default_evidence = _dict_or_empty(trader_evidence_window_end.get("default"))
     seat_state_readout = _build_seat_state_snapshot_readout(default_evidence)
@@ -157,11 +155,11 @@ def extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) 
         out["trader_feedback_rows"] = trader_feedback_rows
     seat_state_action_rows = _build_team_trader_seat_state_action_rows(by_trader)
     if seat_state_action_rows:
-        normalized_action_rows: list[dict[str, Any]] = []
+        normalized_action_rows: JsonRows = []
         for row in seat_state_action_rows:
             if not isinstance(row, dict):
                 continue
-            normalized = dict(row)
+            normalized = _dict_or_empty(row)
             normalized["headline"] = _normalize_system_overview_action_headline(
                 normalized.get("headline")
             )
@@ -170,33 +168,31 @@ def extract_team_seat_readout_from_offline_eval(tp_eval: dict[str, Any] | None) 
             )
             normalized["note"] = _normalize_system_overview_action_summary_text(normalized.get("note"))
             normalized_action_rows.append(normalized)
-        seat_state_action_rows = normalized_action_rows
-        out["seat_state_action_rows"] = list(seat_state_action_rows)
-        action_evidence_rows = _build_team_trader_seat_state_action_evidence_rows(seat_state_action_rows)
+        out["seat_state_action_rows"] = list(normalized_action_rows)
+        action_evidence_rows = _build_team_trader_seat_state_action_evidence_rows(normalized_action_rows)
         if action_evidence_rows:
             out["seat_state_action_evidence_rows"] = list(action_evidence_rows)
-        comparison_rows = _build_team_trader_held_reasoning_comparison_rows(seat_state_action_rows)
+        comparison_rows = _build_team_trader_held_reasoning_comparison_rows(normalized_action_rows)
         if comparison_rows:
-            normalized_comparison_rows: list[dict[str, Any]] = []
+            normalized_comparison_rows: JsonRows = []
             for row in comparison_rows:
                 if not isinstance(row, dict):
                     continue
-                normalized = dict(row)
+                normalized = _dict_or_empty(row)
                 normalized["动作摘要"] = _normalize_system_overview_action_headline(
                     normalized.get("动作摘要")
                 )
                 normalized_comparison_rows.append(normalized)
-            comparison_rows = normalized_comparison_rows
-            out["seat_state_action_comparison_rows"] = list(comparison_rows)
-            comparison_summary_line = _build_team_trader_held_reasoning_comparison_summary_line(comparison_rows)
+            out["seat_state_action_comparison_rows"] = list(normalized_comparison_rows)
+            comparison_summary_line = _build_team_trader_held_reasoning_comparison_summary_line(normalized_comparison_rows)
             if comparison_summary_line:
                 out["seat_state_action_comparison_summary_line"] = (
                     _normalize_system_overview_comparison_summary_line(comparison_summary_line)
                 )
-            alert_summary_line = _build_team_trader_held_reasoning_alert_summary_line(comparison_rows)
+            alert_summary_line = _build_team_trader_held_reasoning_alert_summary_line(normalized_comparison_rows)
             if alert_summary_line:
                 out["seat_state_action_alert_summary_line"] = alert_summary_line
-        held_add_summary_line = _build_team_trader_held_add_summary_line(seat_state_action_rows)
+        held_add_summary_line = _build_team_trader_held_add_summary_line(normalized_action_rows)
         if held_add_summary_line:
             out["held_add_summary_line"] = _normalize_system_overview_held_add_summary_line(
                 held_add_summary_line

@@ -3,9 +3,23 @@
 根据种群多样性、适应度改进速度和代数等因素动态调整变异率和变异强度。
 """
 
-from typing import Any
+from typing import TypedDict
 
 import numpy as np
+
+JsonDict = dict[str, object]
+
+
+class MutationRecord(TypedDict):
+    generation: int
+    population_diversity: float
+    fitness_improvement: float
+    diversity_factor: float
+    improvement_factor: float
+    generation_factor: float
+    mutation_rate: float
+    mutation_strength: float
+    best_fitness: float | None
 
 
 class AdaptiveMutationStrategy:
@@ -62,7 +76,7 @@ class AdaptiveMutationStrategy:
         self.generation_decay_rate = generation_decay_rate
 
         # 历史记录
-        self.mutation_history: list[dict[str, Any]] = []
+        self.mutation_history: list[MutationRecord] = []
 
     def calculate_mutation_parameters(
         self,
@@ -201,7 +215,7 @@ class AdaptiveMutationStrategy:
 
         return float(factor)
 
-    def get_mutation_statistics(self) -> dict[str, Any]:
+    def get_mutation_statistics(self) -> JsonDict:
         """获取变异策略的统计信息.
 
         Returns:
@@ -248,7 +262,7 @@ class AdaptiveMutationStrategy:
         """重置变异历史记录."""
         self.mutation_history = []
 
-    def get_mutation_history(self) -> list[dict[str, Any]]:
+    def get_mutation_history(self) -> list[MutationRecord]:
         """获取完整的变异历史记录.
 
         Returns:

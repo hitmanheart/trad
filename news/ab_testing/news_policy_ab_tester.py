@@ -2,11 +2,13 @@
 用于实现BayesianABPolicy的扩展实现
 """
 
-from typing import Any
+from collections.abc import Mapping
 
 import pandas as pd
 
 from zcore.rules.governance.canary_policy import BayesianABPolicy
+
+JsonDict = dict[str, object]
 
 
 class NewsPolicyABTester(BayesianABPolicy):
@@ -14,7 +16,7 @@ class NewsPolicyABTester(BayesianABPolicy):
     扩展实现，添加新闻策略实验配置
     """
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         """初始化新闻策略A/B测试器
         Args:
             config: 实验配置
@@ -24,7 +26,7 @@ class NewsPolicyABTester(BayesianABPolicy):
                 - min_sample_size: 最小样本量(默认30)
         """
         super().__init__(config or {})
-        self.experiment_config = {
+        self.experiment_config: JsonDict = {
             "experiment_duration_days": 7,
             "min_sample_size": 30,
             **(config or {}),
@@ -34,7 +36,7 @@ class NewsPolicyABTester(BayesianABPolicy):
         self,
         variants: list[str],
         experiment_type: str = "news_weight",
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """设置新闻策略对比实验
 
         Args:
@@ -45,7 +47,7 @@ class NewsPolicyABTester(BayesianABPolicy):
             实验配置信息
 
         """
-        experiment_config = {
+        experiment_config: JsonDict = {
             "variants": variants,
             "type": experiment_type,
             "start_time": pd.Timestamp.now(),
@@ -59,7 +61,7 @@ class NewsPolicyABTester(BayesianABPolicy):
         champion_data: pd.DataFrame,
         challenger_data: pd.DataFrame,
         experiment_type: str = "news_weight",
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """评估新闻策略影响
 
         Args:
@@ -79,7 +81,7 @@ class NewsPolicyABTester(BayesianABPolicy):
 
         # 合并结果
         # evaluation_result = {**base_evaluation, **news_metrics}
-        evaluation_result: dict[str, Any] = {**news_metrics}  # 临时实现
+        evaluation_result: JsonDict = {**news_metrics}  # 临时实现
         evaluation_result["experiment_type"] = experiment_type
         evaluation_result["evaluation_time"] = pd.Timestamp.now()
 
@@ -124,7 +126,7 @@ class NewsPolicyABTester(BayesianABPolicy):
 
         return metrics
 
-    def get_experiment_summary(self, experiment_id: str) -> dict[str, Any]:
+    def get_experiment_summary(self, experiment_id: str) -> JsonDict:
         """获取实验摘要
 
         Args:

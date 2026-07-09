@@ -6,9 +6,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, cast
 
 from zservices.trading.universe_resolver import UniverseResolver
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
@@ -34,16 +35,18 @@ from zservices.data.gap_analysis.types import JsonDict
 class GapAnalysisInitConfigMixin:
     universe_resolver: UniverseResolver | None
     data_baseline_service: DataBaselineService | None
-    data_consistency_manager: Any | None
-    cache_manager: Any | None
-    metadata_manager: Any | None
+    data_consistency_manager: object | None
+    cache_manager: object | None
+    metadata_manager: object | None
     # B2（元数据统一 SSOT）后：不再支持 legacy MetaManagerFactory。
     # 为避免脑裂，保留该字段名但固定为 None，方便旧调用点快速暴露问题（fail-fast）。
-    meta_factory: Any | None
+    meta_factory: object | None
 
-    def __init__(self, name: str = "GapAnalysisService", config: JsonDict | None = None, **kwargs):
+    def __init__(self, name: str = "GapAnalysisService", config: JsonDict | None = None, **kwargs: object):
         """初始化缺口分析服务"""
-        cast(Any, super()).__init__(name=name, config=config)
+        base_init = getattr(super(), "__init__", None)
+        if callable(base_init):
+            base_init(name=name, config=config)
 
         # 设置缺口门控与资源评估的基础默认值, 防止未初始化时调用
         self.gate_thresholds = _clone_default_gate_thresholds()
@@ -62,9 +65,9 @@ class GapAnalysisInitConfigMixin:
         self._logger = value
 
     if TYPE_CHECKING:
-        config_manager: Any
+        config_manager: object
 
-        def get_config_value(self, key: str, default: Any = None) -> Any: ...
+        def get_config_value(self, key: str, default: object = None) -> object: ...
 
     def _initialize_impl(self, **kwargs) -> None:
         """初始化GapAnalysisService"""
@@ -78,7 +81,9 @@ class GapAnalysisInitConfigMixin:
                 self.data_root = path_manager.get_data_dir("raw")
                 self.logger.info(f"✅ PathManager初始化成功: {self.data_root}")
             except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
-                self.data_root = Path(self.get_config_value("data_directory", "/app/trad_data/unified/raw"))
+                raw_data_dir = self.get_config_value("data_directory", "/app/trad_data/unified/raw")
+                data_dir = raw_data_dir if isinstance(raw_data_dir, str | Path) else "/app/trad_data/unified/raw"
+                self.data_root = Path(data_dir)
                 self.logger.warning(f"PathManager初始化失败，使用默认路径: {self.data_root}, 错误: {e}")
 
             # legacy 元数据管理器（仅 fallback/诊断）
@@ -160,7 +165,7 @@ class GapAnalysisInitConfigMixin:
         try:
             # 从配置中加载标准化合约
             contract_config = self.get_config_value("standardized_contract", {})
-            self.standardized_contract = contract_config
+            self.standardized_contract = dict(contract_config) if isinstance(contract_config, Mapping) else {}
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:
             self.logger.warning(f"Failed to load standardized contract: {e}")
             self.standardized_contract = {}
@@ -169,23 +174,26 @@ class GapAnalysisInitConfigMixin:
         """加载Gate配置"""
         gate_config = self.get_config_value("gate_thresholds", {})
         base_thresholds = _clone_default_gate_thresholds()
-        base_thresholds.update(gate_config)
+        if isinstance(gate_config, Mapping):
+            base_thresholds.update(dict(gate_config))
         self.gate_thresholds = base_thresholds
 
     def _load_estimation_params(self) -> None:
         """加载估算参数"""
         estimation_config = self.get_config_value("estimation_params", {})
         base_params = _clone_default_estimation_params()
-        for category, overrides in estimation_config.items():
-            if isinstance(overrides, dict):
+        estimation_items = estimation_config.items() if isinstance(estimation_config, Mapping) else []
+        for category, overrides in estimation_items:
+            category_key = str(category)
+            if isinstance(overrides, Mapping):
                 existing = base_params.get(category, cast(_EstimationParams, {}))
-                merged_dict = {**existing, **overrides}
-                base_params[category] = cast(_EstimationParams, merged_dict)
+                merged_dict = {**existing, **dict(overrides)}
+                base_params[category_key] = cast(_EstimationParams, merged_dict)
             elif isinstance(overrides, (int, float)):
                 # 兼容历史标量配置：视为 complexity_multiplier
                 existing = base_params.get(category, cast(_EstimationParams, {}))
                 merged_dict = {**existing, "complexity_multiplier": float(overrides)}
-                base_params[category] = cast(_EstimationParams, merged_dict)
+                base_params[category_key] = cast(_EstimationParams, merged_dict)
                 self.logger.debug("estimation_params[%s] 标量覆盖为 complexity_multiplier=%s", category, overrides)
             else:
                 # 非 dict/数值的覆盖保持默认值，避免无意义告警

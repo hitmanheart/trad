@@ -9,7 +9,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -21,7 +22,7 @@ class TradabilityCheck:
     is_tradable: bool
     reasons: list[str] = field(default_factory=list)
     facts_only: bool = True
-    details: dict[str, Any] = field(default_factory=dict)
+    details: JsonDict = field(default_factory=dict)
 
 
 __all__ = ["TradabilityCheck"]

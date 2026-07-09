@@ -7,12 +7,16 @@
 from __future__ import annotations
 
 import inspect
+from typing import get_type_hints
 from unittest.mock import Mock
 
 import pandas as pd
 
 from share.interfaces import IIndicatorCalculator
-from zinfra.persistence.unified_data_manager_transform_mixin import UnifiedDataManagerTransformMixin
+from zinfra.persistence.unified_data_manager_transform_mixin import (
+    JsonDict,
+    UnifiedDataManagerTransformMixin,
+)
 
 
 class _TransformHarness(UnifiedDataManagerTransformMixin):
@@ -20,6 +24,9 @@ class _TransformHarness(UnifiedDataManagerTransformMixin):
 
     def __init__(self) -> None:
         self.logger = Mock()
+
+    def _get_default_config(self) -> JsonDict:
+        return {"source": "unit"}
 
 
 class _FakeIndicatorContainer:
@@ -64,6 +71,8 @@ def test_preprocess_data_exposes_dataframe_or_none_contract() -> None:
         helper_sig = inspect.signature(getattr(UnifiedDataManagerTransformMixin, method_name))
         assert helper_sig.parameters["data"].annotation is pd.DataFrame
         assert helper_sig.return_annotation is pd.DataFrame
+
+    assert get_type_hints(UnifiedDataManagerTransformMixin.get_default_config)["return"] == JsonDict
 
 
 def test_preprocess_data_keeps_default_transform_behavior() -> None:

@@ -5,10 +5,12 @@
 """
 
 from abc import ABC, abstractmethod
-from typing import Any
 
 # 向后兼容导入
 from share.types.performance_types import ServiceState
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class IServiceOrchestrator(ABC):
@@ -116,7 +118,7 @@ class IServiceOrchestrator(ABC):
         """
 
     @abstractmethod
-    def get_task_status(self, task_id: str) -> dict[str, Any] | None:
+    def get_task_status(self, task_id: str) -> JsonDict | None:
         """获取任务状态
 
         Args:
@@ -128,7 +130,7 @@ class IServiceOrchestrator(ABC):
         """
 
     @abstractmethod
-    def get_orchestration_status(self) -> dict[str, Any]:
+    def get_orchestration_status(self) -> JsonDict:
         """获取编排状态
 
         Returns:
@@ -149,7 +151,7 @@ class IServiceOrchestrator(ABC):
         """
 
     @abstractmethod
-    def list_pending_tasks(self) -> list[dict[str, Any]]:
+    def list_pending_tasks(self) -> JsonRows:
         """列出待处理任务
 
         Returns:
@@ -158,7 +160,7 @@ class IServiceOrchestrator(ABC):
         """
 
     @abstractmethod
-    def list_running_tasks(self) -> list[dict[str, Any]]:
+    def list_running_tasks(self) -> JsonRows:
         """列出运行中任务
 
         Returns:

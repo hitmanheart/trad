@@ -120,6 +120,33 @@ def test_merge_best_repeat_candidate_reports_prefers_higher_score() -> None:
     assert merged["stable"]["continue_source_label"] == "repeat_best_so_far"
 
 
+def test_merge_best_repeat_candidate_reports_ignores_failed_candidate() -> None:
+    current = {
+        "trend": {
+            "artifact_id": "artifact_good",
+            "manifest_path": "/tmp/good.json",
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+            "compare_score": 0.12,
+            "metrics": {"profitability_after_fee": 0.03, "profitability_mean": 0.04, "max_drawdown_mean": -0.08},
+        }
+    }
+    candidate = {
+        "trend": {
+            "artifact_id": "artifact_failed",
+            "manifest_path": "/tmp/failed.json",
+            "quality_gate_passed": False,
+            "evidence_gate_passed": True,
+            "compare_score": 0.99,
+            "metrics": {"profitability_after_fee": 0.20, "profitability_mean": 0.21, "max_drawdown_mean": -0.04},
+        }
+    }
+
+    merged = merge_best_repeat_candidate_reports(current_best=current, candidate_reports=candidate)
+
+    assert merged["trend"]["artifact_id"] == "artifact_good"
+
+
 def test_build_continue_overrides_from_candidate_reports_reads_artifact_and_manifest() -> None:
     overrides = build_continue_overrides_from_candidate_reports(
         trader_reports={
@@ -127,6 +154,8 @@ def test_build_continue_overrides_from_candidate_reports_reads_artifact_and_mani
                 "run_id": "rl_trend_repeat_1",
                 "artifact_id": "artifact_trend",
                 "manifest_path": "/tmp/trend.json",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": True,
                 "continue_source_label": "formal_repeat_best_so_far",
             }
         },
@@ -139,6 +168,32 @@ def test_build_continue_overrides_from_candidate_reports_reads_artifact_and_mani
     assert overrides["trend"]["repeat_selection_mode"] == "same_pool"
     assert overrides["trend"]["selection_reuse_run_id"] == "rl_trend_repeat_1"
     assert overrides["trend"]["selection_reuse_required"] is True
+
+
+def test_build_continue_overrides_from_candidate_reports_requires_quality_and_evidence_gates() -> None:
+    overrides = build_continue_overrides_from_candidate_reports(
+        trader_reports={
+            "trend": {
+                "run_id": "rl_trend_repeat_1",
+                "artifact_id": "artifact_trend",
+                "manifest_path": "/tmp/trend.json",
+                "quality_gate_passed": False,
+                "evidence_gate_passed": True,
+                "continue_source_label": "formal_repeat_best_so_far",
+            },
+            "stable": {
+                "run_id": "rl_stable_repeat_1",
+                "artifact_id": "artifact_stable",
+                "manifest_path": "/tmp/stable.json",
+                "quality_gate_passed": True,
+                "evidence_gate_passed": False,
+                "continue_source_label": "formal_repeat_best_so_far",
+            },
+        },
+        repeat_selection_mode="same_pool",
+    )
+
+    assert overrides == {}
 
 
 def test_build_repeat_search_reuse_diagnostics_flags_duplicate_signature() -> None:

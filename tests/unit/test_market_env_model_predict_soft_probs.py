@@ -7,11 +7,19 @@
 
 from __future__ import annotations
 
+from typing import get_type_hints
+
 import numpy as np
 from sklearn.cluster import KMeans
 from sklearn.preprocessing import StandardScaler
 
-from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
+from zcore.market_env.ml_models import IMarketEnvModel, JsonDict, KMeansTransformerModel, ModelConfig
+
+
+def test_market_env_model_info_annotations_use_json_dict() -> None:
+    assert get_type_hints(IMarketEnvModel.get_model_info)["return"] == JsonDict
+    assert get_type_hints(KMeansTransformerModel.get_model_info)["return"] == JsonDict
+    assert get_type_hints(KMeansTransformerModel._serialize_metrics)["return"] == JsonDict
 
 
 def test_kmeans_transformer_predict_fallback_is_soft_probabilities() -> None:

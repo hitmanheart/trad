@@ -6,9 +6,8 @@
 """
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -27,7 +26,7 @@ TECHNICAL_INDICATOR_RECOVERABLE_EXCEPTIONS = (
 )
 
 
-def _config_name(config: dict[str, object]) -> str:
+def _config_name(config: Mapping[str, object]) -> str:
     raw_name = config.get("name")
     if not isinstance(raw_name, str) or not raw_name:
         raise ValueError("indicator config requires non-empty string name")
@@ -220,7 +219,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         self,
         data: pd.DataFrame,
         indicator_name: str,
-        **params,
+        **params: object,
     ) -> pd.DataFrame:
         """计算单一技术指标
 
@@ -448,7 +447,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
         **kwargs: object,
     ) -> object:
         if not isinstance(data, dict):
-            raise ValueError("custom indicator data must be a dict[str, Any]")
+            raise ValueError("custom indicator data must be a dict[str, object]")
         df = pd.DataFrame(data)
         indicator_configs = [{"name": indicator_name, "params": params}]
         return self.indicator_manager.calculate(df, indicator_configs)
@@ -514,7 +513,7 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
 
         return results
 
-    def validate_indicator_config(self, config: dict[str, Any]) -> bool:
+    def validate_indicator_config(self, config: Mapping[str, object]) -> bool:
         """验证指标配置是否包含可计算的指标名称和参数结构。"""
         try:
             indicator_name = _config_name(config)
@@ -528,9 +527,9 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
     def register_indicator(
         self,
         name: str,
-        calculator_func: Callable[..., Any],
+        calculator_func: Callable[..., object],
         description: str = "",
-        default_params: dict[str, Any] | None = None,
+        default_params: dict[str, object] | None = None,
     ) -> bool:
         """注册自定义指标函数，适配 IndicatorManager 的 BaseIndicator 入口。"""
         if not name:
@@ -552,13 +551,13 @@ class TechnicalIndicatorCalculator(IIndicatorCalculator):
                 if isinstance(result, pd.Series):
                     out[name] = result
                 else:
-                    out[name] = result
+                    out[name] = pd.Series(result, index=out.index)
                 return out
 
         self.indicator_manager.indicators[name.lower()] = _FunctionIndicator
         return True
 
-    def validate_indicator_params(self, indicator_name: str, params: dict[str, Any]) -> bool:
+    def validate_indicator_params(self, indicator_name: str, params: dict[str, object]) -> bool:
         """验证指标参数结构；具体合法性由指标实现计算时判断。"""
         return bool(indicator_name) and isinstance(params, dict)
 

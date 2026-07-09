@@ -17,6 +17,30 @@ import streamlit as st
 
 from zinfra.logging import get_logger
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _list_or_empty(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _dict_rows_or_empty(value: object) -> JsonRows:
+    return [_dict_or_empty(item) for item in _list_or_empty(value) if isinstance(item, dict)]
+
+
+def _int_or_zero(value: object) -> int:
+    if not isinstance(value, (str, bytes, bytearray, int, float)):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
 
 class _StockPoolManager(Protocol):
     is_initialized: bool
@@ -189,11 +213,13 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
             )
 
             # 显示各数据类型下载详情
-            if "data_type_summary" in result:
+            data_type_summary = _dict_or_empty(result.get("data_type_summary"))
+            if data_type_summary:
                 with st.expander("📊 各数据类型下载详情", expanded=False):
-                    for data_type, summary in result["data_type_summary"].items():
-                        success_count = summary.get("success", 0)
-                        failed_count = summary.get("failed", 0)
+                    for data_type, summary_raw in data_type_summary.items():
+                        summary = _dict_or_empty(summary_raw)
+                        success_count = _int_or_zero(summary.get("success"))
+                        failed_count = _int_or_zero(summary.get("failed"))
                         total_count = success_count + failed_count
 
                         if failed_count == 0:
@@ -293,7 +319,7 @@ def execute_unified_data_download(data_adapter: object | None = None) -> None:
             st.session_state.gap_analysis_result = orchestration_result
 
             # ✅ 添加调试信息
-            new_summary = orchestration_result.get("summary", {})
+            new_summary = _dict_or_empty(orchestration_result.get("summary"))
             _module_logger.info("✅ 新分析完成: 缺口数=%s", new_summary.get("total_gaps", "N/A"))
 
         st.success("✅ 缺口分析完成！")
@@ -542,19 +568,21 @@ def _start_sync_download() -> None:
                 )
 
                 # 显示下载详情
-                download_summary = download_result.get("download", {}).get("summary", {})
+                download_payload = _dict_or_empty(download_result.get("download"))
+                download_summary = _dict_or_empty(download_payload.get("summary"))
                 if download_summary:
                     col1, col2 = st.columns(2)
                     with col1:
-                        st.metric("下载成功", download_summary.get("total_downloaded", 0))
+                        st.metric("下载成功", _int_or_zero(download_summary.get("total_downloaded")))
                     with col2:
-                        st.metric("下载失败", download_summary.get("total_failed", 0))
+                        st.metric("下载失败", _int_or_zero(download_summary.get("total_failed")))
 
                 # 显示各数据类型的下载详情
-                download_details = download_result.get("download", {}).get("details", {})
+                download_details = _dict_or_empty(download_payload.get("details"))
                 if download_details:
                     with st.expander("📊 各数据类型下载详情", expanded=False):
-                        for data_type, detail in download_details.items():
+                        for data_type, detail_raw in download_details.items():
+                            detail = _dict_or_empty(detail_raw)
                             if detail.get("skipped"):
                                 reason = (
                                     "分析失败"
@@ -694,9 +722,10 @@ def execute_today_data_update() -> None:
             )
 
             # 显示详细结果
-            if "details" in result:
+            details = _dict_rows_or_empty(result.get("details"))
+            if details:
                 with st.expander("📊 各数据类型下载详情", expanded=False):
-                    for detail in result["details"]:
+                    for detail in details:
                         data_type = detail.get("data_type", "未知")
                         status = detail.get("status", "unknown")
 

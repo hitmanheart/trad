@@ -5,10 +5,12 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from enum import Enum
-from typing import Any
 
 from share.types import DataType, normalize_data_type
+
+JsonMapping = Mapping[str, object]
 
 
 class DownloadMode(Enum):
@@ -46,8 +48,8 @@ class IDataDownloadService(ABC):
         dry_run: bool = False,
         use_full_market: bool = True,
         trace_id: str | None = None,
-        **kwargs,
-    ) -> dict[str, Any]:
+        **kwargs: object,
+    ) -> JsonMapping:
         """触发统一数据下载
 
         Args:
@@ -69,8 +71,8 @@ class IDataDownloadService(ABC):
         symbols: list[str] | None = None,
         data_type: DataType | str = DataType.STOCK,
         use_full_market: bool = True,
-        **kwargs,
-    ) -> dict[str, Any]:
+        **kwargs: object,
+    ) -> JsonMapping:
         """干运行分析
 
         分析将要执行的操作但不实际执行, 用于预估时间和数据量
@@ -87,7 +89,7 @@ class IDataDownloadService(ABC):
         """
 
     @abstractmethod
-    def get_download_progress(self, task_id: str | None = None) -> dict[str, Any]:
+    def get_download_progress(self, task_id: str | None = None) -> JsonMapping:
         """获取下载进度
 
         Args:
@@ -132,7 +134,7 @@ class IDataDownloadService(ABC):
         self,
         symbols: list[str],
         data_type: DataType | str = DataType.STOCK,
-        date_range: dict[str, str] | None = None,
+        date_range: Mapping[str, str] | None = None,
     ) -> dict[str, int | float]:
         """估算下载资需求
 

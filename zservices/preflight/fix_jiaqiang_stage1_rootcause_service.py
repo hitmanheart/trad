@@ -10,9 +10,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Any, Mapping, cast
+from typing import SupportsFloat, SupportsIndex
 
 from zservices.trading.trading_plan_generation_service import (
     compute_team_signal_homogeneity,
@@ -160,7 +161,7 @@ def _reconstruct_signal_homogeneity_from_per_trader_plans(day_dir: Path) -> Json
     ]
     chosen = sorted(consensus_count_by_symbol.keys())
     reconstructed = compute_team_signal_homogeneity(
-        per_trader_signals=cast(Any, per_trader_signals),
+        per_trader_signals=per_trader_signals,
         ranked=ranked,
         chosen=chosen,
     )
@@ -189,7 +190,7 @@ def _with_reconstructed_signal_homogeneity_if_needed(
     return copied
 
 
-def _plan_candidate_sort_key(path: Path) -> tuple[Any, float, str]:
+def _plan_candidate_sort_key(path: Path) -> tuple[date, float, str]:
     try:
         mtime = float(path.stat().st_mtime)
     except OSError:
@@ -279,7 +280,9 @@ def _mean(values: list[float]) -> float | None:
     return float(sum(float(v) for v in values) / float(len(values)))
 
 
-def _safe_float_or_none(value: Any) -> float | None:
+def _safe_float_or_none(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return None
     try:
         out = float(value)
     except (TypeError, ValueError):

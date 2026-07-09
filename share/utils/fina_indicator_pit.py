@@ -15,7 +15,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import pandas as pd
 
@@ -23,6 +23,7 @@ from config.path_manager import PathManager
 from share.validation import append_pandera_readonly_alert, validate_dataframe_contract
 
 logger = logging.getLogger(__name__)
+JsonDict = dict[str, object]
 
 
 class _PathManagerLike(Protocol):
@@ -180,7 +181,7 @@ class FinaIndicatorPitProvider:
     ) -> None:
         base = quarterly_df if isinstance(quarterly_df, pd.DataFrame) else load_fina_indicator_quarterly_frame(data_root=data_root)
         self._base = base if isinstance(base, pd.DataFrame) else pd.DataFrame()
-        self._rows: list[dict[str, Any]] = (
+        self._rows: list[JsonDict] = (
             [{str(key): value for key, value in row.items()} for row in self._base.to_dict(orient="records")]
             if isinstance(self._base, pd.DataFrame) and not self._base.empty
             else []
@@ -188,7 +189,7 @@ class FinaIndicatorPitProvider:
         self._cursor = 0
         self._last_as_of_yyyymmdd = ""
         self._best_key_by_symbol: dict[str, tuple[str, str]] = {}
-        self._snapshot_by_symbol: dict[str, dict[str, Any]] = {}
+        self._snapshot_by_symbol: dict[str, JsonDict] = {}
 
     def reset(self) -> None:
         self._cursor = 0
@@ -196,7 +197,7 @@ class FinaIndicatorPitProvider:
         self._best_key_by_symbol = {}
         self._snapshot_by_symbol = {}
 
-    def get_snapshot_map(self, *, as_of_date: str) -> dict[str, dict[str, Any]]:
+    def get_snapshot_map(self, *, as_of_date: str) -> dict[str, JsonDict]:
         target = _to_yyyymmdd(as_of_date)
         if not self._rows:
             return {}
@@ -216,7 +217,7 @@ class FinaIndicatorPitProvider:
                 prev_key = self._best_key_by_symbol.get(symbol)
                 if prev_key is None or current_key >= prev_key:
                     self._best_key_by_symbol[symbol] = current_key
-                    self._snapshot_by_symbol[symbol] = dict(row)
+                    self._snapshot_by_symbol[symbol] = {str(key): value for key, value in row.items()}
             self._cursor += 1
 
         self._last_as_of_yyyymmdd = target

@@ -6,46 +6,63 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Protocol, cast
+
+JsonDict = dict[str, object]
 
 
-def AccountLedger(*args: Any, **kwargs: Any) -> Any:
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+class _CalendarServiceLike(Protocol):
+    def get_trading_dates(self, *args: object, **kwargs: object) -> list[str]: ...
+
+
+def AccountLedger(*args: object, **kwargs: object) -> object:
     from zservices.accounting.account_ledger import AccountLedger as _AccountLedger
 
-    return _AccountLedger(*args, **kwargs)
+    factory = cast(Callable[..., object], _AccountLedger)
+    return factory(*args, **kwargs)
 
 
-def derive_policy_params(*args: Any, **kwargs: Any) -> Any:
+def derive_policy_params(*args: object, **kwargs: object) -> object:
     from zservices.trading.trading_policy_service import derive_policy_params as _derive_policy_params
 
-    return _derive_policy_params(*args, **kwargs)
+    derive = cast(Callable[..., object], _derive_policy_params)
+    return derive(*args, **kwargs)
 
 
-def get_calendar_service() -> Any:
+def get_calendar_service() -> _CalendarServiceLike:
     from zservices.trading.calendar_service import get_calendar_service as _get_calendar_service
 
-    return _get_calendar_service()
+    getter = cast(Callable[[], _CalendarServiceLike], _get_calendar_service)
+    return getter()
 
 
 def resolve_history_dir() -> Path:
     from zservices.jobs.data_update_scheduler.defaults import resolve_history_dir as _resolve_history_dir
 
-    return _resolve_history_dir()
+    return Path(_resolve_history_dir())
 
 
-def submit_task_request(*args: Any, **kwargs: Any) -> dict[str, Any]:
+def submit_task_request(*args: object, **kwargs: object) -> JsonDict:
     from zservices.jobs.data_update_scheduler.task_request_inbox import submit_task_request as _submit_task_request
 
-    return _submit_task_request(*args, **kwargs)
+    submit = cast(Callable[..., object], _submit_task_request)
+    return _dict_or_empty(submit(*args, **kwargs))
 
 
-def try_read_task_request_receipt(*args: Any, **kwargs: Any) -> dict[str, Any] | None:
+def try_read_task_request_receipt(*args: object, **kwargs: object) -> JsonDict | None:
     from zservices.jobs.data_update_scheduler.task_request_inbox import (
         try_read_task_request_receipt as _try_read_task_request_receipt,
     )
 
-    return _try_read_task_request_receipt(*args, **kwargs)
+    reader = cast(Callable[..., object], _try_read_task_request_receipt)
+    receipt = reader(*args, **kwargs)
+    return _dict_or_empty(receipt) if isinstance(receipt, dict) else None
 
 __all__ = [
     "AccountLedger",

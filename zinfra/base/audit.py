@@ -5,10 +5,10 @@
 
 import logging
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
-from typing import Any, cast
 
 from share.interfaces.i_audit_service import (
     AuditAction as ShareAuditAction,
@@ -22,6 +22,8 @@ from ..logging.log_config import (
     get_audit_logger as get_formal_audit_logger,
     get_logger as get_formal_logger,
 )
+
+JsonDict = dict[str, object]
 
 
 def generate_trace_id() -> str:
@@ -59,7 +61,7 @@ class AuditRecord:
         resource: str,
         user_id: str | None = None,
         level: AuditLevel = AuditLevel.INFO,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         timestamp: datetime | None = None,
     ) -> None:
         """初始化审计记录
@@ -76,14 +78,14 @@ class AuditRecord:
         self.resource = resource
         self.user_id = user_id
         self.level = level
-        self.details = details or {}
+        self.details: JsonDict = dict(details or {})
         self.timestamp = timestamp or datetime.now()
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式
 
         Returns:
-            Dict[str, Any]: 字典格式的审计记录
+            JsonDict: 字典格式的审计记录
         """
         return {
             "action": self.action.value,
@@ -138,13 +140,13 @@ class AuditLogger:
         resource: str | None = None,
         user_id: str | None = None,
         level: AuditLevel = AuditLevel.INFO,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
         *,
         # 迁移期兼容：允许以 (stage, trace_id, data) 形式记录审计
         stage: str | None = None,
         event: str | None = None,
         trace_id: str | None = None,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, object] | None = None,
     ) -> None:
         """记录审计日志
 
@@ -282,7 +284,7 @@ class AuditLogger:
     def log_exception(
         self,
         exception: Exception,
-        context: dict[str, Any] | None = None,
+        context: Mapping[str, object] | None = None,
         trace_id: str | None = None,
     ) -> None:
         """记录异常审计日志
@@ -292,7 +294,7 @@ class AuditLogger:
             context: 上下文信息，默认为None
             trace_id: 追踪ID，默认为None
         """
-        details = {
+        details: JsonDict = {
             "exception_type": type(exception).__name__,
             "exception_message": str(exception),
             "trace_id": trace_id or generate_trace_id(),
@@ -315,7 +317,7 @@ class AuditLogger:
         trace_id: str,
         stage: str,
         event_type: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, object] | None = None,
     ) -> None:
         """兼容接口：以 (stage, event_type, trace_id, data) 形式记录审计事件。"""
         self.log(stage=stage, event=event_type, trace_id=trace_id, data=data)
@@ -327,10 +329,10 @@ class AuditLogger:
         stage: str,
         error: str,
         error_type: str | None = None,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, object] | None = None,
     ) -> None:
         """兼容接口：以结构化方式记录错误审计事件。"""
-        merged: dict[str, Any] = {"error": error}
+        merged: JsonDict = {"error": error}
         if error_type is not None:
             merged["error_type"] = error_type
         if data:
@@ -347,11 +349,11 @@ class AuditLogger:
         """兼容接口：记录训练/评估指标。"""
         self.log(stage=stage, event="metrics", trace_id=trace_id, data={"metrics": metrics})
 
-    def log_analysis(self, *, trace_id: str, stage: str, data: dict[str, Any]) -> None:
+    def log_analysis(self, *, trace_id: str, stage: str, data: Mapping[str, object]) -> None:
         """兼容接口：记录分析类审计事件。"""
         self.log(stage=stage, event="analysis", trace_id=trace_id, data=data)
 
-    def log_selection(self, data: dict[str, Any]) -> None:
+    def log_selection(self, data: Mapping[str, object]) -> None:
         """兼容接口：记录选股/筛选结果（旧代码可能只传一个 dict）。"""
         trace_id = str(data.get("trace_id") or generate_trace_id())
         stage = str(data.get("stage") or "selection")
@@ -361,7 +363,7 @@ class AuditLogger:
         self,
         stage: str,
         event: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, object] | None = None,
         trace_id: str | None = None,
     ) -> str:
         """记录错误级别审计日志
@@ -378,7 +380,7 @@ class AuditLogger:
         if trace_id is None:
             trace_id = generate_trace_id()
 
-        details = {"stage": stage, "event": event, "trace_id": trace_id}
+        details: JsonDict = {"stage": stage, "event": event, "trace_id": trace_id}
         if data:
             details.update(data)
 
@@ -394,7 +396,7 @@ class AuditLogger:
         self,
         stage: str,
         event: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, object] | None = None,
         trace_id: str | None = None,
     ) -> str:
         """记录信息级别审计日志
@@ -411,7 +413,7 @@ class AuditLogger:
         if trace_id is None:
             trace_id = generate_trace_id()
 
-        details = {"stage": stage, "event": event, "trace_id": trace_id}
+        details: JsonDict = {"stage": stage, "event": event, "trace_id": trace_id}
         if data:
             details.update(data)
 
@@ -427,7 +429,7 @@ class AuditLogger:
         self,
         stage: str,
         event: str,
-        data: dict[str, Any] | None = None,
+        data: Mapping[str, object] | None = None,
         trace_id: str | None = None,
     ) -> str:
         """记录警告级别审计日志
@@ -444,7 +446,7 @@ class AuditLogger:
         if trace_id is None:
             trace_id = generate_trace_id()
 
-        details = {"stage": stage, "event": event, "trace_id": trace_id}
+        details: JsonDict = {"stage": stage, "event": event, "trace_id": trace_id}
         if data:
             details.update(data)
 
@@ -459,7 +461,7 @@ class AuditLogger:
     def audit_exception(
         self,
         exception: Exception,
-        context: dict[str, Any] | None = None,
+        context: Mapping[str, object] | None = None,
         trace_id: str | None = None,
         *,
         stage: str | None = None,
@@ -586,9 +588,9 @@ class AuditService(IAuditService):
 
         audit_details = {**self._audit_context}
         raw_details = kwargs.pop("details", None)
-        details = raw_details if isinstance(raw_details, dict) else None
+        details = raw_details if isinstance(raw_details, Mapping) else None
         if details:
-            audit_details.update(cast(dict[str, object], details))
+            audit_details.update(details)
         if kwargs:
             audit_details.update(kwargs)
         if trace_id:
@@ -738,7 +740,7 @@ def audit_log(
     resource: str,
     user_id: str | None = None,
     level: AuditLevel = AuditLevel.INFO,
-    details: dict[str, Any] | None = None,
+    details: Mapping[str, object] | None = None,
 ) -> None:
     """全局审计日志记录函数
 

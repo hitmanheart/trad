@@ -5,13 +5,27 @@
 """
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime, time
-from typing import Any
 
-from .config_manager import MappingConfigManager
+from .config_manager import JsonDict, MappingConfigManager
 from .exceptions import MappingError, MappingNotFoundError
 
 logger = logging.getLogger(__name__)
+
+MarketStateInput = str | int | Mapping[str, object]
+
+
+def _json_dict(value: object, *, config_name: str) -> JsonDict:
+    if not isinstance(value, Mapping):
+        raise MappingError(f"市场状态配置 '{config_name}' 必须是字典")
+    return {str(key): item for key, item in value.items()}
+
+
+def _string_mapping(value: object, *, config_name: str) -> dict[str, str]:
+    if not isinstance(value, Mapping):
+        raise MappingError(f"市场状态配置 '{config_name}' 必须是字符串映射字典")
+    return {str(key): str(item) for key, item in value.items()}
 
 
 class MarketStateMapper:
@@ -28,7 +42,12 @@ class MarketStateMapper:
         self._market_config = self.config_manager.get_config("market_state")
         logger.info("市场状态映射器初始化完成")
 
-    def map_market_state(self, raw_state: str | int | dict[str, Any], market: str = "A股") -> str:
+    def _market_info(self, market: str) -> JsonDict:
+        if market not in self._market_config:
+            raise MappingNotFoundError(f"不支持的市场类型: {market}")
+        return _json_dict(self._market_config[market], config_name=f"market_state.{market}")
+
+    def map_market_state(self, raw_state: MarketStateInput, market: str = "A股") -> str:
         """映射市场状态到标准格式
 
         Args:
@@ -45,13 +64,14 @@ class MarketStateMapper:
         """
         try:
             # 获取市场配置
-            if market not in self._market_config:
-                raise MappingNotFoundError(f"不支持的市场类型: {market}")
-
-            market_mapping = self._market_config[market]["state_mapping"]
+            market_info = self._market_info(market)
+            market_mapping = _string_mapping(
+                market_info["state_mapping"],
+                config_name=f"market_state.{market}.state_mapping",
+            )
 
             # 处理不同类型的输入
-            if isinstance(raw_state, dict):
+            if isinstance(raw_state, Mapping):
                 # 从字典中提取状态信息
                 state_key = self._extract_state_from_dict(raw_state)
             else:
@@ -75,7 +95,7 @@ class MarketStateMapper:
                 return fuzzy_match
 
             # 找不到映射, 返回默认状态
-            default_state = self._market_config[market].get("default_state", "未知")
+            default_state = str(market_info.get("default_state", "未知"))
             logger.warning(
                 "未找到市场状态映射: %s, 使用默认状态: %s (市场: %s)",
                 state_key,
@@ -88,7 +108,7 @@ class MarketStateMapper:
             logger.error("映射市场状态失败: %s", e)
             raise MappingError(f"映射市场状态失败: {e}", source=market) from e
 
-    def _extract_state_from_dict(self, state_dict: dict[str, Any]) -> str:
+    def _extract_state_from_dict(self, state_dict: Mapping[str, object]) -> str:
         """从字典中提取状态信息
 
         Args:
@@ -170,10 +190,11 @@ class MarketStateMapper:
         """
         try:
             # 获取市场交易时间配置
-            if market not in self._market_config:
-                raise MappingNotFoundError(f"不支持的市场类型: {market}")
-
-            trading_hours = self._market_config[market]["trading_hours"]
+            market_info = self._market_info(market)
+            trading_hours = _json_dict(
+                market_info["trading_hours"],
+                config_name=f"market_state.{market}.trading_hours",
+            )
 
             # 标准化时间格式
             if isinstance(current_time, str):
@@ -183,8 +204,12 @@ class MarketStateMapper:
 
             # 判断交易时段
             for session_name, time_range in trading_hours.items():
-                start_time = datetime.strptime(time_range["start"], "%H:%M:%S").time()
-                end_time = datetime.strptime(time_range["end"], "%H:%M:%S").time()
+                time_range_dict = _json_dict(
+                    time_range,
+                    config_name=f"market_state.{market}.trading_hours.{session_name}",
+                )
+                start_time = datetime.strptime(str(time_range_dict["start"]), "%H:%M:%S").time()
+                end_time = datetime.strptime(str(time_range_dict["end"]), "%H:%M:%S").time()
 
                 if start_time <= current_time <= end_time:
                     logger.debug(
@@ -216,7 +241,7 @@ class MarketStateMapper:
         session = self.map_trading_session(current_time, market)
         return session not in ["非交易时间", "未知时段"]
 
-    def get_market_info(self, market: str) -> dict[str, Any]:
+    def get_market_info(self, market: str) -> JsonDict:
         """获取市场信息
 
         Args:
@@ -226,10 +251,7 @@ class MarketStateMapper:
             市场信息字典
 
         """
-        if market not in self._market_config:
-            raise MappingNotFoundError(f"不支持的市场类型: {market}")
-
-        return self._market_config[market].copy()
+        return self._market_info(market).copy()
 
     def get_supported_markets(self) -> list[str]:
         """获取支持的市场列表
@@ -254,7 +276,13 @@ class MarketStateMapper:
         if market not in self._market_config:
             return False
 
-        valid_states = set(self._market_config[market]["state_mapping"].values())
+        market_info = self._market_info(market)
+        valid_states = set(
+            _string_mapping(
+                market_info["state_mapping"],
+                config_name=f"market_state.{market}.state_mapping",
+            ).values()
+        )
         return state in valid_states
 
     def get_state_transitions(self, market: str = "A股") -> dict[str, list[str]]:
@@ -267,10 +295,16 @@ class MarketStateMapper:
             状态转换规则字典
 
         """
-        if market not in self._market_config:
-            raise MappingNotFoundError(f"不支持的市场类型: {market}")
+        market_info = self._market_info(market)
+        transitions_raw = market_info.get("state_transitions", {})
+        if not isinstance(transitions_raw, Mapping):
+            return {}
 
-        return self._market_config[market].get("state_transitions", {})
+        transitions: dict[str, list[str]] = {}
+        for state, targets in transitions_raw.items():
+            if isinstance(targets, list):
+                transitions[str(state)] = [str(target) for target in targets]
+        return transitions
 
     def can_transition(self, from_state: str, to_state: str, market: str = "A股") -> bool:
         """检查状态转换是否允许

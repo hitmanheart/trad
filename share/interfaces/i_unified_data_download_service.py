@@ -6,7 +6,8 @@
 from abc import ABC, abstractmethod
 from collections.abc import AsyncGenerator
 from datetime import datetime
-from typing import Any
+
+JsonDict = dict[str, object]
 
 # 从统一类型包导入枚举
 
@@ -22,7 +23,7 @@ class IUnifiedDataDownloadService(ABC):
         start_date: datetime,
         end_date: datetime,
         **kwargs: object,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """统一数据下载接口
 
         Args:
@@ -33,7 +34,7 @@ class IUnifiedDataDownloadService(ABC):
             **kwargs: 其他参数
 
         Returns:
-            Dict[str, Any]: 下载结果
+            JsonDict: 下载结果
 
         """
 
@@ -45,7 +46,7 @@ class IUnifiedDataDownloadService(ABC):
         start_date: datetime,
         end_date: datetime,
         **kwargs: object,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """同步数据下载接口
 
         Args:
@@ -56,19 +57,19 @@ class IUnifiedDataDownloadService(ABC):
             **kwargs: 其他参数
 
         Returns:
-            Dict[str, Any]: 下载结果
+            JsonDict: 下载结果
 
         """
 
     @abstractmethod
-    def get_download_status(self, task_id: str) -> dict[str, Any]:
+    def get_download_status(self, task_id: str) -> JsonDict:
         """获取下载任务状态
 
         Args:
             task_id: 任务ID
 
         Returns:
-            Dict[str, Any]: 任务状态信息
+            JsonDict: 任务状态信息
 
         """
 
@@ -100,7 +101,7 @@ class IUnifiedDataDownloadService(ABC):
         symbols: list[str],
         start_date: datetime,
         end_date: datetime,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         """验证下载请求
 
         Args:
@@ -110,19 +111,19 @@ class IUnifiedDataDownloadService(ABC):
             end_date: 结束日期
 
         Returns:
-            Dict[str, Any]: 验证结果
+            JsonDict: 验证结果
 
         """
 
     @abstractmethod
-    async def get_download_progress(self, task_id: str) -> AsyncGenerator[dict[str, Any], None]:
+    async def get_download_progress(self, task_id: str) -> AsyncGenerator[JsonDict, None]:
         """获取下载进度流
 
         Args:
             task_id: 任务ID
 
         Yields:
-            Dict[str, Any]: 进度信息
+            JsonDict: 进度信息
 
         """
 

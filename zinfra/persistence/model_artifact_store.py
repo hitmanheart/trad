@@ -10,9 +10,11 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from collections.abc import Mapping
 
 from share.interfaces import IModelArtifactStore
+
+JsonDict = dict[str, object]
 
 
 class ModelArtifactStore(IModelArtifactStore):
@@ -22,15 +24,13 @@ class ModelArtifactStore(IModelArtifactStore):
         self,
         *,
         persistence_type: str | None = None,
-        persistence_config: dict[str, Any] | None = None,
+        persistence_config: Mapping[str, object] | None = None,
         instance_name: str = "artifact_store",
     ) -> None:
         self._persistence_type = (
             persistence_type or os.getenv("MODEL_PERSISTENCE_TYPE") or "filesystem"
         ).lower()
-        self._persistence_config = (
-            dict(persistence_config) if isinstance(persistence_config, dict) else None
-        )
+        self._persistence_config = dict(persistence_config) if persistence_config else None
         self._instance_name = str(instance_name)
         self._persistence = None
 
@@ -86,18 +86,18 @@ class ModelArtifactStore(IModelArtifactStore):
         persistence = self._get_persistence()
         return persistence.load_model(model_id=str(artifact_id))
 
-    def list_models(self, *, prefix: str | None = None) -> list[dict[str, Any]]:
+    def list_models(self, *, prefix: str | None = None) -> list[JsonDict]:
         persistence = self._get_persistence()
         raw = persistence.list_models()
         if not isinstance(raw, dict):
             return []
 
-        result: list[dict[str, Any]] = []
+        result: list[JsonDict] = []
         for model_id, payload in raw.items():
             mid = str(model_id)
             if prefix and not mid.startswith(str(prefix)):
                 continue
-            item: dict[str, Any] = {"model_id": mid}
+            item: JsonDict = {"model_id": mid}
             if isinstance(payload, dict):
                 item.update(payload)
             result.append(item)

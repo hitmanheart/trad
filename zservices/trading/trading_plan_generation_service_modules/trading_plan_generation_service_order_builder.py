@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 from share.contracts.trading_signal_contracts import MarketSnapshot
 
@@ -415,7 +415,7 @@ def _build_executable_orders_from_signals(
     # NOTE: runtime-bind helpers from the canonical module so tests can monkeypatch without drift.
     import zservices.trading.trading_plan_generation_service as svc
 
-    get_unified_data_manager = cast(Callable[[], object], svc.get_unified_data_manager)
+    get_unified_data_manager = svc.get_unified_data_manager
     try_get_last_close_price = cast(Callable[..., float | None], svc.try_get_last_close_price)
     dedup_keep_order = cast(Callable[[list[str]], list[str]], svc.dedup_keep_order)
     build_executable_orders_summary = svc.build_executable_orders_summary
@@ -574,7 +574,7 @@ def _build_executable_orders_from_signals(
     try:
         from config.unified_config_v2 import get_config_value
 
-        def _get_cfg(key_path: str, default: Any) -> Any:
+        def _get_cfg(key_path: str, default: object) -> object:
             kp = str(key_path or "").strip()
             if kp == "rebalance_scheduler.mode_requested":
                 v = getattr(cfg, "rebalance_scheduler_mode_requested_override", None)
@@ -598,7 +598,8 @@ def _build_executable_orders_from_signals(
         # 默认 enforce（避免“能力做了但没人打开”）；约束不满足会在模块内自动回落到 shadow 并显式提示
         rs_apply_req = str(_get_cfg("rebalance_scheduler.apply_mode_requested", "enforce") or "").strip()
         try:
-            rs_max_frac = float(_get_cfg("rebalance_scheduler.max_trade_fraction_per_day", 0.5) or 0.5)
+            raw_rs_max_frac = _get_cfg("rebalance_scheduler.max_trade_fraction_per_day", 0.5)
+            rs_max_frac = float(raw_rs_max_frac) if isinstance(raw_rs_max_frac, (str, int, float)) else 0.5
         except (TypeError, ValueError, OverflowError):
             rs_max_frac = 0.5
     except _RECOVERABLE_ORDER_BUILDER_DIAGNOSTIC_EXCEPTIONS:

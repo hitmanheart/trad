@@ -5,7 +5,28 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
+
 from strategies.risk.risk_manager import RiskManager
+
+
+def _mapping_value(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = payload.get(key)
+    assert isinstance(value, Mapping)
+    return value
+
+
+def _sequence_value(payload: Mapping[str, object], key: str) -> Sequence[object]:
+    value = payload.get(key)
+    assert isinstance(value, Sequence)
+    assert not isinstance(value, str | bytes | bytearray)
+    return value
+
+
+def _float_value(payload: Mapping[str, object], key: str) -> float:
+    value = payload.get(key)
+    assert isinstance(value, int | float)
+    return float(value)
 
 
 def test_risk_manager_hard_limits_fail_fast_when_missing_required_inputs() -> None:
@@ -20,8 +41,9 @@ def test_risk_manager_hard_limits_fail_fast_when_missing_required_inputs() -> No
     )
     out = rm.get_hard_risk_limits({})
     assert out.get("status") == "no_data"
-    assert float(out.get("effective_position_limit") or 0.0) == 0.0
-    thresholds = ((out.get("evidence") or {}).get("thresholds") or {})
+    assert _float_value(out, "effective_position_limit") == 0.0
+    evidence = _mapping_value(out, "evidence")
+    thresholds = _mapping_value(evidence, "thresholds")
     assert thresholds["max_peak_drawdown"] == 0.1
     assert thresholds["max_daily_drawdown"] == 0.05
     assert thresholds["max_daily_loss"] == 0.05
@@ -48,8 +70,8 @@ def test_risk_manager_hard_limits_fail_fast_when_portfolio_values_are_nonfinite(
     )
 
     assert out.get("status") == "no_data"
-    assert "missing:peak_portfolio_value" in list(out.get("reasons") or [])
-    assert float(out.get("effective_position_limit") or 0.0) == 0.0
+    assert "missing:peak_portfolio_value" in list(_sequence_value(out, "reasons"))
+    assert _float_value(out, "effective_position_limit") == 0.0
 
 
 def test_risk_manager_hard_limits_error_keeps_thresholds(monkeypatch) -> None:
@@ -71,7 +93,8 @@ def test_risk_manager_hard_limits_error_keeps_thresholds(monkeypatch) -> None:
     out = rm.get_hard_risk_limits({"current_portfolio_value": 100.0})
 
     assert out.get("status") == "error"
-    thresholds = ((out.get("evidence") or {}).get("thresholds") or {})
+    evidence = _mapping_value(out, "evidence")
+    thresholds = _mapping_value(evidence, "thresholds")
     assert thresholds["max_peak_drawdown"] == 0.2
     assert thresholds["max_daily_drawdown"] == 0.07
     assert thresholds["max_daily_loss"] == 0.06
@@ -98,12 +121,13 @@ def test_risk_manager_hard_limits_caps_reentry_on_peak_drawdown_breach() -> None
         }
     )
     assert out.get("status") == "risk_capped"
-    assert float(out.get("effective_position_limit") or 0.0) > 0.0
-    permissions = out.get("trade_permissions") or {}
+    assert _float_value(out, "effective_position_limit") > 0.0
+    permissions = _mapping_value(out, "trade_permissions")
     assert permissions.get("allow_new_buy") is True
     assert permissions.get("allow_reduce_sell") is True
     assert permissions.get("permission_mode") == "capped_reentry"
-    thresholds = ((out.get("evidence") or {}).get("thresholds") or {})
+    evidence = _mapping_value(out, "evidence")
+    thresholds = _mapping_value(evidence, "thresholds")
     assert thresholds["max_peak_drawdown"] == 0.1
     assert thresholds["max_position_size"] == 0.3
 
@@ -127,12 +151,13 @@ def test_risk_manager_hard_limits_blocks_on_daily_loss_breach() -> None:
         }
     )
     assert out.get("status") == "risk_blocked"
-    assert float(out.get("effective_position_limit") or 0.0) == 0.0
-    permissions = out.get("trade_permissions") or {}
+    assert _float_value(out, "effective_position_limit") == 0.0
+    permissions = _mapping_value(out, "trade_permissions")
     assert permissions.get("allow_new_buy") is False
     assert permissions.get("allow_reduce_sell") is True
     assert permissions.get("permission_mode") == "sell_only"
-    thresholds = ((out.get("evidence") or {}).get("thresholds") or {})
+    evidence = _mapping_value(out, "evidence")
+    thresholds = _mapping_value(evidence, "thresholds")
     assert thresholds["max_daily_loss"] == 0.05
     assert thresholds["max_position_size"] == 0.3
 
@@ -156,8 +181,9 @@ def test_risk_manager_hard_limits_ok_returns_positive_effective_limit() -> None:
         }
     )
     assert out.get("status") == "ok"
-    assert float(out.get("effective_position_limit") or 0.0) > 0.0
-    thresholds = ((out.get("evidence") or {}).get("thresholds") or {})
+    assert _float_value(out, "effective_position_limit") > 0.0
+    evidence = _mapping_value(out, "evidence")
+    thresholds = _mapping_value(evidence, "thresholds")
     assert thresholds["max_peak_drawdown"] == 0.5
     assert thresholds["max_position_size"] == 0.3
 
@@ -182,9 +208,9 @@ def test_risk_manager_daily_drawdown_uses_intraday_peak_when_available() -> None
         }
     )
     assert out.get("status") == "risk_blocked"
-    reasons = list(out.get("reasons") or [])
+    reasons = list(_sequence_value(out, "reasons"))
     assert any(str(r).startswith("daily_drawdown_breached:") for r in reasons)
-    permissions = out.get("trade_permissions") or {}
+    permissions = _mapping_value(out, "trade_permissions")
     assert permissions.get("allow_new_buy") is False
     assert permissions.get("allow_reduce_sell") is True
     assert permissions.get("permission_mode") == "sell_only"
@@ -215,5 +241,7 @@ def test_risk_manager_daily_drawdown_does_not_fallback_to_day_start_when_intrada
         }
     )
     assert out.get("status") == "ok"
-    assert not any(str(r).startswith("daily_drawdown_breached:") for r in (out.get("reasons") or []))
-    assert (out.get("evidence") or {}).get("daily_drawdown_source") == "no_data"
+    reasons = _sequence_value(out, "reasons")
+    assert not any(str(r).startswith("daily_drawdown_breached:") for r in reasons)
+    evidence = _mapping_value(out, "evidence")
+    assert evidence.get("daily_drawdown_source") == "no_data"

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 from typing import get_type_hints
 
@@ -17,6 +18,7 @@ class _EnhancedManagerStub:
 
     def __init__(self) -> None:
         self.calls: list[dict[str, object]] = []
+        self.pool_calls: list[dict[str, object]] = []
 
     def load_stock_data(
         self,
@@ -34,6 +36,13 @@ class _EnhancedManagerStub:
         }
         self.calls.append(call)
         return call
+
+    def load_stock_pool_data(self, **kwargs: object) -> dict[str, object]:
+        self.pool_calls.append(dict(kwargs))
+        return {"called": True}
+
+    def health_check(self) -> dict[str, object]:
+        return {"status": object()}
 
 
 def test_enhanced_data_manager_open_methods_follow_object_contract() -> None:
@@ -71,3 +80,34 @@ def test_enhanced_data_manager_get_stock_data_keeps_forwarding_behavior() -> Non
         "with_indicators": True,
     }
     assert enhanced_manager.calls == [out]
+
+
+def test_enhanced_data_manager_batch_stock_data_filters_frequency_kwarg() -> None:
+    enhanced_manager = _EnhancedManagerStub()
+    manager = EnhancedDataManagerImpl(enhanced_manager=enhanced_manager)
+
+    out = asyncio.run(
+        manager.get_batch_stock_data(
+            symbols=["000001.SZ"],
+            frequency="1min",
+            force_refresh=True,
+        )
+    )
+
+    assert out == {"called": True}
+    assert len(enhanced_manager.pool_calls) == 1
+    call = enhanced_manager.pool_calls[0]
+    assert call["symbols"] == ["000001.SZ"]
+    assert call["start_date"] == "2020-01-01"
+    assert "end_date" in call
+    assert call["force_refresh"] is True
+    assert "frequency" not in call
+
+
+def test_enhanced_data_manager_health_check_normalizes_nested_status() -> None:
+    manager = EnhancedDataManagerImpl(enhanced_manager=_EnhancedManagerStub())
+
+    out = manager.health_check()
+
+    assert out["status"] == "healthy"
+    assert out["enhanced_manager_status"] == "unknown"

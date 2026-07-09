@@ -7,12 +7,13 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any
 
 from zinfra.logging import get_logger
 
 from .cache_monitor import CacheMonitor, CacheStats
 from .cache_strategy_manager import CacheConfig, CacheStrategy
+
+JsonDict = dict[str, object]
 
 
 class OptimizationType(Enum):
@@ -31,8 +32,8 @@ class OptimizationResult:
 
     cache_name: str
     optimization_type: OptimizationType
-    old_config: dict[str, Any]
-    new_config: dict[str, Any]
+    old_config: JsonDict
+    new_config: JsonDict
     expected_improvement: float  # 预期改进百分比
     confidence: float  # 置信度
     reason: str  # 优化原因
@@ -130,7 +131,7 @@ class CacheOptimizer:
             self._thresholds[threshold_name] = value
             self.logger.info("设置优化阈值 %s = %s", threshold_name, value)
 
-    def analyze_cache_performance(self, cache_name: str) -> dict[str, Any]:
+    def analyze_cache_performance(self, cache_name: str) -> JsonDict:
         """分析缓存性能"""
         if not self.monitor:
             return {}
@@ -141,7 +142,7 @@ class CacheOptimizer:
 
         cache_stats = stats[cache_name]
 
-        analysis = {
+        analysis: JsonDict = {
             "cache_name": cache_name,
             "hit_rate": cache_stats.hit_rate,
             "total_requests": cache_stats.total_requests,

@@ -14,15 +14,16 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from functools import cache
-from typing import Any
 
 from share.types.business_types import StrategyStatus, StrategyType
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+JsonDict = dict[str, object]
 STRATEGY_REGISTRY_READ_EXCEPTIONS = (
     OSError,
     UnicodeDecodeError,
@@ -35,6 +36,56 @@ STRATEGY_REGISTRY_WRITE_EXCEPTIONS = (
     TypeError,
     ValueError,
 )
+
+
+def _json_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _json_dict_or_none(value: object) -> JsonDict | None:
+    return dict(value) if isinstance(value, Mapping) else None
+
+
+def _float_map_or_none(value: object) -> dict[str, float] | None:
+    if not isinstance(value, Mapping):
+        return None
+    out: dict[str, float] = {}
+    for key, item in value.items():
+        try:
+            out[str(key)] = float(item)
+        except STRATEGY_REGISTRY_READ_EXCEPTIONS:
+            continue
+    return out
+
+
+def _string_list_or_none(value: object) -> list[str] | None:
+    if not isinstance(value, list):
+        return None
+    return [str(item) for item in value]
+
+
+def _strategy_map(registry: Mapping[str, object]) -> dict[str, JsonDict]:
+    raw = registry.get("strategies")
+    if not isinstance(raw, Mapping):
+        return {}
+    return {str(key): dict(value) for key, value in raw.items() if isinstance(value, Mapping)}
+
+
+def _strategy_metadata_from_payload(payload: Mapping[str, object]) -> StrategyMetadata:
+    return StrategyMetadata(
+        strategy_id=str(payload.get("strategy_id", "") or ""),
+        name=str(payload.get("name", "") or ""),
+        description=str(payload.get("description", "") or ""),
+        type=str(payload.get("type", "") or ""),
+        status=str(payload.get("status", "") or ""),
+        created_at=str(payload.get("created_at", "") or ""),
+        updated_at=str(payload.get("updated_at", "") or ""),
+        version=str(payload.get("version", "") or ""),
+        tags=_string_list_or_none(payload.get("tags")),
+        parameters=_json_dict_or_none(payload.get("parameters")),
+        performance_metrics=_json_dict_or_none(payload.get("performance_metrics")),
+        environment_affinity=_float_map_or_none(payload.get("environment_affinity")),
+    )
 
 
 # 注意：StrategyStatus 和 StrategyType 已迁移到 share.types.business_types
@@ -54,8 +105,8 @@ class StrategyMetadata:
     updated_at: str  # 更新时间
     version: str  # 版本号
     tags: list[str] | None = None  # 标签列表
-    parameters: dict[str, Any] | None = None  # 策略参数
-    performance_metrics: dict[str, Any] | None = None  # 性能指标
+    parameters: JsonDict | None = None  # 策略参数
+    performance_metrics: JsonDict | None = None  # 性能指标
     environment_affinity: dict[str, float] | None = None  # 环境适应度
 
 
@@ -89,16 +140,16 @@ class StrategyRegistry:
             with open(self.registry_path, "w", encoding="utf-8") as f:
                 json.dump(registry_data, f, indent=2, ensure_ascii=False)
 
-    def _load_registry(self) -> dict[str, Any]:
+    def _load_registry(self) -> JsonDict:
         """加载注册表数据"""
         try:
             with open(self.registry_path, encoding="utf-8") as f:
-                return json.load(f)
+                return _json_dict(json.load(f))
         except STRATEGY_REGISTRY_READ_EXCEPTIONS as e:
             logger.error("加载注册表失败: %s", e)
             return {"strategies": {}, "metadata": {"version": "1.0", "total_strategies": 0}}
 
-    def _save_registry(self, registry_data: dict[str, Any]):
+    def _save_registry(self, registry_data: Mapping[str, object]) -> None:
         """保存注册表数据"""
         try:
             with open(self.registry_path, "w", encoding="utf-8") as f:
@@ -120,9 +171,13 @@ class StrategyRegistry:
             metadata.strategy_id = f"gen_{str(uuid.uuid4())[:8]}"
 
         metadata.updated_at = datetime.now().isoformat()
-        registry["strategies"][metadata.strategy_id] = asdict(metadata)
-        registry["metadata"]["total_strategies"] = len(registry["strategies"])
-        registry["metadata"]["updated_at"] = datetime.now().isoformat()
+        strategies = _strategy_map(registry)
+        registry_metadata = _json_dict(registry.get("metadata"))
+        strategies[metadata.strategy_id] = asdict(metadata)
+        registry_metadata["total_strategies"] = len(strategies)
+        registry_metadata["updated_at"] = datetime.now().isoformat()
+        registry["strategies"] = strategies
+        registry["metadata"] = registry_metadata
 
         self._save_registry(registry)
         logger.info("策略注册成功: %s (%s)", metadata.strategy_id, metadata.name)
@@ -131,17 +186,19 @@ class StrategyRegistry:
     def get_strategy(self, strategy_id: str) -> StrategyMetadata | None:
         """获取策略元数据"""
         registry = self._load_registry()
-        strategy_data = registry["strategies"].get(strategy_id)
+        strategy_data = _strategy_map(registry).get(strategy_id)
         if strategy_data:
-            return StrategyMetadata(**strategy_data)
+            return _strategy_metadata_from_payload(strategy_data)
         return None
 
     def update_strategy_status(self, strategy_id: str, status: StrategyStatus) -> bool:
         """更新策略状态"""
         registry = self._load_registry()
-        if strategy_id in registry["strategies"]:
-            registry["strategies"][strategy_id]["status"] = status.value
-            registry["strategies"][strategy_id]["updated_at"] = datetime.now().isoformat()
+        strategies = _strategy_map(registry)
+        if strategy_id in strategies:
+            strategies[strategy_id]["status"] = status.value
+            strategies[strategy_id]["updated_at"] = datetime.now().isoformat()
+            registry["strategies"] = strategies
             self._save_registry(registry)
             logger.info("策略状态更新: %s -> %s", strategy_id, status.value)
             return True
@@ -155,13 +212,13 @@ class StrategyRegistry:
     ) -> list[StrategyMetadata]:
         """查询策略列表"""
         registry = self._load_registry()
-        strategies = []
-        for strategy_data in registry["strategies"].values():
-            if status and strategy_data["status"] != status.value:
+        strategies: list[StrategyMetadata] = []
+        for strategy_data in _strategy_map(registry).values():
+            if status and str(strategy_data.get("status", "")) != status.value:
                 continue
-            if strategy_type and strategy_data["type"] != strategy_type.value:
+            if strategy_type and str(strategy_data.get("type", "")) != strategy_type.value:
                 continue
-            strategies.append(StrategyMetadata(**strategy_data))
+            strategies.append(_strategy_metadata_from_payload(strategy_data))
         return strategies
 
     def get_pending_strategies(self) -> list[StrategyMetadata]:
@@ -176,7 +233,7 @@ class StrategyRegistry:
         """删除策略，软删除，标记为RETIRED"""
         return self.update_strategy_status(strategy_id, StrategyStatus.RETIRED)
 
-    def register_generated_strategy(self, strategy_data: dict[str, Any]) -> str:
+    def register_generated_strategy(self, strategy_data: Mapping[str, object]) -> str:
         """注册自动生成的策略，简化接口
         Args:
             strategy_data: 包含策略信息的参数字典
@@ -185,15 +242,15 @@ class StrategyRegistry:
         """
         metadata = StrategyMetadata(
             strategy_id="",  # 由 register_strategy 生成
-            name=strategy_data.get("name", "自动生成策略"),
-            description=strategy_data.get("description", ""),
+            name=str(strategy_data.get("name", "自动生成策略") or "自动生成策略"),
+            description=str(strategy_data.get("description", "") or ""),
             type=StrategyType.GENERATED.value,
             status=StrategyStatus.PENDING.value,
             created_at=datetime.now().isoformat(),
             updated_at=datetime.now().isoformat(),
             version="1.0",
-            parameters=strategy_data.get("parameters"),
-            tags=strategy_data.get("tags"),
+            parameters=_json_dict(strategy_data.get("parameters")),
+            tags=_string_list_or_none(strategy_data.get("tags")),
         )
         return self.register_strategy(metadata)
 

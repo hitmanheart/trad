@@ -5,11 +5,23 @@
 
 import logging
 from abc import ABC, abstractmethod
-from typing import Any, Generic, TypeVar
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Generic, TypeVar
 
 from ..exceptions import FactoryError
 
 T = TypeVar("T")
+JsonDict = dict[str, object]
+
+
+@dataclass(frozen=True)
+class FactoryRegistration(Generic[T]):
+    """工厂注册项。"""
+
+    cls: type[T]
+    args: tuple[object, ...]
+    kwargs: JsonDict
 
 
 class BaseFactory(ABC, Generic[T]):
@@ -19,7 +31,10 @@ class BaseFactory(ABC, Generic[T]):
     """
 
     def __init__(
-        self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
+        self,
+        name: str,
+        config: Mapping[str, object] | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         """初始化基础工厂
 
@@ -29,9 +44,9 @@ class BaseFactory(ABC, Generic[T]):
             logger: 日志记录器，默认为None
         """
         self._name = name
-        self._config = config or {}
+        self._config: JsonDict = dict(config) if config is not None else {}
         self._logger = logger or logging.getLogger(name)
-        self._registry: dict[str, dict[str, Any]] = {}
+        self._registry: dict[str, FactoryRegistration[T]] = {}
         self._instances: dict[str, T] = {}
 
     @property
@@ -44,15 +59,15 @@ class BaseFactory(ABC, Generic[T]):
         return self._name
 
     @property
-    def config(self) -> dict[str, Any]:
+    def config(self) -> JsonDict:
         """获取配置
 
         Returns:
-            Dict[str, Any]: 配置字典
+            dict[str, object]: 配置字典
         """
         return self._config.copy()
 
-    def register(self, key: str, cls: type[T], *args, **kwargs) -> None:
+    def register(self, key: str, cls: type[T], *args: object, **kwargs: object) -> None:
         """注册类型
 
         Args:
@@ -68,7 +83,7 @@ class BaseFactory(ABC, Generic[T]):
             self._logger.warning("类型 %s 已存在，将被覆盖", key)
 
         try:
-            self._registry[key] = {"class": cls, "args": args, "kwargs": kwargs}
+            self._registry[key] = FactoryRegistration(cls=cls, args=args, kwargs=dict(kwargs))
             self._logger.info("注册类型 %s: %s", key, cls.__name__)
         except AttributeError as e:
             raise FactoryError(f"注册类型失败: {e}") from e
@@ -87,7 +102,7 @@ class BaseFactory(ABC, Generic[T]):
             return
 
         try:
-            cls_name = self._registry[key]["class"].__name__
+            cls_name = self._registry[key].cls.__name__
             del self._registry[key]
 
             # 同时移除对应的实例
@@ -99,7 +114,7 @@ class BaseFactory(ABC, Generic[T]):
         except (KeyError, AttributeError) as e:
             raise FactoryError(f"注销类型失败: {e}") from e
 
-    def create(self, key: str, *args, **kwargs) -> T:
+    def create(self, key: str, *args: object, **kwargs: object) -> T:
         """创建对象实例
 
         Args:
@@ -118,11 +133,11 @@ class BaseFactory(ABC, Generic[T]):
                 raise FactoryError(f"未注册的类型: {key}")
 
             registry_info = self._registry[key]
-            cls = registry_info["class"]
+            cls = registry_info.cls
 
             # 合并参数
-            merged_args = registry_info["args"] + args
-            merged_kwargs = {**registry_info["kwargs"], **kwargs}
+            merged_args = registry_info.args + args
+            merged_kwargs = {**registry_info.kwargs, **kwargs}
 
             # 创建实例
             instance = cls(*merged_args, **merged_kwargs)
@@ -134,7 +149,7 @@ class BaseFactory(ABC, Generic[T]):
             raise FactoryError(f"创建实例失败: {e}") from e
 
     def get_instance(
-        self, key: str, create_if_not_exists: bool = True, *args, **kwargs
+        self, key: str, create_if_not_exists: bool = True, *args: object, **kwargs: object
     ) -> T | None:
         """获取对象实例（单例模式）
 
@@ -206,7 +221,7 @@ class BaseFactory(ABC, Generic[T]):
         Returns:
             Dict[str, str]: 类型标识符到类名的映射
         """
-        return {key: info["class"].__name__ for key, info in self._registry.items()}
+        return {key: info.cls.__name__ for key, info in self._registry.items()}
 
     def list_instances(self) -> dict[str, str]:
         """列出所有已创建的实例
@@ -238,13 +253,13 @@ class BaseFactory(ABC, Generic[T]):
         """
         return key in self._instances
 
-    def update_config(self, config: dict[str, Any]) -> None:
+    def update_config(self, config: Mapping[str, object]) -> None:
         """更新配置
 
         Args:
             config: 新的配置字典
         """
-        self._config.update(config)
+        self._config.update(dict(config))
         self._logger.info("更新工厂 %s 的配置", self._name)
 
     @abstractmethod
@@ -291,9 +306,9 @@ class FactoryRegistry:
     """
 
     def __init__(self) -> None:
-        self._factories: dict[str, BaseFactory[Any]] = {}
+        self._factories: dict[str, BaseFactory[object]] = {}
 
-    def register_factory(self, name: str, factory: BaseFactory) -> None:
+    def register_factory(self, name: str, factory: BaseFactory[object]) -> None:
         """注册工厂
 
         Args:
@@ -308,7 +323,7 @@ class FactoryRegistry:
 
         self._factories[name] = factory
 
-    def get_factory(self, name: str) -> BaseFactory:
+    def get_factory(self, name: str) -> BaseFactory[object]:
         """获取工厂
 
         Args:
@@ -352,7 +367,10 @@ class SingletonFactory(BaseFactory[T]):
     """
 
     def __init__(
-        self, name: str, config: dict[str, Any] | None = None, logger: logging.Logger | None = None
+        self,
+        name: str,
+        config: Mapping[str, object] | None = None,
+        logger: logging.Logger | None = None,
     ) -> None:
         """初始化单例工厂
 
@@ -363,7 +381,7 @@ class SingletonFactory(BaseFactory[T]):
         """
         super().__init__(name, config, logger)
 
-    def create(self, key: str, *args, **kwargs) -> T:
+    def create(self, key: str, *args: object, **kwargs: object) -> T:
         instance = self._instances.get(key)
         if instance is not None:
             return instance

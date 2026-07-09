@@ -6,12 +6,14 @@
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
 
 import pandas as pd
 
 # 从统一类型包导入枚举
 from share.types import DataFrequency, MarketType
+
+JsonDict = dict[str, object]
+JsonNestedDict = dict[str, JsonDict]
 
 
 @dataclass
@@ -25,7 +27,7 @@ class MarketDataRequest:
     market_type: MarketType = MarketType.STOCK
     fields: list[str] = field(default_factory=lambda: ["open", "high", "low", "close", "volume"])
     adjust: bool = True
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -41,7 +43,7 @@ class MarketDataResponse:
     market_type: MarketType
     total_records: int
     created_at: datetime
-    metadata: dict[str, Any]
+    metadata: JsonDict
 
 
 class IMarketDataProvider(ABC):
@@ -147,7 +149,7 @@ class IMarketDataProvider(ABC):
         """
 
     @abstractmethod
-    def get_symbol_info(self, symbols: list[str]) -> dict[str, dict[str, Any]]:
+    def get_symbol_info(self, symbols: list[str]) -> JsonNestedDict:
         """获取标的信息
 
         Args:
@@ -193,7 +195,7 @@ class IMarketDataProvider(ABC):
         start_date: str,
         end_date: str,
         market_type: MarketType = MarketType.STOCK,
-    ) -> dict[str, dict[str, Any]]:
+    ) -> JsonNestedDict:
         """检查数据可用性
 
         Args:

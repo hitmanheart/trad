@@ -52,11 +52,11 @@ class BaseTrader(ABC):
     该基类采用模板方法模式，定义了决策制定的骨架，同时允许子类通过
     重写特定的钩子方法（如 _core_decision_logic）来定制行为
     Attributes:
-        config (Dict[str, Any]): 交易员的配置字典
+        config (dict[str, object]): 交易员的配置字典
         name (str): 交易员的名称
         status (TraderStatus): 交易员的当前状态
         logger (logging.Logger): 用于记录日志的记录器实例
-        risk_manager (Optional[Any]): 关联的风险管理器（待实现）
+        risk_manager (object | None): 关联的风险管理器（待实现）
         _decision_stats (Dict[str, int]): 内部决策统计
     """
 

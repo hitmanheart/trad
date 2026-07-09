@@ -1,7 +1,22 @@
-from typing import Any
+from collections.abc import Mapping
 
 import numpy as np
 import pandas as pd
+
+TradeRow = Mapping[str, object]
+
+
+def _float_or_default(value: object, default: float = 0.0) -> float:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int | float):
+        return float(value)
+    try:
+        if isinstance(value, str):
+            return float(value)
+    except ValueError:
+        return default
+    return default
 
 
 class PerformanceAnalyzer:
@@ -10,7 +25,7 @@ class PerformanceAnalyzer:
     def __init__(
         self,
         daily_history: pd.DataFrame,
-        trade_history: list[dict[str, Any]],
+        trade_history: list[TradeRow],
         initial_capital: float,
     ) -> None:
         """Initializes the PerformanceAnalyzer.
@@ -18,7 +33,7 @@ class PerformanceAnalyzer:
         Args:
             daily_history (pd.DataFrame): A DataFrame with daily portfolio values.
                                           Expected columns: 'timestamp', 'total_value'.
-            trade_history (List[Dict[str, Any]]): A list of trades.
+            trade_history: A list of trade rows.
             initial_capital (float): The initial capital.
 
         """
@@ -62,7 +77,7 @@ class PerformanceAnalyzer:
         wins = 0
         for trade in self.trade_history:
             # Assuming 'pnl' is a field in the trade dictionary
-            if trade.get("pnl", 0) > 0:
+            if _float_or_default(trade.get("pnl")) > 0:
                 wins += 1
         return wins / len(self.trade_history)
 

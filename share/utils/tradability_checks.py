@@ -8,19 +8,20 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Literal, SupportsFloat, SupportsIndex
 
 import pandas as pd
 
 from share.contracts.tradability_contracts import TradabilityCheck
 
 _EPS = 1e-8
+JsonDict = dict[str, object]
 
 
 def _safe_float(v: object) -> float | None:
+    if not isinstance(v, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return None
     try:
-        if not isinstance(v, (str, bytes, int, float)):
-            return None
         x = float(v)
     except (TypeError, ValueError, OverflowError):
         return None
@@ -47,7 +48,7 @@ def check_tradability_from_snapshot(
     sym = str(symbol).strip()
     dt = str(as_of_date).strip()
     reasons: list[str] = []
-    details: dict[str, Any] = {"side": str(side), "price_field": str(price_field)}
+    details: JsonDict = {"side": str(side), "price_field": str(price_field)}
 
     if not sym:
         return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=["empty_symbol"])

@@ -3,11 +3,11 @@
 """
 
 from datetime import datetime
-from typing import Any
 
 import akshare as ak
 import pandas as pd
 
+from news.loaders.base_news_loader import NewsItem, NewsRows
 from zinfra.logging.log_config import get_logger
 
 logger = get_logger(__name__)
@@ -38,7 +38,7 @@ class BaiduEconomicLoader:
         start_date: str | None = None,
         end_date: str | None = None,
         limit: int = 50,
-    ) -> list[dict[str, Any]]:
+    ) -> NewsRows:
         """获取百度经济热点数据
 
         Args:
@@ -73,10 +73,10 @@ class BaiduEconomicLoader:
             # 数量限制
             economic_df = economic_df.head(limit)
 
-            news_list: list[dict[str, Any]] = []
+            news_list: NewsRows = []
             for _, row in economic_df.iterrows():
                 content = self._build_policy_content(row)
-                news_item = {
+                news_item: NewsItem = {
                     "title": str(row.get("事件", "经济热点")).strip(),
                     "content": content,
                     "date": str(row.get("公布时间", datetime.now().strftime("%Y-%m-%d"))),
@@ -132,10 +132,10 @@ class BaiduEconomicLoader:
                 return value
         return 3  # 默认中等重要性
 
-    def _fetch_backup_economic_data(self, limit: int) -> list[dict[str, Any]]:
+    def _fetch_backup_economic_data(self, limit: int) -> NewsRows:
         """备选方案,生成基础的经济新闻数据"""
         logger.info("使用备选方案生成基础经济热点数据")
-        news_list: list[dict[str, Any]] = []
+        news_list: NewsRows = []
         current_date = datetime.now().strftime("%Y-%m-%d")
         topics = [
             "GDP增长数据发布",
@@ -147,7 +147,7 @@ class BaiduEconomicLoader:
 
         for i in range(min(limit, len(topics))):
             topic = topics[i]
-            news_item = {
+            news_item: NewsItem = {
                 "title": f"{topic} - {current_date}",
                 "content": (
                     f"【{topic}】最新经济数据发布,建议关注对市场的影响。"
@@ -164,7 +164,7 @@ class BaiduEconomicLoader:
 
         return news_list
 
-    def fetch_policy_news(self, limit: int = 30) -> list[dict[str, Any]]:
+    def fetch_policy_news(self, limit: int = 30) -> NewsRows:
         """获取政策新闻的快捷方法
         Args:
             limit: 新闻数量限制

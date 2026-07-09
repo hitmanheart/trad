@@ -2,7 +2,10 @@
 
 import hashlib
 import threading
-from typing import Any, Protocol, cast
+from collections.abc import Sequence
+from typing import Protocol, cast
+
+JsonDict = dict[str, object]
 
 
 class _CacheBackend(Protocol):
@@ -60,7 +63,7 @@ class ValidationCacheManager:
         key_hash = hashlib.md5(key_data.encode()).hexdigest()
         return f"{self.cache_prefix}{key_hash}"
 
-    def _generate_rules_hash(self, rules: list[Any]) -> str:
+    def _generate_rules_hash(self, rules: Sequence[object]) -> str:
         """生成规则哈希"""
         rules_str = str(sorted([str(rule) for rule in rules]))
         return hashlib.md5(rules_str.encode()).hexdigest()
@@ -79,7 +82,7 @@ class ValidationCacheManager:
         self,
         file_path: str,
         data_type: str,
-        rules: list[Any],
+        rules: Sequence[object],
     ) -> object | None:
         """获取缓存的验证结果
 
@@ -98,7 +101,7 @@ class ValidationCacheManager:
         self,
         file_path: str,
         data_type: str,
-        rules: list[Any],
+        rules: Sequence[object],
     ) -> object | None:
         """获取缓存的文件验证结果
         Args:
@@ -140,7 +143,7 @@ class ValidationCacheManager:
         self,
         file_path: str,
         data_type: str,
-        rules: list[Any],
+        rules: Sequence[object],
         result: object,
         ttl: int | None = None,
     ) -> bool:
@@ -162,7 +165,7 @@ class ValidationCacheManager:
             self._cache_errors += 1
             return False
 
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> JsonDict:
         """获取缓存统计信息"""
         stats: dict[str, object] = {
             "cache_hits": self._cache_hits,

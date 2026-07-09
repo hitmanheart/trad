@@ -6,12 +6,16 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import get_type_hints
 from unittest.mock import Mock, patch
 
 import pandas as pd
 import pytest
 
 from trad_data.data_validator import DataValidator
+from trad_data.missing_value_handler import FillValue, MissingValueHandler
+from trad_data.outlier_detector import OutlierDetector
 
 
 def test_validate_logs_debug_when_validator_disabled() -> None:
@@ -93,3 +97,15 @@ def test_check_and_warn_logs_parameterized_alerts() -> None:
         pytest.approx(3.4),
         1.0,
     )
+
+
+def test_quality_tool_config_annotations_use_mapping_boundaries() -> None:
+    validator_hints = get_type_hints(DataValidator.__init__)
+    missing_hints = get_type_hints(MissingValueHandler.__init__)
+    strategy_hints = get_type_hints(MissingValueHandler._get_strategy_for_col)
+    outlier_hints = get_type_hints(OutlierDetector.__init__)
+
+    assert validator_hints["config"] == Mapping[str, object]
+    assert missing_hints["config"] == Mapping[str, object]
+    assert outlier_hints["config"] == Mapping[str, object]
+    assert strategy_hints["return"] == tuple[str, FillValue]

@@ -17,11 +17,25 @@
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
-from typing import Any
+
+JsonDict = dict[str, object]
+
+
+def _float_value(value: object, default: float) -> float:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
 
 
 class CoordinationStrategy(Enum):
@@ -73,14 +87,14 @@ class CoordinationTask:
     task_id: str
     component_type: ComponentType
     operation: str
-    callback: Callable
+    callback: Callable[[], object]
     priority: ComponentPriority
     dependencies: list[str] = field(default_factory=list)
     created_at: datetime = field(default_factory=datetime.now)
     scheduled_at: datetime | None = None
     started_at: datetime | None = None
     completed_at: datetime | None = None
-    result: Any = None
+    result: object | None = None
     error: Exception | None = None
 
 
@@ -102,8 +116,8 @@ class CoordinationStats:
 class PerformanceCoordinator:
     """性能协调器"""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
-        self.config = config or {}
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
+        self.config: JsonDict = dict(config or {})
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 
         # 组件管理
@@ -117,15 +131,16 @@ class PerformanceCoordinator:
         self.task_lock = threading.Lock()
 
         # 协调配置
-        self.strategy = CoordinationStrategy(
-            self.config.get("strategy", CoordinationStrategy.ADAPTIVE.value),
+        self.strategy = self._strategy_config_value(
+            "strategy",
+            CoordinationStrategy.ADAPTIVE,
         )
-        self.max_concurrent_tasks = self.config.get("max_concurrent_tasks", 3)
-        self.task_timeout = self.config.get("task_timeout", 30.0)
-        self.conflict_detection_enabled = self.config.get("conflict_detection", True)
+        self.max_concurrent_tasks = self._int_config_value("max_concurrent_tasks", 3)
+        self.task_timeout = self._float_config_value("task_timeout", 30.0)
+        self.conflict_detection_enabled = self._bool_config_value("conflict_detection", True)
 
         # 资源监控
-        self.resource_limits = self.config.get(
+        self.resource_limits = self._float_mapping_config_value(
             "resource_limits",
             {
                 "cpu_threshold": 80.0,
@@ -146,6 +161,74 @@ class PerformanceCoordinator:
         self.coordinator_thread: threading.Thread | None = None
 
         self.logger.info("性能协调器已初始化")
+
+    def _strategy_config_value(
+        self,
+        key: str,
+        default: CoordinationStrategy,
+    ) -> CoordinationStrategy:
+        value = self.config.get(key)
+        if isinstance(value, CoordinationStrategy):
+            return value
+        if isinstance(value, str):
+            try:
+                return CoordinationStrategy(value)
+            except ValueError:
+                return default
+        return default
+
+    def _int_config_value(self, key: str, default: int) -> int:
+        value = self.config.get(key)
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str):
+            try:
+                return int(value)
+            except ValueError:
+                return default
+        return default
+
+    def _float_config_value(self, key: str, default: float) -> float:
+        value = self.config.get(key)
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, int | float):
+            return float(value)
+        if isinstance(value, str):
+            try:
+                return float(value)
+            except ValueError:
+                return default
+        return default
+
+    def _bool_config_value(self, key: str, default: bool) -> bool:
+        value = self.config.get(key)
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized == "true":
+                return True
+            if normalized == "false":
+                return False
+        return default
+
+    def _float_mapping_config_value(
+        self,
+        key: str,
+        default: Mapping[str, float],
+    ) -> dict[str, float]:
+        value = self.config.get(key)
+        if not isinstance(value, Mapping):
+            return dict(default)
+
+        result: dict[str, float] = {}
+        for item_key, item_value in value.items():
+            if isinstance(item_key, str):
+                result[item_key] = _float_value(item_value, default.get(item_key, 0.0))
+        return result
 
     def register_component(
         self,
@@ -189,7 +272,7 @@ class PerformanceCoordinator:
         self,
         component_type: ComponentType,
         operation: str,
-        callback: Callable,
+        callback: Callable[[], object],
         priority: ComponentPriority = ComponentPriority.NORMAL,
         dependencies: list[str] | None = None,
     ) -> str:
@@ -240,9 +323,9 @@ class PerformanceCoordinator:
 
         self.logger.info("性能协调器已停止")
 
-    def get_component_status(self) -> dict[str, dict[str, Any]]:
+    def get_component_status(self) -> dict[str, JsonDict]:
         """获取组件状态"""
-        status = {}
+        status: dict[str, JsonDict] = {}
 
         with self.components_lock:
             for comp_type, comp_info in self.components.items():
@@ -256,7 +339,7 @@ class PerformanceCoordinator:
 
         return status
 
-    def get_coordination_stats(self) -> dict[str, Any]:
+    def get_coordination_stats(self) -> JsonDict:
         """获取协调统计信息"""
         with self.stats_lock:
             return {
@@ -313,7 +396,7 @@ class PerformanceCoordinator:
             self.logger.error("解决冲突失败: %s", e)
             return False
 
-    def _coordination_loop(self):
+    def _coordination_loop(self) -> None:
         """协调循环"""
         while self.is_running:
             try:
@@ -326,7 +409,7 @@ class PerformanceCoordinator:
                 self.logger.error("协调循环错误: %s", e)
                 time.sleep(1.0)
 
-    def _process_pending_tasks(self):
+    def _process_pending_tasks(self) -> None:
         """处理待执行任务"""
         with self.task_lock:
             if not self.pending_tasks:
@@ -355,7 +438,7 @@ class PerformanceCoordinator:
         # 执行任务
         self._execute_task(task)
 
-    def _execute_task(self, task: CoordinationTask):
+    def _execute_task(self, task: CoordinationTask) -> None:
         """执行任务"""
         task.started_at = datetime.now()
 
@@ -365,7 +448,7 @@ class PerformanceCoordinator:
         with self.stats_lock:
             self.stats.active_tasks += 1
 
-        def task_wrapper():
+        def task_wrapper() -> None:
             try:
                 result = task.callback()
                 task.result = result
@@ -409,7 +492,7 @@ class PerformanceCoordinator:
         thread = threading.Thread(target=task_wrapper, daemon=True)
         thread.start()
 
-    def _monitor_running_tasks(self):
+    def _monitor_running_tasks(self) -> None:
         """监控运行中的任务"""
         current_time = datetime.now()
         timeout_tasks = []
@@ -426,7 +509,7 @@ class PerformanceCoordinator:
             self.logger.warning("任务超时: %s", task_id)
             # 这里可以实现任务超时处理逻辑
 
-    def _cleanup_completed_tasks(self):
+    def _cleanup_completed_tasks(self) -> None:
         """清理已完成的任务"""
         current_time = datetime.now()
         cleanup_threshold = current_time - timedelta(hours=1)  # 保留1小时的历史
@@ -476,7 +559,7 @@ class PerformanceCoordinator:
 _PERFORMANCE_COORDINATOR_KEY = "zinfra.web_performance.PerformanceCoordinator"
 
 
-def get_performance_coordinator(config: dict[str, Any] | None = None) -> PerformanceCoordinator:
+def get_performance_coordinator(config: Mapping[str, object] | None = None) -> PerformanceCoordinator:
     """获取性能协调器单例实例"""
     from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
 

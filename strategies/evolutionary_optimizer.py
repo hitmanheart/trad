@@ -3,9 +3,10 @@ import random
 from collections.abc import Callable, Sequence
 from copy import deepcopy
 from datetime import datetime
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import numpy as np
+import numpy.typing as npt
 
 from zcore.utils import get_git_commit_hash
 from zinfra.logging import get_logger
@@ -24,7 +25,7 @@ EVOLUTIONARY_OPTIMIZER_BEST_EFFORT_EXCEPTIONS = (
 # scikit-learn 1.0+ no longer exports sharpe_ratio directly.
 # Using a custom implementation.
 def sharpe_ratio(
-    returns: Sequence[float] | np.ndarray[Any, Any],
+    returns: Sequence[float] | npt.NDArray[np.float64],
     risk_free_rate: float = 0.0,
     periods: int = 252,
 ) -> float:

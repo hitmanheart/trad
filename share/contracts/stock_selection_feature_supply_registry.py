@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, replace
-from typing import Any, Literal
+from typing import Literal
 
 from share.utils.stock_selection_feature_builders import (
     ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,
@@ -35,6 +35,7 @@ SupplyMode = Literal["derived", "shared_scan", "on_the_fly"]
 OwnerLayer = Literal["range-level", "day-level", "symbol-level"]
 ReadinessStatus = Literal["ready", "partial", "missing"]
 FeatureStatus = Literal["active", "candidate", "deprecated", "disabled", "diagnostic_only"]
+JsonDict = dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -1306,10 +1307,10 @@ def get_stock_selection_feature_supply_specs(
 def get_stock_selection_feature_supply_registry(
     *,
     feature_set_version: str = _V6,
-) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
+) -> dict[str, JsonDict]:
+    out: dict[str, JsonDict] = {}
     for spec in get_stock_selection_feature_supply_specs(feature_set_version=feature_set_version):
-        out[str(spec.feature_name)] = asdict(spec)
+        out[str(spec.feature_name)] = {str(key): value for key, value in asdict(spec).items()}
     return out
 
 
@@ -1335,7 +1336,7 @@ def get_stock_selection_formal_coverage_gate_feature_names(
 def get_stock_selection_feature_supply_summary(
     *,
     feature_set_version: str = _V6,
-) -> dict[str, Any]:
+) -> JsonDict:
     specs = get_stock_selection_feature_supply_specs(feature_set_version=feature_set_version)
     by_supply_mode: dict[str, int] = {}
     by_status: dict[str, int] = {}

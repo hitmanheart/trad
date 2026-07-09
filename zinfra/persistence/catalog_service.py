@@ -4,9 +4,64 @@
 
 import json
 import logging
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
+
+JsonDict = dict[str, object]
+
+
+class CatalogEntryPayload(TypedDict):
+    file_path: str
+    file_size: int
+    mtime: str
+    metadata: JsonDict
+
+
+class CatalogSnapshotSummary(TypedDict):
+    total_entries: int
+    total_size: int
+    created_at: str
+
+
+class CatalogSnapshotPayload(TypedDict):
+    entries: list[CatalogEntryPayload]
+    created_at: str
+
+
+class CatalogInfoNoSnapshot(TypedDict):
+    status: str
+    message: str
+
+
+class CatalogInfoActive(TypedDict):
+    status: str
+    snapshot_summary: CatalogSnapshotSummary
+    cache_dir: str
+
+
+CatalogInfo = CatalogInfoNoSnapshot | CatalogInfoActive
+
+
+def _metadata_or_empty(value: object) -> JsonDict:
+    if isinstance(value, Mapping):
+        return {str(key): item for key, item in value.items()}
+    return {}
+
+
+def _required_str(data: Mapping[str, object], key: str) -> str:
+    value = data[key]
+    if not isinstance(value, str):
+        raise TypeError(f"{key} must be str")
+    return value
+
+
+def _required_int(data: Mapping[str, object], key: str) -> int:
+    value = data[key]
+    if not isinstance(value, int):
+        raise TypeError(f"{key} must be int")
+    return value
 
 
 class CatalogEntry:
@@ -17,14 +72,14 @@ class CatalogEntry:
         file_path: str,
         file_size: int,
         mtime: datetime,
-        metadata: dict[str, Any] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> None:
         self.file_path = file_path
         self.file_size = file_size
         self.mtime = mtime
-        self.metadata = metadata or {}
+        self.metadata: JsonDict = dict(metadata or {})
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> CatalogEntryPayload:
         """转换为字典"""
         return {
             "file_path": self.file_path,
@@ -34,13 +89,13 @@ class CatalogEntry:
         }
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "CatalogEntry":
+    def from_dict(cls, data: Mapping[str, object]) -> "CatalogEntry":
         """从字典创建实例"""
         return cls(
-            file_path=data["file_path"],
-            file_size=data["file_size"],
-            mtime=datetime.fromisoformat(data["mtime"]),
-            metadata=data.get("metadata", {}),
+            file_path=_required_str(data, "file_path"),
+            file_size=_required_int(data, "file_size"),
+            mtime=datetime.fromisoformat(_required_str(data, "mtime")),
+            metadata=_metadata_or_empty(data.get("metadata")),
         )
 
 
@@ -51,7 +106,7 @@ class CatalogSnapshot:
         self.entries = entries or []
         self.created_at = datetime.now()
 
-    def get_summary(self) -> dict[str, Any]:
+    def get_summary(self) -> CatalogSnapshotSummary:
         """获取快照摘要"""
         total_size = sum(entry.file_size for entry in self.entries)
         return {
@@ -60,7 +115,7 @@ class CatalogSnapshot:
             "created_at": self.created_at.isoformat(),
         }
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> CatalogSnapshotPayload:
         """转换为字典"""
         return {
             "entries": [entry.to_dict() for entry in self.entries],
@@ -133,7 +188,7 @@ class CatalogService:
         """获取当前快照"""
         return self._current_snapshot
 
-    def get_catalog_info(self) -> dict[str, Any]:
+    def get_catalog_info(self) -> CatalogInfo:
         """获取目录信息"""
         if self._current_snapshot is None:
             return {"status": "no_snapshot", "message": "未创建快照"}

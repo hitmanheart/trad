@@ -3,11 +3,13 @@
 协调各种验证逻辑，提供统一的验证入口。
 """
 
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Mapping
 
-from .business_rule_validator import BusinessRuleValidator
+from .business_rule_validator import BusinessRuleValidator, RuleValidator
 from .field_validators import FieldValidator
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
 
 
 class ConstraintValidator:
@@ -19,7 +21,10 @@ class ConstraintValidator:
         self.business_rule_validator = BusinessRuleValidator()
 
     def validate_unique_fields(
-        self, data: dict[str, Any], unique_fields: list[str], existing_data: list[dict[str, Any]]
+        self,
+        data: Mapping[str, object],
+        unique_fields: list[str],
+        existing_data: list[Mapping[str, object]],
     ) -> list[str]:
         """验证唯一字段约束
 
@@ -49,7 +54,9 @@ class ConstraintValidator:
         return errors
 
     def validate_conditional_required_fields(
-        self, data: dict[str, Any], conditional_rules: list[dict[str, Any]]
+        self,
+        data: Mapping[str, object],
+        conditional_rules: list[Mapping[str, object]],
     ) -> list[str]:
         """验证条件必需字段
 
@@ -68,20 +75,26 @@ class ConstraintValidator:
             condition_value = rule.get("condition_value")
             required_fields = rule.get("required_fields", [])
 
-            if not condition_field or condition_value is None:
+            if not isinstance(condition_field, str) or not condition_field or condition_value is None:
                 continue
 
             # 检查条件是否满足
             if data.get(condition_field) == condition_value:
                 # 检查必需字段是否存在
+                if not isinstance(required_fields, list):
+                    continue
                 for required_field in required_fields:
+                    if not isinstance(required_field, str):
+                        continue
                     if required_field not in data or data[required_field] is None:
                         errors.append(f"缺少必填字段: {required_field}")
 
         return errors
 
     def validate_cross_field_constraints(
-        self, data: dict[str, Any], cross_field_rules: list[dict[str, Any]]
+        self,
+        data: Mapping[str, object],
+        cross_field_rules: list[Mapping[str, object]],
     ) -> list[str]:
         """验证跨字段约束
 
@@ -108,7 +121,9 @@ class ConstraintValidator:
         return errors
 
     def validate_business_rules(
-        self, data: dict[str, Any], business_rules: list[dict[str, Any]]
+        self,
+        data: Mapping[str, object],
+        business_rules: list[Mapping[str, object]],
     ) -> list[str]:
         """验证业务规则
 
@@ -123,7 +138,7 @@ class ConstraintValidator:
         return self.business_rule_validator.validate_business_rules(data, business_rules)
 
     def register_custom_validator(
-        self, name: str, validator: Callable[[dict[str, Any], dict[str, Any]], bool]
+        self, name: str, validator: RuleValidator
     ) -> None:
         """注册自定义验证器
 

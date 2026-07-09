@@ -9,8 +9,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import cast
 
 from zservices.preflight.structure_intent_phase1a_probe_service import (
     DEFAULT_OUTPUT_ROOT as STRUCTURE_INTENT_PHASE1A_DEFAULT_OUTPUT_ROOT,
@@ -50,16 +50,16 @@ from zservices.preflight.theme_structure_research_readout_service import (
 JsonObject = Mapping[str, object]
 
 
-def generate_research_replay_readout_artifact(*, artifact_kind: str, **kwargs: Any) -> JsonObject:
+def generate_research_replay_readout_artifact(*, artifact_kind: str, **kwargs: object) -> JsonObject:
     kind = str(artifact_kind or "").strip().lower()
     if kind == "structure_intent_phase1a_probe":
-        return generate_structure_intent_phase1a_probe_report(**kwargs)
+        return cast(Callable[..., JsonObject], generate_structure_intent_phase1a_probe_report)(**kwargs)
     if kind == "structure_intent_research_readout":
-        return generate_structure_intent_research_readout(**kwargs)
+        return cast(Callable[..., JsonObject], generate_structure_intent_research_readout)(**kwargs)
     if kind == "theme_structure_research_readout":
-        return generate_theme_structure_research_readout(**kwargs)
+        return cast(Callable[..., JsonObject], generate_theme_structure_research_readout)(**kwargs)
     if kind == "theme_structure_forward_validation":
-        return generate_theme_structure_forward_validation(**kwargs)
+        return cast(Callable[..., JsonObject], generate_theme_structure_forward_validation)(**kwargs)
     raise ValueError(f"unsupported_research_replay_readout_artifact_kind:{artifact_kind}")
 
 

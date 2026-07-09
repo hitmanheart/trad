@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 
 import pandas as pd
 
@@ -30,7 +30,7 @@ class MovingAverageCrossoverStrategy:
     def generate_signals(
         self,
         timestamp: datetime,  # noqa: ARG002 - kept for BaseStrategy compatibility
-        market_snapshot: dict[str, Any],  # noqa: ARG002
+        market_snapshot: Mapping[str, object],  # noqa: ARG002
         market_data: pd.DataFrame,
     ) -> dict[str, float]:
         symbol = str(self.params.symbol)
@@ -60,4 +60,3 @@ class MovingAverageCrossoverStrategy:
 
 
 __all__ = ["MACrossoverParams", "MovingAverageCrossoverStrategy"]
-

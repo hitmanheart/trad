@@ -11,13 +11,44 @@
 注意：ValidationResult 已迁移到 share.types.validation_types 作为系统唯一权威定义。
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
 
 # 导入系统唯一权威的验证结果类型
 from share.types.validation_types import ValidationResult
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+ExpectedType = type | tuple[type, ...]
+
+
+def _string_list(value: object) -> list[str]:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def _mapping_list(value: object) -> list[Mapping[str, object]]:
+    return [item for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []
+
+
+def _mapping_value(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _expected_type(value: object) -> ExpectedType | None:
+    if isinstance(value, type):
+        return value
+    if isinstance(value, tuple):
+        expected_items = tuple(item for item in value if isinstance(item, type))
+        return expected_items if len(expected_items) == len(value) else None
+    return None
+
+
+def _expected_type_name(value: ExpectedType) -> str:
+    if isinstance(value, tuple):
+        return "|".join(item.__name__ for item in value)
+    return value.__name__
 
 
 class ValidationLevel(Enum):
@@ -52,13 +83,13 @@ class DataContract:
     description: str | None = None
 
     # 契约定义
-    schema: dict[str, Any] = field(default_factory=dict)
+    schema: JsonDict = field(default_factory=dict)
     required_fields: list[str] = field(default_factory=list)
     optional_fields: list[str] = field(default_factory=list)
 
     # 验证规则
-    validation_rules: dict[str, Any] = field(default_factory=dict)
-    constraints: dict[str, Any] = field(default_factory=dict)
+    validation_rules: dict[str, JsonDict] = field(default_factory=dict)
+    constraints: JsonDict = field(default_factory=dict)
 
     # 元数据
     created_at: datetime = field(default_factory=datetime.utcnow)
@@ -81,7 +112,7 @@ class DataContract:
         """所有字段（必需+可选）"""
         return self.required_fields + self.optional_fields
 
-    def validate_data(self, data: dict[str, Any]) -> ValidationResult:
+    def validate_data(self, data: Mapping[str, object]) -> ValidationResult:
         """验证数据是否符合契约"""
         errors = []
         warnings = []
@@ -119,45 +150,50 @@ class DataContract:
             context={"contract_version": self.version},
         )
 
-    def _validate_field(self, field_name: str, value: object, rules: dict[str, Any]) -> list[str]:
+    def _validate_field(self, field_name: str, value: object, rules: Mapping[str, object]) -> list[str]:
         """验证单个字段"""
         errors = []
 
         # 类型检查
         if "type" in rules:
-            expected_type = rules["type"]
-            if not isinstance(value, expected_type):
+            expected_type = _expected_type(rules["type"])
+            if expected_type is not None and not isinstance(value, expected_type):
                 errors.append(
                     f"字段 {field_name} 类型错误: "
-                    f"expected={expected_type.__name__}, actual={type(value).__name__}",
+                    f"expected={_expected_type_name(expected_type)}, actual={type(value).__name__}",
                 )
 
         # 长度检查
         if "min_length" in rules and hasattr(value, "__len__"):
-            if len(value) < rules["min_length"]:
+            min_length = rules["min_length"]
+            if isinstance(min_length, int) and len(value) < min_length:
                 errors.append(f"字段 {field_name} 长度不足: 最小长度 {rules['min_length']}")
 
         if "max_length" in rules and hasattr(value, "__len__"):
-            if len(value) > rules["max_length"]:
+            max_length = rules["max_length"]
+            if isinstance(max_length, int) and len(value) > max_length:
                 errors.append(f"字段 {field_name} 长度超出限制: 最大长度 {rules['max_length']}")
 
         # 数值范围检查
         if "min_value" in rules and isinstance(value, int | float):
-            if value < rules["min_value"]:
+            min_value = rules["min_value"]
+            if isinstance(min_value, int | float) and value < min_value:
                 errors.append(f"字段 {field_name} 值过小: 最小值 {rules['min_value']}")
 
         if "max_value" in rules and isinstance(value, int | float):
-            if value > rules["max_value"]:
+            max_value = rules["max_value"]
+            if isinstance(max_value, int | float) and value > max_value:
                 errors.append(f"字段 {field_name} 值过大: 最大值 {rules['max_value']}")
 
         # 枚举值检查
         if "allowed_values" in rules:
-            if value not in rules["allowed_values"]:
+            allowed_values = rules["allowed_values"]
+            if isinstance(allowed_values, list) and value not in allowed_values:
                 errors.append(f"字段值不在允许范围内: {field_name}")
 
         return errors
 
-    def _validate_constraints(self, data: dict[str, Any]) -> list[str]:
+    def _validate_constraints(self, data: Mapping[str, object]) -> list[str]:
         """验证约束条件
 
         使用约束验证器处理复杂的验证逻辑，降低认知复杂度。
@@ -173,10 +209,12 @@ class DataContract:
                 if constraint_name == "conditional_required":
                     constraint_name = "conditional_required_fields"
 
+                constraint_mapping = _mapping_value(constraint_config)
+
                 if constraint_name == "unique_fields":
                     # 唯一字段验证
-                    unique_fields = constraint_config.get("fields", [])
-                    existing_data = constraint_config.get("existing_data", [])
+                    unique_fields = _string_list(constraint_mapping.get("fields", []))
+                    existing_data = _mapping_list(constraint_mapping.get("existing_data", []))
                     errors.extend(
                         validator.validate_unique_fields(data, unique_fields, existing_data),
                     )
@@ -184,9 +222,9 @@ class DataContract:
                 elif constraint_name == "conditional_required_fields":
                     # 条件必需字段验证
                     conditional_rules = (
-                        [constraint_config]
-                        if isinstance(constraint_config, dict)
-                        else constraint_config
+                        [constraint_mapping]
+                        if isinstance(constraint_config, Mapping)
+                        else _mapping_list(constraint_config)
                     )
                     errors.extend(
                         validator.validate_conditional_required_fields(data, conditional_rules),
@@ -194,14 +232,14 @@ class DataContract:
 
                 elif constraint_name == "cross_field_validation":
                     # 跨字段验证
-                    validation_rules = constraint_config.get("rules", [])
+                    validation_rules = _mapping_list(constraint_mapping.get("rules", []))
                     errors.extend(
                         validator.validate_cross_field_constraints(data, validation_rules),
                     )
 
                 elif constraint_name == "business_rules":
                     # 业务规则验证
-                    business_rules = constraint_config.get("rules", [])
+                    business_rules = _mapping_list(constraint_mapping.get("rules", []))
                     errors.extend(validator.validate_business_rules(data, business_rules))
 
             except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
@@ -209,13 +247,13 @@ class DataContract:
 
         return errors
 
-    def _evaluate_constraint(self, data: dict[str, Any], constraint_rule: object) -> bool:
+    def _evaluate_constraint(self, data: Mapping[str, object], constraint_rule: object) -> bool:
         """评估约束条件（简化实现）"""
         # 这里可以实现更复杂的约束评估逻辑
         # 例如: 字段间的依赖关系、条件验证等
         return True
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         return {
             "name": self.name,
@@ -266,7 +304,7 @@ class ServiceContract:
         """完整的服务方法名"""
         return f"{self.service_name}.{self.method_name}"
 
-    def validate_input(self, input_data: dict[str, Any]) -> ValidationResult:
+    def validate_input(self, input_data: Mapping[str, object]) -> ValidationResult:
         """验证输入数据"""
         if self.input_contract is None:
             return ValidationResult.create_valid(
@@ -275,7 +313,7 @@ class ServiceContract:
 
         return self.input_contract.validate_data(input_data)
 
-    def validate_output(self, output_data: dict[str, Any]) -> ValidationResult:
+    def validate_output(self, output_data: Mapping[str, object]) -> ValidationResult:
         """验证输出数据"""
         if self.output_contract is None:
             return ValidationResult.create_valid(
@@ -284,7 +322,7 @@ class ServiceContract:
 
         return self.output_contract.validate_data(output_data)
 
-    def validate_error(self, error_data: dict[str, Any]) -> ValidationResult:
+    def validate_error(self, error_data: Mapping[str, object]) -> ValidationResult:
         """验证错误数据"""
         if self.error_contract is None:
             return ValidationResult.create_valid(
@@ -293,7 +331,7 @@ class ServiceContract:
 
         return self.error_contract.validate_data(error_data)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         return {
             "service_name": self.service_name,

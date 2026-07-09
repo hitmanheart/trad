@@ -6,12 +6,60 @@
 import json
 import logging
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any
 
 logger = logging.getLogger(__name__)
+
+JsonDict = dict[str, object]
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _bool_value(value: object, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized == "true":
+            return True
+        if normalized == "false":
+            return False
+    return default
+
+
+def _int_value(value: object, default: int) -> int:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
+
+
+def _float_value(value: object, default: float) -> float:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
+
+def _str_value(value: object, default: str) -> str:
+    return value if isinstance(value, str) else default
 
 
 class OptimizationLevel(Enum):
@@ -22,6 +70,17 @@ class OptimizationLevel(Enum):
     STANDARD = "standard"
     AGGRESSIVE = "aggressive"
     MAXIMUM = "maximum"
+
+
+def _optimization_level(value: object, default: OptimizationLevel) -> OptimizationLevel:
+    if isinstance(value, OptimizationLevel):
+        return value
+    if isinstance(value, str):
+        try:
+            return OptimizationLevel(value.lower())
+        except ValueError:
+            return default
+    return default
 
 
 @dataclass
@@ -88,24 +147,64 @@ class WebPerformanceConfig:
     performance_tracking: bool = True
 
     @classmethod
-    def from_dict(cls, config_dict: dict[str, Any]) -> "WebPerformanceConfig":
+    def from_dict(cls, config_dict: Mapping[str, object]) -> "WebPerformanceConfig":
         """从字典创建配置"""
-        refresh_config = RefreshConfig(**config_dict.get("refresh", {}))
-        cache_config = CacheConfig(**config_dict.get("cache", {}))
-        optimization_config = OptimizationConfig(**config_dict.get("optimization", {}))
-        monitoring_config = MonitoringConfig(**config_dict.get("monitoring", {}))
+        refresh_data = _mapping_or_empty(config_dict.get("refresh"))
+        cache_data = _mapping_or_empty(config_dict.get("cache"))
+        optimization_data = _mapping_or_empty(config_dict.get("optimization"))
+        monitoring_data = _mapping_or_empty(config_dict.get("monitoring"))
+
+        refresh_config = RefreshConfig(
+            enabled=_bool_value(refresh_data.get("enabled"), True),
+            min_interval=_float_value(refresh_data.get("min_interval"), 1.0),
+            max_interval=_float_value(refresh_data.get("max_interval"), 60.0),
+            auto_refresh=_bool_value(refresh_data.get("auto_refresh"), True),
+            smart_refresh=_bool_value(refresh_data.get("smart_refresh"), True),
+            batch_refresh=_bool_value(refresh_data.get("batch_refresh"), True),
+        )
+        cache_config = CacheConfig(
+            enabled=_bool_value(cache_data.get("enabled"), True),
+            memory_cache_size=_int_value(cache_data.get("memory_cache_size"), 1000),
+            session_cache_enabled=_bool_value(cache_data.get("session_cache_enabled"), True),
+            persistent_cache_enabled=_bool_value(cache_data.get("persistent_cache_enabled"), False),
+            cache_ttl=_int_value(cache_data.get("cache_ttl"), 3600),
+            auto_cleanup=_bool_value(cache_data.get("auto_cleanup"), True),
+            preload_enabled=_bool_value(cache_data.get("preload_enabled"), True),
+        )
+        optimization_config = OptimizationConfig(
+            level=_optimization_level(
+                optimization_data.get("level"),
+                OptimizationLevel.STANDARD,
+            ),
+            ui_optimization=_bool_value(optimization_data.get("ui_optimization"), True),
+            data_optimization=_bool_value(optimization_data.get("data_optimization"), True),
+            memory_optimization=_bool_value(optimization_data.get("memory_optimization"), True),
+            auto_optimization=_bool_value(optimization_data.get("auto_optimization"), False),
+            optimization_interval=_int_value(
+                optimization_data.get("optimization_interval"),
+                300,
+            ),
+        )
+        monitoring_config = MonitoringConfig(
+            enabled=_bool_value(monitoring_data.get("enabled"), True),
+            collect_interval=_int_value(monitoring_data.get("collect_interval"), 30),
+            alert_enabled=_bool_value(monitoring_data.get("alert_enabled"), True),
+            export_enabled=_bool_value(monitoring_data.get("export_enabled"), False),
+            retention_days=_int_value(monitoring_data.get("retention_days"), 7),
+            detailed_metrics=_bool_value(monitoring_data.get("detailed_metrics"), False),
+        )
 
         return cls(
             refresh=refresh_config,
             cache=cache_config,
             optimization=optimization_config,
             monitoring=monitoring_config,
-            debug_mode=config_dict.get("debug_mode", False),
-            log_level=config_dict.get("log_level", "INFO"),
-            performance_tracking=config_dict.get("performance_tracking", True),
+            debug_mode=_bool_value(config_dict.get("debug_mode"), False),
+            log_level=_str_value(config_dict.get("log_level"), "INFO"),
+            performance_tracking=_bool_value(config_dict.get("performance_tracking"), True),
         )
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典"""
         return {
             "refresh": {
@@ -155,7 +254,9 @@ class WebPerformanceConfig:
 
         try:
             with open(config_file, encoding="utf-8") as f:
-                config_dict = json.load(f)
+                config_dict: object = json.load(f)
+            if not isinstance(config_dict, Mapping):
+                raise TypeError("config root must be an object")
             return cls.from_dict(config_dict)
         except (OSError, json.JSONDecodeError, TypeError, ValueError, AttributeError) as e:
             logger.error("加载配置文件失败: %s", e)
@@ -236,7 +337,7 @@ class WebPerformanceConfig:
         except (TypeError, ValueError, AttributeError):
             return False
 
-    def get_effective_config(self) -> dict[str, Any]:
+    def get_effective_config(self) -> JsonDict:
         """获取生效的配置（考虑环境变量覆盖）"""
         # 先从环境变量更新
         self.update_from_env()

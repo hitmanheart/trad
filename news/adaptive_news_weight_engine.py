@@ -12,14 +12,17 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import cast
 
 import numpy as np
 import pandas as pd
 from loguru import logger
 
+JsonDict = dict[str, object]
+ConfigScalar = str | float | int
+
 # Default configuration for the engine
-DEFAULT_CONFIG: dict[str, str | float | int] = {
+DEFAULT_CONFIG: dict[str, ConfigScalar] = {
     "data_dir": "temp/news_weights",
     "alpha": 0.5,  # Learning rate for Bayesian update
     "beta": 1.0,  # Confidence parameter
@@ -49,7 +52,7 @@ class TrainingTrigger:
 
     trigger_time: datetime
     trigger_type: str  # e.g., 'scheduled', 'event_driven'
-    details: dict[str, Any] = field(default_factory=dict)
+    details: JsonDict = field(default_factory=dict)
 
 
 class AdaptiveNewsWeightEngine:
@@ -62,8 +65,8 @@ class AdaptiveNewsWeightEngine:
     4. 平滑处理：避免权重剧烈变化
     """
 
-    def __init__(self, config: Mapping[str, Any] | None = None) -> None:
-        self.config: dict[str, Any] = {**DEFAULT_CONFIG, **dict(config or {})}
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
+        self.config: JsonDict = {**DEFAULT_CONFIG, **dict(config or {})}
         self.data_dir = Path(str(self.config["data_dir"]))
         self.weights_file = self.data_dir / "source_weights.json"
         self.history_file = self.data_dir / "update_history.jsonl"
@@ -72,10 +75,10 @@ class AdaptiveNewsWeightEngine:
         logger.info("自适应新闻权重引擎已启动")
 
     def _config_float(self, key: str) -> float:
-        return float(self.config[key])
+        return float(cast(ConfigScalar, self.config[key]))
 
     def _config_int(self, key: str) -> int:
-        return int(self.config[key])
+        return int(cast(ConfigScalar, self.config[key]))
 
     def _load_weights(self) -> dict[str, float]:
         """加载权重文件，如果不存在则创建"""
@@ -222,13 +225,13 @@ class AdaptiveNewsWeightEngine:
     def trigger_training(
         self,
         trigger_type: str,
-        details: dict[str, Any] | None = None,
+        details: Mapping[str, object] | None = None,
     ) -> None:
         """触发一次训练和评估"""
         trigger_record = TrainingTrigger(
             trigger_time=datetime.utcnow(),
             trigger_type=trigger_type,
-            details=details or {},
+            details=dict(details or {}),
         )
         logger.info(f"训练已触发: {trigger_record}")
         # In a real scenario, this would publish an event or call another service

@@ -13,8 +13,8 @@ import logging
 import os
 import tempfile
 import unittest
+from collections.abc import Mapping
 from inspect import Parameter, signature
-from typing import Any
 from unittest.mock import Mock, patch
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
@@ -27,7 +27,7 @@ class ConcreteManager(UnifiedBaseManager):
         self,
         name: str | None = None,
         manager_name: str | None = None,
-        config: dict[str, Any] | str | None = None,
+        config: object | None = None,
         config_manager: object | None = None,
         logger: logging.Logger | None = None,
         logger_name: str | None = None,
@@ -48,7 +48,7 @@ class ConcreteManager(UnifiedBaseManager):
             **init_kwargs,
         )
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> dict[str, object]:
         """Implement abstract method: get default configuration"""
         return {"test_key": "test_value"}
 
@@ -62,7 +62,7 @@ class ConcreteManager(UnifiedBaseManager):
 class FailingManager(UnifiedBaseManager):
     """Manager that fails during initialization"""
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> dict[str, object]:
         """Implement abstract method: get default configuration"""
         return {}
 
@@ -76,7 +76,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
     def setUp(self) -> None:
         """Set up before tests"""
         self.temp_dir = tempfile.mkdtemp()
-        self.test_config: dict[str, Any] = {
+        self.test_config: dict[str, object] = {
             "key1": "value1",
             "key2": 42,
             "nested": {"key3": "value3"},
@@ -103,23 +103,59 @@ class TestUnifiedBaseManager(unittest.TestCase):
         """Test extension/plugin/config value contract does not regress to Any."""
         from zinfra.base.unified_base_manager import BaseManager
 
+        base_init_sig = signature(BaseManager.__init__)
+        base_config_property = vars(BaseManager)["config"]
+        self.assertIsInstance(base_config_property, property)
+        assert isinstance(base_config_property, property)
+        base_config_getter = base_config_property.fget
+        assert base_config_getter is not None
+        base_config_sig = signature(base_config_getter)
+        base_update_config_sig = signature(BaseManager.update_config)
         register_plugin_sig = signature(BaseManager.register_plugin)
         get_plugin_sig = signature(BaseManager.get_plugin)
         init_sig = signature(UnifiedBaseManager.__init__)
+        unified_config_property = vars(UnifiedBaseManager)["config"]
+        self.assertIsInstance(unified_config_property, property)
+        assert isinstance(unified_config_property, property)
+        unified_config_getter = unified_config_property.fget
+        assert unified_config_getter is not None
+        unified_config_sig = signature(unified_config_getter)
+        full_config_property = vars(UnifiedBaseManager)["full_config"]
+        self.assertIsInstance(full_config_property, property)
+        assert isinstance(full_config_property, property)
+        full_config_getter = full_config_property.fget
+        assert full_config_getter is not None
+        full_config_sig = signature(full_config_getter)
+        default_config_sig = signature(UnifiedBaseManager._get_default_config)
+        resolve_config_sig = signature(UnifiedBaseManager._resolve_effective_config)
+        load_config_sig = signature(UnifiedBaseManager._load_config_from_file)
         get_config_manager_sig = signature(UnifiedBaseManager._get_config_from_config_manager)
         get_config_value_sig = signature(UnifiedBaseManager.get_config_value)
         initialize_sig = signature(UnifiedBaseManager.initialize)
         legacy_initialize_sig = signature(UnifiedBaseManager._initialize)
+        config_type = dict[str, object]
+        mapping_type = Mapping[str, object]
 
+        self.assertEqual(base_init_sig.parameters["config"].annotation, mapping_type | None)
+        self.assertEqual(base_config_sig.return_annotation, config_type)
+        self.assertEqual(base_update_config_sig.parameters["config"].annotation, mapping_type)
         self.assertIs(register_plugin_sig.parameters["plugin"].annotation, object)
         self.assertEqual(get_plugin_sig.return_annotation, object | None)
+        self.assertEqual(init_sig.parameters["config"].annotation, object | None)
         self.assertEqual(init_sig.parameters["config_manager"].annotation, object | None)
         self.assertEqual(init_sig.parameters["init_kwargs"].kind, Parameter.VAR_KEYWORD)
         self.assertIs(init_sig.parameters["init_kwargs"].annotation, object)
+        self.assertEqual(unified_config_sig.return_annotation, config_type)
+        self.assertEqual(full_config_sig.return_annotation, config_type)
+        self.assertEqual(default_config_sig.return_annotation, config_type)
+        self.assertEqual(resolve_config_sig.parameters["config"].annotation, object | None)
+        self.assertEqual(resolve_config_sig.return_annotation, config_type)
+        self.assertEqual(load_config_sig.return_annotation, config_type | None)
         self.assertEqual(
             get_config_manager_sig.parameters["config_manager"].annotation,
             object | None,
         )
+        self.assertEqual(get_config_manager_sig.return_annotation, config_type | None)
         self.assertIs(get_config_value_sig.parameters["default"].annotation, object)
         self.assertIs(get_config_value_sig.return_annotation, object)
         self.assertEqual(initialize_sig.parameters["kwargs"].kind, Parameter.VAR_KEYWORD)
@@ -136,7 +172,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         manager = ConcreteManager("test_manager", config=self.test_config)
 
         # Verify configuration setup - consider merging of default and passed config
-        expected_config = {"test_key": "test_value"}  # Default config
+        expected_config: dict[str, object] = {"test_key": "test_value"}  # Default config
         expected_config.update(self.test_config)  # Merge passed config
         self.assertEqual(manager.config, expected_config)
         self.assertEqual(manager.full_config, expected_config)
@@ -151,7 +187,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         manager = ConcreteManager("test_manager", config=config_file)
 
         # Verify configuration loading - based on actual merge logic: default config + file config (file config takes priority)
-        expected_config = {"test_key": "test_value"}  # Default config
+        expected_config: dict[str, object] = {"test_key": "test_value"}  # Default config
         expected_config.update(self.test_config)  # File config overrides same keys in default config
         self.assertEqual(manager.config, expected_config)
 
@@ -228,7 +264,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         manager = ConcreteManager("test_manager", config=self.test_config)
 
         # full_config should return complete merged configuration
-        expected_config = {"test_key": "test_value"}  # Default config
+        expected_config: dict[str, object] = {"test_key": "test_value"}  # Default config
         expected_config.update(self.test_config)  # Passed config overrides same keys in default config
         self.assertEqual(manager.full_config, expected_config)
 
@@ -277,7 +313,7 @@ class TestUnifiedBaseManager(unittest.TestCase):
         manager = ConcreteManager("test_manager", config=config_file)
 
         # Verify configuration resolution - based on actual merge logic
-        expected_config = {"test_key": "test_value"}  # Default config
+        expected_config: dict[str, object] = {"test_key": "test_value"}  # Default config
         expected_config.update(self.test_config)  # File config overrides same keys in default config
         self.assertEqual(manager.config, expected_config)
 

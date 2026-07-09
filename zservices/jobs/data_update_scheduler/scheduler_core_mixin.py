@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, cast
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -494,7 +494,7 @@ class DataUpdateSchedulerCoreMixin:
             datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
         )
         BaseTaskScheduler.__init__(
-            cast(Any, self),
+            cast(BaseTaskScheduler, self),
             max_workers=self.config.max_concurrent_tasks,
             logger=logger,
             executor=self.executor,

@@ -8,16 +8,17 @@ import pickle
 import shutil
 import tempfile
 import zipfile
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from importlib import import_module
 from json import JSONDecodeError
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 from config.path_manager import get_path_manager
 from zinfra.logging.log_config import get_logger
 
-from .i_model_persistence import IModelPersistence, ModelNotFoundError, ModelPersistenceError
+from .i_model_persistence import IModelPersistence, JsonDict, ModelListing, ModelNotFoundError, ModelPersistenceError
 
 logger = get_logger(__name__)
 
@@ -100,6 +101,12 @@ class FileSystemModelPersistence(IModelPersistence):
         """获取备份路径"""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         return self.base_dir / "backups" / f"{model_id}_{timestamp}"
+
+    @staticmethod
+    def _json_dict(raw: object) -> JsonDict:
+        if not isinstance(raw, Mapping):
+            return {}
+        return {str(key): value for key, value in raw.items()}
 
     def _create_backup(self, model_id: str) -> None:
         """创建模型备份"""
@@ -228,7 +235,8 @@ class FileSystemModelPersistence(IModelPersistence):
 
             if model_class and hasattr(model_class, "load"):
                 # 对于支持load方法的模型类
-                return model_class.load(pkl_path.with_suffix(""))
+                load_model = cast(Callable[..., object], model_class.load)
+                return load_model(pkl_path.with_suffix(""))
 
             # 使用pickle反序列化
             with open(pkl_path, "rb") as f:
@@ -245,8 +253,8 @@ class FileSystemModelPersistence(IModelPersistence):
         self,
         model: object,
         model_id: str,
-        metadata: dict[str, Any] | None = None,
-        **kwargs,
+        metadata: JsonDict | None = None,
+        **kwargs: object,
     ) -> str:
         """保存模型"""
         try:
@@ -267,11 +275,10 @@ class FileSystemModelPersistence(IModelPersistence):
                     pickle.dump(model, f)
 
             # 准备元数据
-            if metadata is None:
-                metadata = {}
+            metadata_to_save: JsonDict = dict(metadata or {})
 
             # 添加系统元数据
-            metadata.update(
+            metadata_to_save.update(
                 {
                     "model_id": model_id,
                     "created_at": datetime.now().isoformat(),
@@ -282,7 +289,7 @@ class FileSystemModelPersistence(IModelPersistence):
 
             # 保存元数据
             with open(metadata_path, "w", encoding="utf-8") as f:
-                json.dump(metadata, f, ensure_ascii=False, indent=2)
+                json.dump(metadata_to_save, f, ensure_ascii=False, indent=2)
 
             logger.info("模型 %s 保存成功", model_id)
             return model_id
@@ -291,7 +298,7 @@ class FileSystemModelPersistence(IModelPersistence):
             logger.error("模型 %s 保存失败: %s", model_id, e)
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
-    def load_model(self, model_id: str, model_class: type | None = None, **kwargs) -> object:
+    def load_model(self, model_id: str, model_class: type | None = None, **kwargs: object) -> object:
         """加载模型"""
         try:
             model_path = self._get_model_path(model_id)
@@ -325,7 +332,8 @@ class FileSystemModelPersistence(IModelPersistence):
             if self.compress_models:
                 model = self._load_compressed_model(model_path, model_class)
             elif model_class and hasattr(model_class, "load"):
-                model = model_class.load(model_path.with_suffix(""))
+                load_model = cast(Callable[..., object], model_class.load)
+                model = load_model(model_path.with_suffix(""))
             else:
                 with open(model_path, "rb") as f:
                     model = pickle.load(f)  # noqa: S301 # 加载内部保存的可信模型文件
@@ -375,10 +383,10 @@ class FileSystemModelPersistence(IModelPersistence):
 
     def list_models(
         self,
-        filter_criteria: dict[str, Any] | None = None,
-    ) -> dict[str, dict[str, Any]]:
+        filter_criteria: JsonDict | None = None,
+    ) -> ModelListing:
         """列出所有模型"""
-        models: dict[str, dict[str, Any]] = {}
+        models: ModelListing = {}
         metadata_dir = self.base_dir / "metadata"
 
         if not metadata_dir.exists():
@@ -387,7 +395,7 @@ class FileSystemModelPersistence(IModelPersistence):
         for metadata_file in metadata_dir.glob("*.json"):
             try:
                 with open(metadata_file, encoding="utf-8") as f:
-                    metadata = json.load(f)
+                    metadata = self._json_dict(json.load(f))
 
                 model_id = metadata_file.stem
                 model_path = self._get_model_path(model_id)
@@ -413,7 +421,7 @@ class FileSystemModelPersistence(IModelPersistence):
 
         return models
 
-    def get_model_metadata(self, model_id: str) -> dict[str, Any]:
+    def get_model_metadata(self, model_id: str) -> JsonDict:
         """获取模型元数据"""
         metadata_path = self._get_metadata_path(model_id)
 
@@ -422,16 +430,16 @@ class FileSystemModelPersistence(IModelPersistence):
 
         try:
             with open(metadata_path, encoding="utf-8") as f:
-                return json.load(f)
+                return self._json_dict(json.load(f))
         except (OSError, JSONDecodeError, RuntimeError, TypeError, ValueError) as e:
             logger.error("读取模型元数据失败 %s: %s", model_id, e)
             raise ModelPersistenceError(f"读取模型元数据失败: {e}") from e
 
-    def get_metadata(self, model_id: str) -> dict[str, Any]:
+    def get_metadata(self, model_id: str) -> JsonDict:
         """获取模型元数据（IModelPersistence 接口实现）"""
         return self.get_model_metadata(model_id)
 
-    def update_metadata(self, model_id: str, metadata: dict[str, Any]) -> None:
+    def update_metadata(self, model_id: str, metadata: JsonDict) -> None:
         """更新模型元数据（IModelPersistence 接口实现）"""
         metadata_path = self._get_metadata_path(model_id)
         if not metadata_path.exists():
@@ -448,9 +456,9 @@ class FileSystemModelPersistence(IModelPersistence):
         except (ModelPersistenceError, OSError, JSONDecodeError, RuntimeError, TypeError, ValueError, AttributeError) as e:
             raise ModelPersistenceError(f"元数据更新失败: {e}") from e
 
-    def get_model_versions(self, base_model_id: str) -> dict[str, dict[str, Any]]:
+    def get_model_versions(self, base_model_id: str) -> ModelListing:
         """获取模型的所有版本（IModelPersistence 接口实现）"""
-        versions: dict[str, dict[str, Any]] = {}
+        versions: ModelListing = {}
         metadata_dir = self.base_dir / "metadata"
         if not metadata_dir.exists():
             return versions
@@ -470,7 +478,7 @@ class FileSystemModelPersistence(IModelPersistence):
         if len(versions) <= keep_count:
             return 0
 
-        def _sort_key(item: tuple[str, dict[str, Any]]) -> str:
+        def _sort_key(item: tuple[str, JsonDict]) -> str:
             meta = item[1]
             # 优先使用 updated_at，其次 created_at；两者皆无则空串
             return str(meta.get("updated_at") or meta.get("created_at") or "")

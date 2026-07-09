@@ -1,14 +1,13 @@
 from abc import ABC, abstractmethod
-from typing import Any
 
-from .i_order import IOrder
+from .i_order import IOrder, JsonDict
 
 
 class ISlippageModel(ABC):
     """滑点模型接口定义"""
 
     @abstractmethod
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: JsonDict | None = None) -> None:
         """初始化滑点模型
 
         Args:
@@ -18,7 +17,7 @@ class ISlippageModel(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def calculate_slippage(self, order: IOrder, market_data: dict[str, Any]) -> float:
+    def calculate_slippage(self, order: IOrder, market_data: JsonDict) -> float:
         """计算滑点
 
         Args:
@@ -32,7 +31,7 @@ class ISlippageModel(ABC):
         raise NotImplementedError
 
     @abstractmethod
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """将模型参数转换为字典
 
         Returns:

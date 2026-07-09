@@ -1,6 +1,7 @@
 import uuid
 from datetime import datetime
-from typing import Any
+
+JsonDict = dict[str, object]
 
 
 class TradingSession:
@@ -25,8 +26,8 @@ class TradingSession:
         self.start_time: datetime = datetime.now()
         self.end_time: datetime | None = None
         self.status: str = "running"
-        self.parameters: dict[str, Any] = kwargs
-        self.results: dict[str, Any] = {}
+        self.parameters: dict[str, object] = kwargs
+        self.results: JsonDict = {}
         self._log_entries: list[str] = []
 
     def complete(self, success: bool = True) -> None:
@@ -58,7 +59,7 @@ class TradingSession:
             f"start_time={self.start_time.isoformat()})"
         )
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """Serializes the session object to a dictionary."""
         return {
             "session_id": self.session_id,

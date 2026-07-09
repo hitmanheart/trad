@@ -9,9 +9,9 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pandas as pd
+
+JsonDict = dict[str, object]
 
 
 def slice_history_df_until_as_of(
@@ -52,7 +52,7 @@ def summarize_asof_slice(
     *,
     df: pd.DataFrame,
     as_of_date: str,
-) -> dict[str, Any]:
+) -> JsonDict:
     """只读诊断摘要：帮助解释公共 helper 的截断结果。"""
     hist = slice_history_df_until_as_of(df=df, as_of_date=as_of_date)
     if hist.empty:

@@ -8,10 +8,20 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Mapping
+from typing import SupportsFloat, SupportsIndex
 
 
-def coerce_state_probabilities_4(market_env: dict[str, Any] | None) -> list[float]:
+def _safe_float(value: object) -> float | None:
+    if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def coerce_state_probabilities_4(market_env: Mapping[str, object] | None) -> list[float]:
     """Return 4-dim state_probabilities for gating: [trending, choppy, volatile, stable].
 
     Input sources (best-effort):
@@ -22,7 +32,7 @@ def coerce_state_probabilities_4(market_env: dict[str, Any] | None) -> list[floa
     - If parsing fails -> uniform [0.25]*4
     - No downloading / no model inference.
     """
-    if not isinstance(market_env, dict):
+    if not isinstance(market_env, Mapping):
         return [0.25, 0.25, 0.25, 0.25]
 
     raw = market_env.get("state_probabilities")
@@ -39,13 +49,15 @@ def coerce_state_probabilities_4(market_env: dict[str, Any] | None) -> list[floa
             return out
 
     # dict-form state_probabilities / probability_distribution -> aggregate
-    dist = None
-    if isinstance(raw, dict):
+    dist: Mapping[object, object] | None = None
+    if isinstance(raw, Mapping):
         dist = raw
-    elif isinstance(market_env.get("probability_distribution"), dict):
-        dist = market_env.get("probability_distribution")
+    else:
+        raw_dist = market_env.get("probability_distribution")
+        if isinstance(raw_dist, Mapping):
+            dist = raw_dist
 
-    if not isinstance(dist, dict) or not dist:
+    if not isinstance(dist, Mapping) or not dist:
         return [0.25, 0.25, 0.25, 0.25]
 
     trending_keys = {"bull_market", "bear_market", "trend_up", "trend_down"}
@@ -56,9 +68,8 @@ def coerce_state_probabilities_4(market_env: dict[str, Any] | None) -> list[floa
     sums = {"trending": 0.0, "choppy": 0.0, "volatile": 0.0, "stable": 0.0}
     for k, v in dist.items():
         key = str(getattr(k, "value", k))
-        try:
-            prob = float(v)
-        except (TypeError, ValueError, OverflowError):
+        prob = _safe_float(v)
+        if prob is None:
             continue
 
         if key in trending_keys:

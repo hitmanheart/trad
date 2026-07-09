@@ -419,6 +419,7 @@ class TestGlobalAPI:
 
         # 检查配置部分
         config = metrics_dict["config"]
+        assert isinstance(config, dict)
         assert "enabled" in config
         assert "strict_mode" in config
         assert "timeout" in config

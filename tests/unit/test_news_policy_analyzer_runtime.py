@@ -7,17 +7,25 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, cast
+from typing import cast
 
 from news.analyzers.news_policy_analyzer import NewsPolicyAnalyzer
-from news.analyzers.news_policy_baseloader import BaseNewsLoader
+from news.analyzers.news_policy_baseloader import BaseNewsLoader, NewsRows
+from news.entity_relation_extractor import EntityRelationExtractor
 
 
 class _LoaderWithMalformedItem(BaseNewsLoader):
-    def fetch_news_data(self, **kwargs: Any) -> list[Any]:
+    def fetch_news_data(self, **kwargs: object) -> NewsRows:
+        _ = kwargs
         return []
 
-    def fetch_latest_news(self, *args: Any, **kwargs: Any) -> list[Any]:
+    def fetch_latest_news(
+        self,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        **kwargs: object,
+    ) -> NewsRows:
+        _ = start_date, end_date, kwargs
         return [
             {
                 "date": "2026-01-01 09:30:00",
@@ -33,7 +41,8 @@ class _LoaderWithMalformedItem(BaseNewsLoader):
 
 
 class _EntityExtractorStub:
-    def extract_entities_and_relations(self, text: str) -> tuple[list[Any], list[Any]]:
+    def extract_entities_and_relations(self, text: str) -> tuple[list[object], list[object]]:
+        _ = text
         return [], []
 
 
@@ -42,7 +51,7 @@ def test_news_policy_analyzer_fetch_latest_news_skips_malformed_items(
 ) -> None:
     analyzer = NewsPolicyAnalyzer(
         news_loader=_LoaderWithMalformedItem(),
-        entity_extractor=cast(Any, _EntityExtractorStub()),
+        entity_extractor=cast(EntityRelationExtractor, _EntityExtractorStub()),
     )
     caplog.set_level(logging.WARNING)
 

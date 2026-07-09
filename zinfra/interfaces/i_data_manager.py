@@ -4,8 +4,10 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any
+
+JsonMapping = Mapping[str, object]
 
 
 class IDataManager(ABC):
@@ -91,7 +93,7 @@ class IDataManager(ABC):
         end_date: str | datetime,
         frequency: str = "daily",
         **kwargs: object,
-    ) -> dict[str, Any]:
+    ) -> JsonMapping:
         """批量获取多只股票数据
 
         Args:
@@ -146,7 +148,7 @@ class IDataManager(ABC):
         """
 
     @abstractmethod
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> JsonMapping:
         """获取缓存统计信息
 
         Returns:
@@ -155,7 +157,7 @@ class IDataManager(ABC):
         """
 
     @abstractmethod
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> JsonMapping:
         """健康检查
         Returns:
             健康状态信息字典

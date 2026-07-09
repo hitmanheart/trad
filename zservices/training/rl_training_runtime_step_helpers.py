@@ -7,10 +7,15 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, SupportsFloat, SupportsIndex, TypedDict
+from datetime import date, datetime
+from typing import Protocol, SupportsFloat, SupportsIndex, TypedDict
+
+import numpy as np
+import pandas as pd
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+PurchaseLot = tuple[pd.Timestamp, float]
 
 
 class BuyExecutionResult(TypedDict):
@@ -23,6 +28,59 @@ class BuyExecutionResult(TypedDict):
     reserved_cash_target: float
     pre_buy_balance: float
     buy_side_risk_controls: dict[str, float]
+
+
+class _StepExecutionEnvLike(Protocol):
+    _positions: dict[str, float]
+    _avg_costs: dict[str, float]
+    _purchase_dates: dict[str, list[PurchaseLot]]
+    _balance: float
+    _episode_buy_diagnostics: JsonDict
+    _seat_symbol_count: int
+    _active_symbols: list[str]
+    _action_space_family: str
+    _risk_pressure_reward_scale: float
+
+    def _consume_sellable_lots(
+        self,
+        *,
+        symbol: str,
+        shares_to_sell: float,
+        current_date: pd.Timestamp | None,
+    ) -> float: ...
+
+    def _record_trade(self, *, trades: JsonRows, side: str, symbol: str, executed: bool, **kwargs: object) -> None: ...
+    def _record_sell_execution_diagnostic(self, *, signal: str, pnl_ratio: float) -> None: ...
+    def _build_risk_pressure_summary(self, *, slot_action_plans: JsonRows) -> tuple[JsonDict, float]: ...
+    def _build_buy_side_risk_controls(
+        self,
+        *,
+        risk_pressure_summary: JsonDict,
+        buy_request_count: int,
+    ) -> dict[str, float]: ...
+    def _record_cash_reserve_diagnostic(self, controls: JsonDict | None) -> None: ...
+    def _record_buy_execution_first_pass(
+        self,
+        *,
+        request_index: int,
+        requested_shares: float,
+        executed_shares: float,
+        executed_value: float,
+    ) -> None: ...
+    def _round_down_buy_shares_to_lot_size(self, raw_shares: float) -> float: ...
+    def _record_buy_execution_reallocation(
+        self,
+        *,
+        request_index: int,
+        executed_shares: float,
+        executed_value: float,
+    ) -> None: ...
+    def _build_buy_execution_summary(self) -> JsonDict: ...
+    def _build_sell_execution_summary(self) -> JsonDict: ...
+    def _build_risk_response_summary(self) -> JsonDict: ...
+    def _build_runtime_risk_manager_state_summary(self) -> JsonDict: ...
+    def _build_bucket_action_summary(self) -> JsonDict: ...
+    def _uses_bucket_action_space(self) -> bool: ...
 
 
 def _as_dict(value: object) -> JsonDict:
@@ -49,6 +107,17 @@ def _int_or_default(value: object, default: int = 0) -> int:
     if isinstance(value, SupportsFloat):
         return int(float(value))
     raise TypeError(f"expected integer-compatible value, got {type(value).__name__}")
+
+
+def _timestamp_or_none(value: object) -> pd.Timestamp | None:
+    if value is None:
+        return None
+    if not isinstance(value, str | int | float | date | datetime | np.datetime64 | pd.Timestamp):
+        return None
+    try:
+        return pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def build_sell_priority_sort_key(
@@ -149,7 +218,7 @@ def prune_continuous_weak_buy_requests(
 
 def execute_sell_requests(
     *,
-    env: Any,
+    env: _StepExecutionEnvLike,
     sell_requests_sorted: JsonRows,
     trades: JsonRows,
     turnover_value: float,
@@ -160,7 +229,7 @@ def execute_sell_requests(
         current_price = _float_or_default(req.get("current_price"))
         shares = float(env._positions.get(sym, 0.0) or 0.0)
         sellable_shares = _float_or_default(req.get("sellable_shares"))
-        current_date = req.get("current_date")
+        current_date = _timestamp_or_none(req.get("current_date"))
         trade_value = float(
             min(
                 _float_or_default(req.get("trade_value")),
@@ -212,7 +281,7 @@ def execute_sell_requests(
 
 def execute_buy_requests(
     *,
-    env: Any,
+    env: _StepExecutionEnvLike,
     buy_requests: JsonRows,
     slot_action_plans: JsonRows,
     trades: JsonRows,
@@ -247,9 +316,11 @@ def execute_buy_requests(
         risk_pressure_summary=dict(pre_buy_risk_pressure_summary),
         buy_request_count=int(len(buy_requests)),
     )
-    env._record_cash_reserve_diagnostic(
-        buy_side_risk_controls if isinstance(buy_side_risk_controls, dict) else {}
-    )
+    cash_reserve_controls: JsonDict = {
+        str(key): float(value)
+        for key, value in buy_side_risk_controls.items()
+    }
+    env._record_cash_reserve_diagnostic(cash_reserve_controls)
     risk_cash_reserve_ratio = float(buy_side_risk_controls.get("cash_reserve_ratio") or 0.0)
     risk_buy_scale_cap_hint = float(buy_side_risk_controls.get("buy_scale_cap_hint") or 1.0)
     allocation_scale = float(base_allocation_scale)
@@ -339,7 +410,7 @@ def execute_buy_requests(
         total_shares = float(env._positions[sym] or 0.0)
         if total_shares > 0.0:
             env._avg_costs[sym] = float((old_position_value + float(executed_buy_value)) / total_shares)
-        current_date = req.get("current_date")
+        current_date = _timestamp_or_none(req.get("current_date"))
         if current_date is not None:
             env._purchase_dates.setdefault(sym, []).append((current_date, float(shares_to_buy)))
         updated_turnover_value += abs(float(executed_buy_value))
@@ -425,7 +496,7 @@ def execute_buy_requests(
         total_shares = float(env._positions[sym] or 0.0)
         if total_shares > 0.0:
             env._avg_costs[sym] = float((old_position_value + float(lot_value)) / total_shares)
-        current_date = req.get("current_date")
+        current_date = _timestamp_or_none(req.get("current_date"))
         if current_date is not None:
             env._purchase_dates.setdefault(sym, []).append((current_date, float(shares_to_buy)))
         updated_turnover_value += abs(float(lot_value))
@@ -471,7 +542,7 @@ def execute_buy_requests(
 
 def build_step_info_payload(
     *,
-    env: Any,
+    env: _StepExecutionEnvLike,
     env_family: str,
     trades: JsonRows,
     invalid_count: int,

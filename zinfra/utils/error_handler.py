@@ -5,9 +5,9 @@
 
 import logging
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from functools import wraps
-from typing import Any, ParamSpec, TypeVar
+from typing import ParamSpec, TypeVar
 
 # share 层不应反向依赖 zinfra；因此可直接导入，不需要 try/except 的"自救式"降级。
 from share.exceptions import DataError, ServiceError
@@ -24,7 +24,8 @@ ERROR_HANDLER_RECOVERABLE_EXCEPTIONS = (
 
 P = ParamSpec("P")
 R = TypeVar("R")
-RecoveryStrategy = Callable[[Exception, dict[str, Any] | None, str | None], object]
+JsonDict = dict[str, object]
+RecoveryStrategy = Callable[[Exception, Mapping[str, object] | None, str | None], object]
 
 
 class ErrorHandler:
@@ -55,7 +56,7 @@ class ErrorHandler:
         self._recovery_strategies: dict[type[Exception], RecoveryStrategy] = {}
 
         # 错误处理配置
-        self._config = {
+        self._config: JsonDict = {
             "enable_logging": True,
             "enable_recovery": True,
             "log_stack_trace": True,
@@ -63,7 +64,10 @@ class ErrorHandler:
         }
 
     def handle_error(
-        self, error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
+        self,
+        error: Exception,
+        context: Mapping[str, object] | None = None,
+        operation: str | None = None,
     ) -> bool:
         """处理错误
 
@@ -80,11 +84,11 @@ class ErrorHandler:
             self._update_error_stats(error)
 
             # 记录错误日志
-            if self._config["enable_logging"]:
+            if self._config_bool("enable_logging"):
                 self._log_error(error, context, operation)
 
             # 尝试错误恢复
-            if self._config["enable_recovery"]:
+            if self._config_bool("enable_recovery"):
                 return self._attempt_recovery(error, context, operation)
 
             return True
@@ -96,7 +100,7 @@ class ErrorHandler:
     def catch_errors(
         self,
         operation: str | None = None,
-        context: dict[str, Any] | None = None,
+        context: Mapping[str, object] | None = None,
     ) -> Callable[[Callable[P, R]], Callable[P, R]]:
         """错误捕获装饰器
 
@@ -126,7 +130,7 @@ class ErrorHandler:
         self,
         max_attempts: int | None = None,
         operation: str | None = None,
-        context: dict[str, Any] | None = None,
+        context: Mapping[str, object] | None = None,
     ) -> Callable[[Callable[P, R]], Callable[P, R]]:
         """错误重试装饰器
 
@@ -142,7 +146,7 @@ class ErrorHandler:
         def decorator(func: Callable[P, R]) -> Callable[P, R]:
             @wraps(func)
             def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-                attempts = max_attempts or self._config["max_retry_attempts"]
+                attempts = max_attempts or self._max_retry_attempts()
 
                 for attempt in range(attempts):
                     try:
@@ -182,7 +186,7 @@ class ErrorHandler:
         self._recovery_strategies[error_type] = recovery_func
         self.logger.debug("注册错误恢复策略: %s", error_type.__name__)
 
-    def configure(self, config: dict[str, Any]) -> bool:
+    def configure(self, config: Mapping[str, object]) -> bool:
         """配置错误处理器
 
         Args:
@@ -196,7 +200,7 @@ class ErrorHandler:
             self._validate_config(config)
 
             # 更新配置
-            self._config.update(config)
+            self._config.update(dict(config))
 
             self.logger.info("错误处理器配置更新成功")
             return True
@@ -219,7 +223,7 @@ class ErrorHandler:
             self._error_stats[key] = 0
         self.logger.info("错误统计已重置")
 
-    def _update_error_stats(self, error: Exception):
+    def _update_error_stats(self, error: Exception) -> None:
         """更新错误统计
 
         Args:
@@ -249,8 +253,11 @@ class ErrorHandler:
         return isinstance(error, ServiceError)
 
     def _log_error(
-        self, error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
-    ):
+        self,
+        error: Exception,
+        context: Mapping[str, object] | None = None,
+        operation: str | None = None,
+    ) -> None:
         """记录错误日志
 
         Args:
@@ -268,7 +275,7 @@ class ErrorHandler:
 
         if context:
             # 过滤敏感信息
-            safe_context = {}
+            safe_context: JsonDict = {}
             for key, value in context.items():
                 if isinstance(value, str) and len(value) > 100:
                     safe_context[key] = value[:100] + "..."
@@ -280,13 +287,16 @@ class ErrorHandler:
         self.logger.error(" | ".join(message_parts))
 
         # 记录堆栈跟踪
-        if self._config["log_stack_trace"]:
+        if self._config_bool("log_stack_trace"):
             stack_trace = traceback.format_exc()
             if stack_trace and stack_trace != "NoneType: None\n":
                 self.logger.debug("堆栈跟踪:\n%s", stack_trace)
 
     def _attempt_recovery(
-        self, error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
+        self,
+        error: Exception,
+        context: Mapping[str, object] | None = None,
+        operation: str | None = None,
     ) -> bool:
         """尝试错误恢复
 
@@ -322,7 +332,7 @@ class ErrorHandler:
         self.logger.debug("未找到匹配的恢复策略: %s", error.__class__.__name__)
         return False
 
-    def _validate_config(self, config: dict[str, Any]):
+    def _validate_config(self, config: Mapping[str, object]) -> None:
         """验证配置
 
         Args:
@@ -331,9 +341,6 @@ class ErrorHandler:
         Raises:
             ValidationError: 配置无效
         """
-        if not isinstance(config, dict):
-            raise ValidationError("配置必须是字典类型")
-
         # 验证布尔配置
         bool_fields = ["enable_logging", "enable_recovery", "log_stack_trace"]
         for field in bool_fields:
@@ -349,6 +356,13 @@ class ErrorHandler:
             ):
                 raise ValidationError("最大重试次数必须是正整数")
 
+    def _config_bool(self, key: str) -> bool:
+        return self._config.get(key) is True
+
+    def _max_retry_attempts(self) -> int:
+        value = self._config.get("max_retry_attempts", 3)
+        return value if isinstance(value, int) and value >= 1 else 3
+
 
 # 全局错误处理器实例
 _default_error_handler = ErrorHandler()
@@ -358,7 +372,9 @@ error_handler = _default_error_handler.catch_errors
 
 
 def handle_error(
-    error: Exception, context: dict[str, Any] | None = None, operation: str | None = None
+    error: Exception,
+    context: Mapping[str, object] | None = None,
+    operation: str | None = None,
 ) -> bool:
     """全局错误处理函数
 
@@ -375,7 +391,7 @@ def handle_error(
 
 def catch_errors(
     operation: str | None = None,
-    context: dict[str, Any] | None = None,
+    context: Mapping[str, object] | None = None,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """全局错误捕获装饰器
 
@@ -392,7 +408,7 @@ def catch_errors(
 def retry_on_error(
     max_attempts: int | None = None,
     operation: str | None = None,
-    context: dict[str, Any] | None = None,
+    context: Mapping[str, object] | None = None,
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """全局错误重试装饰器
 
@@ -420,7 +436,7 @@ def register_recovery_strategy(
     _default_error_handler.register_recovery_strategy(error_type, recovery_func)
 
 
-def configure_error_handler(config: dict[str, Any]) -> bool:
+def configure_error_handler(config: Mapping[str, object]) -> bool:
     """全局配置错误处理器
 
     Args:

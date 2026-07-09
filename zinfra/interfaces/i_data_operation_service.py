@@ -4,10 +4,12 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from enum import Enum
-from typing import Any
 
 from share.types import TaskStatus
+
+JsonMapping = Mapping[str, object]
 
 
 class OperationType(Enum):
@@ -31,7 +33,7 @@ class IDataOperationService(ABC):
     """
 
     @abstractmethod
-    def check_data_status(self) -> dict[str, Any]:
+    def check_data_status(self) -> JsonMapping:
         """检查数据状态
 
         Returns:
@@ -56,7 +58,7 @@ class IDataOperationService(ABC):
         self,
         dry_run: bool = False,
         trace_id: str | None = None,
-    ) -> dict[str, Any]:
+    ) -> JsonMapping:
         """触发统一下载
 
         Args:
@@ -69,7 +71,7 @@ class IDataOperationService(ABC):
         """
 
     @abstractmethod
-    def check_task_status(self, task_id: str | None = None) -> dict[str, Any]:
+    def check_task_status(self, task_id: str | None = None) -> JsonMapping:
         """检查任务状态
 
         Args:

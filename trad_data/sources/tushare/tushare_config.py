@@ -1,5 +1,5 @@
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
 
 from zinfra.config.secret_provider import get_secret_provider
 
@@ -39,7 +39,7 @@ class TushareConfig:
         )
 
 
-def resolve_tushare_token(*, config: dict[str, Any] | None = None) -> str:
+def resolve_tushare_token(*, config: Mapping[str, object] | None = None) -> str:
     """解析 Tushare 正式密钥来源。
 
     正式契约：

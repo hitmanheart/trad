@@ -9,7 +9,8 @@
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import cast
 
 from zservices.preflight.cloud_review_payload_service import (
     DEFAULT_INPUT_ROOT as CLOUD_DEFAULT_INPUT_ROOT,
@@ -99,25 +100,27 @@ from zservices.preflight.weekly_s1_s3_readonly_probe_service import (
     generate_weekly_s1_s3_readonly_probe_report,
 )
 
+JsonObject = Mapping[str, object]
 
-def generate_review_readout_artifact(*, artifact_kind: str, **kwargs: Any) -> Any:
+
+def generate_review_readout_artifact(*, artifact_kind: str, **kwargs: object) -> JsonObject:
     kind = str(artifact_kind or "").strip().lower()
     if kind == "review_case_pack":
-        return generate_review_case_pack_report(**kwargs)
+        return cast(Callable[..., JsonObject], generate_review_case_pack_report)(**kwargs)
     if kind == "review_memory":
-        return generate_review_memory_report(**kwargs)
+        return cast(Callable[..., JsonObject], generate_review_memory_report)(**kwargs)
     if kind == "strategy_quality":
-        return generate_strategy_quality_report(**kwargs)
+        return cast(Callable[..., JsonObject], generate_strategy_quality_report)(**kwargs)
     if kind == "cloud_review_payload":
-        return generate_cloud_review_payload(**kwargs)
+        return cast(Callable[..., JsonObject], generate_cloud_review_payload)(**kwargs)
     if kind == "held_action_score_report":
-        return generate_held_action_score_report(**kwargs)
+        return cast(Callable[..., JsonObject], generate_held_action_score_report)(**kwargs)
     if kind == "rl_attribution":
-        return generate_rl_attribution(**kwargs)
+        return cast(Callable[..., JsonObject], generate_rl_attribution)(**kwargs)
     if kind == "rl_step_c_system_review":
-        return generate_rl_step_c_system_review(**kwargs)
+        return cast(Callable[..., JsonObject], generate_rl_step_c_system_review)(**kwargs)
     if kind in {"trading_plan_brief", "trading_plan_briefing"}:
-        return generate_trading_plan_briefing_report(**kwargs)
+        return cast(Callable[..., JsonObject], generate_trading_plan_briefing_report)(**kwargs)
     raise ValueError(f"unsupported_review_readout_artifact_kind:{artifact_kind}")
 
 

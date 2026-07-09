@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
-from typing import IO, Any
+from typing import IO
 
 from share.exceptions.core_exceptions import ConfigurationError
 
@@ -37,6 +37,45 @@ except ImportError:  # pragma: no cover - import-time optional dependency
         return False
 
 logger = logging.getLogger(__name__)
+JsonDict = dict[str, object]
+
+
+def _json_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _str_value(value: object, default: str) -> str:
+    return str(value) if isinstance(value, str) else default
+
+
+def _optional_str_value(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _int_value(value: object, default: int) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return int(value) if isinstance(value, int | float | str | bytes | bytearray) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _float_value(value: object, default: float) -> float:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return float(value) if isinstance(value, int | float | str | bytes | bytearray) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _bool_value(value: object, default: bool) -> bool:
+    return bool(value) if isinstance(value, bool) else default
+
+
+def _str_list(value: object) -> list[str]:
+    return [str(item) for item in value] if isinstance(value, list) else []
 
 
 @dataclass
@@ -44,9 +83,9 @@ class DataSourceConfig:
     """数据源配置"""
 
     source_priority: dict[str, list[str]] = field(default_factory=dict)
-    tushare: dict[str, Any] = field(default_factory=dict)
-    akshare: dict[str, Any] = field(default_factory=dict)
-    baostock: dict[str, Any] = field(default_factory=dict)
+    tushare: JsonDict = field(default_factory=dict)
+    akshare: JsonDict = field(default_factory=dict)
+    baostock: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -108,7 +147,7 @@ class TrainingConfig:
     algorithm: str = "ppo"
 
     # 算法特定参数
-    algorithm_specific: dict[str, Any] = field(
+    algorithm_specific: JsonDict = field(
         default_factory=lambda: {
             "ppo": {
                 "rl_params": {
@@ -133,7 +172,7 @@ class TrainingConfig:
     )
 
     # 参数转换配置
-    parameter_conversion: dict[str, Any] = field(
+    parameter_conversion: JsonDict = field(
         default_factory=lambda: {
             "enabled": True,
             "validation": True,
@@ -143,7 +182,7 @@ class TrainingConfig:
     )
 
     # 训练环境配置
-    environment: dict[str, Any] = field(
+    environment: JsonDict = field(
         default_factory=lambda: {
             "parallel_envs": 1,
             "seed": 42,
@@ -209,18 +248,18 @@ class UnifiedConfig:
     data_cache_path: str = "cache"
 
     # 其他配置
-    news_sources: dict[str, Any] = field(default_factory=dict)
-    technical_indicators: dict[str, Any] = field(default_factory=dict)
-    data_quality: dict[str, Any] = field(default_factory=dict)
-    minute_data: dict[str, Any] = field(default_factory=dict)
-    canary_config: dict[str, Any] = field(default_factory=dict)
-    performance_db_config: dict[str, Any] = field(default_factory=dict)
-    stock_pool: dict[str, Any] = field(default_factory=dict)
-    fund_behavior: dict[str, Any] = field(default_factory=dict)
-    data_download: dict[str, Any] = field(default_factory=dict)
-    news_data_sources: dict[str, Any] = field(default_factory=dict)
-    visualization: dict[str, Any] = field(default_factory=dict)
-    evolution_enhancement: dict[str, Any] = field(default_factory=dict)
+    news_sources: JsonDict = field(default_factory=dict)
+    technical_indicators: JsonDict = field(default_factory=dict)
+    data_quality: JsonDict = field(default_factory=dict)
+    minute_data: JsonDict = field(default_factory=dict)
+    canary_config: JsonDict = field(default_factory=dict)
+    performance_db_config: JsonDict = field(default_factory=dict)
+    stock_pool: JsonDict = field(default_factory=dict)
+    fund_behavior: JsonDict = field(default_factory=dict)
+    data_download: JsonDict = field(default_factory=dict)
+    news_data_sources: JsonDict = field(default_factory=dict)
+    visualization: JsonDict = field(default_factory=dict)
+    evolution_enhancement: JsonDict = field(default_factory=dict)
 
 
 class UnifiedConfigManagerV2:
@@ -250,8 +289,8 @@ class UnifiedConfigManagerV2:
         # - Avoid import-time disk IO (.env + config files)
         # - Reduce init-order coupling (helps prevent subtle circular-init issues)
         self._config: UnifiedConfig | None = None
-        self._config_data: dict[str, Any] | None = None
-        self._main_config_data: dict[str, Any] | None = None
+        self._config_data: JsonDict | None = None
+        self._main_config_data: JsonDict | None = None
         self._main_config_path: Path | None = None
         # Tracks keys updated via set_config/delete_config that cannot be persisted by
         # save_config() (because save_config only writes the main SSOT: config.json).
@@ -275,7 +314,7 @@ class UnifiedConfigManagerV2:
         return root in self._get_default_config()
 
     @staticmethod
-    def _write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    def _write_json_atomic(path: Path, data: Mapping[str, object]) -> None:
         """以原子方式写入 JSON（避免部分写入导致文件损坏）。"""
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp_path: str | None = None
@@ -325,7 +364,7 @@ class UnifiedConfigManagerV2:
         self._config_data = effective_config_data
         self._config = self._create_config_object(effective_config_data)
 
-    def _load_json_config(self, config_path: Path) -> dict[str, Any]:
+    def _load_json_config(self, config_path: Path) -> JsonDict:
         """加载JSON配置文件"""
         if not config_path.exists():
             logger.warning("配置文件不存在，使用默认配置: %s", config_path)
@@ -342,7 +381,7 @@ class UnifiedConfigManagerV2:
             logger.warning("读取配置文件失败，使用默认配置: %s (%s)", config_path, e)
             return self._get_default_config()
 
-    def _merge_additional_configs(self, config_data: dict[str, Any], config_dir: Path) -> None:
+    def _merge_additional_configs(self, config_data: JsonDict, config_dir: Path) -> None:
         """合并其他配置文件"""
         # 合并策略配置
         strategies_yml = config_dir / "strategies.yml"
@@ -353,7 +392,9 @@ class UnifiedConfigManagerV2:
                 with open(strategies_yml, encoding="utf-8") as f:
                     strategies_data = yaml.safe_load(f)
                 if strategies_data:
-                    config_data.setdefault("strategies", {})["definitions"] = strategies_data
+                    strategies_config = _json_dict(config_data.get("strategies"))
+                    strategies_config["definitions"] = strategies_data
+                    config_data["strategies"] = strategies_config
             except ImportError as e:
                 logger.warning("读取策略配置文件失败: %s", e)
             except (OSError, yaml.YAMLError) as e:
@@ -399,11 +440,13 @@ class UnifiedConfigManagerV2:
                 if strategy_data:
                     strategy_configs[strategy_name] = strategy_data
             if strategy_configs:
-                config_data.setdefault("strategies", {})["configs"] = strategy_configs
+                strategies_config = _json_dict(config_data.get("strategies"))
+                strategies_config["configs"] = strategy_configs
+                config_data["strategies"] = strategies_config
 
         # NOTE (legacy cleanup): `config/strategies/moe_config.json` has been removed.
 
-    def _apply_env_overrides(self, config_data: dict[str, Any]) -> None:
+    def _apply_env_overrides(self, config_data: JsonDict) -> None:
         """应用环境变量覆盖"""
         legacy_env_keys = (
             # Mongo (legacy host/port/db style; removed)
@@ -463,14 +506,16 @@ class UnifiedConfigManagerV2:
                     raise ValueError(f"{env_key} must not be empty")
                 self._set_nested_value(config_data, config_path, self._convert_env_value(env_value))
 
-    def _set_nested_value(self, data: dict[str, Any], path: str, value: object) -> None:
+    def _set_nested_value(self, data: JsonDict, path: str, value: object) -> None:
         """设置嵌套字典值"""
         keys = path.split(".")
         current = data
         for key in keys[:-1]:
-            if key not in current:
-                current[key] = {}
-            current = current[key]
+            child = current.get(key)
+            if not isinstance(child, dict):
+                child = {}
+                current[key] = child
+            current = child
         current[keys[-1]] = value
 
     def _convert_env_value(self, value: str) -> str | int | float | bool:
@@ -490,74 +535,79 @@ class UnifiedConfigManagerV2:
         # 返回字符串
         return value
 
-    def _create_config_object(self, config_data: dict[str, Any]) -> UnifiedConfig:
+    def _create_config_object(self, config_data: Mapping[str, object]) -> UnifiedConfig:
         """创建配置对象"""
         # 创建各个子配置对象
+        data_sources_raw = _json_dict(config_data.get("data_sources"))
+        mongodb_raw = _json_dict(config_data.get("mongodb"))
+        redis_raw = _json_dict(config_data.get("redis"))
+        strategies_raw = _json_dict(config_data.get("strategies"))
+        system_raw = _json_dict(config_data.get("system"))
+        training_raw = _json_dict(config_data.get("training"))
+        backtest_raw = _json_dict(config_data.get("backtest"))
+        rm_raw = _json_dict(config_data.get("risk_management"))
         data_sources = DataSourceConfig(
-            source_priority=config_data.get("data_sources", {}).get("source_priority", {}),
-            tushare=config_data.get("data_sources", {}).get("tushare", {}),
-            akshare=config_data.get("data_sources", {}).get("akshare", {}),
-            baostock=config_data.get("data_sources", {}).get("baostock", {}),
+            source_priority={str(k): _str_list(v) for k, v in _json_dict(data_sources_raw.get("source_priority")).items()},
+            tushare=_json_dict(data_sources_raw.get("tushare")),
+            akshare=_json_dict(data_sources_raw.get("akshare")),
+            baostock=_json_dict(data_sources_raw.get("baostock")),
         )
 
         mongodb = DatabaseConfig(
-            host=config_data.get("mongodb", {}).get("host", "localhost"),
-            port=config_data.get("mongodb", {}).get("port", 27017),
-            database=config_data.get("mongodb", {}).get("database", "trading_system"),
-            enabled=config_data.get("mongodb", {}).get("enabled", True),
-            username=config_data.get("mongodb", {}).get("username"),
-            password=config_data.get("mongodb", {}).get("password"),
+            host=_str_value(mongodb_raw.get("host"), "localhost"),
+            port=_int_value(mongodb_raw.get("port"), 27017),
+            database=_str_value(mongodb_raw.get("database"), "trading_system"),
+            enabled=_bool_value(mongodb_raw.get("enabled"), True),
+            username=_optional_str_value(mongodb_raw.get("username")),
+            password=_optional_str_value(mongodb_raw.get("password")),
         )
 
         redis = RedisConfig(
-            host=config_data.get("redis", {}).get("host", "localhost"),
-            port=config_data.get("redis", {}).get("port", 6379),
-            db=config_data.get("redis", {}).get("db", 0),
-            enabled=config_data.get("redis", {}).get("enabled", True),
-            password=config_data.get("redis", {}).get("password"),
+            host=_str_value(redis_raw.get("host"), "localhost"),
+            port=_int_value(redis_raw.get("port"), 6379),
+            db=_int_value(redis_raw.get("db"), 0),
+            enabled=_bool_value(redis_raw.get("enabled"), True),
+            password=_optional_str_value(redis_raw.get("password")),
         )
 
         strategies = StrategyConfig(
-            available=config_data.get("strategies", {}).get("available", []),
-            default=config_data.get("strategies", {}).get("default", "trader_opportunistic"),
-            config_dir=config_data.get("strategies", {}).get("config_dir", "config/strategies"),
+            available=_str_list(strategies_raw.get("available")),
+            default=_str_value(strategies_raw.get("default"), "trader_opportunistic"),
+            config_dir=_str_value(strategies_raw.get("config_dir"), "config/strategies"),
         )
 
         system = SystemConfig(
-            log_level=config_data.get("system", {}).get("log_level", "INFO"),
-            timezone=config_data.get("system", {}).get("timezone", "Asia/Shanghai"),
-            python_unbuffered=config_data.get("system", {}).get("python_unbuffered", 1),
-            random_seed=config_data.get("system", {}).get("random_seed", 42),
+            log_level=_str_value(system_raw.get("log_level"), "INFO"),
+            timezone=_str_value(system_raw.get("timezone"), "Asia/Shanghai"),
+            python_unbuffered=_int_value(system_raw.get("python_unbuffered"), 1),
+            random_seed=_int_value(system_raw.get("random_seed"), 42),
         )
 
         training = TrainingConfig(
-            epochs=config_data.get("training", {}).get("epochs", 100),
-            batch_size=config_data.get("training", {}).get("batch_size", 32),
-            learning_rate=config_data.get("training", {}).get("learning_rate", 0.001),
+            epochs=_int_value(training_raw.get("epochs"), 100),
+            batch_size=_int_value(training_raw.get("batch_size"), 32),
+            learning_rate=_float_value(training_raw.get("learning_rate"), 0.001),
         )
 
         backtest = BacktestConfig(
-            default_duration=config_data.get("backtest", {}).get("default_duration", "3y"),
-            max_workers=config_data.get("backtest", {}).get("max_workers", 4),
-            initial_capital=config_data.get("backtest", {}).get("initial_capital", 100000.0),
-            commission=config_data.get("backtest", {}).get("commission", 0.00012),
-            slippage=config_data.get("backtest", {}).get("slippage", 0.0002),
+            default_duration=_str_value(backtest_raw.get("default_duration"), "3y"),
+            max_workers=_int_value(backtest_raw.get("max_workers"), 4),
+            initial_capital=_float_value(backtest_raw.get("initial_capital"), 100000.0),
+            commission=_float_value(backtest_raw.get("commission"), 0.00012),
+            slippage=_float_value(backtest_raw.get("slippage"), 0.0002),
         )
 
         # Risk management SSOT:
-        # - Use canonical keys only (max_*). Any legacy alias fields should be removed
+        # - Use canonical keys only (max_*). Legacy alias fields should be removed
         #   from config.json rather than carried forward as compatibility debt.
-        rm_raw = config_data.get("risk_management", {})
-        if not isinstance(rm_raw, dict):
-            rm_raw = {}
         risk_management = RiskManagementConfig(
-            max_peak_drawdown=float(rm_raw.get("max_peak_drawdown", 0.1)),
-            max_daily_drawdown=float(rm_raw.get("max_daily_drawdown", 0.05)),
-            max_daily_loss=float(rm_raw.get("max_daily_loss", 0.05)),
-            max_position_size=float(rm_raw.get("max_position_size", 0.3)),
-            stop_loss_threshold=float(rm_raw.get("stop_loss_threshold", 0.06)),
-            take_profit_threshold=float(rm_raw.get("take_profit_threshold", 0.15)),
-            max_consecutive_losses=int(rm_raw.get("max_consecutive_losses", 3)),
+            max_peak_drawdown=_float_value(rm_raw.get("max_peak_drawdown"), 0.1),
+            max_daily_drawdown=_float_value(rm_raw.get("max_daily_drawdown"), 0.05),
+            max_daily_loss=_float_value(rm_raw.get("max_daily_loss"), 0.05),
+            max_position_size=_float_value(rm_raw.get("max_position_size"), 0.3),
+            stop_loss_threshold=_float_value(rm_raw.get("stop_loss_threshold"), 0.06),
+            take_profit_threshold=_float_value(rm_raw.get("take_profit_threshold"), 0.15),
+            max_consecutive_losses=_int_value(rm_raw.get("max_consecutive_losses"), 3),
         )
 
         return UnifiedConfig(
@@ -569,23 +619,23 @@ class UnifiedConfigManagerV2:
             training=training,
             backtest=backtest,
             risk_management=risk_management,
-            model_save_path=config_data.get("model_save_path", "models"),
-            data_cache_path=config_data.get("data_cache_path", "cache"),
-            news_sources=config_data.get("news_sources", {}),
-            technical_indicators=config_data.get("technical_indicators", {}),
-            data_quality=config_data.get("data_quality", {}),
-            minute_data=config_data.get("minute_data", {}),
-            canary_config=config_data.get("canary_config", {}),
-            performance_db_config=config_data.get("performance_db_config", {}),
-            stock_pool=config_data.get("stock_pool", {}),
-            fund_behavior=config_data.get("fund_behavior", {}),
-            data_download=config_data.get("data_download", {}),
-            news_data_sources=config_data.get("news_data_sources", {}),
-            visualization=config_data.get("visualization", {}),
-            evolution_enhancement=config_data.get("evolution_enhancement", {}),
+            model_save_path=_str_value(config_data.get("model_save_path"), "models"),
+            data_cache_path=_str_value(config_data.get("data_cache_path"), "cache"),
+            news_sources=_json_dict(config_data.get("news_sources")),
+            technical_indicators=_json_dict(config_data.get("technical_indicators")),
+            data_quality=_json_dict(config_data.get("data_quality")),
+            minute_data=_json_dict(config_data.get("minute_data")),
+            canary_config=_json_dict(config_data.get("canary_config")),
+            performance_db_config=_json_dict(config_data.get("performance_db_config")),
+            stock_pool=_json_dict(config_data.get("stock_pool")),
+            fund_behavior=_json_dict(config_data.get("fund_behavior")),
+            data_download=_json_dict(config_data.get("data_download")),
+            news_data_sources=_json_dict(config_data.get("news_data_sources")),
+            visualization=_json_dict(config_data.get("visualization")),
+            evolution_enhancement=_json_dict(config_data.get("evolution_enhancement")),
         )
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置"""
         return {
             "data_sources": {
@@ -792,9 +842,9 @@ class UnifiedConfigManagerV2:
             self._load_config()
         assert self._config_data is not None
 
-        def _delete_path(target: dict[str, Any], key_path: str) -> bool:
+        def _delete_path(target: JsonDict, key_path: str) -> bool:
             parts = key_path.split(".")
-            cur: Any = target
+            cur: object = target
             for part in parts[:-1]:
                 if not isinstance(cur, dict) or part not in cur:
                     return False
@@ -820,7 +870,7 @@ class UnifiedConfigManagerV2:
         self._config = self._create_config_object(self._config_data)
         return True
 
-    def get_config_diagnostics(self) -> dict[str, Any]:
+    def get_config_diagnostics(self) -> JsonDict:
         """Monitoring-only diagnostics for config SSOT/writeback behavior."""
         main_path = str(self._main_config_path) if self._main_config_path else None
         return {
@@ -829,15 +879,15 @@ class UnifiedConfigManagerV2:
             "dirty_non_persistable_keys": sorted(self._dirty_non_persistable_paths),
         }
 
-    def get_all_configs(self) -> dict[str, Any]:
+    def get_all_configs(self) -> JsonDict:
         cfg = self.get_config()
         return cfg if isinstance(cfg, dict) else {}
 
-    def validate_config(self, config: dict[str, Any] | None = None) -> bool:
+    def validate_config(self, config: Mapping[str, object] | None = None) -> bool:
         _ = config
         return True
 
-    def get_evolution_enhancement_config(self, section: str | None = None) -> dict[str, Any]:
+    def get_evolution_enhancement_config(self, section: str | None = None) -> JsonDict:
         """获取进化增强配置。
 
         业务语义：进化增强属于 `可选增强能力`，即便系统配置根目录被测试临时隔离/重置，
@@ -857,7 +907,7 @@ class UnifiedConfigManagerV2:
         # Keep defaults aligned with config/system/evolution_enhancement_config.yaml so that:
         # - callers get a stable, minimally runnable config even when system config is missing/reset in tests;
         # - reload_config() does not "grow" new keys compared to the initial call (deterministic contract).
-        defaults: dict[str, Any] = {
+        defaults: JsonDict = {
             "visualization": {
                 "enabled": True,
                 "chart_config": {
@@ -911,8 +961,8 @@ class UnifiedConfigManagerV2:
             },
         }
 
-        def _deep_merge(a: Mapping[str, Any], b: Mapping[str, Any]) -> dict[str, Any]:
-            out: dict[str, Any] = dict(a)
+        def _deep_merge(a: Mapping[str, object], b: Mapping[str, object]) -> JsonDict:
+            out: JsonDict = dict(a)
             for k, v in b.items():
                 current = out.get(k)
                 if isinstance(v, dict) and isinstance(current, dict):
@@ -946,19 +996,19 @@ class UnifiedConfigManagerV2:
                 return False
 
         # 可视化配置验证
-        viz_config = config.get("visualization", {})
+        viz_config = _json_dict(config.get("visualization"))
         if not isinstance(viz_config.get("enabled"), bool):
             logger.warning("可视化配置的 enabled 字段必须是布尔值")
             return False
 
         # 分区进化配置验证
-        zoned_config = config.get("zoned_evolution", {})
+        zoned_config = _json_dict(config.get("zoned_evolution"))
         if not isinstance(zoned_config.get("enabled"), bool):
             logger.warning("分区进化配置的 enabled 字段必须是布尔值")
             return False
 
         # 参数优化配置验证
-        param_config = config.get("parameter_optimization", {})
+        param_config = _json_dict(config.get("parameter_optimization"))
         if not isinstance(param_config.get("enabled"), bool):
             logger.warning("参数优化配置的 enabled 字段必须是布尔值")
             return False
@@ -972,7 +1022,7 @@ class UnifiedConfigManagerV2:
         assert self._config_data is not None
         config_dict = self._config_data
         keys = key_path.split(".")
-        current = config_dict
+        current: object = config_dict
 
         try:
             for key in keys:
@@ -983,7 +1033,7 @@ class UnifiedConfigManagerV2:
         except (KeyError, TypeError):
             return default
 
-    def get_raw_config_data(self) -> dict[str, Any]:
+    def get_raw_config_data(self) -> JsonDict:
         """获取 `原始配置字典`（SSOT，deepcopy）。
 
         - 适用于仍以 dict 作为配置入参的旧组件/脚本。
@@ -997,7 +1047,7 @@ class UnifiedConfigManagerV2:
         assert self._config_data is not None
         return copy.deepcopy(self._config_data)
 
-    def _config_to_dict(self) -> dict[str, Any]:
+    def _config_to_dict(self) -> JsonDict:
         """将配置对象转换为字典"""
         if self._config is None:
             return {}
@@ -1089,9 +1139,9 @@ class UnifiedConfigManagerV2:
         self._load_config()
 
     @staticmethod
-    def _set_path_value(target: dict[str, Any], key_path: str, value: object) -> None:
+    def _set_path_value(target: JsonDict, key_path: str, value: object) -> None:
         keys = key_path.split(".")
-        current: dict[str, Any] = target
+        current: JsonDict = target
         for key in keys[:-1]:
             child = current.get(key)
             if not isinstance(child, dict):
@@ -1170,7 +1220,7 @@ def get_risk_management_config() -> RiskManagementConfig:
     return _unified_config_manager.get_risk_management_config()
 
 
-def get_evolution_enhancement_config(section: str | None = None) -> dict[str, Any]:
+def get_evolution_enhancement_config(section: str | None = None) -> JsonDict:
     """获取进化增强配置"""
     return _unified_config_manager.get_evolution_enhancement_config(section)
 
@@ -1180,7 +1230,7 @@ def get_config_value(key_path: str, default: object = None) -> object:
     return _unified_config_manager.get_value(key_path, default)
 
 
-def get_raw_config_data() -> dict[str, Any]:
+def get_raw_config_data() -> JsonDict:
     """获取 `原始配置字典`（SSOT）。
 
     说明：

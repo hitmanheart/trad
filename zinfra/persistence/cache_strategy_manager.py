@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Any
+from typing import TypedDict
 
 from share.interfaces.i_cache_manager import CacheStats, ICacheManager
 
@@ -25,6 +25,14 @@ def _normalize_strategy_name(strategy: object) -> str:
     return str(strategy)
 
 from zinfra.logging.log_config import get_logger
+
+
+class CacheEntry(TypedDict):
+    """统一缓存项结构。"""
+
+    data: object
+    timestamp: datetime
+    ttl: int
 
 
 class CacheLevel(Enum):
@@ -104,7 +112,7 @@ class UnifiedCacheManager(ICacheManager):
         self._lock = threading.RLock()
 
         # 内存缓存
-        self.memory_cache: dict[str, dict[str, Any]] = {}
+        self.memory_cache: dict[str, CacheEntry] = {}
 
         # 磁盘缓存目录
         self.disk_cache_dir = Path(f"cache/{strategy.name}")
@@ -155,7 +163,7 @@ class UnifiedCacheManager(ICacheManager):
                 else:
                     ttl_seconds = ttl
 
-            entry = {
+            entry: CacheEntry = {
                 "data": value,
                 "timestamp": datetime.now(),
                 "ttl": ttl_seconds or self.strategy.ttl_seconds,
@@ -232,16 +240,16 @@ class UnifiedCacheManager(ICacheManager):
             self.logger.error("清理缓存失败: %s", e)
             return 0
 
-    def get_many(self, keys: list[str]) -> dict[str, Any]:
+    def get_many(self, keys: list[str]) -> dict[str, object]:
         """批量获取缓存"""
-        result = {}
+        result: dict[str, object] = {}
         for key in keys:
             value = self.get(key)
             if value is not None:
                 result[key] = value
         return result
 
-    def set_many(self, mapping: dict[str, Any], ttl: int | timedelta | None = None) -> bool:
+    def set_many(self, mapping: dict[str, object], ttl: int | timedelta | None = None) -> bool:
         """批量设置缓存"""
         success = True
         for key, value in mapping.items():
@@ -300,7 +308,7 @@ class UnifiedCacheManager(ICacheManager):
             return self.set(key, value, ttl_seconds)
         return False
 
-    def get_stats(self) -> dict[str, Any]:
+    def get_stats(self) -> dict[str, object]:
         """获取缓存统计信息"""
         with self._lock:
             # 计算命中率
@@ -363,7 +371,7 @@ class UnifiedCacheManager(ICacheManager):
                 all_keys.update(self._key_mapping.values())
                 return len(all_keys)
 
-    def health_check(self) -> dict[str, Any]:
+    def health_check(self) -> dict[str, object]:
         """健康检查"""
         try:
             stats = self.get_stats()
@@ -384,7 +392,7 @@ class UnifiedCacheManager(ICacheManager):
         """根据模式清除缓存"""
         return self.clear(pattern)
 
-    def _is_expired(self, entry: dict[str, Any]) -> bool:
+    def _is_expired(self, entry: CacheEntry) -> bool:
         """检查缓存项是否过期"""
         timestamp = entry["timestamp"]
         ttl = entry["ttl"]
@@ -395,7 +403,33 @@ class UnifiedCacheManager(ICacheManager):
         if self.strategy.level in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
             self.disk_cache_dir.mkdir(parents=True, exist_ok=True)
 
-    def _load_from_disk(self, key: str) -> dict[str, Any] | None:
+    @staticmethod
+    def _coerce_cache_entry(raw_entry: object) -> CacheEntry | None:
+        if not isinstance(raw_entry, dict):
+            return None
+
+        timestamp_raw = raw_entry.get("timestamp")
+        if isinstance(timestamp_raw, datetime):
+            timestamp = timestamp_raw
+        elif isinstance(timestamp_raw, str):
+            try:
+                timestamp = datetime.fromisoformat(timestamp_raw)
+            except ValueError:
+                return None
+        else:
+            return None
+
+        ttl_raw = raw_entry.get("ttl")
+        if isinstance(ttl_raw, bool) or not isinstance(ttl_raw, (int, float)):
+            return None
+
+        return {
+            "data": raw_entry.get("data"),
+            "timestamp": timestamp,
+            "ttl": int(ttl_raw),
+        }
+
+    def _load_from_disk(self, key: str) -> CacheEntry | None:
         """从磁盘加载缓存项"""
         try:
             if self.strategy.level not in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:
@@ -404,13 +438,13 @@ class UnifiedCacheManager(ICacheManager):
             cache_file = self.disk_cache_dir / f"{self._hash_key(key)}.json"
             if cache_file.exists():
                 with open(cache_file, encoding="utf-8") as f:
-                    return json.load(f)
+                    return self._coerce_cache_entry(json.load(f))
             return None
         except (OSError, json.JSONDecodeError, TypeError, ValueError) as e:
             self.logger.error("从磁盘加载缓存失败 %s: %s", key, e)
             return None
 
-    def _save_to_disk(self, key: str, entry: dict[str, Any]) -> bool:
+    def _save_to_disk(self, key: str, entry: CacheEntry) -> bool:
         """保存缓存项到磁盘"""
         try:
             if self.strategy.level not in [CacheLevel.DISK_ONLY, CacheLevel.HYBRID]:

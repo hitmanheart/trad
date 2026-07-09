@@ -16,7 +16,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Any, Generic, TypeVar
+from typing import Generic, TypeVar
 
 # Generic type definition
 T = TypeVar("T")
@@ -207,7 +207,7 @@ class IServiceRegistryFacade(ABC):
         pass
 
     @abstractmethod
-    def list_all_services(self) -> dict[ServiceType, list[ServiceRegistration[Any]]]:
+    def list_all_services(self) -> dict[ServiceType, list[ServiceRegistration[object]]]:
         """List all services"""
         pass
 

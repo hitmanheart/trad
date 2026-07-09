@@ -4,9 +4,10 @@
 文件职责：定义 AI Trader 基础类、训练指标与可选依赖边界，供具体 trader runtime 复用。
 """
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 
 import pandas as pd
 
@@ -54,6 +55,9 @@ FORMAL_RL_TRAINING_ENTRYPOINT = "zservices/training/rl_training_runtime.py"
 LEGACY_TRAINING_BOUNDARY = "legacy_compatibility_only"
 FORMAL_RUNTIME_SURFACE = "signal_and_learning_fields_only"
 LEGACY_COMPATIBILITY_BASE_ROLE = "legacy_compatibility_base"
+JsonDict = dict[str, object]
+
+
 class PerformanceHistoryRow(TypedDict):
     timestamp: datetime
     accuracy: float
@@ -67,6 +71,18 @@ class ModelPersistenceError(RuntimeError):
 
 class ModelNotFoundError(FileNotFoundError):
     pass
+
+
+def _float_or_zero(value: object) -> float:
+    return float(value) if isinstance(value, int | float) else 0.0
+
+
+def _float_or_default(value: object, default: float) -> float:
+    return float(value) if isinstance(value, int | float) else float(default)
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
 
 
 @dataclass
@@ -91,7 +107,7 @@ class EvaluationMetrics:
     # 元数据
     evaluation_time: float = 0.0
     sample_count: int = 0
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 # 导入现有的TrainingResult类型
@@ -108,16 +124,16 @@ class BaseEnvTrader(IExpertModel):
       仅为兼容既有 manifest、状态摘要与测试留痕，不代表这里仍是正式入口。
     """
 
-    def __init__(self, config: dict[str, Any]):
+    def __init__(self, config: Mapping[str, object]):
         """初始化交易器。
         :param config: 包含交易器配置的字典。
         """
-        self.config = config
+        self.config: JsonDict = dict(config)
         self.model: BaseAlgorithm | None = None
-        self.env: Any = None
+        self.env: object | None = None
         self.is_trained = False
-        self.trader_id = config.get("trader_id", self.__class__.__name__)
-        self.version = config.get("version", "1.0.0")
+        self.trader_id = str(config.get("trader_id") or self.__class__.__name__)
+        self.version = str(config.get("version") or "1.0.0")
         self._artifact_store: IModelArtifactStore | None = None
         self.training_entry_boundary = LEGACY_TRAINING_BOUNDARY
         self.formal_training_entrypoint = FORMAL_RL_TRAINING_ENTRYPOINT
@@ -142,7 +158,7 @@ class BaseEnvTrader(IExpertModel):
 
     # ==================== IExpertModel接口实现 ====================
 
-    def predict(self, features: dict[str, Any], **kwargs) -> ExpertPrediction:
+    def predict(self, features: Mapping[str, object], **kwargs: object) -> ExpertPrediction:
         """实现专家预测接口
 
         Args:
@@ -259,7 +275,12 @@ class BaseEnvTrader(IExpertModel):
 
         """
         # 可以根据交易员类型和历史表现动态调整
-        base_threshold = self.config.get("confidence_threshold", 0.6)
+        base_threshold_raw = self.config.get("confidence_threshold", 0.6)
+        base_threshold = (
+            float(base_threshold_raw)
+            if isinstance(base_threshold_raw, int | float)
+            else 0.6
+        )
 
         # 根据历史表现调整阈值
         if self._performance_history:
@@ -297,7 +318,7 @@ class BaseEnvTrader(IExpertModel):
             return ExpertType.EXPLORER
         return ExpertType.CUSTOM
 
-    def _basic_predict(self, features: dict[str, Any]) -> dict[str, Any]:
+    def _basic_predict(self, features: Mapping[str, object]) -> JsonDict:
         """基础预测方法，当正式/历史信号方法都不存在时使用"""
         return {
             "action": "hold",
@@ -309,8 +330,8 @@ class BaseEnvTrader(IExpertModel):
 
     def _convert_to_expert_prediction(
         self,
-        prediction_result: dict[str, Any],
-        features: dict[str, Any],
+        prediction_result: Mapping[str, object],
+        features: Mapping[str, object],
     ) -> ExpertPrediction:
         """将交易信号转换为标准化的专家预测格式"""
         # 提取或设置默认值
@@ -330,23 +351,33 @@ class BaseEnvTrader(IExpertModel):
                 "strong_sell": ActionType.STRONG_SELL,
             }
             action = action_mapping.get(action.lower(), ActionType.HOLD)
+        elif not isinstance(action, ActionType):
+            action = ActionType.HOLD
 
         return ExpertPrediction(
             action=action,
-            confidence=float(confidence),
-            expected_return=float(expected_return),
-            risk_score=float(risk_score),
-            reasoning=reasoning,
+            confidence=_float_or_default(confidence, 0.5),
+            expected_return=_float_or_default(expected_return, 0.0),
+            risk_score=_float_or_default(risk_score, 0.5),
+            reasoning=reasoning if isinstance(reasoning, str) else f"{self.__class__.__name__} prediction",
             expert_id=self.trader_id,
             expert_type=self._get_expert_type(),
             model_version=self.version,
             feature_importance=self._extract_feature_importance(features),
-            technical_signals=prediction_result.get("technical_signals", {}),
-            market_regime=prediction_result.get("market_regime"),
-            volatility_forecast=prediction_result.get("volatility_forecast"),
+            technical_signals=_dict_or_empty(prediction_result.get("technical_signals")),
+            market_regime=(
+                str(prediction_result.get("market_regime"))
+                if prediction_result.get("market_regime") is not None
+                else None
+            ),
+            volatility_forecast=(
+                _float_or_default(prediction_result.get("volatility_forecast"), 0.0)
+                if prediction_result.get("volatility_forecast") is not None
+                else None
+            ),
         )
 
-    def _extract_feature_importance(self, features: dict[str, Any]) -> dict[str, float]:
+    def _extract_feature_importance(self, features: Mapping[str, object]) -> dict[str, float]:
         """提取特征重要性"""
         # 这里可以实现具体的特征重要性提取逻辑
         # 对于强化学习模型，可能需要使用SHAP或其他解释性方法
@@ -371,7 +402,10 @@ class BaseEnvTrader(IExpertModel):
     def _get_feature_names(self) -> list[str]:
         """获取特征名称列表"""
         # 可以从配置或模型中提取特征名称
-        return self.config.get("feature_names", [])
+        feature_names = self.config.get("feature_names", [])
+        if isinstance(feature_names, Sequence) and not isinstance(feature_names, str):
+            return [str(item) for item in feature_names]
+        return []
 
     def evaluate_training_result(
         self,
@@ -406,7 +440,7 @@ class BaseEnvTrader(IExpertModel):
         logger.warning("历史残留训练评估未接入真实评估管线: %s (status=no_data)", self.trader_id)
         return metrics
 
-    def select_best_model(self, models: list[Any]) -> tuple[Any, dict[str, Any]]:
+    def select_best_model(self, models: Sequence[object]) -> tuple[object | None, JsonDict]:
         """历史残留选择壳：在历史训练候选里选择最优兼容模型。
 
         从多个模型中选择最优模型，基于评估指标进行智能选择。
@@ -415,7 +449,7 @@ class BaseEnvTrader(IExpertModel):
             models: 候选模型列表
 
         Returns:
-            Tuple[Any, Dict[str, Any]]: (最优模型, 选择详情)
+            tuple[object | None, JsonDict]: (最优模型, 选择详情)
 
         """
         logger.info("开始历史残留模型选择: %s, 候选模型数量: %s", self.trader_id, len(models))
@@ -434,7 +468,7 @@ class BaseEnvTrader(IExpertModel):
 
         try:
             # 评估所有模型
-            model_evaluations = []
+            model_evaluations: list[JsonDict] = []
             for i, model in enumerate(models):
                 try:
                     # 使用当前数据进行评估（如果可用）
@@ -511,9 +545,12 @@ class BaseEnvTrader(IExpertModel):
                 e for e in model_evaluations if str(e.get("fitness_status", "")) == "ok"
             ]
             if ok_evaluations:
-                best_evaluation = max(ok_evaluations, key=lambda x: x["fitness_score"])
+                best_evaluation = max(
+                    ok_evaluations,
+                    key=lambda x: _float_or_zero(x.get("fitness_score", 0.0)),
+                )
                 selection_method = "fitness_score"
-                best_score = float(best_evaluation.get("fitness_score", 0.0) or 0.0)
+                best_score = _float_or_zero(best_evaluation.get("fitness_score", 0.0))
             else:
                 return None, {
                     "selected_index": None,
@@ -525,29 +562,35 @@ class BaseEnvTrader(IExpertModel):
                         for eval_data in model_evaluations
                     ],
                     "all_fitness_scores": [
-                        float(eval_data.get("fitness_score", 0.0) or 0.0)
+                        _float_or_zero(eval_data.get("fitness_score", 0.0))
                         for eval_data in model_evaluations
                     ],
                 }
             best_model = best_evaluation["model"]
+            best_metrics = best_evaluation.get("evaluation")
 
             selection_details = {
                 "selected_index": best_evaluation["index"],
                 "selection_method": selection_method,
                 "total_candidates": len(models),
                 "best_score": best_score,
-                "best_composite_score": float(
-                    best_evaluation.get("composite_score", 0.0) or 0.0
+                "best_composite_score": _float_or_zero(
+                    best_evaluation.get("composite_score", 0.0)
                 ),
-                "best_metrics": best_evaluation["evaluation"].__dict__,
+                "best_metrics": (
+                    dict(best_metrics.__dict__)
+                    if isinstance(best_metrics, EvaluationMetrics)
+                    else {}
+                ),
                 "all_scores": [
-                    eval_data["composite_score"] for eval_data in model_evaluations
+                    _float_or_zero(eval_data.get("composite_score", 0.0))
+                    for eval_data in model_evaluations
                 ],
-                "best_fitness_score": float(
-                    best_evaluation.get("fitness_score", 0.0) or 0.0
+                "best_fitness_score": _float_or_zero(
+                    best_evaluation.get("fitness_score", 0.0)
                 ),
                 "all_fitness_scores": [
-                    float(eval_data.get("fitness_score", 0.0) or 0.0)
+                    _float_or_zero(eval_data.get("fitness_score", 0.0))
                     for eval_data in model_evaluations
                 ],
             }
@@ -573,7 +616,7 @@ class BaseEnvTrader(IExpertModel):
 
     # ==================== 现有方法保持不变 ====================
 
-    def auto_save_after_training(self, metadata: dict[str, Any] | None = None) -> None:
+    def auto_save_after_training(self, metadata: Mapping[str, object] | None = None) -> None:
         """训练后自动保存（best-effort）。
 
         约束：不允许因为"缺少持久化依赖"而中断训练闭环；若未注入
@@ -591,7 +634,7 @@ class BaseEnvTrader(IExpertModel):
     def save_model(
         self,
         model_id: str | None = None,
-        metadata: dict[str, Any] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> str:
         """保存训练好的模型到集中存储系统。
         Args:
@@ -617,7 +660,7 @@ class BaseEnvTrader(IExpertModel):
             result = self._artifact_store.save_model(
                 model_key=save_id,
                 model_obj=self.model,
-                metadata=metadata or {},
+                metadata=dict(metadata) if metadata else {},
             )
 
             logger.info("交易器 %s 模型保存成功: %s", self.trader_id, save_id)
@@ -627,7 +670,11 @@ class BaseEnvTrader(IExpertModel):
             logger.error("交易器 %s 模型保存失败: %s", self.trader_id, e)
             raise ModelPersistenceError(f"模型保存失败: {e}") from e
 
-    def load_model(self, model_id: str | None = None, model_cls: Any | None = None) -> bool:
+    def load_model(
+        self,
+        model_id: str | None = None,
+        model_cls: type[object] | tuple[type[object], ...] | None = None,
+    ) -> bool:
         """从集中存储系统加载预训练的模型。
         Args:
             model_id: 模型ID，可选，默认使用trader_id_version
@@ -661,12 +708,12 @@ class BaseEnvTrader(IExpertModel):
             logger.error("交易器 %s 模型加载失败: %s", self.trader_id, e)
             return False
 
-    def get_model_metadata(self, model_id: str | None = None) -> dict[str, Any] | None:
+    def get_model_metadata(self, model_id: str | None = None) -> JsonDict | None:
         """获取模型元数据。
         Args:
             model_id: 模型ID，可选，默认使用trader_id_version
         Returns:
-            Optional[Dict[str, Any]]: 模型元数据，如果不存在则返回None
+            JsonDict | None: 模型元数据，如果不存在则返回None
         """
         load_id = model_id or self._model_id
 
@@ -679,22 +726,22 @@ class BaseEnvTrader(IExpertModel):
                 return None
 
             models = self._artifact_store.list_models(prefix=load_id)
-            return models[0] if models else None
+            return dict(models[0]) if models else None
         except _MODEL_METADATA_EXCEPTIONS as e:
             logger.error("获取模型元数据失败: %s", e)
             return None
 
-    def list_saved_models(self) -> dict[str, dict[str, Any]]:
+    def list_saved_models(self) -> dict[str, JsonDict]:
         """列出该交易器的所有已保存模型。
         Returns:
-            Dict[str, Dict[str, Any]]: 模型ID到元数据的映射
+            dict[str, JsonDict]: 模型ID到元数据的映射
         """
         try:
             if self._artifact_store is None:
                 return {}
 
             items = self._artifact_store.list_models(prefix=self._model_id)
-            result: dict[str, dict[str, Any]] = {}
+            result: dict[str, JsonDict] = {}
             for item in items:
                 key = str(item.get("model_key") or item.get("artifact_id") or item.get("id") or "")
                 if key:

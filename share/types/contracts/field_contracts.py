@@ -5,7 +5,6 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any
 
 from ..core.base_enums import ValidationLevel
 
@@ -18,8 +17,8 @@ class FieldContract:
     field_type: type
     required: bool = True
     validation_level: ValidationLevel = ValidationLevel.NORMAL
-    validators: list[Callable[[Any], bool]] = field(default_factory=list)
-    constraints: dict[str, Any] = field(default_factory=dict)
+    validators: list[Callable[[object], bool]] = field(default_factory=list)
+    constraints: dict[str, object] = field(default_factory=dict)
     description: str | None = None
 
 
@@ -29,5 +28,5 @@ class EntityContract:
 
     name: str
     fields: list[FieldContract] = field(default_factory=list)
-    validation_rules: dict[str, Any] = field(default_factory=dict)
-    metadata: dict[str, Any] = field(default_factory=dict)
+    validation_rules: dict[str, object] = field(default_factory=dict)
+    metadata: dict[str, object] = field(default_factory=dict)

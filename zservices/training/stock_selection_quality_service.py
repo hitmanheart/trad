@@ -16,7 +16,7 @@ import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Any, SupportsFloat, SupportsIndex, TypedDict
+from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex, TypedDict
 
 import numpy as np
 import pandas as pd
@@ -34,6 +34,9 @@ from share.contracts.stock_selection_quality_contracts import (
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+if TYPE_CHECKING:
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import SharedTraderDatasetRequest
 
 
 class _CandidateHistoryTraderPayload(TypedDict):
@@ -512,7 +515,7 @@ def _build_shared_requests_from_manifest(
     *,
     manifest: Mapping[str, object],
     trader_filter: set[str] | None,
-) -> tuple[list[Any], dict[str, JsonDict], list[str]]:
+) -> tuple[list[SharedTraderDatasetRequest], dict[str, JsonDict], list[str]]:
     from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
         SharedTraderDatasetRequest,
         SSOTRankerDatasetConfig,
@@ -530,7 +533,7 @@ def _build_shared_requests_from_manifest(
     horizon_days_by_trader = _dict_or_empty(manifest.get("horizon_days_by_trader"))
     feature_set_version = str(manifest.get("feature_set_version") or "")
 
-    requests: list[Any] = []
+    requests: list[SharedTraderDatasetRequest] = []
     model_entry_by_trader: dict[str, JsonDict] = {}
     trader_keys: list[str] = []
     for model_entry in models:

@@ -8,23 +8,29 @@
 """
 
 import logging
-from typing import Any
+from typing import TypeGuard
 
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+JsonDict = dict[str, object]
+
+
+def _is_str_list(value: object) -> TypeGuard[list[str]]:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
 class StockPoolCache:
     """股票池缓存"""
 
     def __init__(self) -> None:
-        self._cache: dict[str, Any] = {}
+        self._cache: dict[str, object] = {}
         logger.info("股票池缓存已初始化")
 
     def get_stock_pool(self, pool_name: str) -> list[str] | None:
         """获取股票池"""
-        return self._cache.get(pool_name)
+        value = self._cache.get(pool_name)
+        return value if _is_str_list(value) else None
 
     def set_stock_pool(self, pool_name: str, stocks: list[str]) -> None:
         """设置股票池"""
@@ -42,7 +48,7 @@ class StockPoolCache:
         self._cache["_stock_pool_df"] = stocks_df
         return True
 
-    def get_cache_stats(self) -> dict[str, Any]:
+    def get_cache_stats(self) -> JsonDict:
         """获取缓存统计信息（最小实现）。"""
         df = self.get_cached_stock_pool()
         return {

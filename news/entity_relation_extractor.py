@@ -17,7 +17,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import NotRequired, TypedDict
 
 from zinfra.external.implementations.config.yaml_config_manager import YamlConfigManager
 
@@ -32,7 +32,6 @@ ENTITY_RELATION_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
     Exception,
 )
-
 
 def _as_string_list_map(value: object) -> dict[str, list[str]]:
     if not isinstance(value, dict):
@@ -70,13 +69,37 @@ class Relation:
     confidence: float = 0.0
 
 
+class ConfigurationInfo(TypedDict):
+    config_path: str
+    entity_types: list[str]
+    entity_stats: dict[str, int]
+    relation_types: list[str]
+    relation_stats: dict[str, int]
+    total_entities: int
+    total_patterns: int
+
+
+class ProcessTextStatistics(TypedDict):
+    total_entities: int
+    total_relations: int
+    entity_types: dict[str, int]
+    relation_types: dict[str, int]
+
+
+class ProcessTextResult(TypedDict):
+    entities: list[Entity]
+    relations: list[Relation]
+    statistics: ProcessTextStatistics
+    error: NotRequired[str]
+
+
 class EntityRelationExtractor:
     """实体关系提取器
 
     支持从新闻文本中提取实体和关系，配置通过YAML文件外化管理。
     """
 
-    def __init__(self, config_path: str | None = None):
+    def __init__(self, config_path: str | None = None) -> None:
         """初始化实体关系提取器
 
         Args:
@@ -178,7 +201,7 @@ class EntityRelationExtractor:
             self.logger.error("配置文件重载失败: %s", e)
             return False
 
-    def get_configuration_info(self) -> dict[str, Any]:
+    def get_configuration_info(self) -> ConfigurationInfo:
         """获取当前配置信息
 
         Returns:
@@ -302,7 +325,7 @@ class EntityRelationExtractor:
                 return entity
         return None
 
-    def process_text(self, text: str) -> dict[str, Any]:
+    def process_text(self, text: str) -> ProcessTextResult:
         """处理文本，提取实体和关系
 
         Args:
@@ -327,7 +350,7 @@ class EntityRelationExtractor:
             for relation in relations:
                 relation_stats[relation.predicate] = relation_stats.get(relation.predicate, 0) + 1
 
-            result = {
+            result: ProcessTextResult = {
                 "entities": entities,
                 "relations": relations,
                 "statistics": {

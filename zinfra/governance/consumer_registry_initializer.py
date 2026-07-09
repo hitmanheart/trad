@@ -11,7 +11,6 @@ Core functions:
 from __future__ import annotations
 
 import logging
-from typing import Any
 
 from share.types import DataType
 
@@ -27,8 +26,8 @@ from .data_governance_registry import (
 logger = logging.getLogger(__name__)
 
 
-def _dt_requirements(requirements: dict[DataType, DataPriority]) -> dict[str, Any]:
-    """把 DataType->Priority 映射规范化为 str->Any（契约层要求 key 为 str）。"""
+def _dt_requirements(requirements: dict[DataType, DataPriority]) -> dict[str, DataPriority]:
+    """把 DataType->Priority 映射规范化为 str->DataPriority（契约层要求 key 为 str）。"""
     return {data_type.value: priority for data_type, priority in requirements.items()}
 
 

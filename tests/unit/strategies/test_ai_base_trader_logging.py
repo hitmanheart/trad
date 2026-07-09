@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
-from typing import Any, cast
+from typing import cast
 
 import pytest
 from stable_baselines3.common.base_class import BaseAlgorithm
@@ -57,7 +57,7 @@ class _StoreStub(IModelArtifactStore):
     def __init__(self) -> None:
         self.saved: list[dict[str, object]] = []
         self.load_result: object = None
-        self.list_result: list[dict[str, Any]] = []
+        self.list_result: list[dict[str, object]] = []
         self.save_error: Exception | None = None
         self.load_error: Exception | None = None
         self.list_error: Exception | None = None
@@ -80,7 +80,7 @@ class _StoreStub(IModelArtifactStore):
             raise self.load_error
         return self.load_result
 
-    def list_models(self, *, prefix: str | None = None) -> list[dict[str, Any]]:
+    def list_models(self, *, prefix: str | None = None) -> list[dict[str, object]]:
         _ = prefix
         if self.list_error is not None:
             raise self.list_error

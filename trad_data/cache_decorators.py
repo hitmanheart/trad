@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import wraps
-from typing import Any, ParamSpec, TypeVar, cast
+from typing import ParamSpec, TypeVar, cast
 
 logger = logging.getLogger(__name__)
 P = ParamSpec("P")
@@ -126,7 +126,7 @@ def cache_operation_monitor(
 
 
 def cache_exception_handler(
-    fallback_value: Any = None, log_errors: bool = True
+    fallback_value: object = None, log_errors: bool = True
 ) -> Callable[[Callable[P, R]], Callable[P, R]]:
     """缓存异常处理装饰器
 

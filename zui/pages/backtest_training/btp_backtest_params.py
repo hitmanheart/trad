@@ -6,7 +6,7 @@ frequency, initial capital, and trading costs.
 
 import logging
 from collections.abc import Callable
-from typing import Any, TypedDict
+from typing import TypedDict
 
 import pandas as pd
 import streamlit as st
@@ -14,6 +14,15 @@ import streamlit as st
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+
+
+def _float_or_zero(value: object) -> float:
+    try:
+        if isinstance(value, str | bytes | bytearray | int | float):
+            return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return 0.0
+    return 0.0
 
 
 class _BacktestButtonConfig(TypedDict):
@@ -77,7 +86,7 @@ class BacktestParamsRenderer:
     def _render_date_range(self) -> None:
         """Render date range selection"""
         num_columns = 2
-        components: list[dict[str, Any]] = [
+        components: list[dict[str, object]] = [
             {
                 "type": "date_input",
                 "label": "开始日期",
@@ -96,16 +105,16 @@ class BacktestParamsRenderer:
         for idx, component in enumerate(components):
             with date_cols[idx]:
                 _ = st.date_input(
-                    component["label"],
-                    value=component["value"],
-                    help=component["help"],
+                    str(component["label"]),
+                    value=pd.to_datetime(str(component["value"])).date(),
+                    help=str(component["help"]),
                 )
 
     def _render_trading_costs(self) -> None:
         """Render trading costs configuration"""
         with st.expander("💰 交易成本设置"):
             num_columns = 2
-            components: list[dict[str, Any]] = [
+            components: list[dict[str, object]] = [
                 {
                     "type": "number_input",
                     "label": "佣金费率",
@@ -140,12 +149,12 @@ class BacktestParamsRenderer:
                 col = cost_cols[idx % num_columns]
                 with col:
                     _ = st.number_input(
-                        component["label"],
-                        min_value=component["min_value"],
-                        max_value=component["max_value"],
-                        value=component["value"],
-                        step=component["step"],
-                        help=component["help"],
+                        str(component["label"]),
+                        min_value=_float_or_zero(component["min_value"]),
+                        max_value=_float_or_zero(component["max_value"]),
+                        value=_float_or_zero(component["value"]),
+                        step=_float_or_zero(component["step"]),
+                        help=str(component["help"]),
                     )
 
     def _render_execution_controls(

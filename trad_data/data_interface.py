@@ -3,11 +3,27 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from typing import Any, cast
+from typing import TypedDict
 
 import pandas as pd
 
 logger = logging.getLogger(__name__)
+
+
+class ShareCapitalStatistics(TypedDict):
+    total_records: int
+    total_checks: int
+    passed_checks: int
+    issues_count: int
+    warnings_count: int
+
+
+class ShareCapitalValidationResult(TypedDict):
+    is_valid: bool
+    quality_score: float
+    issues: list[str]
+    warnings: list[str]
+    statistics: ShareCapitalStatistics
 
 
 class BaseDataInterface(ABC):
@@ -206,7 +222,7 @@ class DataQualityStandards:
         return True
 
     @staticmethod
-    def validate_share_capital_data(df: pd.DataFrame) -> dict[str, Any]:
+    def validate_share_capital_data(df: pd.DataFrame) -> ShareCapitalValidationResult:
         """验证股本数据质量
         Args:
             df: 股本数据DataFrame
@@ -215,12 +231,18 @@ class DataQualityStandards:
         """
         issues: list[str] = []
         warnings: list[str] = []
-        result: dict[str, Any] = {
+        result: ShareCapitalValidationResult = {
             "is_valid": True,
             "quality_score": 0.0,
             "issues": issues,
             "warnings": warnings,
-            "statistics": {},
+            "statistics": {
+                "total_records": 0,
+                "total_checks": 0,
+                "passed_checks": 0,
+                "issues_count": 0,
+                "warnings_count": 0,
+            },
         }
 
         if df is None or not isinstance(df, pd.DataFrame) or df.empty:
@@ -264,7 +286,7 @@ class DataQualityStandards:
                             warnings.append(f"{field}存在异常大值: {max_val}")
 
                         # 检查缺失率
-                        missing_ratio: float = float(cast(Any, df[field].isna().sum())) / float(len(df))
+                        missing_ratio = float(int(df[field].isna().sum())) / float(len(df))
                         if missing_ratio > DataQualityStandards.SHARE_CAPITAL_MISSING_TOLERANCE:
                             warnings.append(f"{field}缺失率过高: {missing_ratio:.1%}")
         else:
@@ -294,7 +316,9 @@ class DataQualityStandards:
         if "total_shares" in df.columns and "float_shares" in df.columns:
             total_checks += 1
             # 流通股本应该小于等于总股本
-            valid_ratio: float = float(cast(Any, (df["float_shares"] <= df["total_shares"]).sum())) / float(len(df))
+            valid_ratio = float(
+                int((df["float_shares"] <= df["total_shares"]).sum())
+            ) / float(len(df))
             if valid_ratio > 0.95:  # 95%以上的数据应该满足逻辑
                 passed_checks += 1
             else:
@@ -303,8 +327,8 @@ class DataQualityStandards:
         if "total_market_value" in df.columns and "float_market_value" in df.columns:
             total_checks += 1
             # 流通市值应该小于等于总市值
-            mv_valid_ratio: float = float(
-                cast(Any, (df["float_market_value"] <= df["total_market_value"]).sum())
+            mv_valid_ratio = float(
+                int((df["float_market_value"] <= df["total_market_value"]).sum())
             ) / float(len(df))
             if mv_valid_ratio > 0.95:
                 passed_checks += 1

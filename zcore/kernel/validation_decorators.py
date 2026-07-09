@@ -15,14 +15,15 @@ import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar, cast
+from typing import TypeVar, cast
 
 from .contracts import DataContract, ServiceContract
 
 logger = logging.getLogger(__name__)
-F = TypeVar("F", bound=Callable[..., Any])
-DecoratedService = TypeVar("DecoratedService", bound=type | Callable[..., Any])
+F = TypeVar("F", bound=Callable[..., object])
+DecoratedService = TypeVar("DecoratedService", bound=type | Callable[..., object])
 CONTRACT_VALIDATION_EXCEPTIONS = (Exception,)
+JsonDict = dict[str, object]
 
 
 @dataclass(frozen=True)
@@ -170,7 +171,7 @@ def validate_service_contract(
 
 def _validate_with_timeout(
     contract: DataContract,
-    data: dict[str, Any],
+    data: JsonDict,
     validation_type: str,
 ) -> ContractValidationResult:
     """带超时的验证执行"""
@@ -217,7 +218,7 @@ def _validate_with_timeout(
         )
 
 
-def _handle_validation_result(result: ContractValidationResult, func_name: str):
+def _handle_validation_result(result: ContractValidationResult, func_name: str) -> None:
     """处理验证结果"""
     if not result.is_valid:
         error_msg = (
@@ -239,7 +240,7 @@ def _handle_validation_result(result: ContractValidationResult, func_name: str):
         logger.info("契约验证耗时: %s - %.3fs", result.contract_name, result.validation_time)
 
 
-def _validate_class_contract(cls: type, contract: ServiceContract):
+def _validate_class_contract(cls: type, contract: ServiceContract) -> None:
     """验证类是否符合服务契约"""
     missing_methods = []
 
@@ -262,7 +263,7 @@ def create_data_contract(
     version: str,
     required_fields: list[str],
     optional_fields: list[str] | None = None,
-    validation_rules: dict[str, Any] | None = None,
+    validation_rules: JsonDict | None = None,
 ) -> DataContract:
     """创建数据契约的便捷函数"""
     return DataContract(
@@ -274,7 +275,7 @@ def create_data_contract(
     )
 
 
-def get_validation_stats() -> dict[str, Any]:
+def get_validation_stats() -> JsonDict:
     """获取验证统计信息（用于监控和调试）"""
     return {
         "enabled": ValidationConfig.is_enabled(),

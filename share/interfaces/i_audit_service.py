@@ -125,7 +125,7 @@ class IAuditService(ABC):
         """获取当前审计上下文
 
         Returns:
-            Dict[str, Any]: 审计上下文信息
+            dict[str, object]: 审计上下文信息
         """
 
     @abstractmethod

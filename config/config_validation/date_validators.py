@@ -3,8 +3,8 @@
 处理日期格式验证和日期逻辑验证，包括日期格式检查和日期先后关系验证。
 """
 
+from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Any
 
 
 class DateValidator:
@@ -20,7 +20,7 @@ class DateValidator:
         self.default_format = default_format
 
     def validate_date_format(
-        self, config: dict[str, Any], date_fields: list[str], date_format: str | None = None
+        self, config: Mapping[str, object], date_fields: Sequence[str], date_format: str | None = None
     ) -> list[str]:
         """验证日期格式
 
@@ -50,8 +50,8 @@ class DateValidator:
 
     def validate_date_order(
         self,
-        config: dict[str, Any],
-        date_pairs: list[tuple[str, str]],
+        config: Mapping[str, object],
+        date_pairs: Sequence[tuple[str, str]],
         date_format: str | None = None,
     ) -> list[str]:
         """验证日期先后顺序
@@ -92,7 +92,7 @@ class DateValidator:
 
     def validate_date_range(
         self,
-        config: dict[str, Any],
+        config: Mapping[str, object],
         field: str,
         min_date: str | None = None,
         max_date: str | None = None,
@@ -137,7 +137,7 @@ class DateValidator:
         return errors
 
     def validate_business_days(
-        self, config: dict[str, Any], date_fields: list[str], date_format: str | None = None
+        self, config: Mapping[str, object], date_fields: Sequence[str], date_format: str | None = None
     ) -> list[str]:
         """验证是否为工作日
 

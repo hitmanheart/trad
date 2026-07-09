@@ -7,6 +7,19 @@
 
 from __future__ import annotations
 
+from typing import get_type_hints
+
+
+def test_bayes_posterior_public_readouts_use_json_dict() -> None:
+    from zcore.position_sizing.bayes_posterior import (
+        JsonDict,
+        compute_edge_posterior,
+        compute_win_posterior,
+    )
+
+    assert get_type_hints(compute_edge_posterior)["return"] == JsonDict
+    assert get_type_hints(compute_win_posterior)["return"] == JsonDict
+
 
 def test_edge_posterior_deterministic_wrt_sample_order() -> None:
     from zcore.position_sizing.bayes_posterior import BayesPosteriorConfig, compute_edge_posterior
@@ -26,7 +39,9 @@ def test_win_posterior_deterministic() -> None:
 
     cfg = BayesPosteriorConfig(alpha0=1.0, beta0=1.0)
     p = compute_win_posterior(wins=7, losses=3, cfg=cfg)
-    assert float(p["mean"]) == (1.0 + 7.0) / (1.0 + 1.0 + 7.0 + 3.0)
+    mean = p["mean"]
+    assert isinstance(mean, float)
+    assert mean == (1.0 + 7.0) / (1.0 + 1.0 + 7.0 + 3.0)
 
 
 def test_shrink_factor_has_tradeable_floor() -> None:

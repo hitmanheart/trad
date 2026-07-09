@@ -12,13 +12,16 @@ from __future__ import annotations
 
 import logging
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any
+from typing import cast
 
 from ..contracts.i_refresh_manager import RefreshTrigger
+
+JsonDict = dict[str, object]
+StateComparator = Callable[[object, object], bool]
 
 
 class RefreshStrategyType(Enum):
@@ -39,7 +42,7 @@ class RefreshDecision:
     reason: str
     delay: float = 0.0
     priority: int = 1
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 @dataclass
@@ -48,18 +51,20 @@ class RefreshContext:
 
     component_id: str
     trigger: RefreshTrigger
-    current_state: Any = None
+    current_state: object | None = None
     last_refresh_time: datetime | None = None
     refresh_count: int = 0
-    metadata: dict[str, Any] = field(default_factory=dict)
+    metadata: JsonDict = field(default_factory=dict)
 
 
 class RefreshStrategy(ABC):
     """Abstract base class for refresh strategies."""
 
-    def __init__(self, strategy_type: RefreshStrategyType, config: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, strategy_type: RefreshStrategyType, config: Mapping[str, object] | None = None
+    ) -> None:
         self.strategy_type = strategy_type
-        self.config = config or {}
+        self.config: JsonDict = dict(config or {})
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
 
         # Strategy stats
@@ -72,7 +77,7 @@ class RefreshStrategy(ABC):
         """Return a decision on whether to refresh."""
         raise NotImplementedError
 
-    def get_strategy_stats(self) -> dict[str, Any]:
+    def get_strategy_stats(self) -> JsonDict:
         """Get strategy stats."""
         return {
             "strategy_type": self.strategy_type.value,
@@ -84,6 +89,23 @@ class RefreshStrategy(ABC):
             "config": self.config,
         }
 
+    def _float_config_value(self, key: str, default: float) -> float:
+        value = self.config.get(key)
+        return _float_value(value, default)
+
+    def _int_config_value(self, key: str, default: int) -> int:
+        value = self.config.get(key)
+        if isinstance(value, bool):
+            return default
+        if isinstance(value, int):
+            return value
+        if isinstance(value, str):
+            try:
+                return int(value)
+            except ValueError:
+                return default
+        return default
+
     def reset_stats(self) -> None:
         """Reset internal stats."""
         self.decision_count = 0
@@ -91,19 +113,42 @@ class RefreshStrategy(ABC):
         self.last_decision_time = None
 
 
+def _float_value(value: object, default: float) -> float:
+    if isinstance(value, bool):
+        return default
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            return default
+    return default
+
+
+def _float_mapping(value: object) -> dict[str, float]:
+    if not isinstance(value, Mapping):
+        return {}
+    result: dict[str, float] = {}
+    for key, item in value.items():
+        if isinstance(key, str):
+            result[key] = _float_value(item, 0.0)
+    return result
+
+
 class TimeBasedRefreshStrategy(RefreshStrategy):
     """Time-based refresh strategy."""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         super().__init__(RefreshStrategyType.TIME_BASED, config)
 
         # Defaults
-        self.min_interval = float(self.config.get("min_interval", 1.0))
-        self.max_interval = float(self.config.get("max_interval", 60.0))
-        self.default_interval = float(self.config.get("default_interval", 5.0))
+        self.min_interval = self._float_config_value("min_interval", 1.0)
+        self.max_interval = self._float_config_value("max_interval", 60.0)
+        self.default_interval = self._float_config_value("default_interval", 5.0)
 
         # Component-specific intervals
-        self.component_intervals: dict[str, float] = self.config.get("component_intervals", {})
+        self.component_intervals = _float_mapping(self.config.get("component_intervals"))
 
     def should_refresh(self, context: RefreshContext) -> RefreshDecision:
         """Decide based on time intervals."""
@@ -147,19 +192,22 @@ class TimeBasedRefreshStrategy(RefreshStrategy):
 class StateBasedRefreshStrategy(RefreshStrategy):
     """State-based refresh strategy."""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         super().__init__(RefreshStrategyType.STATE_BASED, config)
 
         # Comparator for state changes
-        self.state_comparator: Callable[[object, object], bool] = self.config.get(
-            "state_comparator", self._default_state_comparator
+        comparator = self.config.get("state_comparator")
+        self.state_comparator: StateComparator = (
+            cast(StateComparator, comparator)
+            if callable(comparator)
+            else self._default_state_comparator
         )
 
         # Change threshold
-        self.change_threshold: float = float(self.config.get("change_threshold", 0.01))
+        self.change_threshold = self._float_config_value("change_threshold", 0.01)
 
         # Minimum interval to avoid over-refresh
-        self.min_interval: float = float(self.config.get("min_interval", 0.5))
+        self.min_interval = self._float_config_value("min_interval", 0.5)
 
         # State history per component
         self.state_history: dict[str, list[object]] = {}
@@ -222,7 +270,7 @@ class StateBasedRefreshStrategy(RefreshStrategy):
                 self.state_history[context.component_id].append(context.current_state)
 
                 # Limit history length
-                max_history = int(self.config.get("max_history", 10))
+                max_history = self._int_config_value("max_history", 10)
                 if len(self.state_history[context.component_id]) > max_history:
                     self.state_history[context.component_id] = self.state_history[
                         context.component_id
@@ -248,7 +296,7 @@ class StateBasedRefreshStrategy(RefreshStrategy):
 class EventBasedRefreshStrategy(RefreshStrategy):
     """Event-based refresh strategy (minimal implementation)."""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         super().__init__(RefreshStrategyType.EVENT_BASED, config)
 
     def should_refresh(self, context: RefreshContext) -> RefreshDecision:
@@ -264,14 +312,14 @@ class EventBasedRefreshStrategy(RefreshStrategy):
 class AdaptiveRefreshStrategy(RefreshStrategy):
     """Adaptive refresh strategy (minimal implementation)."""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         super().__init__(RefreshStrategyType.ADAPTIVE, config)
 
     def should_refresh(self, context: RefreshContext) -> RefreshDecision:
         self.decision_count += 1
         self.last_decision_time = datetime.now()
         # Example heuristic: adapt interval based on refresh_count
-        base = float(self.config.get("base_interval", 5.0))
+        base = self._float_config_value("base_interval", 5.0)
         factor = max(1.0, min(3.0, 1.0 + (context.refresh_count / 10.0)))
         next_interval = base * factor
         if not context.last_refresh_time:
@@ -291,7 +339,7 @@ class AdaptiveRefreshStrategy(RefreshStrategy):
 class HybridRefreshStrategy(RefreshStrategy):
     """Hybrid refresh strategy combining time and state."""
 
-    def __init__(self, config: dict[str, Any] | None = None) -> None:
+    def __init__(self, config: Mapping[str, object] | None = None) -> None:
         super().__init__(RefreshStrategyType.HYBRID, config)
         self.time_strategy = TimeBasedRefreshStrategy(config)
         self.state_strategy = StateBasedRefreshStrategy(config)

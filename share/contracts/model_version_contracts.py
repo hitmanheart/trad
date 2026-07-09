@@ -9,7 +9,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+JsonDict = dict[str, object]
 
 STOCK_SELECTION_LGBM_DESIGN_VERSION = "stock_selection_lgbm_fix_lgbm_2_v1"
 STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v11_1_energy_profile_trader_specific"
@@ -107,7 +107,7 @@ _RL_OBSERVATION_SCHEMA_LIFECYCLE: dict[str, str] = {
 }
 
 
-def get_stock_selection_feature_set_lifecycle(feature_set_version: str | None) -> dict[str, Any]:
+def get_stock_selection_feature_set_lifecycle(feature_set_version: str | None) -> JsonDict:
     version = str(feature_set_version or "").strip()
     lifecycle = str(_STOCK_SELECTION_FEATURE_SET_LIFECYCLE.get(version) or "unknown")
     return {
@@ -119,7 +119,7 @@ def get_stock_selection_feature_set_lifecycle(feature_set_version: str | None) -
     }
 
 
-def get_rl_observation_schema_lifecycle(schema_version: str | None) -> dict[str, Any]:
+def get_rl_observation_schema_lifecycle(schema_version: str | None) -> JsonDict:
     version = str(schema_version or "").strip()
     lifecycle = str(_RL_OBSERVATION_SCHEMA_LIFECYCLE.get(version) or "unknown")
     return {
@@ -130,7 +130,7 @@ def get_rl_observation_schema_lifecycle(schema_version: str | None) -> dict[str,
     }
 
 
-def get_stock_selection_lgbm_version_contract() -> dict[str, Any]:
+def get_stock_selection_lgbm_version_contract() -> JsonDict:
     return {
         "status": "formal",
         "design_version": STOCK_SELECTION_LGBM_DESIGN_VERSION,
@@ -180,7 +180,7 @@ def get_stock_selection_lgbm_version_contract() -> dict[str, Any]:
     }
 
 
-def get_stock_selection_supervised_version_contract() -> dict[str, Any]:
+def get_stock_selection_supervised_version_contract() -> JsonDict:
     return {
         "status": "retired_history_only",
         "design_version": STOCK_SELECTION_SUPERVISED_DESIGN_VERSION,
@@ -194,7 +194,7 @@ def get_stock_selection_supervised_version_contract() -> dict[str, Any]:
     }
 
 
-def get_style_fit_shadow_supervised_version_contract() -> dict[str, Any]:
+def get_style_fit_shadow_supervised_version_contract() -> JsonDict:
     return {
         "status": "formal_blend_enabled",
         "design_version": STYLE_FIT_SHADOW_SUPERVISED_DESIGN_VERSION,
@@ -209,7 +209,7 @@ def get_style_fit_shadow_supervised_version_contract() -> dict[str, Any]:
     }
 
 
-def get_held_action_shadow_supervised_version_contract() -> dict[str, Any]:
+def get_held_action_shadow_supervised_version_contract() -> JsonDict:
     return {
         "status": "shadow_candidate",
         "design_version": HELD_ACTION_SHADOW_SUPERVISED_DESIGN_VERSION,
@@ -225,7 +225,7 @@ def get_held_action_shadow_supervised_version_contract() -> dict[str, Any]:
     }
 
 
-def get_held_action_rl_feedback_policy_contract() -> dict[str, Any]:
+def get_held_action_rl_feedback_policy_contract() -> JsonDict:
     return {
         "policy_id": HELD_ACTION_RL_FEEDBACK_POLICY_ID,
         "status": "formal_guardrail",
@@ -256,7 +256,7 @@ def validate_held_action_rl_feedback_request(
     source_key: str | None,
     target_surface: str | None,
     research_mode: str | None = None,
-) -> dict[str, Any]:
+) -> JsonDict:
     source = str(source_key or "").strip()
     surface = str(target_surface or "").strip()
     mode = str(research_mode or "").strip()
@@ -296,7 +296,7 @@ def validate_held_action_rl_feedback_request(
     }
 
 
-def get_rl_observation_version_contract() -> dict[str, Any]:
+def get_rl_observation_version_contract() -> JsonDict:
     return {
         "status": "formal_plus_candidate",
         "legacy_schema_version": RL_OBSERVATION_SCHEMA_VERSION_LEGACY,
@@ -336,7 +336,7 @@ def get_rl_observation_version_contract() -> dict[str, Any]:
     }
 
 
-def get_market_env_version_contract() -> dict[str, Any]:
+def get_market_env_version_contract() -> JsonDict:
     return {
         "status": "formal",
         "model_family_version": MARKET_ENV_MODEL_FAMILY_VERSION,
@@ -362,7 +362,7 @@ def get_market_env_version_contract() -> dict[str, Any]:
     }
 
 
-def get_sector_env_version_contract() -> dict[str, Any]:
+def get_sector_env_version_contract() -> JsonDict:
     return {
         "status": "formal",
         "calibration_version": SECTOR_ENV_CALIBRATION_VERSION,
@@ -375,7 +375,7 @@ def get_sector_env_version_contract() -> dict[str, Any]:
     }
 
 
-def get_model_version_registry() -> dict[str, Any]:
+def get_model_version_registry() -> dict[str, JsonDict]:
     return {
         "stock_selection_lgbm_ranker": {
             **get_stock_selection_lgbm_version_contract(),

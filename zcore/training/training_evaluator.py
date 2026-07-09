@@ -7,8 +7,9 @@
 """
 
 import logging
+from collections.abc import Mapping
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
 from uuid import uuid4
 
 import numpy as np
@@ -30,6 +31,33 @@ TRAINING_EVALUATOR_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
     OverflowError,
 )
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _string_list(value: object, default: list[str]) -> list[str]:
+    if not isinstance(value, list):
+        return list(default)
+    return [item for item in value if isinstance(item, str)]
+
+
+def _float_config(config: Mapping[str, object], key: str, default: float) -> float:
+    value = config.get(key, default)
+    return float(cast(str | bytes | bytearray | SupportsFloat | SupportsIndex, value))
+
+
+def _int_config(config: Mapping[str, object], key: str, default: int) -> int:
+    value = config.get(key, default)
+    return int(cast(str | bytes | bytearray | SupportsInt, value))
+
+
+def _bool_config(config: Mapping[str, object], key: str, default: bool) -> bool:
+    return bool(config.get(key, default))
+
+
+def _object_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
 
 
 def _generate_trace_id() -> str:
@@ -55,7 +83,7 @@ class ModelProtocol(Protocol):
         """模型预测"""
         ...
 
-    def get_model_info(self) -> dict[str, Any]:
+    def get_model_info(self) -> JsonDict:
         """获取模型信息"""
         ...
 
@@ -67,12 +95,12 @@ class EvaluationResult:
         self,
         model_id: str,
         metrics: dict[str, float | None],
-        metadata: dict[str, Any] | None = None,
+        metadata: Mapping[str, object] | None = None,
         timestamp: datetime | None = None,
     ) -> None:
         self.model_id = model_id
         self.metrics = metrics
-        self.metadata = metadata or {}
+        self.metadata: JsonDict = dict(metadata or {})
         self.timestamp = timestamp or datetime.now()
         self.trace_id = _generate_trace_id()
 
@@ -81,7 +109,7 @@ class EvaluationResult:
         metric_name = metric.value if isinstance(metric, EvaluationMetric) else metric
         return self.metrics.get(metric_name)
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典格式"""
         return {
             "model_id": self.model_id,
@@ -104,7 +132,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
     def __init__(
         self,
-        config: dict[str, Any] | None = None,
+        config: Mapping[str, object] | None = None,
         config_manager: object | None = None,
         logger: logging.Logger | None = None,
         logger_name: str | None = None,
@@ -130,17 +158,26 @@ class TrainingEvaluator(UnifiedBaseManager):
         )
 
         # 评估配置
-        self._default_metrics = self._config.get(
-            "default_metrics",
-            [
-                EvaluationMetric.ACCURACY.value,
-                EvaluationMetric.SHARPE_RATIO.value,
-                EvaluationMetric.MAX_DRAWDOWN.value,
-            ],
+        default_metric_values = [
+            EvaluationMetric.ACCURACY.value,
+            EvaluationMetric.SHARPE_RATIO.value,
+            EvaluationMetric.MAX_DRAWDOWN.value,
+        ]
+        self._default_metrics: list[str] = _string_list(
+            self._config.get("default_metrics", default_metric_values),
+            default_metric_values,
         )
-        self._evaluation_threshold = self._config.get("evaluation_threshold", 0.6)
-        self._enable_cross_validation = self._config.get("enable_cross_validation", True)
-        self._cv_folds = self._config.get("cv_folds", 5)
+        self._evaluation_threshold: float = _float_config(
+            self._config,
+            "evaluation_threshold",
+            0.6,
+        )
+        self._enable_cross_validation: bool = _bool_config(
+            self._config,
+            "enable_cross_validation",
+            True,
+        )
+        self._cv_folds: int = _int_config(self._config, "cv_folds", 5)
 
         # 评估历史
         self._evaluation_history: list[EvaluationResult] = []
@@ -160,7 +197,7 @@ class TrainingEvaluator(UnifiedBaseManager):
         test_labels: object,
         model_id: str | None = None,
         metrics: list[str | EvaluationMetric] | None = None,
-        metadata: dict[str, Any] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> EvaluationResult:
         """评估单个模型
 
@@ -179,12 +216,15 @@ class TrainingEvaluator(UnifiedBaseManager):
         if model_id is None:
             model_id = f"model_{_generate_trace_id()}"
 
+        metric_inputs: list[str | EvaluationMetric]
         if metrics is None:
-            metrics = self._default_metrics
+            metric_inputs = list(self._default_metrics)
+        else:
+            metric_inputs = metrics
 
         # 标准化指标名称
         metric_names = []
-        for metric in metrics:
+        for metric in metric_inputs:
             if isinstance(metric, EvaluationMetric):
                 metric_names.append(metric.value)
             else:
@@ -211,7 +251,7 @@ class TrainingEvaluator(UnifiedBaseManager):
                 model_id=model_id,
                 metrics=calculated_metrics,
                 metadata={
-                    **(metadata or {}),
+                    **dict(metadata or {}),
                     "model_info": model.get_model_info(),
                     "test_data_shape": getattr(test_data, "shape", None),
                     "evaluator_config": {
@@ -242,7 +282,9 @@ class TrainingEvaluator(UnifiedBaseManager):
                 "status": str(fitness.status),
                 "score": float(fitness.score),
                 "policy_version_id": str(fitness.policy_version_id),
-                "missing_fields": list((fitness.breakdown or {}).get("missing_fields", [])),
+                "missing_fields": _object_list(
+                    (fitness.breakdown or {}).get("missing_fields", []),
+                ),
             }
 
             self._logger.info("模型评估完成: %s, 综合得分: %.4f", model_id, overall_score)
@@ -404,7 +446,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
         return total_score / total_weight if total_weight > 0 else 0.0
 
-    def compare_models(self, model_ids: list[str]) -> dict[str, Any]:
+    def compare_models(self, model_ids: list[str]) -> JsonDict:
         """比较多个模型
 
         Args:
@@ -415,7 +457,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
         """
         # 获取指定模型的评估结果
-        model_results = {}
+        model_results: dict[str, EvaluationResult] = {}
         for model_id in model_ids:
             results = [r for r in self._evaluation_history if r.model_id == model_id]
             if results:
@@ -425,10 +467,12 @@ class TrainingEvaluator(UnifiedBaseManager):
             return {"error": "没有找到指定模型的评估结果"}
 
         # 生成比较报告
-        comparison: dict[str, Any] = {
+        metrics_comparison: dict[str, dict[str, float]] = {}
+        rankings: dict[str, str] = {}
+        comparison: JsonDict = {
             "models": list(model_results.keys()),
-            "metrics_comparison": {},
-            "rankings": {},
+            "metrics_comparison": metrics_comparison,
+            "rankings": rankings,
             "best_model": None,
             "summary": {},
         }
@@ -439,14 +483,14 @@ class TrainingEvaluator(UnifiedBaseManager):
             all_metrics.update(result.metrics.keys())
 
         for metric in all_metrics:
-            metric_scores = {}
+            metric_scores: dict[str, float] = {}
             for model_id, result in model_results.items():
                 score = result.metrics.get(metric)
                 if score is not None:
                     metric_scores[model_id] = score
 
             if metric_scores:
-                comparison["metrics_comparison"][metric] = metric_scores
+                metrics_comparison[metric] = metric_scores
                 # 找出该指标的最佳模型
                 if metric == EvaluationMetric.MAX_DRAWDOWN.value:
                     # 最大回撤越小越好
@@ -454,7 +498,7 @@ class TrainingEvaluator(UnifiedBaseManager):
                 else:
                     # 其他指标越大越好
                     best_model = max(metric_scores.items(), key=lambda x: x[1])[0]
-                comparison["rankings"][metric] = best_model
+                rankings[metric] = best_model
 
         # 综合排名
         overall_scores = {
@@ -470,7 +514,7 @@ class TrainingEvaluator(UnifiedBaseManager):
 
         return comparison
 
-    def get_evaluation_history(self, model_id: str | None = None) -> list[dict[str, Any]]:
+    def get_evaluation_history(self, model_id: str | None = None) -> JsonRows:
         """获取评估历史
 
         Args:
@@ -518,7 +562,7 @@ class TrainingEvaluator(UnifiedBaseManager):
         self._logger.info("清理了模型 %s 的评估历史: %s 条记录", model_id, cleared_count)
         return cleared_count
 
-    def _get_default_config(self) -> dict[str, Any]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置
 
         Returns:
@@ -542,23 +586,23 @@ class TrainingEvaluator(UnifiedBaseManager):
     def _validate_config_impl(self) -> None:
         """配置验证的具体实现"""
         # 验证评估阈值
-        threshold = self._config.get("evaluation_threshold", 0.6)
+        threshold = _float_config(self._config, "evaluation_threshold", 0.6)
         if not 0 <= threshold <= 1:
             raise ValueError(f"evaluation_threshold 必须在 0-1 范围内，当前值: {threshold}")
 
         # 验证交叉验证折数
-        cv_folds = self._config.get("cv_folds", 5)
+        cv_folds = _int_config(self._config, "cv_folds", 5)
         if not isinstance(cv_folds, int) or cv_folds < 2:
             raise ValueError(f"cv_folds 必须是大于等于2的整数，当前值: {cv_folds}")
 
         # 验证默认指标
-        default_metrics = self._config.get("default_metrics", [])
+        default_metrics = _string_list(self._config.get("default_metrics", []), [])
         valid_metrics = [metric.value for metric in EvaluationMetric]
         for metric in default_metrics:
             if metric not in valid_metrics:
                 raise ValueError(f"无效的评估指标: {metric}，有效指标: {valid_metrics}")
 
-    def _on_config_updated(self, config_updates: dict[str, Any]) -> None:
+    def _on_config_updated(self, config_updates: Mapping[str, object]) -> None:
         """配置更新回调
 
         Args:
@@ -567,22 +611,33 @@ class TrainingEvaluator(UnifiedBaseManager):
         """
         # 更新评估配置
         if "default_metrics" in config_updates:
-            self._default_metrics = config_updates["default_metrics"]
+            self._default_metrics = _string_list(
+                config_updates["default_metrics"],
+                self._default_metrics,
+            )
             self._logger.info("更新默认评估指标: %s", self._default_metrics)
 
         if "evaluation_threshold" in config_updates:
-            self._evaluation_threshold = config_updates["evaluation_threshold"]
+            self._evaluation_threshold = _float_config(
+                config_updates,
+                "evaluation_threshold",
+                self._evaluation_threshold,
+            )
             self._logger.info("更新评估阈值: %s", self._evaluation_threshold)
 
         if "enable_cross_validation" in config_updates:
-            self._enable_cross_validation = config_updates["enable_cross_validation"]
+            self._enable_cross_validation = _bool_config(
+                config_updates,
+                "enable_cross_validation",
+                self._enable_cross_validation,
+            )
             self._logger.info("更新交叉验证设置: %s", self._enable_cross_validation)
 
         if "cv_folds" in config_updates:
-            self._cv_folds = config_updates["cv_folds"]
+            self._cv_folds = _int_config(config_updates, "cv_folds", self._cv_folds)
             self._logger.info("更新交叉验证折数: %s", self._cv_folds)
 
-    def _perform_health_check(self) -> dict[str, Any]:
+    def _perform_health_check(self) -> JsonDict:
         """执行子类特定的健康检查
 
         Returns:

@@ -6,7 +6,7 @@ import os
 from collections.abc import Iterable, Mapping
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from .context_utils import dedup_keep_order, find_completed_task_metadata
 from .snapshot_utils import get_runtime_dir, write_json
@@ -20,7 +20,7 @@ else:
         from .context_utils import CompletedTaskLike as CompletedTaskLike
     except ImportError:
         # A long-running scheduler may still hold an older context_utils module in memory.
-        CompletedTaskLike = Any
+        CompletedTaskLike = object
 
 BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS = (
     ImportError,
@@ -1926,6 +1926,50 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     ),
                     "output_path": "runtime_data/accounting/account_snapshot_last.json",
                 }
+                if should_run and isinstance(materialized_account_config, dict):
+                    regenerated_files = _collect_plan_files(
+                        plan_dir=plan_dir,
+                        mode="force_regenerate",
+                        trader_types=trader_types,
+                        as_of_date=as_of_date,
+                        selected_symbols=selected_symbols,
+                        selected_symbols_by_trader=selected_symbols_by_trader,
+                        excluded_symbols=excluded_symbols,
+                        stock_selection_snapshot_paths=stock_selection_snapshot_paths,
+                        governance_by_trader=governance_by_trader,
+                        account_config=materialized_account_config,
+                        prefer_governed_output=prefer_governed_output,
+                        generate_trading_plan_for_date=generate_trading_plan_for_date,
+                        trace_id=trace_id,
+                        logger=logger,
+                    )
+                    plan_files = list(dict.fromkeys(regenerated_files or plan_files))
+                    account_config = materialized_account_config
+                    task.metadata["post_account_materialization_plan_regeneration"] = {
+                        "status": "regenerated",
+                        "reason": "account_ledger_was_materialized_after_initial_plan",
+                        "as_of_date": str(as_of_date),
+                        "plan_files": int(len(plan_files)),
+                    }
+                    _refresh_distribution_t_track_adjustment_after_plan_export(
+                        scheduler,
+                        task=task,
+                        trace_id=trace_id,
+                        as_of_date=str(as_of_date),
+                    )
+                    _refresh_held_action_score_shadow_after_plan_export(
+                        scheduler,
+                        task=task,
+                        trace_id=trace_id,
+                        as_of_date=str(as_of_date),
+                        plan_files=list(plan_files),
+                    )
+                    _refresh_held_action_formal_candidate_evidence_after_plan_export(
+                        scheduler,
+                        task=task,
+                        trace_id=trace_id,
+                        plan_files=list(plan_files),
+                    )
             except BEST_EFFORT_PLAN_EXPORT_EXCEPTIONS as snapshot_exc:  # pragma: no cover - best-effort only
                 logger.warning(
                     "[%s] 同日账户快照固化失败（将忽略，不影响主流程）: %s",

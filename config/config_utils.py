@@ -1,7 +1,7 @@
 import json
 import logging
 import os
-from typing import Any
+from collections.abc import Mapping
 from urllib.parse import urlparse
 
 from zinfra.config.mongo_settings import resolve_mongo_db_name, resolve_mongo_uri
@@ -40,7 +40,14 @@ def _mongo_host_port_from_uri(uri: str) -> tuple[str, int]:
     return hostport, 27017
 
 
-def load_env() -> dict[str, Any]:
+JsonDict = dict[str, object]
+
+
+def _dict_or_empty(value: object) -> JsonDict:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def load_env() -> dict[str, str]:
     """加载环境配置，兼容原 env_loader 接口
 
     Returns:
@@ -104,7 +111,7 @@ def load_env() -> dict[str, Any]:
         raise
 
 
-def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
+def load_config(config_file: str = "config/config.json") -> JsonDict:
     """加载、验证并返回配置。
     如果配置文件不存在，会尝试从统一配置系统加载并创建一个默认的。
 
@@ -135,7 +142,7 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
         redis_port = int(env_config.get("TRAD_REDIS_PORT", "6379"))
         redis_db = int(env_config.get("TRAD_REDIS_DB", "0"))
 
-        default_config = {
+        default_config: JsonDict = {
             "global": {
                 "data_path": env_config.get("DATA_CACHE_PATH", "data_cache/"),
                 "log_level": env_config.get("LOG_LEVEL", "INFO"),
@@ -163,7 +170,7 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
     else:
         try:
             with open(config_file, encoding="utf-8") as f:
-                config = json.load(f)
+                config = _dict_or_empty(json.load(f))
             logger.info("成功从 '%s' 加载配置。", config_file)
         except json.JSONDecodeError as e:
             logger.error("解析配置文件 '%s' 失败: %s", config_file, e)
@@ -185,7 +192,7 @@ def load_config(config_file: str = "config/config.json") -> dict[str, Any]:
     return config
 
 
-def save_config(config_data: dict[str, Any], config_file: str = "config/config.json") -> bool:
+def save_config(config_data: Mapping[str, object], config_file: str = "config/config.json") -> bool:
     """将配置字典保存到JSON文件。
 
     Args:

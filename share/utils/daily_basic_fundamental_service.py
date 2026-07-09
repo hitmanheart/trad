@@ -8,9 +8,10 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
+
+JsonDict = dict[str, object]
 
 
 class LocalDailyBasicFundamentalService:
@@ -69,7 +70,7 @@ class LocalDailyBasicFundamentalService:
         *,
         symbol: str,
         as_of_yyyymmdd: str,
-    ) -> dict[str, Any] | None:
+    ) -> JsonDict | None:
         snapshot = self.load_snapshot(as_of_yyyymmdd)
         if snapshot.empty or str(symbol) not in snapshot.index:
             return None
@@ -84,7 +85,7 @@ class LocalDailyBasicFundamentalService:
         *,
         symbol: str,
         trade_date: object,
-    ) -> dict[str, Any] | None:
+    ) -> JsonDict | None:
         yyyymmdd = self._normalize_trade_date(trade_date)
         if not yyyymmdd:
             return None
@@ -107,7 +108,7 @@ class LocalDailyBasicFundamentalService:
         *,
         symbol: str,
         row: pd.Series,
-    ) -> dict[str, Any]:
+    ) -> JsonDict:
         def _numeric_row_value(key: str) -> float | None:
             value = row.get(key)
             if value is None:

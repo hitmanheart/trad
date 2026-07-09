@@ -15,10 +15,9 @@ from share.interfaces import (
     MarketDataResponse,
     MarketType,
 )
+from share.interfaces.i_market_data_provider import JsonNestedDict
 from zinfra.logging import get_logger
 from zinfra.persistence.market_data_provider import MarketDataProvider
-
-JsonNestedDict = dict[str, dict[str, object]]
 
 
 class MarketDataProviderImpl(IMarketDataProvider):

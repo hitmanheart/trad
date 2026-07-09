@@ -6,7 +6,8 @@
 
 import json
 import os
-from typing import Any, Protocol, runtime_checkable
+from collections.abc import Mapping
+from typing import Protocol, cast, runtime_checkable
 
 import pandas as pd
 
@@ -17,6 +18,9 @@ from .technical_indicator_calculator import TechnicalIndicatorCalculator
 
 logger = get_logger(__name__)
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 
 @runtime_checkable
 class _ProviderIndicatorCalculator(Protocol):
@@ -25,12 +29,12 @@ class _ProviderIndicatorCalculator(Protocol):
     def calculate_multiple_indicators(
         self,
         data: pd.DataFrame,
-        configs: list[dict[str, Any]],
+        configs: JsonRows,
     ) -> dict[str, pd.DataFrame]: ...
 
     def get_available_indicators(self) -> list[str]: ...
 
-    def validate_indicator_config(self, config: dict[str, Any]) -> bool: ...
+    def validate_indicator_config(self, config: Mapping[str, object]) -> bool: ...
 
 
 class IndicatorProvider:
@@ -55,13 +59,14 @@ class IndicatorProvider:
             config_dir: 指标配置文件目录
 
         """
-        self._calculator: _ProviderIndicatorCalculator = (
+        self._calculator: _ProviderIndicatorCalculator = cast(
+            _ProviderIndicatorCalculator,
             calculator
             if isinstance(calculator, _ProviderIndicatorCalculator)
-            else TechnicalIndicatorCalculator()
+            else TechnicalIndicatorCalculator(),
         )
         self.config_dir = config_dir
-        self._presets: dict[str, list[dict[str, Any]]] = {}
+        self._presets: dict[str, JsonRows] = {}
         self._load_presets()
 
         # 确保配置目录存在
@@ -77,7 +82,7 @@ class IndicatorProvider:
         if hasattr(self._calculator, "set_data_manager"):
             self._calculator.set_data_manager(data_manager)
 
-    def register_preset(self, name: str, configs: list[dict[str, Any]]) -> None:
+    def register_preset(self, name: str, configs: JsonRows) -> None:
         """注册预设指标组合
 
         Args:
@@ -88,7 +93,7 @@ class IndicatorProvider:
         self._presets[name] = configs
         self._save_preset(name, configs)
 
-    def get_preset(self, name: str) -> list[dict[str, Any]] | None:
+    def get_preset(self, name: str) -> JsonRows | None:
         """获取预设指标组合
 
         Args:
@@ -139,7 +144,7 @@ class IndicatorProvider:
             趋势指标计算结果
 
         """
-        trend_configs = [
+        trend_configs: JsonRows = [
             {"name": "sma", "parameters": {"period": 5}},
             {"name": "sma", "parameters": {"period": 10}},
             {"name": "sma", "parameters": {"period": 20}},
@@ -159,7 +164,7 @@ class IndicatorProvider:
             动量指标计算结果
 
         """
-        momentum_configs = [
+        momentum_configs: JsonRows = [
             {"name": "rsi", "parameters": {"period": 14}},
             {"name": "momentum", "parameters": {"period": 10}},
             {"name": "roc", "parameters": {"period": 12}},
@@ -177,7 +182,7 @@ class IndicatorProvider:
             波动率指标计算结果
 
         """
-        volatility_configs = [
+        volatility_configs: JsonRows = [
             {"name": "bb", "parameters": {"period": 20, "std_dev": 2}},
             {"name": "atr", "parameters": {"period": 14}},
             {"name": "volatility", "parameters": {"period": 20}},
@@ -195,7 +200,7 @@ class IndicatorProvider:
             成交量指标计算结果
 
         """
-        volume_configs = [
+        volume_configs: JsonRows = [
             {"name": "obv", "parameters": {}},
         ]
 
@@ -227,7 +232,7 @@ class IndicatorProvider:
         """
         return self._calculator.get_available_indicators()
 
-    def validate_config(self, config: dict[str, Any]) -> bool:
+    def validate_config(self, config: Mapping[str, object]) -> bool:
         """验证指标配置
 
         Args:
@@ -298,7 +303,7 @@ class IndicatorProvider:
                 ]
                 self._presets[name] = configs
 
-    def _save_preset(self, name: str, configs: list[dict[str, Any]]) -> None:
+    def _save_preset(self, name: str, configs: JsonRows) -> None:
         """保存预设配置
 
         Args:
@@ -315,7 +320,7 @@ class IndicatorProvider:
     def create_default_presets(self) -> None:
         """创建默认预设配置"""
         # 基础趋势分析预设
-        basic_trend = [
+        basic_trend: JsonRows = [
             {"name": "sma", "parameters": {"period": 5}},
             {"name": "sma", "parameters": {"period": 20}},
             {"name": "macd", "parameters": {}},
@@ -323,7 +328,7 @@ class IndicatorProvider:
         self.register_preset("basic_trend", basic_trend)
 
         # 完整技术分析预设
-        full_analysis = [
+        full_analysis: JsonRows = [
             {"name": "sma", "parameters": {"period": 5}},
             {"name": "sma", "parameters": {"period": 10}},
             {"name": "sma", "parameters": {"period": 20}},
@@ -336,7 +341,7 @@ class IndicatorProvider:
         self.register_preset("full_analysis", full_analysis)
 
         # 短线交易预设
-        short_term = [
+        short_term: JsonRows = [
             {"name": "sma", "parameters": {"period": 5}},
             {"name": "sma", "parameters": {"period": 10}},
             {"name": "rsi", "parameters": {"period": 9}},

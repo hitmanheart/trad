@@ -13,9 +13,10 @@
 import asyncio
 import logging
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from typing import Any
+from typing import cast
 
 from share.interfaces.i_cache_manager import ICacheManager
 
@@ -34,21 +35,36 @@ WEB_PERFORMANCE_MANAGER_RECOVERABLE_EXCEPTIONS = (
     AttributeError,
 )
 
+JsonDict = dict[str, object]
+
 
 @dataclass
 class PerformanceReport:
     """性能报告数据结构"""
 
     timestamp: datetime
-    refresh_stats: dict[str, Any]
-    cache_stats: dict[str, Any]
-    optimization_stats: dict[str, Any]
-    monitor_stats: dict[str, Any]
+    refresh_stats: JsonDict
+    cache_stats: JsonDict
+    optimization_stats: JsonDict
+    monitor_stats: JsonDict
     # facts-only status: "ok" | "no_data" | "error" | "busy"
     status: str = "ok"
     reason: str | None = None
     overall_score: float | None = None
     recommendations: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> JsonDict:
+        return {
+            "timestamp": self.timestamp,
+            "refresh_stats": dict(self.refresh_stats),
+            "cache_stats": dict(self.cache_stats),
+            "optimization_stats": dict(self.optimization_stats),
+            "monitor_stats": dict(self.monitor_stats),
+            "status": self.status,
+            "reason": self.reason,
+            "overall_score": self.overall_score,
+            "recommendations": list(self.recommendations),
+        }
 
 
 class WebPerformanceManager(IWebPerformanceManager):
@@ -81,10 +97,10 @@ class WebPerformanceManager(IWebPerformanceManager):
         self._last_optimization_time: datetime | None = None
 
         # 异步任务管理
-        self._background_tasks: list[asyncio.Task] = []
+        self._background_tasks: list[asyncio.Task[None]] = []
         self._shutdown_event = asyncio.Event()
 
-    def initialize(self, config: dict[str, Any] | None = None) -> None:
+    def initialize(self, config: Mapping[str, object] | None = None) -> None:
         """初始化性能管理器和所有组件"""
         try:
             with self._lock:
@@ -115,7 +131,7 @@ class WebPerformanceManager(IWebPerformanceManager):
             self.logger.error("性能管理器初始化失败: %s", e)
             raise
 
-    def _initialize_components_sync(self):
+    def _initialize_components_sync(self) -> None:
         """同步初始化各个性能组件"""
         try:
             # 初始化刷新管理器
@@ -136,7 +152,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 and hasattr(cache_engine, "clear")
             ):
                 # 虽然类型不匹配，但我们可以通过类型转换来使用
-                self._cache_manager = cache_engine
+                self._cache_manager = cast(ICacheManager, cache_engine)
 
             # 初始化优化器
             from ..optimization_engine import get_unified_optimization_engine
@@ -157,7 +173,7 @@ class WebPerformanceManager(IWebPerformanceManager):
             self.logger.error("性能组件初始化失败: %s", e)
             raise
 
-    async def _start_background_monitoring_sync(self):
+    async def _start_background_monitoring_sync(self) -> None:
         """同步启动后台监控任务"""
         if self._monitoring_active:
             return
@@ -178,7 +194,7 @@ class WebPerformanceManager(IWebPerformanceManager):
             cleanup_task = asyncio.create_task(self._cache_cleanup_loop())
             self._background_tasks.append(cleanup_task)
 
-    async def _performance_collection_loop(self):
+    async def _performance_collection_loop(self) -> None:
         """性能数据收集循环"""
         while self._monitoring_active and not self._shutdown_event.is_set():
             try:
@@ -205,7 +221,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 self.logger.error("性能数据收集失败: %s", e)
                 await asyncio.sleep(5)  # 错误时短暂等待
 
-    async def _auto_optimization_loop(self):
+    async def _auto_optimization_loop(self) -> None:
         """自动优化循环"""
         while self._monitoring_active and not self._shutdown_event.is_set():
             try:
@@ -225,7 +241,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 self.logger.error("自动优化失败: %s", e)
                 await asyncio.sleep(60)  # 错误时等待1分钟
 
-    async def _cache_cleanup_loop(self):
+    async def _cache_cleanup_loop(self) -> None:
         """缓存清理循环"""
         while self._monitoring_active and not self._shutdown_event.is_set():
             try:
@@ -271,7 +287,7 @@ class WebPerformanceManager(IWebPerformanceManager):
 
         return False
 
-    async def _check_performance_alerts(self, report: PerformanceReport):
+    async def _check_performance_alerts(self, report: PerformanceReport) -> None:
         """检查性能告警"""
         if not self._performance_monitor:
             return
@@ -354,7 +370,7 @@ class WebPerformanceManager(IWebPerformanceManager):
         except (RuntimeError, OSError, TypeError, ValueError, AttributeError) as e:
             self.logger.error("停止性能监控失败: %s", e)
 
-    def get_performance_report(self) -> dict[str, Any]:
+    def get_performance_report(self) -> JsonDict:
         """获取性能报告"""
         try:
             # 如果有运行中的事件循环，创建任务
@@ -363,7 +379,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 # 事件循环运行中：避免阻塞；返回最近一次事实报告（若无则显式 no_data）
                 if self._performance_history:
                     latest = self._performance_history[-1]
-                    return latest.__dict__
+                    return latest.to_dict()
                 return {
                     "status": "busy",
                     "reason": "event_loop_running",
@@ -371,11 +387,11 @@ class WebPerformanceManager(IWebPerformanceManager):
                 }
             # 如果没有运行的事件循环，直接运行
             report = loop.run_until_complete(self._generate_performance_report_sync())
-            return report.__dict__ if report else {"status": "unavailable"}
+            return report.to_dict() if report else {"status": "unavailable"}
         except RuntimeError:
             # 没有事件循环时，创建新的事件循环
             report = asyncio.run(self._generate_performance_report_sync())
-            return report.__dict__ if report else {"status": "unavailable"}
+            return report.to_dict() if report else {"status": "unavailable"}
 
     async def _generate_performance_report_sync(self) -> PerformanceReport:
         """同步生成性能报告"""
@@ -390,12 +406,12 @@ class WebPerformanceManager(IWebPerformanceManager):
         timestamp = datetime.now()
 
         # 收集各组件统计数据（facts-only；禁止 placeholder/mock）
-        refresh_stats: dict[str, Any] = {"status": "no_data"}
-        cache_stats: dict[str, Any] = {"status": "no_data"}
-        optimization_stats: dict[str, Any] = {"status": "no_data"}
-        monitor_stats: dict[str, Any] = {"status": "no_data"}
+        refresh_stats: JsonDict = {"status": "no_data"}
+        cache_stats: JsonDict = {"status": "no_data"}
+        optimization_stats: JsonDict = {"status": "no_data"}
+        monitor_stats: JsonDict = {"status": "no_data"}
 
-        def _merge_status(payload: dict[str, Any], *, status: str, reason: str | None = None) -> dict[str, Any]:
+        def _merge_status(payload: Mapping[str, object], *, status: str, reason: str | None = None) -> JsonDict:
             out = dict(payload)
             out["status"] = status
             if reason is not None:
@@ -420,7 +436,7 @@ class WebPerformanceManager(IWebPerformanceManager):
                 if hasattr(self._cache_manager, "get_stats"):
                     cache_stats = _merge_status(self._cache_manager.get_stats(), status="ok")
                 else:
-                    info: dict[str, Any] = {}
+                    info: JsonDict = {}
                     if hasattr(self._cache_manager, "get_cache_info"):
                         info["cache_info"] = self._cache_manager.get_cache_info()
                     if hasattr(self._cache_manager, "get_hit_rate"):
@@ -501,10 +517,10 @@ class WebPerformanceManager(IWebPerformanceManager):
 
     def _calculate_overall_score(
         self,
-        refresh_stats: dict[str, Any],
-        cache_stats: dict[str, Any],
-        optimization_stats: dict[str, Any],
-        monitor_stats: dict[str, Any],
+        refresh_stats: Mapping[str, object],
+        cache_stats: Mapping[str, object],
+        optimization_stats: Mapping[str, object],
+        monitor_stats: Mapping[str, object],
     ) -> float | None:
         """计算整体性能分数（facts-only）。
 

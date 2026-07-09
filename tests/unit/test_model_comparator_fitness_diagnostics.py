@@ -5,8 +5,6 @@ Purpose: Contract-smoke for B-line fitness diagnostics in ModelComparator (monit
 
 from __future__ import annotations
 
-from typing import Any, cast
-
 from share.contracts.evaluation_contracts import EvaluationResult
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
@@ -14,7 +12,7 @@ from zcore.evaluation.model_comparator import ModelComparator
 
 
 def test_rank_models_includes_fitness_diagnostics_columns() -> None:
-    comparator = cast(Any, ModelComparator)()
+    comparator = ModelComparator()
 
     r1 = EvaluationResult(
         evaluator_type=EvaluatorType.SSOT,

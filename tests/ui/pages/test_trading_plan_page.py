@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from contextlib import nullcontext
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Protocol, cast
 from unittest.mock import patch
@@ -253,6 +253,64 @@ def test_style_action_order_rows_keeps_buy_sell_rows_for_colored_display() -> No
     rendered_data = getattr(styled, "data", None)
     assert rendered_data is not None
     assert list(rendered_data["动作"]) == ["买入", "卖出"]
+
+
+def test_style_action_order_rows_accepts_planned_action_column() -> None:
+    styled = _style_action_order_rows(
+        [
+            {"计划动作": "买入", "股票": "000001.SZ"},
+            {"计划动作": "卖出", "股票": "000002.SZ"},
+        ]
+    )
+
+    rendered_data = getattr(styled, "data", None)
+    assert rendered_data is not None
+    assert list(rendered_data["计划动作"]) == ["买入", "卖出"]
+
+
+def test_current_holdings_vs_plan_labels_orders_as_planned_not_filled() -> None:
+    page = TradingPlanPage()
+    holdings = {
+        "status": "ok",
+        "row_count": 1,
+        "rows": [
+            {
+                "symbol": "300124.SZ",
+                "name": "汇川技术",
+                "shares": 400,
+                "sellable_shares": 400,
+                "owner_trader": "stable",
+                "avg_cost": 66.8,
+            }
+        ],
+        "source_path": "runtime_data/accounting/account_snapshot_last.json",
+    }
+    order_rows = [
+        {
+            "action": "卖出",
+            "symbol": "300124.SZ",
+            "name": "汇川技术",
+            "quantity": 400,
+            "value": 25280.0,
+            "owner_trader": "stable",
+        }
+    ]
+
+    with (
+        patch("zui.pages.trading_plan_page.st") as mock_st,
+        patch("zui.pages.trading_plan_page._load_current_holdings_readout", return_value=holdings),
+        patch("zui.pages.trading_plan_page._build_executable_order_summary_rows", return_value=order_rows),
+        patch.object(page, "_render_team_gate_weight_strategy") as mock_weights,
+    ):
+        mock_st.columns.side_effect = lambda spec: [nullcontext() for _ in range(spec if isinstance(spec, int) else len(spec))]
+        page._render_current_holdings_vs_plan_section({"date": "2026-07-08", "display_date": "2026-07-09"})
+
+    assert any("今日计划订单" in str(call.args[0]) for call in mock_st.markdown.call_args_list)
+    assert any("不等于已成交" in str(call.args[0]) for call in mock_st.caption.call_args_list)
+    rendered = mock_st.dataframe.call_args_list[-1].args[0]
+    rendered_data = getattr(rendered, "data", rendered)
+    assert "计划动作" in list(rendered_data.columns)
+    mock_weights.assert_called_once()
 
 
 def test_load_current_holdings_readout_reads_snapshot_rows_and_mtime(
@@ -1408,7 +1466,55 @@ def test_build_formal_plan_status_warns_when_account_inputs_are_stale(
     assert "账户输入已落后" in status["today_formal_plan_banner_text"]
     freshness = status["formal_plan_account_input_freshness"]
     assert freshness["status"] == "stale"
-    assert freshness["mismatch_count"] == 2
+    assert freshness["mismatch_count"] == 1
+    assert freshness["mismatches"][0]["field"] == "total_value"
+    assert freshness["cash_comparison"]["status"] == "skipped_not_comparable"
+
+
+def test_build_formal_plan_status_treats_post_snapshot_plan_as_fresh(
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-07-08"
+    plan_dir.mkdir(parents=True)
+    account_dir = tmp_path / "runtime_data" / "accounting"
+    account_dir.mkdir(parents=True)
+    account_path = account_dir / "account_snapshot_last.json"
+    write_json(
+        account_path,
+        {
+            "cash": 91777.18176,
+            "current_portfolio_value": 188492.18176,
+        },
+    )
+    generated_at = datetime.fromtimestamp(account_path.stat().st_mtime + 10, tz=timezone.utc).isoformat()
+    write_json(
+        plan_dir / "trading_plan_final.json",
+        {
+            "plan_metadata": {"generated_at": generated_at},
+            "diagnostics": {
+                "team_seat_budget": {
+                    "inputs": {
+                        "account_source": "ssot(runtime_data/accounting)",
+                        "available_cash": 50778.46496,
+                        "total_value": 188796.46496,
+                    }
+                }
+            },
+            "trading_plan": {"orders": []},
+        },
+    )
+
+    status = _build_formal_plan_status_for_as_of_date(
+        plan_root=tmp_path / "reports" / "trader_plans",
+        as_of_date="2026-07-08",
+    )
+
+    assert status["today_formal_plan_status_kind"] == "ready"
+    freshness = status["formal_plan_account_input_freshness"]
+    assert freshness["status"] == "fresh"
+    assert freshness["comparison_basis"] == "plan_generated_after_account_snapshot_mtime"
 
 
 def test_trading_plan_page_workflow_history_section_uses_warning_banner_for_recovered_today_plan() -> None:

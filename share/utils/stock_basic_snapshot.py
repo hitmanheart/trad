@@ -11,13 +11,14 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Protocol, cast
+from typing import Protocol, cast
 
 import pandas as pd
 
 from config.path_manager import PathManager
 
 _EMPTY_INDUSTRY_TOKENS = {"", "nan", "none", "null", "nat"}
+JsonDict = dict[str, object]
 
 
 class _PathManagerLike(Protocol):
@@ -59,7 +60,7 @@ def load_latest_stock_basic_snapshot(
     *,
     as_of_yyyymmdd: str,
     basic_dir: Path | None = None,
-) -> tuple[pd.DataFrame, dict[str, Any]]:
+) -> tuple[pd.DataFrame, JsonDict]:
     """加载最新可用的 stock_basic 快照。
 
     业务语义：
@@ -68,7 +69,7 @@ def load_latest_stock_basic_snapshot(
     - 行业字段统一清洗到 `unknown` 语义，避免 `NaN` 字符串混入"伪有效行业"。
     """
     d = basic_dir or (_path_manager().get_data_dir("raw") / "stock" / "basic")
-    diag: dict[str, Any] = {
+    diag: JsonDict = {
         "dir": str(d).replace("\\", "/"),
         "path": "",
         "status": "missing",

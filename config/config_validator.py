@@ -1,8 +1,8 @@
 import json
 import os
 import re
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
 
 from zinfra.exception_handlers import ExceptionHandlingStrategy, exception_handler
 from zinfra.logging.log_config import get_logger
@@ -36,7 +36,7 @@ class ConfigValidator:
         strategy=ExceptionHandlingStrategy.LOG_AND_CONTINUE,
         fallback_value=False,
     )
-    def validate_backtest_config(self, config: dict[str, Any]) -> bool:
+    def validate_backtest_config(self, config: Mapping[str, object]) -> bool:
         """专用于回测配置的轻量校验，匹配 backtest_config_template.json 结构。
         仅返回布尔值以兼容调用方。
 
@@ -70,10 +70,10 @@ class ConfigValidator:
 
         return True
 
-    def validate_all_configs(self, config: dict[str, Any]) -> tuple[bool, list[str]]:
+    def validate_all_configs(self, config: Mapping[str, object]) -> tuple[bool, list[str]]:
         # ... (other validation logic)
         return True, []
 
-    def save_config_version(self, config: dict[str, Any], author: str, message: str) -> None:
+    def save_config_version(self, config: Mapping[str, object], author: str, message: str) -> None:
         # ... (version saving logic)
         pass

@@ -6,19 +6,21 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+from collections.abc import Mapping
 
 from share.interfaces.i_model_artifact_store import IModelArtifactStore
 from share.utils.runtime_parse_utils import read_json_dict, safe_float
 
 logger = logging.getLogger(__name__)
 
+JsonDict = dict[str, object]
 
-def _dict_at(row: dict[str, Any] | None, key: str) -> dict[str, Any]:
-    if not isinstance(row, dict):
+
+def _dict_at(row: Mapping[str, object] | None, key: str) -> JsonDict:
+    if not isinstance(row, Mapping):
         return {}
     value = row.get(key)
-    return value if isinstance(value, dict) else {}
+    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _safe_float_value(value: object, default: float = 0.0) -> float:
@@ -33,7 +35,7 @@ def _safe_int_value(value: object, default: int = 0) -> int:
         return int(default)
 
 
-def _extract_manifest_payload(entry: dict[str, Any]) -> dict[str, Any] | None:
+def _extract_manifest_payload(entry: Mapping[str, object]) -> JsonDict | None:
     meta = _dict_at(entry, "metadata")
     manifest_path = str(meta.get("manifest_path") or "").strip()
     if not manifest_path:
@@ -41,17 +43,17 @@ def _extract_manifest_payload(entry: dict[str, Any]) -> dict[str, Any] | None:
     return read_json_dict(manifest_path)
 
 
-def _extract_signature(entry: dict[str, Any]) -> dict[str, Any]:
+def _extract_signature(entry: Mapping[str, object]) -> JsonDict:
     meta = _dict_at(entry, "metadata")
     manifest = _extract_manifest_payload(entry)
     manifest_meta = _dict_at(manifest, "metadata")
 
     signature = meta.get("model_compatibility_signature")
-    if isinstance(signature, dict) and signature:
+    if isinstance(signature, Mapping) and signature:
         return dict(signature)
 
     signature = manifest_meta.get("model_compatibility_signature")
-    if isinstance(signature, dict) and signature:
+    if isinstance(signature, Mapping) and signature:
         return dict(signature)
 
     return {
@@ -80,7 +82,7 @@ def _extract_signature(entry: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _extract_eval_summary(entry: dict[str, Any]) -> dict[str, Any]:
+def _extract_eval_summary(entry: Mapping[str, object]) -> JsonDict:
     meta = _dict_at(entry, "metadata")
     manifest = _extract_manifest_payload(entry)
     metrics = _dict_at(manifest, "metrics")
@@ -96,12 +98,12 @@ def _extract_eval_summary(entry: dict[str, Any]) -> dict[str, Any]:
     else:
         profitability_after_fee_est = (
             eval_metrics.get("profitability_after_fee_estimate")
-            if isinstance(eval_metrics.get("profitability_after_fee_estimate"), dict)
+            if isinstance(eval_metrics.get("profitability_after_fee_estimate"), Mapping)
             else {}
         )
         profitability_after_fee_est_value = (
             profitability_after_fee_est.get("realistic_with_min_commission")
-            if isinstance(profitability_after_fee_est, dict)
+            if isinstance(profitability_after_fee_est, Mapping)
             else None
         )
         if isinstance(profitability_after_fee_est_value, (int, float)):
@@ -126,7 +128,7 @@ def _extract_eval_summary(entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _compute_compare_score(
-    summary: dict[str, Any],
+    summary: Mapping[str, object],
     *,
     weights: dict[str, float] | None = None,
 ) -> float:
@@ -155,8 +157,8 @@ def _compute_compare_score(
     )
 
 
-def _signature_matches(candidate: dict[str, Any], required_signature: dict[str, Any] | None) -> bool:
-    if not isinstance(required_signature, dict) or not required_signature:
+def _signature_matches(candidate: Mapping[str, object], required_signature: Mapping[str, object] | None) -> bool:
+    if not isinstance(required_signature, Mapping) or not required_signature:
         return True
     for key, expected in required_signature.items():
         if expected in (None, "", [], {}):
@@ -189,17 +191,17 @@ def find_latest_rl_model(
         logger.debug("未找到 prefix=%s 的模型", prefix)
         return None
 
-    candidates: list[dict[str, Any]] = []
+    candidates: list[JsonDict] = []
     for m in models:
         if require_quality_gate:
             meta = m.get("metadata", {})
-            if isinstance(meta, dict):
+            if isinstance(meta, Mapping):
                 # 兼容历史产物：早期模型可能没有 quality_gate 字段。
                 # 规则：
                 # - 若明确存在 quality_gate.passed=False -> 过滤掉
                 # - 若缺失 quality_gate（或缺失 passed）-> 视为 legacy，允许候选进入
                 qg = meta.get("quality_gate")
-                if isinstance(qg, dict) and "passed" in qg and (not bool(qg.get("passed"))):
+                if isinstance(qg, Mapping) and "passed" in qg and (not bool(qg.get("passed"))):
                     continue
         candidates.append(m)
 
@@ -208,9 +210,9 @@ def find_latest_rl_model(
         return None
 
     # 按 as_of_date 降序排列，取最新（若缺失则从 model_id/artifact_id 中尽力解析日期）
-    def _sort_key(m: dict[str, Any]) -> str:
+    def _sort_key(m: Mapping[str, object]) -> str:
         meta = m.get("metadata", {})
-        if isinstance(meta, dict):
+        if isinstance(meta, Mapping):
             as_of = str(meta.get("as_of_date") or "")
             if as_of:
                 return as_of
@@ -233,11 +235,11 @@ def find_best_incumbent_model(
     store: IModelArtifactStore,
     trader_type: str,
     *,
-    required_signature: dict[str, Any] | None = None,
+    required_signature: Mapping[str, object] | None = None,
     require_quality_gate: bool = True,
     require_evidence_gate: bool = True,
     compare_score_weights: dict[str, float] | None = None,
-) -> dict[str, Any] | None:
+) -> JsonDict | None:
     """查找指定 trader 的最佳 incumbent 候选。
 
     语义：
@@ -251,7 +253,7 @@ def find_best_incumbent_model(
     if not models:
         return None
 
-    candidates: list[dict[str, Any]] = []
+    candidates: list[JsonDict] = []
     for entry in models:
         meta = _dict_at(entry, "metadata")
         summary = _extract_eval_summary(entry)
@@ -283,8 +285,8 @@ def find_best_incumbent_model(
     if not candidates:
         return None
 
-    def _sort_key(item: dict[str, Any]) -> tuple[float, str]:
-        return (float(item.get("compare_score") or 0.0), str(item.get("as_of_date") or ""))
+    def _sort_key(item: Mapping[str, object]) -> tuple[float, str]:
+        return (_safe_float_value(item.get("compare_score"), 0.0), str(item.get("as_of_date") or ""))
 
     candidates.sort(key=_sort_key, reverse=True)
     return dict(candidates[0])

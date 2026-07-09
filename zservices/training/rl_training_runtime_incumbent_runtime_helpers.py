@@ -6,9 +6,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, MutableMapping, Sequence
 from pathlib import Path
-from typing import Any, TypedDict, cast
+from typing import Protocol, TypedDict, cast
 
 from stable_baselines3 import A2C
 from stable_baselines3.common.base_class import BaseAlgorithm
@@ -51,6 +51,22 @@ _RL_RUNTIME_INCUMBENT_DIAGNOSTIC_EXCEPTIONS = (
 JsonDict = dict[str, object]
 
 
+class _TrainingRunManifestLike(Protocol):
+    metadata: JsonDict
+
+
+FallbackIncumbentGuardEvaluator = Callable[..., Mapping[str, object]]
+CompareIncumbentExclusionEvaluator = Callable[..., Mapping[str, object]]
+OptimizationContextBaselineRemover = Callable[..., Mapping[str, object]]
+OptimizationContextMetadataApplier = Callable[
+    [MutableMapping[str, object], Mapping[str, object]],
+    MutableMapping[str, object],
+]
+CompareFormulaPayloadBuilder = Callable[[Mapping[str, object]], Mapping[str, object]]
+TrainingBudgetMetadataBuilder = Callable[..., Mapping[str, object]]
+TrainingRunManifestWriter = Callable[..., None]
+
+
 class TrainingModeContext(TypedDict):
     meta: JsonDict
     optimization_context: JsonDict
@@ -67,6 +83,10 @@ class TrainingModeContext(TypedDict):
 
 def _dict_value(payload: Mapping[str, object], key: str) -> JsonDict:
     value = payload.get(key)
+    return dict(value) if isinstance(value, Mapping) else {}
+
+
+def _json_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
@@ -296,10 +316,10 @@ def resolve_training_mode_and_budget(
     *,
     tt: str,
     meta: JsonDict,
-    manifest: Any,
+    manifest: _TrainingRunManifestLike,
     run_dir: Path,
     smoke_mode: bool,
-    algo_cls: Any,
+    algo_cls: object,
     algo_cfg: Mapping[str, object],
     incumbent_candidate: Mapping[str, object] | None,
     incumbent_source: str,
@@ -319,13 +339,13 @@ def resolve_training_mode_and_budget(
     stage2_steps_requested: int,
     compare_cfg: Mapping[str, object],
     optimization_context: JsonDict,
-    evaluate_fallback_incumbent_continue_guard_fn: Any,
-    should_exclude_fallback_incumbent_from_compare_fn: Any,
-    remove_optimization_context_compare_baseline_fn: Any,
-    apply_optimization_context_metadata_fn: Any,
-    build_compare_formula_payload_fn: Any,
-    build_training_budget_effective_metadata_fn: Any,
-    write_training_run_manifest_fn: Any,
+    evaluate_fallback_incumbent_continue_guard_fn: FallbackIncumbentGuardEvaluator,
+    should_exclude_fallback_incumbent_from_compare_fn: CompareIncumbentExclusionEvaluator,
+    remove_optimization_context_compare_baseline_fn: OptimizationContextBaselineRemover,
+    apply_optimization_context_metadata_fn: OptimizationContextMetadataApplier,
+    build_compare_formula_payload_fn: CompareFormulaPayloadBuilder,
+    build_training_budget_effective_metadata_fn: TrainingBudgetMetadataBuilder,
+    write_training_run_manifest_fn: TrainingRunManifestWriter,
 ) -> TrainingModeContext:
     training_mode = "smoke_precheck" if bool(smoke_mode) else "scratch"
     parent_artifact_id: str | None = None
@@ -339,14 +359,18 @@ def resolve_training_mode_and_budget(
         "continue_stage1_scale": float(continue_stage1_scale),
         "continue_stage2_scale": float(continue_stage2_scale),
     }
-    fallback_incumbent_guard = evaluate_fallback_incumbent_continue_guard_fn(
-        meta=meta,
-        incumbent_source=str(incumbent_source),
-        disable_incumbent_continue=bool(disable_incumbent_continue),
+    fallback_incumbent_guard = _json_dict(
+        evaluate_fallback_incumbent_continue_guard_fn(
+            meta=meta,
+            incumbent_source=str(incumbent_source),
+            disable_incumbent_continue=bool(disable_incumbent_continue),
+        )
     )
-    compare_incumbent_guard = should_exclude_fallback_incumbent_from_compare_fn(
-        meta=meta,
-        incumbent_source=str(incumbent_source),
+    compare_incumbent_guard = _json_dict(
+        should_exclude_fallback_incumbent_from_compare_fn(
+            meta=meta,
+            incumbent_source=str(incumbent_source),
+        )
     )
     compare_incumbent_candidate = dict(incumbent_candidate) if isinstance(incumbent_candidate, Mapping) else None
     if bool((compare_incumbent_guard or {}).get("excluded")):
@@ -467,15 +491,17 @@ def resolve_training_mode_and_budget(
     meta["disable_incumbent_continue"] = bool(disable_incumbent_continue)
     meta["disable_incumbent_resolution"] = bool(disable_incumbent_resolution)
     meta["registry_write_enabled"] = bool(registry_write_enabled)
-    meta["training_budget_effective"] = build_training_budget_effective_metadata_fn(
-        training_mode=str(training_mode),
-        cold_start_stage1_steps=int(cold_start_stage1_steps),
-        cold_start_stage2_steps=int(cold_start_stage2_steps),
+    meta["training_budget_effective"] = _json_dict(
+        build_training_budget_effective_metadata_fn(
+            training_mode=str(training_mode),
+            cold_start_stage1_steps=int(cold_start_stage1_steps),
+            cold_start_stage2_steps=int(cold_start_stage2_steps),
         continue_stage1_scale=float(continue_stage1_scale),
         continue_stage2_scale=float(continue_stage2_scale),
         continue_lr_scale=float(continue_lr_scale),
-        shadow_reset_stage1_steps=int(shadow_reset_stage1_steps),
-        shadow_reset_stage2_steps=int(shadow_reset_stage2_steps),
+            shadow_reset_stage1_steps=int(shadow_reset_stage1_steps),
+            shadow_reset_stage2_steps=int(shadow_reset_stage2_steps),
+        )
     )
     meta["algo_cfg_effective"] = dict(algo_cfg_effective)
     early_stop_state: JsonDict = {

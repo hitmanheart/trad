@@ -10,7 +10,6 @@ from zinfra.logging import get_logger
 """
 
 import logging
-from typing import Any
 
 import streamlit as st
 
@@ -106,7 +105,7 @@ class StrategyConfigRenderer:
 
         return strategy_type, strategy_name
 
-    def _render_basic_params(self) -> dict[str, Any]:
+    def _render_basic_params(self) -> dict[str, object]:
         """Render basic parameters UI
 
         Returns:
@@ -171,7 +170,7 @@ class StrategyConfigRenderer:
 
         return params
 
-    def _render_advanced_params(self) -> dict[str, Any]:
+    def _render_advanced_params(self) -> dict[str, object]:
         """Render advanced parameters UI
 
         Returns:

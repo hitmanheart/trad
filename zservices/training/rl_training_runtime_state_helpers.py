@@ -6,13 +6,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from typing import Any, SupportsFloat, SupportsIndex
+from collections.abc import Callable, Mapping
+from datetime import date, datetime
+from typing import SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
 
 JsonDict = dict[str, object]
+SymbolEnvGetter = Callable[[str], object]
+StateCallback = Callable[..., object]
+SymbolBlockBuilder = Callable[..., np.ndarray]
+JsonPayloadBuilder = Callable[..., Mapping[str, object]]
+SymbolViewsCollector = Callable[..., list[JsonDict]]
+RiskPressureSummaryBuilder = Callable[[list[JsonDict]], Mapping[str, object]]
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -26,6 +33,17 @@ def _float_or_zero(value: object) -> float:
     raise TypeError(f"expected numeric state view value, got {type(value).__name__}")
 
 
+def _timestamp_or_none(value: object) -> pd.Timestamp | None:
+    if value is None:
+        return None
+    if not isinstance(value, (str, int, float, date, datetime, np.datetime64, pd.Timestamp)):
+        return None
+    try:
+        return pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def collect_state_symbol_views(
     *,
     current_step: int,
@@ -34,17 +52,17 @@ def collect_state_symbol_views(
     live_balance: float,
     seat_symbol_count: int,
     active_symbols: list[str],
-    get_total_portfolio_value_fn: Any,
-    get_or_create_symbol_env_fn: Any,
-    get_step_price_fn: Any,
-    get_step_date_fn: Any,
+    get_total_portfolio_value_fn: StateCallback,
+    get_or_create_symbol_env_fn: SymbolEnvGetter,
+    get_step_price_fn: StateCallback,
+    get_step_date_fn: StateCallback,
     positions: dict[str, float],
     avg_costs: dict[str, float],
-    extract_runtime_risk_meta_from_env_fn: Any,
-    get_sellable_shares_fn: Any,
-    risk_manager: Any,
-    resolve_symbol_risk_threshold_fn: Any,
-    resolve_risk_signal_fn: Any | None = None,
+    extract_runtime_risk_meta_from_env_fn: StateCallback,
+    get_sellable_shares_fn: StateCallback,
+    risk_manager: object,
+    resolve_symbol_risk_threshold_fn: StateCallback,
+    resolve_risk_signal_fn: StateCallback | None = None,
 ) -> list[JsonDict]:
     cache_key = (int(current_step), bool(for_trade))
     cached = step_symbol_views_cache.get(cache_key)
@@ -52,11 +70,11 @@ def collect_state_symbol_views(
         cached_balance, cached_views = cached
         if abs(float(cached_balance) - float(live_balance)) <= 1e-9:
             return [dict(view) for view in cached_views]
-    total_pv = get_total_portfolio_value_fn(current_step=int(current_step), for_trade=bool(for_trade))
+    total_pv = _float_or_zero(get_total_portfolio_value_fn(current_step=int(current_step), for_trade=bool(for_trade)))
     views: list[JsonDict] = []
     for sym in active_symbols[: int(seat_symbol_count)]:
         env = get_or_create_symbol_env_fn(sym)
-        current_price = get_step_price_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade))
+        current_price = _float_or_zero(get_step_price_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade)))
         current_date = get_step_date_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade))
         shares = float(positions.get(sym, 0.0) or 0.0)
         avg_cost = float(avg_costs.get(sym, 0.0) or 0.0)
@@ -72,9 +90,11 @@ def collect_state_symbol_views(
         risk_pressure_semantics = ""
         suppress_take_profit_pressure = False
         if shares > 0.0 and current_price > 0.0:
-            sellable_shares = get_sellable_shares_fn(
-                symbol=str(sym),
-                current_date=pd.Timestamp(current_date) if current_date is not None else None,
+            sellable_shares = _float_or_zero(
+                get_sellable_shares_fn(
+                    symbol=str(sym),
+                    current_date=_timestamp_or_none(current_date),
+                )
             )
             locked_shares = float(max(0.0, shares - sellable_shares))
         if shares > 0.0 and avg_cost > 0.0 and current_price > 0.0:
@@ -101,11 +121,13 @@ def collect_state_symbol_views(
                 signal = "hold"
             pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost))
             env_risk_params = _dict_or_empty(getattr(env, "risk_params", {}))
-            stop_loss_threshold = resolve_symbol_risk_threshold_fn(
-                symbol=str(sym),
-                env_risk_params=env_risk_params,
-                key="stop_loss_threshold",
-                default=0.06,
+            stop_loss_threshold = _float_or_zero(
+                resolve_symbol_risk_threshold_fn(
+                    symbol=str(sym),
+                    env_risk_params=env_risk_params,
+                    key="stop_loss_threshold",
+                    default=0.06,
+                )
             )
             if stop_loss_threshold > 0.0:
                 stop_loss_progress_ratio = float(
@@ -114,11 +136,13 @@ def collect_state_symbol_views(
             take_profit_threshold = (
                 0.0
                 if bool(suppress_take_profit_pressure)
-                else resolve_symbol_risk_threshold_fn(
-                    symbol=str(sym),
-                    env_risk_params=env_risk_params,
-                    key="take_profit_threshold",
-                    default=0.15,
+                else _float_or_zero(
+                    resolve_symbol_risk_threshold_fn(
+                        symbol=str(sym),
+                        env_risk_params=env_risk_params,
+                        key="take_profit_threshold",
+                        default=0.15,
+                    )
                 )
             )
             if take_profit_threshold > 0.0:
@@ -162,9 +186,9 @@ def build_state_vector(
     cash_balance: float,
     per_symbol_obs_dim: int,
     seat_symbol_count: int,
-    build_symbol_block_fn: Any,
-    build_live_risk_pressure_summary_from_symbol_views_fn: Any,
-    build_buy_side_risk_controls_fn: Any,
+    build_symbol_block_fn: SymbolBlockBuilder,
+    build_live_risk_pressure_summary_from_symbol_views_fn: RiskPressureSummaryBuilder,
+    build_buy_side_risk_controls_fn: JsonPayloadBuilder,
 ) -> np.ndarray:
     total_pv = _float_or_zero(symbol_views[0].get("total_portfolio_value")) if symbol_views else 0.0
     blocks: list[np.ndarray] = []
@@ -219,13 +243,16 @@ def build_state_vector(
         buy_request_count=int(seat_symbol_count),
     )
     stop_loss_pressure_ratio = float(
-        min(1.0, float(live_risk_pressure_summary.get("stop_loss_count") or 0) / float(max(1, seat_symbol_count)))
+        min(1.0, _float_or_zero(live_risk_pressure_summary.get("stop_loss_count")) / float(max(1, seat_symbol_count)))
     )
     take_profit_pressure_ratio = float(
-        min(1.0, float(live_risk_pressure_summary.get("take_profit_count") or 0) / float(max(1, seat_symbol_count)))
+        min(
+            1.0,
+            _float_or_zero(live_risk_pressure_summary.get("take_profit_count")) / float(max(1, seat_symbol_count)),
+        )
     )
     cash_reserve_hint_ratio = float(
-        min(1.0, max(0.0, float(live_buy_side_risk_controls.get("cash_reserve_ratio") or 0.0)))
+        min(1.0, max(0.0, _float_or_zero(live_buy_side_risk_controls.get("cash_reserve_ratio"))))
     )
     cash_reserve_surplus_ratio = float(max(0.0, min(1.0, cash_ratio - cash_reserve_hint_ratio)))
     cash_reserve_gap_ratio = float(max(0.0, min(1.0, cash_reserve_hint_ratio - cash_ratio)))
@@ -257,7 +284,7 @@ def build_holding_style_summary_from_symbol_views(
     preferred_holding_count_max: int | None,
     holding_count_penalty_coef: float,
     seat_symbol_count: int,
-    build_payload_fn: Any,
+    build_payload_fn: JsonPayloadBuilder,
 ) -> JsonDict:
     result = build_payload_fn(
         symbol_views=symbol_views,
@@ -273,8 +300,8 @@ def build_live_risk_pressure_summary(
     *,
     current_step: int,
     for_trade: bool,
-    collect_state_symbol_views_fn: Any,
-    build_live_risk_pressure_summary_from_symbol_views_fn: Any,
+    collect_state_symbol_views_fn: SymbolViewsCollector,
+    build_live_risk_pressure_summary_from_symbol_views_fn: RiskPressureSummaryBuilder,
 ) -> JsonDict:
     result = build_live_risk_pressure_summary_from_symbol_views_fn(
         collect_state_symbol_views_fn(

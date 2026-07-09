@@ -6,12 +6,13 @@ import json
 import threading
 import time
 from collections import defaultdict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import Any
 
 from zinfra.logging import get_logger
+
+JsonDict = dict[str, object]
 
 
 class MetricType(Enum):
@@ -29,7 +30,7 @@ class CacheMetric:
 
     name: str
     type: MetricType
-    value: Any
+    value: object
     timestamp: float = field(default_factory=time.time)
     tags: dict[str, str] = field(default_factory=dict)
     description: str = ""
@@ -74,9 +75,9 @@ class PerformanceSnapshot:
 
     timestamp: float
     cache_stats: dict[str, CacheStats]
-    system_metrics: dict[str, Any]
+    system_metrics: JsonDict
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self) -> JsonDict:
         """转换为字典"""
         return {
             "timestamp": self.timestamp,
@@ -152,7 +153,7 @@ class CacheMonitor:
         self._metric_collectors: dict[str, MetricCollector] = {}
 
         # 性能历史
-        self._performance_history: deque = deque(maxlen=1000)
+        self._performance_history: deque[PerformanceSnapshot] = deque(maxlen=1000)
 
         # 监控配置
         self._monitoring_enabled = True
@@ -165,10 +166,10 @@ class CacheMonitor:
             "high_memory_usage": 0.8,  # 内存使用率高于80%告警
             "slow_response": 1.0,  # 响应时间超过1秒告警
         }
-        self._alerts: list[dict[str, Any]] = []
+        self._alerts: list[JsonDict] = []
 
         # 自定义指标收集器
-        self._custom_collectors: dict[str, Callable] = {}
+        self._custom_collectors: dict[str, Callable[[], object]] = {}
 
         self.logger.info("缓存监控器初始化完成")
 
@@ -307,7 +308,7 @@ class CacheMonitor:
             self._alert_thresholds[alert_type] = threshold
             self.logger.info("设置告警阈值 %s = %s", alert_type, threshold)
 
-    def get_alerts(self, limit: int | None = None) -> list[dict[str, Any]]:
+    def get_alerts(self, limit: int | None = None) -> list[JsonDict]:
         """获取告警"""
         with self._lock:
             if limit:
@@ -319,7 +320,7 @@ class CacheMonitor:
         with self._lock:
             self._alerts.clear()
 
-    def register_custom_collector(self, name: str, collector: Callable) -> None:
+    def register_custom_collector(self, name: str, collector: Callable[[], object]) -> None:
         """注册自定义指标收集器"""
         with self._lock:
             self._custom_collectors[name] = collector
@@ -428,9 +429,9 @@ class CacheMonitor:
         if len(self._alerts) > 100:
             self._alerts = self._alerts[-50:]
 
-    def _collect_system_metrics(self) -> dict[str, Any]:
+    def _collect_system_metrics(self) -> JsonDict:
         """收集系统指标"""
-        metrics: dict[str, Any] = {
+        metrics: JsonDict = {
             "timestamp": time.time(),
             "total_caches": len(self._cache_stats),
             "monitoring_enabled": self._monitoring_enabled,
@@ -440,8 +441,8 @@ class CacheMonitor:
         for name, collector in self._custom_collectors.items():
             try:
                 custom_metrics = collector()
-                if isinstance(custom_metrics, dict):
-                    metrics[f"custom_{name}"] = custom_metrics
+                if isinstance(custom_metrics, Mapping):
+                    metrics[f"custom_{name}"] = dict(custom_metrics)
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning("自定义收集器 %s 执行失败: %s", name, e)
 

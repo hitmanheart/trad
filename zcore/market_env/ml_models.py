@@ -6,11 +6,12 @@
 import logging
 import pickle
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TypeAlias, cast
+from typing import TypeAlias, cast
 
 import numpy as np
 import torch
@@ -25,6 +26,7 @@ from share.types.market_environment_types import (
 )
 
 logger = logging.getLogger(__name__)
+JsonDict = dict[str, object]
 
 Scaler: TypeAlias = StandardScaler | RobustScaler
 MARKET_ENV_MODEL_RECOVERABLE_EXCEPTIONS = (
@@ -57,6 +59,15 @@ def _torch_pickle_cpu_map_location():
         yield
     finally:
         torch.serialization.default_restore_location = original_restore_location
+
+
+def _float_metric(metrics_data: Mapping[str, object], key: str) -> float:
+    value = metrics_data[key]
+    if isinstance(value, bool):
+        raise TypeError(f"metrics {key} must be numeric")
+    if isinstance(value, int | float):
+        return float(value)
+    raise TypeError(f"metrics {key} must be numeric")
 
 
 @dataclass
@@ -258,7 +269,7 @@ class IMarketEnvModel(ABC):
         """加载模型"""
 
     @abstractmethod
-    def get_model_info(self) -> dict[str, Any]:
+    def get_model_info(self) -> JsonDict:
         """获取模型信息"""
 
 
@@ -739,9 +750,9 @@ class KMeansTransformerModel(IMarketEnvModel):
             logger.error("模型加载失败: %s", e)
             raise
 
-    def get_model_info(self) -> dict[str, Any]:
+    def get_model_info(self) -> JsonDict:
         """获取模型信息"""
-        info = {
+        info: JsonDict = {
             "model_type": "KMeansTransformerModel",
             "version": self.config.model_version,
             "is_trained": self.is_trained,
@@ -768,13 +779,23 @@ class KMeansTransformerModel(IMarketEnvModel):
 
         return info
 
-    def _serialize_metrics(self, metrics: ModelMetrics) -> dict[str, Any]:
+    def _serialize_metrics(self, metrics: ModelMetrics) -> JsonDict:
         """序列化metrics对象"""
-        metrics_dict = asdict(metrics)
+        metrics_dict: JsonDict = dict(asdict(metrics))
         metrics_dict["timestamp"] = metrics.timestamp.isoformat()
         return metrics_dict
 
-    def _deserialize_metrics(self, metrics_data: dict[str, Any]) -> ModelMetrics:
+    def _deserialize_metrics(self, metrics_data: Mapping[str, object]) -> ModelMetrics:
         """反序列化metrics对象"""
-        metrics_data["timestamp"] = datetime.fromisoformat(metrics_data["timestamp"])
-        return ModelMetrics(**metrics_data)
+        timestamp_value = metrics_data["timestamp"]
+        if not isinstance(timestamp_value, str):
+            raise TypeError("metrics timestamp must be a string")
+        return ModelMetrics(
+            silhouette_score=_float_metric(metrics_data, "silhouette_score"),
+            calinski_harabasz_score=_float_metric(metrics_data, "calinski_harabasz_score"),
+            inertia=_float_metric(metrics_data, "inertia"),
+            transformer_loss=_float_metric(metrics_data, "transformer_loss"),
+            accuracy=_float_metric(metrics_data, "accuracy"),
+            training_time=_float_metric(metrics_data, "training_time"),
+            timestamp=datetime.fromisoformat(timestamp_value),
+        )

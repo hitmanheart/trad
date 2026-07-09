@@ -7,12 +7,13 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from statistics import mean
-from typing import Any, cast
+from typing import cast
 
 from share.contracts.reward_function_contracts import (
     IRewardFunction,
+    JsonDict,
     RewardCalculationContext,
     RewardFunctionConfig,
     RewardFunctionType,
@@ -48,7 +49,7 @@ class BaseRewardFunction(IRewardFunction):
         *,
         default_name: str,
         function_type: RewardFunctionType,
-        default_parameters: dict[str, Any] | None = None,
+        default_parameters: JsonDict | None = None,
     ) -> None:
         canonical_name = default_name or function_type.value
         default_parameters = default_parameters or {}
@@ -106,7 +107,7 @@ class BaseRewardFunction(IRewardFunction):
         converted_value = _as_float(value, default=math.nan)
         return [] if math.isnan(converted_value) else [converted_value]
 
-    def _get_metric(self, metrics: dict[str, Any], key: str, default: float = 0.0) -> float:
+    def _get_metric(self, metrics: Mapping[str, object], key: str, default: float = 0.0) -> float:
         return _as_float(metrics.get(key, default), default)
 
     def get_config(self) -> RewardFunctionConfig:
@@ -119,7 +120,7 @@ class SharpeRatioReward(BaseRewardFunction):
         config: RewardFunctionConfig | None = None,
         risk_free_rate: float | None = None,
     ) -> None:
-        params = {"risk_free_rate": 0.02 if risk_free_rate is None else risk_free_rate}
+        params: JsonDict = {"risk_free_rate": 0.02 if risk_free_rate is None else risk_free_rate}
         if isinstance(config, RewardFunctionConfig) and risk_free_rate is not None:
             config.parameters = config.parameters or {}
             config.parameters["risk_free_rate"] = risk_free_rate
@@ -176,7 +177,7 @@ class MaxDrawdownPenalty(BaseRewardFunction):
         config: RewardFunctionConfig | None = None,
         max_acceptable_drawdown: float | None = None,
     ) -> None:
-        params = {"max_acceptable_drawdown": 0.2}
+        params: JsonDict = {"max_acceptable_drawdown": 0.2}
         if max_acceptable_drawdown is not None:
             params["max_acceptable_drawdown"] = max_acceptable_drawdown
             if isinstance(config, RewardFunctionConfig):
@@ -196,7 +197,7 @@ class MaxDrawdownPenalty(BaseRewardFunction):
 
         metrics = context.performance_metrics or {}
         max_drawdown = abs(self._get_metric(metrics, "max_drawdown", 0.0))
-        limit = float((self.config.parameters or {}).get("max_acceptable_drawdown", 0.2))
+        limit = _as_float((self.config.parameters or {}).get("max_acceptable_drawdown", 0.2), 0.2)
 
         if limit <= 0:
             return 0.0
@@ -215,7 +216,7 @@ class RiskAdjustedReturnReward(BaseRewardFunction):
         config: RewardFunctionConfig | None = None,
         risk_penalty_factor: float | None = None,
     ) -> None:
-        params = {"risk_penalty_factor": 0.5}
+        params: JsonDict = {"risk_penalty_factor": 0.5}
         if risk_penalty_factor is not None:
             params["risk_penalty_factor"] = risk_penalty_factor
             if isinstance(config, RewardFunctionConfig):
@@ -236,7 +237,7 @@ class RiskAdjustedReturnReward(BaseRewardFunction):
         metrics = context.performance_metrics or {}
         returns = self._get_metric(metrics, "returns", 0.0)
         volatility = self._get_metric(metrics, "volatility", 0.0)
-        penalty = float((self.config.parameters or {}).get("risk_penalty_factor", 0.5))
+        penalty = _as_float((self.config.parameters or {}).get("risk_penalty_factor", 0.5), 0.5)
 
         adjusted = returns - (volatility * penalty)
         return float(adjusted)
@@ -300,7 +301,7 @@ class VolatilityPenaltyReward(BaseRewardFunction):
         config: RewardFunctionConfig | None = None,
         target_volatility: float | None = None,
     ) -> None:
-        params = {"target_volatility": 0.15}
+        params: JsonDict = {"target_volatility": 0.15}
         if target_volatility is not None:
             params["target_volatility"] = target_volatility
             if isinstance(config, RewardFunctionConfig):
@@ -320,7 +321,7 @@ class VolatilityPenaltyReward(BaseRewardFunction):
 
         metrics = context.performance_metrics or {}
         volatility = self._get_metric(metrics, "volatility", 0.0)
-        target = float((self.config.parameters or {}).get("target_volatility", 0.15))
+        target = _as_float((self.config.parameters or {}).get("target_volatility", 0.15), 0.15)
 
         if target <= 0:
             return 0.0
@@ -361,7 +362,7 @@ class SortinoRatioReward(BaseRewardFunction):
         config: RewardFunctionConfig | None = None,
         risk_free_rate: float | None = None,
     ) -> None:
-        params = {"risk_free_rate": 0.02 if risk_free_rate is None else risk_free_rate}
+        params: JsonDict = {"risk_free_rate": 0.02 if risk_free_rate is None else risk_free_rate}
         if isinstance(config, RewardFunctionConfig) and risk_free_rate is not None:
             config.parameters = config.parameters or {}
             config.parameters["risk_free_rate"] = risk_free_rate

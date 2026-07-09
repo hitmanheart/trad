@@ -1,5 +1,7 @@
 from abc import ABC, abstractmethod
-from typing import Any
+
+NewsItem = dict[str, object]
+NewsRows = list[NewsItem]
 
 
 class BaseNewsLoader(ABC):
@@ -10,8 +12,8 @@ class BaseNewsLoader(ABC):
         self,
         start_date: str | None = None,
         end_date: str | None = None,
-        **kwargs: Any,
-    ) -> list[dict[str, Any]]:
+        **kwargs: object,
+    ) -> NewsRows:
         """获取最新的新闻数据。
 
         :param start_date: 开始日期，格式 YYYY-MM-DD HH:MM:SS。

@@ -13,7 +13,7 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, NotRequired, SupportsFloat, SupportsIndex, TypedDict
+from typing import Callable, NotRequired, SupportsFloat, SupportsIndex, TypedDict
 
 import pandas as pd
 
@@ -2781,7 +2781,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         self.fail_fast = fail_fast
         self.logger.info(f"Error handling mode: {'fail-fast' if fail_fast else 'tolerant'}")
 
-    def get_config_value(self, key: str, default: Any = None) -> Any:
+    def get_config_value(self, key: str, default: object | None = None) -> object:
         """获取配置值
 
         Args:

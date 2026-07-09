@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 
 import pytest
 
@@ -15,6 +16,12 @@ from zinfra.exception_handlers import (
     ExceptionRecoveryManager,
 )
 from zinfra.exceptions import TimeoutError as ZinfraTimeoutError, ValidationError
+
+
+def _mapping_value(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = payload[key]
+    assert isinstance(value, Mapping)
+    return value
 
 
 def test_strategy_values_and_completeness() -> None:
@@ -66,9 +73,10 @@ def test_handler_returns_standard_error_payload() -> None:
     result = handler.handle(ValueError("test error"), {"operation": "unit_test"})
 
     assert result["success"] is False
-    assert result["error"]["code"] == "INTERNAL_ERROR"
-    assert result["error"]["message"] == "内部服务器错误"
-    assert result["error"]["context"] == {"operation": "unit_test"}
+    error = _mapping_value(result, "error")
+    assert error["code"] == "INTERNAL_ERROR"
+    assert error["message"] == "内部服务器错误"
+    assert error["context"] == {"operation": "unit_test"}
 
 
 def test_wrap_function_returns_error_payload_for_annotated_function() -> None:
@@ -82,7 +90,8 @@ def test_wrap_function_returns_error_payload_for_annotated_function() -> None:
     result = wrapped()
 
     assert result["success"] is False
-    assert result["error"]["code"] == "INTERNAL_ERROR"
+    error = _mapping_value(result, "error")
+    assert error["code"] == "INTERNAL_ERROR"
 
 
 def test_wrap_function_reraises_without_return_annotation() -> None:
@@ -139,7 +148,8 @@ def test_exception_with_custom_attributes() -> None:
     result = handler.handle(custom_exception)
 
     assert result["success"] is False
-    assert result["error"]["code"] == "INTERNAL_ERROR"
+    error = _mapping_value(result, "error")
+    assert error["code"] == "INTERNAL_ERROR"
 
 
 def test_exception_context_default_timestamp_is_current() -> None:
