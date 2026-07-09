@@ -107,9 +107,9 @@ def _update_mongodb_task_status(
     if not mongodb_task_id:
         return
     try:
-        from zservices.jobs.task_queue_manager import get_task_queue_manager
+        from zservices.jobs.task_queue_manager import resolve_task_queue_manager
 
-        task_manager = get_task_queue_manager()
+        task_manager = resolve_task_queue_manager()
         task_manager.update_task_status(
             task_id=mongodb_task_id,
             status=status,

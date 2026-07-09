@@ -19,6 +19,7 @@ import json
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from enum import Enum
+from typing import Protocol, cast
 from zservices.trading.calendar_service import get_calendar_service
 
 from zinfra.persistence.baseline_result_cache import BaselineResultCache
@@ -659,6 +660,19 @@ class DataBaselineService:
         self.clear_baseline_caches()
         self.logger.info("数据基准服务缓存已清空")
 
+
+class DataBaselineServiceLike(Protocol):
+    def get_baseline(
+        self,
+        data_type: DataType,
+        years: int = 3,
+        include_delisted: bool = False,
+        include_suspended: bool = True,
+        trace_id: str | None = None,
+    ) -> DataBaseline:
+        ...
+
+
 _data_baseline_service: DataBaselineService | None = None
 
 
@@ -676,3 +690,23 @@ def set_data_baseline_service(service: DataBaselineService | None) -> None:
     global _data_baseline_service
 
     _data_baseline_service = service
+
+
+def resolve_data_baseline_service(
+    data_baseline_service: DataBaselineServiceLike | None = None,
+    *,
+    owner: object | None = None,
+) -> DataBaselineServiceLike:
+    """Resolve data-baseline service: injected, owner, then legacy singleton getter."""
+    if data_baseline_service is not None:
+        return data_baseline_service
+
+    if owner is not None:
+        injected = getattr(owner, "data_baseline_service", None)
+        if injected is not None:
+            return cast(DataBaselineServiceLike, injected)
+        injected_private = getattr(owner, "_data_baseline_service", None)
+        if injected_private is not None:
+            return cast(DataBaselineServiceLike, injected_private)
+
+    return get_data_baseline_service()

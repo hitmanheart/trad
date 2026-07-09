@@ -1,5 +1,6 @@
 import unittest
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
@@ -11,6 +12,7 @@ from zservices.data.data_baseline_service import (
     DataBaselineService,
     StockStatus,
     get_data_baseline_service,
+    resolve_data_baseline_service,
     set_data_baseline_service,
 )
 
@@ -33,6 +35,40 @@ class TestDataBaselineService(unittest.TestCase):
         set_data_baseline_service(custom_service)
         service3 = get_data_baseline_service()
         assert service3 is custom_service
+
+    def test_resolve_data_baseline_service_prefers_explicit_service(self) -> None:
+        """Resolver uses explicit injection before owner/global fallback."""
+        explicit_service = Mock()
+        owner_service = Mock()
+        owner = SimpleNamespace(data_baseline_service=owner_service)
+
+        resolved = resolve_data_baseline_service(explicit_service, owner=owner)
+
+        assert resolved is explicit_service
+
+    def test_resolve_data_baseline_service_uses_owner_public_service(self) -> None:
+        """Resolver can read owner-level public injection."""
+        owner_service = Mock()
+        owner = SimpleNamespace(data_baseline_service=owner_service)
+
+        resolved = resolve_data_baseline_service(owner=owner)
+
+        assert resolved is owner_service
+
+    def test_resolve_data_baseline_service_uses_owner_private_service(self) -> None:
+        """Resolver can read legacy private owner injection."""
+        owner_service = Mock()
+        owner = SimpleNamespace(_data_baseline_service=owner_service)
+
+        resolved = resolve_data_baseline_service(owner=owner)
+
+        assert resolved is owner_service
+
+    def test_resolve_data_baseline_service_falls_back_to_global_service(self) -> None:
+        """Resolver keeps legacy singleton behavior when no injection exists."""
+        resolved = resolve_data_baseline_service()
+
+        assert resolved is get_data_baseline_service()
 
     def test_baseline_payload_and_summary_are_json_like(self) -> None:
         """Baseline to_dict and summary keep stable JSON-like payload."""

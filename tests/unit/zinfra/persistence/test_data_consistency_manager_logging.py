@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import get_type_hints
+from unittest.mock import Mock
 
 import pytest
 
@@ -18,6 +20,8 @@ from zinfra.persistence.data_consistency_manager import (
     DataStandard,
     DataType,
     JsonDict,
+    get_data_consistency_manager,
+    resolve_data_consistency_manager,
 )
 
 
@@ -66,3 +70,37 @@ def test_data_consistency_report_keeps_detail_payload() -> None:
         "consistency_level": "standard",
         "validation_rules_count": 1,
     }
+
+
+def test_resolve_data_consistency_manager_prefers_explicit_manager() -> None:
+    explicit_manager = Mock()
+    owner_manager = Mock()
+    owner = SimpleNamespace(data_consistency_manager=owner_manager)
+
+    resolved = resolve_data_consistency_manager(explicit_manager, owner=owner)
+
+    assert resolved is explicit_manager
+
+
+def test_resolve_data_consistency_manager_uses_owner_public_manager() -> None:
+    owner_manager = Mock()
+    owner = SimpleNamespace(data_consistency_manager=owner_manager)
+
+    resolved = resolve_data_consistency_manager(owner=owner)
+
+    assert resolved is owner_manager
+
+
+def test_resolve_data_consistency_manager_uses_owner_private_manager() -> None:
+    owner_manager = Mock()
+    owner = SimpleNamespace(_data_consistency_manager=owner_manager)
+
+    resolved = resolve_data_consistency_manager(owner=owner)
+
+    assert resolved is owner_manager
+
+
+def test_resolve_data_consistency_manager_falls_back_to_global_manager() -> None:
+    resolved = resolve_data_consistency_manager()
+
+    assert resolved is get_data_consistency_manager()

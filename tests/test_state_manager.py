@@ -128,15 +128,6 @@ class TestStateManager:
     def _reset_known_singletons(self, reset_list: list[str]) -> None:
         """Reset known system singletons"""
         try:
-            # Reset AppConfig global instance
-            from zinfra.app_config import reset_app
-
-            reset_app()
-            reset_list.append("AppConfig")
-        except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
-            self.logger.debug("Failed to reset AppConfig: %s", e)
-
-        try:
             # Reset lazy unified config cache without loading config files.
             import config.unified_config_v2 as unified_config
 

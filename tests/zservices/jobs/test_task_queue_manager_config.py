@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import pytest
 
 
@@ -31,6 +34,7 @@ def test_task_queue_manager_uses_explicit_args(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setenv("TRAD_MONGO_DB_NAME", "env_db")
 
     mgr = tqm.TaskQueueManager(mongo_uri="mongodb://explicit:27017", db_name="explicit_db")
+    assert isinstance(mgr.client, _FakeClient)
     assert mgr.client.uri == "mongodb://explicit:27017"
     assert mgr.db is mgr.client["explicit_db"]
 
@@ -43,6 +47,7 @@ def test_task_queue_manager_uses_env_vars(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("TRAD_MONGO_DB_NAME", "env_db")
 
     mgr = tqm.TaskQueueManager()
+    assert isinstance(mgr.client, _FakeClient)
     assert mgr.client.uri == "mongodb://env:27017"
     assert mgr.db is mgr.client["env_db"]
 
@@ -75,5 +80,51 @@ def test_task_queue_manager_can_fall_back_to_unified_config(
     )
 
     mgr = tqm.TaskQueueManager()
+    assert isinstance(mgr.client, _FakeClient)
     assert mgr.client.uri == "mongodb://mongo:27017"
     assert mgr.db is mgr.client["trad_db"]
+
+
+def test_resolve_task_queue_manager_prefers_explicit_manager() -> None:
+    from zservices.jobs.task_queue_manager import resolve_task_queue_manager
+
+    explicit_manager = Mock()
+    owner_manager = Mock()
+    owner = SimpleNamespace(task_queue_manager=owner_manager)
+
+    resolved = resolve_task_queue_manager(explicit_manager, owner=owner)
+
+    assert resolved is explicit_manager
+
+
+def test_resolve_task_queue_manager_uses_owner_public_manager() -> None:
+    from zservices.jobs.task_queue_manager import resolve_task_queue_manager
+
+    owner_manager = Mock()
+    owner = SimpleNamespace(task_queue_manager=owner_manager)
+
+    resolved = resolve_task_queue_manager(owner=owner)
+
+    assert resolved is owner_manager
+
+
+def test_resolve_task_queue_manager_uses_legacy_owner_task_manager() -> None:
+    from zservices.jobs.task_queue_manager import resolve_task_queue_manager
+
+    owner_manager = Mock()
+    owner = SimpleNamespace(task_manager=owner_manager)
+
+    resolved = resolve_task_queue_manager(owner=owner)
+
+    assert resolved is owner_manager
+
+
+def test_resolve_task_queue_manager_uses_owner_private_manager() -> None:
+    from zservices.jobs.task_queue_manager import resolve_task_queue_manager
+
+    owner_manager = Mock()
+    owner = SimpleNamespace(_task_queue_manager=owner_manager)
+
+    resolved = resolve_task_queue_manager(owner=owner)
+
+    assert resolved is owner_manager

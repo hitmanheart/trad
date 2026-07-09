@@ -26,7 +26,7 @@ class ServiceBootstrap:
         self._register_business_services()
         self._register_system_services()
         self._register_ui_services()
-        # 新增：注册从app_config迁移的服务
+        # 注册迁移后的核心服务
         self._register_migrated_services()
         # 新增：注册增强训练服务
         self._register_enhanced_training_services()
@@ -52,7 +52,7 @@ class ServiceBootstrap:
             pass
 
     def register_migrated_services(self) -> None:
-        """Register services migrated from AppConfig without running full bootstrap."""
+        """Register migrated services without running full bootstrap."""
         self._register_migrated_services()
 
     def _register_config_services(self) -> None:
@@ -207,7 +207,7 @@ class ServiceBootstrap:
         # 这里不再重复写同一批 IData* 占位，避免同文件双注册带来维护噪音和误判。
 
     def _register_migrated_services(self) -> None:
-        """注册从app_config迁移的服务
+        """注册迁移后的核心服务
         使用Share层抽象接口注册服务，避免循环依赖。
         所有服务都通过接口抽象进行注册，具体实现由各层提供。
         """
@@ -242,7 +242,7 @@ class ServiceBootstrap:
 
             # 注册指标计算器接口（占位符，由zservices层提供实现）
             try:
-                # 若上游（如 AppConfig/组合根）已注册真实实现，则不覆盖，避免把可用实现误替换为 None。
+                # 若上游组合根已注册真实实现，则不覆盖，避免把可用实现误替换为 None。
                 is_registered = getattr(self.container, "is_registered", None)
                 already = False
                 if callable(is_registered):

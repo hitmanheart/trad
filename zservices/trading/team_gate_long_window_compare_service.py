@@ -280,7 +280,7 @@ def _build_selection_runner_context(
 ) -> _SelectionRunnerContext:
     from config import get_config_value
     from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
-    from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+    from zinfra.persistence.unified_data_manager_factory import resolve_unified_data_manager_factory
     from zservices.data.unified_symbol_service import UnifiedSymbolService
 
     symbol_service = UnifiedSymbolService()
@@ -294,7 +294,7 @@ def _build_selection_runner_context(
     res = symbol_service.get_stock_symbols(cfg)
     universe = [str(x) for x in list(res.symbols or []) if str(x).strip()]
 
-    dm_factory = get_unified_data_manager_factory()
+    dm_factory = resolve_unified_data_manager_factory()
     data_manager = dm_factory.get_instance(source="local")
 
     stock_pool = None

@@ -6,14 +6,13 @@
 
 from __future__ import annotations
 
+import ast
 from collections import Counter
 from pathlib import Path
 
 SCAN_ROOTS = ("zinfra", "zservices", "zcore", "strategies")
 
 ALLOWED_GLOBAL_DECLARATIONS: list[tuple[str, str]] = [
-    ("zinfra/app_config.py", "_app_config"),
-    ("zinfra/app_config.py", "_app_config"),
     ("zinfra/config/config_validator.py", "_global_config_validator"),
     ("zinfra/config/config_validator.py", "_global_config_validator"),
     ("zinfra/config/config_validator.py", "_global_config_validator"),
@@ -94,6 +93,18 @@ def test_web_performance_production_code_uses_di_lifecycle_not_legacy_di_singlet
     assert offenders == []
 
 
+def _imports_name_from_module(source: str, *, module: str, name: str) -> bool:
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        if node.module != module:
+            continue
+        if any(alias.name == name for alias in node.names):
+            return True
+    return False
+
+
 def test_stock_pool_factory_global_getter_stays_behind_central_resolver() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     offenders: list[str] = []
@@ -102,6 +113,137 @@ def test_stock_pool_factory_global_getter_stays_behind_central_resolver() -> Non
             relpath = path.relative_to(repo_root).as_posix()
             source = path.read_text(encoding="utf-8", errors="ignore")
             if "get_stock_pool_manager_factory" in source:
+                offenders.append(relpath)
+
+    assert offenders == []
+
+
+def test_unified_data_manager_factory_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zinfra/persistence/__init__.py",
+        "zinfra/persistence/unified_data_manager_factory.py",
+    }
+    for root_name in ("trad_data", "zinfra", "zservices", "zcore", "strategies", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if "get_unified_data_manager_factory" in source:
+                offenders.append(relpath)
+
+    assert offenders == []
+
+
+def test_model_persistence_factory_class_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zinfra/persistence/model_persistence_factory.py",
+    }
+    for root_name in ("zinfra", "zservices", "zcore", "strategies", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if "ModelPersistenceFactory" in source:
+                offenders.append(relpath)
+
+    assert offenders == []
+
+
+def test_data_loader_factory_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zinfra/persistence/data_loader_factory.py",
+    }
+    for root_name in ("zinfra", "zservices", "zcore", "strategies", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if "get_data_loader_factory" in source:
+                offenders.append(relpath)
+
+    assert offenders == []
+
+
+def test_data_consistency_manager_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zinfra/persistence/data_consistency_manager.py",
+    }
+    for root_name in ("zinfra", "zservices", "zcore", "strategies", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if "get_data_consistency_manager" in source:
+                offenders.append(relpath)
+
+    assert offenders == []
+
+
+def test_persistence_cache_strategy_manager_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zinfra/persistence/cache_strategy_manager.py",
+    }
+    for root_name in ("zinfra", "zservices", "zcore", "strategies", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if _imports_name_from_module(
+                source,
+                module="zinfra.persistence.cache_strategy_manager",
+                name="get_cache_strategy_manager",
+            ):
+                offenders.append(relpath)
+
+    assert offenders == []
+
+
+def test_data_baseline_service_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zservices/data/data_baseline_service.py",
+    }
+    for root_name in ("zinfra", "zservices", "zcore", "strategies", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if "get_data_baseline_service" in source:
+                offenders.append(relpath)
+
+    assert offenders == []
+
+
+def test_task_queue_manager_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zservices/jobs/task_queue_manager.py",
+    }
+    for root_name in ("zinfra", "zservices", "zcore", "strategies", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if "from zservices.jobs.task_queue_manager import get_task_queue_manager" in source:
                 offenders.append(relpath)
 
     assert offenders == []

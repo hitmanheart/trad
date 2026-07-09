@@ -80,6 +80,27 @@ class _MongoClientLike(Protocol):
     def close(self) -> None: ...
 
 
+class TaskQueueManagerLike(Protocol):
+    def add_task(self, task_type: str, **metadata: object) -> str: ...
+
+    def update_task_status(
+        self,
+        task_id: str,
+        status: str,
+        progress: int | None = None,
+        current_step: str | None = None,
+        error: str | None = None,
+    ) -> bool: ...
+
+    def get_task_counts(self) -> dict[str, int]: ...
+
+    def get_task(self, task_id: str) -> JsonDict | None: ...
+
+    def get_running_tasks(self) -> JsonRows: ...
+
+    def stop(self) -> None: ...
+
+
 def _json_dict(raw: object) -> JsonDict:
     if not isinstance(raw, Mapping):
         return {}
@@ -403,3 +424,26 @@ def get_task_queue_manager() -> TaskQueueManager:
         TaskQueueManager实例
     """
     return TaskQueueManager()
+
+
+def resolve_task_queue_manager(
+    task_queue_manager: TaskQueueManagerLike | None = None,
+    *,
+    owner: object | None = None,
+) -> TaskQueueManagerLike:
+    """Resolve task-queue manager: injected, owner, then legacy singleton getter."""
+    if task_queue_manager is not None:
+        return task_queue_manager
+
+    if owner is not None:
+        injected = getattr(owner, "task_queue_manager", None)
+        if injected is not None:
+            return cast(TaskQueueManagerLike, injected)
+        legacy_task_manager = getattr(owner, "task_manager", None)
+        if legacy_task_manager is not None:
+            return cast(TaskQueueManagerLike, legacy_task_manager)
+        injected_private = getattr(owner, "_task_queue_manager", None)
+        if injected_private is not None:
+            return cast(TaskQueueManagerLike, injected_private)
+
+    return get_task_queue_manager()

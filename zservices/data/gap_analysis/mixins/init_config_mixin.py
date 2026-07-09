@@ -16,12 +16,12 @@ from zservices.trading.calendar_service import CalendarSource, get_calendar_serv
 
 from share.types import DataType as GapDataType
 from zinfra.exceptions import BusinessLogicError
-from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
-from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+from zinfra.persistence.data_consistency_manager import resolve_data_consistency_manager
+from zinfra.persistence.cache_strategy_manager import resolve_cache_strategy_manager
 
 from zservices.data.data_baseline_service import (
-    DataBaselineService,
-    get_data_baseline_service,
+    DataBaselineServiceLike,
+    resolve_data_baseline_service,
 )
 from zservices.data.gap_analysis.audit import audit_logger
 from zservices.data.gap_analysis.defaults import (
@@ -34,7 +34,7 @@ from zservices.data.gap_analysis.types import JsonDict
 
 class GapAnalysisInitConfigMixin:
     universe_resolver: UniverseResolver | None
-    data_baseline_service: DataBaselineService | None
+    data_baseline_service: DataBaselineServiceLike | None
     data_consistency_manager: object | None
     cache_manager: object | None
     metadata_manager: object | None
@@ -117,7 +117,7 @@ class GapAnalysisInitConfigMixin:
 
             # 数据基线服务
             try:
-                self.data_baseline_service = get_data_baseline_service()
+                self.data_baseline_service = resolve_data_baseline_service(owner=self)
                 self.logger.info("✅ DataBaselineService初始化成功")
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"DataBaselineService初始化失败: {e}")
@@ -125,7 +125,7 @@ class GapAnalysisInitConfigMixin:
 
             # 数据一致性管理器
             try:
-                self.data_consistency_manager = get_data_consistency_manager()
+                self.data_consistency_manager = resolve_data_consistency_manager(owner=self)
                 self.logger.info("✅ DataConsistencyManager初始化成功")
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:
                 self.logger.warning(f"DataConsistencyManager初始化失败: {e}")
@@ -133,7 +133,7 @@ class GapAnalysisInitConfigMixin:
 
             # 缓存管理器
             try:
-                cache_strategy_manager = get_cache_strategy_manager()
+                cache_strategy_manager = resolve_cache_strategy_manager(owner=self)
                 self.cache_manager = cache_strategy_manager.get_cache_manager("data")
                 self.logger.info("✅ CacheManager初始化成功")
             except (RuntimeError, TypeError, ValueError, AttributeError) as e:

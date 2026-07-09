@@ -71,7 +71,7 @@ def test_create_data_loader_logs_selected_source() -> None:
             return_value=SimpleNamespace(source_priority={"stock_basic": ["akshare", "tushare"]}),
         ),
         patch(
-            "trad_data.stock_pool_factory.get_unified_data_manager_factory",
+            "trad_data.stock_pool_factory.resolve_unified_data_manager_factory",
             return_value=Mock(get_instance=Mock(return_value=manager)),
         ),
     ):
@@ -96,7 +96,7 @@ def test_create_data_loader_logs_warning_and_falls_back_on_config_error() -> Non
     with (
         patch("trad_data.stock_pool_factory.get_data_source_config", side_effect=error),
         patch(
-            "trad_data.stock_pool_factory.get_unified_data_manager_factory",
+            "trad_data.stock_pool_factory.resolve_unified_data_manager_factory",
             return_value=Mock(get_instance=Mock(return_value=manager)),
         ) as mock_factory_getter,
     ):

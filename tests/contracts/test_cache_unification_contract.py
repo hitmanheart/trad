@@ -14,7 +14,7 @@ from __future__ import annotations
 import pytest
 
 from share.interfaces.i_cache_manager import ICacheManager
-from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+from zinfra.persistence.cache_strategy_manager import resolve_cache_strategy_manager
 from zinfra.persistence.unified_data_manager import UnifiedDataManager
 
 
@@ -22,7 +22,7 @@ class TestCacheUnificationContract:
     """缓存统一契约测试（migration 结束后仍保留为稳定契约守门）。"""
 
     def setup_method(self) -> None:
-        self.cache_manager = get_cache_strategy_manager()
+        self.cache_manager = resolve_cache_strategy_manager()
 
         # 清理所有缓存，确保测试隔离（失败不影响其余断言）
         try:
@@ -63,6 +63,6 @@ class TestCacheUnificationContract:
 def test_cache_managers_are_icachemanager(cache_name: str) -> None:
     """所有命名 cache manager 都必须遵守 ICacheManager（契约优先）。"""
 
-    mgr = get_cache_strategy_manager().get_cache_manager(cache_name)
+    mgr = resolve_cache_strategy_manager().get_cache_manager(cache_name)
     assert mgr is not None
     assert isinstance(mgr, ICacheManager)

@@ -10,6 +10,7 @@ from zinfra.logging import get_logger
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
+from typing import Protocol, cast
 
 from config.data_validation_config import get_validation_config
 from zservices.data.core.metadata_manager import MetadataManager
@@ -23,6 +24,26 @@ from share.types import DataType
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+
+class DataStatusCacheLike(Protocol):
+    def get(self, key: str, default: object = None) -> object:
+        ...
+
+    def set(self, key: str, value: object, ttl: int | None = None) -> bool:
+        ...
+
+    def delete(self, key: str) -> bool:
+        ...
+
+    def clear(self, pattern: str | None = None) -> int:
+        ...
+
+    def get_keys(self) -> list[str]:
+        ...
+
+    def get_stats(self) -> dict[str, object]:
+        ...
 
 
 def _json_dict(raw: object) -> JsonDict:
@@ -44,6 +65,35 @@ def _int_value(value: object, default: int = 0) -> int:
     except (TypeError, ValueError, OverflowError):
         return default
     return default
+
+
+def _float_value(value: object, default: float = 0.0) -> float:
+    try:
+        if isinstance(value, (str, bytes, bytearray, int, float)):
+            return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+    return default
+
+
+def resolve_data_status_cache_manager(
+    cache_manager: DataStatusCacheLike | None = None,
+) -> DataStatusCacheLike | None:
+    """Resolve the read-side data-status cache without binding callers to globals."""
+    if cache_manager is not None:
+        return cache_manager
+
+    try:
+        from zinfra.persistence.cache_strategy_manager import resolve_cache_strategy_manager
+
+        strategy_manager = resolve_cache_strategy_manager()
+        strategy_manager.get_strategy("data_status")
+        resolved_cache = strategy_manager.get_cache_manager("data_status")
+        if resolved_cache is None:
+            return None
+        return cast(DataStatusCacheLike, resolved_cache)
+    except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
+        return None
 
 
 @dataclass
@@ -233,26 +283,17 @@ class UnifiedDataStatusService:
 
         return converted_gaps
 
-    def __init__(self, gap_analysis_service=None):
+    def __init__(
+        self,
+        gap_analysis_service=None,
+        cache_manager: DataStatusCacheLike | None = None,
+    ):
         self.logger = get_logger(__name__)
         # 使用传入的GapAnalysisService或获取单例实例
         self.gap_analysis_service = gap_analysis_service or get_gap_analysis_service()
         # Read-side SSOT: unified metadata only（B2：不再支持 legacy 扫描器）。
         self.metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata")
-        # 使用统一缓存策略管理器
-        try:
-            from zinfra.web_performance.unified_cache_engine.cache_strategy_manager import (
-                get_cache_strategy_manager,
-            )
-            cache_strategy_manager = get_cache_strategy_manager()
-            # 安全地尝试获取缓存管理器，如果方法不存在则设为None
-            get_cache_manager = getattr(cache_strategy_manager, 'get_cache_manager', None)
-            if get_cache_manager:
-                self.cache_manager = get_cache_manager("data_status")
-            else:
-                self.cache_manager = None
-        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
-            self.cache_manager = None
+        self.cache_manager = resolve_data_status_cache_manager(cache_manager)
         self.logger.info("统一数据状态服务初始化完成")
 
     def _get_file_count_and_latest_date(
@@ -393,14 +434,12 @@ class UnifiedDataStatusService:
             if trade_time and (latest_trade_time is None or trade_time > latest_trade_time):
                 latest_trade_time = trade_time
 
-            try:
-                bars_per_day_min_values.append(int(meta["bars_per_day_min"]))
-            except (KeyError, TypeError, ValueError, OverflowError):
-                pass
-            try:
-                bars_per_day_median_values.append(float(meta["bars_per_day_median"]))
-            except (KeyError, TypeError, ValueError, OverflowError):
-                pass
+            bars_per_day_min = meta.get("bars_per_day_min")
+            if bars_per_day_min is not None:
+                bars_per_day_min_values.append(_int_value(bars_per_day_min))
+            bars_per_day_median = meta.get("bars_per_day_median")
+            if bars_per_day_median is not None:
+                bars_per_day_median_values.append(_float_value(bars_per_day_median))
 
             time_grid_version = str(meta.get("time_grid_version") or "").strip()
             if time_grid_version:
@@ -534,23 +573,10 @@ class UnifiedDataStatusService:
         # 检查缓存
         if use_cache and self.cache_manager:
             cached_result = self.cache_manager.get(cache_key)
-            if cached_result is not None:
+            if isinstance(cached_result, DataStatusInfo):
                 self.logger.debug(f"使用缓存的状态结果: {data_type}")
-                # 返回缓存的状态信息，但更新GapAnalysisResult
-                # 将DataGapInfo对象转换为字典格式
-                gaps_dict: JsonRows = []
-                for gap_info in cached_result.gaps:
-                    gaps_dict.append(
-                        {
-                            "symbol": gap_info.symbol,
-                            "start_date": gap_info.start_date,
-                            "end_date": gap_info.end_date,
-                            "missing_days": gap_info.missing_days,
-                            "priority": gap_info.priority,
-                        }
-                    )
                 return GapAnalysisResult(
-                    gaps=gaps_dict,
+                    gaps=self.convert_gaps_to_ui_format(cached_result.gaps),
                     status_info=cached_result,
                     analysis_time=cached_result.last_check_time or datetime.now(),
                     trace_id=trace_id,
@@ -698,7 +724,7 @@ class UnifiedDataStatusService:
         # 检查缓存
         if use_cache and self.cache_manager:
             cached_status = self.cache_manager.get(cache_key)
-            if cached_status is not None:
+            if isinstance(cached_status, DataStatusInfo):
                 self.logger.debug(f"使用缓存的状态信息: {data_type}")
                 return cached_status
 
@@ -1127,7 +1153,7 @@ class UnifiedDataStatusService:
             if data_type:
                 # 清除指定数据类型的缓存
                 keys_to_remove = []
-                for key in self.cache_manager.get_all_keys():
+                for key in self.cache_manager.get_keys():
                     if key.startswith(f"{data_type}_"):
                         keys_to_remove.append(key)
 
@@ -1155,13 +1181,13 @@ class UnifiedDataStatusService:
             return {"error": "缓存管理器未初始化"}
 
         try:
-            all_keys = self.cache_manager.get_all_keys()
+            all_keys = self.cache_manager.get_keys()
             keys_by_type: dict[str, int] = {}
-            cache_stats: JsonDict = {
+            cache_stats = _json_dict(self.cache_manager.get_stats())
+            cache_stats.update({
                 "total_keys": len(all_keys),
                 "keys_by_type": keys_by_type,
-                "cache_size_mb": 0,  # 需要根据实际缓存实现获取
-            }
+            })
 
             # 按数据类型统计
             for key in all_keys:

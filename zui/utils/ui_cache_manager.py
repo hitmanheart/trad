@@ -8,7 +8,6 @@ from collections.abc import Callable, Mapping
 from typing import Protocol, TypeVar, cast
 
 from zinfra.logging import get_logger
-from zinfra.web_performance import get_web_performance_manager
 
 logger = get_logger(__name__)
 
@@ -32,16 +31,23 @@ def _dict_or_none(value: object) -> JsonDict | None:
     return None
 
 
+def resolve_ui_cache_backend(
+    cache_manager: _UIUnifiedCacheManager | None = None,
+) -> _UIUnifiedCacheManager:
+    """Resolve the UI cache backend through the web_performance DI lifecycle."""
+    if cache_manager is not None:
+        return cache_manager
+
+    from zinfra.web_performance import get_unified_cache_engine
+
+    return cast(_UIUnifiedCacheManager, get_unified_cache_engine())
+
+
 class UICacheManager:
-    def __init__(self) -> None:
+    def __init__(self, cache_manager: _UIUnifiedCacheManager | None = None) -> None:
         self.logger = get_logger(self.__class__.__name__)
         self._lock = threading.RLock()
-
-        self._web_performance_manager = get_web_performance_manager()
-        self._unified_cache_manager = cast(
-            "_UIUnifiedCacheManager",
-            self._web_performance_manager.get_cache_manager(),
-        )
+        self._unified_cache_manager = resolve_ui_cache_backend(cache_manager)
 
         if self._unified_cache_manager is None:
             raise RuntimeError('无法获取统一缓存管理器，请检查Web性能管理器初始化')
@@ -178,23 +184,19 @@ class _UIUnifiedCacheManager(Protocol):
     def get_cache_info(self) -> JsonDict: ...
 
 
-_ui_cache_manager: UICacheManager | None = None
-_manager_lock = threading.Lock()
+_UI_CACHE_MANAGER_KEY = "zui.utils.UICacheManager"
 
 
 def get_ui_cache_manager() -> UICacheManager:
-    global _ui_cache_manager
-    if _ui_cache_manager is None:
-        with _manager_lock:
-            if _ui_cache_manager is None:
-                _ui_cache_manager = UICacheManager()
-    return _ui_cache_manager
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
+
+    return get_or_register_container_singleton(_UI_CACHE_MANAGER_KEY, UICacheManager)
 
 
 def reset_ui_cache_manager() -> None:
-    global _ui_cache_manager
-    with _manager_lock:
-        _ui_cache_manager = None
+    from zinfra.web_performance.di_lifecycle import reset_container_singleton
+
+    reset_container_singleton(_UI_CACHE_MANAGER_KEY, UICacheManager)
 
 
 def cached_service_status(

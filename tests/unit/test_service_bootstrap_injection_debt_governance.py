@@ -57,7 +57,7 @@ def test_market_env_placeholder_does_not_override_existing_real_registration() -
 
 
 def test_register_all_services_invokes_market_env_composition_root() -> None:
-    """完整 ServiceBootstrap 路径必须调用类型 key 组合根，避免与 AppConfig 路径分裂。"""
+    """完整 ServiceBootstrap 路径必须调用类型 key 组合根，避免组合根路径分裂。"""
     container = Mock()
     bootstrap = ServiceBootstrap(container)
 

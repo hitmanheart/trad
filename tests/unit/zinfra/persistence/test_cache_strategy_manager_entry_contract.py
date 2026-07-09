@@ -10,6 +10,8 @@ import inspect
 import json
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from zinfra.persistence.cache_strategy_manager import (
     CacheEntry,
@@ -17,6 +19,8 @@ from zinfra.persistence.cache_strategy_manager import (
     CachePriority,
     CacheStrategy,
     UnifiedCacheManager,
+    get_cache_strategy_manager,
+    resolve_cache_strategy_manager,
 )
 
 
@@ -72,3 +76,37 @@ def test_disk_cache_bad_timestamp_degrades_to_miss(tmp_path) -> None:
 
     assert manager._load_from_disk("bad") is None
     assert manager.get("bad", default="fallback") == "fallback"
+
+
+def test_resolve_cache_strategy_manager_prefers_explicit_manager() -> None:
+    explicit_manager = Mock()
+    owner_manager = Mock()
+    owner = SimpleNamespace(cache_strategy_manager=owner_manager)
+
+    resolved = resolve_cache_strategy_manager(explicit_manager, owner=owner)
+
+    assert resolved is explicit_manager
+
+
+def test_resolve_cache_strategy_manager_uses_owner_public_manager() -> None:
+    owner_manager = Mock()
+    owner = SimpleNamespace(cache_strategy_manager=owner_manager)
+
+    resolved = resolve_cache_strategy_manager(owner=owner)
+
+    assert resolved is owner_manager
+
+
+def test_resolve_cache_strategy_manager_uses_owner_private_manager() -> None:
+    owner_manager = Mock()
+    owner = SimpleNamespace(_cache_strategy_manager=owner_manager)
+
+    resolved = resolve_cache_strategy_manager(owner=owner)
+
+    assert resolved is owner_manager
+
+
+def test_resolve_cache_strategy_manager_falls_back_to_global_manager() -> None:
+    resolved = resolve_cache_strategy_manager()
+
+    assert resolved is get_cache_strategy_manager()

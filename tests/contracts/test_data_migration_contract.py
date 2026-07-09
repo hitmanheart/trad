@@ -14,7 +14,7 @@ import pytest
 from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from tests.base.base_test_case import BaseTestCase
 from trad_data.stock_pool_factory import StockPoolManagerFactory
-from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+from zinfra.persistence.unified_data_manager_factory import resolve_unified_data_manager_factory
 from zservices.data.data_operation_service import DataOperationService
 from zservices.trading.universe_resolver import UniverseResolver
 
@@ -119,11 +119,11 @@ class TestDataMigrationContract(BaseTestCase):
     def test_data_loader_interface_contract(self) -> None:
         """测试数据加载器接口契约"""
         # 验证工厂函数存在
-        assert get_unified_data_manager_factory is not None
-        assert callable(get_unified_data_manager_factory)
+        assert resolve_unified_data_manager_factory is not None
+        assert callable(resolve_unified_data_manager_factory)
 
         # 创建数据加载器实例
-        factory = get_unified_data_manager_factory()
+        factory = resolve_unified_data_manager_factory()
         manager = factory.get_instance(source="local")
         loader = manager.get_loader()
 

@@ -68,24 +68,11 @@ def test_initialize_services_uses_process_guard_and_avoids_double_start(monkeypa
         def is_alive(self) -> bool:
             return self._alive
 
-    class _AppConfig:
-        def get_container(self):  # noqa: ANN201
-            return object()
-
     monkeypatch.setattr(web_ui.threading, "Thread", _DummyThread, raising=True)
-    import bootstrap_app_services
-    import zinfra.app_config
-
     monkeypatch.setattr(
-        bootstrap_app_services,
-        "register_zservices_adapters",
-        lambda container: None,
-        raising=True,
-    )
-    monkeypatch.setattr(
-        zinfra.app_config,
-        "initialize_app",
-        lambda: _AppConfig(),
+        web_ui,
+        "initialize_web_di_container",
+        lambda: object(),
         raising=True,
     )
 
@@ -121,10 +108,6 @@ def test_initialize_services_retries_after_async_failure(
         def is_alive(self) -> bool:
             return self._alive
 
-    class _AppConfig:
-        def get_container(self):  # noqa: ANN201
-            return object()
-
     attempts = {"count": 0}
 
     class _ServiceManager:
@@ -143,19 +126,10 @@ def test_initialize_services_retries_after_async_failure(
     monkeypatch.setattr(web_ui.threading, "Thread", _ImmediateThread, raising=True)
     monkeypatch.setattr(web_ui, "get_service_manager", lambda: _ServiceManager(), raising=True)
 
-    import bootstrap_app_services
-    import zinfra.app_config
-
     monkeypatch.setattr(
-        bootstrap_app_services,
-        "register_zservices_adapters",
-        lambda container: None,
-        raising=True,
-    )
-    monkeypatch.setattr(
-        zinfra.app_config,
-        "initialize_app",
-        lambda: _AppConfig(),
+        web_ui,
+        "initialize_web_di_container",
+        lambda: object(),
         raising=True,
     )
     monkeypatch.setattr(web_ui, "get_unified_queue_processor", lambda: _Processor(), raising=True)
@@ -198,11 +172,9 @@ def test_initialize_services_logs_di_failure(
 
     monkeypatch.setattr(web_ui.threading, "Thread", _DummyThread, raising=True)
 
-    import zinfra.app_config
-
     monkeypatch.setattr(
-        zinfra.app_config,
-        "initialize_app",
+        web_ui,
+        "initialize_web_di_container",
         lambda: (_ for _ in ()).throw(RuntimeError("di-boom")),
         raising=True,
     )
@@ -220,10 +192,6 @@ def test_initialize_services_background_thread_does_not_write_session_state(monk
     state = _ThreadGuardedSessionState()
     monkeypatch.setattr(web_ui, "st", SimpleNamespace(session_state=state), raising=True)
 
-    class _AppConfig:
-        def get_container(self):  # noqa: ANN201
-            return object()
-
     class _ServiceManager:
         def start_all_auto_services(self) -> None:
             return None
@@ -235,20 +203,11 @@ def test_initialize_services_background_thread_does_not_write_session_state(monk
         def start(self) -> None:
             return None
 
-    import bootstrap_app_services
-    import zinfra.app_config
-
     monkeypatch.setattr(web_ui, "get_service_manager", lambda: _ServiceManager(), raising=True)
     monkeypatch.setattr(
-        bootstrap_app_services,
-        "register_zservices_adapters",
-        lambda container: None,
-        raising=True,
-    )
-    monkeypatch.setattr(
-        zinfra.app_config,
-        "initialize_app",
-        lambda: _AppConfig(),
+        web_ui,
+        "initialize_web_di_container",
+        lambda: object(),
         raising=True,
     )
     monkeypatch.setattr(web_ui, "get_unified_queue_processor", lambda: _Processor(), raising=True)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib
 import json
+from types import SimpleNamespace
 
 from tests.unit.zservices.trading_plan_generation_rl_serving_switch_test_helpers import build_df
 
@@ -285,7 +286,8 @@ def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatc
             return _FakeModel()
 
     fake_persistence = _FakePersistence()
-    monkeypatch.setattr(runtime.ModelPersistenceFactory, "get_filesystem_persistence", lambda: fake_persistence)
+    fake_factory = SimpleNamespace(get_filesystem_persistence=lambda: fake_persistence)
+    monkeypatch.setattr(runtime, "resolve_model_persistence_factory", lambda: fake_factory)
     monkeypatch.setattr(
         runtime,
         "build_live_seat_runtime_state",

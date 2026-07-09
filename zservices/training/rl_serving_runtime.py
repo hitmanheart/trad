@@ -21,7 +21,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     get_rl_observation_schema_lifecycle,
 )
-from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory
+from zinfra.persistence.model_persistence_factory import resolve_model_persistence_factory
 from zservices.training.rl_serving_runtime_observation import (
     apply_live_state_to_seat_env,
     build_live_seat_runtime_state,
@@ -468,7 +468,7 @@ def _path_fingerprint(path: Path) -> tuple[str, int, int] | tuple[str, str]:
 
 
 def _resolve_filesystem_model_path(*, artifact_id: str) -> Path:
-    persistence = ModelPersistenceFactory.get_filesystem_persistence()
+    persistence = resolve_model_persistence_factory().get_filesystem_persistence()
     if hasattr(persistence, "_get_model_path"):
         return persistence._get_model_path(str(artifact_id))  # noqa: SLF001
     return Path("models") / f"{str(artifact_id)}.zip"
@@ -675,7 +675,7 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> JsonDict:
     cached = _SERVING_BUNDLE_CACHE.get(cache_key)
     if isinstance(cached, dict):
         return _clone_serving_bundle_for_use(cached, cache_hit=True)
-    model = ModelPersistenceFactory.get_filesystem_persistence().load_model(artifact_id)
+    model = resolve_model_persistence_factory().get_filesystem_persistence().load_model(artifact_id)
     observation_contract = _resolve_observation_contract(meta=dict(meta), signature=dict(signature))
     if signature.get("seat_symbol_count") is not None:
         seat_symbol_count = _safe_int_or_default(signature.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)

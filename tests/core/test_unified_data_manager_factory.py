@@ -12,8 +12,8 @@ from unittest.mock import MagicMock, patch
 
 from zinfra.persistence.unified_data_manager_factory import (
     UnifiedDataManagerFactory,
-    get_unified_data_manager_factory,
     reset_unified_data_manager_factory,
+    resolve_unified_data_manager_factory,
 )
 
 
@@ -196,8 +196,8 @@ class TestGlobalFactoryFunctions(unittest.TestCase):
 
     def test_get_unified_data_manager_factory_singleton(self):
         """Test singleton behavior of global factory function"""
-        factory1 = get_unified_data_manager_factory()
-        factory2 = get_unified_data_manager_factory()
+        factory1 = resolve_unified_data_manager_factory()
+        factory2 = resolve_unified_data_manager_factory()
 
         # Verify same instance is returned
         self.assertIs(factory1, factory2)
@@ -205,13 +205,13 @@ class TestGlobalFactoryFunctions(unittest.TestCase):
     def test_reset_unified_data_manager_factory(self):
         """Test reset global factory"""
         # Get factory instance
-        factory1 = get_unified_data_manager_factory()
+        factory1 = resolve_unified_data_manager_factory()
 
         # Reset factory
         reset_unified_data_manager_factory()
 
         # Get factory instance again
-        factory2 = get_unified_data_manager_factory()
+        factory2 = resolve_unified_data_manager_factory()
 
         # Verify it's a new instance
         self.assertIsNot(factory1, factory2)
@@ -221,7 +221,7 @@ class TestGlobalFactoryFunctions(unittest.TestCase):
         factories = []
 
         def get_factory():
-            factory = get_unified_data_manager_factory()
+            factory = resolve_unified_data_manager_factory()
             factories.append(factory)
 
         # Create multiple threads to get factories simultaneously

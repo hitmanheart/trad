@@ -13,7 +13,7 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory
+from zinfra.persistence.model_persistence_factory import resolve_model_persistence_factory
 
 _LOCAL_ROOT = Path("runtime_data/model_snapshots/rl_trader")
 _GIT_EXPORT_ROOT = Path("serving_model_snapshots/rl_trader")
@@ -117,7 +117,7 @@ def _extract_candidate_from_registries(
 
 
 def _resolve_artifact_paths(artifact_id: str) -> tuple[Path, Path]:
-    persistence = ModelPersistenceFactory.get_filesystem_persistence()
+    persistence = resolve_model_persistence_factory().get_filesystem_persistence()
     model_path = persistence.get_model_path(str(artifact_id))
     metadata_path = persistence.get_metadata_path(str(artifact_id))
     return model_path, metadata_path

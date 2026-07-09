@@ -229,11 +229,3 @@ class ConfigResetMixin:
             unified_config_manager.reload_config()
         except ImportError:
             pass
-
-        try:
-            from config.app_config import AppConfig
-
-            if hasattr(AppConfig, "_instance"):
-                AppConfig._instance = None
-        except ImportError:
-            pass

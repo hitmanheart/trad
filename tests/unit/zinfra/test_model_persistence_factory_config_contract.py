@@ -6,8 +6,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import SimpleNamespace
+from unittest.mock import Mock
 
-from zinfra.persistence.model_persistence_factory import ModelPersistenceFactory, PersistenceType
+from zinfra.persistence.model_persistence_factory import (
+    ModelPersistenceFactory,
+    PersistenceType,
+    resolve_model_persistence_factory,
+)
 
 
 def _mapping_value(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
@@ -66,3 +72,37 @@ def test_merge_config_applies_environment_overrides(monkeypatch) -> None:
         "compress_models": False,
         "auto_backup": True,
     }
+
+
+def test_resolve_model_persistence_factory_prefers_explicit_factory() -> None:
+    explicit_factory = Mock()
+    owner_factory = Mock()
+    owner = SimpleNamespace(model_persistence_factory=owner_factory)
+
+    resolved = resolve_model_persistence_factory(explicit_factory, owner=owner)
+
+    assert resolved is explicit_factory
+
+
+def test_resolve_model_persistence_factory_uses_owner_public_factory() -> None:
+    owner_factory = Mock()
+    owner = SimpleNamespace(model_persistence_factory=owner_factory)
+
+    resolved = resolve_model_persistence_factory(owner=owner)
+
+    assert resolved is owner_factory
+
+
+def test_resolve_model_persistence_factory_uses_owner_private_factory() -> None:
+    owner_factory = Mock()
+    owner = SimpleNamespace(_model_persistence_factory=owner_factory)
+
+    resolved = resolve_model_persistence_factory(owner=owner)
+
+    assert resolved is owner_factory
+
+
+def test_resolve_model_persistence_factory_falls_back_to_class_factory() -> None:
+    resolved = resolve_model_persistence_factory()
+
+    assert resolved is ModelPersistenceFactory

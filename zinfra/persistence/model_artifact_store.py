@@ -37,17 +37,17 @@ class ModelArtifactStore(IModelArtifactStore):
         if self._persistence is not None:
             return self._persistence
 
-        from zinfra.persistence.model_persistence_factory import (
-            ModelPersistenceFactory,
-        )
+        from zinfra.persistence.model_persistence_factory import resolve_model_persistence_factory
+
+        factory = resolve_model_persistence_factory()
 
         if self._persistence_type in ("filesystem", "fs"):
-            self._persistence = ModelPersistenceFactory.get_filesystem_persistence()
+            self._persistence = factory.get_filesystem_persistence()
             return self._persistence
 
         if self._persistence_type in ("mongodb", "mongo"):
             # 显式选择 Mongo：连接失败应直接抛错（fail-fast）
-            self._persistence = ModelPersistenceFactory.get_mongodb_persistence(
+            self._persistence = factory.get_mongodb_persistence(
                 **(self._persistence_config or {}),
             )
             return self._persistence

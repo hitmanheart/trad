@@ -6,7 +6,7 @@ import os
 from collections.abc import Mapping
 from enum import Enum
 from pathlib import Path
-from typing import cast
+from typing import Protocol, cast
 
 from zinfra.config.mongo_settings import (
     DEFAULT_MONGO_URI,
@@ -23,6 +23,25 @@ from .mongodb_model_persistence import MongoDBModelPersistence
 logger = get_logger(__name__)
 
 JsonDict = dict[str, object]
+
+
+class ModelPersistenceFactoryLike(Protocol):
+    def get_filesystem_persistence(self, **kwargs: object) -> FileSystemModelPersistence:
+        ...
+
+    def get_mongodb_persistence(self, **kwargs: object) -> MongoDBModelPersistence:
+        ...
+
+    def get_default_persistence(self) -> IModelPersistence:
+        ...
+
+    def create_persistence(
+        self,
+        config: Mapping[str, object] | None = None,
+        persistence_type: "PersistenceType | None" = None,
+        instance_name: str = "default",
+    ) -> IModelPersistence:
+        ...
 
 
 class PersistenceType(Enum):
@@ -363,6 +382,26 @@ class ModelPersistenceFactory:
             key: dict(value) if isinstance(value, Mapping) else value
             for key, value in cls._default_config.items()
         }
+
+
+def resolve_model_persistence_factory(
+    model_persistence_factory: ModelPersistenceFactoryLike | None = None,
+    *,
+    owner: object | None = None,
+) -> ModelPersistenceFactoryLike:
+    """Resolve the model-persistence factory: injected, owner, then default class."""
+    if model_persistence_factory is not None:
+        return model_persistence_factory
+
+    if owner is not None:
+        injected = getattr(owner, "model_persistence_factory", None)
+        if injected is not None:
+            return cast(ModelPersistenceFactoryLike, injected)
+        injected_private = getattr(owner, "_model_persistence_factory", None)
+        if injected_private is not None:
+            return cast(ModelPersistenceFactoryLike, injected_private)
+
+    return cast(ModelPersistenceFactoryLike, ModelPersistenceFactory)
 
 
 # 便捷函数

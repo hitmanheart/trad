@@ -43,6 +43,16 @@ def get_unified_queue_processor() -> object | None:
     return _get_unified_queue_processor()
 
 
+def initialize_web_di_container() -> object:
+    """初始化 Web UI 所需 DI 容器，走 ServiceBootstrap 正式路径。"""
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.service_bootstrap import ServiceBootstrap
+
+    container = get_container()
+    ServiceBootstrap(container).register_all_services()
+    return container
+
+
 def _get_web_service_init_state() -> dict[str, Any]:
     """返回 Web 后台初始化的进程级状态快照。"""
     with _WEB_SERVICE_INIT_LOCK:
@@ -95,11 +105,7 @@ def initialize_services() -> bool:
 
         # 初始化 DI/跨层服务注册（让 Web UI 可用正式 zservices 能力）
         try:
-            from bootstrap_app_services import register_zservices_adapters
-            from zinfra.app_config import initialize_app
-
-            app_config = initialize_app()
-            register_zservices_adapters(app_config.get_container())
+            initialize_web_di_container()
             _update_web_service_init_state(di_initialized=True)
         except RECOVERABLE_WEB_INIT_EXCEPTIONS as e:
             logger.error("DI 初始化/跨层注册失败: %s", e, exc_info=True)

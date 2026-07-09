@@ -297,13 +297,13 @@ class UnifiedDataManagerConfigMixin:
         self._initializing_loader = True
         try:
             from zinfra.config.data_source_helper import DataSourceHelper
-            from zinfra.persistence.data_loader_factory import get_data_loader_factory
+            from zinfra.persistence.data_loader_factory import resolve_data_loader_factory
 
             preferred_source = DataSourceHelper.get_preferred_data_source("stock_basic")
             self.logger.info("UnifiedDataManager使用数据源 %s", preferred_source)
 
             try:
-                factory = get_data_loader_factory()
+                factory = resolve_data_loader_factory(owner=self)
                 self.data_loader = factory.get_loader(preferred_source)
 
                 if self.data_loader is None:
@@ -328,9 +328,9 @@ class UnifiedDataManagerConfigMixin:
                 delattr(self, "_initializing_loader")
 
     def _initialize_cache_manager(self) -> None:
-        from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+        from zinfra.persistence.cache_strategy_manager import resolve_cache_strategy_manager
 
-        cache_strategy_manager = get_cache_strategy_manager()
+        cache_strategy_manager = resolve_cache_strategy_manager(owner=self)
         cache_manager = cache_strategy_manager.get_cache_manager("data")
         if cache_manager is None:
             raise RuntimeError("cache strategy manager returned None for 'data' cache manager")

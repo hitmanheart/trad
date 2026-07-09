@@ -334,20 +334,6 @@ def mock_config() -> dict[str, dict[str, object]]:
     }
 
 
-@pytest.fixture(scope="function")
-def isolated_app_config(
-    mock_config: dict[str, dict[str, object]],
-    reset_singletons: None,
-) -> Iterator[object]:
-    """Isolated application configuration fixture"""
-    from zinfra.app_config import AppConfig
-
-    app_config = AppConfig()
-    app_config.initialize(mock_config)
-
-    yield app_config
-
-
 # ==================== Compatibility maintained original fixtures ====================
 
 

@@ -34,9 +34,9 @@ class ValidationCacheManager:
         default_ttl: int = 3600,
     ) -> None:
         if cache_manager is None:
-            from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
+            from zinfra.persistence.cache_strategy_manager import resolve_cache_strategy_manager
 
-            cache_strategy_manager = get_cache_strategy_manager()
+            cache_strategy_manager = resolve_cache_strategy_manager(owner=self)
             self.cache_manager: _CacheBackend = cast(
                 _CacheBackend,
                 cache_strategy_manager.get_cache_manager("default"),

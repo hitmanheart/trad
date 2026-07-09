@@ -8,6 +8,7 @@
 import logging
 from collections.abc import Mapping
 from threading import RLock
+from typing import cast
 
 from share.interfaces.i_data_manager_factory import IDataManagerFactory
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
@@ -145,7 +146,7 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
 
         注意：该方法同时作为类方法/实例方法入口使用（测试与旧调用方均依赖）。
         """
-        factory = get_unified_data_manager_factory()
+        factory = resolve_unified_data_manager_factory()
         if not isinstance(factory, UnifiedDataManagerFactory):
             raise TypeError("get_unified_data_manager_factory returned unexpected factory type")
         base_path = _as_optional_str(kwargs.pop("base_path", None), "base_path")
@@ -296,6 +297,26 @@ def get_unified_data_manager_factory() -> IDataManagerFactory:
             if _unified_data_manager_factory is None:
                 _unified_data_manager_factory = UnifiedDataManagerFactory()
     return _unified_data_manager_factory
+
+
+def resolve_unified_data_manager_factory(
+    data_manager_factory: IDataManagerFactory | None = None,
+    *,
+    owner: object | None = None,
+) -> IDataManagerFactory:
+    """Resolve the data-manager factory at one boundary: injected, owner, then default."""
+    if data_manager_factory is not None:
+        return data_manager_factory
+
+    if owner is not None:
+        injected = getattr(owner, "data_manager_factory", None)
+        if injected is not None:
+            return cast(IDataManagerFactory, injected)
+        injected_private = getattr(owner, "_data_manager_factory", None)
+        if injected_private is not None:
+            return cast(IDataManagerFactory, injected_private)
+
+    return get_unified_data_manager_factory()
 
 
 def reset_unified_data_manager_factory() -> None:

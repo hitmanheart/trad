@@ -164,9 +164,9 @@ def get_unified_data_manager(
         IUnifiedDataManager实例
     """
     from share.interfaces.i_data_manager_factory import IDataManagerFactory
-    from zinfra.persistence.unified_data_manager_factory import get_unified_data_manager_factory
+    from zinfra.persistence.unified_data_manager_factory import resolve_unified_data_manager_factory
 
-    factory: IDataManagerFactory = get_unified_data_manager_factory()
+    factory: IDataManagerFactory = resolve_unified_data_manager_factory()
     return factory.get_instance(
         base_path=base_path,
         cache_dir=cache_dir,

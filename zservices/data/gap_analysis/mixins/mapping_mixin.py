@@ -27,14 +27,11 @@ from share.exceptions import (
 from zinfra.exceptions import BusinessLogicError
 from zinfra.base.audit import generate_trace_id
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.persistence.data_consistency_manager import get_data_consistency_manager
-from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager
 
 from zservices.data.data_baseline_service import (
     DataBaseline,
     DataType as BaselineDataType,
-    DataBaselineService,
-    get_data_baseline_service,
+    DataBaselineServiceLike,
 )
 from zservices.data.gap_analysis.audit import audit_logger
 from zservices.data.gap_analysis.defaults import (
@@ -49,7 +46,7 @@ _module_logger = get_logger(__name__)
 class GapAnalysisMappingMixin:
     logger: logging.Logger = _module_logger
     universe_resolver: UniverseResolver | None
-    data_baseline_service: DataBaselineService | None
+    data_baseline_service: DataBaselineServiceLike | None
 
     def _resolve_target_symbols(
         self,

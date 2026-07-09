@@ -7,8 +7,14 @@
 from __future__ import annotations
 
 import inspect
+from types import SimpleNamespace
+from unittest.mock import Mock
 
-from zinfra.persistence.unified_data_manager_factory import UnifiedDataManagerFactory
+from zinfra.persistence import unified_data_manager_factory as factory_mod
+from zinfra.persistence.unified_data_manager_factory import (
+    UnifiedDataManagerFactory,
+    resolve_unified_data_manager_factory,
+)
 
 
 def test_factory_open_parameters_expose_object_contract() -> None:
@@ -17,3 +23,25 @@ def test_factory_open_parameters_expose_object_contract() -> None:
 
     assert get_instance_sig.parameters["kwargs"].annotation is object
     assert create_instance_sig.parameters["data_loader"].annotation is object
+
+
+def test_resolve_unified_data_manager_factory_prefers_explicit_and_owner_injection() -> None:
+    explicit_factory = Mock()
+    owner_public = SimpleNamespace(data_manager_factory=Mock())
+    owner_private = SimpleNamespace(_data_manager_factory=Mock())
+
+    assert resolve_unified_data_manager_factory(explicit_factory) is explicit_factory
+    assert resolve_unified_data_manager_factory(owner=owner_public) is owner_public.data_manager_factory
+    assert resolve_unified_data_manager_factory(owner=owner_private) is owner_private._data_manager_factory
+
+
+def test_resolve_unified_data_manager_factory_falls_back_to_default_factory() -> None:
+    previous = factory_mod._unified_data_manager_factory
+    factory_mod._unified_data_manager_factory = None
+    try:
+        resolved = resolve_unified_data_manager_factory()
+        assert resolved is factory_mod.get_unified_data_manager_factory()
+    finally:
+        if factory_mod._unified_data_manager_factory is not None:
+            factory_mod._unified_data_manager_factory.clear_instances()
+        factory_mod._unified_data_manager_factory = previous

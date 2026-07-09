@@ -20,6 +20,39 @@ from zservices.data.data_download_web_service import DataDownloadWebService
 from zservices.data.unified_data_status_service import DataGapInfo
 from zservices.data.unified_data_status_service import DataStatusInfo
 from zservices.data.unified_data_status_service import UnifiedDataStatusService
+from zservices.data.unified_data_status_service import resolve_data_status_cache_manager
+
+
+class _MemoryStatusCache:
+    def __init__(self) -> None:
+        self.values: dict[str, object] = {}
+
+    def get(self, key: str, default: object = None) -> object:
+        return self.values.get(key, default)
+
+    def set(self, key: str, value: object, ttl: int | None = None) -> bool:
+        self.values[key] = value
+        return True
+
+    def delete(self, key: str) -> bool:
+        self.values.pop(key, None)
+        return True
+
+    def clear(self, pattern: str | None = None) -> int:
+        if pattern is None:
+            count = len(self.values)
+            self.values.clear()
+            return count
+        keys = [key for key in self.values if pattern in key]
+        for key in keys:
+            self.values.pop(key, None)
+        return len(keys)
+
+    def get_keys(self) -> list[str]:
+        return list(self.values)
+
+    def get_stats(self) -> dict[str, object]:
+        return {"total_keys": len(self.values)}
 
 
 def test_unified_data_status_service_import_surface_stays_readout_scoped() -> None:
@@ -64,6 +97,50 @@ def test_unified_data_status_service_import_surface_stays_readout_scoped() -> No
         "新消费者应优先通过 DataDownloadFacade、DataDownloadWebService 或明确 readout adapter 接入。\n"
         + "\n".join(violations)
     )
+
+
+def test_data_status_cache_manager_prefers_explicit_injection() -> None:
+    cache = _MemoryStatusCache()
+
+    resolved = resolve_data_status_cache_manager(cache)
+    service = UnifiedDataStatusService(gap_analysis_service=object(), cache_manager=cache)
+
+    assert resolved is cache
+    assert service.cache_manager is cache
+
+
+def test_data_status_service_uses_persistence_cache_resolver_not_web_strategy_manager() -> None:
+    source = Path("zservices/data/unified_data_status_service.py").read_text(encoding="utf-8")
+
+    assert "zinfra.web_performance.unified_cache_engine.cache_strategy_manager" not in source
+    assert "resolve_cache_strategy_manager" in source
+
+
+def test_data_status_cache_manager_uses_persistence_data_status_strategy() -> None:
+    cache = resolve_data_status_cache_manager()
+
+    assert cache is not None
+    cache.set("stock_probe", {"ok": True})
+    try:
+        assert cache.get("stock_probe") == {"ok": True}
+        assert "stock_probe" in cache.get_keys()
+    finally:
+        cache.delete("stock_probe")
+
+
+def test_data_status_cache_clear_and_stats_use_current_cache_contract() -> None:
+    cache = _MemoryStatusCache()
+    cache.set("stock_a", 1)
+    cache.set("fund_data_b", 2)
+    service = UnifiedDataStatusService(gap_analysis_service=object(), cache_manager=cache)
+
+    assert service.clear_cache("stock") is True
+    assert cache.get("stock_a") is None
+    assert cache.get("fund_data_b") == 2
+
+    stats = service.get_cache_stats()
+    assert stats["total_keys"] == 1
+    assert stats["keys_by_type"] == {"fund": 1}
 
 
 def test_metadata_status_summary_default_excludes_retired_index_minute_30m(tmp_path: Path) -> None:

@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import TypedDict
+from typing import Protocol, TypedDict, cast
 
 from share.interfaces.i_cache_manager import CacheStats, ICacheManager
 
@@ -99,6 +99,17 @@ class CacheMetrics:
     def total_usage(self) -> int:
         """总使用量"""
         return self.memory_usage + self.disk_usage
+
+
+class CacheStrategyManagerLike(Protocol):
+    def get_cache_manager(self, strategy_name: str | object) -> "UnifiedCacheManager | None":
+        ...
+
+    def get_strategy(self, name: str) -> CacheStrategy | None:
+        ...
+
+    def list_strategies(self) -> list[str]:
+        ...
 
 
 class UnifiedCacheManager(ICacheManager):
@@ -653,3 +664,23 @@ def get_cache_strategy_manager() -> "CacheStrategyManager":
             if _cache_strategy_manager is None:
                 _cache_strategy_manager = CacheStrategyManager()
     return _cache_strategy_manager
+
+
+def resolve_cache_strategy_manager(
+    cache_strategy_manager: CacheStrategyManagerLike | None = None,
+    *,
+    owner: object | None = None,
+) -> CacheStrategyManagerLike:
+    """Resolve cache-strategy manager: injected, owner, then legacy singleton getter."""
+    if cache_strategy_manager is not None:
+        return cache_strategy_manager
+
+    if owner is not None:
+        injected = getattr(owner, "cache_strategy_manager", None)
+        if injected is not None:
+            return cast(CacheStrategyManagerLike, injected)
+        injected_private = getattr(owner, "_cache_strategy_manager", None)
+        if injected_private is not None:
+            return cast(CacheStrategyManagerLike, injected_private)
+
+    return get_cache_strategy_manager()

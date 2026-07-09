@@ -15,7 +15,7 @@ def test_get_today_download_status_logs_error_on_task_manager_failure() -> None:
     error = RuntimeError("queue boom")
 
     with (
-        patch("zservices.jobs.task_queue_manager.get_task_queue_manager", side_effect=error),
+        patch("zservices.jobs.task_queue_manager.resolve_task_queue_manager", side_effect=error),
         patch.object(status_module._module_logger, "error") as mock_error,
     ):
         out = status_module._get_today_download_status()

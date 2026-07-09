@@ -40,9 +40,11 @@ class UnifiedDataManagerLoadStockMixin:
         base_path: str
         data_loader: object | None
         logger: logging.Logger
-        technical_indicators: IndicatorBatchAdapter
 
         def _preprocess_data(self, data: pd.DataFrame) -> pd.DataFrame: ...
+
+        @property
+        def technical_indicators(self) -> IndicatorBatchAdapter: ...
 
     @staticmethod
     def _as_dataframe(data: object) -> pd.DataFrame | None:

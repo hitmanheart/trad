@@ -35,11 +35,11 @@ def test_cache_governance_inventory_detects_cache_mechanisms(tmp_path: Path) -> 
         "\n".join(
             [
                 "from functools import lru_cache",
-                "from zinfra.persistence.cache_strategy_manager import get_cache_strategy_manager",
+                "from zinfra.persistence.cache_strategy_manager import resolve_cache_strategy_manager",
                 "from redis_cache import RedisCache",
                 "@lru_cache(maxsize=8)",
                 "def f():",
-                "    return get_cache_strategy_manager()",
+                "    return resolve_cache_strategy_manager()",
             ]
         ),
         encoding="utf-8",

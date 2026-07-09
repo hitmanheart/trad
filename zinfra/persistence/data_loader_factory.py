@@ -6,7 +6,7 @@
 import logging
 from collections.abc import Mapping
 from threading import RLock
-from typing import Protocol, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
 
 from zinfra.base import BaseDataLoader
 from zinfra.base.factory_base import SingletonFactory
@@ -16,7 +16,21 @@ JsonDict = dict[str, object]
 
 @runtime_checkable
 class LoaderStatsProvider(Protocol):
-    def get_cache_stats(self) -> Mapping[str, object]: ...
+    def get_cache_stats(self) -> Mapping[str, object]:
+        ...
+
+
+class DataLoaderFactoryLike(Protocol):
+    def get_loader(
+        self,
+        name: str,
+        config: Mapping[str, object] | None = None,
+        force_new: bool = False,
+    ) -> BaseDataLoader | None:
+        ...
+
+    def get_available_loaders(self) -> list[str]:
+        ...
 
 
 class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
@@ -250,6 +264,26 @@ def get_data_loader_factory() -> DataLoaderFactory:
             if _data_loader_factory is None:
                 _data_loader_factory = DataLoaderFactory()
     return _data_loader_factory
+
+
+def resolve_data_loader_factory(
+    data_loader_factory: DataLoaderFactoryLike | None = None,
+    *,
+    owner: object | None = None,
+) -> DataLoaderFactoryLike:
+    """Resolve data-loader factory: injected, owner, then legacy singleton getter."""
+    if data_loader_factory is not None:
+        return data_loader_factory
+
+    if owner is not None:
+        injected = getattr(owner, "data_loader_factory", None)
+        if injected is not None:
+            return cast(DataLoaderFactoryLike, injected)
+        injected_private = getattr(owner, "_data_loader_factory", None)
+        if injected_private is not None:
+            return cast(DataLoaderFactoryLike, injected_private)
+
+    return get_data_loader_factory()
 
 
 def get_loader(

@@ -10,7 +10,6 @@ import pytest
 # Note: We intentionally avoid "find_spec" checks that can pass even when the
 # actual import would fail.
 _IMPORT_TARGETS = [
-    "zinfra.app_config",
     "config.unified_config_v2",
     "zservices.data.download_facade",
     "trad_data.loader.data_loader",

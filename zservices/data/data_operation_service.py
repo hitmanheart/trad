@@ -31,7 +31,7 @@ from zinfra.persistence.unified_data_manager import (
     get_unified_data_manager,
 )
 from zservices.data.data_operation_service_orchestration_mixin import DataOperationServiceOrchestrationMixin
-from zservices.jobs.task_queue_manager import TaskQueueManager
+from zservices.jobs.task_queue_manager import TaskQueueManagerLike, resolve_task_queue_manager
 from zservices.monitoring.data_status_checker import DataStatusChecker
 
 if TYPE_CHECKING:
@@ -87,7 +87,7 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
         # 任务管理
         self._running_tasks: dict[str, JsonDict] = {}
         self._task_counter = 0
-        self.task_manager: TaskQueueManager | None = None
+        self.task_manager: TaskQueueManagerLike | None = None
 
         # 服务编排器（延迟初始化）
         self._service_orchestrator: ServiceOrchestrator | None = None
@@ -178,10 +178,10 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
 
         return self.service_orchestrator
 
-    def _ensure_task_manager(self) -> TaskQueueManager:
+    def _ensure_task_manager(self) -> TaskQueueManagerLike:
         """确保任务队列管理器已初始化（任务落盘 SSOT）。"""
         if self.task_manager is None:
-            self.task_manager = TaskQueueManager()
+            self.task_manager = resolve_task_queue_manager(owner=self)
         return self.task_manager
 
     def check_data_status(self) -> JsonDict:

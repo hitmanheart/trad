@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import TypedDict
+from typing import Protocol, TypedDict, cast
 
 from zinfra.base.audit import audit_logger, generate_trace_id
 
@@ -63,6 +63,23 @@ class ConsistencyCheckResult:
     checked_services: list[str]
     timestamp: str
     trace_id: str | None = None
+
+
+class DataConsistencyManagerLike(Protocol):
+    def check_consistency(
+        self,
+        data_type: DataType,
+        data_samples: Mapping[str, object],
+        trace_id: str | None = None,
+    ) -> ConsistencyCheckResult:
+        ...
+
+    def get_consistency_report(
+        self,
+        data_types: list[DataType] | None = None,
+        trace_id: str | None = None,
+    ) -> ConsistencyReport:
+        ...
 
 
 class DataConsistencyManager:
@@ -226,3 +243,23 @@ def get_data_consistency_manager() -> DataConsistencyManager:
     if _data_consistency_manager is None:
         _data_consistency_manager = DataConsistencyManager()
     return _data_consistency_manager
+
+
+def resolve_data_consistency_manager(
+    data_consistency_manager: DataConsistencyManagerLike | None = None,
+    *,
+    owner: object | None = None,
+) -> DataConsistencyManagerLike:
+    """Resolve data-consistency manager: injected, owner, then legacy singleton getter."""
+    if data_consistency_manager is not None:
+        return data_consistency_manager
+
+    if owner is not None:
+        injected = getattr(owner, "data_consistency_manager", None)
+        if injected is not None:
+            return cast(DataConsistencyManagerLike, injected)
+        injected_private = getattr(owner, "_data_consistency_manager", None)
+        if injected_private is not None:
+            return cast(DataConsistencyManagerLike, injected_private)
+
+    return get_data_consistency_manager()

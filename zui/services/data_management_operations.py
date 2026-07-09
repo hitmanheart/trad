@@ -68,10 +68,9 @@ def get_calendar_service() -> _CalendarServiceLike:
 
 
 def get_task_queue_manager() -> _TaskQueueManagerLike:
-    from zservices.jobs.task_queue_manager import get_task_queue_manager as _get_task_queue_manager
+    from zservices.jobs.task_queue_manager import resolve_task_queue_manager
 
-    getter = cast(Callable[[], _TaskQueueManagerLike], _get_task_queue_manager)
-    return getter()
+    return cast(_TaskQueueManagerLike, resolve_task_queue_manager())
 
 
 def get_unified_symbol_service() -> _UnifiedSymbolServiceLike:

@@ -12,6 +12,7 @@ import logging
 import threading
 import unittest
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import get_type_hints
 from unittest.mock import Mock, patch
 
@@ -24,6 +25,7 @@ from zinfra.persistence.data_loader_factory import (
     get_data_loader_factory,
     get_loader,
     register_loader,
+    resolve_data_loader_factory,
 )
 
 
@@ -363,6 +365,40 @@ class TestDataLoaderFactory(unittest.TestCase):
         # Verify same instance returned
         self.assertIs(factory1, factory2)
         self.assertIsInstance(factory1, DataLoaderFactory)
+
+    def test_resolve_data_loader_factory_prefers_explicit_factory(self) -> None:
+        """Resolver uses explicit injection before owner/global fallback."""
+        explicit_factory = Mock()
+        owner_factory = Mock()
+        owner = SimpleNamespace(data_loader_factory=owner_factory)
+
+        resolved = resolve_data_loader_factory(explicit_factory, owner=owner)
+
+        self.assertIs(resolved, explicit_factory)
+
+    def test_resolve_data_loader_factory_uses_owner_public_factory(self) -> None:
+        """Resolver can read owner-level public injection."""
+        owner_factory = Mock()
+        owner = SimpleNamespace(data_loader_factory=owner_factory)
+
+        resolved = resolve_data_loader_factory(owner=owner)
+
+        self.assertIs(resolved, owner_factory)
+
+    def test_resolve_data_loader_factory_uses_owner_private_factory(self) -> None:
+        """Resolver can read legacy private owner injection."""
+        owner_factory = Mock()
+        owner = SimpleNamespace(_data_loader_factory=owner_factory)
+
+        resolved = resolve_data_loader_factory(owner=owner)
+
+        self.assertIs(resolved, owner_factory)
+
+    def test_resolve_data_loader_factory_falls_back_to_global_factory(self) -> None:
+        """Resolver keeps legacy singleton behavior when no injection exists."""
+        resolved = resolve_data_loader_factory()
+
+        self.assertIs(resolved, get_data_loader_factory())
 
     def test_get_loader_global_function(self) -> None:
         """Test global loader get function"""

@@ -50,7 +50,11 @@ _SKIP_DIR_NAMES = {
 _PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("legacy_optional_backend", r"\b(redis_cache|cacheout|mongo_cache)\b", "历史可选三层缓存后端；当前已从 DataCache 退役。"),
     ("direct_redis", r"\b(redis\.Redis|from redis import|import redis)\b", "直接 Redis 客户端使用点。"),
-    ("central_cache_strategy", r"\bget_cache_strategy_manager\(|CacheStrategyManager\(", "zinfra.persistence 缓存策略入口。"),
+    (
+        "central_cache_strategy",
+        r"\b(resolve_cache_strategy_manager|get_cache_strategy_manager)\(|CacheStrategyManager\(",
+        "zinfra.persistence 缓存策略入口。",
+    ),
     ("web_unified_cache_engine", r"\bget_unified_cache_engine\(|UnifiedCacheEngine\(", "web_performance 缓存引擎入口。"),
     ("legacy_data_cache", r"\bDataCache\.get_instance\(|DataCache\(", "trad_data 历史缓存门面。"),
     ("process_lru_cache", r"\b@lru_cache\b|\blru_cache\(", "进程内函数级缓存。"),

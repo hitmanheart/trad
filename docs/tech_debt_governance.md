@@ -39,6 +39,7 @@
 - 顶层 index shim 本批已按 runtime 零消费者证据删除，并由 AST 测试禁止回流。
 - 已退役兼容薄 shim：`zinfra.persistence.structures` 不再 re-export `OrderSide / Signal / OrderRequest`；正式消费者统一改用 `share/contracts/trading_signal_contracts.py`，由 `tests/unit/share/contracts/test_trading_signal_contracts.py` 防回流。
 - 当前待迁移 implementation 类 legacy 文件：无本批新增。
+- 2026-07-09 收口：`web_ui.py` 已从 `zinfra.app_config.initialize_app()` 迁到 `ServiceBootstrap.register_all_services()` 正式 DI 路径；`zinfra/app_config.py` 及其 AppConfig 专项契约测试已删除，组合根能力由 `bootstrap_app_services.py` / `zinfra.di.service_bootstrap` 覆盖。
 - 2026-06-30 追加收口：`trading_plan_governed_default.json` 已从 `reports/**` 与 `runtime_data/**` 的可再生产物中删除；当前仓内只允许两类残留：
   - 项目契约中的“已退役”说明；
   - 测试中的负向护栏，确认它不再生成、不再暴露、不再被读取。
@@ -13134,7 +13135,7 @@
   - Docker/app：DataLoaderImpl object contract / imports / app_config / end-to-end workflow pytest 通过，42 passed。
 - 影响面确认
   - 数据源：本批不触发真实行情下载，不改数据源选择，不改缓存清理 key pattern，不写 runtime_data。
-  - 消费者：`IDataManager` 适配入口、`zinfra.app_config` 注入、integration workflow、DataLoaderImpl object contract。
+  - 消费者：`IDataManager` 适配入口、当批历史 `zinfra.app_config` 注入路径、integration workflow、DataLoaderImpl object contract。
   - 不改变正式交易、订单、仓位、资金、scheduler 正式消费、训练 reward/observation/action 或模型 latest/history/manifest。
 - 当前效果
   - `zinfra/persistence/data_loader_impl.py` 显式 `Any` / `dict[str, Any]` 目标模式清到无命中。

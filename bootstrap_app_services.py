@@ -69,7 +69,7 @@ def register_market_env_judge(container: Container) -> None:
 def register_indicator_calculator(container: Container, config: dict[str, Any] | None = None) -> None:
     """Register `IIndicatorCalculator` factory into zinfra DI container.
 
-    This preserves the legacy behavior of zinfra.app_config without letting zinfra import zcore.
+    This keeps cross-layer indicator wiring in the composition root without letting zinfra import zcore.
     """
 
     # Canonical indicator calculators live under zcore.indicators.
