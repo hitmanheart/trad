@@ -12,12 +12,15 @@ from __future__ import annotations
 import importlib
 import json
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 import pandas as pd
 import streamlit as st
 
 from zui.base import BasePage
+
+if TYPE_CHECKING:
+    from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -29,8 +32,8 @@ class _UnifiedConfigV2Like(Protocol):
 
 
 @runtime_checkable
-class _StockPoolFactoryModuleLike(Protocol):
-    def get_configured_stock_pool_manager(self) -> object: ...
+class _ResolveStockPoolManagerFactoryFn(Protocol):
+    def __call__(self) -> StockPoolManagerFactoryLike: ...
 
 try:
     _unified_config_v2: object | None = importlib.import_module("config.unified_config_v2")
@@ -38,9 +41,14 @@ except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeErro
     _unified_config_v2 = None
 
 try:
-    _stock_pool_factory: object | None = importlib.import_module("trad_data.stock_pool_factory")
+    _stock_pool_factory_mod: object | None = importlib.import_module("trad_data.stock_pool_factory")
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    _stock_pool_factory = None
+    _resolve_stock_pool_manager_factory: _ResolveStockPoolManagerFactoryFn | None = None
+else:
+    _resolver = getattr(_stock_pool_factory_mod, "resolve_stock_pool_manager_factory", None)
+    _resolve_stock_pool_manager_factory = (
+        cast(_ResolveStockPoolManagerFactoryFn, _resolver) if callable(_resolver) else None
+    )
 
 _FILTER_LABELS = {
     "st_filter": "ST/*ST 过滤",
@@ -159,12 +167,10 @@ class StockPoolStatsPage(BasePage):
 
     def _get_spm(self):
         try:
-            if _stock_pool_factory is None:
+            if _resolve_stock_pool_manager_factory is None:
                 raise ImportError("trad_data.stock_pool_factory unavailable")
-            if not isinstance(_stock_pool_factory, _StockPoolFactoryModuleLike):
-                raise ImportError("trad_data.stock_pool_factory contract unavailable")
 
-            spm = _stock_pool_factory.get_configured_stock_pool_manager()
+            spm = _resolve_stock_pool_manager_factory().get_stock_pool_manager(config_manager=None)
             if hasattr(spm, "is_initialized") and not spm.is_initialized:
                 spm.initialize()
             return spm

@@ -113,8 +113,6 @@ class StrategyMetadata:
 class StrategyRegistry:
     """策略注册表核心类"""
 
-    _instance = None
-
     def __init__(self, registry_path: str | None = None):
         self.registry_path = registry_path or os.path.join(
             os.path.dirname(__file__),

@@ -15,7 +15,7 @@ from .snapshot_utils import get_runtime_dir, write_json
 from .state_store import DataUpdateTask
 
 if TYPE_CHECKING:
-    pass
+    from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -77,22 +77,6 @@ class _SchedulerLike(Protocol):
     config: _SchedulerConfigLike
 
     def _persist_stock_selection_snapshot(self, **kwargs: object) -> dict[str, str]: ...
-
-
-class _StockPoolManagerLike(Protocol):
-    is_initialized: bool
-
-    def initialize(self) -> object: ...
-
-    def get_stock_pool(self) -> object: ...
-
-
-class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(
-        self,
-        config_manager: object | None = None,
-        force_recreate: bool = False,
-    ) -> _StockPoolManagerLike: ...
 
 
 class _MarketDataManagerLike(Protocol):
@@ -206,18 +190,10 @@ def _persist_stock_selection_snapshot(scheduler: _SchedulerLike, **kwargs: objec
     return scheduler._persist_stock_selection_snapshot(**kwargs)  # noqa: SLF001 - compatibility with existing scheduler fakes
 
 
-def _get_stock_pool_factory(scheduler: object) -> _StockPoolManagerFactoryLike:
-    injected = getattr(scheduler, "stock_pool_factory", None)
-    if injected is not None:
-        return injected
+def _get_stock_pool_factory(scheduler: object) -> StockPoolManagerFactoryLike:
+    from trad_data.stock_pool_factory import resolve_stock_pool_manager_factory
 
-    injected_private = getattr(scheduler, "_stock_pool_factory", None)
-    if injected_private is not None:
-        return injected_private
-
-    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
-
-    return cast(_StockPoolManagerFactoryLike, get_stock_pool_manager_factory())
+    return resolve_stock_pool_manager_factory(owner=scheduler)
 
 
 def _normalize_trader_types(metadata: Mapping[str, object]) -> tuple[list[str], str]:

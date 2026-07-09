@@ -92,3 +92,16 @@ def test_web_performance_production_code_uses_di_lifecycle_not_legacy_di_singlet
             offenders.append(relpath)
 
     assert offenders == []
+
+
+def test_stock_pool_factory_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    for root_name in ("zinfra", "zservices", "zcore", "strategies", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if "get_stock_pool_manager_factory" in source:
+                offenders.append(relpath)
+
+    assert offenders == []

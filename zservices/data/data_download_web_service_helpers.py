@@ -15,20 +15,15 @@ import csv
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Protocol, cast
+from typing import Callable, Protocol, TYPE_CHECKING
 
 from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS, STORAGE_MODE_CONFIG
 from share.types import DataType
 
+if TYPE_CHECKING:
+    from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
+
 logger = get_logger(__name__)
-
-
-class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(
-        self,
-        config_manager: object | None = None,
-        force_recreate: bool = False,
-    ) -> "_StockPoolManagerLike": ...
 
 
 class _StockPoolManagerLike(Protocol):
@@ -47,22 +42,13 @@ class _SymbolUniverseServiceLike(Protocol):
     metadata_manager: _MetadataManagerLike
 
 
-def _get_stock_pool_factory(
-    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
-) -> _StockPoolManagerFactoryLike:
-    if stock_pool_factory is not None:
-        return stock_pool_factory
-
-    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
-
-    return cast(_StockPoolManagerFactoryLike, get_stock_pool_manager_factory())
-
-
 def load_base_stock_pool_symbols(
-    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+    stock_pool_factory: StockPoolManagerFactoryLike | None = None,
 ) -> list[str]:
     try:
-        factory = _get_stock_pool_factory(stock_pool_factory)
+        from trad_data.stock_pool_factory import resolve_stock_pool_manager_factory
+
+        factory = resolve_stock_pool_manager_factory(stock_pool_factory)
         spm = factory.get_stock_pool_manager(config_manager=None)
         if not getattr(spm, "is_initialized", False):
             spm.initialize()

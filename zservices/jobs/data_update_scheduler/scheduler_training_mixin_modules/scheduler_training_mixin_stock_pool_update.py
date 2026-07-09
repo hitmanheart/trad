@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING
 
 from zinfra.logging import get_logger
 
@@ -23,25 +23,13 @@ STOCK_POOL_UPDATE_TASK_EXCEPTIONS = (
 )
 
 if TYPE_CHECKING:
-    pass
+    from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
 
 
-class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
+def _get_stock_pool_factory(scheduler: object) -> StockPoolManagerFactoryLike:
+    from trad_data.stock_pool_factory import resolve_stock_pool_manager_factory
 
-
-def _get_stock_pool_factory(scheduler: object) -> _StockPoolManagerFactoryLike:
-    injected = getattr(scheduler, "stock_pool_factory", None)
-    if injected is not None:
-        return injected
-
-    injected_private = getattr(scheduler, "_stock_pool_factory", None)
-    if injected_private is not None:
-        return injected_private
-
-    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
-
-    return get_stock_pool_manager_factory()
+    return resolve_stock_pool_manager_factory(owner=scheduler)
 
 
 def _execute_stock_pool_update(self: object, task: DataUpdateTask, trace_id: str) -> bool:
@@ -73,7 +61,13 @@ def _execute_stock_pool_update(self: object, task: DataUpdateTask, trace_id: str
             return False
 
         # 检查最小股票数
-        min_count = task.metadata.get("min_stock_count", 2000)
+        min_count_raw = task.metadata.get("min_stock_count", 2000)
+        min_count = 2000
+        if isinstance(min_count_raw, (str, bytes, bytearray, int, float)):
+            try:
+                min_count = int(min_count_raw)
+            except (TypeError, ValueError, OverflowError):
+                min_count = 2000
         if len(stock_pool) < min_count:
             logger.warning("[%s] 股票池数量(%s)低于预期(%s)", trace_id, len(stock_pool), min_count)
 

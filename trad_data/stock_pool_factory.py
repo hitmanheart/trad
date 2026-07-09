@@ -7,7 +7,7 @@
 
 import logging
 from threading import Lock
-from typing import TypedDict
+from typing import Protocol, TypedDict, cast
 
 from config.unified_config_v2 import get_data_source_config
 from trad_data.loader.data_loader import DataLoader
@@ -28,6 +28,14 @@ class StockPoolFactoryStatus(TypedDict):
     stock_pool_manager_created: bool
     data_loader_created: bool
     factory_initialized: bool
+
+
+class StockPoolManagerFactoryLike(Protocol):
+    def get_stock_pool_manager(
+        self,
+        config_manager: object | None = None,
+        force_recreate: bool = False,
+    ) -> StockPoolManager: ...
 
 
 def _require_data_loader(value: object) -> DataLoader:
@@ -249,6 +257,26 @@ def get_stock_pool_manager_factory() -> StockPoolManagerFactory:
     return _stock_pool_manager_factory
 
 
+def resolve_stock_pool_manager_factory(
+    stock_pool_factory: StockPoolManagerFactoryLike | None = None,
+    *,
+    owner: object | None = None,
+) -> StockPoolManagerFactoryLike:
+    """Resolve the stock-pool factory at one boundary: injected, owner, then default."""
+    if stock_pool_factory is not None:
+        return stock_pool_factory
+
+    if owner is not None:
+        injected = getattr(owner, "stock_pool_factory", None)
+        if injected is not None:
+            return cast(StockPoolManagerFactoryLike, injected)
+        injected_private = getattr(owner, "_stock_pool_factory", None)
+        if injected_private is not None:
+            return cast(StockPoolManagerFactoryLike, injected_private)
+
+    return get_stock_pool_manager_factory()
+
+
 def get_configured_stock_pool_manager(config_manager: object | None = None) -> StockPoolManager:
     """获取配置好的StockPoolManager实例（便捷函数）
 
@@ -259,7 +287,7 @@ def get_configured_stock_pool_manager(config_manager: object | None = None) -> S
         配置好DataLoader的StockPoolManager实例
 
     """
-    factory = get_stock_pool_manager_factory()
+    factory = resolve_stock_pool_manager_factory()
     return factory.get_stock_pool_manager(config_manager)
 
 

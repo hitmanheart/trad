@@ -6,12 +6,17 @@ UniverseResolver - 统一全市场标的解析服务
 借鉴333项目的设计思想，但使用当前项目的依赖和架构。
 """
 
+from __future__ import annotations
+
 from collections.abc import Iterable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 from zinfra.logging import get_logger
+
+if TYPE_CHECKING:
+    from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
 
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
@@ -20,7 +25,7 @@ JsonDict = dict[str, object]
 class _StockPoolFrameLike(Protocol):
     empty: bool
 
-    def iterrows(self) -> Iterable[tuple[object, "_StockRowLike"]]: ...
+    def iterrows(self) -> Iterable[tuple[object, _StockRowLike]]: ...
 
 
 class _StockRowLike(Protocol):
@@ -35,10 +40,6 @@ class _StockPoolFullProvider(Protocol):
 
 class _StockPoolProvider(Protocol):
     def get_stock_pool(self) -> _StockPoolFrameLike: ...
-
-
-class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(self) -> object: ...
 
 
 class AssetType(Enum):
@@ -86,7 +87,7 @@ class UniverseResolver:
         config_manager: object | None = None,
         *,
         stock_pool_manager: object | None = None,
-        stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+        stock_pool_factory: StockPoolManagerFactoryLike | None = None,
     ) -> None:
         """初始化 Universe Resolver
 
@@ -306,13 +307,10 @@ class UniverseResolver:
             logger.error("初始化股票池管理器失败: %s", e, exc_info=True)
             self.stock_pool_manager = None
 
-    def _get_stock_pool_factory(self) -> _StockPoolManagerFactoryLike:
-        if self._stock_pool_factory is not None:
-            return self._stock_pool_factory
+    def _get_stock_pool_factory(self) -> StockPoolManagerFactoryLike:
+        from trad_data.stock_pool_factory import resolve_stock_pool_manager_factory
 
-        from trad_data.stock_pool_factory import get_stock_pool_manager_factory
-
-        return get_stock_pool_manager_factory()
+        return resolve_stock_pool_manager_factory(self._stock_pool_factory)
 
 
 def get_universe_resolver(config_manager: object | None = None) -> UniverseResolver:

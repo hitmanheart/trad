@@ -7,7 +7,6 @@ from zinfra.logging import get_logger
 import os
 import re
 from functools import cache
-from typing import Protocol
 
 import pandas as pd
 
@@ -19,16 +18,12 @@ from share.contracts.symbol_service_contracts import (
     SymbolServiceConfig,
     SymbolType,
 )
-from trad_data.stock_pool_factory import get_stock_pool_manager_factory
+from trad_data.stock_pool_factory import StockPoolManagerFactoryLike, resolve_stock_pool_manager_factory
 from trad_data.stock_pool_manager import StockPoolManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
-
-
-class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(self, config_manager: object | None = None) -> StockPoolManager: ...
 
 
 class SymbolServiceError(Exception):
@@ -45,7 +40,7 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         manager_name: str = "unified_symbol_service",
         config: JsonDict | None = None,
         config_manager: object | None = None,
-        stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+        stock_pool_factory: StockPoolManagerFactoryLike | None = None,
         auto_initialize: bool = True,
     ) -> None:
         # UnifiedManager requires `name`; keep this service instantiable in tests/E2E.
@@ -66,10 +61,8 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         self._symbol_pattern = re.compile(r"^\d{6}\.[A-Z]{2}$")  # 默认的格式为XXXXXX.XX
         self._has_stock_cache = False  # 首次调用不视为缓存
 
-    def _get_stock_pool_factory(self) -> _StockPoolManagerFactoryLike:
-        if self._stock_pool_factory is not None:
-            return self._stock_pool_factory
-        return get_stock_pool_manager_factory()
+    def _get_stock_pool_factory(self) -> StockPoolManagerFactoryLike:
+        return resolve_stock_pool_manager_factory(self._stock_pool_factory)
 
     def _build_stock_symbol_error_result(
         self,

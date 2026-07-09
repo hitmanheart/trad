@@ -7,15 +7,19 @@
 采用纯函数设计，无类定义。
 """
 
+from __future__ import annotations
+
 import traceback
-from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol
 
 import pandas as pd
 import streamlit as st
 
 from zinfra.logging import get_logger
+
+if TYPE_CHECKING:
+    from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -50,17 +54,16 @@ class _StockPoolManager(Protocol):
     def get_stock_pool(self) -> object: ...
 
 
-class _StockPoolManagerFactoryInstance(Protocol):
-    def get_status(self) -> object: ...
-    def get_stock_pool_manager(self, config_manager: object | None = None) -> _StockPoolManager: ...
+class _ResolveStockPoolManagerFactoryFn(Protocol):
+    def __call__(self) -> StockPoolManagerFactoryLike: ...
 
 
 try:
-    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
+    from trad_data.stock_pool_factory import resolve_stock_pool_manager_factory
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    _GET_STOCK_POOL_MANAGER_FACTORY: object = None
+    _RESOLVE_STOCK_POOL_MANAGER_FACTORY: _ResolveStockPoolManagerFactoryFn | None = None
 else:
-    _GET_STOCK_POOL_MANAGER_FACTORY = get_stock_pool_manager_factory
+    _RESOLVE_STOCK_POOL_MANAGER_FACTORY = resolve_stock_pool_manager_factory
 
 _module_logger = get_logger(__name__)
 DOWNLOAD_BUSINESS_UI_RECOVERABLE_EXCEPTIONS = (
@@ -81,16 +84,14 @@ def get_stock_symbols_for_download() -> list[str]:
         股票代码列表
     """
     try:
-        if _GET_STOCK_POOL_MANAGER_FACTORY is None:
+        if _RESOLVE_STOCK_POOL_MANAGER_FACTORY is None:
             raise ImportError("trad_data.stock_pool_factory unavailable")
 
         _module_logger.info("🔍 开始获取股票代码...")
-        factory_getter = cast(
-            Callable[[], _StockPoolManagerFactoryInstance],
-            _GET_STOCK_POOL_MANAGER_FACTORY,
-        )
-        factory = factory_getter()
-        _module_logger.info("✅ 工厂状态 = %s", factory.get_status())
+        factory = _RESOLVE_STOCK_POOL_MANAGER_FACTORY()
+        get_status = getattr(factory, "get_status", None)
+        if callable(get_status):
+            _module_logger.info("✅ 工厂状态 = %s", get_status())
 
         spm = factory.get_stock_pool_manager(config_manager=None)
         _module_logger.info("✅ StockPoolManager已获取，is_initialized = %s", spm.is_initialized)

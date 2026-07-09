@@ -706,9 +706,9 @@ def test_download_initial_data_routes_cyq_perf_to_base_stock_pool(monkeypatch) -
             return _DummySpm()
 
     monkeypatch.setattr(
-        stock_pool_factory_mod.StockPoolManagerFactory,
-        "get_instance",
-        classmethod(lambda cls: _DummyFactory()),
+        stock_pool_factory_mod,
+        "resolve_stock_pool_manager_factory",
+        lambda stock_pool_factory=None: _DummyFactory(),
     )
 
     core = _DummyCoreForInitial()
@@ -771,9 +771,9 @@ def test_load_base_stock_pool_symbols_uses_injected_factory(monkeypatch) -> None
     factory = _DummyFactory(spm)
     global_getter = Mock()
     monkeypatch.setattr(
-        stock_pool_factory_mod.StockPoolManagerFactory,
-        "get_instance",
-        classmethod(lambda cls: global_getter()),
+        stock_pool_factory_mod,
+        "get_stock_pool_manager_factory",
+        global_getter,
     )
 
     symbols = helpers.load_base_stock_pool_symbols(stock_pool_factory=factory)

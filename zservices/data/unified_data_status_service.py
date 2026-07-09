@@ -1063,11 +1063,13 @@ class UnifiedDataStatusService:
             包含should_stop和message字段的字典
         """
         try:
-            from trad_data.stock_pool_factory import get_stock_pool_manager_factory
+            from trad_data.stock_pool_factory import resolve_stock_pool_manager_factory
 
-            stock_pool_manager = (
-                get_stock_pool_manager_factory().get_existing_stock_pool_manager()
-            )
+            factory = resolve_stock_pool_manager_factory()
+            get_existing_stock_pool_manager = getattr(factory, "get_existing_stock_pool_manager", None)
+            if not callable(get_existing_stock_pool_manager):
+                return {"should_stop": False, "message": "无法获取股票池管理器，跳过检查"}
+            stock_pool_manager = get_existing_stock_pool_manager()
             if stock_pool_manager is None:
                 return {"should_stop": False, "message": "无法获取股票池管理器，跳过检查"}
 

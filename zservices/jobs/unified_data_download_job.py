@@ -7,9 +7,11 @@
 这个模块只是对已有功能的简单包装，让定时任务和手工按钮使用同一套代码。
 """
 
+from __future__ import annotations
+
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import Protocol, TypeGuard
+from typing import TYPE_CHECKING, Protocol, TypeGuard
 
 from share.types import AuditLevel
 from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
@@ -17,6 +19,9 @@ from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
+
+if TYPE_CHECKING:
+    from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
 
 
 class _GapInfoLike(Protocol):
@@ -27,10 +32,6 @@ class _GapResultLike(Protocol):
     gaps: Sequence[_GapInfoLike]
     total_gaps: int
     total_symbols: int
-
-
-class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
 
 
 def _json_dict(raw: object) -> JsonDict:
@@ -136,19 +137,16 @@ def _normalize_metadata_type(data_type_str: str) -> str:
 
 
 def _get_stock_pool_factory(
-    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
-) -> _StockPoolManagerFactoryLike:
-    if stock_pool_factory is not None:
-        return stock_pool_factory
+    stock_pool_factory: StockPoolManagerFactoryLike | None = None,
+) -> StockPoolManagerFactoryLike:
+    from trad_data.stock_pool_factory import resolve_stock_pool_manager_factory
 
-    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
-
-    return get_stock_pool_manager_factory()
+    return resolve_stock_pool_manager_factory(stock_pool_factory)
 
 
 def _load_symbol_universe(
     trace_id: str,
-    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+    stock_pool_factory: StockPoolManagerFactoryLike | None = None,
 ) -> tuple[list[str], list[str]]:
     from zservices.data.unified_symbol_service import get_unified_symbol_service
 

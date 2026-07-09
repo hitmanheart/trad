@@ -34,11 +34,11 @@ def test_name_compat_entry_and_status_payload_shape() -> None:
 def test_health_check_payload_shape_for_healthy_and_unhealthy_paths() -> None:
     service = UnifiedSymbolService(auto_initialize=False)
 
-    with patch("zservices.data.unified_symbol_service.get_stock_pool_manager_factory") as mock_factory:
+    with patch("zservices.data.unified_symbol_service.resolve_stock_pool_manager_factory") as mock_factory:
         mock_factory.return_value.get_stock_pool_manager.return_value = object()
         healthy = service.health_check()
 
-    with patch("zservices.data.unified_symbol_service.get_stock_pool_manager_factory") as mock_factory:
+    with patch("zservices.data.unified_symbol_service.resolve_stock_pool_manager_factory") as mock_factory:
         mock_factory.side_effect = RuntimeError("factory down")
         unhealthy = service.health_check()
 
@@ -57,7 +57,7 @@ def test_injected_stock_pool_factory_avoids_global_factory_lookup() -> None:
 
     service = UnifiedSymbolService(stock_pool_factory=stock_pool_factory)
 
-    with patch("zservices.data.unified_symbol_service.get_stock_pool_manager_factory") as global_getter:
+    with patch("trad_data.stock_pool_factory.get_stock_pool_manager_factory") as global_getter:
         result = service.get_stock_symbols()
 
     assert result.symbols == ["000001.SZ"]

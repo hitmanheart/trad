@@ -33,7 +33,7 @@ import time
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
+from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex
 
 from zinfra.logging import get_logger
 from zservices.trading.team_gate_long_window_compare_summary.index_service import (
@@ -54,6 +54,8 @@ from zservices.trading.trading_plan_generation_shared import (
 if TYPE_CHECKING:
     from pandas import DataFrame
 
+    from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
+
 logger = get_logger(__name__)
 
 JsonDict = dict[str, object]
@@ -62,22 +64,6 @@ JsonList = list[object]
 
 class _MarketDataManager(Protocol):
     def load_equity_market_data(self, *, as_of_date: str, universe: list[str]) -> object: ...
-
-
-class _StockPoolManagerLike(Protocol):
-    is_initialized: bool
-
-    def initialize(self) -> object: ...
-
-    def get_stock_pool(self) -> DataFrame: ...
-
-
-class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(
-        self,
-        config_manager: object | None = None,
-        force_recreate: bool = False,
-    ) -> _StockPoolManagerLike: ...
 
 
 RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS = (
@@ -280,20 +266,17 @@ def _symbols_from_stock_pool(stock_pool: object | None) -> list[str]:
 
 
 def _get_stock_pool_factory(
-    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
-) -> _StockPoolManagerFactoryLike:
-    if stock_pool_factory is not None:
-        return stock_pool_factory
+    stock_pool_factory: StockPoolManagerFactoryLike | None = None,
+) -> StockPoolManagerFactoryLike:
+    from trad_data.stock_pool_factory import resolve_stock_pool_manager_factory
 
-    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
-
-    return cast(_StockPoolManagerFactoryLike, get_stock_pool_manager_factory())
+    return resolve_stock_pool_manager_factory(stock_pool_factory)
 
 
 def _build_selection_runner_context(
     *,
     trace_id: str,
-    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+    stock_pool_factory: StockPoolManagerFactoryLike | None = None,
 ) -> _SelectionRunnerContext:
     from config import get_config_value
     from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource

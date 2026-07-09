@@ -15,7 +15,7 @@ import os
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 
 import numpy as np
 import pandas as pd
@@ -28,6 +28,9 @@ logger = get_logger(__name__)
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
+if TYPE_CHECKING:
+    from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
+
 
 class _TrainingSelectionPools(TypedDict):
     stock_pool_symbols: list[str]
@@ -36,10 +39,6 @@ class _TrainingSelectionPools(TypedDict):
     candidate_snapshot_facts: JsonDict
     candidate_symbols_full: list[str]
     pool_filters: JsonDict
-
-
-class _StockPoolManagerFactoryLike(Protocol):
-    def get_stock_pool_manager(self, config_manager: object | None = None) -> object: ...
 
 
 _RL_TRAINING_PREPARED_CACHE_MAX_SIZE_MB = {
@@ -637,18 +636,15 @@ def _inherit_candidate_snapshot_facts_from_selection_artifact(
 
 
 def _get_stock_pool_factory(
-    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
-) -> _StockPoolManagerFactoryLike:
-    if stock_pool_factory is not None:
-        return stock_pool_factory
+    stock_pool_factory: StockPoolManagerFactoryLike | None = None,
+) -> StockPoolManagerFactoryLike:
+    from trad_data.stock_pool_factory import resolve_stock_pool_manager_factory
 
-    from trad_data.stock_pool_factory import get_stock_pool_manager_factory
-
-    return get_stock_pool_manager_factory()
+    return resolve_stock_pool_manager_factory(stock_pool_factory)
 
 
 def _load_universe_symbols_from_stock_pool(
-    stock_pool_factory: _StockPoolManagerFactoryLike | None = None,
+    stock_pool_factory: StockPoolManagerFactoryLike | None = None,
 ) -> list[str]:
     try:
         factory = _get_stock_pool_factory(stock_pool_factory)
