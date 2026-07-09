@@ -4,14 +4,13 @@
 文件职责：定义 AI Trader 基础类、训练指标与可选依赖边界，供具体 trader runtime 复用。
 """
 
+import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, TypedDict, cast
 
 import pandas as pd
-
-from zinfra.logging import get_logger
 
 _OPTIONAL_SB3_IMPORT_EXCEPTIONS = (ImportError, ModuleNotFoundError)
 
@@ -49,7 +48,7 @@ from strategies.ai_traders.trader_runtime_support import (
     build_runtime_status_summary,
 )
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 
 FORMAL_RL_TRAINING_ENTRYPOINT = "zservices/training/rl_training_runtime.py"
 LEGACY_TRAINING_BOUNDARY = "legacy_compatibility_only"

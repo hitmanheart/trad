@@ -14667,6 +14667,39 @@
   - `trad_data/sources/tushare/tushare_loader_heavy_mixin.py` 显式 `Any` / `dict[str, Any]` / `cast(Any, ...)` 目标模式清到无命中。
   - Tushare SDK 动态边界已治理到当前合理状态；后续不建议为数字继续强行给全量 Tushare Pro API 造大 Protocol，除非先有稳定消费者和方法清单。
 
+### zcore training reward mechanism 类型边界复查专项（2026-07-09，北京时间）
+
+- 我们想做什么
+  - 在不改变旧训练 `RewardMechanism` 的默认奖励函数、权重公式、平滑、裁剪、历史记录、注册流程或异常降级语义的前提下，确认并保护 reward/state/action/context/readout 类型边界。
+- 治理内容
+  - `zcore/training/reward_mechanism.py`：当前工作区已将 `RewardSignal`、`RewardFunction`、`RewardMechanism.__init__()`、`calculate_reward()`、`get_reward_history()`、`get_reward_statistics()` 等边界收敛为 `object` / `Mapping[str, object]` / `JsonDict` / `JsonRows`，并用显式 helper 处理配置、reward clipping、reward stats 与 components metadata。
+  - 本轮清理一个未使用的 `_mapping_value()` helper，避免保留看似可用但无消费者的局部技术债。
+  - `tests/unit/zcore/training/test_reward_mechanism_type_boundaries.py`：新增注解防回流测试，覆盖 `RewardSignal` metadata/context、`to_dict()` readout、`RewardMechanism` config/context/history/statistics 边界。
+- 验证结果
+  - Docker/app：targeted `ruff` 通过。
+  - Docker/app：targeted `mypy` 通过。
+  - Docker/app：`tests/unit/zcore/training/test_reward_mechanism_type_boundaries.py` + `tests/unit/test_reward_system_consolidated.py` 通过，17 passed。
+- 影响面确认
+  - 数据源：无新增数据源；测试只构造内存 reward context，不触发训练、不写模型产物、不改 latest/history/manifest。
+  - 消费者：`zcore.training.__init__` 仍导出旧 `RewardMechanism`；现有证据显示正式 reward 主线更偏 `zcore.evaluation.enhanced_reward_mechanism`，本批不迁移消费者、不改变训练 reward 计算职责。
+  - 不改变正式交易、订单、仓位、资金、scheduler 正式消费、训练 reward 数值语义、observation/action 或模型 latest/history/manifest。
+- 当前效果
+  - `zcore/training/reward_mechanism.py` 显式 `Any` / `dict[str, Any]` / `cast(Any, ...)` 目标模式清到无命中。
+  - 本轮生产范围复扫 `zservices zcore trad_data share strategies config news indicators backtest zinfra zui -g "*.py"`，显式 `Any` / `dict[str, Any]` / `cast(Any, ...)` 目标模式当前无命中；后续重点不应继续追数字，而应转入单独评估真实动态边界、测试桩和未纳入扫描的工具脚本。
+
+### 类型边界治理最终审计口径（2026-07-09，北京时间）
+
+- 结论
+  - 本轮目标中最关键的生产接口边界已治理到当前可验证状态：`share/contracts/evaluation_contracts.py::EvaluationResult.performance_metrics` 已从 `Any | None` 收敛为 `PerformanceMetrics | None`；`zservices` 生产代码在大小写敏感口径下已无显式 `Any` / `dict[str, Any]` / `cast(Any, ...)` 命中。
+- 审计命令口径
+  - 生产主根目录：`zservices zcore trad_data share strategies config news indicators backtest zinfra zui -g "*.py"`。
+  - 目标模式：`dict[str, Any]`、`Any\b`、`cast(Any`，大小写敏感；避免把函数名里的小写 `any` 误计为类型逃逸。
+- 剩余非生产命中
+  - `tools/`、`tests/`、`aicommit/` 仍有大量动态类型命中，主要是诊断脚本、研究工具、测试桩、mock/capture payload、命令行 glue code。
+  - 这些不应按正式 `zservices` / 核心契约接口边界同等治理；后续只在工具脚本成为长期生产入口、被 scheduler/UI/训练正式消费、或出现真实误接线风险时，按单工具专项治理。
+- 停止条件
+  - 当前不建议继续为了数字清零治理测试桩和一次性诊断工具；继续推进应转向更具体的消费者契约、正式训练输入输出、调度 request/receipt 或模型产物 manifest 边界。
+
 ## 历史归档索引
 
 - 完整快照：`docs/tech_debt/archive/tech_debt_governance_full_2026_06_21.md`

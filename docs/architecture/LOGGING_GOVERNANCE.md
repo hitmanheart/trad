@@ -28,6 +28,7 @@
 - **调用纪律**
   - 进程级入口必须先调用 `configure_logging()`，再创建模块 logger
   - 业务模块一律通过 `get_logger(...)` 或 `get_audit_logger(...)` 获取 logger
+  - 例外：受 Import Linter 训练域隔离约束的 `strategies/ai_traders/**` 不得依赖 `zinfra`，只允许使用 `logging.getLogger(__name__)` 获取模块 logger；正式日志 handler 初始化仍由进程级入口负责
   - 禁止业务模块自行 new 第二套 root handler / rotating handler
   - 需要额外文件 handler 的场景，必须先评估是否属于正式目录；研究/临时产物优先落到 `runtime_data/tmp/logs/`
 

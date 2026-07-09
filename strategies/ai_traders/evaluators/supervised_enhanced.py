@@ -5,6 +5,7 @@
 """
 
 import datetime
+import logging
 from collections.abc import Iterable, Mapping
 from typing import Protocol, cast
 from unittest.mock import Mock
@@ -12,8 +13,6 @@ from unittest.mock import Mock
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
-
-from zinfra.logging import get_logger
 
 # 条件导入
 try:
@@ -34,7 +33,7 @@ except ImportError:
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationResult
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 ConfigDict = Mapping[str, object]
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]

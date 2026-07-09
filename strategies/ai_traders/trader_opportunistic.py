@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from typing import SupportsFloat, SupportsIndex
 
@@ -17,9 +18,8 @@ import pandas as pd
 
 from strategies.ai_traders.trader_runtime_base import TraderRuntimeBase
 from strategies.ai_traders.trader_runtime_contracts import JsonDict, TraderSignalPayload
-from zinfra.logging import get_logger
 
-logger = get_logger(__name__)
+logger = logging.getLogger(__name__)
 _OPPORTUNISTIC_POSITION_SIZE_EXCEPTIONS = (TypeError, ValueError)
 _OPPORTUNISTIC_METRICS_SNAPSHOT_EXCEPTIONS = (TypeError, ValueError)
 _OPPORTUNISTIC_METRICS_UPDATE_EXCEPTIONS = (TypeError, ValueError, AttributeError)

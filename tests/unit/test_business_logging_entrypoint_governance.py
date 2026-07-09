@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/test_business_logging_entrypoint_governance.py
 文件名：test_business_logging_entrypoint_governance.py
-文件职责：约束业务层生产代码统一通过 zinfra.logging.get_logger 获取 logger，避免回流到 logging.getLogger 或 log_config 私有入口。
+文件职责：约束业务层生产代码统一通过 zinfra.logging.get_logger 获取 logger，并保护训练域日志例外不回流到 zinfra。
 """
 
 from __future__ import annotations
@@ -16,6 +16,9 @@ BUSINESS_LOGGING_ROOTS = (
     Path("strategies"),
     Path("backtest"),
 )
+TRAINING_DOMAIN_LOGGING_EXEMPT_ROOTS = (
+    Path("strategies/ai_traders"),
+)
 
 
 def _iter_business_python_files() -> list[Path]:
@@ -25,9 +28,15 @@ def _iter_business_python_files() -> list[Path]:
     return sorted(files)
 
 
+def _is_training_domain_logging_exempt(path: Path) -> bool:
+    return any(path == root or root in path.parents for root in TRAINING_DOMAIN_LOGGING_EXEMPT_ROOTS)
+
+
 def test_business_code_does_not_call_stdlib_get_logger_directly() -> None:
     offenders: list[str] = []
     for path in _iter_business_python_files():
+        if _is_training_domain_logging_exempt(path):
+            continue
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if (
@@ -38,6 +47,22 @@ def test_business_code_does_not_call_stdlib_get_logger_directly() -> None:
                 and node.func.value.id == "logging"
             ):
                 offenders.append(f"{path}:{node.lineno}")
+
+    assert offenders == []
+
+
+def test_training_domain_logging_exception_does_not_import_project_logging() -> None:
+    offenders: list[str] = []
+    for root in TRAINING_DOMAIN_LOGGING_EXEMPT_ROOTS:
+        for path in sorted(root.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.ImportFrom):
+                    continue
+                if node.module in {"zinfra.logging", "zinfra.logging.log_config"}:
+                    imported = {alias.name for alias in node.names}
+                    if "get_logger" in imported:
+                        offenders.append(f"{path}:{node.lineno}")
 
     assert offenders == []
 

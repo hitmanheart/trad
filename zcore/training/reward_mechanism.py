@@ -61,10 +61,6 @@ def _as_int(value: object, default: int = 0) -> int:
     return default
 
 
-def _mapping_value(value: object) -> RewardContext:
-    return value if isinstance(value, Mapping) else {}
-
-
 def _optional_mapping(value: object) -> RewardContext | None:
     if value is None:
         return None
