@@ -9,8 +9,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+
+def _scheduler() -> DataUpdateSchedulerTrainingMixin:
+    return DataUpdateSchedulerTrainingMixin()
 
 
 def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok") -> dict[str, object]:
@@ -31,11 +36,7 @@ def test_resolve_offline_eval_horizons_includes_formal_weight_horizon(monkeypatc
         else default,
     )
 
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
-        _resolve_offline_eval_horizons,
-    )
-
-    assert _resolve_offline_eval_horizons(task_metadata={}) == [25]
+    assert _scheduler()._resolve_offline_eval_horizons(task_metadata={}) == [25]
 
 
 def test_resolve_offline_eval_horizons_keeps_explicit_request_windows(monkeypatch) -> None:
@@ -46,11 +47,7 @@ def test_resolve_offline_eval_horizons_keeps_explicit_request_windows(monkeypatc
         else default,
     )
 
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
-        _resolve_offline_eval_horizons,
-    )
-
-    assert _resolve_offline_eval_horizons(task_metadata={"horizons": [10, "bad", 0]}) == [
+    assert _scheduler()._resolve_offline_eval_horizons(task_metadata={"horizons": [10, "bad", 0]}) == [
         10,
         25,
     ]
@@ -70,10 +67,6 @@ def test_precheck_forces_regenerate_when_latest_lacks_fair25d_weight_evidence(
     tmp_path,
 ) -> None:
     """Same window_end is not enough: latest must contain the formal fair25d weight keys."""
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-        scheduler_training_mixin_trading_plan_offline_eval as mod,
-    )
-
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir()
     last_path = runtime_dir / "trading_plan_offline_eval_last.json"
@@ -90,7 +83,7 @@ def test_precheck_forces_regenerate_when_latest_lacks_fair25d_weight_evidence(
         encoding="utf-8",
     )
 
-    precheck, required = mod._maybe_force_regenerate_for_required_weight_evidence(
+    precheck, required = _scheduler()._maybe_force_regenerate_for_required_weight_evidence(
         precheck={
             "facts_only": True,
             "should_generate": False,
@@ -115,10 +108,6 @@ def test_refresh_arbitration_weights_skips_when_latest_already_current(
     monkeypatch,
 ) -> None:
     """Do not rewrite arbitration weight history when the latest SSOT is already current."""
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-        scheduler_training_mixin_trading_plan_offline_eval as mod,
-    )
-
     monkeypatch.chdir(tmp_path)
     weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
     weights_path.parent.mkdir(parents=True)
@@ -164,7 +153,7 @@ def test_refresh_arbitration_weights_skips_when_latest_already_current(
         metadata={},
     )
 
-    out = mod._refresh_arbitration_weights_after_offline_eval(
+    out = _scheduler()._refresh_arbitration_weights_after_offline_eval(
         task=task,
         report={
             "window_end": "2026-07-03",
@@ -186,10 +175,6 @@ def test_refresh_arbitration_weights_does_not_skip_current_but_invalid_25d_evide
     monkeypatch,
 ) -> None:
     """Same-date old weights must not survive when the new 25d evidence is insufficient."""
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-        scheduler_training_mixin_trading_plan_offline_eval as mod,
-    )
-
     monkeypatch.chdir(tmp_path)
     weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
     weights_path.parent.mkdir(parents=True)
@@ -240,7 +225,7 @@ def test_refresh_arbitration_weights_does_not_skip_current_but_invalid_25d_evide
         metadata={},
     )
 
-    out = mod._refresh_arbitration_weights_after_offline_eval(
+    out = _scheduler()._refresh_arbitration_weights_after_offline_eval(
         task=task,
         report={
             "window_end": "2026-07-03",
@@ -261,10 +246,6 @@ def test_refresh_arbitration_weights_loads_when_latest_is_stale(
     monkeypatch,
 ) -> None:
     """Stale arbitration weight latest must be refreshed from offline-eval evidence."""
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-        scheduler_training_mixin_trading_plan_offline_eval as mod,
-    )
-
     monkeypatch.chdir(tmp_path)
     weights_path = tmp_path / "runtime_data" / "trading_plan_arbitration_weights_last.json"
     weights_path.parent.mkdir(parents=True)
@@ -319,7 +300,7 @@ def test_refresh_arbitration_weights_loads_when_latest_is_stale(
         metadata={},
     )
 
-    out = mod._refresh_arbitration_weights_after_offline_eval(
+    out = _scheduler()._refresh_arbitration_weights_after_offline_eval(
         task=task,
         report={"window_end": "2026-07-06"},
         trace_id="trace-3",
@@ -343,10 +324,6 @@ def test_fair25d_baseline_refresh_skips_when_production_fair25d_is_current(
     tmp_path,
     monkeypatch,
 ) -> None:
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-        scheduler_training_mixin_trading_plan_offline_eval as mod,
-    )
-
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     runtime_dir.mkdir()
@@ -379,7 +356,7 @@ def test_fair25d_baseline_refresh_skips_when_production_fair25d_is_current(
         metadata={"as_of_date": "2026-07-06"},
     )
 
-    plan = mod._build_fair25d_baseline_refresh_plan(task=task)
+    plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
 
     assert plan["should_generate"] is False
     assert plan["reason"] == "production_fair25d_current_enough"
@@ -390,10 +367,6 @@ def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprin
     tmp_path,
     monkeypatch,
 ) -> None:
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-        scheduler_training_mixin_trading_plan_offline_eval as mod,
-    )
-
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
     eval_dir = runtime_dir / "trading_plan_offline_eval_history"
@@ -486,7 +459,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprin
         metadata={"as_of_date": "2026-07-06", "max_stale_trading_days": 3},
     )
 
-    plan = mod._build_fair25d_baseline_refresh_plan(task=task)
+    plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
 
     assert plan["should_generate"] is True
     assert plan["reason"] == "fair25d_baseline_stale_or_missing"
@@ -497,10 +470,6 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
     tmp_path,
     monkeypatch,
 ) -> None:
-    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-        scheduler_training_mixin_trading_plan_offline_eval as mod,
-    )
-
     monkeypatch.chdir(tmp_path)
 
     class _Calendar:
@@ -542,12 +511,6 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
         "zservices.trading.replay.index_service.generate_production_aligned_replay_report",
         _fake_replay,
     )
-    monkeypatch.setattr(
-        mod,
-        "_refresh_arbitration_weights_after_offline_eval",
-        lambda **kwargs: {"generated": True},
-    )
-
     task = DataUpdateTask(
         task_id="fair25d-generate",
         task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
@@ -559,7 +522,7 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
         },
     )
 
-    out = mod._execute_trading_plan_fair25d_baseline_refresh(
+    out = _scheduler()._execute_trading_plan_fair25d_baseline_refresh(
         task=task,
         trace_id="trace-fair25d",
     )

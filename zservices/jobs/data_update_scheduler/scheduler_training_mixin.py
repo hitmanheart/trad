@@ -238,6 +238,75 @@ class DataUpdateSchedulerTrainingMixin:
 
         return _impl(cast("_TradingPlanOfflineEvalHost", self), task=task, trace_id=trace_id)
 
+    def _resolve_offline_eval_horizons(self, *, task_metadata: dict[str, object]) -> list[int]:
+        """Thin wrapper for offline-eval helper tests."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+            _resolve_offline_eval_horizons as _impl,
+        )
+
+        return _impl(task_metadata=task_metadata)
+
+    def _maybe_force_regenerate_for_required_weight_evidence(
+        self,
+        *,
+        precheck: dict[str, object],
+        offline_eval_last_path: object,
+        trader_types: list[str],
+        horizons: list[int],
+    ) -> tuple[dict[str, object], dict[str, object] | None]:
+        """Thin wrapper for offline-eval helper tests."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+            _maybe_force_regenerate_for_required_weight_evidence as _impl,
+        )
+
+        return _impl(
+            precheck=precheck,
+            offline_eval_last_path=offline_eval_last_path,
+            trader_types=trader_types,
+            horizons=horizons,
+        )
+
+    def _refresh_arbitration_weights_after_offline_eval(
+        self,
+        *,
+        task: DataUpdateTask,
+        report: dict[str, object],
+        trace_id: str,
+        trader_types: list[str],
+    ) -> dict[str, object]:
+        """Thin wrapper for offline-eval helper tests."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+            _refresh_arbitration_weights_after_offline_eval as _impl,
+        )
+
+        return _impl(
+            task=task,
+            report=report,
+            trace_id=trace_id,
+            trader_types=trader_types,
+        )
+
+    def _build_fair25d_baseline_refresh_plan(self, *, task: DataUpdateTask) -> dict[str, object]:
+        """Thin wrapper for offline-eval helper tests."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+            _build_fair25d_baseline_refresh_plan as _impl,
+        )
+
+        return _impl(task=task)
+
+    def _execute_trading_plan_fair25d_baseline_refresh(
+        self,
+        *,
+        task: DataUpdateTask,
+        trace_id: str,
+    ) -> dict[str, object]:
+        """Thin wrapper for offline-eval helper tests."""
+        from .scheduler_training_mixin_modules.scheduler_training_mixin_trading_plan_offline_eval import (
+            _execute_trading_plan_fair25d_baseline_refresh as _impl,
+        )
+
+        return _impl(task=task, trace_id=trace_id)
+
     def _maybe_backfill_recent_trader_plans_for_offline_eval(
         self,
         *,

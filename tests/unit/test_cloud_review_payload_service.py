@@ -366,7 +366,8 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         "upstream_selection_loss",
         "team_gate_loss",
     ]
-    assert payload["formal_evidence_summary"]["team_gate_context"]["environment"] == "trend_down"
+    assert payload["formal_evidence_summary"]["team_gate_context"]["policy_retired"] is True
+    assert payload["formal_evidence_summary"]["team_gate_context"]["environment"] == ""
     assert payload["review_request"]["rootcause_order"][:3] == [
         "formal_evaluation",
         "upstream_selection_loss",

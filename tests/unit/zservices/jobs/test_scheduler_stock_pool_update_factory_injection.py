@@ -10,9 +10,7 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_stock_pool_update import (
-    _execute_stock_pool_update,
-)
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
@@ -25,7 +23,8 @@ def test_stock_pool_update_uses_injected_factory_without_global_lookup() -> None
     )
     stock_pool_factory = Mock()
     stock_pool_factory.get_stock_pool_manager.return_value = stock_pool_manager
-    scheduler = Mock(stock_pool_factory=stock_pool_factory)
+    scheduler = DataUpdateSchedulerTrainingMixin()
+    scheduler.stock_pool_factory = stock_pool_factory
     task = DataUpdateTask(
         task_id="stock-pool-update-unit",
         task_type=DataUpdateTaskType.STOCK_POOL_UPDATE,
@@ -33,7 +32,7 @@ def test_stock_pool_update_uses_injected_factory_without_global_lookup() -> None
     )
 
     with patch("trad_data.stock_pool_factory.get_stock_pool_manager_factory") as global_getter:
-        ok = _execute_stock_pool_update(scheduler, task, "unit-trace")
+        ok = scheduler._execute_stock_pool_update(task, "unit-trace")
 
     assert ok is True
     stock_pool_factory.get_stock_pool_manager.assert_called_once_with(config_manager=None)

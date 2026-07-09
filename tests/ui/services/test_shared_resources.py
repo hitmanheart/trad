@@ -3,6 +3,7 @@
 """Tests for ui.services.shared_resources caching factories."""
 
 import importlib
+from pathlib import Path
 
 import pytest
 
@@ -110,11 +111,7 @@ def shared_resources_module(monkeypatch):
     monkeypatch.setattr(service_orchestrator_module, "ServiceOrchestrator", DummyServiceOrchestrator)
     monkeypatch.setattr(status_checker_module, "DataStatusChecker", DummyStatusChecker)
     monkeypatch.setattr(download_service_module, "UnifiedDataDownloadService", DummyUnifiedDataDownloadService)
-    monkeypatch.setattr(
-        perf_module,
-        "get_web_performance_manager",
-        lambda: type("_PerfManager", (), {"refresh_manager": fake_get_unified_refresh_manager()})(),
-    )
+    monkeypatch.setattr(perf_module, "get_unified_refresh_manager", fake_get_unified_refresh_manager)
 
     stubs = {
         "config": DummyConfigManager,
@@ -169,6 +166,14 @@ def test_refresh_manager_delegates_once(shared_resources_module):
     assert manager_one is manager_two
     assert isinstance(manager_one, stubs["refresh_manager_cls"])
     assert stubs["refresh_manager_cls"].instances == 1
+
+
+def test_refresh_manager_uses_direct_refresh_lifecycle_not_uninitialized_web_manager() -> None:
+    source = Path("zui/services/shared_resources.py").read_text(encoding="utf-8")
+
+    assert "get_web_performance_manager" not in source
+    assert "get_unified_refresh_manager" in source
+    assert "get_or_register_container_singleton" in source
 
 
 def test_unified_data_downloader_reuses_config(shared_resources_module):

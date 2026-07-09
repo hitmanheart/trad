@@ -130,9 +130,17 @@ def _build_continue_overrides_from_trader_reports(
     overrides = _shared_build_continue_overrides_from_candidate_reports(trader_reports=trader_reports)
     for trader, node in trader_reports.items():
         current = overrides.get(str(trader))
+        artifact_id = str((node or {}).get("artifact_id") or "").strip()
         manifest_path = str((node or {}).get("manifest_path") or "").strip()
-        if not isinstance(current, dict) or not manifest_path:
+        if not manifest_path:
             continue
+        if not isinstance(current, dict):
+            if not artifact_id:
+                continue
+            current = {
+                "force_continue_artifact_id": str(artifact_id),
+                "force_continue_manifest_path": str(manifest_path),
+            }
         current["force_continue_source"] = str(
             (node or {}).get("continue_source_label") or "high_budget_previous_pass"
         )

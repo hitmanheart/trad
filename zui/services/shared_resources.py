@@ -15,14 +15,6 @@ class _ContainerLike(Protocol):
     def get(self, key: str) -> object: ...
 
 
-class _WebPerformanceManagerWithGetter(Protocol):
-    def get_refresh_manager(self) -> object: ...
-
-
-class _WebPerformanceManagerWithAttribute(Protocol):
-    refresh_manager: object
-
-
 class _CacheDecorator(Protocol):
     def __call__(
         self,
@@ -175,12 +167,21 @@ def get_unified_data_downloader() -> object:
         return UnifiedDataDownloadService()
 
 
+def resolve_shared_refresh_manager(refresh_manager: object | None = None) -> object:
+    """Resolve UI refresh manager through web_performance DI lifecycle."""
+    if refresh_manager is not None:
+        return refresh_manager
+
+    from zinfra.web_performance import get_unified_refresh_manager
+    from zinfra.web_performance.di_lifecycle import get_or_register_container_singleton
+
+    return get_or_register_container_singleton(
+        "zui.services.shared_resources.RefreshManager",
+        get_unified_refresh_manager,
+    )
+
+
 @cache_resource(show_spinner=False)
 def get_refresh_manager() -> object:
     """Return the shared refresh manager from unified web performance architecture."""
-    from zinfra.web_performance import get_web_performance_manager
-
-    web_performance_manager = get_web_performance_manager()
-    if hasattr(web_performance_manager, "get_refresh_manager"):
-        return cast(_WebPerformanceManagerWithGetter, web_performance_manager).get_refresh_manager()
-    return cast(_WebPerformanceManagerWithAttribute, web_performance_manager).refresh_manager
+    return resolve_shared_refresh_manager()
