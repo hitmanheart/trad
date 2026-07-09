@@ -1,0 +1,61 @@
+"""
+文件路径：tests/unit/share/contracts/test_candidate_and_stock_selection_contracts.py
+文件名：test_candidate_and_stock_selection_contracts.py
+文件职责：验证候选生成与选股契约的只读 Mapping 输入边界和稳定序列化输出。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import get_type_hints
+
+from share.contracts.candidate_generation_contracts import (
+    CandidateGenerationRequest,
+    CandidateGenerationResult,
+)
+from share.contracts.stock_selection_contracts import StockSelectionRequest, StockSelectionResult
+
+
+def test_candidate_generation_contract_accepts_readonly_mapping_inputs() -> None:
+    hints = get_type_hints(CandidateGenerationRequest)
+    result_hints = get_type_hints(CandidateGenerationResult)
+    request = CandidateGenerationRequest(
+        as_of_date="2026-07-08",
+        universe_symbols=["000001.SZ"],
+        trader_types=["stable"],
+        market_env=MappingProxyType({"regime": "trend_up", "confidence": 0.7}),
+    )
+    result = CandidateGenerationResult(
+        request=request,
+        base_trade_date="2026-07-08",
+        diagnostics=MappingProxyType({"status": "ready"}),
+    )
+
+    assert hints["market_env"] == Mapping[str, object] | None
+    assert result_hints["diagnostics"] == Mapping[str, object]
+    assert request.to_dict()["market_env"] == {"regime": "trend_up", "confidence": 0.7}
+    assert result.to_dict()["diagnostics"] == {"status": "ready"}
+
+
+def test_stock_selection_contract_accepts_readonly_mapping_inputs() -> None:
+    hints = get_type_hints(StockSelectionRequest)
+    result_hints = get_type_hints(StockSelectionResult)
+    request = StockSelectionRequest(
+        trader_type="stable",
+        as_of_date="2026-07-08",
+        market_context=MappingProxyType({"market": "neutral"}),
+        symbol_config=MappingProxyType({"max_symbols": 5}),
+    )
+    result = StockSelectionResult(
+        request=request,
+        selected_symbols=["000001.SZ"],
+        diagnostics=MappingProxyType({"source": "selector_payload"}),
+    )
+
+    assert hints["market_context"] == Mapping[str, object] | None
+    assert hints["symbol_config"] == Mapping[str, object] | None
+    assert result_hints["diagnostics"] == Mapping[str, object]
+    assert request.to_dict()["market_context"] == {"market": "neutral"}
+    assert request.to_dict()["symbol_config"] == {"max_symbols": 5}
+    assert result.to_dict()["diagnostics"] == {"source": "selector_payload"}

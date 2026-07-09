@@ -7,8 +7,15 @@ Purpose: Ensure BaseEnvTrader.select_best_model prefers unified fitness_score (B
 from __future__ import annotations
 
 from collections.abc import Iterator
+from typing import get_args, get_type_hints
 
-from strategies.ai_traders.ai_base_trader import BaseEnvTrader, EvaluationMetrics
+from strategies.ai_traders.ai_base_trader import (
+    BaseEnvTrader,
+    EvaluationMetadata,
+    EvaluationMetrics,
+    ModelArtifactMetadata,
+    ModelSelectionDetails,
+)
 
 
 class _DummyTrader(BaseEnvTrader):
@@ -99,6 +106,20 @@ def test_select_best_model_fails_without_first_candidate_when_selection_errors(
     assert best_model is None
     assert details["selection_method"] == "failed_selection_error"
     assert details["selected_index"] is None
+
+
+def test_base_env_trader_public_metadata_boundaries_are_typed() -> None:
+    evaluation_hints = get_type_hints(EvaluationMetrics)
+    assert evaluation_hints["metadata"] is EvaluationMetadata
+
+    select_return = get_type_hints(BaseEnvTrader.select_best_model)["return"]
+    assert get_args(select_return)[1] is ModelSelectionDetails
+
+    metadata_return = get_type_hints(BaseEnvTrader.get_model_metadata)["return"]
+    assert ModelArtifactMetadata in get_args(metadata_return)
+
+    list_return = get_type_hints(BaseEnvTrader.list_saved_models)["return"]
+    assert get_args(list_return) == (str, ModelArtifactMetadata)
 
 def test_base_env_trader_predict_prefers_generate_signals_over_legacy_alias() -> None:
     class _PriorityTrader(_DummyTrader):

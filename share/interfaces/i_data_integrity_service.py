@@ -12,8 +12,6 @@ from pathlib import Path
 # 从统一类型包导入枚举
 from share.types import IntegrityLevel, IntegrityStatus
 
-JsonDict = dict[str, object]
-
 
 @dataclass
 class IntegrityIssue:
@@ -42,7 +40,7 @@ class IntegrityReport:
     failed_checks: int
     warning_checks: int
     issues: list[IntegrityIssue]
-    metadata: JsonDict
+    metadata: Mapping[str, object]
 
 
 class IDataIntegrityService(ABC):
@@ -171,7 +169,7 @@ class IDataIntegrityService(ABC):
         """
 
     @abstractmethod
-    def get_rule(self, rule_name: str) -> JsonDict | None:
+    def get_rule(self, rule_name: str) -> Mapping[str, object] | None:
         """获取完整性规则
 
         Args:

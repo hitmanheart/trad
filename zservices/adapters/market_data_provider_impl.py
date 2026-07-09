@@ -69,7 +69,7 @@ class MarketDataProviderImpl(IMarketDataProvider):
             market_type=request.market_type,
             total_records=len(data) if data is not None else 0,
             created_at=datetime.now(),
-            metadata=request.metadata or {},
+            metadata=request.metadata,
         )
 
     def get_stock_data(

@@ -6,12 +6,18 @@
 
 from __future__ import annotations
 
-from typing import cast
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import cast, get_type_hints
+
+import pandas as pd
 
 from zinfra.persistence.market_data_provider import MarketDataProvider
 from zservices.adapters.market_data_provider_impl import (
     JsonNestedDict,
     MarketDataProviderImpl,
+    MarketDataRequest,
+    MarketDataResponse,
     MarketType,
 )
 
@@ -29,3 +35,28 @@ def test_market_data_provider_empty_readouts_are_json_nested_dicts() -> None:
 
     assert symbol_info == {}
     assert availability == {}
+
+
+def test_market_data_request_response_metadata_accepts_readonly_mapping() -> None:
+    class _Provider:
+        def get_all_data(self, symbols: list[str], start_date: str, end_date: str) -> pd.DataFrame:
+            _ = symbols, start_date, end_date
+            return pd.DataFrame({"close": [1.0]})
+
+    request_hints = get_type_hints(MarketDataRequest)
+    response_hints = get_type_hints(MarketDataResponse)
+    provider = MarketDataProviderImpl(market_data_provider=cast(MarketDataProvider, _Provider()))
+    metadata = MappingProxyType({"trace_id": "unit-trace"})
+    request = MarketDataRequest(
+        symbols=["000001.SZ"],
+        start_date="2026-01-01",
+        end_date="2026-01-02",
+        metadata=metadata,
+    )
+
+    response = provider.get_data(request)
+
+    assert request_hints["metadata"] == Mapping[str, object]
+    assert response_hints["metadata"] == Mapping[str, object]
+    assert response.metadata == metadata
+    assert response.total_records == 1

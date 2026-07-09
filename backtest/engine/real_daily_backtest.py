@@ -522,7 +522,7 @@ class RealDailyBacktestEngine:
                             seen_order_ids.add(str(oid))
                             od = o.to_dict()
                             od.setdefault("engine_trading_date", dt.date().isoformat())
-                            order_history.append(cast(BacktestOrderHistoryRow, od))
+                            order_history.append(od)
                 except REAL_DAILY_BACKTEST_FACTS_ONLY_EXCEPTIONS:
                     # facts-only best effort: do not affect trading semantics
                     pass
@@ -534,7 +534,7 @@ class RealDailyBacktestEngine:
                     td = t.to_dict()
                     td.setdefault("timestamp", td.get("execution_time"))
                     td.setdefault("action", str(getattr(t.order, "side", "") or ""))
-                    trade_history.append(cast(BacktestTradeHistoryRow, td))
+                    trade_history.append(td)
 
             # --- 2) End-of-day valuation at close ---
             close_prices_raw = {sym: self._bar_float(self._market_bar_for_date(data_by_symbol[sym], dt), "close") for sym in universe}

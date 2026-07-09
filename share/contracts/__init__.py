@@ -130,7 +130,14 @@ from .stock_selection_quality_contracts import (
     TraderQualitySnapshot,
 )
 from .symbol_service_contracts import SymbolServiceConfig, SymbolSource
-from .trading_signal_contracts import MarketSnapshot, OrderRequest, OrderSide, Signal
+from .trading_signal_contracts import (
+    MarketSnapshot,
+    MarketSnapshotRow,
+    MarketSnapshotValue,
+    OrderRequest,
+    OrderSide,
+    Signal,
+)
 from .training_contracts import EvaluationMetrics, TrainingAlgorithm, TrainingConfig, TrainingResult
 from .ui_components import ComponentStatus, ExtendedPageFactory, RenderContext, SubPageComponent
 from .unified_evaluator_schema import IEvaluator, PerformanceMetrics
@@ -256,6 +263,8 @@ __all__ = [
     "SymbolSource",
     # 交易信号转订单契约
     "MarketSnapshot",
+    "MarketSnapshotRow",
+    "MarketSnapshotValue",
     "OrderRequest",
     "OrderSide",
     "Signal",

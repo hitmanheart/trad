@@ -33,7 +33,7 @@ _MODEL_DELETE_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError,
 _MODEL_EVALUATION_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
 _MODEL_SELECTION_EXCEPTIONS = (AttributeError, TypeError, ValueError, RuntimeError)
 
-from share.interfaces import IModelArtifactStore
+from share.interfaces import IModelArtifactStore, ModelArtifactMetadata
 from strategies.ai_traders.expert_contracts import (
     ActionType,
     ExpertPrediction,
@@ -62,6 +62,46 @@ class PerformanceHistoryRow(TypedDict):
     accuracy: float
     actual_return: float
     risk_adjusted_return: float
+
+
+class EvaluationMetadata(TypedDict, total=False):
+    status: str
+    trader_id: str
+    reason: str
+
+
+class BasicPredictionPayload(TypedDict):
+    action: str
+    confidence: float
+    expected_return: float
+    risk_score: float
+    reasoning: str
+
+
+class ModelEvaluationDetails(TypedDict, total=False):
+    index: int
+    model: object
+    evaluation: "EvaluationMetrics"
+    composite_score: float
+    fitness_score: float
+    fitness_status: str
+    fitness_policy_version: str
+    fitness_missing_fields: list[str]
+
+
+class ModelSelectionDetails(TypedDict, total=False):
+    selected_index: int | None
+    selection_method: str
+    total_candidates: int
+    error: str
+    fitness_policy_version: str
+    all_fitness_statuses: list[str]
+    all_fitness_scores: list[float]
+    best_score: float
+    best_composite_score: float
+    best_metrics: JsonDict
+    all_scores: list[float]
+    best_fitness_score: float
 
 
 class ModelPersistenceError(RuntimeError):
@@ -106,7 +146,7 @@ class EvaluationMetrics:
     # 元数据
     evaluation_time: float = 0.0
     sample_count: int = 0
-    metadata: JsonDict = field(default_factory=dict)
+    metadata: EvaluationMetadata = field(default_factory=lambda: cast(EvaluationMetadata, {}))
 
 
 # 导入现有的TrainingResult类型
@@ -317,8 +357,9 @@ class BaseEnvTrader(IExpertModel):
             return ExpertType.EXPLORER
         return ExpertType.CUSTOM
 
-    def _basic_predict(self, features: Mapping[str, object]) -> JsonDict:
+    def _basic_predict(self, features: Mapping[str, object]) -> BasicPredictionPayload:
         """基础预测方法，当正式/历史信号方法都不存在时使用"""
+        _ = features
         return {
             "action": "hold",
             "confidence": 0.5,
@@ -439,7 +480,10 @@ class BaseEnvTrader(IExpertModel):
         logger.warning("历史残留训练评估未接入真实评估管线: %s (status=no_data)", self.trader_id)
         return metrics
 
-    def select_best_model(self, models: Sequence[object]) -> tuple[object | None, JsonDict]:
+    def select_best_model(
+        self,
+        models: Sequence[object],
+    ) -> tuple[object | None, ModelSelectionDetails]:
         """历史残留选择壳：在历史训练候选里选择最优兼容模型。
 
         从多个模型中选择最优模型，基于评估指标进行智能选择。
@@ -448,7 +492,7 @@ class BaseEnvTrader(IExpertModel):
             models: 候选模型列表
 
         Returns:
-            tuple[object | None, JsonDict]: (最优模型, 选择详情)
+            tuple[object | None, ModelSelectionDetails]: (最优模型, 选择详情)
 
         """
         logger.info("开始历史残留模型选择: %s, 候选模型数量: %s", self.trader_id, len(models))
@@ -467,7 +511,7 @@ class BaseEnvTrader(IExpertModel):
 
         try:
             # 评估所有模型
-            model_evaluations: list[JsonDict] = []
+            model_evaluations: list[ModelEvaluationDetails] = []
             for i, model in enumerate(models):
                 try:
                     # 使用当前数据进行评估（如果可用）
@@ -568,7 +612,7 @@ class BaseEnvTrader(IExpertModel):
             best_model = best_evaluation["model"]
             best_metrics = best_evaluation.get("evaluation")
 
-            selection_details = {
+            selection_details: ModelSelectionDetails = {
                 "selected_index": best_evaluation["index"],
                 "selection_method": selection_method,
                 "total_candidates": len(models),
@@ -707,12 +751,12 @@ class BaseEnvTrader(IExpertModel):
             logger.error("交易器 %s 模型加载失败: %s", self.trader_id, e)
             return False
 
-    def get_model_metadata(self, model_id: str | None = None) -> JsonDict | None:
+    def get_model_metadata(self, model_id: str | None = None) -> ModelArtifactMetadata | None:
         """获取模型元数据。
         Args:
             model_id: 模型ID，可选，默认使用trader_id_version
         Returns:
-            JsonDict | None: 模型元数据，如果不存在则返回None
+            ModelArtifactMetadata | None: 模型元数据，如果不存在则返回None
         """
         load_id = model_id or self._model_id
 
@@ -725,26 +769,26 @@ class BaseEnvTrader(IExpertModel):
                 return None
 
             models = self._artifact_store.list_models(prefix=load_id)
-            return dict(models[0]) if models else None
+            return cast(ModelArtifactMetadata, dict(models[0])) if models else None
         except _MODEL_METADATA_EXCEPTIONS as e:
             logger.error("获取模型元数据失败: %s", e)
             return None
 
-    def list_saved_models(self) -> dict[str, JsonDict]:
+    def list_saved_models(self) -> dict[str, ModelArtifactMetadata]:
         """列出该交易器的所有已保存模型。
         Returns:
-            dict[str, JsonDict]: 模型ID到元数据的映射
+            dict[str, ModelArtifactMetadata]: 模型ID到元数据的映射
         """
         try:
             if self._artifact_store is None:
                 return {}
 
             items = self._artifact_store.list_models(prefix=self._model_id)
-            result: dict[str, JsonDict] = {}
+            result: dict[str, ModelArtifactMetadata] = {}
             for item in items:
                 key = str(item.get("model_key") or item.get("artifact_id") or item.get("id") or "")
                 if key:
-                    result[key] = dict(item)
+                    result[key] = cast(ModelArtifactMetadata, dict(item))
             return result
 
         except _MODEL_LIST_EXCEPTIONS as e:

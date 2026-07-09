@@ -12,8 +12,23 @@ Date: 2025-12-17
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
+from typing import TypedDict
 
 JsonDict = dict[str, object]
+
+
+class ModelArtifactMetadata(TypedDict, total=False):
+    """模型产物元信息的共享返回边界。
+
+    仅固定跨层消费者实际识别的稳定键；底层存储可继续携带额外 JSON-like 字段。
+    """
+
+    model_key: str
+    artifact_id: str
+    id: str
+    model_id: str
+    metadata: JsonDict
 
 
 class IModelArtifactStore(ABC):
@@ -25,7 +40,7 @@ class IModelArtifactStore(ABC):
         *,
         model_key: str,
         model_obj: object,
-        metadata: dict[str, object] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> str:
         """保存模型产物并返回 artifact_id。"""
 
@@ -34,5 +49,5 @@ class IModelArtifactStore(ABC):
         """加载模型产物。"""
 
     @abstractmethod
-    def list_models(self, *, prefix: str | None = None) -> list[JsonDict]:
+    def list_models(self, *, prefix: str | None = None) -> list[ModelArtifactMetadata]:
         """列出模型产物元信息。"""

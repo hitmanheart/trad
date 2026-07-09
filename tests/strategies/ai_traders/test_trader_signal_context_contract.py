@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import inspect
-from typing import Protocol
+from typing import Protocol, get_type_hints
 
 import pandas as pd
 
@@ -16,6 +16,7 @@ from strategies.ai_traders.trader_opportunistic import OpportunisticTrader
 from strategies.ai_traders.trader_runtime_support import (
     TraderLearningFieldsPayload,
     TraderSignalPayload,
+    TraderTechnicalFeatureSnapshot,
 )
 from strategies.ai_traders.trader_stable import StableTrader
 from strategies.ai_traders.trader_trend import TrendTrader
@@ -75,6 +76,11 @@ def test_all_traders_use_same_generate_learning_fields_signature() -> None:
     for trader in traders:
         params = list(inspect.signature(trader.generate_learning_fields).parameters.values())
         assert [param.name for param in params] == ["ohlcv", "prediction", "portfolio_context"]
+
+
+def test_learning_fields_payload_uses_typed_technical_snapshot() -> None:
+    hints = get_type_hints(TraderLearningFieldsPayload)
+    assert hints["technical_feature_snapshot"] is TraderTechnicalFeatureSnapshot
 
 
 def test_all_traders_accept_same_portfolio_context_keyword() -> None:

@@ -5,11 +5,10 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-
-JsonDict = dict[str, object]
 
 
 @dataclass
@@ -20,7 +19,7 @@ class CatalogEntry:
     size: int
     modified_time: datetime
     checksum: str
-    metadata: JsonDict
+    metadata: Mapping[str, object]
 
 
 @dataclass
@@ -33,7 +32,7 @@ class CatalogSnapshot:
     entries: list[CatalogEntry]
     total_size: int
     total_files: int
-    metadata: JsonDict
+    metadata: Mapping[str, object]
 
 
 class ICatalogService(ABC):

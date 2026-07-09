@@ -546,30 +546,30 @@ def build_learning_fields_output(
     portfolio_context: Mapping[str, object] | None = None,
     candidate: Mapping[str, object] | None = None,
 ) -> TraderLearningFieldsPayload:
-    out: JsonDict = {}
+    out: TraderLearningFieldsPayload = {}
     tech_snapshot = build_technical_feature_snapshot(ohlcv, portfolio_context=portfolio_context, trader_id=trader_type)
     if tech_snapshot:
-        out["technical_feature_snapshot"] = dict(tech_snapshot)
+        out["technical_feature_snapshot"] = tech_snapshot
 
     symbol = extract_symbol_from_ohlcv(ohlcv)
     if not symbol:
-        return cast(TraderLearningFieldsPayload, out)
+        return out
     if not isinstance(candidate, dict) or not candidate:
-        return cast(TraderLearningFieldsPayload, out)
+        return out
 
     artifact_path = Path(str(candidate.get("artifact_path") or ""))
     artifact = try_load_json_dict(artifact_path)
     if not isinstance(artifact, dict):
-        return cast(TraderLearningFieldsPayload, out)
+        return out
     if str(artifact.get("mode") or "") != "shadow":
-        return cast(TraderLearningFieldsPayload, out)
+        return out
     if str(artifact.get("trader_type") or "").strip().lower() not in {"", str(trader_type or "").strip().lower()}:
-        return cast(TraderLearningFieldsPayload, out)
+        return out
 
     by_symbol = _dict_or_empty(artifact.get("symbols"))
     row = by_symbol.get(str(symbol))
     if not isinstance(row, dict):
-        return cast(TraderLearningFieldsPayload, out)
+        return out
 
     try:
         intended = row.get("local_intended_target_position_before_position_sizing")
@@ -590,7 +590,7 @@ def build_learning_fields_output(
         out["training_run_id"] = run_id
     if manifest_path:
         out["training_manifest_path"] = manifest_path
-    return cast(TraderLearningFieldsPayload, out)
+    return out
 
 
 def build_runtime_status_summary(

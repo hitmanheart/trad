@@ -43,8 +43,8 @@ class StockSelectionRequest:
     as_of_date: str
     risk_profile: str = "neutral"
     universe: list[str] = field(default_factory=list)
-    market_context: JsonDict | None = None
-    symbol_config: JsonDict | None = None
+    market_context: Mapping[str, object] | None = None
+    symbol_config: Mapping[str, object] | None = None
     trace_id: str | None = None
 
     def to_dict(self) -> StockSelectionRequestDict:
@@ -70,7 +70,7 @@ class StockSelectionResult:
     scores: list[float] = field(default_factory=list)
     used_moe: bool = False
     trace_id: str | None = None
-    diagnostics: JsonDict = field(default_factory=dict)
+    diagnostics: Mapping[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> StockSelectionResultDict:
         return {

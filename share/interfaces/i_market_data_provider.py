@@ -4,6 +4,7 @@
 """
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
@@ -27,7 +28,7 @@ class MarketDataRequest:
     market_type: MarketType = MarketType.STOCK
     fields: list[str] = field(default_factory=lambda: ["open", "high", "low", "close", "volume"])
     adjust: bool = True
-    metadata: JsonDict = field(default_factory=dict)
+    metadata: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass
@@ -43,7 +44,7 @@ class MarketDataResponse:
     market_type: MarketType
     total_records: int
     created_at: datetime
-    metadata: JsonDict
+    metadata: Mapping[str, object]
 
 
 class IMarketDataProvider(ABC):

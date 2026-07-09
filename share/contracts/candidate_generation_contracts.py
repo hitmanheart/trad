@@ -52,7 +52,7 @@ class CandidateGenerationRequest:
     universe_symbols: list[str]
     trader_types: list[str]
     max_candidates_by_trader: dict[str, int] = field(default_factory=dict)
-    market_env: JsonDict | None = None
+    market_env: Mapping[str, object] | None = None
     trace_id: str | None = None
 
     def to_dict(self) -> CandidateGenerationRequestDict:
@@ -75,7 +75,7 @@ class CandidateGenerationResult:
     base_trade_date: str | None
     candidate_symbols_by_trader: dict[str, list[str]] = field(default_factory=dict)
     candidate_scores_by_trader: dict[str, list[CandidateScoreDict]] = field(default_factory=dict)
-    diagnostics: JsonDict = field(default_factory=dict)
+    diagnostics: Mapping[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> CandidateGenerationResultDict:
         return {

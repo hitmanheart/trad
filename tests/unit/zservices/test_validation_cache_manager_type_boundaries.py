@@ -6,6 +6,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import get_type_hints
+
+from share.interfaces import ValidationCacheEntry
 from zservices.adapters.validation_cache_manager_impl import ValidationCacheManagerImpl
 
 
@@ -49,3 +53,14 @@ def test_validation_cache_manager_accepts_mapping_metadata() -> None:
     manager = ValidationCacheManagerImpl(validation_cache_manager=_Backend())
 
     assert manager.update_cache_metadata("cache-key", {"source": "unit"}) is True
+
+
+def test_validation_cache_entry_metadata_is_readonly_mapping_boundary() -> None:
+    hints = get_type_hints(ValidationCacheEntry)
+    manager = ValidationCacheManagerImpl(validation_cache_manager=_Backend())
+
+    entry = manager.get_cached_result("validation-id")
+
+    assert hints["metadata"] == Mapping[str, object]
+    assert entry is not None
+    assert entry.metadata == {}

@@ -16,12 +16,11 @@
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import cast
 
 import pandas as pd
 
 from .evaluation_enums import EvaluationMode, EvaluatorType, MetricType
-from .unified_evaluator_schema import PerformanceMetrics
+from .unified_evaluator_schema import MetricValue, PerformanceMetrics
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -251,12 +250,13 @@ class EvaluationResult:
             ),
         }
 
-    def get_metrics_by_type(self, metric_type: MetricType) -> dict[str, object]:
+    def get_metrics_by_type(self, metric_type: MetricType) -> dict[str, MetricValue]:
         """按指标类型获取指标字典。"""
         if not self.performance_metrics:
             return {}
         categorized = self.performance_metrics.to_categorized_dict(serialize_keys=False)
-        return cast(dict[str, object], categorized.get(metric_type, {}))
+        metrics = categorized.get(metric_type)
+        return metrics if metrics is not None else {}
 
     def get_metric_category_scores(self) -> dict[MetricType, float]:
         """获取各指标类型的聚合得分。"""

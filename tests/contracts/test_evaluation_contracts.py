@@ -13,8 +13,9 @@ from share.contracts.evaluation_contracts import (
     EvaluationResponse,
     EvaluationResult,
     EvaluatorType,
+    MetricType,
 )
-from share.contracts.unified_evaluator_schema import PerformanceMetrics
+from share.contracts.unified_evaluator_schema import MetricValue, PerformanceMetrics
 
 
 class TestEvaluationConfig:
@@ -123,6 +124,21 @@ class TestEvaluationResult:
         hints = get_type_hints(EvaluationResult)
 
         assert hints["performance_metrics"] == PerformanceMetrics | None
+
+    def test_get_metrics_by_type_contract_is_numeric(self) -> None:
+        """测试分类指标访问返回数值指标字典。"""
+        hints = get_type_hints(EvaluationResult.get_metrics_by_type)
+        result = EvaluationResult(
+            evaluator_type=EvaluatorType.BACKTEST,
+            evaluation_mode=EvaluationMode.PRODUCTION,
+            performance_metrics=PerformanceMetrics(total_return=0.12, alpha=0.03),
+        )
+
+        return_metrics = result.get_metrics_by_type(MetricType.RETURN)
+
+        assert hints["return"] == dict[str, MetricValue]
+        assert return_metrics["total_return"] == 0.12
+        assert return_metrics["alpha"] == 0.03
 
     def test_legacy_dict_performance_metrics_is_normalized(self) -> None:
         """测试历史 dict 输入会归一化为 PerformanceMetrics。"""

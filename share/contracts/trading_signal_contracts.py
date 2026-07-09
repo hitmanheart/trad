@@ -10,8 +10,14 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TypeAlias
 
-MarketSnapshot: TypeAlias = dict[str, dict[str, object]]
-"""最新市场快照：{symbol: {field: value}}，供信号转订单链路读取价格字段。"""
+MarketSnapshotValue: TypeAlias = int | float | str | bool | None
+"""市场快照字段值：价格/状态等可序列化标量，避免跨层传入任意对象。"""
+
+MarketSnapshotRow: TypeAlias = dict[str, MarketSnapshotValue]
+"""单标的市场快照行：{field: scalar_value}，典型字段为 close/last_price/open。"""
+
+MarketSnapshot: TypeAlias = dict[str, MarketSnapshotRow]
+"""最新市场快照：{symbol: MarketSnapshotRow}，供信号转订单链路读取价格字段。"""
 
 
 class OrderSide(Enum):
@@ -39,4 +45,11 @@ class OrderRequest:
     quantity: int
 
 
-__all__ = ["MarketSnapshot", "OrderRequest", "OrderSide", "Signal"]
+__all__ = [
+    "MarketSnapshot",
+    "MarketSnapshotRow",
+    "MarketSnapshotValue",
+    "OrderRequest",
+    "OrderSide",
+    "Signal",
+]

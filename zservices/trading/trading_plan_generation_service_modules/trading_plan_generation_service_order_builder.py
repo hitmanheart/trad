@@ -1041,8 +1041,11 @@ def _build_executable_orders_from_signals(
             side = getattr(r, "side", None)
             side_v = getattr(side, "value", None) or str(side)
             action = "buy" if str(side_v).lower() in {"buy", "order_side.buy"} else "sell"
-            md = _dict_or_empty(latest_market_data.get(sym))
-            price = _safe_float_default(md.get("last_price") or md.get("close"), 0.0)
+            market_row = _dict_or_empty(latest_market_data.get(sym))
+            price = _safe_float_default(
+                market_row.get("last_price") or market_row.get("close"),
+                0.0,
+            )
             value = float(qty) * float(price) if price > 0 else 0.0
             signal_meta = _dict_or_empty(signals_for_orders.get(sym))
             owner_trader = str(signal_meta.get("owner_trader") or "").strip()

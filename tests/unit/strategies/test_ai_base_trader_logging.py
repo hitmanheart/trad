@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import cast
 
 import pytest
@@ -67,7 +67,7 @@ class _StoreStub(IModelArtifactStore):
         *,
         model_key: str,
         model_obj: object,
-        metadata: dict[str, object] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> str:
         if self.save_error is not None:
             raise self.save_error

@@ -17,7 +17,7 @@ from .i_gap_analysis_service import IGapAnalysisService
 from .i_indicator_calculator import IIndicatorCalculator
 from .i_market_data_provider import IMarketDataProvider, MarketDataRequest, MarketDataResponse
 from .i_market_env_judge import IMarketEnvJudge, IMarketEnvJudgeFactory
-from .i_model_artifact_store import IModelArtifactStore
+from .i_model_artifact_store import IModelArtifactStore, ModelArtifactMetadata
 from .i_model_evaluator import IModelEvaluator
 from .i_news_feature_provider import INewsFeatureProvider
 from .i_service_factory import IServiceRegistry, IUnifiedServiceFactory
@@ -55,6 +55,7 @@ __all__ = [
     "IMarketEnvJudge",
     "IMarketEnvJudgeFactory",
     "IModelArtifactStore",
+    "ModelArtifactMetadata",
     "IModelEvaluator",
     "INewsFeatureProvider",
     "IServiceRegistry",

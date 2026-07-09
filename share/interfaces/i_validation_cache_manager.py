@@ -10,8 +10,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
 
-JsonDict = dict[str, object]
-
 
 class ValidationStatus(Enum):
     """验证状态枚举"""
@@ -43,7 +41,7 @@ class ValidationCacheEntry:
     created_at: datetime
     expires_at: datetime | None
     scope: CacheScope
-    metadata: JsonDict
+    metadata: Mapping[str, object]
     tags: list[str]
 
 

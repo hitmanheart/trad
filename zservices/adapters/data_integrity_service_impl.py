@@ -322,7 +322,7 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
             self.logger.error("注册完整性规则失败: %s", e)
             return False
 
-    def get_rule(self, rule_name: str) -> JsonDict | None:
+    def get_rule(self, rule_name: str) -> Mapping[str, object] | None:
         """获取完整性规则
         Args:
             rule_name: 规则名称

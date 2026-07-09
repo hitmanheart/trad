@@ -11,10 +11,9 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
+from typing import cast
 
-from share.interfaces import IModelArtifactStore
-
-JsonDict = dict[str, object]
+from share.interfaces import IModelArtifactStore, ModelArtifactMetadata
 
 
 class ModelArtifactStore(IModelArtifactStore):
@@ -67,7 +66,7 @@ class ModelArtifactStore(IModelArtifactStore):
         *,
         model_key: str,
         model_obj: object,
-        metadata: dict[str, object] | None = None,
+        metadata: Mapping[str, object] | None = None,
     ) -> str:
         if not model_key:
             raise ValueError("model_key is required")
@@ -86,21 +85,21 @@ class ModelArtifactStore(IModelArtifactStore):
         persistence = self._get_persistence()
         return persistence.load_model(model_id=str(artifact_id))
 
-    def list_models(self, *, prefix: str | None = None) -> list[JsonDict]:
+    def list_models(self, *, prefix: str | None = None) -> list[ModelArtifactMetadata]:
         persistence = self._get_persistence()
         raw = persistence.list_models()
         if not isinstance(raw, dict):
             return []
 
-        result: list[JsonDict] = []
+        result: list[ModelArtifactMetadata] = []
         for model_id, payload in raw.items():
             mid = str(model_id)
             if prefix and not mid.startswith(str(prefix)):
                 continue
-            item: JsonDict = {"model_id": mid}
+            item: dict[str, object] = {"model_id": mid}
             if isinstance(payload, dict):
                 item.update(payload)
-            result.append(item)
+            result.append(cast(ModelArtifactMetadata, item))
         return result
 
 

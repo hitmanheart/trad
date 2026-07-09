@@ -8,7 +8,7 @@ import datetime
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import ClassVar, Literal, overload
+from typing import ClassVar, Literal, TypedDict, overload
 
 import pandas as pd
 
@@ -17,6 +17,24 @@ from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType, Metr
 
 MetricValue = int | float
 JsonDict = dict[str, object]
+
+
+class MetricFieldMappingValidation(TypedDict):
+    total_fields: int
+    expected_fields: int
+    duplicate_fields: list[str]
+    mapping_consistent: bool
+    categories_count: int
+    categories: list[str]
+
+
+class MetricCategorySummary(TypedDict):
+    count: int
+    sum: MetricValue
+    average: float
+    min: MetricValue
+    max: MetricValue
+    fields: list[str]
 
 # === MetricType to PerformanceMetrics field mapping ===
 # Enables grouping metrics by MetricType during generation, persistence, and visualization.
@@ -214,10 +232,10 @@ class PerformanceMetrics:
         return list(cls._METRIC_TYPE_FIELD_MAP.keys())
 
     @classmethod
-    def validate_field_mapping(cls) -> JsonDict:
+    def validate_field_mapping(cls) -> MetricFieldMappingValidation:
         """Validate the field mapping integrity and return diagnostic info."""
-        all_fields = set()
-        duplicate_fields = set()
+        all_fields: set[str] = set()
+        duplicate_fields: set[str] = set()
 
         for _metric_type, fields in cls._METRIC_TYPE_FIELD_MAP.items():
             for field in fields:
@@ -331,17 +349,17 @@ class PerformanceMetrics:
         sorted_metrics = sorted(metrics.items(), key=lambda x: abs(x[1]), reverse=True)
         return dict(sorted_metrics[:top_n])
 
-    def get_category_summary(self) -> dict[str, JsonDict]:
+    def get_category_summary(self) -> dict[str, MetricCategorySummary]:
         """Get a comprehensive summary of all metric categories.
 
         Returns:
             Dictionary with category summaries including count, sum, average, etc.
 
         """
-        summary: dict[str, JsonDict] = {}
+        summary: dict[str, MetricCategorySummary] = {}
 
         for metric_type, field_names in self._METRIC_TYPE_FIELD_MAP.items():
-            values = []
+            values: list[MetricValue] = []
             for field_name in field_names:
                 value = getattr(self, field_name)
                 if value is not None and isinstance(value, (int, float)):

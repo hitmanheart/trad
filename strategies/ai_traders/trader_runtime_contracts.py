@@ -55,7 +55,7 @@ class TraderSignalPayload(TypedDict, total=False):
 class TraderLearningFieldsPayload(TypedDict, total=False):
     """单 Trader shadow 学习字段输出契约。"""
 
-    technical_feature_snapshot: JsonDict
+    technical_feature_snapshot: TraderTechnicalFeatureSnapshot
     local_intended_target_position_before_position_sizing: float
     local_urgency_before_rebalance_scheduler: float
     training_run_id: str

@@ -5,11 +5,16 @@ PerformanceMetrics契约测试
 """
 
 from dataclasses import fields
+from typing import get_type_hints
 
 import numpy as np
 import pytest
 
-from share.contracts.unified_evaluator_schema import PerformanceMetrics
+from share.contracts.unified_evaluator_schema import (
+    MetricCategorySummary,
+    MetricFieldMappingValidation,
+    PerformanceMetrics,
+)
 
 
 class TestPerformanceMetricsContract:
@@ -194,6 +199,22 @@ class TestPerformanceMetricsContract:
         assert result_dict["total_return"] == 0.15
         assert result_dict["sharpe_ratio"] == 1.2
         assert result_dict["max_drawdown"] == 0.08
+
+    def test_metric_summary_contracts_are_typed(self) -> None:
+        """测试指标映射诊断和分类摘要不再返回裸 JsonDict。"""
+        mapping_hints = get_type_hints(PerformanceMetrics.validate_field_mapping)
+        summary_hints = get_type_hints(PerformanceMetrics.get_category_summary)
+        metrics = PerformanceMetrics(total_return=0.15, sharpe_ratio=1.2)
+
+        mapping_validation = PerformanceMetrics.validate_field_mapping()
+        category_summary = metrics.get_category_summary()
+
+        assert mapping_hints["return"] == MetricFieldMappingValidation
+        assert summary_hints["return"] == dict[str, MetricCategorySummary]
+        assert mapping_validation["mapping_consistent"] is True
+        assert mapping_validation["duplicate_fields"] == []
+        assert category_summary["return"]["fields"][0] == "total_return"
+        assert category_summary["return"]["sum"] >= 0.15
 
     def test_field_initialization_with_kwargs(self) -> None:
         """测试通过关键字参数初始化字段"""
