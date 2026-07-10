@@ -33,6 +33,8 @@ def resolve_bootstrap_seed(args: Namespace) -> tuple[int, str]:
             training_config = get_training_config()
             seed_raw = (training_config.environment or {}).get("seed")
             if seed_raw is not None:
+                if not isinstance(seed_raw, (str, bytes, bytearray, int, float)):
+                    raise TypeError("config.training.environment.seed must be numeric")
                 return int(seed_raw), "config.training.environment.seed"
 
         return int(get_system_config().random_seed), "config.system.random_seed"

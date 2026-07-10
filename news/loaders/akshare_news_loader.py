@@ -1,6 +1,6 @@
 from datetime import datetime
 
-import akshare as ak
+import akshare as ak  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
 import pandas as pd
 
 from news.analyzers.news_policy_baseloader import BaseNewsLoader, NewsItem, NewsRows

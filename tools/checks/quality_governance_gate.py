@@ -656,7 +656,7 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zui/utils/ui_style.py",
 )
 MYPY_PRODUCTION_TRUE_STRICT_COMMAND = (
-    "MYPYPATH=. mypy --config-file /dev/null --namespace-packages "
+    "env MYPYPATH=. mypy --config-file /dev/null --namespace-packages "
     "--explicit-package-bases --strict "
     + " ".join(MYPY_PRODUCTION_TRUE_STRICT_FILES)
 )
@@ -911,6 +911,15 @@ def _strict_island_modules(strict_sections: list[str]) -> list[str]:
     return sorted(modules)
 
 
+def _ci_named_step_block(ci_text: str, step_name: str) -> str:
+    marker = f"      - name: {step_name}"
+    start = ci_text.find(marker)
+    if start < 0:
+        return ""
+    next_step = ci_text.find("\n      - name:", start + len(marker))
+    return ci_text[start:] if next_step < 0 else ci_text[start:next_step]
+
+
 def _mypy_governance(repo_root: Path, ci_text: str) -> JsonObject:
     config = configparser.ConfigParser()
     config.read(repo_root / "mypy.ini", encoding="utf-8")
@@ -927,11 +936,19 @@ def _mypy_governance(repo_root: Path, ci_text: str) -> JsonObject:
         ci_mypy_command = MYPY_STRICT_ISLAND_COMMAND
     elif "mypy --strict ." in ci_text:
         ci_mypy_command = "mypy --strict ."
+    production_true_strict_step = _ci_named_step_block(
+        ci_text,
+        "Type check (mypy production true-strict island)",
+    )
     ci_production_true_strict_command = ""
-    if "--mypy-production-strict-command" in ci_text:
+    ci_production_true_strict_mode = "absent"
+    if "--mypy-production-strict-command" in production_true_strict_step:
         ci_production_true_strict_command = MYPY_PRODUCTION_TRUE_STRICT_COMMAND
-    elif MYPY_PRODUCTION_TRUE_STRICT_COMMAND in ci_text:
-        ci_production_true_strict_command = MYPY_PRODUCTION_TRUE_STRICT_COMMAND
+        ci_production_true_strict_mode = (
+            "soft_diagnostic"
+            if "continue-on-error: true" in production_true_strict_step
+            else "hard_gate"
+        )
     ci_semantics = "unknown"
     if "mypy ." in ci_text:
         ci_semantics = "full_repo_mypy_gate"
@@ -963,6 +980,7 @@ def _mypy_governance(repo_root: Path, ci_text: str) -> JsonObject:
         "local_default_strict_module_count": len(local_default_strict_modules),
         "production_true_strict_command": MYPY_PRODUCTION_TRUE_STRICT_COMMAND,
         "ci_production_true_strict_command": ci_production_true_strict_command,
+        "ci_production_true_strict_mode": ci_production_true_strict_mode,
         "ci_mypy_command": ci_mypy_command,
         "ci_semantics": ci_semantics,
         "strict_island_gate_files": list(MYPY_STRICT_ISLAND_FILES),
@@ -1080,6 +1098,10 @@ def _summary(report: JsonObject) -> JsonObject:
         ),
         "mypy_production_true_strict_in_ci": bool(
             mypy.get("ci_production_true_strict_command"),
+        ),
+        "mypy_production_true_strict_mode": _get_str(
+            mypy,
+            "ci_production_true_strict_mode",
         ),
         "mypy_ci_semantics": _get_str(mypy, "ci_semantics"),
         "mutation_scope_mismatch": bool(mutation.get("scope_mismatch")),

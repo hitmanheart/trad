@@ -384,7 +384,7 @@ def _predict_env_and_confidence(
             key = getattr(mapped_env, "value", str(mapped_env or idx))
             distribution[str(key)] = float(probability)
         axis_read = build_market_env_axis_probability_read(distribution)
-        confidence = float(axis_read.get("probability_combined_confidence") or 0.0)
+        confidence = _to_float(axis_read.get("probability_combined_confidence")) or 0.0
     else:
         confidence = 0.0
     return _normalize_env_label(env_name), confidence

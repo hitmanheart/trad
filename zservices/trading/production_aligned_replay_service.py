@@ -1697,7 +1697,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                             "window_end": str(window_end),
                             "status": str(report.get("status") or "ok"),
                             "summary": report.get("summary"),
-                            "artifacts": dict(report.get("artifacts") or {}),
+                            "artifacts": _dict_or_empty(report.get("artifacts")),
                             "resumed": False,
                         }
                     )

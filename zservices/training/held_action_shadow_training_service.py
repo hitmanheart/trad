@@ -473,9 +473,9 @@ def train_held_action_shadow_supervised(
     previous_training_metadata: Mapping[str, object] | None = None,
 ) -> JsonDict:
     try:
-        from sklearn.linear_model import Ridge
-        from sklearn.pipeline import Pipeline
-        from sklearn.preprocessing import StandardScaler
+        from sklearn.linear_model import Ridge  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
+        from sklearn.pipeline import Pipeline  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
+        from sklearn.preprocessing import StandardScaler  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
     except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         previous_shadow = _resolve_previous_shadow_metadata(previous_training_metadata)
         return {

@@ -288,9 +288,9 @@ def _ensure_calibration_asof_cached(
         max_age_days=int(max_age_days),
     )
     rep = generate_score_return_calibration_report(inputs=inp, write=False)
-    rep.setdefault("notes", [])
-    if isinstance(rep.get("notes"), list):
-        rep["notes"].append("generated_for=exit_policy_offline_compare_service (facts-only cache; no production overwrite)")
+    notes = rep.setdefault("notes", [])
+    if isinstance(notes, list):
+        notes.append("generated_for=exit_policy_offline_compare_service (facts-only cache; no production overwrite)")
     _safe_write_json(out_path, rep if isinstance(rep, dict) else {"error": "calibration_not_dict"})
     cache[we] = out_path
     return out_path

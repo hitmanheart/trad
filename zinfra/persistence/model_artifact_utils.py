@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 
-from share.interfaces.i_model_artifact_store import IModelArtifactStore
+from share.interfaces.i_model_artifact_store import IModelArtifactStore, ModelArtifactMetadata
 from share.utils.runtime_parse_utils import read_json_dict, safe_float
 
 logger = logging.getLogger(__name__)
@@ -191,7 +191,7 @@ def find_latest_rl_model(
         logger.debug("未找到 prefix=%s 的模型", prefix)
         return None
 
-    candidates: list[JsonDict] = []
+    candidates: list[ModelArtifactMetadata] = []
     for m in models:
         if require_quality_gate:
             meta = m.get("metadata", {})

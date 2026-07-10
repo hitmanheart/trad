@@ -44,6 +44,13 @@
 - `tools/rl_training_schedule_batch_helpers.py`：训练 batch helper，保留但需瘦身；冻结训练 subprocess、产物与 registry 边界。
 - `tools/run_rl_training_from_schedule.py`：正式训练 schedule CLI 入口，保留；只允许治理 args / payload / report 壳层，冻结训练调度语义。
 
+## 当前迁移边界
+
+- `tools/stock_selector_quality_repair_flow_helpers.py` 的报告输入字段组装可下沉到专属 helper：它只根据已给定的路径、配置和 retrain context 生成 report payload 字段，不读取或写入模型产物，也不触发 retrain、adopt、registry 或 manifest 操作。
+- 旧 `stock_selector_quality_repair_flow_helpers` import surface 必须继续可用，供 CLI 和既有测试使用；迁移只能通过薄 re-export 完成。
+- 交易计划 UI 的 `trading_plan_page_modules/*` 只承接 SSOT 读取、view-model、展示格式化或 Streamlit renderer。`TradingPlanPage` 保持页面装配、交互和正式入口，不得在模块迁移中改写正式计划或触发 scheduler。
+- RL runtime 继续只有 `rl_training_runtime.py` / `lgbm_training_runtime.py` 与 schedule CLI 三个正式入口；`rl_training_runtime_*` 仅作为内部领域实现，不得因整理文件引入第二套训练入口或改变模型产物边界。
+
 ## 可继续治理的低风险对象
 
 - CLI 参数解析与 kwargs 组装。

@@ -30,7 +30,7 @@ JsonDict = dict[str, object]
 
 
 class _UnifiedDataManagerGetter(Protocol):
-    def __call__(self) -> "_UnifiedDataManagerLike": ...
+    def __call__(self) -> _UnifiedDataManagerLike: ...
 
 
 class _UnifiedDataManagerLike(Protocol):
@@ -45,7 +45,7 @@ class _UnifiedDataManagerLike(Protocol):
 
 
 class _MarketEnvJudge(Protocol):
-    def judge_market_state(self, *, index_data: pd.DataFrame) -> "_MarketEnvStateLike": ...
+    def judge_market_state(self, *, index_data: pd.DataFrame) -> _MarketEnvStateLike: ...
 
 
 class _MarketEnvEnumLike(Protocol):

@@ -199,8 +199,8 @@ def _build_held_learning_fields_override(
         dict(portfolio_context) if isinstance(portfolio_context, Mapping) else {},
         str(trader_type),
     )
-    approved_buying_power = float((seat_state or {}).get("approved_buying_power") or 0.0)
-    deployable_cash = float((seat_state or {}).get("deployable_cash") or 0.0)
+    approved_buying_power = float(_try_float_or_none((seat_state or {}).get("approved_buying_power")) or 0.0)
+    deployable_cash = float(_try_float_or_none((seat_state or {}).get("deployable_cash")) or 0.0)
     confidence_effective = float(min(1.0, max(0.0, max(float(confidence or 0.0), float(urgency or 0.0)))))
     reasoning = (
         "learning_fields_ready_override("

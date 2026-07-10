@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import zservices.settings as settings_module
-
 from zinfra.di.bootstrap import reset_container
 from zservices.session import TradingSession
 from zservices.settings import UnifiedSettings

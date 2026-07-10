@@ -68,7 +68,8 @@ def _get_symbol_env_fundamental_values(env: object, row_idx: int) -> object | No
     get_fundamental_features = getattr(env, "_get_fundamental_features_for_trade_date", None)
     if not callable(get_cached_trade_date) or not callable(get_fundamental_features):
         return None
-    return get_fundamental_features(get_cached_trade_date(int(row_idx)))
+    result: object = get_fundamental_features(get_cached_trade_date(int(row_idx)))
+    return result
 
 
 def _normalize_optimization_lane(raw: object) -> str:

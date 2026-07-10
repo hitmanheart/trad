@@ -130,7 +130,7 @@ def _load_baseline_or_default_plan(plan_dir: Path) -> JsonObject | None:
     if resolved is not None:
         payload = try_read_json(resolved)
         if isinstance(payload, dict):
-            return cast(JsonObject, payload)
+            return payload
     return None
 
 

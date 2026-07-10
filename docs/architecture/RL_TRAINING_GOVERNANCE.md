@@ -453,6 +453,9 @@
     - `effective_25d_evidence.status=ok`，且 `days_with_any_signal >= 20`、有效信号天数比例 `>= 0.80`
     - replay 与 offline eval 成对可读，且能通过同一个 `plan_root` 对上
   - 该放行只改变“正式挑战时用哪份公平 compare 主证据”，不允许 research 结果直接覆盖正式 registry；formal challenger / model_gate / registry_write_gate 的正式登记与留痕步骤仍必须存在。
+  - challenger 尚未进入生产计划时，研究 fallback 必须成对生成 incumbent / challenger 两套计划：二者使用同一批最近连续 25 个交易日、同一份候选池日期语义、同一个隔离 20 万账户快照、同一交易计划生成代码与执行/风控口径；只允许 registry override 与隔离输入/输出不同。不得拿“现任冠军 current-incumbents fair25d”单边报告直接替代 challenger 的成对 compare。
+  - 训练后 formal-reference sidecar 必须优先复用完整、新鲜的 `cash_200000_*` 研究账户；不存在时在该 training run 目录内生成 25/25 的隔离 20 万账户。禁止回退到 `runtime_data/accounting` 补研究证据，避免计划不完整和 `team_seat_budget_last / team_account_exposure_last` 等正式读口被研究计划刷新。
+  - 训练 `as_of_date` 与候选池 / selection artifact 的 `as_of_date` 不一致时，该 run 只能保留为 discovery，不执行 formal-reference sidecar，不得进入 model replacement 判断。
   - Team Gate 仲裁权重也采用同一证据优先级：生产 fair25d 有效时优先用生产；生产 fair25d 样本不足或 `effective_25d_evidence.status != ok` 时，可用满足上述条件的 `research_current_incumbents_fair25d` 作为二级权重证据；生产与研究均不可用时才等权保底。该规则只影响团队资金/机会倾斜，不代表研究结果已晋级或覆盖正式 incumbent。
   - `research_current_incumbents_fair25d` baseline 是否仍可复用，必须同时检查窗口新鲜度与 current incumbent fingerprint；若当前 `trader_rl_incumbent_registry.json` / selector 快照变化导致旧 replay `request_fingerprint` 不匹配，即使 `window_end` 未超过滞后阈值，也必须重建 baseline 后再刷新 arbitration weights。
   - 若当前要回答“现任 incumbent 在最近连续交易日 `25d`、`formal-current` 同窗下到底多强”，默认优先读取成对出现的 current-incumbent fairness 产物：
@@ -657,6 +660,7 @@
   - 不把拆文件当成新训练主链，也不恢复已退役 early-stop 正式行为。
 - 后续准入规则：
   - 只有"高频改动、重复两次以上、局部可验证、不牵动核心状态机"的片段，才允许进入下一轮治理。
+  - 文件整理不改变对外入口：训练调用方优先使用 `rl_training_runtime.py`、`lgbm_training_runtime.py` 或 schedule CLI；`rl_training_runtime_*` 保持同一 runtime 的内部领域实现。不得为减少认知负担而合并回单体，也不得新建平行 runtime facade。
 
 ## 10）候选研究方向边界（当前正式口径）
 

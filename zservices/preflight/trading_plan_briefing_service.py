@@ -591,7 +591,9 @@ def generate_trading_plan_briefing_report(
         ),
         "market_breadth_crosscheck": market_breadth_crosscheck,
         "stable_env_shadow_summary": stable_env_shadow_summary,
-        "structure_intent_research_summary": _build_structure_intent_research_summary(structure_intent_report),
+        "structure_intent_research_summary": _build_structure_intent_research_summary(
+            structure_intent_report if isinstance(structure_intent_report, dict) else None
+        ),
         "theme_structure_brief": _build_theme_structure_brief(theme_structure_research_readout),
         "distribution_t_track_formal_pre_review": build_distribution_t_track_formal_pre_review_summary(
             distribution_t_track_formal_pre_review

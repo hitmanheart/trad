@@ -41,6 +41,8 @@ class _MongoDatabase(Protocol):
 class _MongoClientLike(Protocol):
     def __getitem__(self, name: str) -> _MongoDatabase: ...
 
+    def close(self) -> None: ...
+
 
 @dataclass(frozen=True)
 class TradDataAssetIndexResult:
@@ -598,7 +600,7 @@ def get_trad_data_asset_index_collection(
     db_name: str | None = None,
     collection_name: str = DEFAULT_TRAD_DATA_ASSET_INDEX_COLLECTION,
     server_selection_timeout_ms: int = 3000,
-) -> tuple[object, _MongoCollection]:
+) -> tuple[_MongoClientLike, _MongoCollection]:
     from pymongo import MongoClient
 
     from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, resolve_mongo_db_name, resolve_mongo_uri

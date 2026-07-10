@@ -30,7 +30,7 @@ def run_command(cmd: str, description: str) -> tuple[bool, str]:
 def check_ruff() -> tuple[bool, int, str]:
     """Check ruff code quality"""
     success, output = run_command(
-        "ruff check --select E,F,B,I,UP --output-format=concise",
+        "ruff check --output-format=concise .",
         "Ruff code quality check",
     )
 

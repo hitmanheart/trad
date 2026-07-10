@@ -468,7 +468,7 @@ def build_research_account_snapshots(
             )
             payload = dict(payload)
             payload["seat_ledger_path"] = str(seat_ledger_service.paths.history_path(as_of_date=str(day)).as_posix())
-            payload["seat_ownership_summary"] = dict((seat_ledger or {}).get("summary") or {})
+            payload["seat_ownership_summary"] = _dict_or_empty(_dict_or_empty(seat_ledger).get("summary"))
             _safe_write_json(hist_dir / f"{day}_account_snapshot.json", payload)
         written += 1
         first_day = first_day or str(day)

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 
 from tools.checks import quality_governance_gate as gate
@@ -33,7 +34,7 @@ def test_quality_governance_report_matches_current_quality_gate_contract() -> No
     assert pyproject_coverage["gate_source"] == "docs/quality/coverage_baseline.json"
 
 
-def test_quality_governance_report_marks_mypy_as_full_repo_checked_gate() -> None:
+def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     report = gate.build_quality_governance_report(Path("."))
 
     mypy = report["mypy_governance"]
@@ -54,6 +55,7 @@ def test_quality_governance_report_marks_mypy_as_full_repo_checked_gate() -> Non
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
     assert mypy["production_true_strict_count"] == 624
+    assert mypy["ci_production_true_strict_mode"] == "hard_gate"
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
     assert "zservices.preflight.*" in mypy["local_default_strict_modules"]
@@ -446,6 +448,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_production_strict_no_regression"] is True
     assert payload["mypy_production_true_strict_count"] == 624
     assert payload["mypy_production_true_strict_in_ci"] is True
+    assert payload["mypy_production_true_strict_mode"] == "hard_gate"
     assert payload["mutation_profile_count"] >= 4
     assert payload["logging_test_files"] > 0
     assert payload["logging_migration_candidates"] == 0
@@ -480,9 +483,10 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
 
     out = capsys.readouterr().out.strip()
     assert out.startswith(
-        "MYPYPATH=. mypy --config-file /dev/null --namespace-packages "
+        "env MYPYPATH=. mypy --config-file /dev/null --namespace-packages "
         "--explicit-package-bases --strict ",
     )
+    assert shlex.split(out)[:3] == ["env", "MYPYPATH=.", "mypy"]
     assert "share/interfaces/i_indicator_calculator.py" in out
     assert "share/interfaces/__init__.py" in out
     assert "share/interfaces/i_data_manager.py" in out

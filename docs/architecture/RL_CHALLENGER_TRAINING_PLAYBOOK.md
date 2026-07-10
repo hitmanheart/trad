@@ -37,6 +37,8 @@
   - 不允许拿新模型的近期表现去对比 incumbent 的历史表现。
   - 历史冠军自己的旧窗口成绩，不得当作未来每一轮研究的永久基线。
   - 当前 challenger 是否更强，默认必须回到当前近期同窗、同语义、正式 fairness compare 口径重新判断。
+  - 若生产计划不足而使用研究链补证，必须在同一隔离 20 万账户、同一最近连续 25d、同一 selection 日期语义下，成对重建 incumbent 与 challenger 计划；研究链只替代公平证据来源，不替代正式 model gate、registry write gate 与冠军登记留痕。
+  - 研究 fallback 的账户与派生产物必须留在 run / research 专属目录；不得用正式 `runtime_data/accounting` 充当研究账户，也不得刷新正式 latest。现任冠军的普通 current-incumbents fair25d 只能回答“冠军当前多强”，不能单边证明 challenger 可晋级。
   - 若数值来自 training manifest 内部的 `compare_baseline_source=explicit_metadata`、`compare` 摘要或类似训练侧对照卡，只能当训练侧诊断摘要，不能直接当当前 formal-current 公平基线。
   - 当前是否可替换 incumbent，默认优先读取当前 `production_aligned_replay -> trading_plan_offline_eval_history` 同窗结果；训练期自带 compare 只负责帮助解释“这轮训练相对基线为什么失败/成功”。
   - 若当前问题是“现任 incumbent 自己在最近连续交易日 `25d`、`formal-current` 下表现如何”，默认优先读成对的 current-incumbent fairness baseline：

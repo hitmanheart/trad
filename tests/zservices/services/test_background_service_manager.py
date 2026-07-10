@@ -12,6 +12,7 @@ import threading
 from unittest.mock import Mock, patch
 
 import zservices.services.background_service_manager as bsm_module
+from zinfra.di.bootstrap import get_container, reset_container
 from zservices.services.background_service_manager import (
     BackgroundServiceManager,
     RestartPolicy,
@@ -22,7 +23,6 @@ from zservices.services.background_service_manager import (
     get_service_manager,
     resolve_background_service_manager,
 )
-from zinfra.di.bootstrap import get_container, reset_container
 
 
 def _reset_background_service_manager_container() -> None:

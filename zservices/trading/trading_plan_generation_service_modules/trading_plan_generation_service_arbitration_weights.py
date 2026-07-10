@@ -32,16 +32,35 @@ JsonDict = dict[str, object]
 
 
 class _OfflineEvalWeightConfigLike(Protocol):
-    enable_offline_eval_weights: bool
-    offline_eval_report_path: str
-    offline_eval_horizon: int
-    offline_eval_max_staleness_trading_days: int
-    offline_eval_min_evidence_quality: float
-    offline_eval_min_data_quality: float
-    offline_eval_min_plan_coverage: float
-    offline_eval_max_low_quality_traders: int
-    offline_eval_weight_ema_alpha: float
-    offline_eval_weight_max_delta_per_update: float
+    @property
+    def enable_offline_eval_weights(self) -> bool: ...
+
+    @property
+    def offline_eval_report_path(self) -> str: ...
+
+    @property
+    def offline_eval_horizon(self) -> int: ...
+
+    @property
+    def offline_eval_max_staleness_trading_days(self) -> int: ...
+
+    @property
+    def offline_eval_min_evidence_quality(self) -> float: ...
+
+    @property
+    def offline_eval_min_data_quality(self) -> float: ...
+
+    @property
+    def offline_eval_min_plan_coverage(self) -> float: ...
+
+    @property
+    def offline_eval_max_low_quality_traders(self) -> int: ...
+
+    @property
+    def offline_eval_weight_ema_alpha(self) -> float: ...
+
+    @property
+    def offline_eval_weight_max_delta_per_update(self) -> float: ...
 
 
 def _dict_or_empty(value: object) -> JsonDict:

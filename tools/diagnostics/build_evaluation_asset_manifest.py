@@ -57,13 +57,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"wrote {out_path.as_posix()}")
     print("说明 reads=formal_ssot writes=runtime_data/test local_only=true")
     print("note 该清单只做入口索引，不重算任何指标，不新增第二套评估事实")
-    for asset in manifest.get("assets") or []:
-        if not isinstance(asset, dict):
-            continue
-        print(
-            f"{asset.get('key')} category={asset.get('category')} required={asset.get('required')} "
-            f"exists={asset.get('exists')} snapshot={asset.get('snapshot_path')}"
-        )
+    assets = manifest.get("assets")
+    if isinstance(assets, list):
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            print(
+                f"{asset.get('key')} category={asset.get('category')} required={asset.get('required')} "
+                f"exists={asset.get('exists')} snapshot={asset.get('snapshot_path')}"
+            )
     missing_required = manifest.get("missing_required_assets")
     if isinstance(missing_required, list) and missing_required:
         print(f"missing_required={missing_required}")

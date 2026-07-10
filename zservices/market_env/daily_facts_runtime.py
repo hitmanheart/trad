@@ -400,7 +400,7 @@ def _predict_market_env_daily_fact_row(
         for env, prob in dict(probability_distribution or {}).items()
     }
     axis_read = build_market_env_axis_probability_read(probability_distribution_payload)
-    axis_confidence = float(axis_read.get("probability_combined_confidence") or 0.0)
+    axis_confidence = _coerce_float(axis_read.get("probability_combined_confidence"), 0.0)
     state = MarketEnvJudgeOutputContract(
         environment=raw_environment,
         confidence=axis_confidence,
@@ -431,13 +431,13 @@ def _predict_market_env_daily_fact_row(
                 0.0,
             )
         ),
-        "market_env_direction_confidence": float(axis_read.get("probability_direction_confidence") or 0.0),
-        "market_env_direction_top2_margin": float(axis_read.get("probability_direction_top2_margin") or 0.0),
-        "market_env_volatility_confidence": float(axis_read.get("probability_volatility_confidence") or 0.0),
-        "market_env_volatility_top2_margin": float(axis_read.get("probability_volatility_top2_margin") or 0.0),
+        "market_env_direction_confidence": _coerce_float(axis_read.get("probability_direction_confidence"), 0.0),
+        "market_env_direction_top2_margin": _coerce_float(axis_read.get("probability_direction_top2_margin"), 0.0),
+        "market_env_volatility_confidence": _coerce_float(axis_read.get("probability_volatility_confidence"), 0.0),
+        "market_env_volatility_top2_margin": _coerce_float(axis_read.get("probability_volatility_top2_margin"), 0.0),
         "market_env_axis_combined_state": str(axis_read.get("probability_combined_state") or ""),
-        "market_env_axis_combined_confidence": float(axis_read.get("probability_combined_confidence") or 0.0),
-        "market_env_axis_combined_margin": float(axis_read.get("probability_combined_margin") or 0.0),
+        "market_env_axis_combined_confidence": _coerce_float(axis_read.get("probability_combined_confidence"), 0.0),
+        "market_env_axis_combined_margin": _coerce_float(axis_read.get("probability_combined_margin"), 0.0),
         "market_env_axis_uncertain_flag": 1.0 if bool(axis_read.get("probability_axis_uncertain")) else 0.0,
         "market_env_prediction_source": "model_predict_proba",
         "market_env_probability_distribution_json": _serialize_market_env_probability_distribution(

@@ -50,7 +50,7 @@
 - 当前口径：`mypy.ini` 已取消全局 `ignore_errors=True`，也不再全局禁用 `no-untyped-def/no-untyped-call/type-arg/no-any-return/var-annotated` 等迁移期错误码；默认全仓 mypy 扫描会真实检查这些错误。
 - 当前 CI strict island：`mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py`。
 - 生产核心 no-regression：`quality_governance_gate` 会单独统计生产代码 strict island，当前最低线为 `66` 个生产模块，避免只用 tests/tools strict 数量冒充生产类型治理进展。
-- 生产核心 true-strict：CI 另跑 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成的命令，当前覆盖 625 个已验证的生产接口/契约/类型边界；2026-07-06 因清理根目录历史残留 `traders/__init__.py` 从 626 调整为 625，不代表生产类型治理回退。
+- 生产核心 true-strict：当前硬门禁范围为 624 个现有且唯一的接口、契约、生产模块与治理工具文件。CI 通过 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成可执行命令；2026-07-10 在固定 `mypy==2.1.0` 的 Docker/app 口径下为 624 source files / 0 issues。门禁不得靠缩小文件清单、`Any` 或无解释 ignore 维持通过。
 - 局部目录默认 strict：`share.contracts.*`、`zservices.preflight.*`、`zservices.training.*` 已在 `mypy.ini` 中显式保持 `ignore_errors=False`，目录级 mypy 会真实检查这些生产包，不再只依赖逐文件白名单。
 - 正式账户健康检查：`python tools/checks/accounting_health_check.py --json` 只读检查 `account_epoch` 初始资金、`account_events` 正式物理成交去重、`account_snapshot_last` 的现金/总资产/持仓市值自洽，以及 `seat_ledger_last` 是否保留正式 4 个 named seats。
 - 推进方式：继续治理 `annotation-unchecked`、第三方边界、可空 JSON / dict 读取和未声明接口；strict island 仍用于跟踪更高强度 `--strict` 覆盖面，但不再作为默认 mypy 是否真实检查的替代。

@@ -11,7 +11,6 @@ import argparse
 from dataclasses import replace
 from typing import Any
 
-
 FORMAL_TEAM_TRADER_TYPES = ["stable", "trend", "opportunistic", "explorer"]
 
 

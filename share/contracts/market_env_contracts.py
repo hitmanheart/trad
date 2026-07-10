@@ -18,6 +18,11 @@ from share.types.market_environment_types import (
 )
 
 JsonDict = dict[str, object]
+MarketEnvProbabilityMapping = (
+    Mapping[str, object]
+    | Mapping[MarketEnvironment, object]
+    | Mapping[object, object]
+)
 
 MARKET_ENV_PROBABILITY_LABEL_ORDER: tuple[str, ...] = (
     "high_volatility",
@@ -109,6 +114,17 @@ def _rank_probability_items(distribution: dict[str, float]) -> list[tuple[str, f
     )
 
 
+def _normalize_probability_mapping(
+    probability_distribution: MarketEnvProbabilityMapping | None,
+) -> dict[str, object]:
+    if not isinstance(probability_distribution, Mapping):
+        return {}
+    return {
+        str(key.value if isinstance(key, MarketEnvironment) else key): value
+        for key, value in probability_distribution.items()
+    }
+
+
 def _axis_probability_top_read(
     distribution: dict[str, float],
     labels: tuple[str, ...],
@@ -135,14 +151,14 @@ def _axis_probability_top_read(
 
 
 def build_market_env_axis_probability_read(
-    probability_distribution: Mapping[object, object] | None,
+    probability_distribution: MarketEnvProbabilityMapping | None,
 ) -> JsonDict:
     """Build a two-axis read from the existing MarketEnv probability vector.
 
     This is a readout helper only. It does not change formal probability features:
     the five-label Top1/Top2 values remain a legacy cross-axis compatibility read.
     """
-    raw = probability_distribution if isinstance(probability_distribution, dict) else {}
+    raw = _normalize_probability_mapping(probability_distribution)
     distribution: dict[str, float] = {}
     for label in MARKET_ENV_PROBABILITY_LABEL_ORDER:
         value = _safe_probability_float(raw.get(label))
@@ -215,7 +231,7 @@ def build_market_env_axis_probability_read(
 
 def build_market_env_probability_observation_features(
     *,
-    probability_distribution: Mapping[object, object] | None,
+    probability_distribution: MarketEnvProbabilityMapping | None,
     market_env_confidence: float | None = None,
     market_trend_direction: str | None = None,
     market_volatility_state: str | None = None,
@@ -223,7 +239,7 @@ def build_market_env_probability_observation_features(
     rally_from_60d_low: float | None = None,
     include_axis_candidates: bool = False,
 ) -> np.ndarray:
-    distribution = probability_distribution if isinstance(probability_distribution, dict) else {}
+    distribution = _normalize_probability_mapping(probability_distribution)
     values: list[float] = []
     missing_probability = False
     ordered_probs: list[float] = []

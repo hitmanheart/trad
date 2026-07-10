@@ -81,6 +81,18 @@ class TestMarketEnvironmentEnumContract:
         )
         assert float(read["probability_volatility_top2_margin"]) > 0.0
 
+    def test_axis_probability_read_accepts_market_environment_keys(self) -> None:
+        read = build_market_env_axis_probability_read(
+            {
+                MarketEnvironment.TREND_DOWN: 0.4,
+                MarketEnvironment.HIGH_VOLATILITY: 0.35,
+                MarketEnvironment.NEUTRAL: 0.25,
+            }
+        )
+
+        assert read["probability_direction_top1"] == "trend_down"
+        assert read["probability_volatility_top1"] == "high_volatility"
+
 
 class TestMarketEnvJudgeContract(BaseTestCase):
     """MarketEnvJudgeService contract tests (canonical)"""

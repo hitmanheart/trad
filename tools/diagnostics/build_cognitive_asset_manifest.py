@@ -61,13 +61,15 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print("note 当前输入不是正式 runtime_data，仅适合临时验证或新窗口试分析")
     print("note 清单本身不是正式交易事实，不得冒充正式财富")
-    for asset in manifest.get("assets") or []:
-        if not isinstance(asset, dict):
-            continue
-        print(
-            f"{asset.get('key')} required={asset.get('required')} exists={asset.get('exists')} "
-            f"snapshot={asset.get('snapshot_path')}"
-        )
+    assets = manifest.get("assets")
+    if isinstance(assets, list):
+        for asset in assets:
+            if not isinstance(asset, dict):
+                continue
+            print(
+                f"{asset.get('key')} required={asset.get('required')} exists={asset.get('exists')} "
+                f"snapshot={asset.get('snapshot_path')}"
+            )
     missing_required = manifest.get("missing_required_assets")
     if isinstance(missing_required, list) and missing_required:
         print(f"missing_required={missing_required}")

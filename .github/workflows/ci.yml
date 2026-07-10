@@ -69,11 +69,11 @@ jobs:
           . tools/checks/ci_step_timer.sh
           ci_timed "Lint ruff" bash <<'BASH'
           set -euo pipefail
-          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "ruff check --select E,F,B,I,UP ."
+          $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "cd /app && ruff check ."
           BASH
 
-      # Migration gate: mypy.ini currently keeps ignore_errors=True while the repo is being typed.
-      # This step verifies the declared strict island, not full-repo strict type safety.
+      # The default config checks the full declared repository scope, while this step keeps
+      # the two-file --strict island independently protected.
       - name: Type check (mypy migration gate)
         run: |
           . tools/checks/ci_step_timer.sh
@@ -82,6 +82,7 @@ jobs:
           $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "cd /app && mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py"
           BASH
 
+      # Hard gate: the pinned generated command must stay green across all 624 declared files.
       - name: Type check (mypy production true-strict island)
         run: |
           . tools/checks/ci_step_timer.sh

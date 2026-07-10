@@ -329,7 +329,13 @@ def _load_team_promotion_verify_summary() -> JsonDict:
 
 
 
-def _build_phase25_verify_business_readout(*, training_summary: Mapping[str, object], shadow_summary: Mapping[str, object], offline_summary: Mapping[str, object], promotion_summary: Mapping[str, object]) -> JsonDict:
+def _build_phase25_verify_business_readout(
+    *,
+    training_summary: Mapping[str, object],
+    shadow_summary: Mapping[str, object],
+    offline_summary: Mapping[str, object],
+    promotion_summary: Mapping[str, object],
+) -> JsonDict:
     training_readout = _dict_or_empty(training_summary.get("business_readout"))
     shadow_readout = _dict_or_empty(shadow_summary.get("business_readout"))
     offline_readout = _dict_or_empty(offline_summary.get("business_readout"))

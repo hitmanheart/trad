@@ -18,9 +18,8 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 from zinfra.logging import get_logger
 from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
 from zui.services.shared_resources import resolve_shared_refresh_manager
-from zui.utils.ui_style import apply_global_ui_style
-
 from zui.utils.router import get_router
+from zui.utils.ui_style import apply_global_ui_style
 
 
 class _RefreshManagerLike(Protocol):

@@ -658,15 +658,19 @@ def _build_runtime_observation_contract(
     )
     out = dict(contract)
     if env_family_effective == _SEAT_ENV_FAMILY_ID:
-        per_symbol_names = list(out.get("feature_names") or []) + list(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)
+        feature_names = out.get("feature_names")
+        per_symbol_names = (
+            list(feature_names) if isinstance(feature_names, list) else []
+        ) + list(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)
         expanded_names: list[str] = []
         for idx in range(seat_slots):
             expanded_names.extend([f"slot{idx}.{name}" for name in per_symbol_names])
         expanded_names.extend(list(_SEAT_SUMMARY_FEATURE_NAMES))
         out["feature_names"] = expanded_names
         out["feature_count"] = int(len(expanded_names))
+        feature_group_counts = out.get("feature_group_counts")
         out["feature_group_counts"] = {
-            **dict(out.get("feature_group_counts") or {}),
+            **(dict(feature_group_counts) if isinstance(feature_group_counts, dict) else {}),
             "seat_position_context": int(len(_SEAT_SLOT_POSITION_CONTEXT_FEATURE_NAMES)),
             "seat_summary": int(len(_SEAT_SUMMARY_FEATURE_NAMES)),
             "seat_slots": int(seat_slots),

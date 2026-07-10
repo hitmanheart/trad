@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from zinfra.di.bootstrap import reset_container
 from zservices.events.event_queue import EventQueue
 from zservices.events.event_types import EventType
 from zservices.events.events import Event
@@ -22,7 +23,6 @@ from zservices.events.unified_queue_processor import (
     resolve_unified_queue_processor,
     set_unified_queue_processor,
 )
-from zinfra.di.bootstrap import reset_container
 
 
 def test_write_wal_entry_logs_error_when_write_fails(

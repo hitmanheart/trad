@@ -50,6 +50,20 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _int_policy_default(policy: dict[str, object], key: str) -> int:
+    value = policy[key]
+    if isinstance(value, int):
+        return value
+    raise TypeError(f"policy default {key} must be int")
+
+
+def _float_policy_default(policy: dict[str, object], key: str) -> float:
+    value = policy[key]
+    if isinstance(value, (int, float)):
+        return float(value)
+    raise TypeError(f"policy default {key} must be numeric")
+
+
 def _call_tool_main(*, argv: list[str], entrypoint: Any) -> int:
     old_argv = list(sys.argv)
     try:
@@ -284,14 +298,26 @@ def _build_parser() -> argparse.ArgumentParser:
 
     ap.add_argument("--compare-batch-last-path", default="runtime_data/position_sizing_mode_offline_compare_batch_last.json")
     ap.add_argument("--policy-as-of-date", default="")
-    ap.add_argument("--policy-min-valid-windows", type=int, default=int(policy_defaults["min_valid_windows"]))
-    ap.add_argument("--policy-min-delta-total-return", type=float, default=float(policy_defaults["min_delta_total_return"]))
+    ap.add_argument(
+        "--policy-min-valid-windows",
+        type=int,
+        default=_int_policy_default(policy_defaults, "min_valid_windows"),
+    )
+    ap.add_argument(
+        "--policy-min-delta-total-return",
+        type=float,
+        default=_float_policy_default(policy_defaults, "min_delta_total_return"),
+    )
     ap.add_argument(
         "--policy-max-drawdown-worsen-allowed",
         type=float,
-        default=float(policy_defaults["max_drawdown_worsen_allowed"]),
+        default=_float_policy_default(policy_defaults, "max_drawdown_worsen_allowed"),
     )
-    ap.add_argument("--policy-max-age-days", type=int, default=int(policy_defaults["max_age_days"]))
+    ap.add_argument(
+        "--policy-max-age-days",
+        type=int,
+        default=_int_policy_default(policy_defaults, "max_age_days"),
+    )
     return ap
 
 

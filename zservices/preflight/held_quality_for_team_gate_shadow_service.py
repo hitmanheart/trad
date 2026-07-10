@@ -329,6 +329,12 @@ def generate_held_quality_for_team_gate_shadow(
         global_blockers.append("not_all_traders_have_usable_held_quality_shadow")
     global_blockers.append("team_gate_formal_weight_change_forbidden")
     rl_feedback_contract = get_held_action_rl_feedback_policy_contract()
+    forbidden_surfaces = rl_feedback_contract.get("forbidden_surfaces")
+    forbidden_rl_feedback_surfaces = (
+        [str(item) for item in forbidden_surfaces if str(item)]
+        if isinstance(forbidden_surfaces, list)
+        else []
+    )
     payload: HeldQualityShadowPayload = {
         "schema_version": SCHEMA_VERSION,
         "generated_at": generated_at,
@@ -340,9 +346,7 @@ def generate_held_quality_for_team_gate_shadow(
         "default_rl_feedback_allowed": bool(rl_feedback_contract.get("default_rl_feedback_allowed")),
         "formal_rl_feedback_allowed": bool(rl_feedback_contract.get("formal_rl_feedback_allowed")),
         "allowed_rl_research_mode": str(rl_feedback_contract.get("allowed_research_mode") or ""),
-        "forbidden_rl_feedback_surfaces": [
-            str(item) for item in list(rl_feedback_contract.get("forbidden_surfaces") or []) if str(item)
-        ],
+        "forbidden_rl_feedback_surfaces": forbidden_rl_feedback_surfaces,
         "team_gate_shadow_allowed": True,
         "team_gate_formal_weight_allowed": False,
         "behavior_changed": False,

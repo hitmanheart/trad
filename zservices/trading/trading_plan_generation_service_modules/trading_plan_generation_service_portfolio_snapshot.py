@@ -78,7 +78,7 @@ def _build_portfolio_snapshot(
     """
     import zservices.trading.trading_plan_generation_service as svc
 
-    get_unified_data_manager = cast(Callable[[], object], svc.get_unified_data_manager)
+    get_unified_data_manager = svc.get_unified_data_manager
     try_get_last_close_price = cast(
         Callable[..., float | None],
         svc.try_get_last_close_price,

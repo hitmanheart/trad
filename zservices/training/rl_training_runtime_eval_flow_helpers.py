@@ -259,20 +259,32 @@ def _resolve_existing_path(path_text: str | Path | None) -> Path | None:
     return None
 
 
-def _estimate_formal_reference_start_date(*, as_of_date: str, horizons: list[int]) -> str:
+def _resolve_formal_reference_trading_days(*, as_of_date: str, horizon_days: int = 25) -> list[str]:
     try:
         end_day = date.fromisoformat(str(as_of_date))
     except ValueError:
-        return str(as_of_date)
-    max_horizon = max((int(item) for item in horizons), default=60)
-    calendar_lookback_days = max(120, int(max_horizon) * 3)
-    return (end_day - timedelta(days=calendar_lookback_days)).isoformat()
+        return []
+    from zservices.trading.calendar_service import get_calendar_service
+
+    calendar_start = (end_day - timedelta(days=max(90, int(horizon_days) * 4))).isoformat()
+    try:
+        trading_days = get_calendar_service().get_trading_dates(
+            start_date=str(calendar_start),
+            end_date=str(as_of_date),
+        )
+    except (OSError, RuntimeError, TypeError, ValueError, AttributeError):
+        return []
+    normalized = sorted({str(item).strip() for item in trading_days if str(item).strip()})
+    selected = normalized[-int(horizon_days) :]
+    if len(selected) != int(horizon_days) or selected[-1] != str(as_of_date):
+        return []
+    return selected
 
 
-def _account_snapshot_root_has_as_of_date(*, account_snapshot_root: str, as_of_date: str) -> bool:
+def _account_snapshot_root_has_days(*, account_snapshot_root: str, trading_days: Sequence[str]) -> bool:
     root_text = str(account_snapshot_root or "").strip()
-    as_of = str(as_of_date or "").strip()
-    if not root_text or not as_of:
+    required_days = [str(item).strip() for item in trading_days if str(item).strip()]
+    if not root_text or not required_days:
         return False
     root = Path(root_text)
     candidates = [root]
@@ -281,14 +293,28 @@ def _account_snapshot_root_has_as_of_date(*, account_snapshot_root: str, as_of_d
     for candidate in candidates:
         hist_dir = candidate if candidate.name == "account_snapshot_history" else candidate / "account_snapshot_history"
         try:
-            if (hist_dir / f"{as_of}_account_snapshot.json").exists():
+            if all((hist_dir / f"{day}_account_snapshot.json").exists() for day in required_days):
                 return True
         except OSError:
             continue
     return False
 
 
-def _resolve_formal_reference_account_snapshot_root(*, runtime_dir: Path, as_of_date: str) -> str:
+def _is_isolated_research_200k_account_root(account_snapshot_root: str) -> bool:
+    root_text = str(account_snapshot_root or "").strip().replace("\\", "/")
+    if not root_text or "/research_accounts/" not in f"/{root_text.strip('/')}/":
+        return False
+    root = Path(root_text)
+    account_name = root.parent.name if root.name == "account_snapshot_history" else root.name
+    return str(account_name).startswith("cash_200000_")
+
+
+def _resolve_formal_reference_account_snapshot_root(
+    *,
+    runtime_dir: Path,
+    as_of_date: str,
+    trading_days: Sequence[str],
+) -> str:
     target_suffix = str(as_of_date or "").replace("-", "")
     runtime_dirs: list[Path] = [runtime_dir]
     for parent in runtime_dir.parents:
@@ -325,12 +351,32 @@ def _resolve_formal_reference_account_snapshot_root(*, runtime_dir: Path, as_of_
         request_raw = payload.get("request")
         request_payload = request_raw if isinstance(request_raw, dict) else {}
         account_snapshot_root = str(request_payload.get("account_snapshot_root") or "").strip()
-        if account_snapshot_root and _account_snapshot_root_has_as_of_date(
+        if _is_isolated_research_200k_account_root(account_snapshot_root) and _account_snapshot_root_has_days(
             account_snapshot_root=account_snapshot_root,
-            as_of_date=str(as_of_date),
+            trading_days=trading_days,
         ):
             return account_snapshot_root
     return ""
+
+
+def _build_run_isolated_formal_reference_account(
+    *,
+    sidecar_dir: Path,
+    run_id: str,
+    as_of_date: str,
+    trading_days: Sequence[str],
+) -> JsonDict:
+    from zservices.trading.max_position_size_offline_compare_service import (
+        build_research_account_snapshots,
+    )
+
+    digest = hashlib.sha256(f"{run_id}:{as_of_date}".encode()).hexdigest()[:12]
+    return build_research_account_snapshots(
+        days=[str(item) for item in trading_days],
+        initial_cash=200000.0,
+        fp_sha12=f"formal25_{digest}",
+        base_dir=sidecar_dir / "research_accounts",
+    )
 
 
 def _build_formal_reference_eval_sidecar_contract(
@@ -344,6 +390,8 @@ def _build_formal_reference_eval_sidecar_contract(
     challenger_compare_score: float,
     promotion_decision: Mapping[str, object],
     compatibility_signature: Mapping[str, object],
+    selection_as_of_date: str = "",
+    fair25d_trading_days: Sequence[str] | None = None,
 ) -> JsonDict:
     runtime_dir = run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data")
     current_registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
@@ -359,18 +407,16 @@ def _build_formal_reference_eval_sidecar_contract(
         f"research_formal_reference_{str(trader_type)[:12]}_{str(run_id)[:16]}_{run_channel_suffix}"
     )
     request_path = sidecar_dir / "formal_reference_eval_request.json"
+    incumbent_registry_override_path = sidecar_dir / "incumbent_trader_rl_serving_registry_override.json"
     registry_override_path = sidecar_dir / "trader_rl_serving_registry_override.json"
-    generated_plan_root_base = sidecar_dir / "generated_plans"
+    incumbent_generated_plan_root_base = sidecar_dir / "generated_plans" / "incumbent"
+    generated_plan_root_base = sidecar_dir / "generated_plans" / "challenger"
     # Research-side formal reference is now intentionally a single recent fair-confirm
     # window built from the latest continuous trading-day span, rather than a mixed
     # multi-window bundle. Formal main gate still reads its own anchor elsewhere; this
     # sidecar only supplies research-only current-formal compare evidence.
     requested_horizons = [25]
     expected_traders = ["stable", "trend", "opportunistic", "explorer"]
-    account_snapshot_root = _resolve_formal_reference_account_snapshot_root(
-        runtime_dir=runtime_dir,
-        as_of_date=str(as_of_date),
-    )
 
     if not incumbents:
         return {
@@ -382,6 +428,82 @@ def _build_formal_reference_eval_sidecar_contract(
             "request_path": str(request_path.as_posix()),
             "runtime_channel": str(runtime_channel),
             "current_registry_path": str(current_registry_path.as_posix()),
+        }
+
+    normalized_selection_as_of_date = str(selection_as_of_date or "").strip()
+    if normalized_selection_as_of_date and normalized_selection_as_of_date != str(as_of_date):
+        return {
+            "status": "blocked",
+            "reason": "selection_as_of_date_mismatch",
+            "engine_family": "unified_training_evaluator_real_daily_backtest",
+            "source": "research_only_formal_reference_sidecar_contract",
+            "facts_only": True,
+            "request_path": "",
+            "runtime_channel": str(runtime_channel),
+            "as_of_date": str(as_of_date),
+            "selection_as_of_date": str(normalized_selection_as_of_date),
+        }
+
+    selected_trading_days = (
+        [str(item).strip() for item in fair25d_trading_days if str(item).strip()]
+        if fair25d_trading_days is not None
+        else _resolve_formal_reference_trading_days(as_of_date=str(as_of_date), horizon_days=25)
+    )
+    if len(selected_trading_days) != 25 or selected_trading_days[-1] != str(as_of_date):
+        return {
+            "status": "blocked",
+            "reason": "formal_reference_fair25d_trading_days_not_ready",
+            "engine_family": "unified_training_evaluator_real_daily_backtest",
+            "source": "research_only_formal_reference_sidecar_contract",
+            "facts_only": True,
+            "request_path": "",
+            "runtime_channel": str(runtime_channel),
+            "as_of_date": str(as_of_date),
+            "selected_trading_day_count": int(len(selected_trading_days)),
+        }
+
+    account_snapshot_root = _resolve_formal_reference_account_snapshot_root(
+        runtime_dir=runtime_dir,
+        as_of_date=str(as_of_date),
+        trading_days=selected_trading_days,
+    )
+    account_snapshot_source = "research_current_incumbents_fair25d_reuse"
+    account_snapshots: JsonDict = {}
+    if not account_snapshot_root:
+        try:
+            account_snapshots = _build_run_isolated_formal_reference_account(
+                sidecar_dir=sidecar_dir,
+                run_id=str(run_id),
+                as_of_date=str(as_of_date),
+                trading_days=selected_trading_days,
+            )
+        except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
+            return {
+                "status": "blocked",
+                "reason": "formal_reference_research_account_build_failed",
+                "error": str(exc),
+                "engine_family": "unified_training_evaluator_real_daily_backtest",
+                "source": "research_only_formal_reference_sidecar_contract",
+                "facts_only": True,
+                "request_path": "",
+                "runtime_channel": str(runtime_channel),
+            }
+        account_snapshot_root = str(account_snapshots.get("account_snapshot_root") or "")
+        account_snapshot_source = "run_isolated_research_200k_generated"
+    if not account_snapshot_root or not _account_snapshot_root_has_days(
+        account_snapshot_root=account_snapshot_root,
+        trading_days=selected_trading_days,
+    ):
+        return {
+            "status": "blocked",
+            "reason": "formal_reference_research_account_coverage_incomplete",
+            "engine_family": "unified_training_evaluator_real_daily_backtest",
+            "source": "research_only_formal_reference_sidecar_contract",
+            "facts_only": True,
+            "request_path": "",
+            "runtime_channel": str(runtime_channel),
+            "account_snapshot_root": str(account_snapshot_root),
+            "selected_trading_day_count": int(len(selected_trading_days)),
         }
 
     registry_payload = dict(current_registry_payload)
@@ -400,6 +522,7 @@ def _build_formal_reference_eval_sidecar_contract(
     }
     registry_payload["incumbents"] = dict(registry_incumbents)
     registry_payload["updated_at_utc"] = str(promotion_decision.get("generated_at_utc") or "")
+    _write_json(incumbent_registry_override_path, current_registry_payload)
     _write_json(registry_override_path, registry_payload)
 
     missing_expected_traders = [
@@ -414,11 +537,10 @@ def _build_formal_reference_eval_sidecar_contract(
         "trader_type": str(trader_type),
         "artifact_id": str(artifact_id),
         "as_of_date": str(as_of_date),
-        "start_date": _estimate_formal_reference_start_date(
-            as_of_date=str(as_of_date),
-            horizons=list(requested_horizons),
-        ),
+        "selection_as_of_date": str(normalized_selection_as_of_date or as_of_date),
+        "start_date": str(selected_trading_days[0]),
         "end_date": str(as_of_date),
+        "selected_trading_days": list(selected_trading_days),
         "trader_types": ["default", "stable", "trend", "opportunistic", "explorer"],
         "horizons": list(requested_horizons),
         "replay_mode": "rebuild_all_with_current_incumbents",
@@ -426,8 +548,15 @@ def _build_formal_reference_eval_sidecar_contract(
         "alignment_mode": "formal-current",
         "fair_compare_window_policy": "latest_continuous_trading_days_25",
         "runtime_channel": str(runtime_channel),
+        "incumbent_runtime_channel": f"{str(runtime_channel)}_incumbent",
         "generated_plan_root_base": str(generated_plan_root_base.as_posix()),
+        "incumbent_generated_plan_root_base": str(incumbent_generated_plan_root_base.as_posix()),
         "account_snapshot_root": str(account_snapshot_root),
+        "account_snapshot_source": str(account_snapshot_source),
+        "research_initial_cash": 200000.0,
+        "incumbent_trader_rl_serving_registry_override_path": str(
+            incumbent_registry_override_path.as_posix()
+        ),
         "trader_rl_serving_registry_override_path": str(registry_override_path.as_posix()),
         "current_incumbents_snapshot_override_path": "",
         "write_reports": True,
@@ -442,7 +571,8 @@ def _build_formal_reference_eval_sidecar_contract(
         "notes": [
             "research_only_formal_reference_sidecar",
             "do_not_refresh_official_latest",
-            "candidate_registry_override_only",
+            "paired_incumbent_and_challenger_registry_overrides",
+            "same_25d_same_200k_account",
         ],
         "current_registry_path": str(current_registry_path.as_posix()),
         "missing_expected_traders": list(missing_expected_traders),
@@ -463,10 +593,15 @@ def _build_formal_reference_eval_sidecar_contract(
         "facts_only": True,
         "request_path": str(request_path.as_posix()),
         "registry_override_path": str(registry_override_path.as_posix()),
+        "incumbent_registry_override_path": str(incumbent_registry_override_path.as_posix()),
         "generated_plan_root_base": str(generated_plan_root_base.as_posix()),
+        "incumbent_generated_plan_root_base": str(incumbent_generated_plan_root_base.as_posix()),
         "account_snapshot_root": str(account_snapshot_root),
+        "account_snapshot_source": str(account_snapshot_source),
+        "account_snapshots": dict(account_snapshots),
         "runtime_channel": str(runtime_channel),
         "requested_horizons": list(requested_horizons),
+        "selected_trading_days": list(selected_trading_days),
         "start_date": str(request_payload.get("start_date") or ""),
         "end_date": str(as_of_date),
         "missing_expected_traders": list(missing_expected_traders),
@@ -810,6 +945,27 @@ def _build_formal_reference_compare_candidate(
     }
 
 
+def _extract_replay_offline_eval(
+    replay_report: Mapping[str, object],
+) -> tuple[JsonDict, str, JsonDict]:
+    replay_results = _dict_value(replay_report, "results")
+    replay_offline_eval = _dict_value(replay_results, "offline_eval_replay")
+    replay_items = _list_value(replay_offline_eval, "items")
+    offline_eval_history_path = ""
+    for item in reversed(replay_items):
+        if not isinstance(item, dict):
+            continue
+        artifacts = _dict_value(item, "artifacts")
+        offline_eval_history_path = str(artifacts.get("history") or "").strip()
+        if offline_eval_history_path:
+            break
+    return (
+        _read_json_dict(_resolve_existing_path(offline_eval_history_path)),
+        str(offline_eval_history_path),
+        _dict_value(replay_results, "fairness_window_qualification"),
+    )
+
+
 def _execute_formal_reference_eval_sidecar(
     *,
     runtime_dir: Path,
@@ -824,8 +980,14 @@ def _execute_formal_reference_eval_sidecar(
             "reason": "formal_reference_request_missing_or_invalid",
             "request_path": str(request_path.as_posix()),
         }
-    try:
-        replay_report = generate_production_aligned_replay_report(
+
+    def _run_replay(
+        *,
+        registry_override_path: str,
+        runtime_channel: str,
+        generated_plan_root_base: str,
+    ) -> JsonDict:
+        return generate_production_aligned_replay_report(
             start_date=str(request_payload.get("start_date") or ""),
             end_date=str(request_payload.get("end_date") or ""),
             trader_types=_list_value(request_payload, "trader_types"),
@@ -834,7 +996,7 @@ def _execute_formal_reference_eval_sidecar(
             window_sampling=str(request_payload.get("window_sampling") or "latest_only"),
             plan_root=str(request_payload.get("plan_root") or "reports/trader_plans"),
             snapshot_root=str(request_payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
-            generated_plan_root_base=str(request_payload.get("generated_plan_root_base") or ""),
+            generated_plan_root_base=str(generated_plan_root_base),
             account_snapshot_root=str(request_payload.get("account_snapshot_root") or ""),
             write_reports=bool(request_payload.get("write_reports", True)),
             write_last=bool(request_payload.get("write_last", False)),
@@ -846,18 +1008,33 @@ def _execute_formal_reference_eval_sidecar(
             prepare_only=bool(request_payload.get("prepare_only", False)),
             use_resume=bool(request_payload.get("use_resume", True)),
             request_source=str(request_payload.get("request_source") or "rl_training_post_eval_sidecar_contract"),
-            runtime_channel=str(request_payload.get("runtime_channel") or ""),
+            runtime_channel=str(runtime_channel),
             alignment_mode=str(request_payload.get("alignment_mode") or "formal-current"),
             readonly_candidate_shadow_field=str(request_payload.get("readonly_candidate_shadow_field") or "off"),
             trading_policy_override_path=str(request_payload.get("trading_policy_override_path") or ""),
             current_incumbents_snapshot_override_path=str(
                 request_payload.get("current_incumbents_snapshot_override_path") or ""
             ),
-            trader_rl_serving_registry_override_path=str(
-                request_payload.get("trader_rl_serving_registry_override_path") or ""
-            ),
+            trader_rl_serving_registry_override_path=str(registry_override_path),
             trace_id=str(request_payload.get("trace_id") or ""),
             parent_trace_id=str(request_payload.get("parent_trace_id") or ""),
+        )
+
+    incumbent_registry_override_path = str(
+        request_payload.get("incumbent_trader_rl_serving_registry_override_path") or ""
+    ).strip()
+    incumbent_replay_report: JsonDict = {}
+    try:
+        if incumbent_registry_override_path:
+            incumbent_replay_report = _run_replay(
+                registry_override_path=str(incumbent_registry_override_path),
+                runtime_channel=str(request_payload.get("incumbent_runtime_channel") or ""),
+                generated_plan_root_base=str(request_payload.get("incumbent_generated_plan_root_base") or ""),
+            )
+        replay_report = _run_replay(
+            registry_override_path=str(request_payload.get("trader_rl_serving_registry_override_path") or ""),
+            runtime_channel=str(request_payload.get("runtime_channel") or ""),
+            generated_plan_root_base=str(request_payload.get("generated_plan_root_base") or ""),
         )
     except (TypeError, ValueError, OSError, RuntimeError) as exc:
         return {
@@ -877,20 +1054,9 @@ def _execute_formal_reference_eval_sidecar(
             "replay_report_reason": str(replay_reason),
             "replay_report": replay_report,
         }
-    replay_results = _dict_value(replay_report, "results")
-    replay_offline_eval = _dict_value(replay_results, "offline_eval_replay")
-    replay_items = _list_value(replay_offline_eval, "items")
-    offline_eval_history_path = ""
-    if isinstance(replay_items, list):
-        for item in reversed(replay_items):
-            if not isinstance(item, dict):
-                continue
-            artifacts = _dict_value(item, "artifacts")
-            offline_eval_history_path = str(artifacts.get("history") or "").strip()
-            if offline_eval_history_path:
-                break
-    offline_eval_payload = _read_json_dict(_resolve_existing_path(offline_eval_history_path))
-    fairness_window_qualification = _dict_value(replay_results, "fairness_window_qualification")
+    offline_eval_payload, offline_eval_history_path, fairness_window_qualification = (
+        _extract_replay_offline_eval(replay_report)
+    )
     if not offline_eval_payload:
         return {
             "status": "error",
@@ -947,11 +1113,98 @@ def _execute_formal_reference_eval_sidecar(
     formal_reference_eval["compare_window_end"] = str(
         result_payload.get("window_end") or offline_eval_payload.get("window_end") or ""
     )
-    return {
+    result: JsonDict = {
         **formal_reference_eval,
         "compare_summary": dict(compare_summary),
         "replay_report": replay_report,
     }
+    if not incumbent_registry_override_path:
+        return result
+
+    incumbent_status = str(incumbent_replay_report.get("status") or "").strip().lower()
+    if incumbent_status and incumbent_status not in {"ok", "partial_error"}:
+        return {
+            "status": "error",
+            "reason": "formal_reference_incumbent_replay_not_ready",
+            "request_path": str(request_path.as_posix()),
+            "incumbent_replay_report_status": str(incumbent_replay_report.get("status") or ""),
+            "incumbent_replay_report_reason": str(incumbent_replay_report.get("reason") or ""),
+            "incumbent_replay_report": incumbent_replay_report,
+        }
+    (
+        incumbent_offline_eval_payload,
+        incumbent_offline_eval_history_path,
+        incumbent_fairness_window_qualification,
+    ) = _extract_replay_offline_eval(incumbent_replay_report)
+    if not incumbent_offline_eval_payload:
+        return {
+            "status": "error",
+            "reason": "formal_reference_incumbent_offline_eval_missing",
+            "request_path": str(request_path.as_posix()),
+            "incumbent_replay_report": incumbent_replay_report,
+            "incumbent_offline_eval_history_path": str(incumbent_offline_eval_history_path),
+        }
+    incumbent_results_payload = _dict_value(incumbent_offline_eval_payload, "results")
+    incumbent_result_raw = incumbent_offline_eval_payload.get(f"{str(trader_type)}__25")
+    incumbent_nested_result_raw = incumbent_results_payload.get(f"{str(trader_type)}__25")
+    incumbent_result = (
+        incumbent_result_raw
+        if isinstance(incumbent_result_raw, dict)
+        else incumbent_nested_result_raw if isinstance(incumbent_nested_result_raw, dict) else {}
+    )
+    incumbent_window_end = str(
+        incumbent_result.get("window_end") or incumbent_offline_eval_payload.get("window_end") or ""
+    ).strip()
+    if incumbent_window_end != str(formal_reference_eval.get("compare_window_end") or ""):
+        return {
+            "status": "error",
+            "reason": "formal_reference_paired_window_mismatch",
+            "request_path": str(request_path.as_posix()),
+            "challenger_window_end": str(formal_reference_eval.get("compare_window_end") or ""),
+            "incumbent_window_end": str(incumbent_window_end),
+        }
+    incumbent_registry_payload = _read_json_dict(_resolve_existing_path(incumbent_registry_override_path))
+    incumbent_entry_raw = _dict_value(incumbent_registry_payload, "incumbents").get(str(trader_type))
+    incumbent_entry = incumbent_entry_raw if isinstance(incumbent_entry_raw, dict) else {}
+    incumbent_artifact_id = str(incumbent_entry.get("artifact_id") or "")
+    incumbent_formal_reference_eval: JsonDict = {
+        "status": "executed",
+        "reason": "formal_reference_incumbent_replay_completed",
+        "engine_family": "unified_training_evaluator_real_daily_backtest",
+        "source": "research_only_formal_reference_sidecar_paired_incumbent",
+        "facts_only": True,
+        "request_path": str(request_path.as_posix()),
+        "offline_eval_history_path": str(incumbent_offline_eval_history_path),
+        "effective_plan_root": str(
+            _dict_value(incumbent_replay_report, "results").get("effective_plan_root") or ""
+        ),
+        "fairness_window_qualification": dict(incumbent_fairness_window_qualification or {}),
+        "account_snapshot_root": str(request_payload.get("account_snapshot_root") or ""),
+        "runtime_channel": str(request_payload.get("incumbent_runtime_channel") or ""),
+        "compare_window_end": str(incumbent_window_end),
+    }
+    incumbent_compare_summary = _build_formal_reference_compare_summary(
+        offline_eval_payload=incumbent_offline_eval_payload,
+        trader_type=str(trader_type),
+        artifact_id=str(incumbent_artifact_id),
+        fairness_window_qualification=dict(incumbent_fairness_window_qualification or {}),
+        replay_report=incumbent_replay_report,
+        formal_reference_eval=incumbent_formal_reference_eval,
+    )
+    result.update(
+        {
+            "evidence_source": "research_paired_fair25d_fallback",
+            "incumbent_formal_reference_eval": dict(incumbent_formal_reference_eval),
+            "incumbent_replay_report": incumbent_replay_report,
+            "incumbent_compare_candidate": {
+                "artifact_id": str(incumbent_artifact_id),
+                "manifest_path": str(incumbent_entry.get("manifest_path") or ""),
+                "summary": dict(incumbent_compare_summary),
+                "compare_score": None,
+            },
+        }
+    )
+    return result
 
 
 def run_eval_once(
@@ -1506,6 +1759,7 @@ def run_post_training_eval_flow(
         challenger_compare_score=float(challenger_compare_score),
         promotion_decision=dict(promotion_decision),
         compatibility_signature=dict(compatibility_signature),
+        selection_as_of_date=str(meta.get("candidate_snapshot_as_of_date") or ""),
     )
     sidecar_request_path = _resolve_existing_path(str(formal_reference_eval_sidecar.get("request_path") or ""))
     if isinstance(sidecar_request_path, Path):
@@ -1516,10 +1770,15 @@ def run_post_training_eval_flow(
             artifact_id=str(artifact_id),
         )
         if str(executed_formal_reference_eval.get("status") or "") == "executed":
-            current_fair_incumbent_candidate = _build_formal_reference_compare_candidate(
-                runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
-                trader_type=str(tt),
-                as_of_date=str(as_of_date),
+            paired_incumbent_raw = executed_formal_reference_eval.get("incumbent_compare_candidate")
+            current_fair_incumbent_candidate = (
+                dict(paired_incumbent_raw)
+                if isinstance(paired_incumbent_raw, dict)
+                else _build_formal_reference_compare_candidate(
+                    runtime_dir=run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data"),
+                    trader_type=str(tt),
+                    as_of_date=str(as_of_date),
+                )
             )
             compare_summary_raw = executed_formal_reference_eval.get("compare_summary")
             challenger_compare_summary = dict(
@@ -1535,7 +1794,10 @@ def run_post_training_eval_flow(
                 optimization_context["compare_baseline_as_of_date"] = str(
                     executed_formal_reference_eval.get("compare_window_end") or as_of_date
                 )
-                optimization_context["compare_baseline_source"] = "formal_current_fairness_replay"
+                optimization_context["compare_baseline_source"] = str(
+                    executed_formal_reference_eval.get("evidence_source")
+                    or "formal_current_fairness_replay"
+                )
                 optimization_context["compare_baseline_artifact_id"] = str(
                     effective_compare_incumbent_candidate.get("artifact_id") or ""
                 )

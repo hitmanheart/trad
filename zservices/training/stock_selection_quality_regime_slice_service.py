@@ -267,8 +267,8 @@ def _probability_top1_and_margin(row: pd.Series) -> tuple[str, float]:
     if not distribution:
         return "probability_distribution_missing", 0.0
     read = build_market_env_axis_probability_read(distribution)
-    return str(read.get("probability_market_top1") or ""), float(
-        read.get("probability_market_top2_margin") or 0.0
+    return str(read.get("probability_market_top1") or ""), _float_or_default(
+        read.get("probability_market_top2_margin"), 0.0
     )
 
 

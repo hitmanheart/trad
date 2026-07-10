@@ -199,7 +199,7 @@ def _build_held_action_formal_candidate_evidence_compact(raw: object) -> JsonDic
             "next_stage": str(h2_readiness_summary.get("next_stage") or ""),
             "uniform_contract_required": bool(h2_readiness_summary.get("uniform_contract_required")),
             "apply_mode": str(h2_readiness_summary.get("apply_mode") or ""),
-            "eligible_trader_count": int(h2_readiness_summary.get("eligible_trader_count") or 0),
+            "eligible_trader_count": _json_int_or_raise(h2_readiness_summary.get("eligible_trader_count")),
             "eligible_traders": [
                 str(item or "") for item in eligible_traders if str(item or "")
             ],
@@ -232,10 +232,10 @@ def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw:
         "blocking_reason": str(raw.get("blocking_reason") or ""),
         "headline": str(raw.get("headline") or ""),
         "rollback_plan": str(raw.get("rollback_plan") or ""),
-        "hard_blockers": [str(item or "") for item in (raw.get("hard_blockers") or []) if str(item or "")],
-        "compare_failures": [str(item or "") for item in (raw.get("compare_failures") or []) if str(item or "")],
-        "pending_reasons": [str(item or "") for item in (raw.get("pending_reasons") or []) if str(item or "")],
-        "soft_warnings": [str(item or "") for item in (raw.get("soft_warnings") or []) if str(item or "")],
+        "hard_blockers": [str(item or "") for item in _as_list(raw.get("hard_blockers")) if str(item or "")],
+        "compare_failures": [str(item or "") for item in _as_list(raw.get("compare_failures")) if str(item or "")],
+        "pending_reasons": [str(item or "") for item in _as_list(raw.get("pending_reasons")) if str(item or "")],
+        "soft_warnings": [str(item or "") for item in _as_list(raw.get("soft_warnings")) if str(item or "")],
         "soft_gate_readout": {
             "scope": str(soft_gate_readout.get("scope") or ""),
             "promotion_pause_is_profitability_advisory": bool(
@@ -257,7 +257,7 @@ def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw:
                 soft_gate_readout.get("blocks_layer_2_current_phase_readonly_completion")
             ),
             "must_not_read_as": [
-                str(item or "") for item in (soft_gate_readout.get("must_not_read_as") or []) if str(item or "")
+                str(item or "") for item in _as_list(soft_gate_readout.get("must_not_read_as")) if str(item or "")
             ],
         },
         "candidate_compare": {
@@ -271,11 +271,11 @@ def build_held_action_same_direction_assist_apply_candidate_compare_summary(raw:
             "new_turnover_cost_regression": bool(candidate_compare.get("new_turnover_cost_regression")),
             "new_dominant_loss_layers": [
                 str(item or "")
-                for item in (candidate_compare.get("new_dominant_loss_layers") or [])
+                for item in _as_list(candidate_compare.get("new_dominant_loss_layers"))
                 if str(item or "")
             ],
             "warning_flags": [
-                str(item or "") for item in (candidate_compare.get("warning_flags") or []) if str(item or "")
+                str(item or "") for item in _as_list(candidate_compare.get("warning_flags")) if str(item or "")
             ],
         },
         "evidence_refs": {
@@ -666,7 +666,7 @@ def build_held_action_same_direction_assist_gate_summary(
     promotion_rec = _as_dict(promotion.get("recommendation"))
     profitability_gate = _as_dict(promotion.get("profitability_gate"))
     execution_sanity = _as_dict(promotion.get("execution_sanity"))
-    promotion_blockers = [str(item or "") for item in (promotion_rec.get("blockers") or []) if str(item or "")]
+    promotion_blockers = [str(item or "") for item in _as_list(promotion_rec.get("blockers")) if str(item or "")]
     profit_loss_layer_summary = _extract_profit_loss_layer_summary(profit)
     dominant_loss_layers = _extract_dominant_loss_layers(profit, profit_loss_layer_summary)
     profit_aggregate = _as_dict(profit.get("aggregate"))

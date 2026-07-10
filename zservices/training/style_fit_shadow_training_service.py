@@ -546,8 +546,8 @@ def _build_style_fit_features_and_label(
         lows=_numeric_series(win, "low").tolist() if "low" in win.columns else [],
         commission=float(commission),
         slippage=float(slippage),
-        epsilon=float(label_spec.get("label_epsilon") or 0.005),
-        tail_risk_threshold=float(label_spec.get("tail_risk_threshold") or 0.08),
+        epsilon=_safe_float_value(label_spec.get("label_epsilon"), 0.005),
+        tail_risk_threshold=_safe_float_value(label_spec.get("tail_risk_threshold"), 0.08),
     )
     if label_value is None:
         return None
@@ -660,9 +660,9 @@ def train_style_fit_shadow_supervised(
     min_train_rows_per_trader: int = DEFAULT_MIN_TRAIN_ROWS_PER_TRADER,
 ) -> JsonDict:
     try:
-        from sklearn.linear_model import Ridge
-        from sklearn.pipeline import Pipeline
-        from sklearn.preprocessing import StandardScaler
+        from sklearn.linear_model import Ridge  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
+        from sklearn.pipeline import Pipeline  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
+        from sklearn.preprocessing import StandardScaler  # type: ignore[import-untyped]  # Upstream has no py.typed marker.
     except (ImportError, ModuleNotFoundError) as exc:  # pragma: no cover
         previous_shadow = _resolve_previous_shadow_metadata(previous_registry_metadata)
         return {

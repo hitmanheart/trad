@@ -9,10 +9,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from zui.utils.ui_cache_manager import UICacheManager
-from zui.utils.ui_cache_manager import get_ui_cache_manager
-from zui.utils.ui_cache_manager import reset_ui_cache_manager
-from zui.utils.ui_cache_manager import resolve_ui_cache_backend
+from zui.utils.ui_cache_manager import UICacheManager, get_ui_cache_manager, reset_ui_cache_manager, resolve_ui_cache_backend
 
 
 class _MemoryUICacheBackend:

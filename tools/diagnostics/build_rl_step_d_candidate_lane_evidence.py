@@ -103,6 +103,14 @@ def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
+def _int_from_json(value: object) -> int:
+    if value is None:
+        return 0
+    if isinstance(value, (str, int, float)):
+        return int(value)
+    raise TypeError(f"expected JSON number, got {type(value).__name__}")
+
+
 def _build_paper_feedback_research_context(input_root: Path) -> dict[str, Any]:
     """Attach paper feedback facts without changing Step D admission.
 
@@ -767,7 +775,7 @@ def _build_historical_engine_supplement_review(input_root: Path) -> dict[str, An
     )
 
     replay_valid = bool(replay_reports and replay_errors == 0 and replay_formal_latest_not_overwritten)
-    offline_valid = bool(int(offline_summary_formal.get("formal_like_reports_total") or 0) > 0)
+    offline_valid = bool(_int_from_json(offline_summary_formal.get("formal_like_reports_total")) > 0)
     valid_sources = [
         source
         for source, ok in [
@@ -850,7 +858,7 @@ def _build_historical_engine_supplement_review(input_root: Path) -> dict[str, An
         "offline_eval_history": {
             "history_dir": history_dir.as_posix(),
             "reports_total": int(len(offline_reports)),
-            "official_like_reports_total": int(offline_summary_formal.get("formal_like_reports_total") or 0),
+            "official_like_reports_total": _int_from_json(offline_summary_formal.get("formal_like_reports_total")),
             "official_like_unique_window_ends": int(len(official_like_window_ends)),
             "official_like_window_ends_sample": official_like_window_ends[-8:],
             "source_policy_all": offline_summary_all,

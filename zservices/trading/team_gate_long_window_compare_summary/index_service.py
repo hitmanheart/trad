@@ -17,7 +17,6 @@ from typing import SupportsFloat, SupportsIndex
 
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
-
 JsonDict = dict[str, object]
 JsonList = list[object]
 JsonRows = list[JsonDict]
