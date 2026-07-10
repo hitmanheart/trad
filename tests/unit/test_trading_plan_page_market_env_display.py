@@ -297,6 +297,7 @@ def test_render_plan_places_trader_candidates_after_holdings_section() -> None:
         patch("zui.pages.trading_plan_page.st.subheader"),
         patch("zui.pages.trading_plan_page.st.caption"),
         patch("zui.pages.trading_plan_page.st.markdown"),
+        patch("zui.pages.trading_plan_page.st.checkbox", return_value=True),
         patch.object(page, "_render_current_holdings_vs_plan_section", side_effect=lambda _full_plan: calls.append("holdings")),
         patch.object(page, "_render_trader_top3_candidates_summary", side_effect=lambda **_kwargs: calls.append("candidates")),
         patch.object(page, "_render_opening_overview", side_effect=lambda **_kwargs: calls.append("overview")),

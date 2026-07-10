@@ -2796,11 +2796,18 @@ class TradingPlanPage(ZBasePage):
         st.markdown("---")
         self._render_trader_top3_candidates_summary(as_of_date=_plan_stock_selection_as_of_date(full_plan))
         st.markdown("---")
-        st.caption("下面的开盘前总览和低频诊断会自动继续加载；上面的持仓、计划订单和候选摘要已经可以先读。")
-        self._render_low_priority_plan_sections(full_plan)
+        st.caption("上面的持仓、计划订单和候选摘要已经可以先读；开盘前总览和低频诊断按需展开。")
+        show_low_priority_sections = st.checkbox(
+            "显示开盘前总览和低频诊断",
+            value=False,
+            key=f"trading_plan_show_low_priority_sections_{self._plan_section_key_suffix(full_plan)}",
+            help="默认先显示当前持仓、今日最终订单和候选摘要；勾选后再渲染开盘前总览、长期记忆、仓位原因和只读证据。",
+        )
+        if show_low_priority_sections is True:
+            self._render_low_priority_plan_sections(full_plan)
 
     def _render_low_priority_plan_sections(self, full_plan: JsonDict) -> None:
-        """渲染低频详情区；放在核心读板之后，避免打断首屏阅读。"""
+        """渲染低频详情区；仅在按需展开后执行，避免拖慢交易计划首屏。"""
         market_breadth_crosscheck = _load_market_breadth_crosscheck_for_display()
         stable_env_shadow = _load_stable_env_shadow_summary_for_display()
         sector_env_validation = _load_sector_env_validation_for_display()

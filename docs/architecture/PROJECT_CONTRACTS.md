@@ -2729,6 +2729,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
       - `python tools/replay_weekly_offline_eval_history.py --start-day 2025-10-31 --end-day 2026-03-02 --refresh-derived`
   - Trader RL 训练闭环（Phase C1，契约优先）
     - canonical 入口固定为 `zservices/training/rl_training_runtime.py`；只允许读取本地 SSOT，必须落盘可回放事实（manifest/history、模型产物指针、评估摘要）。
+    - 当前正式周训只认 4 个 trader 的 RL/LGBM 主链：`stable / trend / opportunistic / explorer`。其中 LGBM 周度工作流可按默认 scheduler 配置运行；RL 默认 cron 已停止，只允许经显式人工入口或任务请求触发，二者都不得退回历史 trainer 或单 trader 私有入口。
     - 正式主线固定为 `trader -> team fusion -> final plan`；`stable / trend / opportunistic / explorer` 只认 `generate_signals(...) + generate_learning_fields(...)`，`default` 永远表示 `team/default plan`，模型缺失或签名不兼容时只允许显式阻断，不得偷偷回退旧规则壳。
     - `local_intended_target_position_before_position_sizing / local_urgency_before_rebalance_scheduler / local_action_intent_before_h3_team_gate_orders` 是当前正式学习意图主读口；`trader_intended_target_position / urgency / trader_local_action_intent` 只属于 legacy/unsupported。
     - `strategies/moe`、历史随机演化训练壳、旧 RL adapter、trader 类内训练入口都已退出正式代码面；未来若恢复任何旧入口，必须先更新 README/契约文档并补 Docker 验收。

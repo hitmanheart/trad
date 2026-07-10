@@ -9,10 +9,20 @@
 - 支持类型验证和转换
 - 易于扩展，支持新数据类型"""
 
+from __future__ import annotations
+
 import logging
+from threading import RLock
+from typing import TYPE_CHECKING
 
 # DataType已迁移至share.types.data_types，请从该模块导入
 from share.types import DataType
+
+if TYPE_CHECKING:
+    from zinfra.di.container import Container
+
+
+_DATA_TYPE_CONFIG_MANAGER_LOCK = RLock()
 
 
 class DataTypeMapping:
@@ -87,56 +97,21 @@ class DataTypeConfigManager:
             ),
         ]
 
-        # 基金相关（与DataType枚举完全对应）
+        # 基金相关：基金细分类型已收敛为 FUND_DATA。
         fund_mappings = [
             DataTypeMapping(
-                DataType.FUND,
-                "fund",
+                DataType.FUND_DATA,
+                "fund_data",
                 "基金数据",
                 description="基金相关数据（包含净值、持仓等）",
                 ui_icon="💰",
             ),
-            DataTypeMapping(
-                DataType.FUND_BASIC,
-                "fund_basic",
-                "基金基本信息",
-                description="基金基本信息和分类",
-                ui_icon="🏦",
-            ),
-            DataTypeMapping(
-                DataType.FUND_DAILY,
-                "fund_daily",
-                "基金日频数据",
-                description="基金净值、收益率等日频数据",
-                ui_icon="📅",
-            ),
-            DataTypeMapping(
-                DataType.FUND_PORTFOLIO,
-                "fund_portfolio",
-                "基金持仓数据",
-                description="基金持仓组合和权重数据",
-                ui_icon="📋",
-            ),
         ]
 
-        # 新闻相关
+        # 新闻细分类型已删除，保留统一新闻类型。
         news_mappings = [
             DataTypeMapping(
                 DataType.NEWS, "news", "新闻数据", description="财经新闻和公告数据", ui_icon="📰"
-            ),
-            DataTypeMapping(
-                DataType.NEWS_ANNOUNCEMENT,
-                "news_announcement",
-                "公告数据",
-                description="公司公告和重要通知",
-                ui_icon="📢",
-            ),
-            DataTypeMapping(
-                DataType.NEWS_SENTIMENT,
-                "news_sentiment",
-                "新闻情感数据",
-                description="新闻情感分析和舆情数据",
-                ui_icon="😊",
             ),
         ]
 
@@ -254,13 +229,8 @@ class DataTypeConfigManager:
             是否一致
         """
         try:
-            # 检查枚举到字符串的映射是否完整
-            for data_type in DataType:
-                if data_type not in self._mappings:
-                    self.logger.warning("数据类型%s未配置映射", data_type)
-                    return False
-
-            # 检查字符串到枚举的映射是否完整
+            # 此兼容管理器只维护已声明的核心映射；全量 DataType 由
+            # UnifiedDataTypeManager 负责，不能把未注册类型误判为不一致。
             for catalog_string, data_type in self._catalog_string_to_enum.items():
                 if data_type not in self._mappings:
                     self.logger.warning(
@@ -284,20 +254,48 @@ class DataTypeConfigManager:
             return False
 
 
-_data_type_config_manager: DataTypeConfigManager | None = None
+def resolve_data_type_config_manager(
+    *,
+    container: Container | None = None,
+) -> DataTypeConfigManager:
+    """通过容器解析数据类型配置管理器。
+
+    默认使用主容器；传入容器仅供组合根在其显式拥有的容器中注册兼容别名。
+    """
+    if container is None:
+        from zinfra.di.bootstrap import get_container
+
+        container = get_container()
+
+    resolved = container.try_resolve(DataTypeConfigManager)
+    if isinstance(resolved, DataTypeConfigManager):
+        return resolved
+
+    def _factory(_container: object) -> DataTypeConfigManager:
+        return DataTypeConfigManager()
+
+    with _DATA_TYPE_CONFIG_MANAGER_LOCK:
+        resolved = container.try_resolve(DataTypeConfigManager)
+        if isinstance(resolved, DataTypeConfigManager):
+            return resolved
+
+        from zinfra.di.container import LifecycleScope
+
+        container.register_factory(
+            DataTypeConfigManager,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+        )
+        return container.resolve(DataTypeConfigManager)
 
 
 def get_data_type_config_manager() -> DataTypeConfigManager:
-    """获取全局数据类型配置管理器
+    """获取数据类型配置管理器的兼容入口。
 
     Returns:
         数据类型配置管理器实例
     """
-    global _data_type_config_manager
-
-    if _data_type_config_manager is None:
-        _data_type_config_manager = DataTypeConfigManager()
-    return _data_type_config_manager
+    return resolve_data_type_config_manager()
 
 
 def get_catalog_string(data_type: DataType) -> str | None:
@@ -309,7 +307,7 @@ def get_catalog_string(data_type: DataType) -> str | None:
     Returns:
         Catalog字符串，如果未找到则返回None
     """
-    manager = get_data_type_config_manager()
+    manager = resolve_data_type_config_manager()
     return manager.get_catalog_string(data_type)
 
 
@@ -322,7 +320,7 @@ def get_enum_from_catalog_string(catalog_string: str) -> DataType | None:
     Returns:
         数据类型枚举，如果未找到则返回None
     """
-    manager = get_data_type_config_manager()
+    manager = resolve_data_type_config_manager()
     return manager.get_enum_from_catalog_string(catalog_string)
 
 
@@ -335,7 +333,7 @@ def get_display_name(data_type: DataType) -> str | None:
     Returns:
         显示名称，如果未找到则返回None
     """
-    manager = get_data_type_config_manager()
+    manager = resolve_data_type_config_manager()
     return manager.get_display_name(data_type)
 
 
@@ -345,5 +343,5 @@ def validate_data_type_mappings() -> bool:
     Returns:
         验证是否通过
     """
-    manager = get_data_type_config_manager()
+    manager = resolve_data_type_config_manager()
     return manager.validate_mapping_consistency()

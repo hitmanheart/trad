@@ -1,8 +1,8 @@
-# 文件路径：fix-wenjian-1.md
-# 文件名：fix-wenjian-1.md
-# 文件职责：记录 tools 与生产大文件的 no-write 存活性分析、可退役复核流程、低风险拆分方案与验证纪律，确保后续治理可按文档稳定执行且不影响业务。
+# 文件路径：docs/archive/fix-wenjian-1-archive.md
+# 文件名：fix-wenjian-1-archive.md
+# 文件职责：归档 tools 与生产大文件的 no-write 存活性分析、可退役复核流程与低风险拆分方案；当前实施以 README 点名的正式入口为准。
 
-# tools 与生产大文件治理执行方案
+# tools 与生产大文件治理执行方案（历史归档）
 
 ## 结论小结（北京时间 2026-06-22 16:35）
 

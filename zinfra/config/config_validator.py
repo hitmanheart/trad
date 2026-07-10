@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from collections.abc import Callable
+from threading import RLock
 
 logger = logging.getLogger(__name__)
 REQUIRED_SECTIONS = ["cache", "data", "services"]
@@ -14,6 +15,7 @@ VALID_CACHE_TYPES = {"memory", "redis", "file"}
 ConfigValue = object
 ValidationRule = dict[str, ConfigValue]
 ValidatorFunc = Callable[[str, ConfigValue, ConfigValue], str]
+_CONFIG_VALIDATOR_LOCK = RLock()
 
 
 class ConfigValidator:
@@ -178,20 +180,39 @@ def create_config_validator() -> ConfigValidator:
     return ConfigValidator()
 
 
-_global_config_validator: ConfigValidator | None = None
+def resolve_config_validator() -> ConfigValidator:
+    """通过主 DI 容器解析配置验证器。"""
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.container import LifecycleScope
+
+    container = get_container()
+    resolved = container.try_resolve(ConfigValidator)
+    if isinstance(resolved, ConfigValidator):
+        return resolved
+
+    def _factory(_container: object) -> ConfigValidator:
+        return ConfigValidator()
+
+    with _CONFIG_VALIDATOR_LOCK:
+        resolved = container.try_resolve(ConfigValidator)
+        if isinstance(resolved, ConfigValidator):
+            return resolved
+
+        container.register_factory(
+            ConfigValidator,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+        )
+        return container.resolve(ConfigValidator)
 
 
 def get_global_config_validator() -> ConfigValidator:
-    """获取全局配置验证器
+    """获取配置验证器的兼容入口。
 
     Returns:
         ConfigValidator: 全局配置验证器实例
     """
-    global _global_config_validator
-
-    if _global_config_validator is None:
-        _global_config_validator = ConfigValidator()
-    return _global_config_validator
+    return resolve_config_validator()
 
 
 def set_global_config_validator(validator: ConfigValidator) -> None:
@@ -200,16 +221,31 @@ def set_global_config_validator(validator: ConfigValidator) -> None:
     Args:
         validator: 配置验证器实例
     """
-    global _global_config_validator
+    from zinfra.di.bootstrap import get_container
 
-    _global_config_validator = validator
+    with _CONFIG_VALIDATOR_LOCK:
+        get_container().register_instance(
+            ConfigValidator,
+            validator,
+            allow_override=True,
+        )
 
 
 def reset_global_config_validator() -> None:
     """重置全局配置验证器"""
-    global _global_config_validator
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.container import LifecycleScope
 
-    _global_config_validator = None
+    def _factory(_container: object) -> ConfigValidator:
+        return ConfigValidator()
+
+    with _CONFIG_VALIDATOR_LOCK:
+        get_container().register_factory(
+            ConfigValidator,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )
 
 
 def _collect_basic_structure_errors(config: object) -> list[str]:

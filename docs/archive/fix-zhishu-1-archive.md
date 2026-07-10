@@ -122,7 +122,7 @@
 - `fix-rl-5.md`：
   - 研究“30 分钟指数低维事实是否值得进入 RL 候选 observation”。
   - 它建立在本数据基础设施闭环之上，但不等于本数据线已经授权进入 RL。
-- `fix-data-1.md`：
+- `docs/archive/fix-data-1-archive.md`：
   - 负责把 `INDEX_MINUTE_30M` 放入全项目模块级数据 IO 总账。
   - 它应把本数据线读作“已接入、已日更、仍只读”的数据链，而不是正式交易行为输入。
 

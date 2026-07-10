@@ -22,15 +22,22 @@ class TestUnifiedSymbolService:
     def setup_method(self):
         """Test setup"""
         self.mock_config_manager = Mock()
+        self.mock_stock_pool_manager = Mock()
+        self.mock_stock_pool_factory = Mock()
+        self.mock_stock_pool_factory.get_stock_pool_manager.return_value = self.mock_stock_pool_manager
         self.config = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
             filter_st_stocks=True,  # Default filter ST stocks
             config_manager=self.mock_config_manager,
         )
-        self.service = UnifiedSymbolService(manager_name="test_symbol_service", config=self.config.__dict__)
+        self.service = UnifiedSymbolService(
+            manager_name="test_symbol_service",
+            config=self.config.__dict__,
+            config_manager=self.mock_config_manager,
+            stock_pool_factory=self.mock_stock_pool_factory,
+        )
 
-    @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
-    def test_get_stock_symbols_success(self, mock_factory):
+    def test_get_stock_symbols_success(self):
         """Test successful stock symbol retrieval"""
         # Mock data
         mock_stock_data = pd.DataFrame({
@@ -38,9 +45,7 @@ class TestUnifiedSymbolService:
             'name': ['Ping An Bank', 'Vanke A', 'Guonong Technology', 'ST Stock']
         })
 
-        mock_spm = Mock()
-        mock_spm.get_stock_pool.return_value = mock_stock_data
-        mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
+        self.mock_stock_pool_manager.get_stock_pool.return_value = mock_stock_data
 
         # Execute test
         result = self.service.get_stock_symbols(self.config)
@@ -52,8 +57,7 @@ class TestUnifiedSymbolService:
         assert 'ST0004.SZ' not in result.symbols
         assert '000001.SZ' in result.symbols
 
-    @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
-    def test_get_stock_symbols_include_st(self, mock_factory):
+    def test_get_stock_symbols_include_st(self):
         """Test including ST stocks"""
         # Configure to include ST stocks
         config = SymbolServiceConfig(
@@ -67,9 +71,7 @@ class TestUnifiedSymbolService:
             'name': ['Ping An Bank', 'ST Stock']
         })
 
-        mock_spm = Mock()
-        mock_spm.get_stock_pool.return_value = mock_stock_data
-        mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
+        self.mock_stock_pool_manager.get_stock_pool.return_value = mock_stock_data
 
         # Execute test
         result = self.service.get_stock_symbols(config)
@@ -79,12 +81,9 @@ class TestUnifiedSymbolService:
         assert len(result.symbols) == 2
         assert 'ST0002.SZ' in result.symbols
 
-    @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
-    def test_get_stock_symbols_empty_data(self, mock_factory):
+    def test_get_stock_symbols_empty_data(self):
         """Test empty data scenario"""
-        mock_spm = Mock()
-        mock_spm.get_stock_pool.return_value = pd.DataFrame()
-        mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
+        self.mock_stock_pool_manager.get_stock_pool.return_value = pd.DataFrame()
 
         # Execute test
         result = self.service.get_stock_symbols(self.config)
@@ -93,8 +92,7 @@ class TestUnifiedSymbolService:
         assert isinstance(result, SymbolResult)
         assert len(result.symbols) == 0
 
-    @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
-    def test_get_stock_symbols_exception_handling(self, mock_factory):
+    def test_get_stock_symbols_exception_handling(self):
         """Test exception handling when getting stock symbols"""
         # Use configuration that might cause exceptions
         config = SymbolServiceConfig(
@@ -103,29 +101,19 @@ class TestUnifiedSymbolService:
             config_manager=self.mock_config_manager,
         )
 
-        # Mock exception scenario
-        mock_factory.get_instance.side_effect = RuntimeError("Database connection failed")
+        self.mock_stock_pool_factory.get_stock_pool_manager.side_effect = RuntimeError(
+            "Database connection failed"
+        )
 
-        # Try to get stock symbols, might fail due to data source issues
-        try:
-            result = self.service.get_stock_symbols(config)
-            # If successful, verify return result
-            if result:
-                assert isinstance(result, SymbolResult)
-        except RuntimeError as e:
-            # If failed, verify exception message contains expected content
-            assert (
-                "Failed to get stock symbols" in str(e)
-                or "Database connection failed" in str(e)
-                or "StockPoolManagerFactory" in str(e)
-            )
+        result = self.service.get_stock_symbols(config)
 
-    @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
-    def test_get_stock_symbols_missing_symbol_fields_returns_error_without_fallback(self, mock_factory):
+        assert isinstance(result, SymbolResult)
+        assert result.source == "error"
+        assert (result.metadata or {})["reason"] == "stock_symbols_error:Database connection failed"
+
+    def test_get_stock_symbols_missing_symbol_fields_returns_error_without_fallback(self):
         """缺少符号字段时正式链不返回占位符股票"""
-        mock_spm = Mock()
-        mock_spm.get_stock_pool.return_value = pd.DataFrame({"foo": [1, 2]})
-        mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
+        self.mock_stock_pool_manager.get_stock_pool.return_value = pd.DataFrame({"foo": [1, 2]})
 
         result = self.service.get_stock_symbols(self.config)
 
@@ -134,12 +122,9 @@ class TestUnifiedSymbolService:
         assert result.source == "error"
         assert (result.metadata or {}).get("reason") == "stock_pool_missing_symbol_fields"
 
-    @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
-    def test_get_stock_symbols_missing_symbol_fields_never_returns_placeholder_symbols(self, mock_factory):
+    def test_get_stock_symbols_missing_symbol_fields_never_returns_placeholder_symbols(self):
         """缺少真实股票池字段时不再返回占位符股票"""
-        mock_spm = Mock()
-        mock_spm.get_stock_pool.return_value = pd.DataFrame({"foo": [1, 2]})
-        mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
+        self.mock_stock_pool_manager.get_stock_pool.return_value = pd.DataFrame({"foo": [1, 2]})
 
         result = self.service.get_stock_symbols(self.config)
 
@@ -149,17 +134,14 @@ class TestUnifiedSymbolService:
         assert result.source == "error"
         assert (result.metadata or {}).get("reason") == "stock_pool_missing_symbol_fields"
 
-    @patch('zservices.data.unified_symbol_service.StockPoolManagerFactory')
-    def test_filter_st_by_ts_code(self, mock_factory):
+    def test_filter_st_by_ts_code(self):
         """包含 *ST/ ST 名称应被过滤"""
         mock_stock_data = pd.DataFrame({
             'ts_code': ['000001.SZ', '000002.SZ'],
             'name': ['平安银行', '*ST示例']
         })
 
-        mock_spm = Mock()
-        mock_spm.get_stock_pool.return_value = mock_stock_data
-        mock_factory.get_instance.return_value.get_stock_pool_manager.return_value = mock_spm
+        self.mock_stock_pool_manager.get_stock_pool.return_value = mock_stock_data
 
         result = self.service.get_stock_symbols(self.config)
 
@@ -245,25 +227,20 @@ class TestUnifiedSymbolService:
 
     def test_service_health_check_healthy(self):
         """Test service status - healthy state"""
-        with patch('zservices.data.unified_symbol_service.StockPoolManagerFactory') as mock_factory:
-            mock_factory.get_instance.return_value = Mock()
+        result = self.service.health_check()
 
-            result = self.service.health_check()
-
-            # Verify health check result
-            assert isinstance(result, dict)
-            assert 'status' in result
+        assert result == {"status": "healthy", "service_name": "UnifiedSymbolService"}
 
     def test_service_health_check_unhealthy(self):
         """Test service status - unhealthy state"""
-        with patch('zservices.data.unified_symbol_service.StockPoolManagerFactory') as mock_factory:
-            mock_factory.get_instance.side_effect = Exception("Service unavailable")
+        self.mock_stock_pool_factory.get_stock_pool_manager.side_effect = RuntimeError(
+            "Service unavailable"
+        )
+        result = self.service.health_check()
 
-            result = self.service.health_check()
-
-            # Verify health check result
-            assert isinstance(result, dict)
-            assert 'status' in result
+        assert result["status"] == "unhealthy"
+        assert result["service_name"] == "UnifiedSymbolService"
+        assert result["error"] == "Service unavailable"
 
     def test_st_stock_filtering(self):
         """Test ST stock filtering functionality"""

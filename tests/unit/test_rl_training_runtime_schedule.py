@@ -42,6 +42,26 @@ def test_build_repeat_candidate_report_from_training_result_reads_compare_fields
     assert out["metrics"]["profitability_after_fee"] == 0.09
 
 
+def test_build_repeat_candidate_report_uses_top_level_evidence_gate() -> None:
+    result = {
+        "artifact_id": "artifact_1",
+        "manifest_path": "/tmp/manifest_1.json",
+        "evidence_gate": {"passed": True},
+        "metrics": {
+            "compare": {
+                "challenger_summary": {
+                    "quality_gate_passed": True,
+                }
+            }
+        },
+    }
+
+    out = build_repeat_candidate_report_from_training_result(trader_type="stable", result=result)
+
+    assert out["quality_gate_passed"] is True
+    assert out["evidence_gate_passed"] is True
+
+
 def test_build_repeat_candidate_report_from_training_result_rehydrates_manifest_compare_fields(
     tmp_path: Path,
 ) -> None:

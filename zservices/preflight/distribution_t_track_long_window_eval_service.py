@@ -260,8 +260,8 @@ def _resolve_plan_path(repo_root: Path, raw_path: str | None) -> Path | None:
     if not text:
         return None
     path = Path(text)
-    if path.exists():
-        return path
+    if path.is_absolute():
+        return path if path.exists() else None
     candidate = repo_root / path
     return candidate if candidate.exists() else None
 

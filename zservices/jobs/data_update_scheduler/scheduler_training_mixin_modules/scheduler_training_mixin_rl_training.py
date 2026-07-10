@@ -87,6 +87,15 @@ def _int_or_zero(value: object, default: int = 0) -> int:
         return int(default)
 
 
+def _optional_int(value: object) -> int | None:
+    if value is None or value == "":
+        return None
+    try:
+        return int(float(str(value).strip()))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
 def _resolve_schedule_date(raw: object) -> date:
     text = str(raw or "").strip()
     if len(text) == 10:
@@ -179,10 +188,11 @@ def _execute_periodic_scratch_challenger_schedule_task(
     schedule_day = _resolve_schedule_date(meta.get("schedule_date") or meta.get("as_of_date"))
     cadence_weeks = max(
         1,
-        int(
+        _int_or_zero(
             meta.get("scratch_challenger_cadence_weeks")
             or meta.get("cadence_weeks")
-            or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_CADENCE_WEEKS
+            or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_CADENCE_WEEKS,
+            _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_CADENCE_WEEKS,
         ),
     )
     anchor_date = str(
@@ -224,21 +234,23 @@ def _execute_periodic_scratch_challenger_schedule_task(
         "--cycle-id",
         _build_periodic_scratch_challenger_cycle_id(schedule_day=schedule_day),
         "--max-parallel-traders",
-        str(int(meta.get("requested_max_parallel_traders") or meta.get("max_parallel_traders") or 4)),
+        str(_int_or_zero(meta.get("requested_max_parallel_traders") or meta.get("max_parallel_traders") or 4, 4)),
         "--expected-container",
         str(meta.get("scratch_challenger_expected_container") or "scheduler_iofast"),
         "--stage1-timesteps",
         str(
-            int(
+            _int_or_zero(
                 meta.get("scratch_challenger_stage1_timesteps")
-                or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE1_TIMESTEPS
+                or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE1_TIMESTEPS,
+                _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE1_TIMESTEPS,
             )
         ),
         "--stage2-timesteps",
         str(
-            int(
+            _int_or_zero(
                 meta.get("scratch_challenger_stage2_timesteps")
-                or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE2_TIMESTEPS
+                or _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE2_TIMESTEPS,
+                _PERIODIC_SCRATCH_CHALLENGER_DEFAULT_STAGE2_TIMESTEPS,
             )
         ),
     ]
@@ -376,8 +388,8 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
             merge_best_repeat_candidate_reports,
         )
 
-        trader_type = task.metadata.get("trader_type") or "StableTrader"
-        window_days = task.metadata.get("window_days")
+        trader_type = str(task.metadata.get("trader_type") or "StableTrader")
+        window_days = _optional_int(task.metadata.get("window_days"))
 
         # 若未显式指定 window_days, 尝试从 training_schedule.json 中读取
         if window_days is None:
@@ -389,9 +401,9 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
                     if raw:
                         obj = json.loads(raw)
                         schedule_cfg = obj if isinstance(obj, dict) else {}
-                cfg = schedule_cfg.get(trader_type, {}) if schedule_cfg else {}
+                cfg = schedule_cfg.get(str(trader_type), {}) if schedule_cfg else {}
                 if isinstance(cfg, dict) and "window_days" in cfg:
-                    window_days = cfg.get("window_days")
+                    window_days = _optional_int(cfg.get("window_days"))
             except RL_TRAINING_JSON_READ_EXCEPTIONS:  # pragma: no cover - 防御性兜底
                 window_days = None
 
@@ -402,7 +414,7 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
         extra_meta.setdefault("data_update_task_id", task.task_id)
         schedule_mode = str(extra_meta.get("schedule_mode") or extra_meta.get("mode") or "formal")
         repeat_plan = _build_training_repeat_plan(
-            trader_type=str(trader_type),
+            trader_type=trader_type,
             mode=str(schedule_mode),
             base_seed=_int_or_zero(extra_meta.get("seed"), 42),
             metadata=extra_meta,
@@ -564,7 +576,7 @@ def _execute_training_schedule_runner_task(
         ]
         if requested_as_of_date:
             command.extend(["--as-of-date", requested_as_of_date])
-        requested_parallel = int(task.metadata.get("max_parallel_traders") or 4)
+        requested_parallel = _int_or_zero(task.metadata.get("max_parallel_traders") or 4, 4)
         command.extend(["--max-parallel-traders", str(max(requested_parallel, 1))])
 
         proc = subprocess.run(command, capture_output=True, text=True, check=False)

@@ -339,8 +339,8 @@ def build_repeat_candidate_report_from_training_result(
         "selection_artifact_path": str(manifest_meta.get("selection_artifact_path") or ""),
         "selection_reuse_run_id": str(manifest_meta.get("selection_reuse_run_id") or ""),
         "selection_reuse_summary_line": str(manifest_meta.get("selection_reuse_summary_line") or ""),
-        "quality_gate_passed": compare_summary.get("quality_gate_passed"),
-        "evidence_gate_passed": compare_summary.get("evidence_gate_passed"),
+        "quality_gate_passed": extract_repeat_quality_gate_passed(payload),
+        "evidence_gate_passed": extract_repeat_evidence_gate_passed(payload),
         "compare_score": _coerce_float(promotion.get("challenger_compare_score")),
         "continue_source_label": str(continue_source_label or "repeat_previous_result"),
         "metrics": {

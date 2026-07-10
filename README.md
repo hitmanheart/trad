@@ -47,8 +47,7 @@
     - 工作规范（跨项目通用）：`DESIGN.md`
     - 项目级契约/SSOT 索引（项目特定）：`docs/architecture/PROJECT_CONTRACTS.md`
     - 密钥治理契约与登记清单（项目特定）：`docs/architecture/SECRET_GOVERNANCE.md`
-    - 配置治理设计（项目特定）：`docs/architecture/CONFIG_GOVERNANCE.md`
-    - 配置缓存治理与配置清单（项目特定）：`docs/architecture/CONFIG_GOVERNANCE.md`
+    - 配置治理、缓存治理与配置清单（项目特定）：`docs/architecture/CONFIG_GOVERNANCE.md`
     - 交易计划配置治理（项目特定）：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
     - 数据存储 / 元数据 / 缺口治理（项目特定）：`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`
     - 当前训练模型版本总表（重要）：`docs/architecture/MODEL_VERSION_REGISTRY.md`
@@ -96,7 +95,7 @@
   - 当前团队席位管理器边界（只保留正式口径）
     - `owner_trader / seat_id / policy_scope / seat_ledger_last.json` 已进入主链并有测试保护；`account_config.positions` 统一为 `positions.{symbol}.shares / cost_price`，`portfolio_snapshot.positions` 只表示权重。
     - `team_seat_budget`、`team_account_exposure`、`seat_state_snapshot` 只作为 facts-only 读板和约束输入，不直接改 canonical 下单语义。
-    - `stable / trend / opportunistic / explorer` 已统一 `generate_signals(ohlcv, portfolio_context=...)`、统一买入侧预算约束、统一最小 held 卖出核心契约；当前只保留一处受控差异：`stable` 支持最小 `held_add`，`explorer` 暂不补 `held_add`。
+    - `stable / trend / opportunistic / explorer` 已统一 `generate_signals(ohlcv, **kwargs)`（支持 `portfolio_context=...`）、统一买入侧预算约束、统一最小 held 卖出核心契约；当前只保留一处受控差异：`stable` 支持最小 `held_add`，`explorer` 暂不补 `held_add`。
     - 4 个 trader 应统一的是输入契约、预算约束、证据读板；不应强行统一的是风格定位、触发阈值和出手节奏。
     - `default/team` 下单前必须基于最终团队信号重算 live `team_account_exposure + team_seat_budget + seat_state_snapshot`；仅允许对 stale `limited + no_owned_signals_today` 这类预算快照做受控 `signal_meta_budget_fallback`，不得绕过 `frozen / sell_only / global risk blocked`。
     - UI/读板必须把 `seat_action_mode` 读成人话：`blocked / limited_buy / active_buy`；禁止只显示 `buy/hold/sell` 而不解释预算原因。

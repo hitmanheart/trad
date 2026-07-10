@@ -53,6 +53,8 @@
 
 - `docs/archive/*.md`
   - 默认视为历史归档与迁移来路，不作为当前正式实施入口，除非 `README.md` 明确点名。
+  - `fix-data-1-archive.md`：历史模块数据 IO 总梳理；当前数据事实以 `PROJECT_CONTRACTS.md`、数据存储治理文档和代码为准。
+  - `fix-wenjian-1-archive.md`：历史 tools / 生产大文件治理方案；不得据此直接启动新治理批次。
 - `docs/architecture/*ARCHIVE*.md`
   - 虽然路径仍在 `docs/architecture/`，但当前语义同样按“历史追溯入口”理解。
   - 这些文件目前主要服务：

@@ -69,11 +69,11 @@ class ServiceBootstrap:
 
         # 数据类型配置管理器（如果存在）
         try:
-            from zinfra.config.data_type_config_manager import DataTypeConfigManager
+            from zinfra.config.data_type_config_manager import resolve_data_type_config_manager
 
             self.container.register(
                 "IDataTypeConfigManager",
-                DataTypeConfigManager,
+                lambda: resolve_data_type_config_manager(container=self.container),
                 scope=LifecycleScope.SINGLETON,
                 allow_override=True,
             )

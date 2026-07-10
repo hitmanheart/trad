@@ -16,12 +16,18 @@ from typing import Any
 import pytest
 
 from zinfra.config.config_validator import (
+    ConfigValidator,
+    get_global_config_validator,
     load_and_validate_config,
+    reset_global_config_validator,
+    resolve_config_validator,
+    set_global_config_validator,
     validate_cache_config,
     validate_config_structure,
     validate_data_config,
     validate_services_config,
 )
+from zinfra.di.bootstrap import get_container, reset_container
 
 
 def test_validate_config_structure_valid() -> None:
@@ -140,3 +146,20 @@ def test_load_and_validate_config_file(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         load_and_validate_config(str(tmp_path / "missing.json"))
+
+
+def test_global_config_validator_compatibility_helpers_use_container_singleton() -> None:
+    reset_container()
+    try:
+        resolved = resolve_config_validator()
+        assert get_global_config_validator() is resolved
+        assert get_container().resolve(ConfigValidator) is resolved
+
+        replacement = ConfigValidator()
+        set_global_config_validator(replacement)
+        assert resolve_config_validator() is replacement
+
+        reset_global_config_validator()
+        assert resolve_config_validator() is not replacement
+    finally:
+        reset_container()

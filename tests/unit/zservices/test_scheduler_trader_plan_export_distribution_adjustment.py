@@ -55,6 +55,19 @@ def _scheduler_like(scheduler: _Scheduler) -> _SchedulerLike:
     return cast("_SchedulerLike", scheduler)
 
 
+def _metadata_dict(task: DataUpdateTask, key: str) -> dict[str, object]:
+    value = task.metadata.get(key)
+    return value if isinstance(value, dict) else {}
+
+
+def _object_dict(value: object) -> dict[str, object]:
+    return value if isinstance(value, dict) else {}
+
+
+def _object_list(value: object) -> list[object]:
+    return value if isinstance(value, list) else []
+
+
 def _prepare_common_monkeypatches(monkeypatch) -> None:
     apply_basic_trader_plan_export_monkeypatches(
         monkeypatch,
@@ -196,26 +209,29 @@ def test_execute_trader_plan_export_downgrades_formal_active_without_manual_sign
     ok = execute_trader_plan_export(_scheduler_like(scheduler), task, "trace-distribution-adjustment")
 
     assert ok is True
-    assert len(adjustment_calls) == 1
-    call = adjustment_calls[0]
-    assert call["as_of_date"] == "2026-05-30"
-    assert call["usage_boundary"] == "formal_candidate"
-    refresh_meta = task.metadata.get("distribution_t_track_adjustment_refresh") or {}
+    # 账户快照物化后会强制再生成计划；T 轨必须随最终版本再跑一次，
+    # 避免最终 final 仍绑定物化前的账户输入。
+    assert len(adjustment_calls) == 2
+    assert [call["as_of_date"] for call in adjustment_calls] == ["2026-05-30", "2026-05-30"]
+    assert [call["usage_boundary"] for call in adjustment_calls] == ["formal_candidate", "formal_candidate"]
+    regeneration_meta = _metadata_dict(task, "post_account_materialization_plan_regeneration")
+    assert regeneration_meta["status"] == "regenerated"
+    refresh_meta = _metadata_dict(task, "distribution_t_track_adjustment_refresh")
     assert refresh_meta["status"] == "ready"
     assert refresh_meta["requested_usage_boundary"] == "formal_active"
     assert refresh_meta["usage_boundary"] == "formal_candidate"
     assert refresh_meta["adjustment_status"] == "final_generated_formal_candidate"
-    guard = refresh_meta["boundary_guard"]
+    guard = _object_dict(refresh_meta["boundary_guard"])
     assert guard["formal_active_allowed"] is False
     assert guard["effective_usage_boundary"] == "formal_candidate"
-    assert "formal_active_manual_signoff_missing" in guard["formal_active_blocking_reasons"]
+    assert "formal_active_manual_signoff_missing" in _object_list(guard["formal_active_blocking_reasons"])
     assert refresh_meta["refresh_trading_plan_brief"] is True
     assert refresh_meta["refresh_daily_signals"] is True
     assert refresh_meta["adjusted_symbol_count"] == 1
     assert refresh_meta["blocked_symbol_count"] == 1
-    assert (refresh_meta.get("trading_plan_brief_refresh") or {}).get("status") == "ok"
-    assert (refresh_meta.get("daily_signals_refresh") or {}).get("ok") is True
-    assert len(scheduler.signal_calls) == 1
+    assert _object_dict(refresh_meta.get("trading_plan_brief_refresh")).get("status") == "ok"
+    assert _object_dict(refresh_meta.get("daily_signals_refresh")).get("ok") is True
+    assert len(scheduler.signal_calls) == 2
 
 
 def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_manual_signoff(
@@ -289,13 +305,16 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_man
     ok = execute_trader_plan_export(_scheduler_like(scheduler), task, "trace-distribution-adjustment-signed")
 
     assert ok is True
-    assert len(adjustment_calls) == 1
-    assert adjustment_calls[0]["usage_boundary"] == "formal_active"
-    refresh_meta = task.metadata.get("distribution_t_track_adjustment_refresh") or {}
+    assert len(adjustment_calls) == 2
+    assert [call["usage_boundary"] for call in adjustment_calls] == ["formal_active", "formal_active"]
+    regeneration_meta = _metadata_dict(task, "post_account_materialization_plan_regeneration")
+    assert regeneration_meta["status"] == "regenerated"
+    refresh_meta = _metadata_dict(task, "distribution_t_track_adjustment_refresh")
     assert refresh_meta["requested_usage_boundary"] == "formal_active"
     assert refresh_meta["usage_boundary"] == "formal_active"
-    assert refresh_meta["boundary_guard"]["formal_active_allowed"] is True
-    assert refresh_meta["boundary_guard"]["formal_active_blocking_reasons"] == []
+    guard = _object_dict(refresh_meta["boundary_guard"])
+    assert guard["formal_active_allowed"] is True
+    assert guard["formal_active_blocking_reasons"] == []
 
 
 def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_auto_signoff(
@@ -369,13 +388,16 @@ def test_execute_trader_plan_export_allows_formal_active_with_pre_review_and_aut
     ok = execute_trader_plan_export(_scheduler_like(scheduler), task, "trace-distribution-adjustment-auto-signed")
 
     assert ok is True
-    assert len(adjustment_calls) == 1
-    assert adjustment_calls[0]["usage_boundary"] == "formal_active"
-    refresh_meta = task.metadata.get("distribution_t_track_adjustment_refresh") or {}
+    assert len(adjustment_calls) == 2
+    assert [call["usage_boundary"] for call in adjustment_calls] == ["formal_active", "formal_active"]
+    regeneration_meta = _metadata_dict(task, "post_account_materialization_plan_regeneration")
+    assert regeneration_meta["status"] == "regenerated"
+    refresh_meta = _metadata_dict(task, "distribution_t_track_adjustment_refresh")
     assert refresh_meta["requested_usage_boundary"] == "formal_active"
     assert refresh_meta["usage_boundary"] == "formal_active"
-    assert refresh_meta["boundary_guard"]["formal_active_allowed"] is True
-    assert refresh_meta["boundary_guard"]["formal_active_signoff_source"] == "auto"
+    guard = _object_dict(refresh_meta["boundary_guard"])
+    assert guard["formal_active_allowed"] is True
+    assert guard["formal_active_signoff_source"] == "auto"
 
 
 def test_execute_trader_plan_export_skips_distribution_t_track_adjustment_by_default(

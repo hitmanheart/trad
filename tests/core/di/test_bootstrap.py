@@ -73,6 +73,26 @@ class TestBootstrap:
         # Verify return type
         assert isinstance(container, Container)
 
+    def test_data_type_config_manager_compatibility_getter_uses_container_singleton(self) -> None:
+        """兼容 getter 与 Bootstrap 字符串别名必须复用同一实例。"""
+        from share.types import DataType
+        from zinfra.config.data_type_config_manager import (
+            DataTypeConfigManager,
+            get_data_type_config_manager,
+            resolve_data_type_config_manager,
+        )
+        from zinfra.di.service_bootstrap import ServiceBootstrap
+
+        container = get_container()
+        ServiceBootstrap(container)._register_config_services()
+
+        resolved = resolve_data_type_config_manager()
+        assert get_data_type_config_manager() is resolved
+        assert container.resolve(DataTypeConfigManager) is resolved
+        assert container.resolve("IDataTypeConfigManager") is resolved
+        assert resolved.get_catalog_string(DataType.FUND_DATA) == "fund_data"
+        assert resolved.validate_mapping_consistency()
+
     def test_get_initialized_container_when_not_initialized(self) -> None:
         """Test get initialized container (when not initialized)"""
         # Reset container
@@ -110,17 +130,6 @@ class TestBootstrap:
 
             # Verify return value
             assert container == mock_container
-
-    def test_register_data_catalog_services(self) -> None:
-        """Test register data catalog services"""
-        from zinfra.di.bootstrap import register_data_catalog_services
-
-        # Register data catalog services
-        result = register_data_catalog_services()
-
-        # Note: This test doesn't actually verify much because current implementation is empty
-        # But it ensures the function can be called without errors
-        assert result is None
 
     def test_container_cache_behavior(self) -> None:
         """Test container cache behavior"""

@@ -281,22 +281,38 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
         return list(cls._managers.keys())
 
 
-_unified_data_manager_factory: UnifiedDataManagerFactory | None = None
 _factory_lock = RLock()
 
 
-def get_unified_data_manager_factory() -> IDataManagerFactory:
-    """获取全局统一数据管理器工厂实例
-    Returns:
-        IDataManagerFactory实例
-    """
-    global _unified_data_manager_factory
+def _resolve_default_unified_data_manager_factory() -> UnifiedDataManagerFactory:
+    """通过主 DI 容器解析默认数据管理器工厂。"""
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.container import LifecycleScope
 
-    if _unified_data_manager_factory is None:
-        with _factory_lock:
-            if _unified_data_manager_factory is None:
-                _unified_data_manager_factory = UnifiedDataManagerFactory()
-    return _unified_data_manager_factory
+    container = get_container()
+    resolved = container.try_resolve(UnifiedDataManagerFactory)
+    if isinstance(resolved, UnifiedDataManagerFactory):
+        return resolved
+
+    def _factory(_container: object) -> UnifiedDataManagerFactory:
+        return UnifiedDataManagerFactory()
+
+    with _factory_lock:
+        resolved = container.try_resolve(UnifiedDataManagerFactory)
+        if isinstance(resolved, UnifiedDataManagerFactory):
+            return resolved
+
+        container.register_factory(
+            UnifiedDataManagerFactory,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+        )
+        return container.resolve(UnifiedDataManagerFactory)
+
+
+def get_unified_data_manager_factory() -> IDataManagerFactory:
+    """获取默认统一数据管理器工厂的兼容入口。"""
+    return _resolve_default_unified_data_manager_factory()
 
 
 def resolve_unified_data_manager_factory(
@@ -316,14 +332,22 @@ def resolve_unified_data_manager_factory(
         if injected_private is not None:
             return cast(IDataManagerFactory, injected_private)
 
-    return get_unified_data_manager_factory()
+    return _resolve_default_unified_data_manager_factory()
 
 
 def reset_unified_data_manager_factory() -> None:
-    """重置全局工厂实例（主要用于测试）"""
-    global _unified_data_manager_factory
+    """重置默认工厂及其缓存实例（主要用于测试）。"""
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.container import LifecycleScope
+
+    def _factory(_container: object) -> UnifiedDataManagerFactory:
+        return UnifiedDataManagerFactory()
 
     with _factory_lock:
-        if _unified_data_manager_factory:
-            _unified_data_manager_factory.clear_instances()
-        _unified_data_manager_factory = None
+        UnifiedDataManagerFactory.clear_instances()
+        get_container().register_factory(
+            UnifiedDataManagerFactory,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )

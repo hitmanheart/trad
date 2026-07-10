@@ -79,7 +79,7 @@ class AsyncDownloadExtension:
         # 批量下载
         requests = [
             DownloadRequest(DataType.STOCK, ["000001.SH"]),
-            DownloadRequest(DataType.FUND, ["159001.SZ"]),
+            DownloadRequest(DataType.FUND_DATA, ["159001.SZ"]),
         ]
         results = await extension.batch_download(requests)
     """

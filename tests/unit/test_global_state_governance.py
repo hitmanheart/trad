@@ -13,10 +13,6 @@ from pathlib import Path
 SCAN_ROOTS = ("zinfra", "zservices", "zcore", "strategies")
 
 ALLOWED_GLOBAL_DECLARATIONS: list[tuple[str, str]] = [
-    ("zinfra/config/config_validator.py", "_global_config_validator"),
-    ("zinfra/config/config_validator.py", "_global_config_validator"),
-    ("zinfra/config/config_validator.py", "_global_config_validator"),
-    ("zinfra/config/data_type_config_manager.py", "_data_type_config_manager"),
     ("zinfra/config/unified_data_type_manager.py", "_lazy_audit_logger"),
     ("zinfra/config/unified_data_type_manager.py", "_lazy_data_type"),
     ("zinfra/config/unified_data_type_manager.py", "_lazy_generate_trace_id"),
@@ -28,8 +24,6 @@ ALLOWED_GLOBAL_DECLARATIONS: list[tuple[str, str]] = [
     ("zinfra/persistence/data_consistency_manager.py", "_data_consistency_manager"),
     ("zinfra/persistence/data_loader_factory.py", "_data_loader_factory"),
     ("zinfra/persistence/unified_data_access_service.py", "_unified_data_service"),
-    ("zinfra/persistence/unified_data_manager_factory.py", "_unified_data_manager_factory"),
-    ("zinfra/persistence/unified_data_manager_factory.py", "_unified_data_manager_factory"),
     ("zservices/data/data_baseline_service.py", "_data_baseline_service"),
     ("zservices/data/data_baseline_service.py", "_data_baseline_service"),
     ("zservices/data/data_operation_service.py", "_data_operation_service"),
@@ -138,6 +132,50 @@ def test_background_service_manager_global_getter_stays_behind_central_resolver(
         name="get_service_manager",
     ):
         offenders.append("web_ui.py")
+
+    assert offenders == []
+
+
+def test_data_type_config_manager_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zinfra/config/data_type_config_manager.py",
+    }
+    for root_name in ("zinfra", "zservices", "zcore", "strategies", "zui", "trad_data"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if _imports_name_from_module(
+                source,
+                module="zinfra.config.data_type_config_manager",
+                name="get_data_type_config_manager",
+            ):
+                offenders.append(relpath)
+
+    assert offenders == []
+
+
+def test_config_validator_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zinfra/config/config_validator.py",
+    }
+    for root_name in ("zinfra", "zservices", "zcore", "strategies", "zui", "trad_data"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if _imports_name_from_module(
+                source,
+                module="zinfra.config.config_validator",
+                name="get_global_config_validator",
+            ):
+                offenders.append(relpath)
 
     assert offenders == []
 
