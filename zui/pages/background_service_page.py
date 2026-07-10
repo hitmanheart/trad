@@ -58,7 +58,7 @@ def _yes_no_text(value: object) -> str:
     return "是" if bool(value) else "否"
 
 
-def get_service_manager():
+def resolve_background_service_manager():
     """UI 侧仅做“可用性探测/只读展示”的入口。
 
     测试会 monkeypatch 该函数来模拟 manager 不可用场景。
@@ -158,7 +158,7 @@ class BackgroundServicePage(BasePage):
         """
         st.subheader("🛠️ 运维操作（只读）")
         try:
-            _ = get_service_manager()
+            _ = resolve_background_service_manager()
         except (ImportError, RuntimeError, AttributeError, TypeError, ValueError) as e:
             st.error(f"后台服务管理器当前不可用：{e!s}")
             st.caption("提示：请先确认调度进程和容器服务已启动，再检查依赖注入和注册流程。")

@@ -9,7 +9,7 @@ from typing import Any
 import streamlit as st
 
 from zinfra.logging.log_config import configure_logging, get_logger
-from zservices.services.background_service_manager import get_service_manager
+from zservices.services.background_service_manager import resolve_background_service_manager
 from zui.page_factory import page_factory
 
 configure_logging()
@@ -38,9 +38,9 @@ _WEB_SERVICE_INIT_STATE: dict[str, Any] = {
 
 def get_unified_queue_processor() -> object | None:
     """获取已注册的统一队列处理器；保持 Web 初始化可测试注入。"""
-    from zservices.events import get_unified_queue_processor as _get_unified_queue_processor
+    from zservices.events import resolve_unified_queue_processor
 
-    return _get_unified_queue_processor()
+    return resolve_unified_queue_processor()
 
 
 def initialize_web_di_container() -> object:
@@ -124,7 +124,7 @@ def initialize_services() -> bool:
                     logger.info("统一事件处理器已启动")
 
                 # 获取服务管理器实例
-                service_manager = get_service_manager()
+                service_manager = resolve_background_service_manager()
 
                 # 启动所有自动启动的服务
                 service_manager.start_all_auto_services()

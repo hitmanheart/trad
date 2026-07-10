@@ -13,7 +13,9 @@ from zservices.governance.service_factory import (
     ServiceGovernanceFactory,
     ServiceRegistry,
     _ConfigManagerLike,
+    get_service_factory,
     reset_service_factory,
+    resolve_service_factory,
 )
 
 
@@ -56,3 +58,28 @@ def test_service_factory_register_and_shutdown_preserves_behavior() -> None:
     factory.shutdown()
     assert getattr(service, "closed", False) is True
     assert factory.list_services() == []
+
+
+def test_resolve_service_factory_uses_explicit_factory() -> None:
+    factory = ServiceGovernanceFactory(config_manager=_ConfigManager())
+    try:
+        assert resolve_service_factory(factory) is factory
+    finally:
+        factory.shutdown()
+
+
+def test_resolve_service_factory_uses_owner_factory() -> None:
+    factory = ServiceGovernanceFactory(config_manager=_ConfigManager())
+    owner = type("Owner", (), {"service_factory": factory})()
+    try:
+        assert resolve_service_factory(owner=owner) is factory
+    finally:
+        factory.shutdown()
+
+
+def test_get_service_factory_returns_container_singleton() -> None:
+    reset_service_factory()
+    first = get_service_factory()
+    second = get_service_factory()
+    assert first is second
+    reset_service_factory()

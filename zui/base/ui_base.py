@@ -23,8 +23,8 @@ from share.contracts.ui_components import (
 from share.interfaces.i_ui_component import IUIComponent
 from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
-from zinfra.web_performance import get_web_performance_manager
 from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
+from zui.services.shared_resources import resolve_shared_refresh_manager
 
 UI_BASE_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -159,14 +159,8 @@ class BaseUIComponent(UnifiedBaseManager, IUIComponent, ABC):
         super().__init__(effective_component_name, config=None)
         self._config_manager = config_manager
         self.component_name = effective_component_name
-        self.web_performance_manager = get_web_performance_manager()
-        try:
-            self.refresh_manager = self.web_performance_manager.get_refresh_manager()
-        except RuntimeError:
-            # 迁移期兼容：部分组件在构造期直接获取 refresh_manager，
-            # 但 WebPerformanceManager 可能尚未 initialize。
-            self.web_performance_manager.initialize()
-            self.refresh_manager = self.web_performance_manager.get_refresh_manager()
+        self.web_performance_manager: object | None = None
+        self.refresh_manager = resolve_shared_refresh_manager()
         self._last_render_time: datetime | None = None
         self._render_count = 0
         # 同步维护状态值（字符串）+ types/contract 枚举缓存

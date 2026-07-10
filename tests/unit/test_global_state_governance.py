@@ -33,14 +33,8 @@ ALLOWED_GLOBAL_DECLARATIONS: list[tuple[str, str]] = [
     ("zservices/data/data_baseline_service.py", "_data_baseline_service"),
     ("zservices/data/data_baseline_service.py", "_data_baseline_service"),
     ("zservices/data/data_operation_service.py", "_data_operation_service"),
-    ("zservices/events/unified_queue_processor.py", "_unified_queue_processor"),
-    ("zservices/governance/service_factory.py", "_service_factory"),
-    ("zservices/governance/service_factory.py", "_service_factory"),
     ("zservices/jobs/data_update_scheduler/__init__.py", "_data_update_scheduler"),
     ("zservices/jobs/data_update_scheduler/__init__.py", "_data_update_scheduler"),
-    ("zservices/services/background_service_manager.py", "_service_manager"),
-    ("zservices/settings.py", "_settings"),
-    ("zservices/settings.py", "_settings"),
 ]
 
 ALLOWED_GLOBAL_REASONS = {
@@ -93,6 +87,18 @@ def test_web_performance_production_code_uses_di_lifecycle_not_legacy_di_singlet
     assert offenders == []
 
 
+def test_zui_production_code_uses_specific_web_performance_resolvers_not_root_manager() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    for path in sorted((repo_root / "zui").rglob("*.py")):
+        relpath = path.relative_to(repo_root).as_posix()
+        source = path.read_text(encoding="utf-8", errors="ignore")
+        if "get_web_performance_manager" in source:
+            offenders.append(relpath)
+
+    assert offenders == []
+
+
 def _imports_name_from_module(source: str, *, module: str, name: str) -> bool:
     tree = ast.parse(source)
     for node in ast.walk(tree):
@@ -103,6 +109,99 @@ def _imports_name_from_module(source: str, *, module: str, name: str) -> bool:
         if any(alias.name == name for alias in node.names):
             return True
     return False
+
+
+def test_background_service_manager_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zservices/services/background_service_manager.py",
+    }
+    for root_name in ("zservices", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if _imports_name_from_module(
+                source,
+                module="zservices.services.background_service_manager",
+                name="get_service_manager",
+            ):
+                offenders.append(relpath)
+
+    web_ui = repo_root / "web_ui.py"
+    source = web_ui.read_text(encoding="utf-8", errors="ignore")
+    if _imports_name_from_module(
+        source,
+        module="zservices.services.background_service_manager",
+        name="get_service_manager",
+    ):
+        offenders.append("web_ui.py")
+
+    assert offenders == []
+
+
+def test_service_governance_factory_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zservices/governance/service_factory.py",
+    }
+    for root_name in ("zservices", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if _imports_name_from_module(
+                source,
+                module="zservices.governance.service_factory",
+                name="get_service_factory",
+            ):
+                offenders.append(relpath)
+
+    assert offenders == []
+
+
+def test_unified_queue_processor_global_getter_stays_behind_central_resolver() -> None:
+    repo_root = Path(__file__).resolve().parents[2]
+    offenders: list[str] = []
+    allowed = {
+        "zservices/events/__init__.py",
+        "zservices/events/unified_queue_processor.py",
+    }
+    for root_name in ("zservices", "zui"):
+        for path in sorted((repo_root / root_name).rglob("*.py")):
+            relpath = path.relative_to(repo_root).as_posix()
+            if relpath in allowed:
+                continue
+            source = path.read_text(encoding="utf-8", errors="ignore")
+            if _imports_name_from_module(
+                source,
+                module="zservices.events",
+                name="get_unified_queue_processor",
+            ) or _imports_name_from_module(
+                source,
+                module="zservices.events.unified_queue_processor",
+                name="get_unified_queue_processor",
+            ):
+                offenders.append(relpath)
+
+    web_ui = repo_root / "web_ui.py"
+    source = web_ui.read_text(encoding="utf-8", errors="ignore")
+    if _imports_name_from_module(
+        source,
+        module="zservices.events",
+        name="get_unified_queue_processor",
+    ) or _imports_name_from_module(
+        source,
+        module="zservices.events.unified_queue_processor",
+        name="get_unified_queue_processor",
+    ):
+        offenders.append("web_ui.py")
+
+    assert offenders == []
 
 
 def test_stock_pool_factory_global_getter_stays_behind_central_resolver() -> None:

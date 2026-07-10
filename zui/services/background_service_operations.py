@@ -14,8 +14,8 @@ class _BackgroundServiceManagerLike(Protocol):
 
 
 def get_service_manager() -> _BackgroundServiceManagerLike:
-    from zservices.services.background_service_manager import get_service_manager as _get_service_manager
+    from zservices.services.background_service_manager import resolve_background_service_manager
 
-    return cast(_BackgroundServiceManagerLike, _get_service_manager())
+    return cast(_BackgroundServiceManagerLike, resolve_background_service_manager())
 
 __all__ = ["get_service_manager"]

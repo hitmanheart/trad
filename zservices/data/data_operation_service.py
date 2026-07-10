@@ -167,11 +167,11 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             ServiceOrchestrator: 服务编排器实例
         """
         if not self.service_orchestrator:
-            from zservices.governance.service_factory import get_service_factory
+            from zservices.governance.service_factory import resolve_service_factory
             from zservices.governance.service_orchestrator import ServiceOrchestrator
 
             self.service_orchestrator = ServiceOrchestrator(
-                service_factory=get_service_factory(),
+                service_factory=resolve_service_factory(),
                 config_manager=self.config_manager,
             )
             self.logger.debug("服务编排器初始化完成")

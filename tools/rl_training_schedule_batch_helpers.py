@@ -18,6 +18,7 @@ from tools.rl_training_schedule_audit_helpers import (
     _trigger_training_post_eval_cloud_review_for_batch,
     _validate_selected_schedule_entries_for_mode,
 )
+from zservices.training.rl_training_runtime_schedule import normalize_repeat_selection_mode
 
 __all__ = [
     '_resolve_batch_input_context',
@@ -462,6 +463,51 @@ def _repeat_continue_allowed_for_repeat_meta(repeat_meta: dict[str, Any]) -> boo
     return True
 
 
+def _repeat_has_same_pool_reuse_source(
+    *,
+    trader_type: str,
+    repeat_meta: dict[str, Any],
+    continue_overrides: dict[str, dict[str, Any]],
+) -> bool:
+    trader_overrides = dict(continue_overrides.get(str(trader_type)) or {})
+    return bool(
+        str(trader_overrides.get("selection_artifact_path") or "").strip()
+        or str(trader_overrides.get("selection_reuse_run_id") or "").strip()
+        or str(trader_overrides.get("force_continue_artifact_id") or "").strip()
+        or str(repeat_meta.get("selection_artifact_path") or "").strip()
+        or str(repeat_meta.get("selection_reuse_run_id") or "").strip()
+        or str(repeat_meta.get("force_continue_artifact_id") or "").strip()
+    )
+
+
+def _build_skipped_repeat_result_entry(
+    *,
+    repeat_item: dict[str, Any],
+    trader_type: str,
+    repeat_search_signature: dict[str, Any],
+    reason: str,
+) -> dict[str, Any]:
+    return {
+        "repeat_index": int(repeat_item.get("repeat_index") or 0),
+        "repeat_total": int(repeat_item.get("repeat_total") or 0),
+        "seed": int(repeat_item.get("seed") or 0),
+        "repeat_seed_offset": int(repeat_item.get("repeat_seed_offset") or 0),
+        "repeat_seed_stride": int(repeat_item.get("repeat_seed_stride") or 0),
+        "repeat_selection_mode": str(repeat_item.get("repeat_selection_mode") or ""),
+        "repeat_group_id": str(repeat_item.get("repeat_group_id") or ""),
+        "schedule_execution_context": str(repeat_item.get("schedule_execution_context") or ""),
+        "search_signature": dict(repeat_search_signature),
+        "status": "skipped",
+        "skip_reason": str(reason),
+        "result": {
+            "success": False,
+            "trader_type": str(trader_type),
+            "status": "skipped",
+            "reason": str(reason),
+        },
+    }
+
+
 def _write_style_divergence_for_batch(
     *,
     sched: dict[str, Any],
@@ -603,6 +649,63 @@ def _run_serial_trader_training_batches(
                 continue_overrides=continue_overrides,
                 repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
             )
+            if (
+                repeat_index > 1
+                and normalize_repeat_selection_mode(repeat_item.get("repeat_selection_mode")) == "same_pool"
+                and _repeat_continue_allowed_for_repeat_meta(repeat_meta)
+                and not _repeat_has_same_pool_reuse_source(
+                    trader_type=str(tt),
+                    repeat_meta=repeat_meta,
+                    continue_overrides=continue_overrides,
+                )
+            ):
+                skipped_entry = _build_skipped_repeat_result_entry(
+                    repeat_item=repeat_item,
+                    trader_type=str(tt),
+                    repeat_search_signature=repeat_search_signature,
+                    reason="same_pool_reuse_source_missing",
+                )
+                repeat_results.append(skipped_entry)
+                repeat_summary = _summarize_training_repeat_results(
+                    repeat_plan=repeat_plan,
+                    repeat_results=repeat_results,
+                )
+                results["results_by_trader_type"][str(tt)] = {
+                    "status": "done" if len(repeat_results) >= len(repeat_plan) else "running",
+                    "planned": planned,
+                    "result": _select_canonical_repeat_result(
+                        repeat_results=repeat_results,
+                        repeat_summary=repeat_summary,
+                        primary_result=primary_result,
+                    ),
+                    "repeat_results": list(repeat_results),
+                    "repeat_summary": repeat_summary,
+                    "repeat_search_reuse_diagnostics": build_repeat_search_reuse_diagnostics(
+                        repeat_reports=repeat_results,
+                    ),
+                }
+                write_results()
+                if callable(publish_active_training_task_update):
+                    publish_active_training_task_update(
+                        status="running",
+                        completed_units=len(completed_traders),
+                        active_traders=[str(tt)],
+                        last_event="repeat_skipped",
+                        last_event_detail={
+                            "trader": str(tt),
+                            "repeat_index": repeat_index,
+                            "repeat_total": int(len(repeat_plan)),
+                            "repeat_selection_mode": str(repeat_item.get("repeat_selection_mode") or ""),
+                            "skip_reason": "same_pool_reuse_source_missing",
+                            "completed_repeats": int(len(repeat_results)),
+                            "remaining_repeats": max(int(len(repeat_plan)) - int(len(repeat_results)), 0),
+                            "completed_traders": list(completed_traders),
+                            "remaining_traders": [
+                                str(x) for x in traders if str(x) not in completed_traders and str(x) != str(tt)
+                            ],
+                        },
+                    )
+                continue
             res = run_scheduled_trader_rl_training_job(
                 trader_type=str(tt),
                 window_days=int(repeat_meta.get("window_days", 80)),

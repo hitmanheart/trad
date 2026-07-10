@@ -67,7 +67,7 @@ def test_render_ops_tab_handles_manager_unavailable(monkeypatch: pytest.MonkeyPa
     def _raise() -> None:
         raise RuntimeError("manager unavailable")
 
-    monkeypatch.setattr("zui.pages.background_service_page.get_service_manager", _raise)
+    monkeypatch.setattr("zui.pages.background_service_page.resolve_background_service_manager", _raise)
 
     page._render_ops_tab()
 

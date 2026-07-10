@@ -22,6 +22,7 @@ from .fingerprint_manager import FingerprintManager
 from .unified_queue_processor import (
     UnifiedQueueProcessor,
     get_unified_queue_processor,
+    resolve_unified_queue_processor,
     set_unified_queue_processor,
 )
 
@@ -41,5 +42,6 @@ __all__ = [
     "SignalEvent",
     "UnifiedQueueProcessor",
     "get_unified_queue_processor",
+    "resolve_unified_queue_processor",
     "set_unified_queue_processor",
 ]

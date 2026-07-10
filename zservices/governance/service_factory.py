@@ -13,7 +13,7 @@
 
 from collections.abc import Mapping
 from datetime import datetime
-from threading import Lock
+from threading import Lock, RLock
 from typing import Protocol, TypedDict, TypeVar
 
 from config.unified_config_v2 import config_manager as unified_config_manager
@@ -28,6 +28,8 @@ from zservices.governance.adapters.unified_data_downloader_adapter import (
 from zservices.governance.service_base import JsonDict, ServiceGovernanceBase
 
 TService = TypeVar("TService", bound=ServiceGovernanceBase)
+_SERVICE_FACTORY_KEY = "zservices.governance.service_factory.ServiceGovernanceFactory"
+_SERVICE_FACTORY_LOCK = RLock()
 SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -520,29 +522,71 @@ class ServiceGovernanceFactory:
             raise
 
 
-_service_factory: ServiceGovernanceFactory | None = None
+def resolve_service_factory(
+    service_factory: ServiceGovernanceFactory | None = None,
+    *,
+    owner: object | None = None,
+) -> ServiceGovernanceFactory:
+    """Resolve the process-level service governance factory through the main DI container."""
+    if service_factory is not None:
+        return service_factory
+
+    if owner is not None:
+        for attr_name in ("service_factory", "_service_factory"):
+            candidate = getattr(owner, attr_name, None)
+            if isinstance(candidate, ServiceGovernanceFactory):
+                return candidate
+
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.container import LifecycleScope
+
+    container = get_container()
+    resolved = container.try_resolve(_SERVICE_FACTORY_KEY)
+    if isinstance(resolved, ServiceGovernanceFactory):
+        return resolved
+
+    def _factory(_container: object) -> ServiceGovernanceFactory:
+        return ServiceGovernanceFactory()
+
+    with _SERVICE_FACTORY_LOCK:
+        resolved = container.try_resolve(_SERVICE_FACTORY_KEY)
+        if isinstance(resolved, ServiceGovernanceFactory):
+            return resolved
+
+        container.register_factory(
+            _SERVICE_FACTORY_KEY,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )
+        return container.resolve(_SERVICE_FACTORY_KEY)
 
 
 def get_service_factory() -> ServiceGovernanceFactory:
-    """获取全局服务工厂实例
+    """获取兼容服务工厂实例
 
     Returns:
-        服务工厂实例
+        主 DI 容器解析出的服务工厂实例
 
     """
-    global _service_factory
-
-    if _service_factory is None:
-        _service_factory = ServiceGovernanceFactory()
-
-    return _service_factory
+    return resolve_service_factory()
 
 
 def reset_service_factory() -> None:
-    """重置全局服务工厂（主要用于测试）"""
-    global _service_factory
+    """重置服务工厂 singleton（主要用于测试）"""
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.container import LifecycleScope
 
-    if _service_factory:
-        _service_factory.shutdown()
+    container = get_container()
 
-    _service_factory = None
+    with _SERVICE_FACTORY_LOCK:
+        current = container.try_resolve(_SERVICE_FACTORY_KEY)
+        if isinstance(current, ServiceGovernanceFactory):
+            current.shutdown()
+
+        container.register_factory(
+            _SERVICE_FACTORY_KEY,
+            lambda _container: ServiceGovernanceFactory(),
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )

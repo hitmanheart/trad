@@ -132,9 +132,9 @@ def get_service_orchestrator() -> object:
         return container.get("ISystemStatus")
     except (ValueError, KeyError):
         # 降级到直接创建
-        from zservices.governance.service_factory import get_service_factory
+        from zservices.governance.service_factory import resolve_service_factory
         from zservices.governance.service_orchestrator import ServiceOrchestrator
-    return ServiceOrchestrator(service_factory=get_service_factory())
+    return ServiceOrchestrator(service_factory=resolve_service_factory())
 
 
 @cache_resource(show_spinner=False)

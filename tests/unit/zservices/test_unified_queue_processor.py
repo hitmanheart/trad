@@ -16,7 +16,13 @@ import pytest
 from zservices.events.event_queue import EventQueue
 from zservices.events.event_types import EventType
 from zservices.events.events import Event
-from zservices.events.unified_queue_processor import UnifiedQueueProcessor
+from zservices.events.unified_queue_processor import (
+    UnifiedQueueProcessor,
+    get_unified_queue_processor,
+    resolve_unified_queue_processor,
+    set_unified_queue_processor,
+)
+from zinfra.di.bootstrap import reset_container
 
 
 def test_write_wal_entry_logs_error_when_write_fails(
@@ -180,3 +186,32 @@ def test_queue_processor_lifecycle_methods_use_none_return_contract(
 
     assert processor._processors[EventType.DATA_SAVE] is _processor  # noqa: SLF001
     assert processor._processed_fingerprints == set()  # noqa: SLF001
+
+
+def test_queue_processor_registry_uses_container_without_default_creation(
+    tmp_path: Path,
+) -> None:
+    reset_container()
+    processor = UnifiedQueueProcessor(
+        event_queue=EventQueue(),
+        wal_file_path=(tmp_path / "metadata_update.wal").as_posix(),
+    )
+
+    try:
+        assert get_unified_queue_processor() is None
+        assert resolve_unified_queue_processor() is None
+
+        set_unified_queue_processor(processor)
+
+        assert get_unified_queue_processor() is processor
+        assert resolve_unified_queue_processor() is processor
+        assert resolve_unified_queue_processor(processor) is processor
+
+        owner = type("Owner", (), {"unified_queue_processor": processor})()
+        assert resolve_unified_queue_processor(owner=owner) is processor
+
+        set_unified_queue_processor(None)
+        assert get_unified_queue_processor() is None
+    finally:
+        processor.stop()
+        reset_container()

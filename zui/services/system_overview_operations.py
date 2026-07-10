@@ -69,9 +69,9 @@ def get_context_hub_mongo_collection(
 
 
 def get_service_factory() -> object:
-    from zservices.governance.service_factory import get_service_factory as _get_service_factory
+    from zservices.governance.service_factory import resolve_service_factory
 
-    return _get_service_factory()
+    return resolve_service_factory()
 
 
 def get_trad_data_asset_index_collection(

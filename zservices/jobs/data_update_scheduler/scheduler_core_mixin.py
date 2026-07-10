@@ -588,10 +588,10 @@ class DataUpdateSchedulerCoreMixin:
             # 说明：调度器核心任务（数据下载、每日工作流）并不强依赖 ServiceOrchestrator；
             # 初始化失败会回退为 None，不影响调度器本身的运行，只影响后续若要使用
             # Orchestrator 做更高级的治理/观测能力。
-            from zservices.governance.service_factory import get_service_factory
+            from zservices.governance.service_factory import resolve_service_factory
             from zservices.governance.service_orchestrator import ServiceOrchestrator
 
-            service_factory = get_service_factory()
+            service_factory = resolve_service_factory()
             # 说明：
             # - 不再为调度器单独构造 zinfra.config.config_manager.ConfigManager 实例；
             # - 通过 ServiceOrchestrator 内部的默认配置适配器（基于 v2 get_config）获取配置，

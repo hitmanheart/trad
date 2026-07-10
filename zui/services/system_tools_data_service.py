@@ -79,13 +79,13 @@ class _BackgroundServiceManagerLike(Protocol):
     def get_all_services_status(self) -> object: ...
 
 
-_get_service_manager: Callable[[], _BackgroundServiceManagerLike] | None
+_resolve_background_service_manager: Callable[[], _BackgroundServiceManagerLike] | None
 try:
-    from zservices.services.background_service_manager import get_service_manager as _raw_get_service_manager
+    from zservices.services.background_service_manager import resolve_background_service_manager as _raw_resolve_background_service_manager
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
-    _get_service_manager = None
+    _resolve_background_service_manager = None
 else:
-    _get_service_manager = cast(Callable[[], _BackgroundServiceManagerLike], _raw_get_service_manager)
+    _resolve_background_service_manager = cast(Callable[[], _BackgroundServiceManagerLike], _raw_resolve_background_service_manager)
 
 
 class ServiceStatusRow(TypedDict, total=False):
@@ -410,9 +410,9 @@ def get_background_services_status() -> list[ServiceStatusRow]:
     rows: list[ServiceStatusRow] = []
 
     # A) 旧实现：BackgroundServiceManager（若可用则补充，但不强依赖）
-    if _get_service_manager is not None:
+    if _resolve_background_service_manager is not None:
         try:
-            sm = _get_service_manager()
+            sm = _resolve_background_service_manager()
             status_map = sm.get_all_services_status()
             if isinstance(status_map, dict):
                 for service_id, raw in status_map.items():

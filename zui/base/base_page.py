@@ -10,23 +10,15 @@
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from datetime import datetime
-from typing import TYPE_CHECKING, Protocol, cast
+from typing import Protocol, cast
 
 import streamlit as st
 
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.logging import get_logger
 from zinfra.web_performance.contracts.i_refresh_manager import RefreshTrigger
+from zui.services.shared_resources import resolve_shared_refresh_manager
 from zui.utils.ui_style import apply_global_ui_style
-
-if TYPE_CHECKING:
-    from zinfra.web_performance import get_web_performance_manager
-else:
-    try:
-        from zinfra.web_performance import get_web_performance_manager
-    except ImportError:
-        def get_web_performance_manager() -> object:
-            raise RuntimeError("zinfra.web_performance 不可用，无法启用刷新管理")
 
 from zui.utils.router import get_router
 
@@ -34,15 +26,6 @@ from zui.utils.router import get_router
 class _RefreshManagerLike(Protocol):
     def should_refresh(self, component_id: str, trigger: object) -> bool: ...
     def refresh_component(self, component_id: str, force: bool = False) -> bool: ...
-
-
-class _WebPerformanceManagerLike(Protocol):
-    def get_refresh_manager(self) -> _RefreshManagerLike: ...
-
-
-def _get_web_performance_manager_safe() -> _WebPerformanceManagerLike:
-    manager = get_web_performance_manager()
-    return cast(_WebPerformanceManagerLike, manager)
 
 
 class BasePage(UnifiedBaseManager, ABC):
@@ -75,20 +58,18 @@ class BasePage(UnifiedBaseManager, ABC):
         self.page_name = resolved_page_name
         self.title = title or resolved_page_name
         self._config_manager = config_manager
-        self.web_performance_manager: _WebPerformanceManagerLike | None = None
+        self.web_performance_manager: object | None = None
         self.refresh_manager: _RefreshManagerLike | None = None
 
-        # 安全初始化web_performance_manager和refresh_manager
+        # 安全初始化refresh_manager；web_performance_manager保留为兼容占位。
         try:
-            self.web_performance_manager = _get_web_performance_manager_safe()
-            self.refresh_manager = self.web_performance_manager.get_refresh_manager()
+            self.refresh_manager = cast(_RefreshManagerLike, resolve_shared_refresh_manager())
         except (RuntimeError, AttributeError) as e:
-            # 如果web_performance_manager未初始化，使用None（页面可选使用）
+            # 如果refresh_manager不可用，使用None（页面可选使用）
             get_logger(__name__).warning(
-                "Web性能管理器初始化失败，将不使用刷新管理: %s",
+                "刷新管理器初始化失败，将不使用刷新管理: %s",
                 e,
             )
-            self.web_performance_manager = None
             self.refresh_manager = None
 
         self.router = get_router()

@@ -36,7 +36,8 @@ QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS = (
 )
 
 logger = get_logger(__name__)
-_unified_queue_processor_lock = threading.Lock()
+_UNIFIED_QUEUE_PROCESSOR_KEY = "zservices.events.unified_queue_processor.UnifiedQueueProcessor"
+_UNIFIED_QUEUE_PROCESSOR_LOCK = threading.RLock()
 
 
 class EventProcessor(Protocol):
@@ -447,17 +448,44 @@ class UnifiedQueueProcessor:
             self._processed_fingerprints.clear()
 
 
-_unified_queue_processor: UnifiedQueueProcessor | None = None
+def resolve_unified_queue_processor(
+    processor: UnifiedQueueProcessor | None = None,
+    *,
+    owner: object | None = None,
+) -> UnifiedQueueProcessor | None:
+    """Resolve an explicitly registered queue processor without creating a default instance."""
+    if processor is not None:
+        return processor
+
+    if owner is not None:
+        for attr_name in ("unified_queue_processor", "queue_processor", "_unified_queue_processor"):
+            candidate = getattr(owner, attr_name, None)
+            if isinstance(candidate, UnifiedQueueProcessor):
+                return candidate
+
+    from zinfra.di.bootstrap import get_container
+
+    resolved = get_container().try_resolve(_UNIFIED_QUEUE_PROCESSOR_KEY)
+    return resolved if isinstance(resolved, UnifiedQueueProcessor) else None
 
 
 def get_unified_queue_processor() -> UnifiedQueueProcessor | None:
     """获取已注册的进程内统一队列处理器。"""
-    return _unified_queue_processor
+    return resolve_unified_queue_processor()
 
 
 def set_unified_queue_processor(instance: UnifiedQueueProcessor | None) -> None:
     """注册进程内统一队列处理器。"""
-    global _unified_queue_processor
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.container import LifecycleScope
 
-    with _unified_queue_processor_lock:
-        _unified_queue_processor = instance
+    def _factory(_container: object) -> object:
+        return instance
+
+    with _UNIFIED_QUEUE_PROCESSOR_LOCK:
+        get_container().register_factory(
+            _UNIFIED_QUEUE_PROCESSOR_KEY,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )

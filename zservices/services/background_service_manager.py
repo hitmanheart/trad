@@ -74,6 +74,8 @@ def get_config() -> JsonDict:
 
 
 logger = get_logger(__name__)
+_BACKGROUND_SERVICE_MANAGER_KEY = "zservices.services.background_service_manager.BackgroundServiceManager"
+_BACKGROUND_SERVICE_MANAGER_LOCK = threading.RLock()
 
 BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -628,24 +630,53 @@ class BackgroundServiceManager:
             logger.error("Error during shutdown: %s", e)
 
 
-_service_manager: BackgroundServiceManager | None = None
-_service_manager_lock = threading.Lock()
+def resolve_background_service_manager(
+    manager: BackgroundServiceManager | None = None,
+    *,
+    owner: object | None = None,
+) -> BackgroundServiceManager:
+    """Resolve the process-level background service manager through the main DI container."""
+    if manager is not None:
+        return manager
+
+    if owner is not None:
+        for attr_name in ("background_service_manager", "service_manager", "_background_service_manager"):
+            candidate = getattr(owner, attr_name, None)
+            if isinstance(candidate, BackgroundServiceManager):
+                return candidate
+
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.container import LifecycleScope
+
+    container = get_container()
+    resolved = container.try_resolve(_BACKGROUND_SERVICE_MANAGER_KEY)
+    if isinstance(resolved, BackgroundServiceManager):
+        return resolved
+
+    def _factory(_container: object) -> BackgroundServiceManager:
+        return BackgroundServiceManager()
+
+    with _BACKGROUND_SERVICE_MANAGER_LOCK:
+        resolved = container.try_resolve(_BACKGROUND_SERVICE_MANAGER_KEY)
+        if isinstance(resolved, BackgroundServiceManager):
+            return resolved
+
+        container.register_factory(
+            _BACKGROUND_SERVICE_MANAGER_KEY,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )
+        return container.resolve(_BACKGROUND_SERVICE_MANAGER_KEY)
 
 
 def get_service_manager() -> BackgroundServiceManager:
-    """Get global service manager instance
+    """Backward-compatible service manager getter.
 
     Returns:
-        BackgroundServiceManager: Global service manager instance
+        BackgroundServiceManager: Process singleton resolved by the main DI container
     """
-    global _service_manager
-
-    if _service_manager is None:
-        with _service_manager_lock:
-            if _service_manager is None:
-                _service_manager = BackgroundServiceManager()
-
-    return _service_manager
+    return resolve_background_service_manager()
 
 
 # Export public interface
@@ -657,4 +688,5 @@ __all__ = [
     "ServiceType",
     "RestartPolicy",
     "get_service_manager",
+    "resolve_background_service_manager",
 ]

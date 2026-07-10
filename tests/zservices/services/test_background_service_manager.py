@@ -20,7 +20,19 @@ from zservices.services.background_service_manager import (
     ServiceLifecycleState,
     ServiceType,
     get_service_manager,
+    resolve_background_service_manager,
 )
+from zinfra.di.bootstrap import get_container, reset_container
+
+
+def _reset_background_service_manager_container() -> None:
+    container = get_container()
+    key = bsm_module._BACKGROUND_SERVICE_MANAGER_KEY
+    if container.is_registered(key):
+        manager = container.try_resolve(key)
+        if isinstance(manager, BackgroundServiceManager):
+            manager.shutdown()
+    reset_container()
 
 
 class TestBackgroundServiceManager:
@@ -28,13 +40,11 @@ class TestBackgroundServiceManager:
 
     def setup_method(self):
         """Test setup method"""
-        bsm_module._service_manager = None
+        _reset_background_service_manager_container()
 
     def teardown_method(self):
         """Test teardown method"""
-        if bsm_module._service_manager is not None:
-            bsm_module._service_manager.shutdown()
-        bsm_module._service_manager = None
+        _reset_background_service_manager_container()
 
     def test_get_service_manager_returns_process_singleton(self):
         """Test process singleton access through public getter."""
@@ -69,6 +79,27 @@ class TestBackgroundServiceManager:
         first_instance = instances[0]
         for instance in instances[1:]:
             assert instance is first_instance
+
+    def test_resolve_background_service_manager_prefers_explicit_manager(self):
+        """Explicit manager injection should not touch the process singleton."""
+        with patch("zservices.services.background_service_manager.get_config"):
+            explicit = BackgroundServiceManager()
+
+        try:
+            assert resolve_background_service_manager(explicit) is explicit
+        finally:
+            explicit.shutdown()
+
+    def test_resolve_background_service_manager_prefers_owner_manager(self):
+        """Owner-held manager injection should be preferred over container fallback."""
+        with patch("zservices.services.background_service_manager.get_config"):
+            explicit = BackgroundServiceManager()
+
+        owner = type("Owner", (), {"background_service_manager": explicit})()
+        try:
+            assert resolve_background_service_manager(owner=owner) is explicit
+        finally:
+            explicit.shutdown()
 
     @patch("zservices.services.background_service_manager.get_config")
     def test_initialization_with_default_config(self, mock_get_config):

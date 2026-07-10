@@ -124,7 +124,7 @@ def test_initialize_services_retries_after_async_failure(
             return None
 
     monkeypatch.setattr(web_ui.threading, "Thread", _ImmediateThread, raising=True)
-    monkeypatch.setattr(web_ui, "get_service_manager", lambda: _ServiceManager(), raising=True)
+    monkeypatch.setattr(web_ui, "resolve_background_service_manager", lambda: _ServiceManager(), raising=True)
 
     monkeypatch.setattr(
         web_ui,
@@ -203,7 +203,7 @@ def test_initialize_services_background_thread_does_not_write_session_state(monk
         def start(self) -> None:
             return None
 
-    monkeypatch.setattr(web_ui, "get_service_manager", lambda: _ServiceManager(), raising=True)
+    monkeypatch.setattr(web_ui, "resolve_background_service_manager", lambda: _ServiceManager(), raising=True)
     monkeypatch.setattr(
         web_ui,
         "initialize_web_di_container",

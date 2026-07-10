@@ -1,3 +1,6 @@
+import threading
+from typing import cast
+
 from zinfra.logging import get_logger
 
 try:
@@ -12,6 +15,8 @@ except ImportError as e:
 from config.unified_config_v2 import config_manager as unified_config_manager
 
 JsonDict = dict[str, object]
+_SETTINGS_KEY = "zservices.settings.UnifiedSettings"
+_SETTINGS_LOCK = threading.RLock()
 
 
 class UnifiedSettings(BaseModel):
@@ -41,9 +46,6 @@ class UnifiedSettings(BaseModel):
 
 
 _logger = get_logger(__name__)
-
-
-_settings: UnifiedSettings | None = None
 
 
 def _config_dict_or_empty(value: object) -> JsonDict:
@@ -96,24 +98,63 @@ def _load_settings() -> UnifiedSettings:
 
 def _reload_settings() -> None:
     """重新从 ConfigManager 加载设置（不改变 ConfigManager 的 SSOT 角色）"""
-    global _settings
     _logger.info("正在重新加载配置...")
-    _settings = _load_settings()
+    from zinfra.di.bootstrap import get_container
+
+    with _SETTINGS_LOCK:
+        get_container().register_instance(
+            _SETTINGS_KEY,
+            _load_settings(),
+            allow_override=True,
+        )
     _logger.info("配置重新加载完成.")
 
 
 def get_settings() -> UnifiedSettings:
-    """获取全局统一配置对象（懒加载单例）"""
-    global _settings
-    if _settings is None:
+    """获取统一配置对象（主 DI 容器中的懒加载 singleton）"""
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.container import LifecycleScope
+
+    container = get_container()
+    resolved = container.try_resolve(_SETTINGS_KEY)
+    if isinstance(resolved, UnifiedSettings):
+        return resolved
+
+    def _factory(_container: object) -> UnifiedSettings:
+        return _load_settings()
+
+    with _SETTINGS_LOCK:
+        resolved = container.try_resolve(_SETTINGS_KEY)
+        if isinstance(resolved, UnifiedSettings):
+            return resolved
+
         _logger.info("首次加载配置...")
-        _settings = _load_settings()
+        container.register_factory(
+            _SETTINGS_KEY,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+            allow_override=True,
+        )
+        loaded = cast(UnifiedSettings, container.resolve(_SETTINGS_KEY))
         _logger.info("配置加载完成.")
-    return _settings
+        return loaded
 
 
-# 模块导入即准备好一个可用实例, 便于 from zservices.settings import settings
-settings = get_settings()
+class _SettingsProxy:
+    """Backward-compatible lazy proxy for `from zservices.settings import settings`."""
+
+    def _resolve(self) -> UnifiedSettings:
+        return get_settings()
+
+    def as_dict(self) -> JsonDict:
+        return self._resolve().as_dict()
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._resolve(), name)
+
+
+# 惰性代理: 保留 from zservices.settings import settings 兼容面, 但避免模块导入即加载配置.
+settings = _SettingsProxy()
 
 
 # 向后兼容辅助: 提供与旧接口类似的获取字典功能

@@ -1821,7 +1821,16 @@ def test_run_serial_trader_training_batches_defaults_repeat_window_to_80_when_re
     monkeypatch.setattr(
         helpers,
         "build_repeat_candidate_report_from_training_result",
-        lambda **kwargs: {"stable": {"ok": True}},
+        lambda **kwargs: {
+            "trader_type": "stable",
+            "run_id": str((kwargs.get("result") or {}).get("run_id") or ""),
+            "artifact_id": f"artifact_for_{(kwargs.get('result') or {}).get('run_id') or ''}",
+            "manifest_path": str((kwargs.get("result") or {}).get("manifest_path") or ""),
+            "selection_artifact_path": "runtime_data/selection/reused_pool.json",
+            "selection_reuse_run_id": str((kwargs.get("result") or {}).get("run_id") or ""),
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+        },
     )
     monkeypatch.setattr(
         helpers,
@@ -1882,7 +1891,16 @@ def test_run_serial_trader_training_batches_uses_best_repeat_as_canonical_result
     monkeypatch.setattr(
         helpers,
         "build_repeat_candidate_report_from_training_result",
-        lambda **kwargs: {"stable": {"ok": True}},
+        lambda **kwargs: {
+            "trader_type": "stable",
+            "run_id": str((kwargs.get("result") or {}).get("run_id") or ""),
+            "artifact_id": f"artifact_for_{(kwargs.get('result') or {}).get('run_id') or ''}",
+            "manifest_path": str((kwargs.get("result") or {}).get("manifest_path") or ""),
+            "selection_artifact_path": "runtime_data/selection/reused_pool.json",
+            "selection_reuse_run_id": str((kwargs.get("result") or {}).get("run_id") or ""),
+            "quality_gate_passed": True,
+            "evidence_gate_passed": True,
+        },
     )
     monkeypatch.setattr(
         helpers,
@@ -1942,6 +1960,97 @@ def test_run_serial_trader_training_batches_uses_best_repeat_as_canonical_result
     node = _as_str_object_dict(results_by_trader_type.get("stable"))
     result = _as_str_object_dict(node.get("result"))
     assert str(result.get("run_id") or "") == "rl_stable_repeat_2"
+
+
+def test_run_serial_trader_training_batches_skips_same_pool_repeat_without_reuse_source(monkeypatch) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    call_log: list[dict[str, object]] = []
+
+    def _fake_run_scheduled_trader_rl_training_job(**kwargs):
+        call_log.append(dict(kwargs))
+        return {
+            "success": True,
+            "run_id": "rl_stable_repeat_1",
+            "trader_type": "stable",
+            "artifact_id": "artifact_for_rl_stable_repeat_1",
+            "manifest_path": "runtime_data/training_runs/rl_stable_repeat_1/manifest.json",
+            "metrics": {
+                "compare": {
+                    "challenger_summary": {
+                        "quality_gate_passed": False,
+                        "evidence_gate_passed": True,
+                    }
+                }
+            },
+            "evidence_gate": {"passed": True},
+            "promotion_decision": {"decision": "keep_incumbent"},
+        }
+
+    monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", _fake_run_scheduled_trader_rl_training_job)
+    monkeypatch.setattr(helpers, "build_repeat_search_signature", lambda **kwargs: {"ok": True, **kwargs})
+    monkeypatch.setattr(
+        helpers,
+        "build_repeat_candidate_report_from_training_result",
+        lambda **kwargs: {
+            "trader_type": "stable",
+            "run_id": "rl_stable_repeat_1",
+            "artifact_id": "artifact_for_rl_stable_repeat_1",
+            "manifest_path": "runtime_data/training_runs/rl_stable_repeat_1/manifest.json",
+            "quality_gate_passed": False,
+            "evidence_gate_passed": True,
+        },
+    )
+    monkeypatch.setattr(helpers, "merge_best_repeat_candidate_reports", lambda **kwargs: {})
+
+    results = {"results_by_trader_type": {"stable": {"status": "planned"}}}
+    trader_plan_contexts = {
+        "stable": {
+            "planned": {"trader_type": "stable"},
+            "repeat_plan": [
+                {
+                    "repeat_index": 1,
+                    "repeat_total": 2,
+                    "seed": 42,
+                    "repeat_selection_mode": "new_pool",
+                    "extra_metadata": {"repeat_index": 1},
+                },
+                {
+                    "repeat_index": 2,
+                    "repeat_total": 2,
+                    "seed": 43,
+                    "repeat_selection_mode": "same_pool",
+                    "extra_metadata": {"repeat_index": 2},
+                },
+            ],
+        }
+    }
+
+    helpers._run_serial_trader_training_batches(
+        traders=["stable"],
+        trader_plan_contexts=trader_plan_contexts,
+        args=Namespace(dry_run=False),
+        results=results,
+        write_results=lambda: None,
+        publish_active_training_task_update=None,
+    )
+
+    results_by_trader_type = _as_str_object_dict(results.get("results_by_trader_type"))
+    node = _as_str_object_dict(results_by_trader_type.get("stable"))
+    repeat_results = node.get("repeat_results")
+    repeat_summary = _as_str_object_dict(node.get("repeat_summary"))
+
+    assert len(call_log) == 1
+    assert node.get("status") == "done"
+    assert isinstance(repeat_results, list)
+    assert len(repeat_results) == 2
+    skipped = _as_str_object_dict(repeat_results[1])
+    skipped_result = _as_str_object_dict(skipped.get("result"))
+    assert skipped.get("status") == "skipped"
+    assert skipped.get("skip_reason") == "same_pool_reuse_source_missing"
+    assert skipped_result.get("status") == "skipped"
+    assert repeat_summary.get("repeat_runs_planned") == 2
+    assert repeat_summary.get("repeat_runs_completed") == 2
 
 
 def test_resolve_batch_input_context_merges_schedule_compare_baseline_map(monkeypatch) -> None:

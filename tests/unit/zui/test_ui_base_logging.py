@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -22,17 +23,6 @@ class _DummyRefreshManager:
         return None
 
     def force_refresh_component(self, _component_name: str) -> None:
-        return None
-
-
-class _DummyWebPerformanceManager:
-    def __init__(self) -> None:
-        self._refresh_manager = _DummyRefreshManager()
-
-    def get_refresh_manager(self) -> _DummyRefreshManager:
-        return self._refresh_manager
-
-    def initialize(self) -> None:
         return None
 
 
@@ -55,8 +45,8 @@ def test_base_ui_component_safe_render_logs_failure(
     )
     monkeypatch.setattr(
         ui_base,
-        "get_web_performance_manager",
-        lambda: _DummyWebPerformanceManager(),
+        "resolve_shared_refresh_manager",
+        lambda: _DummyRefreshManager(),
         raising=True,
     )
     caplog.set_level(logging.ERROR)
@@ -66,3 +56,10 @@ def test_base_ui_component_safe_render_logs_failure(
     assert component.safe_render() is False
     assert "组件 broken_component 渲染失败: boom" in caplog.text
     assert errors == ["组件渲染失败: boom"]
+
+
+def test_base_ui_component_uses_shared_refresh_resolver_not_uninitialized_web_manager() -> None:
+    source = Path("zui/base/ui_base.py").read_text(encoding="utf-8")
+
+    assert "get_web_performance_manager" not in source
+    assert "resolve_shared_refresh_manager" in source

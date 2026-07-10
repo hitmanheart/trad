@@ -33,13 +33,13 @@ def test_base_page_logs_web_performance_init_failure() -> None:
         patch.object(base_page_module, "st", streamlit_stub),
         patch.object(base_page_module, "get_router", return_value=Mock()),
         patch.object(base_page_module, "apply_global_ui_style", return_value=None),
-        patch.object(base_page_module, "get_web_performance_manager", side_effect=error),
+        patch.object(base_page_module, "resolve_shared_refresh_manager", side_effect=error),
         patch("logging.getLogger") as mock_get_logger,
     ):
         _DummyPage(page_name="dummy_page")
 
     mock_get_logger.return_value.warning.assert_called_once_with(
-        "Web性能管理器初始化失败，将不使用刷新管理: %s",
+        "刷新管理器初始化失败，将不使用刷新管理: %s",
         error,
     )
 
@@ -58,7 +58,7 @@ def test_base_page_safe_render_logs_failure() -> None:
         patch.object(base_page_module, "st", streamlit_stub),
         patch.object(base_page_module, "get_router", return_value=Mock()),
         patch.object(base_page_module, "apply_global_ui_style", return_value=None),
-        patch.object(base_page_module, "get_web_performance_manager", side_effect=RuntimeError("no refresh")),
+        patch.object(base_page_module, "resolve_shared_refresh_manager", side_effect=RuntimeError("no refresh")),
     ):
         page = _BrokenPage(page_name="broken_page")
         with patch.object(page.logger, "error") as mock_error:
@@ -97,3 +97,10 @@ def test_base_page_logging_import_stays_top_level() -> None:
             parent = parents.get(parent)
 
     assert violations == []
+
+
+def test_base_page_uses_shared_refresh_resolver_not_uninitialized_web_manager() -> None:
+    source = Path("zui/base/base_page.py").read_text(encoding="utf-8")
+
+    assert "get_web_performance_manager" not in source
+    assert "resolve_shared_refresh_manager" in source

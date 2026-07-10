@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+import zservices.settings as settings_module
+
+from zinfra.di.bootstrap import reset_container
 from zservices.session import TradingSession
 from zservices.settings import UnifiedSettings
 
@@ -22,6 +25,47 @@ def test_unified_settings_as_dict_returns_json_like_payload() -> None:
     assert payload["log_level"] == "DEBUG"
     assert payload["mongodb"] == {"host": "localhost", "port": 27017}
     assert payload["redis"] == {"enabled": True}
+
+
+def test_settings_proxy_loads_lazily_and_caches_in_container(monkeypatch) -> None:
+    reset_container()
+    calls = {"count": 0}
+
+    class _ConfigManager:
+        def get_config(self) -> dict[str, object]:
+            calls["count"] += 1
+            return {"log_level": "DEBUG", "mongodb": {"host": "localhost"}}
+
+    monkeypatch.setattr(settings_module, "unified_config_manager", _ConfigManager())
+
+    try:
+        assert calls["count"] == 0
+        assert settings_module.settings.log_level == "DEBUG"
+        assert settings_module.get_settings() is settings_module.get_settings()
+        assert calls["count"] == 1
+    finally:
+        reset_container()
+
+
+def test_reload_settings_replaces_container_cached_settings(monkeypatch) -> None:
+    reset_container()
+    payloads = [
+        {"log_level": "INFO"},
+        {"log_level": "WARNING"},
+    ]
+
+    class _ConfigManager:
+        def get_config(self) -> dict[str, object]:
+            return dict(payloads.pop(0))
+
+    monkeypatch.setattr(settings_module, "unified_config_manager", _ConfigManager())
+
+    try:
+        assert settings_module.get_settings().log_level == "INFO"
+        settings_module._reload_settings()
+        assert settings_module.get_settings().log_level == "WARNING"
+    finally:
+        reset_container()
 
 
 def test_trading_session_to_dict_preserves_parameters_results_and_logs() -> None:
