@@ -62,38 +62,35 @@ def test_reward_candidate_requires_regression_mode_for_real_runs() -> None:
 def test_reward_candidate_allows_regression_mode() -> None:
     module = _load_runner_module()
     sched = {"stable": {"optimization_lane": "reward_candidate"}}
-    result = module._validate_selected_schedule_entries_for_mode(
+    module._validate_selected_schedule_entries_for_mode(
         sched=sched,
         traders=["stable"],
         mode="regression",
         dry_run=False,
     )
-    assert result is None
 
 
 def test_reward_candidate_allows_dry_run_preview() -> None:
     module = _load_runner_module()
     sched = {"stable": {"optimization_lane": "reward_candidate"}}
-    result = module._validate_selected_schedule_entries_for_mode(
+    module._validate_selected_schedule_entries_for_mode(
         sched=sched,
         traders=["stable"],
         mode="formal",
         dry_run=True,
     )
-    assert result is None
 
 
 def test_reward_candidate_allows_regression_inner_child_run() -> None:
     module = _load_runner_module()
     sched = {"stable": {"optimization_lane": "reward_candidate"}}
-    result = module._validate_selected_schedule_entries_for_mode(
+    module._validate_selected_schedule_entries_for_mode(
         sched=sched,
         traders=["stable"],
         mode="formal",
         dry_run=False,
         inner_child_run=True,
     )
-    assert result is None
 
 
 def test_formalized_reward_candidate_pack_allows_formal_run() -> None:
@@ -116,13 +113,12 @@ def test_formalized_reward_candidate_pack_allows_formal_run() -> None:
             "optimization_pack_id": "explorer_reward_regression_v1_2",
         },
     }
-    result = module._validate_selected_schedule_entries_for_mode(
+    module._validate_selected_schedule_entries_for_mode(
         sched=sched,
         traders=["stable", "trend", "opportunistic", "explorer"],
         mode="formal",
         dry_run=False,
     )
-    assert result is None
 
 
 def test_non_formalized_reward_candidate_pack_still_requires_regression() -> None:

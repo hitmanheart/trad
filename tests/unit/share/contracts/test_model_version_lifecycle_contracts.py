@@ -99,7 +99,8 @@ def test_style_fit_shadow_version_contract_matches_current_formal_blend_boundary
     contract = get_style_fit_shadow_supervised_version_contract()
 
     assert contract["status"] == "formal_blend_enabled"
-    notes = list(contract.get("notes") or [])
+    notes = contract["notes"]
+    assert isinstance(notes, list)
     assert any("小权重混入 LGBM 主分" in str(item) for item in notes)
     assert any("不得直接进入真钱裁决或 RL 真值标签" in str(item) for item in notes)
 
@@ -111,9 +112,13 @@ def test_held_action_rl_feedback_policy_blocks_default_rl_surfaces() -> None:
     assert contract["default_rl_feedback_allowed"] is False
     assert contract["formal_rl_feedback_allowed"] is False
     assert contract["allowed_research_mode"] == "auxiliary_context_experiment"
-    assert set(contract["forbidden_surfaces"]) == {"reward", "observation", "training_label", "serving"}
+    forbidden_surfaces = contract["forbidden_surfaces"]
+    assert isinstance(forbidden_surfaces, list)
+    assert set(forbidden_surfaces) == {"reward", "observation", "training_label", "serving"}
+    metric_semantics = contract["metric_semantics"]
+    assert isinstance(metric_semantics, dict)
     assert (
-        contract["metric_semantics"]["same_direction_rate"]
+        metric_semantics["same_direction_rate"]
         == "compatibility_with_current_formal_plan_direction_only_not_correctness_or_profitability"
     )
 

@@ -40,11 +40,10 @@ def test_weekly_evidence_progress_counts_by_mode(tmp_path: Path) -> None:
     )
 
     rep = generate_weekly_evidence_progress_report(offline_eval_history_dir=tmp_path, write=False)
-    summary_raw = rep.get("summary")
-    summ: dict[str, Any] = summary_raw if isinstance(summary_raw, dict) else {}
+    summary = rep["summary"]
 
-    assert int(summ.get("unique_window_ends") or 0) == 3
+    assert summary["unique_window_ends"] == 3
     # 2026-02-28 => backfill only; 2026-03-01 => mixed (has real_weekly via missing evidence_mode + backfill); 2026-03-08 => replay_weekly
-    assert int(summ.get("unique_window_ends_backfill") or 0) == 1
-    assert int(summ.get("unique_window_ends_real_weekly") or 0) == 2
-    assert int(summ.get("unique_window_ends_mixed") or 0) == 1
+    assert summary["unique_window_ends_backfill"] == 1
+    assert summary["unique_window_ends_real_weekly"] == 2
+    assert summary["unique_window_ends_mixed"] == 1

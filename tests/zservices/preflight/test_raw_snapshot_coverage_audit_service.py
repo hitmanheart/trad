@@ -103,10 +103,11 @@ def test_raw_snapshot_coverage_audit_counts_required_only(tmp_path: Path) -> Non
     )
 
     assert payload["status"] == "success"
-    assert (payload.get("summary") or {}).get("missing_required_total") == 1
-    assert (payload.get("summary") or {}).get("latest_expected_open_day") == "20260103"
-    assert (payload.get("summary") or {}).get("missing_required_latest_expected_total") == 1
-    assert (payload.get("summary") or {}).get("datasets_missing_latest_expected") == ["stock_daily_snapshot"]
+    summary = payload["summary"]
+    assert summary["missing_required_total"] == 1
+    assert summary["latest_expected_open_day"] == "20260103"
+    assert summary["missing_required_latest_expected_total"] == 1
+    assert summary["datasets_missing_latest_expected"] == ["stock_daily_snapshot"]
     assert out_last.exists()
 
 
@@ -142,14 +143,16 @@ def test_raw_snapshot_coverage_audit_separates_historical_and_latest_gap(tmp_pat
         ],
     )
 
-    summary = payload.get("summary") or {}
-    dataset = (payload.get("datasets") or [])[0]
-    assert summary.get("missing_required_total") == 1
-    assert summary.get("missing_required_latest_expected_total") == 0
-    assert summary.get("datasets_missing_latest_expected") == []
-    assert dataset.get("missing_days_if_small") == ["20260101"]
-    assert dataset.get("missing_latest_expected_open_day") is False
-    assert dataset.get("missing_trailing_open_days") == ["20260101"]
+    summary = payload["summary"]
+    datasets = payload["datasets"]
+    assert summary["missing_required_total"] == 1
+    assert summary["missing_required_latest_expected_total"] == 0
+    assert summary["datasets_missing_latest_expected"] == []
+    assert datasets
+    dataset = datasets[0]
+    assert dataset["missing_days_if_small"] == ["20260101"]
+    assert dataset["missing_latest_expected_open_day"] is False
+    assert dataset["missing_trailing_open_days"] == ["20260101"]
 
 
 def test_raw_snapshot_coverage_audit_includes_d_stage_sector_moneyflow_datasets() -> None:
