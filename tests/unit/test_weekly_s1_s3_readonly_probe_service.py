@@ -8,16 +8,21 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 from zservices.preflight.weekly_s1_s3_readonly_probe_service import (
     generate_weekly_s1_s3_readonly_probe_report,
 )
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
 def test_weekly_s1_s3_readonly_probe_uses_existing_latest_only(tmp_path: Path) -> None:
@@ -105,20 +110,25 @@ def test_weekly_s1_s3_readonly_probe_uses_existing_latest_only(tmp_path: Path) -
     assert report["facts_only"] is True
     assert report["no_behavior_change"] is True
     assert report["formal_consumers_changed"] is False
-    assert report["results"]["brief_latest_status"]["status"] == "ready"
-    assert report["results"]["weekly_latest_status"]["status"] == "stale_or_not_aligned"
-    assert report["results"]["weekly_latest_status"]["needs_full_weekly_refresh_for_formal_latest"] is True
-    assert report["results"]["market_breadth_crosscheck"]["crosscheck_signal"] == "YELLOW"
-    assert report["results"]["stable_env_shadow_summary"]["stable_env_shadow_hint"] == "mixed_or_divergent"
-    assert "sector_heat_resonance_level_code" not in (
-        report["results"]["stable_env_shadow_summary"].get("sector_resonance") or {}
-    )
-    assert "sector_heat_trend_phase_code" not in (
-        report["results"]["stable_env_shadow_summary"].get("sector_resonance") or {}
-    )
+    results = report["results"]
+    brief_latest_status = _require_object(results["brief_latest_status"])
+    weekly_latest_status = _require_object(results["weekly_latest_status"])
+    market_breadth_crosscheck = _require_object(results["market_breadth_crosscheck"])
+    stable_env_shadow_summary = _require_object(results["stable_env_shadow_summary"])
+    sector_resonance = _require_object(stable_env_shadow_summary["sector_resonance"])
+    assert brief_latest_status["status"] == "ready"
+    assert weekly_latest_status["status"] == "stale_or_not_aligned"
+    assert weekly_latest_status["needs_full_weekly_refresh_for_formal_latest"] is True
+    assert market_breadth_crosscheck["crosscheck_signal"] == "YELLOW"
+    assert stable_env_shadow_summary["stable_env_shadow_hint"] == "mixed_or_divergent"
+    assert "sector_heat_resonance_level_code" not in sector_resonance
+    assert "sector_heat_trend_phase_code" not in sector_resonance
     assert "orders" in report["forbidden_uses"]
-    assert report["write_scope"]["status"] == "tmp_only"
-    assert "runtime_data/weekly_governance_review_last.json" in report["write_scope"]["forbidden_outputs"]
+    write_scope = _require_object(report["write_scope"])
+    assert write_scope["status"] == "tmp_only"
+    forbidden_outputs = write_scope["forbidden_outputs"]
+    assert isinstance(forbidden_outputs, list)
+    assert "runtime_data/weekly_governance_review_last.json" in forbidden_outputs
 
     last_path = output / "weekly_s1_s3_readonly_probe_last.json"
     assert last_path.exists()
@@ -132,6 +142,6 @@ def test_weekly_s1_s3_readonly_probe_no_write(tmp_path: Path) -> None:
     runtime = tmp_path / "runtime_data"
     report = generate_weekly_s1_s3_readonly_probe_report(runtime_root=runtime, write=False)
 
-    assert report["write_scope"]["status"] == "no_write"
+    assert _require_object(report["write_scope"])["status"] == "no_write"
     assert report["artifacts"] == {}
     assert not (runtime / "tmp" / "weekly_s1_s3_readonly_probe_last.json").exists()

@@ -18,9 +18,30 @@ from zservices.preflight.formal_fallback_inventory_service import (
 )
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(row) for row in value]
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    return [_require_text(item) for item in value]
 
 
 def test_formal_fallback_inventory_internal_contracts_are_typed() -> None:
@@ -37,7 +58,9 @@ def test_formal_fallback_inventory_internal_contracts_are_typed() -> None:
 def test_formal_fallback_inventory_only_emits_current_surfaces(tmp_path: Path) -> None:
     report = generate_formal_fallback_inventory(repo_root=tmp_path, scan_roots=("zservices",), write=False)
 
-    surface_ids = {str(row.get("surface_id") or "") for row in report["surfaces"]}
+    surface_ids = {_require_text(row["surface_id"]) for row in _require_object_rows(report["surfaces"])}
+    summary = _require_object(report["summary"])
+    policy_counts = _require_object(summary["policy_counts"])
 
     assert report["facts_only"] is True
     assert surface_ids == {
@@ -46,8 +69,8 @@ def test_formal_fallback_inventory_only_emits_current_surfaces(tmp_path: Path) -
         "style_fit_missing_degraded_ranker_result_retained",
         "rl_promotion_degraded_read_metrics",
     }
-    assert report["summary"]["surface_count"] == 4
-    assert set((report["summary"].get("policy_counts") or {}).keys()) == {
+    assert summary["surface_count"] == 4
+    assert set(policy_counts) == {
         "not_fallback_reset_seed",
         "keep_fail_closed",
         "retired_current_epoch_missing_on_weak_evidence",
@@ -73,7 +96,7 @@ def test_formal_fallback_inventory_marks_rl_block_as_protective(tmp_path: Path) 
 
     report = generate_formal_fallback_inventory(repo_root=root, scan_roots=("zservices",), write=False)
 
-    by_id = {row["surface_id"]: row for row in report["surfaces"]}
+    by_id = {_require_text(row["surface_id"]): row for row in _require_object_rows(report["surfaces"])}
     assert by_id["rl_serving_rule_fallback_blocked"]["current_runtime_triggered"] is True
     assert by_id["rl_serving_rule_fallback_blocked"]["status"] == "protective_triggered"
     assert by_id["rl_serving_rule_fallback_blocked"]["business_harm"] == "protective"
@@ -97,12 +120,15 @@ def test_formal_fallback_inventory_marks_style_fit_failfast_as_protective(tmp_pa
 
     report = generate_formal_fallback_inventory(repo_root=root, scan_roots=("zservices",), write=False)
 
-    by_id = {row["surface_id"]: row for row in report["surfaces"]}
+    by_id = {_require_text(row["surface_id"]): row for row in _require_object_rows(report["surfaces"])}
+    summary = _require_object(report["summary"])
     style_fit = by_id["style_fit_missing_degraded_ranker_result_retained"]
     assert style_fit["current_runtime_triggered"] is True
     assert style_fit["status"] == "protective_triggered"
     assert style_fit["business_harm"] == "protective"
-    assert "style_fit_missing_degraded_ranker_result_retained" not in report["summary"]["active_triggered_surface_ids"]
+    assert "style_fit_missing_degraded_ranker_result_retained" not in _require_texts(
+        summary["active_triggered_surface_ids"]
+    )
 
 
 def test_formal_fallback_inventory_does_not_count_reset_seed_as_active_fallback(tmp_path: Path) -> None:
@@ -131,13 +157,14 @@ def test_formal_fallback_inventory_does_not_count_reset_seed_as_active_fallback(
 
     report = generate_formal_fallback_inventory(repo_root=root, scan_roots=("zservices",), write=False)
 
-    by_id = {row["surface_id"]: row for row in report["surfaces"]}
+    by_id = {_require_text(row["surface_id"]): row for row in _require_object_rows(report["surfaces"])}
+    summary = _require_object(report["summary"])
     seed = by_id["account_epoch_cold_start_seed"]
     assert seed["current_runtime_triggered"] is False
     assert seed["current_policy"] == "not_fallback_reset_seed"
     assert seed["status"] == "reset_seed_not_observed"
-    assert "account_epoch_cold_start_seed" not in report["summary"]["active_triggered_surface_ids"]
-    assert "account_epoch_cold_start_seed" not in report["summary"]["retire_first_surface_ids"]
+    assert "account_epoch_cold_start_seed" not in _require_texts(summary["active_triggered_surface_ids"])
+    assert "account_epoch_cold_start_seed" not in _require_texts(summary["retire_first_surface_ids"])
 
 
 def test_formal_fallback_inventory_flags_only_current_registry_degraded_read(tmp_path: Path) -> None:
@@ -160,13 +187,16 @@ def test_formal_fallback_inventory_flags_only_current_registry_degraded_read(tmp
 
     report = generate_formal_fallback_inventory(repo_root=root, scan_roots=("zservices",), write=False)
 
-    by_id = {row["surface_id"]: row for row in report["surfaces"]}
+    by_id = {_require_text(row["surface_id"]): row for row in _require_object_rows(report["surfaces"])}
+    summary = _require_object(report["summary"])
     rl = by_id["rl_promotion_degraded_read_metrics"]
     assert rl["current_runtime_triggered"] is True
     assert rl["status"] == "active_triggered"
-    assert "rl_promotion_degraded_read_metrics" in report["summary"]["active_triggered_surface_ids"]
-    assert "rl_promotion_degraded_read_metrics" not in report["summary"]["retire_first_surface_ids"]
-    sample = rl["current_runtime_evidence_samples"][0]
+    assert "rl_promotion_degraded_read_metrics" in _require_texts(summary["active_triggered_surface_ids"])
+    assert "rl_promotion_degraded_read_metrics" not in _require_texts(summary["retire_first_surface_ids"])
+    evidence_samples = _require_object_rows(rl["current_runtime_evidence_samples"])
+    assert evidence_samples
+    sample = evidence_samples[0]
     assert sample["degraded_read_occurrences"] == 1
     assert sample["degraded_read_refs_preview"] == [
         "stable.approx_window_profitability_after_fee_20d_source="
