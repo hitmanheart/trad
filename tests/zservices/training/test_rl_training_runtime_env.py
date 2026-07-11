@@ -897,7 +897,7 @@ def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
-    close = np.asarray([10.0] * 22 + [8.0] * (len(dates) - 22), dtype=float)
+    close = np.asarray([10.0] * 22 + [9.49] * (len(dates) - 22), dtype=float)
     df = pd.DataFrame(
         {
             "symbol": ["000001.SZ"] * len(dates),
@@ -956,7 +956,7 @@ def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
     assert bool((runtime_state or {}).get("has_error")) is False
     assert str(row.get("signal") or "") == "stop_loss"
     assert 0.0 < float(row.get("avg_cost") or 0.0) <= 10.0
-    assert float(info2.get("risk_pressure_reward_adjustment") or 0.0) < 0.0
+    assert float(info2.get("risk_pressure_reward_adjustment") or 0.0) > 0.0
     assert float(reward2) < 0.0
     env._current_step += 1
     obs3 = env._build_state()
@@ -970,7 +970,7 @@ def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
     assert float(slot_context[2] or 0.0) < 0.0
     assert float(slot_context[3] or 0.0) == 1.0
     assert float(slot_context[4] or 0.0) == 0.0
-    assert float(slot_context[5] or 0.0) > 1.0
+    assert float(slot_context[5] or 0.0) > 0.0
     assert float(slot_context[6] or 0.0) == 0.0
 
 
@@ -1997,7 +1997,7 @@ def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics()
     assert int(episode_take_profit_response.get("seen_count") or 0) == 0
 
 
-def test_seat_portfolio_env_reports_adding_risk_when_buying_under_stop_loss_pressure() -> None:
+def test_seat_portfolio_env_prevents_adding_risk_under_formal_stop_loss_pressure() -> None:
     import numpy as np
 
     dates = pd.date_range("2025-01-01", periods=60, freq="D")
@@ -2048,12 +2048,59 @@ def test_seat_portfolio_env_reports_adding_risk_when_buying_under_stop_loss_pres
     env.step(np.asarray([4], dtype=int))
     env._purchase_dates = {"000001.SZ": [(pd.Timestamp("2024-12-20"), float(env._positions.get("000001.SZ") or 0.0))]}
     _obs2, _reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([4], dtype=int))
+    buy_trades = [
+        trade
+        for trade in list(info2.get("trades") or [])
+        if isinstance(trade, dict) and str(trade.get("action") or "") == "buy" and bool(trade.get("executed"))
+    ]
+    sell_trades = [
+        trade
+        for trade in list(info2.get("trades") or [])
+        if isinstance(trade, dict) and str(trade.get("action") or "") == "sell" and bool(trade.get("executed"))
+    ]
     risk_response = info2.get("risk_response_summary") if isinstance(info2, dict) else {}
     by_signal = risk_response.get("by_signal") if isinstance(risk_response, dict) else {}
     stop_loss_summary = by_signal.get("stop_loss") if isinstance(by_signal, dict) else {}
     assert int((stop_loss_summary or {}).get("seen_count") or 0) == 1
-    assert int((stop_loss_summary or {}).get("adding_risk_count") or 0) == 1
-    assert float((stop_loss_summary or {}).get("adding_risk_rate") or 0.0) == 1.0
+    assert int((stop_loss_summary or {}).get("de_risking_count") or 0) == 1
+    assert int((stop_loss_summary or {}).get("adding_risk_count") or 0) == 0
+    assert buy_trades == []
+    assert len(sell_trades) == 1
+
+
+def test_seat_portfolio_env_keeps_buy_action_without_formal_stop_loss_pressure() -> None:
+    import numpy as np
+
+    env = _SeatPortfolioEnv(
+        symbol_to_df={"000001.SZ": build_env_market_frame(close=np.full(60, 10.0))},
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=42,
+        seat_symbol_count=1,
+        risk_params_override={"max_position_size": 0.8},
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._positions = {"000001.SZ": 100.0}
+    env._avg_costs = {"000001.SZ": 10.0}
+    env._purchase_dates = {"000001.SZ": [(pd.Timestamp("2024-12-20"), 100.0)]}
+    env._balance = 9_000.0
+
+    _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([4], dtype=int))
+
+    buy_trades = [
+        trade
+        for trade in list(info.get("trades") or [])
+        if isinstance(trade, dict) and str(trade.get("action") or "") == "buy" and bool(trade.get("executed"))
+    ]
+    assert len(buy_trades) == 1
+    risk_response = _as_dict(info.get("risk_response_summary"))
+    stop_loss_summary = _as_dict(_as_dict(risk_response.get("by_signal")).get("stop_loss"))
+    assert int(stop_loss_summary.get("seen_count") or 0) == 0
 
 
 def test_seat_portfolio_env_reports_buy_execution_summary_in_episode_metrics() -> None:

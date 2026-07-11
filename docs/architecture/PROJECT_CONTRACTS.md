@@ -2774,6 +2774,11 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - `applied_symbols: list[str]`
     - `per_symbol: {symbol: {loss_pct, severity, sell_fraction, trend_evidence, reason}}`
     - `data_warnings: list[str]`
+- RL 训练环境对齐边界（稳定契约）
+  - `zservices/training/rl_training_runtime_seat_env.py::_SeatPortfolioEnv` 只能复用 `evaluate_stop_loss_signal(...)` 的只读单票事实，不得复制阈值梯度、不得搬入 `apply_trading_policy` 的完整计划裁剪、订单构建或任何 latest/history 写盘逻辑。
+  - 对已有成本价和持仓的席位，若该事实返回 `signal=stop_loss` 与有效 `sell_fraction`，训练环境必须在构造买卖请求前把有效目标仓位限制为：`effective_target_position_ratio <= current_position_ratio * (1 - sell_fraction)`。RL 可以主动减仓到更低目标，但不得在该止损事实下持有超过上限或继续加仓。
+  - 训练环境仍须经过既有涨跌停、停牌、T+1、现金和整手约束；受这些执行约束阻断时不得伪造已卖出，但同一步也不得因此重新生成加仓请求。
+  - 该训练侧约束只用于使训练动作语义与正式 StopLoss 目标仓位语义一致；不改变正式 TradingPolicy、计划生成或生产订单行为。
 14.2 历史 AutoGen champions/evidence lane：已从当前正式主链删除
 - 当前契约只保留结论：AutoGen champions / gate_report / gate_calibration / warm-start / 研究诊断链已退出当前正式主链；RL 训练主路不再读取 AutoGen 老师/冠军，也不再生成 warm-start 数据集。
 - 若需要追溯历史运行期文件、退役原因和清理标准，读取 `docs/archive/AUTOGEN_CACHE_RETIREMENT_ARCHIVE.md`；不要把历史 AutoGen 产物恢复为当前正式训练、读板或验收依据。

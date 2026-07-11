@@ -1350,6 +1350,36 @@ def test_ensure_latest_trading_plan_input_consistency_blocks_when_refresh_still_
     assert out["stale_plan_inputs"] is True
 
 
+def test_ensure_latest_trading_plan_input_consistency_uses_plan_not_newer_than_training_as_of_date(
+    monkeypatch, tmp_path
+) -> None:
+    from datetime import date
+
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    observed_window_days: list[date] = []
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service._list_plan_days",
+        lambda _plan_root: [date(2026, 3, 22), date(2026, 3, 23)],
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service._build_window_end_plan_input_consistency_snapshot",
+        lambda **kwargs: observed_window_days.append(kwargs["window_end_day"])
+        or {"status": "ok", "stale_plan_inputs": False, "stale_traders": [], "by_trader": {}},
+    )
+
+    out = mod._ensure_latest_trading_plan_input_consistency(
+        trader_types=["stable"],
+        allow_refresh=False,
+        as_of_date="2026-03-22",
+    )
+
+    assert out["status"] == "ready"
+    assert out["latest_plan_window_end"] == "2026-03-22"
+    assert observed_window_days == [date(2026, 3, 22)]
+
+
 def test_main_parallel_parent_publishes_live_active_task_updates(monkeypatch, tmp_path, capsys) -> None:
     from tools import run_rl_training_from_schedule as mod
 

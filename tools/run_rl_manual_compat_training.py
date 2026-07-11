@@ -359,6 +359,7 @@ def main() -> int:
     plan_input_consistency_preflight = _ensure_latest_trading_plan_input_consistency(
         trader_types=list(traders),
         allow_refresh=not bool(args.dry_run),
+        as_of_date=str(args.as_of_date or "").strip() or None,
     )
     selector_quality_quickcheck = _build_stock_selection_quality_quickcheck(
         trader_types=list(traders),

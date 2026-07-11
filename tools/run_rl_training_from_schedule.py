@@ -1377,6 +1377,7 @@ def _build_training_preflight_or_blocked(
         plan_input_consistency_preflight = _ensure_latest_trading_plan_input_consistency(
             trader_types=list(traders),
             allow_refresh=not bool(args.dry_run),
+            as_of_date=str(as_of_date),
         )
         stock_selection_quality_quickcheck = _build_stock_selection_quality_quickcheck(trader_types=list(traders))
         ohlcv_prewarm = _prewarm_ohlcv_cache_for_batch(

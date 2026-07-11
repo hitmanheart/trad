@@ -726,11 +726,13 @@ def _ensure_latest_trading_plan_input_consistency(
     *,
     trader_types: list[str],
     allow_refresh: bool,
+    as_of_date: str | None = None,
     plan_root: Path | None = None,
     snapshot_root: Path | None = None,
 ) -> dict[str, Any]:
     from zservices.trading.trading_plan_offline_evaluation_service import (
         _build_window_end_plan_input_consistency_snapshot,
+        _list_plan_days,
         get_latest_plan_window_end,
     )
 
@@ -744,7 +746,22 @@ def _ensure_latest_trading_plan_input_consistency(
         if trader_key and trader_key not in effective_traders:
             effective_traders.append(trader_key)
 
-    latest_window_end = str(get_latest_plan_window_end(plan_root=str(resolved_plan_root).replace("\\", "/")) or "").strip()
+    requested_as_of_date = str(as_of_date or "").strip()
+    latest_window_end = ""
+    requested_day: date | None = None
+    if requested_as_of_date:
+        try:
+            requested_day = date.fromisoformat(requested_as_of_date)
+        except ValueError:
+            requested_day = None
+    if requested_day is not None:
+        eligible_days = [day for day in _list_plan_days(resolved_plan_root) if day <= requested_day]
+        if eligible_days:
+            latest_window_end = eligible_days[-1].isoformat()
+    elif not latest_window_end:
+        latest_window_end = str(
+            get_latest_plan_window_end(plan_root=str(resolved_plan_root).replace("\\", "/")) or ""
+        ).strip()
     if not latest_window_end:
         return _build_plan_input_consistency_missing_window_payload()
 
@@ -769,11 +786,13 @@ def _ensure_latest_trading_plan_input_consistency(
         )
         return diag
 
+    raw_stale_traders = before.get("stale_traders")
+    stale_traders = [str(trader) for trader in raw_stale_traders] if isinstance(raw_stale_traders, list) else []
     refresh_diag = _refresh_training_plan_inputs_for_window_end(
         plan_root=resolved_plan_root,
         snapshot_root=resolved_snapshot_root,
         as_of_date=str(latest_window_end),
-        stale_traders=list(before.get("stale_traders") or []),
+        stale_traders=stale_traders,
     )
     after = _build_window_end_plan_input_consistency_snapshot(
         plan_root=resolved_plan_root,

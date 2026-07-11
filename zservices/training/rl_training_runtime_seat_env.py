@@ -1370,6 +1370,27 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                     else 0.0
                 )
             desired_target_ratio = float(max_position_size) * float(target_position_ratio_raw)
+            avg_cost = float(self._avg_costs.get(sym, 0.0) or 0.0)
+            resolved_risk_signal: JsonDict = (
+                self._resolve_risk_signal(
+                    symbol=str(sym),
+                    env=env,
+                    current_step=int(self._current_step),
+                    for_trade=True,
+                    avg_cost=float(avg_cost),
+                    current_price=float(current_price),
+                )
+                if shares > 0.0 and avg_cost > 0.0
+                else {}
+            )
+            signal = str(resolved_risk_signal.get("signal") or "hold")
+            formal_stop_loss = _dict_or_empty(resolved_risk_signal.get("formal_stop_loss"))
+            sell_fraction = float(
+                max(0.0, min(1.0, _safe_float_default(formal_stop_loss.get("sell_fraction"), 0.0)))
+            )
+            if signal == "stop_loss" and sell_fraction > 0.0:
+                stop_loss_target_cap = float(current_position_ratio) * float(1.0 - sell_fraction)
+                desired_target_ratio = float(min(desired_target_ratio, max(0.0, stop_loss_target_cap)))
             ratio_delta = float(desired_target_ratio - current_position_ratio)
             if ratio_delta > 1e-6:
                 slot_kind = "buy"
@@ -1466,22 +1487,6 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                     trade_value = float(min(current_position_value, desired_sell_value, sellable_shares * current_price))
                     if trade_value <= 0.0:
                         continue
-                    avg_cost = float(self._avg_costs.get(sym, 0.0) or 0.0)
-                    resolved_risk_signal = (
-                        self._resolve_risk_signal(
-                            symbol=str(sym),
-                            env=env,
-                            current_step=int(self._current_step),
-                            for_trade=True,
-                            avg_cost=float(avg_cost),
-                            current_price=float(current_price),
-                        )
-                        if avg_cost > 0.0
-                        else {}
-                    )
-                    signal = str(
-                        resolved_risk_signal.get("signal") if isinstance(resolved_risk_signal, dict) else "hold"
-                    ) or "hold"
                     pnl_ratio = float((float(current_price) - float(avg_cost)) / float(avg_cost)) if avg_cost > 0.0 else 0.0
                     sell_requests.append(
                         {
@@ -1598,7 +1603,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 )
             )
 
-        pre_execution_risk_response_summary, _ = self._build_risk_pressure_summary(
+        pre_execution_risk_response_summary, pre_execution_risk_pressure_reward_adjustment_raw = self._build_risk_pressure_summary(
             slot_action_plans=list(slot_action_plans),
         )
         self._record_risk_response_from_pressure_summary(
@@ -1663,9 +1668,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             reward -= float(self._turnover_penalty_coef) * float(turnover_value / pv_prev)
         if float(self._invalid_action_penalty) > 0.0 and int(invalid_count) > 0:
             reward -= float(self._invalid_action_penalty) * float(invalid_count)
-        risk_pressure_summary, risk_pressure_reward_adjustment_raw = self._build_risk_pressure_summary(
-            slot_action_plans=list(slot_action_plans),
-        )
+        risk_pressure_summary = dict(pre_execution_risk_response_summary)
+        risk_pressure_reward_adjustment_raw = float(pre_execution_risk_pressure_reward_adjustment_raw)
         risk_pressure_reward_adjustment = float(
             float(risk_pressure_reward_adjustment_raw) * float(self._risk_pressure_reward_scale)
         )

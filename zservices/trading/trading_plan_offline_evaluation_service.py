@@ -472,6 +472,7 @@ def _build_window_end_plan_input_consistency_snapshot(
             continue
 
         plan_metadata = _dict_or_empty(payload.get("plan_metadata"))
+        plan_inputs = _dict_or_empty(payload.get("plan_inputs"))
         market_env_meta = _dict_or_empty(plan_metadata.get("market_env"))
         stock_selection_meta = _dict_or_empty(plan_metadata.get("stock_selection"))
         rl_runtime_meta = _dict_or_empty(plan_metadata.get("rl_runtime"))
@@ -500,8 +501,15 @@ def _build_window_end_plan_input_consistency_snapshot(
         if active_market_env_model_version and plan_market_env_model and plan_market_env_model != active_market_env_model_version:
             mismatch_fields.append("plan_metadata.market_env.model_version")
 
+        trader_inputs = _dict_or_empty(plan_inputs.get(str(tr)))
+        candidate_pool = _dict_or_empty(trader_inputs.get("candidate_pool"))
+        snapshot_paths = _dict_or_empty(candidate_pool.get("stock_selection_snapshot_paths"))
+        snapshot_history_path = str(snapshot_paths.get("runtime_history") or "").strip()
+        snapshot_payload = _dict_or_empty(_try_read_json_dict(Path(snapshot_history_path))) if snapshot_history_path else {}
+        snapshot_selector_version = str(snapshot_payload.get("stock_selector_version_id") or "").strip()
+        expected_selector_version = snapshot_selector_version or active_stock_selector_version
         plan_selector_version = str(stock_selection_meta.get("stock_selector_version_id") or "").strip()
-        if active_stock_selector_version and plan_selector_version and plan_selector_version != active_stock_selector_version:
+        if expected_selector_version and plan_selector_version and plan_selector_version != expected_selector_version:
             mismatch_fields.append("plan_metadata.stock_selection.stock_selector_version_id")
 
         status = "ok" if not missing_keys and not mismatch_fields else "stale"
@@ -521,6 +529,10 @@ def _build_window_end_plan_input_consistency_snapshot(
                 "market_env_feature_profile": market_env_meta.get("feature_profile"),
                 "market_env_model_version": market_env_meta.get("model_version"),
                 "stock_selector_version_id": stock_selection_meta.get("stock_selector_version_id"),
+                "expected_stock_selector_version_id": expected_selector_version or None,
+                "stock_selector_version_source": "plan_input_history_snapshot"
+                if snapshot_selector_version
+                else "current_registry_fallback",
                 "rl_observation_schema_version": rl_runtime_meta.get("observation_schema_version"),
             },
         }

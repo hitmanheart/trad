@@ -470,6 +470,7 @@
     - challenger 候选池 / selection artifact 对应的 `as_of_date`
     - compare baseline / fairness replay 对应的 `as_of_date` 与 `window_end`
   - 上述 3 个时间语义若未显式对齐，只能按 `wide_search` 或 discovery 研究结论理解，不得表述成“已完成当前可替换性判断”。
+  - 训练 preflight 检查计划输入版本时，计划窗口只能选择 `plan_window_end <= training as_of_date` 的最近交易日；不得拿训练日之后才生成的计划，或计划生成后才发布的新 selector registry，反向判定历史计划 stale 并重写历史正式计划。
   - 当前公平 compare 产物必须能回答 3 个问题：比的是哪一天的 incumbent、用的是哪一天的候选池、对应的是哪一个 `window_start/window_end`；若答不清，默认按未完成公平确认处理。
 
 <a id="6-3-1-new-standard-precheck"></a>
@@ -799,8 +800,9 @@
 
 - 当前正式冲突处理：
   - 若 RL 动作与止盈止损风控信号冲突，风控层优先。
-  - `risk_pressure` 只允许作为 observation + 轻量 reward shaping + facts-only 诊断证据，不得替 RL 重新生成一套正式买卖主链。
-  - 当 `risk_pressure_semantics=formal_trading_policy_v1` 时，RL 只消费 TradingPolicy 止损事实作为压力信号；不得把 TradingPolicy 的完整计划裁剪、订单、仓位发布或 latest 写盘逻辑搬进训练环境。
+  - `risk_pressure` 保留为 observation + 轻量 reward shaping + facts-only 诊断证据；但当正式 StopLoss 事实已经触发时，训练动作必须先服从同一风险上限，不能先加仓、事后只扣 reward。
+  - 当 `risk_pressure_semantics=formal_trading_policy_v1` 时，训练环境复用 TradingPolicy 的只读单票 `evaluate_stop_loss_signal(...)`：对已有持仓，将有效目标仓位限制为 `current_position_ratio * (1 - sell_fraction)`；RL 仍可输出更低仓位。该限制必须发生在买卖请求构造前，并保留既有涨跌停、停牌、T+1、现金和整手执行约束。
+  - 不得把 TradingPolicy 的完整计划裁剪、订单、仓位发布或 latest 写盘逻辑搬进训练环境，也不得新增另一套阈值、开关或 legacy 止盈语义。
   - 人话：模型可以想拿住，但如果正式风控判断已经到了该降风险的时候，最终还是先降风险。
 
 - 当前不允许的做法：
