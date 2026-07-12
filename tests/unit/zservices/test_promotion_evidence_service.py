@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 
 
@@ -34,6 +35,12 @@ def _num_or_zero(value: object) -> float:
 
 def _int_or_zero(value: object) -> int:
     return int(value) if isinstance(value, int | float | str) else 0
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        return []
+    return [str(item) for item in value]
 
 
 def test_humanize_rejection_reason_category_labels_are_business_readable() -> None:
@@ -303,7 +310,8 @@ def test_generate_promotion_evidence_smoke(tmp_path: Path, monkeypatch) -> None:
     )
 
     assert Path(OUT_LAST).exists()
-    assert out["profitability_gate"]["status"] == "pass"
+    profitability_gate = _dict_get(out, "profitability_gate")
+    assert profitability_gate.get("status") == "pass"
     rec = _dict_get(out, "recommendation")
     assert rec.get("status") == "pending_review"
     assert rec.get("decision") == "propose_enforce_governed"
@@ -418,14 +426,15 @@ def test_profitability_gate_failure_is_soft_advisory(tmp_path: Path, monkeypatch
     _write_json(hist_dir / "2026-01-03_offline_eval.json", _mk_offline_eval_report(window_end="2026-01-03", cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    assert out["profitability_gate"]["status"] == "fail"
-    assert out["profitability_gate"]["decision_level"] == "advisory"
-    assert out["profitability_gate"]["blocks_formal_capital_action"] is False
-    rec = out["recommendation"]
-    assert rec["decision"] != "propose_pause_and_investigate"
-    assert "profitability_gate_failed" not in rec.get("blockers", [])
-    assert "profitability_gate_advisory:" in ",".join(rec.get("warnings", []))
-    assert rec["formal_capital_action_allowed"] is True
+    profitability_gate = _dict_get(out, "profitability_gate")
+    rec = _dict_get(out, "recommendation")
+    assert profitability_gate.get("status") == "fail"
+    assert profitability_gate.get("decision_level") == "advisory"
+    assert profitability_gate.get("blocks_formal_capital_action") is False
+    assert rec.get("decision") != "propose_pause_and_investigate"
+    assert "profitability_gate_failed" not in _string_list(rec.get("blockers"))
+    assert "profitability_gate_advisory:" in ",".join(_string_list(rec.get("warnings")))
+    assert rec.get("formal_capital_action_allowed") is True
 
 
 def test_profitability_gate_failure_without_exposure_only_warns(
@@ -473,19 +482,19 @@ def test_profitability_gate_failure_without_exposure_only_warns(
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
 
-    gate = out["profitability_gate"]
-    assert gate["status"] == "fail"
-    assert gate["decision_level"] == "advisory"
-    assert gate["attribution_status"] == "insufficient_exposure"
-    assert gate["advisory_level"] == "watch"
-    assert gate["blocks_formal_capital_action"] is False
-    assert gate["blocks_readonly_diagnostics"] is False
-    rec = out["recommendation"]
-    assert rec["decision"] != "propose_pause_and_investigate"
-    assert "profitability_gate_failed" not in rec.get("blockers", [])
-    assert "profitability_gate_capital_block" not in rec.get("capital_action_blockers", [])
-    assert rec["formal_capital_action_allowed"] is True
-    assert rec["readonly_diagnostics_allowed"] is True
+    gate = _dict_get(out, "profitability_gate")
+    rec = _dict_get(out, "recommendation")
+    assert gate.get("status") == "fail"
+    assert gate.get("decision_level") == "advisory"
+    assert gate.get("attribution_status") == "insufficient_exposure"
+    assert gate.get("advisory_level") == "watch"
+    assert gate.get("blocks_formal_capital_action") is False
+    assert gate.get("blocks_readonly_diagnostics") is False
+    assert rec.get("decision") != "propose_pause_and_investigate"
+    assert "profitability_gate_failed" not in _string_list(rec.get("blockers"))
+    assert "profitability_gate_capital_block" not in _string_list(rec.get("capital_action_blockers"))
+    assert rec.get("formal_capital_action_allowed") is True
+    assert rec.get("readonly_diagnostics_allowed") is True
 
 
 def test_profitability_gate_dedup_window_end(tmp_path: Path, monkeypatch) -> None:
@@ -513,8 +522,9 @@ def test_profitability_gate_dedup_window_end(tmp_path: Path, monkeypatch) -> Non
         )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    assert out["profitability_gate"]["status"] == "insufficient_data"
-    assert "missing_required_weeks_or_data" in str(out["profitability_gate"]["reason"])
+    profitability_gate = _dict_get(out, "profitability_gate")
+    assert profitability_gate.get("status") == "insufficient_data"
+    assert "missing_required_weeks_or_data" in str(profitability_gate.get("reason") or "")
 
 
 def test_execution_sanity_failure_overrides_recommendation(tmp_path: Path, monkeypatch) -> None:
@@ -538,12 +548,15 @@ def test_execution_sanity_failure_overrides_recommendation(tmp_path: Path, monke
         _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    assert out["profitability_gate"]["status"] == "pass"
-    assert out["execution_sanity"]["status"] == "fail"
-    assert out["execution_sanity_calibration"]["facts_only"] is True
-    rec = out["recommendation"]
-    assert rec["decision"] == "propose_pause_and_investigate"
-    assert rec["reason"] == "execution_sanity_failed"
+    profitability_gate = _dict_get(out, "profitability_gate")
+    execution_sanity = _dict_get(out, "execution_sanity")
+    execution_sanity_calibration = _dict_get(out, "execution_sanity_calibration")
+    rec = _dict_get(out, "recommendation")
+    assert profitability_gate.get("status") == "pass"
+    assert execution_sanity.get("status") == "fail"
+    assert execution_sanity_calibration.get("facts_only") is True
+    assert rec.get("decision") == "propose_pause_and_investigate"
+    assert rec.get("reason") == "execution_sanity_failed"
     assert rec.get("execution_sanity_status") == "fail"
 
 
@@ -579,15 +592,19 @@ def test_backtest_validity_manual_review_blocks_auto_promotion_evidence(
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
 
-    assert out["profitability_gate"]["status"] == "pass"
-    assert out["execution_sanity"]["status"] == "fail"
-    stable = out["execution_sanity"]["by_trader"]["stable"]
-    assert stable["reason"] == "backtest_validity_requires_manual_review"
-    assert stable["backtest_validity"]["manual_review_required"] is True
-    assert stable["backtest_validity"]["delisting_affected_symbols_sample"] == ["000003.SZ"]
-    rec = out["recommendation"]
-    assert rec["decision"] == "propose_pause_and_investigate"
-    assert rec["reason"] == "execution_sanity_failed"
+    profitability_gate = _dict_get(out, "profitability_gate")
+    execution_sanity = _dict_get(out, "execution_sanity")
+    by_trader = _dict_get(execution_sanity, "by_trader")
+    stable = _dict_get(by_trader, "stable")
+    backtest_validity = _dict_get(stable, "backtest_validity")
+    rec = _dict_get(out, "recommendation")
+    assert profitability_gate.get("status") == "pass"
+    assert execution_sanity.get("status") == "fail"
+    assert stable.get("reason") == "backtest_validity_requires_manual_review"
+    assert backtest_validity.get("manual_review_required") is True
+    assert backtest_validity.get("delisting_affected_symbols_sample") == ["000003.SZ"]
+    assert rec.get("decision") == "propose_pause_and_investigate"
+    assert rec.get("reason") == "execution_sanity_failed"
 
     _write_json(Path("runtime_data") / "promotion_evidence_last.json", out)
     from zui.services.manual_review_data_service import list_pending_manual_reviews
@@ -622,10 +639,14 @@ def test_execution_sanity_rejected_count_rule_only_applies_to_small_samples(tmp_
         )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    assert out["profitability_gate"]["status"] == "pass"
-    assert out["execution_sanity"]["status"] in {"pass", "warn", "insufficient_data"}
-    assert out["execution_sanity"]["status"] != "fail"
-    assert out["execution_sanity"]["by_trader"]["stable"]["reason"] != "rejected_count_too_high"
+    profitability_gate = _dict_get(out, "profitability_gate")
+    execution_sanity = _dict_get(out, "execution_sanity")
+    by_trader = _dict_get(execution_sanity, "by_trader")
+    stable = _dict_get(by_trader, "stable")
+    assert profitability_gate.get("status") == "pass"
+    assert execution_sanity.get("status") in {"pass", "warn", "insufficient_data"}
+    assert execution_sanity.get("status") != "fail"
+    assert stable.get("reason") != "rejected_count_too_high"
 
 
 def test_paper_trading_feedback_plan_chain_gap_overrides_recommendation(tmp_path: Path, monkeypatch) -> None:
@@ -658,10 +679,11 @@ def test_paper_trading_feedback_plan_chain_gap_overrides_recommendation(tmp_path
     )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    assert out["profitability_gate"]["status"] == "pass"
-    rec = out["recommendation"]
-    assert rec["decision"] == "propose_pause_and_investigate"
-    assert rec["reason"] == "paper_plan_chain_gap"
+    profitability_gate = _dict_get(out, "profitability_gate")
+    rec = _dict_get(out, "recommendation")
+    assert profitability_gate.get("status") == "pass"
+    assert rec.get("decision") == "propose_pause_and_investigate"
+    assert rec.get("reason") == "paper_plan_chain_gap"
 
 
 def test_promotion_evidence_prefers_recent_60d_plan_coverage_for_paper_gate(tmp_path: Path, monkeypatch) -> None:
@@ -698,9 +720,9 @@ def test_promotion_evidence_prefers_recent_60d_plan_coverage_for_paper_gate(tmp_
     )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    rec = out["recommendation"]
+    rec = _dict_get(out, "recommendation")
     paper_gate = _dict_get(_dict_get(out, "inputs"), "paper_trading_feedback")
-    assert rec["decision"] != "propose_pause_and_investigate"
+    assert rec.get("decision") != "propose_pause_and_investigate"
     assert paper_gate.get("plan_coverage_ratio_source") == "recent_60d"
     assert paper_gate.get("plan_coverage_ratio_used") == 1.0
     assert paper_gate.get("min_portfolio_days_reported") == 20
@@ -756,11 +778,11 @@ def test_paper_equivalent_release_evidence_clears_insufficient_paper_days(tmp_pa
     )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    rec = out["recommendation"]
+    rec = _dict_get(out, "recommendation")
     paper_gate = _dict_get(_dict_get(out, "inputs"), "paper_trading_feedback")
     equivalent_release_evidence = _dict_get(paper_gate, "equivalent_release_evidence")
 
-    assert "paper_trading_feedback_insufficient_days" not in rec.get("blockers", [])
+    assert "paper_trading_feedback_insufficient_days" not in _string_list(rec.get("blockers"))
     assert rec.get("paper_trading_feedback_insufficient_days_cleared_by") == "paper_equivalent_release_evidence"
     assert rec.get("formal_capital_action_allowed") is True
     assert paper_gate.get("insufficient_days_cleared_by_equivalent_evidence") is True
@@ -805,8 +827,8 @@ def test_promotion_evidence_does_not_block_on_historical_raw_snapshot_gaps_when_
     )
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    rec = out["recommendation"]
-    assert "raw_snapshot_coverage_missing_required" not in list(rec.get("blockers") or [])
+    rec = _dict_get(out, "recommendation")
+    assert "raw_snapshot_coverage_missing_required" not in _string_list(rec.get("blockers"))
     raw_gate = _dict_get(_dict_get(out, "inputs"), "raw_snapshot_coverage_audit")
     tail_gate = _dict_get(raw_gate, "required_open_day_gap_repair")
     assert tail_gate.get("window_end_matches") is True
@@ -829,8 +851,8 @@ def test_paper_trading_feedback_missing_does_not_block_by_default(tmp_path: Path
         _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    rec = out["recommendation"]
-    assert rec["decision"] != "propose_pause_and_investigate"
+    rec = _dict_get(out, "recommendation")
+    assert rec.get("decision") != "propose_pause_and_investigate"
 
 
 def test_paper_trading_feedback_missing_blocks_when_enforced(tmp_path: Path, monkeypatch) -> None:
@@ -853,9 +875,9 @@ def test_paper_trading_feedback_missing_blocks_when_enforced(tmp_path: Path, mon
         _write_json(hist_dir / f"{d}_offline_eval.json", _mk_offline_eval_report(window_end=d, cand=0.12, eq=0.10, gov=0.15))
 
     out = generate_promotion_evidence_report(offline_eval_last_path=offline_eval_last, write=False)
-    rec = out["recommendation"]
-    assert rec["decision"] == "propose_pause_and_investigate"
-    assert rec["reason"] == "paper_trading_feedback_missing"
+    rec = _dict_get(out, "recommendation")
+    assert rec.get("decision") == "propose_pause_and_investigate"
+    assert rec.get("reason") == "paper_trading_feedback_missing"
 
 
 def test_promotion_evidence_does_not_recompute_metrics_from_portfolio_history(

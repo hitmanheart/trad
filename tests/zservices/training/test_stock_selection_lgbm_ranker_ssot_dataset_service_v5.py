@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import numpy as np
@@ -19,6 +20,20 @@ _MARKET_ENV_PROBABILITY_JSON = (
     '{"high_volatility":0.05,"low_volatility":0.15,'
     '"trend_up":0.65,"trend_down":0.05,"neutral":0.10}'
 )
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _sequence_or_empty(value: object) -> Sequence[object]:
+    return value if isinstance(value, Sequence) and not isinstance(value, (str, bytes)) else ()
+
+
+def _float_or_zero(value: object) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return 0.0
 
 
 def test_ssot_ranker_dataset_config_default_feature_version_matches_formal_contract() -> None:
@@ -1091,8 +1106,12 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
 
     assert bool(stats_by_trader["stable"].get("success", True)) is True
     assert bool(stats_by_trader["trend"].get("success", True)) is True
-    assert len(parts_by_trader["stable"]["parts_X"]["train"]) >= 1
-    assert len(parts_by_trader["trend"]["parts_X"]["train"]) >= 1
+    stable_parts = _mapping_or_empty(parts_by_trader.get("stable"))
+    trend_parts = _mapping_or_empty(parts_by_trader.get("trend"))
+    stable_parts_x = _mapping_or_empty(stable_parts.get("parts_X"))
+    trend_parts_x = _mapping_or_empty(trend_parts.get("parts_X"))
+    assert len(_sequence_or_empty(stable_parts_x.get("train"))) >= 1
+    assert len(_sequence_or_empty(trend_parts_x.get("train"))) >= 1
     assert _FakeFinaProvider.init_count == 1
     assert _FakeSectorFeatureProvider.init_count == 1
     assert _FakeSectorFeatureProvider.summary_count == 1
@@ -1227,7 +1246,12 @@ def test_build_ssot_ranker_datasets_shared_scan_v6_keeps_stock_behavior_features
     )
 
     assert bool(stats_by_trader["stable"].get("success", True)) is True
-    first_part = parts_by_trader["stable"]["parts_X"]["train"][0]
+    stable_parts = _mapping_or_empty(parts_by_trader.get("stable"))
+    parts_x = _mapping_or_empty(stable_parts.get("parts_X"))
+    train_parts = _sequence_or_empty(parts_x.get("train"))
+    assert train_parts
+    first_part = train_parts[0]
+    assert isinstance(first_part, np.ndarray)
     for feature_name in ("amplitude_mean_20d", "limit_up_like_freq_60d", "crash_tail_ratio_20d"):
         idx = feature_cols.index(feature_name)
         assert np.isfinite(first_part[:, idx]).all()
@@ -1301,7 +1325,12 @@ def test_build_ssot_ranker_datasets_shared_scan_v10_1_loads_stock_behavior_featu
     )
 
     assert bool(stats_by_trader["stable"].get("success", True)) is True
-    first_part = parts_by_trader["stable"]["parts_X"]["train"][0]
+    stable_parts = _mapping_or_empty(parts_by_trader.get("stable"))
+    parts_x = _mapping_or_empty(stable_parts.get("parts_X"))
+    train_parts = _sequence_or_empty(parts_x.get("train"))
+    assert train_parts
+    first_part = train_parts[0]
+    assert isinstance(first_part, np.ndarray)
     for feature_name in (
         "amplitude_mean_20d",
         "limit_up_like_freq_60d",
@@ -1467,12 +1496,16 @@ def test_build_ssot_ranker_datasets_shared_scan_records_profile_and_prefers_sect
         progress_interval_days=30,
     )
 
-    profile = stats_by_trader["stable"]["shared_dataset_build_profile"]
-    hotspot_names = [str(item.get("phase") or "") for item in list(profile.get("top_hotspots") or [])]
+    stable_stats = _mapping_or_empty(stats_by_trader.get("stable"))
+    profile = _mapping_or_empty(stable_stats.get("shared_dataset_build_profile"))
+    hotspot_names = [
+        str(_mapping_or_empty(item).get("phase") or "")
+        for item in _sequence_or_empty(profile.get("top_hotspots"))
+    ]
     assert _FakeSectorFeatureProvider.batch_count > 0
     assert _FakeSectorFeatureProvider.feature_count == 0
     assert market_env_calls["count"] == 1
-    assert float(profile["total_seconds"]) >= 0.0
+    assert _float_or_zero(profile.get("total_seconds")) >= 0.0
     assert "daily_snapshot_read" in hotspot_names
 
 

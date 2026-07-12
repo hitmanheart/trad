@@ -6,7 +6,9 @@
 - 验证页面工厂已注册新页面入口。
 """
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import TypeGuard
 
 import zui.services.system_tools_data_service as data_service
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
@@ -17,6 +19,32 @@ from zui.pages.profit_path_diagnostics_page import (
     _SEAT_ROWS_COLUMN_LABELS,
     _SOURCE_LABELS as PROFIT_PATH_SOURCE_LABELS,
 )
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
+
+
+def _is_json_rows(value: object) -> TypeGuard[list[dict[str, object]]]:
+    return isinstance(value, list) and all(_is_json_dict(row) for row in value)
+
+
+def _json_rows(parent: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    value = parent[key]
+    assert _is_json_rows(value)
+    return value
+
+
+def _json_string_list(parent: Mapping[str, object], key: str) -> list[str]:
+    value = parent[key]
+    assert isinstance(value, list) and all(isinstance(item, str) for item in value)
+    return value
 
 
 def test_get_tools_readme_snapshot_reads_registered_markdown(tmp_path, monkeypatch) -> None:
@@ -409,58 +437,74 @@ def test_build_stock_selection_quality_view_model_reads_snapshot(tmp_path, monke
     assert out["canonical_horizons"] == ["5d", "10d", "20d", "60d"]
     assert out["available_horizons"] == ["5d"]
     assert out["missing_horizons"] == ["10d", "20d", "60d"]
-    assert out["source_human_summary"]["source_label"] == "live 候选历史"
-    assert "sample_days 不够" in out["source_human_summary"]["horizon_hint"]
-    assert out["traders"][0]["trader_type"] == "stable"
-    assert out["horizons"][0]["rank_ic_mean"] == 0.31
-    assert out["feature_groups"][0]["group_name"] == "stock_daily_state"
+    source_human_summary = _json_object(out, "source_human_summary")
+    assert source_human_summary["source_label"] == "live 候选历史"
+    horizon_hint = source_human_summary["horizon_hint"]
+    assert isinstance(horizon_hint, str)
+    assert "sample_days 不够" in horizon_hint
+    assert _json_rows(out, "traders")[0]["trader_type"] == "stable"
+    assert _json_rows(out, "horizons")[0]["rank_ic_mean"] == 0.31
+    assert _json_rows(out, "feature_groups")[0]["group_name"] == "stock_daily_state"
     assert out["weekly_rollup_status"] == "ok"
-    assert out["weekly_rollup_windows"][0]["weeks_requested"] == 4
-    assert out["weekly_rollup_rows"][0]["lane_label"] == "真实周度"
+    assert _json_rows(out, "weekly_rollup_windows")[0]["weeks_requested"] == 4
+    assert _json_rows(out, "weekly_rollup_rows")[0]["lane_label"] == "真实周度"
     assert out["regime_slice_status"] == "ok"
-    assert out["regime_slice_kinds"][0]["slice_kind_label"] == "市场环境"
-    assert out["regime_slice_rows"][0]["slice_value"] == "trend_up"
-    assert out["structure_intent_summary"]["status"] == "ready"
-    assert out["structure_intent_summary"]["mode"] == "phase1b_scores"
-    assert out["structure_intent_summary"]["phase1c_allowed"] is True
-    assert out["structure_intent_summary"]["window_count_requested"] == 8
-    assert out["structure_intent_summary"]["coverage_ratio"] == 0.75
-    assert out["structure_intent_summary"]["quality_status"] == "degraded"
-    assert out["structure_intent_summary"]["missing_required_features"] == ["stock_behavior_missing_for_trade_date"]
-    assert out["structure_intent_summary"]["score_rows"]["pullback_quality"]["high_bucket_sample_count"] == 22
-    assert out["structure_intent_summary"]["score_rows"]["distribution_risk_score"]["mean_return_spread_5d_pct"] == -2.4
-    assert out["structure_intent_summary"]["score_rows"]["pullback_quality"]["path_stat_confidence"] == 0.88
-    assert out["structure_intent_summary"]["score_rows"]["breakdown_risk_score"]["path_stat_confidence_bucket"] == "low"
+    assert _json_rows(out, "regime_slice_kinds")[0]["slice_kind_label"] == "市场环境"
+    assert _json_rows(out, "regime_slice_rows")[0]["slice_value"] == "trend_up"
+    structure_intent_summary = _json_object(out, "structure_intent_summary")
+    assert structure_intent_summary["status"] == "ready"
+    assert structure_intent_summary["mode"] == "phase1b_scores"
+    assert structure_intent_summary["phase1c_allowed"] is True
+    assert structure_intent_summary["window_count_requested"] == 8
+    assert structure_intent_summary["coverage_ratio"] == 0.75
+    assert structure_intent_summary["quality_status"] == "degraded"
+    assert structure_intent_summary["missing_required_features"] == ["stock_behavior_missing_for_trade_date"]
+    score_rows = _json_object(structure_intent_summary, "score_rows")
+    pullback_quality = _json_object(score_rows, "pullback_quality")
+    assert pullback_quality["high_bucket_sample_count"] == 22
+    assert _json_object(score_rows, "distribution_risk_score")["mean_return_spread_5d_pct"] == -2.4
+    assert pullback_quality["path_stat_confidence"] == 0.88
+    assert _json_object(score_rows, "breakdown_risk_score")["path_stat_confidence_bucket"] == "low"
     assert out["factor_governance_status"] == "ok"
-    assert out["factor_governance_groups"][0]["group_name"] == "stock_daily_state"
-    assert out["factor_governance_details"][0]["readonly_governance_code"] == "keep_observe"
-    assert "继续研究谁" in out["factor_governance_human_summary"]["headline"]
-    assert "stock_daily_state" in out["factor_governance_human_summary"]["quick_takeaways"][0]
-    market_context_summary = out["factor_governance_human_summary"]["market_context_summary"]
+    assert _json_rows(out, "factor_governance_groups")[0]["group_name"] == "stock_daily_state"
+    assert _json_rows(out, "factor_governance_details")[0]["readonly_governance_code"] == "keep_observe"
+    factor_governance_human_summary = _json_object(out, "factor_governance_human_summary")
+    headline = factor_governance_human_summary["headline"]
+    assert isinstance(headline, str)
+    assert "继续研究谁" in headline
+    assert "stock_daily_state" in _json_string_list(factor_governance_human_summary, "quick_takeaways")[0]
+    market_context_summary = factor_governance_human_summary["market_context_summary"]
+    assert isinstance(market_context_summary, str)
     assert "方向轴" in market_context_summary
     assert "兼容Top1" in market_context_summary
     assert "legacy_cross_axis_five_label_compatibility" in market_context_summary
     assert "旧 market_environment / trend / risk 只作历史兼容" in market_context_summary
     assert "legacy_bull" not in market_context_summary
     assert out["selector_quality_repair_status"] == "review_required"
-    assert out["selector_acceptance_protocol"]["version"] == "selector_money_first_v2"
-    assert out["selector_acceptance_summary"]["status"] == "weighted_money_soft_penalty"
-    assert out["selector_acceptance_rows"][0]["trader_type"] == "stable"
-    assert out["selector_scope_summary"]["reference_kind"] == "paired_control_formal_reference"
-    assert out["selector_scope_summary"]["paired_control_role"] == "stable_only_delta"
-    assert out["selector_scope_rows"][0]["trader_type"] == "stable"
-    assert out["selector_scope_rows"][0]["scope_id"] == "stable_scope_v2"
-    assert out["selector_cache_summary"]["keep_run_count"] == 6
-    assert out["selector_cache_summary"]["cache_dir_count"] == 1
-    assert out["intervention_summary"]["severity"] == "warning"
-    assert "人工介入修 selector" in out["intervention_summary"]["title"]
-    assert out["homogeneity_summary"]["review_readiness_status"] == "blocked_latest_official_sample_without_symbols"
-    assert out["homogeneity_summary"]["selector_divergence_status"] == "diverged"
-    assert out["homogeneity_summary"]["latest_informative_sample_as_of_date"] == "2026-04-03"
+    assert _json_object(out, "selector_acceptance_protocol")["version"] == "selector_money_first_v2"
+    assert _json_object(out, "selector_acceptance_summary")["status"] == "weighted_money_soft_penalty"
+    assert _json_rows(out, "selector_acceptance_rows")[0]["trader_type"] == "stable"
+    selector_scope_summary = _json_object(out, "selector_scope_summary")
+    assert selector_scope_summary["reference_kind"] == "paired_control_formal_reference"
+    assert selector_scope_summary["paired_control_role"] == "stable_only_delta"
+    assert _json_rows(out, "selector_scope_rows")[0]["trader_type"] == "stable"
+    assert _json_rows(out, "selector_scope_rows")[0]["scope_id"] == "stable_scope_v2"
+    selector_cache_summary = _json_object(out, "selector_cache_summary")
+    assert selector_cache_summary["keep_run_count"] == 6
+    assert selector_cache_summary["cache_dir_count"] == 1
+    intervention_summary = _json_object(out, "intervention_summary")
+    assert intervention_summary["severity"] == "warning"
+    intervention_title = intervention_summary["title"]
+    assert isinstance(intervention_title, str)
+    assert "人工介入修 selector" in intervention_title
+    homogeneity_summary = _json_object(out, "homogeneity_summary")
+    assert homogeneity_summary["review_readiness_status"] == "blocked_latest_official_sample_without_symbols"
+    assert homogeneity_summary["selector_divergence_status"] == "diverged"
+    assert homogeneity_summary["latest_informative_sample_as_of_date"] == "2026-04-03"
 
 
 def test_factor_governance_hides_missing_market_context_without_affecting_groups() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "status": "ok",
         "summary": {"group_rollup_count": 1},
         "current_market_context": {
@@ -482,9 +526,11 @@ def test_factor_governance_hides_missing_market_context_without_affecting_groups
     out = data_service._build_factor_governance_human_summary(payload)
 
     assert out["market_context_summary"] == ""
-    assert "低置信" in out["market_context_hidden_reason"]
-    assert out["keep_observe_groups"][0]["group_name"] == "stock_daily_state"
-    assert not any("市场上下文" in str(item) for item in out["quick_takeaways"])
+    market_context_hidden_reason = out["market_context_hidden_reason"]
+    assert isinstance(market_context_hidden_reason, str)
+    assert "低置信" in market_context_hidden_reason
+    assert _json_rows(out, "keep_observe_groups")[0]["group_name"] == "stock_daily_state"
+    assert not any("市场上下文" in item for item in _json_string_list(out, "quick_takeaways"))
 
 
 def test_build_production_aligned_replay_view_model_reads_runtime_and_history(tmp_path, monkeypatch) -> None:
@@ -554,8 +600,8 @@ def test_build_production_aligned_replay_view_model_reads_runtime_and_history(tm
     assert out["status"] == "ok"
     assert out["default_start_date"] == "2026-04-01"
     assert out["default_end_date"] == "2026-04-03"
-    assert out["history_rows"][0]["replay_mode"] == "rebuild_all_with_current_incumbents"
-    assert out["last"]["duration_seconds"] == 12.3
+    assert _json_rows(out, "history_rows")[0]["replay_mode"] == "rebuild_all_with_current_incumbents"
+    assert _json_object(out, "last")["duration_seconds"] == 12.3
 
 
 def test_extract_snapshot_history_bounds_skips_invalid_snapshot_dates(tmp_path) -> None:
@@ -731,11 +777,11 @@ def test_build_production_aligned_replay_report_detail_reads_window_rows_and_sam
     assert out["summary"] == "demo summary"
     assert out["sample_window_end"] == "2026-04-03"
     assert out["sample_plan_status"] == "ready"
-    assert out["window_rows"][0]["window_end"] == "2026-04-03"
-    assert out["window_rows"][0]["summary"] == "window ok"
-    assert out["sample_plan"]["signals"][0]["symbol"] == "AAA.SZ"
+    assert _json_rows(out, "window_rows")[0]["window_end"] == "2026-04-03"
+    assert _json_rows(out, "window_rows")[0]["summary"] == "window ok"
+    assert _json_rows(_json_object(out, "sample_plan"), "signals")[0]["symbol"] == "AAA.SZ"
     assert out["compare_horizon_days"] == 20
-    compare_rows = list(out.get("compare_rows") or [])
+    compare_rows = _json_rows(out, "compare_rows")
     assert compare_rows[0]["角色"] == "团队融合(default)"
     assert compare_rows[0]["近20交易日最终收益（含成本）"] == "2.49%"
     assert compare_rows[0]["平均仓位"] == "64.00%"
@@ -744,13 +790,15 @@ def test_build_production_aligned_replay_report_detail_reads_window_rows_and_sam
     assert compare_rows[1]["角色"] == "稳健席位(stable)"
     assert compare_rows[1]["近20交易日最终收益（含成本）"] == "3.02%"
     assert compare_rows[1]["平均仓位"] == "52.00%"
-    curve_rows = list(out.get("curve_rows") or [])
+    curve_rows = _json_rows(out, "curve_rows")
     assert any(row["role"] == "团队融合(default)" for row in curve_rows)
     assert any(row["role"] == "稳健席位(stable)" for row in curve_rows)
     assert stable_out["sample_trader_type"] == "stable"
     assert stable_out["sample_plan_status"] == "ready"
-    assert stable_out["sample_plan"]["signals"][0]["symbol"] == "BBB.SZ"
-    assert stable_out["sample_plan_path"].endswith("trading_plan_stable.json")
+    assert _json_rows(_json_object(stable_out, "sample_plan"), "signals")[0]["symbol"] == "BBB.SZ"
+    stable_sample_plan_path = stable_out["sample_plan_path"]
+    assert isinstance(stable_sample_plan_path, str)
+    assert stable_sample_plan_path.endswith("trading_plan_stable.json")
 
 
 def test_page_factory_registers_tools_catalog_icir_and_production_replay_pages() -> None:
@@ -813,9 +861,9 @@ def test_build_profit_path_diagnostics_view_model_reads_snapshot(tmp_path, monke
     out = data_service.build_profit_path_diagnostics_view_model(scene_type="official_offline_eval_latest")
 
     assert out["status"] == "ok"
-    assert out["team_value_add"]["role_rows"][0]["role"] == "default"
-    assert out["trader_style_authenticity"]["rows"][0]["trader_type"] == "stable"
-    assert out["history_rows"][0]["scene_type"] == "official_offline_eval_latest"
+    assert _json_rows(_json_object(out, "team_value_add"), "role_rows")[0]["role"] == "default"
+    assert _json_rows(_json_object(out, "trader_style_authenticity"), "rows")[0]["trader_type"] == "stable"
+    assert _json_rows(out, "history_rows")[0]["scene_type"] == "official_offline_eval_latest"
 
 
 def test_page_factory_registers_profit_path_diagnostics_page() -> None:

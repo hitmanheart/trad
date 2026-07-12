@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Protocol, TypeGuard
+from typing import Protocol, TypeGuard
 from unittest.mock import Mock, patch
 
 import pytest
@@ -20,8 +21,14 @@ class _ResearchPolicyGateConfigLike(Protocol):
     arbitration_weights_history_dir_override: str | None
 
 
-def _dict_value(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _float_or_zero(value: object) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return 0.0
 
 
 def _is_research_policy_gate_config_like(value: object) -> TypeGuard[_ResearchPolicyGateConfigLike]:
@@ -157,7 +164,8 @@ def test_team_gate_long_window_compare_service_replay_writes_snapshots_without_m
     )
 
     assert res.get("success") is True
-    assert ((res.get("written") or {}).get("sl")) == 2
+    written = _mapping_or_empty(res.get("written"))
+    assert written.get("sl") == 2
     payload = json.loads((snapshot_dir / "2026-03-05_stock_selection_by_trader.json").read_text(encoding="utf-8"))
     assert payload.get("replay", {}).get("mode") == "sl"
     assert payload.get("snapshot_schema_version") == "v2"
@@ -233,8 +241,14 @@ def test_team_gate_long_window_compare_service_preset_enables_opportunistic_held
         request_preset="opportunistic_held_add_c2",
     )
 
-    assert ((plan_inputs.get("opportunistic") or {}).get("candidate_pool") or {}).get("stock_selection_snapshot_paths", {}).get("runtime_history")
-    assert (((plan_inputs.get("default") or {}).get("portfolio_context") or {}).get("experiment_flags") or {}).get("opportunistic_held_add") is True
+    opportunistic_inputs = _mapping_or_empty(plan_inputs.get("opportunistic"))
+    candidate_pool = _mapping_or_empty(opportunistic_inputs.get("candidate_pool"))
+    snapshot_paths = _mapping_or_empty(candidate_pool.get("stock_selection_snapshot_paths"))
+    assert snapshot_paths.get("runtime_history")
+    default_inputs = _mapping_or_empty(plan_inputs.get("default"))
+    portfolio_context = _mapping_or_empty(default_inputs.get("portfolio_context"))
+    experiment_flags = _mapping_or_empty(portfolio_context.get("experiment_flags"))
+    assert experiment_flags.get("opportunistic_held_add") is True
 
 
 def test_team_gate_long_window_compare_main_cli_writes_stdout(
@@ -311,7 +325,8 @@ def test_team_gate_long_window_compare_per_trader_plans_use_historical_account_c
         stage_input_fingerprint="fp",
     )
 
-    assert res["counts"]["written"] == 1
+    counts = _mapping_or_empty(res.get("counts"))
+    assert counts.get("written") == 1
     assert captured
     assert captured[0]["account_config"] == {
         "as_of_date": "2026-03-05",
@@ -321,15 +336,15 @@ def test_team_gate_long_window_compare_per_trader_plans_use_historical_account_c
     }
     plan_inputs = captured[0]["plan_inputs"]
     assert isinstance(plan_inputs, dict)
-    default_inputs = _dict_value(plan_inputs.get("default"))
-    portfolio_context = _dict_value(default_inputs.get("portfolio_context"))
-    seat_snapshot = _dict_value(portfolio_context.get("seat_state_snapshot"))
-    seats = _dict_value(seat_snapshot.get("seats"))
-    stable = _dict_value(seats.get("stable"))
+    default_inputs = _mapping_or_empty(plan_inputs.get("default"))
+    portfolio_context = _mapping_or_empty(default_inputs.get("portfolio_context"))
+    seat_snapshot = _mapping_or_empty(portfolio_context.get("seat_state_snapshot"))
+    seats = _mapping_or_empty(seat_snapshot.get("seats"))
+    stable = _mapping_or_empty(seats.get("stable"))
     assert seat_snapshot.get("as_of_date") == "2026-03-05"
-    assert _dict_value(seat_snapshot.get("source_versions")).get("budget_version") == "team_gate_long_window_research_account_equal_cash_v1"
-    assert float(stable.get("deployable_cash") or 0.0) == 100000.0
-    assert float(stable.get("approved_buying_power") or 0.0) == 100000.0
+    assert _mapping_or_empty(seat_snapshot.get("source_versions")).get("budget_version") == "team_gate_long_window_research_account_equal_cash_v1"
+    assert _float_or_zero(stable.get("deployable_cash")) == 100000.0
+    assert _float_or_zero(stable.get("approved_buying_power")) == 100000.0
 
 
 def test_team_gate_long_window_compare_default_plans_use_fair25d_current_no_market_env_policy(tmp_path, monkeypatch) -> None:
@@ -370,7 +385,8 @@ def test_team_gate_long_window_compare_default_plans_use_fair25d_current_no_mark
         progress_path=tmp_path / "progress.json",
     )
 
-    assert res["counts"]["written"] == 1
+    counts = _mapping_or_empty(res.get("counts"))
+    assert counts.get("written") == 1
     cfg = captured["config"]
     assert cfg.market_env_weight_policy_mode == "off"
     assert cfg.market_env_weight_policy_min_samples == 1
@@ -463,7 +479,9 @@ def test_team_gate_long_window_compare_service_writes_final_summary(tmp_path, mo
     final_summary_path = tmp_path / "sandbox" / "runtime_data" / "experiments" / "team_gate_apply_18m" / "final_summary.json"
     assert final_summary_path.exists()
     assert summary.get("status") == "ok"
-    assert summary.get("results", {}).get("diff", {}).get("total_return_delta") is None
+    results = _mapping_or_empty(summary.get("results"))
+    diff = _mapping_or_empty(results.get("diff"))
+    assert diff.get("total_return_delta") is None
 
     payload = json.loads(final_summary_path.read_text(encoding="utf-8"))
     assert payload.get("artifacts", {}).get("final_summary_path")
@@ -720,8 +738,11 @@ def test_team_gate_long_window_compare_service_fair25d_current_uses_latest_windo
 
     assert summary.get("status") == "ok"
     assert calls == ["2026-04-24"]
-    assert ((summary.get("results") or {}).get("diff") or {}).get("compare_mode") == "fair25d_current_only"
-    invalid = ((summary.get("results") or {}).get("execution_diagnostics") or {}).get("invalid_policy_windows") or []
+    results = _mapping_or_empty(summary.get("results"))
+    diff = _mapping_or_empty(results.get("diff"))
+    assert diff.get("compare_mode") == "fair25d_current_only"
+    execution_diagnostics = _mapping_or_empty(results.get("execution_diagnostics"))
+    invalid = execution_diagnostics.get("invalid_policy_windows") or []
     assert invalid == []
 
 
@@ -744,9 +765,10 @@ def test_team_gate_long_window_compare_readout_handles_all_tie_as_no_observed_ef
         compare_required=True,
     )
 
-    assert out["decision"] == "no_observed_effect"
-    assert "无差异" in out["summary_headline"]
-    assert "policy" in out["next_focus"]
+    readout = _mapping_or_empty(out)
+    assert readout.get("decision") == "no_observed_effect"
+    assert "无差异" in str(readout.get("summary_headline") or "")
+    assert "policy" in str(readout.get("next_focus") or "")
 
 
 def test_team_gate_long_window_compare_order_sensitivity_detects_unchanged_orders(tmp_path) -> None:
@@ -836,9 +858,12 @@ def test_team_gate_long_window_compare_readout_prioritizes_order_insensitive_tie
         compare_required=True,
     )
 
-    assert out["decision"] == "no_trade_sensitive_effect"
-    assert "未传导到订单" in out["summary_headline"]
-    assert out["compare_scorecard"]["order_sensitivity"]["conclusion"] == "not_trade_sensitive"
+    readout = _mapping_or_empty(out)
+    assert readout.get("decision") == "no_trade_sensitive_effect"
+    assert "未传导到订单" in str(readout.get("summary_headline") or "")
+    scorecard = _mapping_or_empty(readout.get("compare_scorecard"))
+    order_sensitivity = _mapping_or_empty(scorecard.get("order_sensitivity"))
+    assert order_sensitivity.get("conclusion") == "not_trade_sensitive"
 
 
 def test_team_gate_long_window_compare_service_rejects_formal_trading_plan_sandbox_root(tmp_path, monkeypatch) -> None:
@@ -859,7 +884,7 @@ def test_team_gate_long_window_compare_service_rejects_formal_trading_plan_sandb
 
     assert summary.get("status") == "error"
     assert summary.get("reason") == "sandbox_root_points_to_formal_root"
-    error = summary.get("error") or {}
+    error = _mapping_or_empty(summary.get("error"))
     assert error.get("protected_root") == "formal_trading_plan_root"
     assert not (tmp_path / "reports" / "trader_plans" / "subdir").exists()
 
@@ -882,7 +907,7 @@ def test_team_gate_long_window_compare_service_rejects_formal_accounting_sandbox
 
     assert summary.get("status") == "error"
     assert summary.get("reason") == "sandbox_root_points_to_formal_root"
-    error = summary.get("error") or {}
+    error = _mapping_or_empty(summary.get("error"))
     assert error.get("protected_root") == "formal_accounting_root"
     assert not (tmp_path / "runtime_data" / "accounting").exists()
 
@@ -960,11 +985,15 @@ def test_team_gate_long_window_compare_service_capability_profile_runs_fair25d_c
     assert plan_calls[0]["trader_types"] == ["opportunistic"]
     assert window_calls == ["2026-03-06"]
     assert default_modes == ["off"]
-    assert (((summary.get("results") or {}).get("execution_profile") or {}).get("profile_name") or "") == "capability_validation"
-    assert (((summary.get("results") or {}).get("diff") or {}).get("compare_mode") or "") == "fair25d_current_only"
-    assert (((summary.get("results") or {}).get("off") or {}).get("status") or "") == "skipped_compare_not_requested"
-    assert ((summary.get("results") or {}).get("decision") or "") == "observe_fair25d_current_only"
-    assert "fair25d 当前链路" in str((summary.get("results") or {}).get("summary_headline") or "")
+    results = _mapping_or_empty(summary.get("results"))
+    execution_profile = _mapping_or_empty(results.get("execution_profile"))
+    diff = _mapping_or_empty(results.get("diff"))
+    off = _mapping_or_empty(results.get("off"))
+    assert str(execution_profile.get("profile_name") or "") == "capability_validation"
+    assert str(diff.get("compare_mode") or "") == "fair25d_current_only"
+    assert str(off.get("status") or "") == "skipped_compare_not_requested"
+    assert str(results.get("decision") or "") == "observe_fair25d_current_only"
+    assert "fair25d 当前链路" in str(results.get("summary_headline") or "")
 
 
 def test_team_gate_long_window_compare_service_supports_summary_only_partial(tmp_path, monkeypatch) -> None:
@@ -997,8 +1026,10 @@ def test_team_gate_long_window_compare_service_supports_summary_only_partial(tmp
     final_summary_path = exp_root / "final_summary.json"
     assert final_summary_path.exists()
     assert summary.get("status") == "partial"
-    assert summary.get("inputs", {}).get("mode") == "summary_only"
-    partial = ((summary.get("results") or {}).get("summary_only") or {})
+    inputs = _mapping_or_empty(summary.get("inputs"))
+    assert inputs.get("mode") == "summary_only"
+    results = _mapping_or_empty(summary.get("results"))
+    partial = _mapping_or_empty(results.get("summary_only"))
     assert partial.get("stock_selection_snapshot_count") == 1
     assert partial.get("trader_plan_file_count") == 1
 
@@ -1133,17 +1164,22 @@ def test_team_gate_long_window_compare_service_supports_decision_fast(tmp_path, 
     final_summary_path = tmp_path / "sandbox" / "runtime_data" / "experiments" / "team_gate_apply_18m" / "final_summary.json"
     assert final_summary_path.exists()
     assert summary.get("status") == "decision_fast"
-    assert summary.get("inputs", {}).get("request_id") == "req_fast_1"
-    assert summary.get("inputs", {}).get("mode") == "decision_fast"
-    decision_fast = ((summary.get("results") or {}).get("decision_fast") or {})
+    inputs = _mapping_or_empty(summary.get("inputs"))
+    assert inputs.get("request_id") == "req_fast_1"
+    assert inputs.get("mode") == "decision_fast"
+    results = _mapping_or_empty(summary.get("results"))
+    decision_fast = _mapping_or_empty(results.get("decision_fast"))
     assert decision_fast.get("focus_trader") == "opportunistic"
     assert decision_fast.get("recommendation") == "continue_observe"
-    assert (((decision_fast.get("offline_eval_verify") or {}).get("business_readout") or {}).get("headline") or "") == "机会席位 在 60 交易日窗口内暂时跑赢 equal_weight"
-    assert (((decision_fast.get("phase25_by_trader") or {}).get("note")) or "") == "C2多窗=多窗口对照仍不足，但当前收益为正"
-    assert ((summary.get("results") or {}).get("summary_headline") or "") == "机会席位 当前可继续观察"
-    assert "C2多窗=多窗口对照仍不足，但当前收益为正" in str((summary.get("results") or {}).get("summary_note") or "")
-    assert ((summary.get("results") or {}).get("decision") or "") == "continue_observe"
-    promotion_compare = (summary.get("results") or {}).get("promotion_compare") or {}
+    offline_eval_verify = _mapping_or_empty(decision_fast.get("offline_eval_verify"))
+    business_readout = _mapping_or_empty(offline_eval_verify.get("business_readout"))
+    phase25_by_trader = _mapping_or_empty(decision_fast.get("phase25_by_trader"))
+    assert str(business_readout.get("headline") or "") == "机会席位 在 60 交易日窗口内暂时跑赢 equal_weight"
+    assert str(phase25_by_trader.get("note") or "") == "C2多窗=多窗口对照仍不足，但当前收益为正"
+    assert str(results.get("summary_headline") or "") == "机会席位 当前可继续观察"
+    assert "C2多窗=多窗口对照仍不足，但当前收益为正" in str(results.get("summary_note") or "")
+    assert str(results.get("decision") or "") == "continue_observe"
+    promotion_compare = _mapping_or_empty(results.get("promotion_compare"))
     assert promotion_compare.get("project_compare_positive_delta_windows") == 1
     assert promotion_compare.get("project_compare_positive_windows") == 1
 
@@ -1192,10 +1228,11 @@ def test_team_gate_long_window_compare_service_resume_backfills_request_identity
         request_preset="opportunistic_held_add_c2",
     )
 
-    assert summary.get("inputs", {}).get("request_id") == "req_resume_1"
-    assert summary.get("inputs", {}).get("request_source") == "cli:team_gate_long_window_compare:opportunistic_held_add_c2"
-    assert summary.get("inputs", {}).get("request_purpose") == "opportunistic_held_add_c2"
-    assert summary.get("inputs", {}).get("request_preset") == "opportunistic_held_add_c2"
+    inputs = _mapping_or_empty(summary.get("inputs"))
+    assert inputs.get("request_id") == "req_resume_1"
+    assert inputs.get("request_source") == "cli:team_gate_long_window_compare:opportunistic_held_add_c2"
+    assert inputs.get("request_purpose") == "opportunistic_held_add_c2"
+    assert inputs.get("request_preset") == "opportunistic_held_add_c2"
 
 
 def test_team_gate_long_window_compare_service_resume_reuses_completed_stage_progress(tmp_path, monkeypatch) -> None:
@@ -1312,6 +1349,11 @@ def test_team_gate_long_window_compare_service_resume_reuses_completed_stage_pro
     )
 
     assert summary.get("status") == "ok"
-    assert summary.get("results", {}).get("diff", {}).get("compare_mode") == "fair25d_current_only"
-    assert summary.get("progress", {}).get("replay_stock_selection_history", {}).get("reused_from_progress") is True
-    assert summary.get("progress", {}).get("generate_per_trader_plans", {}).get("reused_from_progress") is True
+    results = _mapping_or_empty(summary.get("results"))
+    diff = _mapping_or_empty(results.get("diff"))
+    progress = _mapping_or_empty(summary.get("progress"))
+    replay_progress = _mapping_or_empty(progress.get("replay_stock_selection_history"))
+    plan_progress = _mapping_or_empty(progress.get("generate_per_trader_plans"))
+    assert diff.get("compare_mode") == "fair25d_current_only"
+    assert replay_progress.get("reused_from_progress") is True
+    assert plan_progress.get("reused_from_progress") is True

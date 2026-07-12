@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, get_type_hints
 
@@ -24,6 +25,22 @@ from zservices.preflight.held_action_h3_independent_override_readiness_service i
     build_h3_small_scope_formal_apply_fixture_contract,
     generate_held_action_h3_independent_override_readiness,
 )
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _mapping_rows(value: object) -> list[Mapping[str, object]]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        return []
+    return [_mapping_or_empty(item) for item in value if isinstance(item, Mapping)]
+
+
+def _string_values(value: object) -> list[str]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        return []
+    return [str(item) for item in value]
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -155,7 +172,7 @@ def test_responsibility_handoff_admission_review_contract_is_typed() -> None:
 
 
 def test_h3_apply_candidate_dry_run_fixture_diff_passes_when_only_h3_candidate_changes() -> None:
-    baseline = {
+    baseline: dict[str, object] = {
         "orders": [],
         "positions": {"000001.SZ": {"qty": 100}},
         "signals": [
@@ -171,7 +188,7 @@ def test_h3_apply_candidate_dry_run_fixture_diff_passes_when_only_h3_candidate_c
             }
         ],
     }
-    candidate = {
+    candidate: dict[str, object] = {
         "orders": [],
         "positions": {"000001.SZ": {"qty": 100}},
         "signals": [
@@ -205,13 +222,15 @@ def test_h3_apply_candidate_dry_run_fixture_diff_passes_when_only_h3_candidate_c
     assert out["blockers"] == []
     assert out["protected_plan_deltas"] == []
     assert out["protected_signal_deltas"] == []
-    assert out["allowed_signal_deltas"][0]["field"] == "h3_apply_candidate"
+    allowed_signal_deltas = _mapping_rows(out.get("allowed_signal_deltas"))
+    assert allowed_signal_deltas
+    assert allowed_signal_deltas[0].get("field") == "h3_apply_candidate"
     assert out["profit_improvement_required"] is False
     assert out["long_compare_required"] is False
 
 
 def test_h3_behavior_delta_dry_run_fixture_diff_passes_without_protected_behavior_delta() -> None:
-    baseline = {
+    baseline: dict[str, object] = {
         "orders": [],
         "positions": {"000001.SZ": {"qty": 100}},
         "signals": [
@@ -227,7 +246,7 @@ def test_h3_behavior_delta_dry_run_fixture_diff_passes_without_protected_behavio
             }
         ],
     }
-    candidate = {
+    candidate: dict[str, object] = {
         "orders": [],
         "positions": {"000001.SZ": {"qty": 100}},
         "signals": [
@@ -265,15 +284,16 @@ def test_h3_behavior_delta_dry_run_fixture_diff_passes_without_protected_behavio
     assert out["blockers"] == []
     assert out["protected_plan_deltas"] == []
     assert out["protected_signal_deltas"] == []
-    assert {row["field"] for row in out["allowed_signal_deltas"]} == {
+    allowed_signal_deltas = _mapping_rows(out.get("allowed_signal_deltas"))
+    assert {row.get("field") for row in allowed_signal_deltas} == {
         "h3_candidate_held_action",
         "h3_held_behavior_delta_dry_run",
     }
-    assert "h3_held_behavior_delta_dry_run" in out["allowed_signal_fields"]
+    assert "h3_held_behavior_delta_dry_run" in _string_values(out.get("allowed_signal_fields"))
 
 
 def test_h3_apply_candidate_dry_run_fixture_diff_blocks_protected_signal_and_order_changes() -> None:
-    baseline = {
+    baseline: dict[str, object] = {
         "orders": [],
         "positions": {},
         "signals": [
@@ -287,7 +307,7 @@ def test_h3_apply_candidate_dry_run_fixture_diff_blocks_protected_signal_and_ord
             }
         ],
     }
-    candidate = {
+    candidate: dict[str, object] = {
         "orders": [{"symbol": "000002.SZ", "side": "sell"}],
         "positions": {},
         "signals": [
@@ -309,17 +329,21 @@ def test_h3_apply_candidate_dry_run_fixture_diff_blocks_protected_signal_and_ord
     )
 
     assert out["status"] == "blocked_h3_apply_candidate_dry_run"
-    assert "orders_or_positions_changed" in out["blockers"]
-    assert "protected_signal_fields_changed" in out["blockers"]
-    assert "h3_candidate_outside_held_action_family" in out["blockers"]
-    assert out["protected_plan_deltas"][0]["field"] == "orders"
-    assert out["protected_signal_deltas"][0]["field"] == "target_position"
-    assert out["candidate_scope_violations"][0]["value"] == "buy"
+    blockers = _string_values(out.get("blockers"))
+    protected_plan_deltas = _mapping_rows(out.get("protected_plan_deltas"))
+    protected_signal_deltas = _mapping_rows(out.get("protected_signal_deltas"))
+    candidate_scope_violations = _mapping_rows(out.get("candidate_scope_violations"))
+    assert "orders_or_positions_changed" in blockers
+    assert "protected_signal_fields_changed" in blockers
+    assert "h3_candidate_outside_held_action_family" in blockers
+    assert protected_plan_deltas and protected_plan_deltas[0].get("field") == "orders"
+    assert protected_signal_deltas and protected_signal_deltas[0].get("field") == "target_position"
+    assert candidate_scope_violations and candidate_scope_violations[0].get("value") == "buy"
     assert out["formal_apply_allowed"] is False
 
 
 def test_h3_small_scope_formal_apply_fixture_contract_explains_single_signal_delta() -> None:
-    baseline = {
+    baseline: dict[str, object] = {
         "orders": [],
         "positions": {"000001.SZ": {"qty": 100, "target_position": 0.5}},
         "signals": [
@@ -343,7 +367,7 @@ def test_h3_small_scope_formal_apply_fixture_contract_explains_single_signal_del
         "action_space": "incumbent",
         "training_label": "keep",
     }
-    candidate = {
+    candidate: dict[str, object] = {
         "orders": [{"symbol": "000001.SZ", "side": "sell", "target_position": 0.3}],
         "positions": {"000001.SZ": {"qty": 100, "target_position": 0.3}},
         "h3_small_scope_formal_apply_contract": {
@@ -399,19 +423,20 @@ def test_h3_small_scope_formal_apply_fixture_contract_explains_single_signal_del
     assert out["blockers"] == []
     assert out["unexplained_behavior_deltas"] == []
     assert out["forbidden_deltas"] == []
-    assert {row["field"] for row in out["explained_behavior_deltas"]} >= {
+    explained_behavior_deltas = _mapping_rows(out.get("explained_behavior_deltas"))
+    assert {row.get("field") for row in explained_behavior_deltas} >= {
         "orders",
         "positions",
         "target_position",
         "action_hint",
     }
-    assert "training_label" in out["forbidden_fields"]
+    assert "training_label" in _string_values(out.get("forbidden_fields"))
     assert out["profit_improvement_required"] is False
-    assert "h3_formal_apply_allowed" in out["must_not_read_as"]
+    assert "h3_formal_apply_allowed" in _string_values(out.get("must_not_read_as"))
 
 
 def test_h3_small_scope_formal_apply_fixture_contract_blocks_unexplained_or_training_delta() -> None:
-    baseline = {
+    baseline: dict[str, object] = {
         "orders": [],
         "positions": {},
         "signals": [
@@ -426,7 +451,7 @@ def test_h3_small_scope_formal_apply_fixture_contract_blocks_unexplained_or_trai
         ],
         "training_label": "keep",
     }
-    candidate = {
+    candidate: dict[str, object] = {
         "orders": [],
         "positions": {},
         "signals": [
@@ -448,10 +473,12 @@ def test_h3_small_scope_formal_apply_fixture_contract_blocks_unexplained_or_trai
     )
 
     assert out["status"] == "blocked_h3_small_scope_formal_apply_fixture_contract"
-    assert "unexplained_behavior_deltas" in out["blockers"]
-    assert "forbidden_reward_observation_action_space_training_or_serving_delta" in out["blockers"]
+    blockers = _string_values(out.get("blockers"))
+    assert "unexplained_behavior_deltas" in blockers
+    assert "forbidden_reward_observation_action_space_training_or_serving_delta" in blockers
     assert out["formal_apply_allowed"] is False
-    assert out["forbidden_deltas"][0]["field"] == "training_label"
+    forbidden_deltas = _mapping_rows(out.get("forbidden_deltas"))
+    assert forbidden_deltas and forbidden_deltas[0].get("field") == "training_label"
 
 
 def test_h3_apply_candidate_real_plan_cache_diff_annotates_existing_held_position(tmp_path: Path) -> None:
@@ -486,7 +513,8 @@ def test_h3_apply_candidate_real_plan_cache_diff_annotates_existing_held_positio
     assert out["fixture_source"] == "real_plan_cache_candidate_annotation_only"
     assert out["protected_plan_deltas"] == []
     assert out["protected_signal_deltas"] == []
-    assert out["allowed_signal_deltas"][0]["field"] == "h3_apply_candidate"
+    allowed_signal_deltas = _mapping_rows(out.get("allowed_signal_deltas"))
+    assert allowed_signal_deltas and allowed_signal_deltas[0].get("field") == "h3_apply_candidate"
     assert out["formal_apply_allowed"] is False
 
 
@@ -566,12 +594,12 @@ def test_h3_single_signal_formal_apply_real_plan_cache_probe_explains_one_stable
     assert out["blockers"] == []
     assert out["forbidden_deltas"] == []
     assert out["unexplained_behavior_deltas"] == []
-    changed_fields = {str(row.get("field") or "") for row in out["explained_behavior_deltas"]}
+    changed_fields = {str(row.get("field") or "") for row in _mapping_rows(out.get("explained_behavior_deltas"))}
     assert {"seat_action_mode", "signal_action", "action_hint", "target_position", "target_pct", "projection"} <= changed_fields
     assert out["runtime_apply_enabled"] is False
     assert out["formal_apply_allowed"] is False
     assert out["profit_improvement_required"] is False
-    assert "default_h3_formal_apply_enabled" in out["must_not_read_as"]
+    assert "default_h3_formal_apply_enabled" in _string_values(out.get("must_not_read_as"))
 
 
 def test_h3_single_signal_formal_apply_real_plan_cache_probe_scan_passes_three_valid_samples(
@@ -635,7 +663,7 @@ def test_h3_single_signal_formal_apply_real_plan_cache_probe_scan_passes_three_v
     assert out["runtime_apply_enabled"] is False
     assert out["formal_apply_allowed"] is False
     assert out["profit_improvement_required"] is False
-    assert "default_h3_formal_apply_enabled" in out["must_not_read_as"]
+    assert "default_h3_formal_apply_enabled" in _string_values(out.get("must_not_read_as"))
 
 
 def test_h3_apply_candidate_real_plan_cache_diff_scan_passes_three_valid_samples(tmp_path: Path) -> None:
@@ -736,7 +764,8 @@ def test_h3_apply_candidate_real_plan_cache_diff_scan_passes_three_final_only_sa
     assert out["status"] == "passed_h3_real_plan_cache_diff_scan_scope_check"
     assert out["available_plan_file_count"] == 3
     assert out["valid_sample_count"] == 3
-    assert out["selected_plan_paths"][0].endswith("/2026-04-27/trading_plan_final.json")
+    selected_plan_paths = _string_values(out.get("selected_plan_paths"))
+    assert selected_plan_paths and selected_plan_paths[0].endswith("/2026-04-27/trading_plan_final.json")
     assert out["selected_h3_candidate_actions"] == ["held_exit", "held_reduce", "held_add"]
     assert out["protected_plan_delta_count"] == 0
     assert out["protected_signal_delta_count"] == 0
@@ -780,7 +809,7 @@ def test_h3_apply_candidate_real_plan_cache_diff_scan_blocks_when_valid_samples_
 
     assert out["status"] == "blocked_h3_real_plan_cache_diff_scan"
     assert out["valid_sample_count"] == 1
-    assert "insufficient_valid_plan_cache_samples" in out["blockers"]
+    assert "insufficient_valid_plan_cache_samples" in _string_values(out.get("blockers"))
     assert out["formal_apply_allowed"] is False
 
 
@@ -893,21 +922,26 @@ def test_generate_h3_readiness_freezes_global_enable_and_keeps_four_traders(tmp_
     assert out["default_rl_feedback_allowed"] is False
     assert out["formal_rl_feedback_allowed"] is False
     assert out["allowed_rl_research_mode"] == "auxiliary_context_experiment"
-    assert set(out["forbidden_rl_feedback_surfaces"]) == {"reward", "observation", "training_label", "serving"}
+    out_payload = _mapping_or_empty(out)
+    assert set(_string_values(out_payload.get("forbidden_rl_feedback_surfaces"))) == {"reward", "observation", "training_label", "serving"}
     assert out["global_h3_enable_allowed"] is False
     assert out["formal_apply_allowed"] is False
     assert out["behavior_changed"] is False
     assert out["formal_holding_decision_override"] is False
     assert out["all_trader_enable_policy"] == "all_or_none"
-    assert set(out["by_trader"]) == {"stable", "trend", "opportunistic", "explorer"}
-    assert out["shared_feature_cols"] == ["confidence_0_1", "return_5d"]
-    assert out["independent_feature_cols_by_trader"]["trend"] == ["trend_extra"]
-    assert out["h3_candidate_by_trader"]["stable"] is False
-    assert "h3_compare_not_ready" in out["readiness_block_reason_by_trader"]["stable"]
-    assert "no_held_actions_in_window" in out["readiness_block_reason_by_trader"]["opportunistic"]
-    assert "promotion_recommendation_blocked" in out["global_blockers"]
-    dry_run = out["apply_candidate_dry_run_fixture_diff"]
-    assert dry_run["status"] == "passed_h3_apply_candidate_dry_run_scope_check"
+    by_trader = _mapping_or_empty(out_payload.get("by_trader"))
+    independent_feature_cols = _mapping_or_empty(out_payload.get("independent_feature_cols_by_trader"))
+    h3_candidate_by_trader = _mapping_or_empty(out_payload.get("h3_candidate_by_trader"))
+    readiness_blocks = _mapping_or_empty(out_payload.get("readiness_block_reason_by_trader"))
+    dry_run = _mapping_or_empty(out_payload.get("apply_candidate_dry_run_fixture_diff"))
+    assert set(by_trader) == {"stable", "trend", "opportunistic", "explorer"}
+    assert out_payload.get("shared_feature_cols") == ["confidence_0_1", "return_5d"]
+    assert independent_feature_cols.get("trend") == ["trend_extra"]
+    assert h3_candidate_by_trader.get("stable") is False
+    assert "h3_compare_not_ready" in _string_values(readiness_blocks.get("stable"))
+    assert "no_held_actions_in_window" in _string_values(readiness_blocks.get("opportunistic"))
+    assert "promotion_recommendation_blocked" in _string_values(out_payload.get("global_blockers"))
+    assert dry_run.get("status") == "passed_h3_apply_candidate_dry_run_scope_check"
 
 
 def test_h3_probe_scan_ignores_pre_epoch_formal_history(tmp_path: Path) -> None:
@@ -988,7 +1022,8 @@ def test_h3_probe_scan_ignores_pre_epoch_formal_history(tmp_path: Path) -> None:
     assert out["forbidden_delta_count"] == 0
     assert out["unexplained_behavior_delta_count"] == 0
     assert out["multi_signal_change_count"] == 0
-    assert out["selected_plan_paths"][0].endswith("/2026-06-18/trading_plan_final.json")
+    selected_plan_paths = _string_values(out.get("selected_plan_paths"))
+    assert selected_plan_paths and selected_plan_paths[0].endswith("/2026-06-18/trading_plan_final.json")
     assert out["selected_current_held_actions"] == ["held_reduce"]
     assert out["selected_h3_candidate_actions"] == ["held_exit"]
     assert out["formal_apply_allowed"] is False
@@ -1021,5 +1056,8 @@ def test_build_h3_readiness_summary_is_compact_and_defaults_missing() -> None:
     assert out["default_rl_feedback_allowed"] is False
     assert out["global_h3_enable_allowed"] is False
     assert out["shared_feature_count"] == 2
-    assert out["by_trader"]["stable"]["sample_count"] == 2
-    assert out["by_trader"]["trend"]["readiness_status"] == "missing"
+    by_trader = _mapping_or_empty(out.get("by_trader"))
+    stable = _mapping_or_empty(by_trader.get("stable"))
+    trend = _mapping_or_empty(by_trader.get("trend"))
+    assert stable.get("sample_count") == 2
+    assert trend.get("readiness_status") == "missing"

@@ -22,6 +22,14 @@ def _as_float(value: object, default: float = 0.0) -> float:
     return float(value)
 
 
+def _as_dict(value: object) -> dict[str, object]:
+    return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
+
+
+def _as_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 class _DummyCfg:
     max_position_size = 0.1
     target_gross_exposure = 1.0
@@ -79,14 +87,15 @@ def test_trading_policy_exposure_score_curve_must_not_rewrite_formal_targets() -
         policy_config_override=policy_config,
     )
 
-    total_target = sum(float(row.get("target_position") or 0.0) for row in out.values())
-    curve = ((diag.get("budgets") or {}).get("exposure_entry_score_curve") or {})
+    total_target = sum(_as_float(_as_dict(row).get("target_position")) for row in out.values())
+    budgets = _as_dict(diag.get("budgets"))
+    curve = _as_dict(budgets.get("exposure_entry_score_curve"))
 
     assert curve.get("status") == "diagnostic_only"
     assert curve.get("reason") == "formal_behavior_retired"
     assert curve.get("used_for_behavior") is False
     assert curve.get("no_behavior_change") is True
-    assert float(curve.get("blocked_buy_delta") or 0.0) > 0.0
+    assert _as_float(curve.get("blocked_buy_delta")) > 0.0
     assert 0.89 <= total_target <= 0.9000001
 
 
@@ -134,11 +143,15 @@ def test_trading_policy_must_respect_explicit_zero_target_without_re_growing_hol
         policy_config_override=policy_config,
     )
 
-    turnover = ((diag.get("effects") or {}).get("turnover_estimated") or {})
-    aaa_target = (out.get("AAA") or {}).get("target_position")
+    effects = _as_dict(diag.get("effects"))
+    turnover = _as_dict(effects.get("turnover_estimated"))
+    aaa_signal = _as_dict(out.get("AAA"))
+    bbb_signal = _as_dict(out.get("BBB"))
+    ddd_signal = _as_dict(out.get("DDD"))
+    aaa_target = aaa_signal.get("target_position")
     assert _as_float(aaa_target, 1.0) == 0.0
-    assert _as_float((out.get("BBB") or {}).get("target_position")) > 0.0
-    assert _as_float((out.get("DDD") or {}).get("target_position")) > 0.0
+    assert _as_float(bbb_signal.get("target_position")) > 0.0
+    assert _as_float(ddd_signal.get("target_position")) > 0.0
     assert _as_float(turnover.get("sell_forced")) >= 0.39
 
 
@@ -189,14 +202,16 @@ def test_trading_policy_explicit_sell_action_with_stale_positive_target_must_kee
         policy_config_override=policy_config,
     )
 
-    turnover = ((diag.get("effects") or {}).get("turnover_estimated") or {})
-    aaa_target = (out.get("AAA") or {}).get("target_position")
+    effects = _as_dict(diag.get("effects"))
+    turnover = _as_dict(effects.get("turnover_estimated"))
+    aaa_signal = _as_dict(out.get("AAA"))
+    aaa_target = aaa_signal.get("target_position")
     assert aaa_target is not None
-    assert float(aaa_target) == 0.0
-    assert str((out.get("AAA") or {}).get("policy_scope") or "") != "global"
-    assert str((out.get("AAA") or {}).get("override_reason") or "") == ""
-    assert ((diag.get("effects") or {}).get("carry_forward_without_exit_signal_symbols") or []) == []
-    assert float(turnover.get("sell_forced") or 0.0) >= 0.39
+    assert _as_float(aaa_target) == 0.0
+    assert str(aaa_signal.get("policy_scope") or "") != "global"
+    assert str(aaa_signal.get("override_reason") or "") == ""
+    assert _as_list(effects.get("carry_forward_without_exit_signal_symbols")) == []
+    assert _as_float(turnover.get("sell_forced")) >= 0.39
 
 
 def test_trading_policy_reserve_release_must_not_raise_formal_target_exposure() -> None:
@@ -242,15 +257,16 @@ def test_trading_policy_reserve_release_must_not_raise_formal_target_exposure() 
         policy_config_override=policy_config,
     )
 
-    total_target = sum(float(row.get("target_position") or 0.0) for row in out.values())
-    reserve_release = ((diag.get("budgets") or {}).get("reserve_release") or {})
+    total_target = sum(_as_float(_as_dict(row).get("target_position")) for row in out.values())
+    budgets = _as_dict(diag.get("budgets"))
+    reserve_release = _as_dict(budgets.get("reserve_release"))
 
     assert reserve_release.get("status") == "diagnostic_only"
     assert reserve_release.get("reason") == "formal_behavior_retired"
     assert reserve_release.get("used_for_behavior") is False
     assert reserve_release.get("no_behavior_change") is True
-    assert float(reserve_release.get("extra_gross_exposure_candidate") or 0.0) > 0.0
-    assert float((diag.get("budgets") or {}).get("target_gross_exposure_after_policy_cash") or 0.0) == 0.9
+    assert _as_float(reserve_release.get("extra_gross_exposure_candidate")) > 0.0
+    assert _as_float(budgets.get("target_gross_exposure_after_policy_cash")) == 0.9
     assert 0.89 <= total_target <= 0.9000001
 
 
@@ -301,12 +317,14 @@ def test_trading_policy_gross_exposure_cap_must_not_pick_symbols_by_score() -> N
         },
     )
 
-    strategy = ((diag.get("budgets") or {}).get("gross_exposure_cap_strategy") or {})
+    strategy = _as_dict(_as_dict(diag.get("budgets")).get("gross_exposure_cap_strategy"))
+    aaa_signal = _as_dict(out.get("AAA"))
+    bbb_signal = _as_dict(out.get("BBB"))
     assert strategy.get("mode") == "proportional_buy_delta_compress"
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.25) < 1e-9
-    assert abs(float((out.get("BBB") or {}).get("target_position") or 0.0) - 0.25) < 1e-9
-    assert str((out.get("AAA") or {}).get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
-    assert str((out.get("BBB") or {}).get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
+    assert abs(_as_float(aaa_signal.get("target_position")) - 0.25) < 1e-9
+    assert abs(_as_float(bbb_signal.get("target_position")) - 0.25) < 1e-9
+    assert str(aaa_signal.get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
+    assert str(bbb_signal.get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
 
 
 def test_trading_policy_entry_threshold_must_not_zero_new_buys_in_formal_behavior() -> None:
@@ -341,10 +359,12 @@ def test_trading_policy_entry_threshold_must_not_zero_new_buys_in_formal_behavio
         policy_config_override=policy_config,
     )
 
-    threshold_diag = ((diag.get("thresholds") or {}).get("entry_threshold_behavior") or {})
+    threshold_diag = _as_dict(_as_dict(diag.get("thresholds")).get("entry_threshold_behavior"))
+    aaa_signal = _as_dict(out.get("AAA"))
+    bbb_signal = _as_dict(out.get("BBB"))
 
-    assert float((out.get("AAA") or {}).get("target_position") or 0.0) > 0.0
-    assert float((out.get("BBB") or {}).get("target_position") or 0.0) > 0.0
+    assert _as_float(aaa_signal.get("target_position")) > 0.0
+    assert _as_float(bbb_signal.get("target_position")) > 0.0
     assert threshold_diag.get("status") == "diagnostic_only"
     assert threshold_diag.get("reason") == "formal_behavior_retired"
     assert threshold_diag.get("used_for_behavior") is False
@@ -391,8 +411,9 @@ def test_trading_policy_take_profit_ladder_must_not_reduce_held_winners_in_forma
         policy_config_override=policy_config,
     )
 
-    take_profit_diag = ((diag.get("thresholds") or {}).get("take_profit_ladder_behavior") or {})
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.6) < 1e-9
+    take_profit_diag = _as_dict(_as_dict(diag.get("thresholds")).get("take_profit_ladder_behavior"))
+    aaa_signal = _as_dict(out.get("AAA"))
+    assert abs(_as_float(aaa_signal.get("target_position")) - 0.6) < 1e-9
     assert take_profit_diag.get("status") == "diagnostic_only"
     assert take_profit_diag.get("reason") == "formal_behavior_retired"
     assert take_profit_diag.get("used_for_behavior") is False
@@ -454,10 +475,12 @@ def test_trading_policy_carry_forward_must_not_crowd_out_explicit_new_raw_target
         },
     )
 
-    strategy = ((diag.get("budgets") or {}).get("gross_exposure_cap_strategy") or {})
+    strategy = _as_dict(_as_dict(diag.get("budgets")).get("gross_exposure_cap_strategy"))
+    ddd_signal = _as_dict(out.get("DDD"))
+    aaa_signal = _as_dict(out.get("AAA"))
     assert strategy.get("mode") == "explicit_targets_first_drop_soft_carry_forward"
-    assert abs(float((out.get("DDD") or {}).get("target_position") or 0.0) - 0.3) < 1e-9
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.0) < 1e-9
+    assert abs(_as_float(ddd_signal.get("target_position")) - 0.3) < 1e-9
+    assert abs(_as_float(aaa_signal.get("target_position")) - 0.0) < 1e-9
 
 
 def test_position_sizing_successor_target_must_not_replace_formal_baseline_target() -> None:
@@ -494,11 +517,12 @@ def test_position_sizing_successor_target_must_not_replace_formal_baseline_targe
         apply_mode_requested="enforce",
     )
 
-    row = (diag.get("per_symbol") or {}).get("AAA") or {}
-    successor_behavior = row.get("learning_intent_successor_target_behavior") or {}
-    formal_boundary = (diag.get("formal_boundary") or {})
+    row = _as_dict(_as_dict(diag.get("per_symbol")).get("AAA"))
+    successor_behavior = _as_dict(row.get("learning_intent_successor_target_behavior"))
+    formal_boundary = _as_dict(diag.get("formal_boundary"))
+    aaa_signal = _as_dict(out.get("AAA"))
 
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.10) < 1e-9
+    assert abs(_as_float(aaa_signal.get("target_position")) - 0.10) < 1e-9
     assert formal_boundary.get("target_owner_effective") == "upstream_target_position"
     assert formal_boundary.get("behavior_scope_effective") == "cap_shrink_fail_closed_only"
     assert formal_boundary.get("candidate_behavior_allowed") is False
@@ -508,7 +532,7 @@ def test_position_sizing_successor_target_must_not_replace_formal_baseline_targe
     assert successor_behavior.get("used_for_behavior") is False
     assert successor_behavior.get("no_behavior_change") is True
     assert row.get("formal_target_owner_effective") == "upstream_target_position"
-    assert "candidate_target_raise_retired_formal_behavior" in (row.get("reasons") or [])
+    assert "candidate_target_raise_retired_formal_behavior" in _as_list(row.get("reasons"))
 
 
 def test_position_sizing_bayes_kelly_must_not_amplify_formal_baseline_target() -> None:
@@ -562,13 +586,14 @@ def test_position_sizing_bayes_kelly_must_not_amplify_formal_baseline_target() -
         posterior_evidence=posterior,
     )
 
-    row = (diag.get("per_symbol") or {}).get("AAA") or {}
-    formal_boundary = (diag.get("formal_boundary") or {})
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.10) < 1e-9
+    row = _as_dict(_as_dict(diag.get("per_symbol")).get("AAA"))
+    formal_boundary = _as_dict(diag.get("formal_boundary"))
+    aaa_signal = _as_dict(out.get("AAA"))
+    assert abs(_as_float(aaa_signal.get("target_position")) - 0.10) < 1e-9
     assert formal_boundary.get("target_owner_effective") == "upstream_target_position"
     assert formal_boundary.get("posterior_scale_up_retired") is True
-    assert abs(float(row.get("posterior_scale") or 0.0) - 1.05) < 1e-9
-    assert "boost_by_high_posterior_candidate_retired" in (row.get("reasons") or [])
+    assert abs(_as_float(row.get("posterior_scale")) - 1.05) < 1e-9
+    assert "boost_by_high_posterior_candidate_retired" in _as_list(row.get("reasons"))
 
 
 def test_position_sizing_bayes_candidate_mode_must_not_enter_formal_mainline_without_override() -> None:
@@ -619,12 +644,13 @@ def test_position_sizing_bayes_candidate_mode_must_not_enter_formal_mainline_wit
         posterior_evidence=posterior,
     )
 
-    formal_boundary = (diag.get("formal_boundary") or {})
-    bayes_gate = (diag.get("bayes_gate") or {})
+    formal_boundary = _as_dict(diag.get("formal_boundary"))
+    bayes_gate = _as_dict(diag.get("bayes_gate"))
+    aaa_signal = _as_dict(out.get("AAA"))
     assert str(diag.get("mode_effective") or "") == "bayes_kelly"
     assert str(diag.get("status") or "") == "blocked"
     assert "candidate_mode_blocked_formal_mainline_no_synthetic_result" in str(diag.get("reason") or "")
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.10) < 1e-9
+    assert abs(_as_float(aaa_signal.get("target_position")) - 0.10) < 1e-9
     assert formal_boundary.get("candidate_behavior_allowed") is False
     assert formal_boundary.get("candidate_mode_blocked") is True
     assert formal_boundary.get("candidate_mode_requested") == "bayes_kelly"
@@ -671,8 +697,9 @@ def test_position_sizing_market_regime_4state_candidate_must_not_enter_formal_ma
         apply_mode_requested="enforce",
     )
 
-    formal_boundary = (diag.get("formal_boundary") or {})
-    row = ((diag.get("per_symbol") or {}).get("AAA") or {})
+    formal_boundary = _as_dict(diag.get("formal_boundary"))
+    row = _as_dict(_as_dict(diag.get("per_symbol")).get("AAA"))
+    aaa_signal = _as_dict(out.get("AAA"))
     assert diag.get("mode_effective") == "market_regime_position_overlay_4state_candidate_v1"
     assert diag.get("status") == "blocked"
     assert (
@@ -683,7 +710,7 @@ def test_position_sizing_market_regime_4state_candidate_must_not_enter_formal_ma
     assert formal_boundary.get("candidate_mode_requested") == "market_regime_position_overlay_4state_candidate_v1"
     assert formal_boundary.get("candidate_mode_blocked") is True
     assert formal_boundary.get("candidate_mode_blocked_output_policy") == "return_original_signals"
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.12) < 1e-9
+    assert abs(_as_float(aaa_signal.get("target_position")) - 0.12) < 1e-9
     assert row == {}
 
 
@@ -723,7 +750,7 @@ def test_rebalance_scheduler_successor_candidate_must_not_enter_formal_mainline_
         max_trade_fraction_per_day=0.5,
     )
 
-    row = ((diag.get("per_symbol") or {}).get("AAA") or {})
+    row = _as_dict(_as_dict(diag.get("per_symbol")).get("AAA"))
     assert diag.get("mode_requested") == "learning_intent_successor_v1"
     assert diag.get("mode_effective") == "learning_intent_successor_v1"
     assert diag.get("apply_mode_effective") == "shadow"

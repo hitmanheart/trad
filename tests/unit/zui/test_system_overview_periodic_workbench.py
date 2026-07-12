@@ -1,10 +1,12 @@
 import ast
 from pathlib import Path
-from typing import SupportsFloat, SupportsIndex
+from typing import SupportsFloat, SupportsIndex, TypeGuard
 
 import zui.pages.system_overview_page as page
 from tests.fixtures.common import JsonFileWriter
 from zui.pages.system_overview_page_sections import (
+    _StreamlitContext,
+    _StreamlitSessionState,
     render_background_service_status_section,
     render_cognitive_review_summary_section,
     render_evidence_progress_and_governance_section,
@@ -21,6 +23,17 @@ def _format_metric_float(value: object) -> str:
     if isinstance(value, (str, bytes, SupportsFloat, SupportsIndex)):
         return f"{float(value):.2f}"
     raise TypeError(f"unsupported metric value: {value!r}")
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _assert_summary_contains(row: dict[str, object], *expected_fragments: str) -> None:
+    summary = row["last_result_summary"]
+    assert isinstance(summary, str)
+    for fragment in expected_fragments:
+        assert fragment in summary
 
 
 def test_system_overview_redis_readout_cache_import_stays_top_level() -> None:
@@ -72,37 +85,53 @@ def test_system_overview_retired_zero_consumer_helpers_stay_removed() -> None:
 
 
 class _DummyBlock:
-    def __enter__(self):  # noqa: ANN204
+    def __enter__(self) -> object:
         return self
 
-    def __exit__(self, exc_type, exc, tb):  # noqa: ANN001, ANN204
+    def __exit__(self, exc_type: object, exc: object, tb: object) -> object:
         return False
 
 
+class _DummySessionState(_StreamlitSessionState):
+    def __init__(self) -> None:
+        self.current_page: object = None
+
+    def get(self, key: str, default: object = None) -> object:
+        return default
+
+
 class _DummyStreamlit:
-    def subheader(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+    def subheader(self, *args: object, **kwargs: object) -> object:
         return None
 
-    def caption(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+    def caption(self, *args: object, **kwargs: object) -> object:
         return None
 
-    def info(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+    def info(self, *args: object, **kwargs: object) -> object:
         return None
 
-    def markdown(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+    def markdown(self, *args: object, **kwargs: object) -> object:
         return None
 
-    def dataframe(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+    def dataframe(self, *args: object, **kwargs: object) -> object:
         return None
 
-    def divider(self) -> None:
+    def divider(self, *args: object, **kwargs: object) -> object:
         return None
 
-    def metric(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
+    def metric(self, *args: object, **kwargs: object) -> object:
         return None
 
-    def columns(self, count: int):  # noqa: ANN201
-        return [_DummyBlock() for _ in range(count)]
+    def columns(self, *args: object, **kwargs: object) -> list[_StreamlitContext]:
+        count = 1
+        if args:
+            requested = args[0]
+            if isinstance(requested, int):
+                count = requested
+            elif isinstance(requested, (list, tuple)):
+                count = len(requested)
+        contexts: list[_StreamlitContext] = [_DummyBlock() for _ in range(count)]
+        return contexts
 
 
 class _RecordingStreamlit(_DummyStreamlit):
@@ -113,7 +142,7 @@ class _RecordingStreamlit(_DummyStreamlit):
         self.metrics: list[tuple[str, str]] = []
         self.codes: list[str] = []
         self.json_values: list[object] = []
-        self.session_state: dict[str, object] = {}
+        self.session_state: _StreamlitSessionState = _DummySessionState()
         self.subheaders: list[str] = []
         self.tables: list[object] = []
         self.warnings: list[str] = []
@@ -157,7 +186,7 @@ class _RecordingStreamlit(_DummyStreamlit):
     def table(self, *args, **kwargs) -> None:  # noqa: ANN002, ANN003
         self.tables.append(args[0] if args else None)
 
-    def rerun(self) -> None:
+    def rerun(self, *args: object, **kwargs: object) -> object:
         return None
 
 
@@ -678,7 +707,7 @@ def test_background_service_status_section_shows_raw_orchestration_when_no_servi
 
 def test_trading_plan_offline_eval_section_uses_injected_team_readout_extractor() -> None:
     fake_st = _RecordingStreamlit()
-    payload = {
+    payload: dict[str, object] = {
         "generated_at": "2026-06-25T16:00:00Z",
         "window_end": "2026-06-25",
         "results": {},
@@ -722,7 +751,9 @@ def test_load_latest_rl_high_budget_training_report_prefers_non_dry_run(tmp_path
 
     assert out is not None
     assert out["batch_id"] == "formal_1"
-    assert out["_report_path"].endswith("runtime_data/tmp/rl_high_budget_training/formal.json")
+    report_path = out["_report_path"]
+    assert isinstance(report_path, str)
+    assert report_path.endswith("runtime_data/tmp/rl_high_budget_training/formal.json")
 
 
 def test_load_latest_trader_rl_training_entries_marks_history_only_schema(
@@ -748,9 +779,13 @@ def test_load_latest_trader_rl_training_entries_marks_history_only_schema(
 
     out = page._load_latest_trader_rl_training_entries()
 
-    assert out["stable"]["metadata"]["observation_schema_version"] == "d1_observation_v5"
-    assert out["stable"]["metadata"]["observation_schema_lifecycle"] == "history_only"
-    assert out["stable"]["metadata"]["observation_schema_history_only"] is True
+    stable_entry = out["stable"]
+    assert _is_json_dict(stable_entry)
+    metadata = stable_entry["metadata"]
+    assert _is_json_dict(metadata)
+    assert metadata["observation_schema_version"] == "d1_observation_v5"
+    assert metadata["observation_schema_lifecycle"] == "history_only"
+    assert metadata["observation_schema_history_only"] is True
 
 
 def test_load_latest_rl_high_budget_training_report_prefers_successful_formal_over_failed_formal(tmp_path, monkeypatch) -> None:
@@ -864,8 +899,7 @@ def test_build_periodic_workbench_rows_includes_manual_compat_progress(monkeypat
     assert manual_compat["last_status"] == "running"
     assert manual_compat["progress_pct"] == "75.0%"
     assert manual_compat["eta"] == "1h 30m"
-    assert "stable" in manual_compat["last_result_summary"]
-    assert "0.000910" in manual_compat["last_result_summary"]
+    _assert_summary_contains(manual_compat, "stable", "0.000910")
 
 
 def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypatch) -> None:
@@ -909,7 +943,7 @@ def test_build_periodic_workbench_rows_overlays_active_formal_training(monkeypat
     assert formal["last_started_at"] == "2026-03-22T01:00:00Z"
     assert formal["progress_pct"] == "50.0%"
     assert formal["eta"] == "1h 0m"
-    assert "对象=stable,trend" in formal["last_result_summary"]
+    _assert_summary_contains(formal, "对象=stable,trend")
     assert formal["artifact_path"] == "runtime_data/tmp/active_training_tasks.json"
 
 
@@ -948,7 +982,7 @@ def test_build_periodic_workbench_rows_maps_legacy_high_budget_active_task_to_ma
     assert manual_compat["last_status"] == "running"
     assert manual_compat["progress_pct"] == "33.3%"
     assert manual_compat["eta"] == "15m"
-    assert "对象=explorer" in manual_compat["last_result_summary"]
+    _assert_summary_contains(manual_compat, "对象=explorer")
     assert manual_compat["artifact_path"] == "runtime_data/tmp/rl_high_budget_training_progress_last.json"
 
 
@@ -1003,12 +1037,14 @@ def test_build_periodic_workbench_rows_surfaces_market_and_sector_env_status(mon
 
     market_env = next(row for row in rows if row["job_key"] == "market_env_training")
     sector_env = next(row for row in rows if row["job_key"] == "sector_env_training")
-    assert "active_model=market_env_active_v2" in market_env["last_result_summary"]
-    assert "facts_latest=2026-03-22" in market_env["last_result_summary"]
-    assert "profile=index_core_v2/12维" in market_env["last_result_summary"]
+    _assert_summary_contains(
+        market_env,
+        "active_model=market_env_active_v2",
+        "facts_latest=2026-03-22",
+        "profile=index_core_v2/12维",
+    )
     assert market_env["artifact_path"] == "runtime_data/market_env_daily_facts_last.json"
-    assert "calibration_ready=True" in sector_env["last_result_summary"]
-    assert "model=sector_env_active_v3" in sector_env["last_result_summary"]
+    _assert_summary_contains(sector_env, "calibration_ready=True", "model=sector_env_active_v3")
     assert sector_env["artifact_path"] == "runtime_data/sector_env_model_last.json"
 
 
@@ -1083,11 +1119,11 @@ def test_build_periodic_non_training_workbench_rows_uses_history_facts() -> None
     daily = next(row for row in rows if row["job_key"] == "daily_data_collection")
     assert daily["last_status"] == "completed"
     assert daily["cron"] == "30 17 * * mon-fri"
-    assert "缺口修复后剩余=0" in daily["last_result_summary"]
+    _assert_summary_contains(daily, "缺口修复后剩余=0")
 
     offline_eval = next(row for row in rows if row["job_key"] == "trading_plan_offline_eval")
     assert offline_eval["last_status"] == "completed"
-    assert "schedule_job_id=trading_plan_offline_eval" in offline_eval["last_result_summary"]
+    _assert_summary_contains(offline_eval, "schedule_job_id=trading_plan_offline_eval")
     assert all(row["job_key"] != "moe_canary_governance" for row in rows)
     assert all(row["job_key"] != "daily_fundamental_analysis" for row in rows)
 
@@ -1138,10 +1174,13 @@ def test_build_periodic_non_training_workbench_rows_surfaces_offline_eval_downst
     )
 
     offline_eval = next(row for row in rows if row["job_key"] == "trading_plan_offline_eval")
-    assert "证据刷新=profit:ok/rootcause:ok/context:ok" in offline_eval["last_result_summary"]
-    assert "context_mongo=mongo/ok/assets=61/topics=10/missing_required=0" in offline_eval["last_result_summary"]
-    assert "split=prefer_3B_supervised" in offline_eval["last_result_summary"]
-    assert "homogeneity=blocked_latest_official_sample_without_symbols" in offline_eval["last_result_summary"]
+    _assert_summary_contains(
+        offline_eval,
+        "证据刷新=profit:ok/rootcause:ok/context:ok",
+        "context_mongo=mongo/ok/assets=61/topics=10/missing_required=0",
+        "split=prefer_3B_supervised",
+        "homogeneity=blocked_latest_official_sample_without_symbols",
+    )
 
 
 def test_format_context_hub_index_readout_file_fallback_summary() -> None:
@@ -1306,8 +1345,11 @@ def test_build_periodic_non_training_workbench_rows_surfaces_daily_trad_data_ind
     )
 
     daily = next(row for row in rows if row["job_key"] == "daily_data_collection")
-    assert "date=2026-05-19" in daily["last_result_summary"]
-    assert "trad_data_index=mongo/ok/assets=1694/datasets=2/latest=20260519" in daily["last_result_summary"]
+    _assert_summary_contains(
+        daily,
+        "date=2026-05-19",
+        "trad_data_index=mongo/ok/assets=1694/datasets=2/latest=20260519",
+    )
 
 
 def test_build_periodic_non_training_workbench_rows_surfaces_candidate_governance_and_trade_gate_summary() -> None:
@@ -1355,12 +1397,10 @@ def test_build_periodic_non_training_workbench_rows_surfaces_candidate_governanc
     )
 
     candidate_row = next(row for row in rows if row["job_key"] == "candidate_generation_governance")
-    assert "action=keep_current" in candidate_row["last_result_summary"]
-    assert "reason=challenger_not_better" in candidate_row["last_result_summary"]
+    _assert_summary_contains(candidate_row, "action=keep_current", "reason=challenger_not_better")
 
     trade_gate_row = next(row for row in rows if row["job_key"] == "trade_gate_offline_compare")
-    assert "window=calendar_month_last_full/45d" in trade_gate_row["last_result_summary"]
-    assert "recommendation=keep_shadow_only" in trade_gate_row["last_result_summary"]
+    _assert_summary_contains(trade_gate_row, "window=calendar_month_last_full/45d", "recommendation=keep_shadow_only")
 
 
 def test_build_periodic_non_training_workbench_rows_marks_recovered_trader_plan_export(
@@ -1394,9 +1434,12 @@ def test_build_periodic_non_training_workbench_rows_marks_recovered_trader_plan_
     )
 
     daily = next(row for row in rows if row["job_key"] == "daily_trader_plan_export")
-    assert "as_of_date=2026-06-16" in daily["last_result_summary"]
-    assert "formal_plan=recovered_after_failed_daily_workflow" in daily["last_result_summary"]
-    assert "formal_exists=yes" in daily["last_result_summary"]
+    _assert_summary_contains(
+        daily,
+        "as_of_date=2026-06-16",
+        "formal_plan=recovered_after_failed_daily_workflow",
+        "formal_exists=yes",
+    )
 
 
 def test_build_periodic_workbench_rows_hides_legacy_moe_entries(monkeypatch) -> None:

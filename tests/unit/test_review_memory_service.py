@@ -7,12 +7,23 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from zservices.preflight.review_memory_service import generate_review_memory_report
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _mapping_rows(value: object) -> list[Mapping[str, object]]:
+    if not isinstance(value, Sequence) or isinstance(value, (str, bytes)):
+        return []
+    return [_mapping_or_empty(item) for item in value if isinstance(item, Mapping)]
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -51,28 +62,36 @@ def test_review_memory_report_aggregates_case_pack_history(
     out = generate_review_memory_report(as_of_date="2026-03-02", write=True)
 
     assert out["status"] == "ok"
-    assert out["summary"]["case_count"] == 2
-    assert out["summary"]["source_lane_priority_order"] == ["real", "paper", "backfill", "replay"]
-    assert out["summary"]["research_candidate_pattern_count"] == 0
-    assert out["pattern_memory"][0]["code"] == "low_conviction_or_no_valid_order"
-    assert out["pattern_memory"][0]["first_hit_date"] == "2026-03-01"
-    assert out["pattern_memory"][0]["hit_count"] == 2
-    assert out["pattern_memory"][0]["dominant_source_lane"] == "real"
-    assert out["pattern_memory"][0]["real_hit_count"] == 1
-    assert out["pattern_memory"][0]["paper_hit_count"] == 1
-    assert out["pattern_memory"][0]["research_hit_count"] == 0
-    assert out["pattern_memory"][0]["evidence_strength"] == "real_supported"
-    assert out["pattern_memory"][0]["evidence_mode"] == "formal_candidate"
-    assert out["pattern_memory"][0]["promotion_status"] == "promoted_warning"
-    assert out["pattern_memory"][0]["research_candidate"] is False
-    assert out["pattern_memory"][0]["responsibility_layer"] == "upstream_selection"
-    assert out["pattern_memory"][0]["owner_module"] == "zservices/training/stock_selection_quality_service.py"
-    assert out["active_experience_warnings"][0]["code"] == "low_conviction_or_no_valid_order"
-    assert out["active_experience_warnings"][0]["research_candidate"] is False
-    assert out["active_experience_warnings"][0]["responsibility_layer"] == "upstream_selection"
-    assert out["active_experience_warnings"][0]["evidence_mode"] == "formal_candidate"
+    summary = _mapping_or_empty(out.get("summary"))
+    pattern_memory = _mapping_rows(out.get("pattern_memory"))
+    active_warnings = _mapping_rows(out.get("active_experience_warnings"))
+    assert pattern_memory
+    assert active_warnings
+    pattern = pattern_memory[0]
+    warning = active_warnings[0]
+    assert summary.get("case_count") == 2
+    assert summary.get("source_lane_priority_order") == ["real", "paper", "backfill", "replay"]
+    assert summary.get("research_candidate_pattern_count") == 0
+    assert pattern.get("code") == "low_conviction_or_no_valid_order"
+    assert pattern.get("first_hit_date") == "2026-03-01"
+    assert pattern.get("hit_count") == 2
+    assert pattern.get("dominant_source_lane") == "real"
+    assert pattern.get("real_hit_count") == 1
+    assert pattern.get("paper_hit_count") == 1
+    assert pattern.get("research_hit_count") == 0
+    assert pattern.get("evidence_strength") == "real_supported"
+    assert pattern.get("evidence_mode") == "formal_candidate"
+    assert pattern.get("promotion_status") == "promoted_warning"
+    assert pattern.get("research_candidate") is False
+    assert pattern.get("responsibility_layer") == "upstream_selection"
+    assert pattern.get("owner_module") == "zservices/training/stock_selection_quality_service.py"
+    assert warning.get("code") == "low_conviction_or_no_valid_order"
+    assert warning.get("research_candidate") is False
+    assert warning.get("responsibility_layer") == "upstream_selection"
+    assert warning.get("evidence_mode") == "formal_candidate"
     assert (review_root / "review_memory_last.json").exists()
-    assert set(out["input_sources"].keys()) == {"review_case_pack_last", "review_case_pack_history_dir"}
+    input_sources = _mapping_or_empty(out.get("input_sources"))
+    assert set(input_sources) == {"review_case_pack_last", "review_case_pack_history_dir"}
 
 
 def test_review_memory_marks_replay_only_patterns_as_research_candidate(
@@ -94,20 +113,30 @@ def test_review_memory_marks_replay_only_patterns_as_research_candidate(
 
     out = generate_review_memory_report(as_of_date="2026-03-03", write=False)
 
-    assert out["summary"]["research_candidate_pattern_count"] == 1
-    assert out["case_memory_recent"][0]["is_research_candidate"] is True
-    assert out["pattern_memory"][0]["dominant_source_lane"] == "replay"
-    assert out["pattern_memory"][0]["first_hit_date"] == "2026-03-03"
-    assert out["pattern_memory"][0]["real_hit_count"] == 0
-    assert out["pattern_memory"][0]["paper_hit_count"] == 0
-    assert out["pattern_memory"][0]["research_hit_count"] == 1
-    assert out["pattern_memory"][0]["evidence_strength"] == "research_only"
-    assert out["pattern_memory"][0]["evidence_mode"] == "diagnostic"
-    assert out["pattern_memory"][0]["promotion_status"] == "candidate"
-    assert out["pattern_memory"][0]["research_candidate"] is True
-    assert out["active_experience_warnings"][0]["source_lane"] == "replay"
-    assert out["active_experience_warnings"][0]["research_candidate"] is True
-    assert out["active_experience_warnings"][0]["responsibility_layer"] == "cognitive_review"
+    summary = _mapping_or_empty(out.get("summary"))
+    case_memory = _mapping_rows(out.get("case_memory_recent"))
+    pattern_memory = _mapping_rows(out.get("pattern_memory"))
+    active_warnings = _mapping_rows(out.get("active_experience_warnings"))
+    assert case_memory
+    assert pattern_memory
+    assert active_warnings
+    case = case_memory[0]
+    pattern = pattern_memory[0]
+    warning = active_warnings[0]
+    assert summary.get("research_candidate_pattern_count") == 1
+    assert case.get("is_research_candidate") is True
+    assert pattern.get("dominant_source_lane") == "replay"
+    assert pattern.get("first_hit_date") == "2026-03-03"
+    assert pattern.get("real_hit_count") == 0
+    assert pattern.get("paper_hit_count") == 0
+    assert pattern.get("research_hit_count") == 1
+    assert pattern.get("evidence_strength") == "research_only"
+    assert pattern.get("evidence_mode") == "diagnostic"
+    assert pattern.get("promotion_status") == "candidate"
+    assert pattern.get("research_candidate") is True
+    assert warning.get("source_lane") == "replay"
+    assert warning.get("research_candidate") is True
+    assert warning.get("responsibility_layer") == "cognitive_review"
 
 
 def test_review_memory_tracks_paper_and_real_validation_levels(
@@ -138,7 +167,8 @@ def test_review_memory_tracks_paper_and_real_validation_levels(
     )
 
     out = generate_review_memory_report(as_of_date="2026-03-05", write=False)
-    rows = {str(item["code"]): item for item in out["pattern_memory"]}
+    pattern_memory = _mapping_rows(out.get("pattern_memory"))
+    rows = {str(item.get("code") or ""): item for item in pattern_memory}
 
     assert rows["paper_execution_gap"]["paper_hit_count"] == 1
     assert rows["paper_execution_gap"]["real_hit_count"] == 0
@@ -177,7 +207,11 @@ def test_review_memory_absorbs_held_action_issue_via_review_case_pack(
     )
 
     out = generate_review_memory_report(as_of_date="2026-03-06", write=False)
-    row = next(item for item in out["pattern_memory"] if str(item.get("code") or "") == "held_positions_reduce_exit_pressure")
+    row = next(
+        item
+        for item in _mapping_rows(out.get("pattern_memory"))
+        if str(item.get("code") or "") == "held_positions_reduce_exit_pressure"
+    )
 
     assert row["responsibility_layer"] == "execution_constraints"
     assert row["owner_module"] == "zservices/preflight/held_action_score_report_service.py"

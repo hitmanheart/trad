@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -19,6 +20,10 @@ from zservices.jobs.data_update_scheduler.scheduler_trading_account_reset import
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
 
 
 def _write_selection_snapshot(path: Path, *, as_of_date: str) -> None:
@@ -83,11 +88,11 @@ def test_reset_waits_when_latest_stock_selection_snapshot_is_before_reset_at(
     )
 
     assert ok is True
-    initial_export = task.metadata["trading_account_reset_initial_export"]
-    assert initial_export["status"] == "waiting_for_stock_selection_snapshot"
-    assert initial_export["reason"] == "latest_stock_selection_snapshot_before_reset_at"
-    assert initial_export["reset_at"] == "2026-06-10"
-    assert initial_export["latest_snapshot_as_of_date"] == "2026-06-09"
+    initial_export = _mapping_or_empty(task.metadata.get("trading_account_reset_initial_export"))
+    assert initial_export.get("status") == "waiting_for_stock_selection_snapshot"
+    assert initial_export.get("reason") == "latest_stock_selection_snapshot_before_reset_at"
+    assert initial_export.get("reset_at") == "2026-06-10"
+    assert initial_export.get("latest_snapshot_as_of_date") == "2026-06-09"
     assert (Path("runtime_data") / "accounting" / "account_epoch.json").exists()
 
 
@@ -123,4 +128,5 @@ def test_reset_initial_export_uses_real_snapshot_date_and_reset_account_seed(
     assert export_metadata["stock_selection_snapshot_paths"] == {
         "runtime_history": snapshot_path.as_posix(),
     }
-    assert task.metadata["trading_account_reset_initial_export"]["status"] == "ok"
+    initial_export = _mapping_or_empty(task.metadata.get("trading_account_reset_initial_export"))
+    assert initial_export.get("status") == "ok"

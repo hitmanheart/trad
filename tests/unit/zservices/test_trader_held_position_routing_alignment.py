@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,24 @@ import pandas as pd
 import pytest
 
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _float_or_zero(value: object) -> float:
+    if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        return float(value)
+    return 0.0
+
+
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (str, int, float)):
+        return int(value)
+    return 0
 
 
 def _write_json(path: Path, payload: dict) -> None:
@@ -282,7 +300,7 @@ def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path:
     )
 
     row = sigs["000001.SZ"]
-    assert 0.0 < float(row["target_position"])
+    assert 0.0 < _float_or_zero(row.get("target_position"))
     assert row.get("local_intended_target_position_before_position_sizing") is not None
     assert "trader_intended_target_position" not in row
     assert str(row.get("signal_action") or "") == "reduce"
@@ -291,9 +309,9 @@ def test_trader_snapshot_preserves_shared_reduce_contract(monkeypatch, tmp_path:
     assert bool(row.get("has_position")) is True
     assert str(row.get("rank_reason") or "") == "rl_incumbent_target_position"
     assert str(diag.get("reason") or "") == "ok"
-    lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
-    assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 0
-    assert int((lfs or {}).get("local_intended_target_position_before_position_sizing_count") or 0) == 0
+    lfs = _mapping_or_empty(diag.get("learned_fields_summary"))
+    assert _int_or_zero(lfs.get("learning_fields_emitted_symbol_count")) == 0
+    assert _int_or_zero(lfs.get("local_intended_target_position_before_position_sizing_count")) == 0
 
 
 def _write_ready_learning_fields_manifest(tmp_path: Path, *, run_id: str, symbol: str) -> Path:
@@ -410,13 +428,13 @@ def test_ready_learning_fields_override_routes_owned_position_to_reduce(monkeypa
     )
 
     row = sigs[symbol]
-    assert float(row.get("target_position") or 0.0) == pytest.approx(0.05)
+    assert _float_or_zero(row.get("target_position")) == pytest.approx(0.05)
     assert str(row.get("signal_action") or "") == "reduce"
     assert str(row.get("seat_action_mode") or "") == "held_reduce"
     assert str(row.get("reasoning") or "").startswith("rl_incumbent_target(")
     assert str(row.get("decision_source") or "") == "trader_rl_incumbent_serving"
-    lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
-    assert int((lfs or {}).get("training_evidence_ready_count") or 0) == 0
+    lfs = _mapping_or_empty(diag.get("learned_fields_summary"))
+    assert _int_or_zero(lfs.get("training_evidence_ready_count")) == 0
 
 
 def test_ready_learning_fields_override_routes_owned_position_to_buy(monkeypatch, tmp_path: Path) -> None:
@@ -493,11 +511,11 @@ def test_ready_learning_fields_override_routes_owned_position_to_buy(monkeypatch
     )
 
     row = sigs[symbol]
-    assert float(row.get("target_position") or 0.0) == pytest.approx(0.18)
+    assert _float_or_zero(row.get("target_position")) == pytest.approx(0.18)
     assert str(row.get("signal_action") or "") == "buy"
     assert str(row.get("seat_action_mode") or "") == "active_buy"
     assert str(row.get("rank_reason") or "") == "rl_incumbent_target_position"
     assert str(row.get("reasoning") or "").startswith("rl_incumbent_target(")
     assert str(row.get("decision_source") or "") == "trader_rl_incumbent_serving"
-    lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
-    assert int((lfs or {}).get("training_evidence_ready_count") or 0) == 0
+    lfs = _mapping_or_empty(diag.get("learned_fields_summary"))
+    assert _int_or_zero(lfs.get("training_evidence_ready_count")) == 0

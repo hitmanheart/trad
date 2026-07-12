@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import Any, TypeGuard, get_type_hints
 
 import pytest
 
@@ -28,6 +29,26 @@ from zservices.preflight.style_fit_shadow_report_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
+
+
+def _is_json_rows(value: object) -> TypeGuard[list[dict[str, object]]]:
+    return isinstance(value, list) and all(_is_json_dict(row) for row in value)
+
+
+def _json_rows(parent: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    value = parent[key]
+    assert _is_json_rows(value)
+    return value
 
 
 def test_profit_path_cost_metrics_contract_is_typed() -> None:
@@ -273,52 +294,66 @@ def test_generate_profit_path_diagnostics_reads_formal_assets(tmp_path: Path) ->
     )
 
     assert payload["status"] == "ok"
-    assert payload["results"]["team_value_add"]["best_single_trader"]["role"] == "stable"
-    assert payload["results"]["team_value_add"]["equal_weight"]["delta_vs_default"] == 0.015
-    assert payload["results"]["team_value_add"]["aggregate"]["team_fee_after_net_return"] == 0.025
-    assert payload["summary"]["loss_layer_status"] == "ready"
-    assert payload["aggregate"]["upstream_selection_loss"]["metric_value"] == 0.015
-    assert payload["aggregate"]["posterior_sizing_loss"]["metric_value"] == 0.03
-    assert payload["aggregate"]["team_gate_loss"]["metric_value"] == -0.005
-    assert payload["aggregate"]["execution_constraint_loss"]["loss_signal"] == "constraints_active"
-    assert payload["results"]["trader_style_authenticity"]["rows"][0]["trader_type"] == "stable"
-    assert payload["results"]["trader_style_authenticity"]["aggregate"]["avg_overlap_ratio"] == 0.0
-    assert payload["results"]["trader_style_authenticity"]["rows"][0]["style_fit_bucket"] == "fit"
-    assert payload["results"]["trader_style_authenticity"]["rows"][0]["feature_scope_by_trader_ref"] == "trend_minus_legacy_noise_keep_core_v1"
-    assert payload["results"]["trader_style_authenticity"]["rows"][0]["trader_intent_source_counts"] == {
+    results = _json_object(payload, "results")
+    team_value_add = _json_object(results, "team_value_add")
+    assert _json_object(team_value_add, "best_single_trader")["role"] == "stable"
+    assert _json_object(team_value_add, "equal_weight")["delta_vs_default"] == 0.015
+    assert _json_object(team_value_add, "aggregate")["team_fee_after_net_return"] == 0.025
+    assert _json_object(payload, "summary")["loss_layer_status"] == "ready"
+    aggregate = _json_object(payload, "aggregate")
+    assert _json_object(aggregate, "upstream_selection_loss")["metric_value"] == 0.015
+    assert _json_object(aggregate, "posterior_sizing_loss")["metric_value"] == 0.03
+    assert _json_object(aggregate, "team_gate_loss")["metric_value"] == -0.005
+    assert _json_object(aggregate, "execution_constraint_loss")["loss_signal"] == "constraints_active"
+    trader_style_authenticity = _json_object(results, "trader_style_authenticity")
+    trader_style_row = _json_rows(trader_style_authenticity, "rows")[0]
+    assert trader_style_row["trader_type"] == "stable"
+    assert _json_object(trader_style_authenticity, "aggregate")["avg_overlap_ratio"] == 0.0
+    assert trader_style_row["style_fit_bucket"] == "fit"
+    assert trader_style_row["feature_scope_by_trader_ref"] == "trend_minus_legacy_noise_keep_core_v1"
+    assert trader_style_row["trader_intent_source_counts"] == {
         "learning_intent_independent_producer_shadow_v1": 1
     }
-    assert payload["results"]["trader_style_authenticity"]["rows"][0]["learning_intent_successor_source_count"] == 1
-    assert payload["results"]["trader_style_authenticity"]["aggregate"]["style_fit_fit_trader_count"] == 1
-    assert payload["results"]["buy_path_dilution"]["rows"][0]["execution_gap"] == "missing_execution_fact"
-    assert payload["results"]["buy_path_dilution"]["rows"][0]["scheduled_target_today"] == 0.07
-    assert payload["results"]["buy_path_dilution"]["rows"][0]["local_intended_target_position_source"] == (
+    assert trader_style_row["learning_intent_successor_source_count"] == 1
+    assert _json_object(trader_style_authenticity, "aggregate")["style_fit_fit_trader_count"] == 1
+    buy_path_dilution = _json_object(results, "buy_path_dilution")
+    buy_path_row = _json_rows(buy_path_dilution, "rows")[0]
+    assert buy_path_row["execution_gap"] == "missing_execution_fact"
+    assert buy_path_row["scheduled_target_today"] == 0.07
+    assert buy_path_row["local_intended_target_position_source"] == (
         "learning_intent_independent_producer_shadow_v1"
     )
-    assert "trader_intended_target_position" not in payload["results"]["buy_path_dilution"]["rows"][0]
-    assert "trader_intended_target_position_source" not in payload["results"]["buy_path_dilution"]["rows"][0]
-    assert payload["results"]["buy_path_dilution"]["rows"][0]["legacy_learning_intent_fallback_policy"] == (
+    assert "trader_intended_target_position" not in buy_path_row
+    assert "trader_intended_target_position_source" not in buy_path_row
+    assert buy_path_row["legacy_learning_intent_fallback_policy"] == (
         "local_fields_required_legacy_fields_readonly_compat_only"
     )
-    assert payload["results"]["buy_path_dilution"]["rows"][0]["learning_intent_behavior_source"] == (
+    assert buy_path_row["learning_intent_behavior_source"] == (
         "learning_intent_independent_producer_shadow_v1"
     )
-    assert payload["results"]["buy_path_dilution"]["aggregate"]["team_or_upstream_gap_abs_sum"] == 0.02
-    assert payload["results"]["buy_path_dilution"]["by_trader"]["stable"]["symbol_count"] == 1
-    assert payload["results"]["seat_capacity_pressure"]["rows"][0]["locked_symbol_count"] == 1
-    assert payload["results"]["seat_capacity_pressure"]["rows"][0]["held_symbol_count"] == 2
-    assert payload["results"]["seat_capacity_pressure"]["rows"][0]["projection_loss_status"] == "seat_blocking_new_candidates"
-    assert payload["results"]["seat_capacity_pressure"]["rows"][0]["dropped_ranked_symbol_count"] == 1
-    assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_projected_symbol_count"] == 1
-    assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_dropped_ranked_symbol_count"] == 1
-    assert payload["results"]["behavior_quality_watch"]["recommendation_reason"] == "profitability_gate_failed"
-    assert payload["results"]["held_action_shadow_watch"]["aggregate"]["reduce_exit_count"] == 2
-    assert payload["results"]["held_action_shadow_watch"]["aggregate"]["pressured_traders"] == ["stable"]
-    assert payload["aggregate"]["execution_constraint_loss"]["held_reduce_exit_count"] == 2
-    assert payload["source_refs"]["style_fit_shadow_report"].endswith(
+    assert _json_object(buy_path_dilution, "aggregate")["team_or_upstream_gap_abs_sum"] == 0.02
+    assert _json_object(_json_object(buy_path_dilution, "by_trader"), "stable")["symbol_count"] == 1
+    seat_capacity_pressure = _json_object(results, "seat_capacity_pressure")
+    seat_capacity_row = _json_rows(seat_capacity_pressure, "rows")[0]
+    assert seat_capacity_row["locked_symbol_count"] == 1
+    assert seat_capacity_row["held_symbol_count"] == 2
+    assert seat_capacity_row["projection_loss_status"] == "seat_blocking_new_candidates"
+    assert seat_capacity_row["dropped_ranked_symbol_count"] == 1
+    assert _json_object(seat_capacity_pressure, "aggregate")["total_projected_symbol_count"] == 1
+    assert _json_object(seat_capacity_pressure, "aggregate")["total_dropped_ranked_symbol_count"] == 1
+    assert _json_object(results, "behavior_quality_watch")["recommendation_reason"] == "profitability_gate_failed"
+    held_action_shadow_watch = _json_object(results, "held_action_shadow_watch")
+    assert _json_object(held_action_shadow_watch, "aggregate")["reduce_exit_count"] == 2
+    assert _json_object(held_action_shadow_watch, "aggregate")["pressured_traders"] == ["stable"]
+    assert _json_object(aggregate, "execution_constraint_loss")["held_reduce_exit_count"] == 2
+    style_fit_shadow_report = _json_object(payload, "source_refs")["style_fit_shadow_report"]
+    assert isinstance(style_fit_shadow_report, str)
+    assert style_fit_shadow_report.endswith(
         (Path("runtime_data") / STYLE_FIT_OUT_LAST_RELATIVE_PATH).as_posix()
     )
-    assert payload["source_refs"]["held_action_score_report"].endswith(
+    held_action_score_report = _json_object(payload, "source_refs")["held_action_score_report"]
+    assert isinstance(held_action_score_report, str)
+    assert held_action_score_report.endswith(
         (Path("runtime_data") / HELD_ACTION_SCORE_OUT_LAST_RELATIVE_PATH).as_posix()
     )
     assert (input_root / PROFIT_PATH_OUT_LAST_RELATIVE_PATH).exists()
@@ -361,7 +396,9 @@ def test_generate_profit_path_diagnostics_reads_final_only_formal_plan(tmp_path:
     )
 
     assert payload["status"] == "ok"
-    assert payload["source_refs"]["formal_team_plan"].endswith("/trading_plan_final.json")
+    formal_team_plan = _json_object(payload, "source_refs")["formal_team_plan"]
+    assert isinstance(formal_team_plan, str)
+    assert formal_team_plan.endswith("/trading_plan_final.json")
 
 
 def test_profit_path_diagnostics_can_write_scene_without_global_last(tmp_path: Path) -> None:
@@ -378,8 +415,9 @@ def test_profit_path_diagnostics_can_write_scene_without_global_last(tmp_path: P
         write_global_last=False,
     )
 
-    assert payload["artifacts"]["global_last_written"] is False
-    assert payload["artifacts"]["last_path"] is None
+    artifacts = _json_object(payload, "artifacts")
+    assert artifacts["global_last_written"] is False
+    assert artifacts["last_path"] is None
     assert not (input_root / PROFIT_PATH_OUT_LAST_RELATIVE_PATH).exists()
     assert (
         input_root / "profit_path_diagnostics_scene_last" / "production_aligned_replay.json"
@@ -474,15 +512,23 @@ def test_profit_path_diagnostics_reads_paper_execution_facts_for_buy_path(tmp_pa
         write=False,
     )
 
-    rows = {row["symbol"]: row for row in payload["results"]["buy_path_dilution"]["rows"]}
+    rows = {
+        str(row["symbol"]): row
+        for row in _json_rows(_json_object(_json_object(payload, "results"), "buy_path_dilution"), "rows")
+    }
     assert rows["000001.SZ"]["execution_gap"] == "execution_fact_found"
     assert rows["000001.SZ"]["execution_fact_count"] == 1
-    assert rows["000001.SZ"]["execution_fact_sample"][0]["side"] == "sell"
+    execution_fact_sample = rows["000001.SZ"]["execution_fact_sample"]
+    assert _is_json_rows(execution_fact_sample)
+    assert execution_fact_sample[0]["side"] == "sell"
     assert rows["000002.SZ"]["execution_gap"] == "missing_execution_fact"
-    assert payload["results"]["buy_path_dilution"]["aggregate"]["execution_fact_found_count"] == 1
-    assert payload["results"]["buy_path_dilution"]["aggregate"]["execution_missing_count"] == 1
-    assert payload["aggregate"]["posterior_sizing_loss"]["all_execution_facts_missing"] is False
-    assert payload["source_refs"]["paper_trading_last"].endswith("runtime_data/paper_trading_last.json")
+    buy_path_dilution = _json_object(_json_object(payload, "results"), "buy_path_dilution")
+    assert _json_object(buy_path_dilution, "aggregate")["execution_fact_found_count"] == 1
+    assert _json_object(buy_path_dilution, "aggregate")["execution_missing_count"] == 1
+    assert _json_object(_json_object(payload, "aggregate"), "posterior_sizing_loss")["all_execution_facts_missing"] is False
+    paper_trading_last = _json_object(payload, "source_refs")["paper_trading_last"]
+    assert isinstance(paper_trading_last, str)
+    assert paper_trading_last.endswith("runtime_data/paper_trading_last.json")
 
 
 def test_profit_path_dominant_layers_ignore_inconclusive_no_exposure_and_projection_watch(
@@ -605,13 +651,16 @@ def test_profit_path_dominant_layers_ignore_inconclusive_no_exposure_and_project
         write=False,
     )
 
-    loss_summary = payload["results"]["loss_layer_summary"]
+    loss_summary = _json_object(_json_object(payload, "results"), "loss_layer_summary")
     assert loss_summary["dominant_loss_layers"] == []
-    assert payload["aggregate"]["upstream_selection_loss"]["loss_signal"] == "team_not_deployed_vs_equal_weight"
-    assert payload["aggregate"]["posterior_sizing_loss"]["loss_signal"] == "sizing_dilution_pending_execution_evidence"
-    assert payload["aggregate"]["posterior_sizing_loss"]["all_execution_facts_missing"] is True
-    assert payload["aggregate"]["execution_constraint_loss"]["loss_signal"] == "candidate_projection_pressure_watch"
-    assert payload["aggregate"]["execution_constraint_loss"]["hard_seat_pressure"] is False
+    aggregate = _json_object(payload, "aggregate")
+    assert _json_object(aggregate, "upstream_selection_loss")["loss_signal"] == "team_not_deployed_vs_equal_weight"
+    posterior_sizing_loss = _json_object(aggregate, "posterior_sizing_loss")
+    assert posterior_sizing_loss["loss_signal"] == "sizing_dilution_pending_execution_evidence"
+    assert posterior_sizing_loss["all_execution_facts_missing"] is True
+    execution_constraint_loss = _json_object(aggregate, "execution_constraint_loss")
+    assert execution_constraint_loss["loss_signal"] == "candidate_projection_pressure_watch"
+    assert execution_constraint_loss["hard_seat_pressure"] is False
 
 
 def test_generate_profit_path_diagnostics_supports_team_gate_summary_only_scene(tmp_path: Path) -> None:
@@ -639,10 +688,12 @@ def test_generate_profit_path_diagnostics_supports_team_gate_summary_only_scene(
     )
 
     assert payload["status"] == "ok"
-    assert payload["results"]["team_value_add"]["compare_mode"] == "publish_compare"
-    assert payload["aggregate"]["team_gate_loss"]["metric_value"] == 0.01
-    assert payload["results"]["team_value_add"]["equal_weight_committee"]["status"] == "missing_research_comparator"
-    assert payload["results"]["trader_style_authenticity"]["status"] == "missing"
+    results = _json_object(payload, "results")
+    team_value_add = _json_object(results, "team_value_add")
+    assert team_value_add["compare_mode"] == "publish_compare"
+    assert _json_object(_json_object(payload, "aggregate"), "team_gate_loss")["metric_value"] == 0.01
+    assert _json_object(team_value_add, "equal_weight_committee")["status"] == "missing_research_comparator"
+    assert _json_object(results, "trader_style_authenticity")["status"] == "missing"
 
 
 def test_generate_profit_path_diagnostics_retains_only_recent_five_histories(tmp_path: Path) -> None:
@@ -785,12 +836,16 @@ def test_generate_profit_path_diagnostics_replay_scene_prefers_replay_plan_root_
     )
 
     assert payload["status"] == "ok"
-    assert payload["summary"]["style_status"] == "ready"
-    assert payload["summary"]["seat_capacity_status"] == "ready"
-    assert payload["results"]["trader_style_authenticity"]["rows"][0]["trader_type"] == "stable"
-    assert payload["results"]["seat_capacity_pressure"]["rows"][0]["projection_loss_status"] == "seat_blocking_new_candidates"
-    assert payload["results"]["seat_capacity_pressure"]["aggregate"]["total_dropped_ranked_symbol_count"] == 2
-    assert payload["source_refs"]["formal_team_plan"].endswith(
+    assert _json_object(payload, "summary")["style_status"] == "ready"
+    assert _json_object(payload, "summary")["seat_capacity_status"] == "ready"
+    results = _json_object(payload, "results")
+    assert _json_rows(_json_object(results, "trader_style_authenticity"), "rows")[0]["trader_type"] == "stable"
+    seat_capacity_pressure = _json_object(results, "seat_capacity_pressure")
+    assert _json_rows(seat_capacity_pressure, "rows")[0]["projection_loss_status"] == "seat_blocking_new_candidates"
+    assert _json_object(seat_capacity_pressure, "aggregate")["total_dropped_ranked_symbol_count"] == 2
+    formal_team_plan = _json_object(payload, "source_refs")["formal_team_plan"]
+    assert isinstance(formal_team_plan, str)
+    assert formal_team_plan.endswith(
         "runtime_data/production_aligned_replay_generated_plans/demo_fp/2026-04-03/trading_plan_default.json"
     )
 
@@ -863,11 +918,11 @@ def test_generate_profit_path_diagnostics_replay_scene_keeps_projection_rows_wit
         write=False,
     )
 
-    seat_pressure = payload["results"]["seat_capacity_pressure"]
+    seat_pressure = _json_object(_json_object(payload, "results"), "seat_capacity_pressure")
     assert seat_pressure["status"] == "ready"
-    assert seat_pressure["rows"][0]["status"] == "projection_only"
-    assert seat_pressure["rows"][0]["projection_loss_status"] == "seat_blocking_new_candidates"
-    assert seat_pressure["aggregate"]["total_dropped_ranked_symbol_count"] == 3
+    assert _json_rows(seat_pressure, "rows")[0]["status"] == "projection_only"
+    assert _json_rows(seat_pressure, "rows")[0]["projection_loss_status"] == "seat_blocking_new_candidates"
+    assert _json_object(seat_pressure, "aggregate")["total_dropped_ranked_symbol_count"] == 3
 
 
 def test_generate_profit_path_diagnostics_replay_scene_reads_nested_trader_rl_projection_from_per_trader_plan(
@@ -930,8 +985,8 @@ def test_generate_profit_path_diagnostics_replay_scene_reads_nested_trader_rl_pr
         write=False,
     )
 
-    seat_pressure = payload["results"]["seat_capacity_pressure"]
-    stable_row = next(row for row in seat_pressure["rows"] if row["trader_type"] == "stable")
+    seat_pressure = _json_object(_json_object(payload, "results"), "seat_capacity_pressure")
+    stable_row = next(row for row in _json_rows(seat_pressure, "rows") if row["trader_type"] == "stable")
     assert seat_pressure["status"] == "ready"
     assert stable_row["projection_loss_status"] == "seat_blocking_new_candidates"
     assert stable_row["dropped_ranked_symbol_count"] == 4

@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import pytest
 
@@ -22,6 +23,32 @@ from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIV
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
+
+
+def _is_json_rows(value: object) -> TypeGuard[list[dict[str, object]]]:
+    return isinstance(value, list) and all(_is_json_dict(row) for row in value)
+
+
+def _json_rows(parent: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    value = parent[key]
+    assert _is_json_rows(value)
+    return value
+
+
+def _json_string_list(parent: Mapping[str, object], key: str) -> list[str]:
+    value = parent[key]
+    assert isinstance(value, list) and all(isinstance(item, str) for item in value)
+    return value
 
 
 def _effective_scores_bounded_transfer_review_payload() -> dict[str, Any]:
@@ -678,18 +705,19 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     out = generate_review_case_pack_report(as_of_date=as_of, source_lane="paper", write=True)
 
     assert out["status"] == "ok"
-    assert str(out["input_sources"]["formal_team_plan"]).endswith(
+    input_sources = _json_object(out, "input_sources")
+    assert str(input_sources["formal_team_plan"]).endswith(
         "reports/trader_plans/2026-03-03/trading_plan_final.json"
     )
-    assert out["case_meta"]["source_lane"] == "paper"
+    assert _json_object(out, "case_meta")["source_lane"] == "paper"
     assert "market_plan_summary" in out
     assert "selected_targets_summary" in out
-    focus_targets = out["selected_targets_summary"]["focus_targets"]
-    assert isinstance(focus_targets, list)
+    focus_targets = _json_rows(_json_object(out, "selected_targets_summary"), "focus_targets")
     assert focus_targets == []
 
-    assert any(item["code"] == "held_positions_reduce_exit_pressure" for item in out["local_hypothesis_candidates"])
-    appendix = out["governance_summary"]["analysis_appendix_references"]
+    assert any(item["code"] == "held_positions_reduce_exit_pressure" for item in _json_rows(out, "local_hypothesis_candidates"))
+    governance_summary = _json_object(out, "governance_summary")
+    appendix = _json_rows(governance_summary, "analysis_appendix_references")
     appendix_keys = {str(item["key"]) for item in appendix}
     assert appendix_keys == {
         "paper_trading_last",
@@ -705,7 +733,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         "score_return_calibration",
         "position_sizing_posterior",
     }
-    assert out["governance_summary"]["cloud_review_focus_order"] == [
+    assert _json_string_list(governance_summary, "cloud_review_focus_order") == [
         "formal_evaluation",
         "upstream_selection",
         "posterior_sizing",
@@ -713,7 +741,7 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         "execution_constraints",
         "cognitive_review",
     ]
-    assert out["governance_summary"]["responsibility_split_summary"][0]["responsibility_layer"] == "formal_evaluation"
+    assert _json_rows(governance_summary, "responsibility_split_summary")[0]["responsibility_layer"] == "formal_evaluation"
     appendix_meta = {str(item["key"]): item for item in appendix}
     assert appendix_meta["position_sizing_posterior"]["owner_layer"] == "posterior_sizing"
     assert appendix_meta["position_sizing_posterior"]["owner_module"] == "zservices/trading/position_sizing_posterior_service.py"
@@ -741,36 +769,38 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         "zservices/preflight/distribution_t_track_formal_pre_review_service.py"
     )
     assert appendix_meta["distribution_t_track_formal_pre_review"]["rl_feedback_policy"] == "forbid_direct_feedback"
-    current_market_env_governance = out["governance_summary"]["current_market_env_governance_summary"]
+    current_market_env_governance = _json_object(governance_summary, "current_market_env_governance_summary")
     assert current_market_env_governance["scope"] == "current_governance_fact"
     assert current_market_env_governance["feature_profile"] == "index_core_v5"
     assert current_market_env_governance["model_feature_count"] == 16
     assert current_market_env_governance["model_version_id"] == "market_env_demo_v5"
-    assert current_market_env_governance["metrics"]["semantic_agreement_rate_mean"] == 0.31
-    market_breadth = current_market_env_governance["market_breadth_crosscheck"]
+    assert _json_object(current_market_env_governance, "metrics")["semantic_agreement_rate_mean"] == 0.31
+    market_breadth = _json_object(current_market_env_governance, "market_breadth_crosscheck")
     assert market_breadth["crosscheck_signal"] == "YELLOW"
     assert market_breadth["stock_direction"] == "flat"
     assert market_breadth["no_behavior_change"] is True
-    stable_shadow = current_market_env_governance["stable_env_shadow_summary"]
+    stable_shadow = _json_object(current_market_env_governance, "stable_env_shadow_summary")
     assert stable_shadow["schema_version"] == "stable_env_shadow_summary_v1"
     assert stable_shadow["stable_env_shadow_hint"] == "mixed_or_divergent"
-    held_assist = out["governance_summary"]["held_action_same_direction_assist"]
+    held_assist = _json_object(governance_summary, "held_action_same_direction_assist")
     assert held_assist["current_stage"] == "h1_formal_candidate"
     assert held_assist["eligible_traders"] == ["stable"]
-    assert held_assist["by_trader"]["stable"]["h2_candidate"] is True
-    assert held_assist["by_trader"]["trend"]["formal_disabled_with_reason"] == "insufficient_samples"
-    assert held_assist["examples"][0]["score_source_semantics"] == "supervised_shadow_pending_readback_only"
-    assert "不表示正式业务降级" in str(held_assist["examples"][0]["score_source_human_read"] or "")
-    repair_priority = out["governance_summary"]["upstream_selection_repair_priority_summary"]
+    held_assist_by_trader = _json_object(held_assist, "by_trader")
+    assert _json_object(held_assist_by_trader, "stable")["h2_candidate"] is True
+    assert _json_object(held_assist_by_trader, "trend")["formal_disabled_with_reason"] == "insufficient_samples"
+    held_assist_example = _json_rows(held_assist, "examples")[0]
+    assert held_assist_example["score_source_semantics"] == "supervised_shadow_pending_readback_only"
+    assert "不表示正式业务降级" in str(held_assist_example["score_source_human_read"] or "")
+    repair_priority = _json_object(governance_summary, "upstream_selection_repair_priority_summary")
     assert repair_priority["status"] == "ready"
-    assert repair_priority["priority_rows"][0]["trader_type"] == "trend"
-    assert repair_priority["priority_rows"][1]["trader_type"] == "explorer"
-    phase5_summary = out["governance_summary"]["distribution_phase5_gate_review"]
+    assert _json_rows(repair_priority, "priority_rows")[0]["trader_type"] == "trend"
+    assert _json_rows(repair_priority, "priority_rows")[1]["trader_type"] == "explorer"
+    phase5_summary = _json_object(governance_summary, "distribution_phase5_gate_review")
     assert phase5_summary["status"] == "ready"
     assert phase5_summary["decision_hint"] == "ready_for_track_specific_manual_review_only"
     assert phase5_summary["ready_for_manual_review_tracks"] == ["t_track"]
-    assert phase5_summary["track_review_summaries"][0]["track_id"] == "t_track"
-    t_track_pre_review = out["governance_summary"]["distribution_t_track_formal_pre_review"]
+    assert _json_rows(phase5_summary, "track_review_summaries")[0]["track_id"] == "t_track"
+    t_track_pre_review = _json_object(governance_summary, "distribution_t_track_formal_pre_review")
     assert t_track_pre_review["review_status"] == "ready_for_manual_formal_candidate_review"
     assert t_track_pre_review["recommended_usage_boundary"] == "formal_candidate"
     assert t_track_pre_review["formal_candidate_ready"] is True
@@ -778,8 +808,8 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert t_track_pre_review["manual_signoff_required"] is True
     assert t_track_pre_review["candidate_preview_status"] == "ready"
     assert t_track_pre_review["active_preview_adjustment_status"] == "baseline_only"
-    assert "distribution_d_track_formal_pre_review" not in out["governance_summary"]
-    layer1 = out["governance_summary"]["responsibility_layer_1_completion"]
+    assert "distribution_d_track_formal_pre_review" not in governance_summary
+    layer1 = _json_object(governance_summary, "responsibility_layer_1_completion")
     assert layer1["responsibility_layer"] == "layer_1_selector_upstream_candidate_quality"
     assert layer1["status"] == "complete_readonly_selector_responsibility_strict_money_split"
     assert layer1["selector_responsibility_review_ready"] is True
@@ -787,83 +817,87 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert layer1["formal_selector_registry_change_allowed"] is False
     assert layer1["formal_selector_money_improvement_confirmed"] is False
     assert layer1["blockers"] == []
-    layer1_handoff = out["governance_summary"]["responsibility_layer_1_capability_handoff"]
+    layer1_handoff = _json_object(governance_summary, "responsibility_layer_1_capability_handoff")
     assert layer1_handoff["status"] == "ready_for_selector_repair_plan_readonly"
     assert layer1_handoff["apply_path"] == "bounded_responsibility_transfer"
     assert layer1_handoff["script_added"] is False
     assert layer1_handoff["new_latest_or_history_added"] is False
     assert layer1_handoff["selected_repair_traders"] == ["trend", "explorer"]
-    assert layer1_handoff["responsibility_scope_validation"]["scope"] == (
+    responsibility_scope_validation = _json_object(layer1_handoff, "responsibility_scope_validation")
+    assert responsibility_scope_validation["scope"] == (
         "layer_1_selector_candidate_quality_style_fit_repair_priority"
     )
-    assert layer1_handoff["responsibility_scope_validation"]["selected_repair_traders"] == ["trend", "explorer"]
-    assert layer1_handoff["responsibility_scope_validation"]["priority_handoff_claim"] == (
+    assert responsibility_scope_validation["selected_repair_traders"] == ["trend", "explorer"]
+    assert responsibility_scope_validation["priority_handoff_claim"] == (
         "selected_repair_priority_is_covered"
     )
-    assert layer1_handoff["responsibility_scope_validation"]["paired_control_evidence_status"] == (
+    assert responsibility_scope_validation["paired_control_evidence_status"] == (
         "selected_pairs_need_review_or_run"
     )
-    assert "team_gate_formal_weight" in layer1_handoff["responsibility_scope_validation"]["out_of_scope_hard_gates"]
+    assert "team_gate_formal_weight" in _json_string_list(responsibility_scope_validation, "out_of_scope_hard_gates")
     assert layer1_handoff["formal_selector_model_change_allowed"] is False
     assert layer1_handoff["formal_selector_registry_change_allowed"] is False
     assert layer1_handoff["formal_selector_money_claim_allowed"] is False
-    strength_review = layer1_handoff["strength_explanation_supplier_review"]
+    strength_review = _json_object(layer1_handoff, "strength_explanation_supplier_review")
     assert strength_review["status"] == "ready_for_manual_review_not_deletion"
     assert strength_review["replacement_source"] == "effective_scores_rank_based"
     assert strength_review["replacement_policy"] == "rank_based_effective_score_v1"
     assert strength_review["ready_for_formal_deletion"] is False
     assert strength_review["formal_behavior_apply_allowed"] is False
-    assert "orders" in strength_review["forbidden_changes"]
-    assert "effective_scores_formal_deletion_allowed" in strength_review["does_not_claim"]
-    closure_readout = strength_review["manual_review_closure_readout"]
+    assert "orders" in _json_string_list(strength_review, "forbidden_changes")
+    assert "effective_scores_formal_deletion_allowed" in _json_string_list(strength_review, "does_not_claim")
+    closure_readout = _json_object(strength_review, "manual_review_closure_readout")
     assert closure_readout["status"] == "pending_manual_review"
     assert closure_readout["ack_state_source"] == "runtime_data/manual_review_ack.json"
     assert closure_readout["acknowledged"] is False
     assert closure_readout["formal_deletion_allowed_after_ack"] is False
     assert closure_readout["formal_behavior_apply_allowed_after_ack"] is False
-    assert "delete_effective_scores_runtime_input" in closure_readout["does_not_unlock"]
-    held_gate = out["governance_summary"]["held_action_same_direction_assist_gate"]
+    assert "delete_effective_scores_runtime_input" in _json_string_list(closure_readout, "does_not_unlock")
+    held_gate = _json_object(governance_summary, "held_action_same_direction_assist_gate")
     assert held_gate["formal_apply_candidate_allowed"] is False
     assert held_gate["status"] == "await_apply_candidate_compare"
     assert held_gate["reason"] == "same_direction_assist_compare_not_passed"
-    assert "same_direction_assist_compare_not_run" not in held_gate["system_blockers"]
-    assert "same_direction_assist_compare_not_passed" in held_gate["system_blockers"]
-    assert held_gate["blocking_attribution"]["scope"] == "readonly_h2_apply_candidate_diagnostics_only"
-    assert held_gate["blocking_attribution"]["does_not_block"] == [
+    assert "same_direction_assist_compare_not_run" not in _json_string_list(held_gate, "system_blockers")
+    assert "same_direction_assist_compare_not_passed" in _json_string_list(held_gate, "system_blockers")
+    blocking_attribution = _json_object(held_gate, "blocking_attribution")
+    assert blocking_attribution["scope"] == "readonly_h2_apply_candidate_diagnostics_only"
+    assert blocking_attribution["does_not_block"] == [
         "layer_2_current_phase_readonly_completion",
         "research_positive_record",
         "five_layer_current_phase_readonly_overview",
     ]
-    assert held_gate["system_review_gate"]["promotion_evidence_status"] == "ready"
-    assert held_gate["system_review_gate"]["profit_path_status"] == "ready"
-    compare_summary = out["governance_summary"]["held_action_same_direction_assist_apply_candidate_compare"]
+    system_review_gate = _json_object(held_gate, "system_review_gate")
+    assert system_review_gate["promotion_evidence_status"] == "ready"
+    assert system_review_gate["profit_path_status"] == "ready"
+    compare_summary = _json_object(governance_summary, "held_action_same_direction_assist_apply_candidate_compare")
     assert compare_summary["system_review_status"] == "pending"
     assert compare_summary["blocking_reason"] == "compare_attribution_not_explained"
-    assert compare_summary["candidate_compare"]["compare_scope"] == "same_direction_assist_apply_candidate"
-    assert compare_summary["soft_gate_readout"]["scope"] == "h2_apply_candidate_profitability_advisory_only"
-    assert compare_summary["soft_gate_readout"]["blocks_h2_apply_candidate_by_itself"] is False
-    assert compare_summary["soft_gate_readout"]["blocks_layer_2_current_phase_readonly_completion"] is False
-    assert "promotion_recommendation_blocked" in compare_summary["soft_gate_readout"]["must_not_read_as"]
-    h3_readiness = out["governance_summary"]["held_action_h3_independent_override_readiness"]
+    assert _json_object(compare_summary, "candidate_compare")["compare_scope"] == "same_direction_assist_apply_candidate"
+    soft_gate_readout = _json_object(compare_summary, "soft_gate_readout")
+    assert soft_gate_readout["scope"] == "h2_apply_candidate_profitability_advisory_only"
+    assert soft_gate_readout["blocks_h2_apply_candidate_by_itself"] is False
+    assert soft_gate_readout["blocks_layer_2_current_phase_readonly_completion"] is False
+    assert "promotion_recommendation_blocked" in _json_string_list(soft_gate_readout, "must_not_read_as")
+    h3_readiness = _json_object(governance_summary, "held_action_h3_independent_override_readiness")
     assert h3_readiness["status"] == "blocked_h3_frozen"
     assert h3_readiness["global_h3_enable_allowed"] is False
     assert h3_readiness["all_trader_enable_policy"] == "all_or_none"
-    held_quality = out["governance_summary"]["held_quality_for_team_gate_shadow"]
+    held_quality = _json_object(governance_summary, "held_quality_for_team_gate_shadow")
     assert held_quality["status"] == "shadow_ready"
     assert held_quality["team_gate_formal_weight_allowed"] is False
-    assert held_quality["by_trader"]["stable"]["held_action_count"] == 3
-    held_apply_request = out["governance_summary"]["held_action_same_direction_assist_apply_request"]
+    assert _json_object(_json_object(held_quality, "by_trader"), "stable")["held_action_count"] == 3
+    held_apply_request = _json_object(governance_summary, "held_action_same_direction_assist_apply_request")
     assert held_apply_request["request_status"] == "pending"
     assert held_apply_request["formal_apply_candidate_allowed"] is False
     assert held_apply_request["manual_decision_required"] is False
     assert held_apply_request["next_action"] == "wait_for_compare_or_missing_evidence"
-    layer2 = out["governance_summary"]["responsibility_layer_2_completion"]
+    layer2 = _json_object(governance_summary, "responsibility_layer_2_completion")
     assert layer2["responsibility_layer"] == "layer_2_style_fit_held_action_score"
     assert layer2["status"] == "complete_h0_to_h2_readonly_assist_h3_frozen"
     assert layer2["apply_path"] == "bounded_responsibility_transfer"
     assert layer2["h3_independent_override_allowed"] is False
     assert layer2["blockers"] == []
-    h3_completion = out["governance_summary"]["held_action_h3_stage_completion"]
+    h3_completion = _json_object(governance_summary, "held_action_h3_stage_completion")
     assert h3_completion["status"] == "complete_readonly_h3_research_scaffold_formal_override_frozen"
     assert h3_completion["apply_path"] == "capital_behavior_change"
     assert h3_completion["global_h3_enable_allowed"] is False
@@ -871,38 +905,38 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert h3_completion["team_gate_formal_weight_allowed"] is False
     assert h3_completion["rl_mainline_feedback_allowed"] is False
     assert h3_completion["blockers"] == []
-    layer3 = out["governance_summary"]["responsibility_layer_3_completion"]
+    layer3 = _json_object(governance_summary, "responsibility_layer_3_completion")
     assert layer3["responsibility_layer"] == "layer_3_posterior_position_confidence"
     assert layer3["status"] == "complete_readonly_posterior_confidence_strict_enforce_split"
     assert layer3["posterior_step_c_review_ready"] is True
     assert layer3["formal_position_sizing_enforce_allowed"] is False
     assert layer3["ready_for_governed_enforce"] is False
     assert layer3["blockers"] == []
-    team_gate_context = out["governance_summary"]["team_gate_context"]
+    team_gate_context = _json_object(governance_summary, "team_gate_context")
     assert team_gate_context["policy_status"] == "retired"
     assert team_gate_context["policy_retired"] is True
     assert team_gate_context["seat_budget_status"] == "success"
-    layer4 = out["governance_summary"]["responsibility_layer_4_completion"]
+    layer4 = _json_object(governance_summary, "responsibility_layer_4_completion")
     assert layer4["responsibility_layer"] == "layer_4_team_gate_trader_weight_coordination"
     assert layer4["status"] == "complete_readonly_team_coordination_strict_apply_split"
     assert layer4["team_gate_coordination_review_ready"] is True
     assert layer4["formal_team_weight_change_allowed"] is True
     assert layer4["formal_seat_budget_behavior_change_allowed"] is False
     assert layer4["blockers"] == []
-    layer5 = out["governance_summary"]["responsibility_layer_5_completion"]
+    layer5 = _json_object(governance_summary, "responsibility_layer_5_completion")
     assert layer5["responsibility_layer"] == "layer_5_rl_retained_local_action_and_held_adjustment"
     assert layer5["status"] == "complete_rl_retention_boundary_readonly"
     assert layer5["formal_rl_mainline_change_allowed"] is False
-    assert "local_intended_target_position_before_position_sizing" in layer5["retained_responsibilities"]
-    assert "final_team_gate_decision" in layer5["forbidden_feedback_to_rl"]
-    output_contract = layer5["rl_output_default_responsibility_contract"]
+    assert "local_intended_target_position_before_position_sizing" in _json_string_list(layer5, "retained_responsibilities")
+    assert "final_team_gate_decision" in _json_string_list(layer5, "forbidden_feedback_to_rl")
+    output_contract = _json_object(layer5, "rl_output_default_responsibility_contract")
     assert output_contract["status"] == "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion"
-    assert "target_position" in output_contract["stable_signal_outputs_keep_for_now"]
-    assert "orders" in output_contract["downstream_owned_outputs_not_rl_default"]
+    assert "target_position" in _json_string_list(output_contract, "stable_signal_outputs_keep_for_now")
+    assert "orders" in _json_string_list(output_contract, "downstream_owned_outputs_not_rl_default")
     assert output_contract["output_reduction_allowed"] is False
     assert output_contract["default_responsibility_expansion_allowed"] is False
     assert layer5["blockers"] == []
-    overview = out["governance_summary"]["responsibility_layers_completion_overview"]
+    overview = _json_object(governance_summary, "responsibility_layers_completion_overview")
     assert overview["status"] == "complete_all_five_layers_current_phase_readonly_overview"
     assert overview["current_phase_closure_status"] == "complete_responsibility_handoff_current_phase"
     assert overview["current_phase_closure_read"] == (
@@ -915,21 +949,31 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert overview["h3_formal_override_frozen"] is True
     assert overview["formal_behavior_change_allowed"] is False
     assert overview["rl_overall_burden_reduction_claim_allowed"] is False
-    readonly_precheck = (
-        overview["rl_responsibility_migration_progress_summary"]
-        ["rl_mainline_io_deletion_independent_workflow"]
-        ["core_rl_retained_output_review"]
-        ["learning_intent_behavior_source_contract_review"]
-        ["feasibility_pre_review"]
-        ["readonly_candidate_sample_precheck"]
+    rl_responsibility_migration_progress_summary = _json_object(overview, "rl_responsibility_migration_progress_summary")
+    rl_mainline_io_deletion_independent_workflow = _json_object(
+        rl_responsibility_migration_progress_summary,
+        "rl_mainline_io_deletion_independent_workflow",
     )
-    assert "trading_plan_brief_and_review_case_pack" in readonly_precheck["readonly_consumers_attached"]
+    core_rl_retained_output_review = _json_object(
+        rl_mainline_io_deletion_independent_workflow,
+        "core_rl_retained_output_review",
+    )
+    learning_intent_behavior_source_contract_review = _json_object(
+        core_rl_retained_output_review,
+        "learning_intent_behavior_source_contract_review",
+    )
+    feasibility_pre_review = _json_object(
+        learning_intent_behavior_source_contract_review,
+        "feasibility_pre_review",
+    )
+    readonly_precheck = _json_object(feasibility_pre_review, "readonly_candidate_sample_precheck")
+    assert "trading_plan_brief_and_review_case_pack" in _json_string_list(readonly_precheck, "readonly_consumers_attached")
     assert readonly_precheck["release_allowed_now"] is False
-    readonly_closure = readonly_precheck["readonly_consumer_attachment_closure"]
+    readonly_closure = _json_object(readonly_precheck, "readonly_consumer_attachment_closure")
     assert readonly_closure["current_scope_complete"] is True
     assert readonly_closure["successor_released"] is False
     assert readonly_closure["behavior_change_allowed"] is False
-    burden_contract = overview["handoff_first_burden_reduction_contract"]
+    burden_contract = _json_object(overview, "handoff_first_burden_reduction_contract")
     assert burden_contract["sequence"] == [
         "non_rl_responsibility_handoff_first",
         "then_reduce_rl_input_output_or_default_responsibility",
@@ -941,63 +985,66 @@ def test_review_case_pack_report_aggregates_existing_ssot(
     assert burden_contract["current_allowed_claim"] == (
         "selection_scores_raw_runtime_input_removed_signal_trace_preserved;effective_scores_rank_based_strength_wiring_landed_not_deletion;learning_intent_successor_behavior_source_released;h3_guarded_all_held_signals_owner_handoff;team_gate_fair25d_weight_only_market_env_policy_noop;position_sizing_default_auto_fail_safe"
     )
-    assert "money_weakness_blocks_readonly_handoff" in burden_contract["must_not_read_as"]
-    overview_output_contract = overview["rl_output_default_responsibility_contract"]
+    assert "money_weakness_blocks_readonly_handoff" in _json_string_list(burden_contract, "must_not_read_as")
+    overview_output_contract = _json_object(overview, "rl_output_default_responsibility_contract")
     assert overview_output_contract["current_allowed_reduction"] == (
         "selection_scores_raw_input_cleanup_and_effective_scores_rank_based_strength_wiring"
     )
     assert overview_output_contract["output_reduction_allowed"] is False
-    assert "final_decisions_can_feedback_to_rl" in overview_output_contract["must_not_read_as"]
-    step_c_matrix = overview["step_c_field_matrix"]
+    assert "final_decisions_can_feedback_to_rl" in _json_string_list(overview_output_contract, "must_not_read_as")
+    step_c_matrix = _json_object(overview, "step_c_field_matrix")
     assert step_c_matrix["new_readboard_added"] is False
-    assert step_c_matrix["by_field"]["selection_scores_raw"]["field_status"] == "zero_behavior_cleanup_applied"
-    assert step_c_matrix["by_field"]["selection_scores_raw"]["action_allowed"] == (
+    by_field = _json_object(step_c_matrix, "by_field")
+    selection_scores_raw = _json_object(by_field, "selection_scores_raw")
+    assert selection_scores_raw["field_status"] == "zero_behavior_cleanup_applied"
+    assert selection_scores_raw["action_allowed"] == (
         "runtime_input_removed_output_trace_preserved"
     )
-    assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_strength_supplier_formal_wiring_landed_not_deletion"
-    assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == (
+    assert _json_object(by_field, "effective_scores")["field_status"] == "bounded_strength_supplier_formal_wiring_landed_not_deletion"
+    assert _json_object(by_field, "ranked_symbols")["field_status"] == (
         "formal_owner_handoff_applied_keep_field_for_trace"
     )
-    assert step_c_matrix["final_status_summary"]["selection_scores_raw"]["final_read"] == (
+    final_status_summary = _json_object(step_c_matrix, "final_status_summary")
+    assert _json_object(final_status_summary, "selection_scores_raw")["final_read"] == (
         "runtime_input_removed_output_trace_preserved"
     )
-    assert step_c_matrix["final_status_summary"]["effective_scores"]["final_read"] == (
+    assert _json_object(final_status_summary, "effective_scores")["final_read"] == (
         "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
-    assert step_c_matrix["final_status_summary"]["ranked_symbols"]["final_read"] == (
+    assert _json_object(final_status_summary, "ranked_symbols")["final_read"] == (
         "explicit_candidate_order_owner_handoff_guarded_not_deletion"
     )
-    assert "selection_scores_raw_cleanup_is_not_rl_mainline_release" in step_c_matrix["misread_guardrails"]
-    assert str(out["input_sources"]["held_action_formal_candidate_evidence_last"]).endswith(
+    assert "selection_scores_raw_cleanup_is_not_rl_mainline_release" in _json_string_list(step_c_matrix, "misread_guardrails")
+    assert str(input_sources["held_action_formal_candidate_evidence_last"]).endswith(
         "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"
     )
-    assert "market_env_trader_weight_policy_last" not in out["input_sources"]
-    assert str(out["input_sources"]["team_seat_budget_last"]).endswith(
+    assert "market_env_trader_weight_policy_last" not in input_sources
+    assert str(input_sources["team_seat_budget_last"]).endswith(
         "runtime_data/team_seat_budget_last.json"
     )
-    assert str(out["input_sources"]["fix_jiaqiang_stage1_rootcause_last"]).endswith(
+    assert str(input_sources["fix_jiaqiang_stage1_rootcause_last"]).endswith(
         "runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json"
     )
-    assert str(out["input_sources"]["distribution_t_track_formal_pre_review_last"]).endswith(
+    assert str(input_sources["distribution_t_track_formal_pre_review_last"]).endswith(
         "runtime_data/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json"
     )
-    assert str(out["input_sources"]["distribution_phase5_gate_review_last"]).endswith(
+    assert str(input_sources["distribution_phase5_gate_review_last"]).endswith(
         "runtime_data/research/distribution_phase5/distribution_phase5_gate_review_last.json"
     )
-    assert "distribution_d_track_formal_pre_review_last" not in out["input_sources"]
-    assert str(out["input_sources"]["stock_selection_quality_last"]).endswith(
+    assert "distribution_d_track_formal_pre_review_last" not in input_sources
+    assert str(input_sources["stock_selection_quality_last"]).endswith(
         "runtime_data/stock_selection_quality_last.json"
     )
-    assert str(out["input_sources"]["held_action_same_direction_assist_apply_candidate_compare_last"]).endswith(
+    assert str(input_sources["held_action_same_direction_assist_apply_candidate_compare_last"]).endswith(
         "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json"
     )
-    assert str(out["input_sources"]["held_action_h3_independent_override_readiness_last"]).endswith(
+    assert str(input_sources["held_action_h3_independent_override_readiness_last"]).endswith(
         "runtime_data/tmp/held_action_h3_independent_override_readiness_last.json"
     )
-    assert str(out["input_sources"]["held_quality_for_team_gate_shadow_last"]).endswith(
+    assert str(input_sources["held_quality_for_team_gate_shadow_last"]).endswith(
         "runtime_data/tmp/held_quality_for_team_gate_shadow_last.json"
     )
-    step_c_review = out["governance_summary"]["rl_step_c_selection_scores_raw_system_review"]
+    step_c_review = _json_object(governance_summary, "rl_step_c_selection_scores_raw_system_review")
     assert step_c_review["apply_path"] == "readonly_or_zero_behavior"
     assert step_c_review["apply_path_status"] == "ready_for_zero_behavior_cleanup"
     assert step_c_review["path_blockers"] == []
@@ -1014,12 +1061,12 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         "money_gate_status",
     ):
         assert retired_key not in step_c_review
-    step_c_next = out["governance_summary"]["rl_step_c_next_apply_candidate"]
+    step_c_next = _json_object(governance_summary, "rl_step_c_next_apply_candidate")
     assert step_c_next["field"] == "selection_scores_raw"
     assert step_c_next["apply_path"] == "readonly_or_zero_behavior"
     assert step_c_next["apply_path_status"] == "ready_for_zero_behavior_cleanup"
     assert step_c_next["path_read"] == "zero_behavior_cleanup_runtime_input_removed_trace_preserved"
-    assert "rl_mainline_released" in step_c_next["must_not_read_as"]
+    assert "rl_mainline_released" in _json_string_list(step_c_next, "must_not_read_as")
     assert step_c_next["request_status"] == "zero_behavior_ready_for_apply"
     assert step_c_next["path_blockers"] == []
     for retired_key in (
@@ -1031,66 +1078,72 @@ def test_review_case_pack_report_aggregates_existing_ssot(
         assert retired_key not in step_c_next
     assert step_c_next["why_this_next"] == "lightest_candidate_first"
     assert step_c_next["next_action"] == "apply_zero_behavior_serving_cleanup"
-    assert step_c_next["same_window_evidence_preparation"]["status"] == "not_needed_for_zero_behavior_apply"
-    assert step_c_next["same_window_evidence_preparation"]["open_blockers"] == []
-    assert step_c_next["same_window_evidence_preparation"]["system_gate_snapshot"]["formal_mainline_change_allowed"] is False
-    assert str(out["input_sources"]["rl_step_c_selection_scores_raw_system_review_last"]).endswith(
+    same_window_evidence_preparation = _json_object(step_c_next, "same_window_evidence_preparation")
+    assert same_window_evidence_preparation["status"] == "not_needed_for_zero_behavior_apply"
+    assert same_window_evidence_preparation["open_blockers"] == []
+    assert _json_object(same_window_evidence_preparation, "system_gate_snapshot")["formal_mainline_change_allowed"] is False
+    assert str(input_sources["rl_step_c_selection_scores_raw_system_review_last"]).endswith(
         "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json"
     )
-    effective_review = out["governance_summary"]["rl_step_c_effective_scores_system_review"]
+    effective_review = _json_object(governance_summary, "rl_step_c_effective_scores_system_review")
     assert effective_review["field"] == "effective_scores"
     assert effective_review["system_review_status"] == "blocked"
     assert effective_review["apply_path"] == "bounded_responsibility_transfer"
     assert effective_review["apply_path_status"] == "ready_for_bounded_transfer_review"
-    assert effective_review["bounded_transfer_review"]["replacement_policy"] == "rank_based_effective_score_v1"
-    assert effective_review["bounded_transfer_review"]["formal_deletion_allowed"] is False
-    assert effective_review["bounded_transfer_review"]["behavior_delta_scope"]["allowed_changes"] == [
+    bounded_transfer_review = _json_object(effective_review, "bounded_transfer_review")
+    assert bounded_transfer_review["replacement_policy"] == "rank_based_effective_score_v1"
+    assert bounded_transfer_review["formal_deletion_allowed"] is False
+    behavior_delta_scope = _json_object(bounded_transfer_review, "behavior_delta_scope")
+    assert behavior_delta_scope["allowed_changes"] == [
         "confidence",
         "raw_strength",
         "effective_selection_score",
     ]
-    assert "orders" in effective_review["bounded_transfer_review"]["behavior_delta_scope"]["forbidden_changes"]
-    nested_effective_review = out["governance_summary"]["rl_step_c_system_reviews"]["effective_scores"]
+    assert "orders" in _json_string_list(behavior_delta_scope, "forbidden_changes")
+    rl_step_c_system_reviews = _json_object(governance_summary, "rl_step_c_system_reviews")
+    nested_effective_review = _json_object(rl_step_c_system_reviews, "effective_scores")
     assert nested_effective_review["blocking_reason"] == "formal_behavior_blocked_but_bounded_transfer_review_allowed"
-    assert nested_effective_review["bounded_transfer_review"]["rollback_plan"] == (
+    assert _json_object(nested_effective_review, "bounded_transfer_review")["rollback_plan"] == (
         "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only"
     )
-    assert str(out["input_sources"]["rl_step_c_effective_scores_system_review_last"]).endswith(
+    assert str(input_sources["rl_step_c_effective_scores_system_review_last"]).endswith(
         "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
     )
-    ranked_review = out["governance_summary"]["rl_step_c_system_reviews"]["ranked_symbols"]
+    ranked_review = _json_object(rl_step_c_system_reviews, "ranked_symbols")
     assert ranked_review["field"] == "ranked_symbols"
     assert ranked_review["system_review_status"] == "blocked"
     assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
-    assert ranked_review["ranked_symbols_blocking_review"]["status"] == (
+    ranked_symbols_blocking_review = _json_object(ranked_review, "ranked_symbols_blocking_review")
+    assert ranked_symbols_blocking_review["status"] == (
         "formal_owner_handoff_applied_keep_field_for_trace"
     )
-    assert ranked_review["ranked_symbols_blocking_review"]["deletion_allowed"] is False
-    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in ranked_review[
-        "ranked_symbols_blocking_review"
-    ]["required_preconditions_before_next_review"]
-    assert ranked_review["ranked_symbols_blocking_review"]["precondition_contracts"][
-        "effective_scores_review_closure"
-    ]["ack_state_integration_required_now"] is False
-    assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"][
-        "projection_stability_status"
-    ] == "passed"
-    assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"][
-        "deletion_allowed_after_evidence_complete"
-    ] is False
-    assert ranked_review["ranked_symbols_blocking_review"]["final_safety_contract"]["deletion_allowed"] is False
-    assert "no_active_symbols_for_rl_serving_worse" in ranked_review["ranked_symbols_blocking_review"][
-        "final_safety_contract"
-    ]["stop_conditions"]
-    assert "change_reward" in ranked_review["ranked_symbols_blocking_review"]["forbidden_actions"]
-    ranked_top_level_review = out["governance_summary"]["rl_step_c_ranked_symbols_system_review"]
+    assert ranked_symbols_blocking_review["deletion_allowed"] is False
+    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in _json_string_list(
+        ranked_symbols_blocking_review,
+        "required_preconditions_before_next_review",
+    )
+    assert _json_object(
+        _json_object(ranked_symbols_blocking_review, "precondition_contracts"),
+        "effective_scores_review_closure",
+    )["ack_state_integration_required_now"] is False
+    readonly_evidence_completeness_review = _json_object(
+        ranked_symbols_blocking_review,
+        "readonly_evidence_completeness_review",
+    )
+    assert readonly_evidence_completeness_review["projection_stability_status"] == "passed"
+    assert readonly_evidence_completeness_review["deletion_allowed_after_evidence_complete"] is False
+    final_safety_contract = _json_object(ranked_symbols_blocking_review, "final_safety_contract")
+    assert final_safety_contract["deletion_allowed"] is False
+    assert "no_active_symbols_for_rl_serving_worse" in _json_string_list(final_safety_contract, "stop_conditions")
+    assert "change_reward" in _json_string_list(ranked_symbols_blocking_review, "forbidden_actions")
+    ranked_top_level_review = _json_object(governance_summary, "rl_step_c_ranked_symbols_system_review")
     assert ranked_top_level_review["field"] == "ranked_symbols"
     assert ranked_top_level_review["system_review_status"] == "blocked"
-    assert ranked_top_level_review["ranked_symbols_blocking_review"]["bounded_transfer_review_allowed"] is True
-    assert str(out["input_sources"]["rl_step_c_ranked_symbols_system_review_last"]).endswith(
+    assert _json_object(ranked_top_level_review, "ranked_symbols_blocking_review")["bounded_transfer_review_allowed"] is True
+    assert str(input_sources["rl_step_c_ranked_symbols_system_review_last"]).endswith(
         "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json"
     )
-    assert out["governance_summary"]["analysis_appendix_missing"] == []
+    assert governance_summary["analysis_appendix_missing"] == []
     assert (tmp_path / "runtime_data" / "test" / "review" / "review_case_pack_last.json").exists()
 
 
@@ -1120,13 +1173,14 @@ def test_review_case_pack_report_marks_missing_analysis_appendix_assets(
 
     out = generate_review_case_pack_report(as_of_date=as_of, source_lane="real", write=False)
 
-    assert out["governance_summary"]["current_market_env_governance_summary"] == {}
-    assert out["governance_summary"]["cloud_review_focus_order"][-1] == "cognitive_review"
-    assert out["governance_summary"]["analysis_appendix_references"] == []
-    assert out["governance_summary"]["held_action_same_direction_assist"]["status"] == "missing"
-    assert out["governance_summary"]["held_action_same_direction_assist_gate"]["status"] == "blocked_by_structure"
-    assert out["governance_summary"]["held_action_same_direction_assist_apply_candidate_compare"]["status"] == "missing"
-    assert out["governance_summary"]["analysis_appendix_missing"] == [
+    governance_summary = _json_object(out, "governance_summary")
+    assert governance_summary["current_market_env_governance_summary"] == {}
+    assert _json_string_list(governance_summary, "cloud_review_focus_order")[-1] == "cognitive_review"
+    assert governance_summary["analysis_appendix_references"] == []
+    assert _json_object(governance_summary, "held_action_same_direction_assist")["status"] == "missing"
+    assert _json_object(governance_summary, "held_action_same_direction_assist_gate")["status"] == "blocked_by_structure"
+    assert _json_object(governance_summary, "held_action_same_direction_assist_apply_candidate_compare")["status"] == "missing"
+    assert governance_summary["analysis_appendix_missing"] == [
         "paper_trading_last",
         "rl_training_homogeneity",
         "rl_learning_fields_shadow_report",
@@ -1173,7 +1227,7 @@ def test_review_case_pack_report_distinguishes_risk_blocked_no_order_from_low_co
 
     out = generate_review_case_pack_report(as_of_date=as_of, source_lane="real", write=False)
 
-    codes = [str(item.get("code") or "") for item in out["local_hypothesis_candidates"]]
+    codes = [str(item.get("code") or "") for item in _json_rows(out, "local_hypothesis_candidates")]
     assert "risk_hard_limits_blocked_no_order" in codes
     assert "low_conviction_or_no_valid_order" not in codes
 
@@ -1213,7 +1267,7 @@ def test_review_case_pack_report_builds_focus_targets_from_formal_plan(
 
     out = generate_review_case_pack_report(as_of_date=as_of, source_lane="real", write=False)
 
-    focus_targets = out["selected_targets_summary"]["focus_targets"]
+    focus_targets = _json_rows(_json_object(out, "selected_targets_summary"), "focus_targets")
     assert [str(item["symbol"]) for item in focus_targets] == ["603019.SH", "300054.SZ", "300274.SZ"]
     assert all(str(item.get("symbol") or "") != "600549.SH" for item in focus_targets)
 
@@ -1237,6 +1291,6 @@ def test_review_case_pack_report_reads_final_only_historical_plan(
     out = generate_review_case_pack_report(as_of_date=as_of, source_lane="real", write=False)
 
     assert out["status"] == "ok"
-    assert str(out["input_sources"]["formal_team_plan"]).endswith(
+    assert str(_json_object(out, "input_sources")["formal_team_plan"]).endswith(
         "reports/trader_plans/2026-06-18/trading_plan_final.json"
     )

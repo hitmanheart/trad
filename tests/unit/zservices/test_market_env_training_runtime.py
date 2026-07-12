@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -20,6 +21,26 @@ _MARKET_ENV_PROBABILITY_JSON = (
     '{"high_volatility":0.05,"low_volatility":0.15,'
     '"trend_up":0.65,"trend_down":0.05,"neutral":0.10}'
 )
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _sequence_or_empty(value: object) -> Sequence[object]:
+    return value if isinstance(value, Sequence) and not isinstance(value, (str, bytes)) else ()
+
+
+def _path_or_none(value: object) -> Path | None:
+    return Path(value) if isinstance(value, (str, Path)) else None
+
+
+def _int_or_zero(value: object) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (str, int, float)):
+        return int(value)
+    return 0
 
 
 def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatch) -> None:
@@ -49,7 +70,8 @@ def test_market_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
     version_id = res["version_id"]
     assert isinstance(version_id, str) and version_id
 
-    manifest_path = Path(res["manifest_path"])
+    manifest_path = _path_or_none(res.get("manifest_path"))
+    assert manifest_path is not None
     assert manifest_path.exists()
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["status"] == "completed"
@@ -382,12 +404,12 @@ def test_market_env_shadow_training_readout_compares_active_context(tmp_path: Pa
     assert out.get("readout_version") == "market_env_shadow_training_readout_v1"
     assert out.get("status") == "ready_for_shadow_validation"
     assert out.get("ready_for_shadow_validation") is True
-    compare = out.get("compare_read") or {}
+    compare = _mapping_or_empty(out.get("compare_read"))
     assert compare.get("same_feature_profile") is True
     assert compare.get("same_feature_count") is True
     assert compare.get("formal_side_effects_absent") is True
     assert out.get("formal_consumers") == []
-    assert "active_pointer_change" in (out.get("must_not_read_as") or [])
+    assert "active_pointer_change" in _sequence_or_empty(out.get("must_not_read_as"))
 
 
 def test_market_env_shadow_training_readout_allows_explicit_rsi_slimming_candidate(
@@ -471,7 +493,7 @@ def test_market_env_shadow_training_readout_allows_explicit_rsi_slimming_candida
     out = runtime.build_market_env_shadow_training_readout(manifest_path=manifest_path)
 
     assert out.get("status") == "ready_for_shadow_validation"
-    compare = out.get("compare_read") or {}
+    compare = _mapping_or_empty(out.get("compare_read"))
     assert compare.get("same_feature_profile") is False
     assert compare.get("same_feature_count") is False
     assert compare.get("allowed_shadow_feature_slimming_profile") is True
@@ -649,9 +671,11 @@ def test_market_env_shadow_validation_report_writes_tmp_pointer_and_compares_no_
     assert out.get("active_pointer_updated") is False
     assert out.get("formal_consumers") == []
     assert out.get("ready_for_formal_promotion") is False
-    assert "active_pointer_change" in (out.get("must_not_read_as") or [])
+    assert "active_pointer_change" in _sequence_or_empty(out.get("must_not_read_as"))
 
-    pointer_path = tmp_path / str(out.get("shadow_pointer_path") or "")
+    shadow_pointer_path = _path_or_none(out.get("shadow_pointer_path"))
+    assert shadow_pointer_path is not None
+    pointer_path = tmp_path / shadow_pointer_path
     assert pointer_path.exists()
     pointer_payload = json.loads(pointer_path.read_text(encoding="utf-8"))
     assert pointer_payload.get("formal_latest_written") is False
@@ -666,13 +690,13 @@ def test_market_env_shadow_validation_report_writes_tmp_pointer_and_compares_no_
     assert str(captured_calls[1]["pointer_path"]).endswith(
         "runtime_data/tmp/market_env_shadow_training/validation/market_env_shadow_daily_facts_last.json"
     )
-    metric_rows = out.get("metric_rows") or []
+    metric_rows = _sequence_or_empty(out.get("metric_rows"))
     assert any(
-        row.get("metric_id") == "semantic_agreement_rate_mean"
-        and row.get("delta_shadow_minus_formal") == 0.019999999999999907
+        _mapping_or_empty(row).get("metric_id") == "semantic_agreement_rate_mean"
+        and _mapping_or_empty(row).get("delta_shadow_minus_formal") == 0.019999999999999907
         for row in metric_rows
     )
-    metric_ids = {row.get("metric_id") for row in metric_rows if isinstance(row, dict)}
+    metric_ids = {_mapping_or_empty(row).get("metric_id") for row in metric_rows}
     assert {
         "turn_capture_rate_mean",
         "confidence_ece_proxy_mean",
@@ -680,25 +704,29 @@ def test_market_env_shadow_validation_report_writes_tmp_pointer_and_compares_no_
         "probability_flat_distribution_rate_mean",
     } <= metric_ids
     flat_row = next(
-        row
+        _mapping_or_empty(row)
         for row in metric_rows
-        if row.get("metric_id") == "probability_flat_distribution_rate_mean"
+        if _mapping_or_empty(row).get("metric_id") == "probability_flat_distribution_rate_mean"
     )
     assert flat_row.get("formal_value") == 0.58
     assert flat_row.get("shadow_value") == 0.55
     top2_row = next(
-        row for row in metric_rows if row.get("metric_id") == "probability_top2_margin_mean"
+        _mapping_or_empty(row)
+        for row in metric_rows
+        if _mapping_or_empty(row).get("metric_id") == "probability_top2_margin_mean"
     )
     assert top2_row.get("formal_value") == 0.18
     assert top2_row.get("shadow_value") == 0.2
-    diagnosis = out.get("confidence_split_diagnosis") or {}
+    diagnosis = _mapping_or_empty(out.get("confidence_split_diagnosis"))
     assert diagnosis.get("review_version") == "market_env_shadow_validation_confidence_split_diagnosis_v1"
     assert diagnosis.get("status") == "ready"
     assert diagnosis.get("ready_for_formal_promotion") is False
     assert diagnosis.get("formal_consumers") == []
-    assert "active_pointer_change" in (diagnosis.get("must_not_read_as") or [])
-    assert (diagnosis.get("by_index_delta_rows") or [])[0]["index_symbol"] == "000300.SH"
-    rootcause = out.get("shadow_candidate_failure_rootcause_review") or {}
+    assert "active_pointer_change" in _sequence_or_empty(diagnosis.get("must_not_read_as"))
+    by_index_delta_rows = _sequence_or_empty(diagnosis.get("by_index_delta_rows"))
+    assert by_index_delta_rows
+    assert _mapping_or_empty(by_index_delta_rows[0]).get("index_symbol") == "000300.SH"
+    rootcause = _mapping_or_empty(out.get("shadow_candidate_failure_rootcause_review"))
     assert (
         rootcause.get("review_version")
         == "market_env_shadow_candidate_failure_rootcause_review_v1"
@@ -707,7 +735,7 @@ def test_market_env_shadow_validation_report_writes_tmp_pointer_and_compares_no_
     assert rootcause.get("facts_only") is True
     assert rootcause.get("ready_for_formal_promotion") is False
     assert rootcause.get("formal_consumers") == []
-    candidate_read = rootcause.get("candidate_read") or {}
+    candidate_read = _mapping_or_empty(rootcause.get("candidate_read"))
     assert candidate_read.get("candidate_objective") == "probability_flatness_penalty_v1"
     assert (
         candidate_read.get("implementation_kind")
@@ -715,18 +743,22 @@ def test_market_env_shadow_validation_report_writes_tmp_pointer_and_compares_no_
     )
     assert candidate_read.get("emphasized_sample_share") == 0.25
     assert rootcause.get("recommendation")
-    assert "active_pointer_change" in (rootcause.get("must_not_read_as") or [])
-    result_record = out.get("result_record") or {}
+    assert "active_pointer_change" in _sequence_or_empty(rootcause.get("must_not_read_as"))
+    result_record = _mapping_or_empty(out.get("result_record"))
     assert result_record.get("record_version") == "market_env_shadow_validation_result_record_v1"
-    record_summary = result_record.get("summary") or {}
+    record_summary = _mapping_or_empty(result_record.get("summary"))
     assert record_summary.get("ready_for_formal_promotion") is False
     assert record_summary.get("promotion_recommendation") in {
         "continue_validation_only_review",
         "stop_current_candidate",
     }
-    artifacts = out.get("artifacts") or {}
-    last_path = tmp_path / str(artifacts.get("last") or "")
-    history_path = tmp_path / str(artifacts.get("history") or "")
+    artifacts = _mapping_or_empty(out.get("artifacts"))
+    last_artifact_path = _path_or_none(artifacts.get("last"))
+    history_artifact_path = _path_or_none(artifacts.get("history"))
+    assert last_artifact_path is not None
+    assert history_artifact_path is not None
+    last_path = tmp_path / last_artifact_path
+    history_path = tmp_path / history_artifact_path
     assert last_path.exists()
     assert history_path.exists()
     persisted_last = json.loads(last_path.read_text(encoding="utf-8"))
@@ -820,12 +852,13 @@ def test_market_env_training_runtime_sanitizes_nonfinite_feature_values(tmp_path
     )
 
     assert res["success"] is True
-    manifest = json.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))
-    meta = manifest.get("metadata") if isinstance(manifest, dict) else {}
-    sanitization = meta.get("training_matrix_sanitization") if isinstance(meta, dict) else {}
-    assert isinstance(sanitization, dict)
-    assert int(sanitization.get("nonfinite_total_before") or 0) > 0
-    assert int(sanitization.get("nonfinite_total_after") or 0) == 0
+    manifest_path = _path_or_none(res.get("manifest_path"))
+    assert manifest_path is not None
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    meta = _mapping_or_empty(manifest.get("metadata") if isinstance(manifest, Mapping) else {})
+    sanitization = _mapping_or_empty(meta.get("training_matrix_sanitization"))
+    assert _int_or_zero(sanitization.get("nonfinite_total_before")) > 0
+    assert _int_or_zero(sanitization.get("nonfinite_total_after")) == 0
 
 
 def test_training_runtime_load_index_daily_csv_drops_invalid_ohlcv_rows(tmp_path: Path, monkeypatch) -> None:
@@ -887,7 +920,7 @@ def test_sector_env_training_runtime_writes_artifacts(tmp_path: Path, monkeypatc
     assert res["success"] is True
     model_version_id = str(res["model_version_id"] or "")
     assert model_version_id
-    assert int(res["summary_rows"] or 0) == 3
+    assert _int_or_zero(res.get("summary_rows")) == 3
 
     artifact_path = tmp_path / str(res["artifact_path"])
     assert artifact_path.exists()

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+import pytest
+
 
 def _mapping_or_empty(value: object) -> Mapping[str, object]:
     return value if isinstance(value, Mapping) else {}
@@ -29,7 +31,7 @@ def _float_or_zero(value: object) -> float:
     return 0.0
 
 
-def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(monkeypatch) -> None:
+def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,
@@ -79,7 +81,7 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
         },
         enable_rebalance=False,
     )
-    policy = {
+    policy: dict[str, object] = {
         "status": "ok",
         "inputs": {"max_age_days": 21},
         "evidence": {"window_end_max": "2026-03-02"},
@@ -131,10 +133,11 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     )
     assert sizing_diag["mode_effective"] == "bayes_kelly"
     assert sizing_diag["apply_mode_effective"] == "enforce"
-    assert sizing_diag["inputs"]["mode_policy_age_days_vs_as_of"] == 0
-    assert sizing_diag["inputs"]["posterior_age_days_vs_as_of"] == 0
-    assert sizing_diag["inputs"]["calibration_age_days_vs_as_of"] == 0
-    assert abs(float(sized_signals["000001.SZ"]["target_position"]) - 0.20) < 1e-9
+    inputs = _mapping_or_empty(sizing_diag.get("inputs"))
+    assert _int_or_zero(inputs.get("mode_policy_age_days_vs_as_of")) == 0
+    assert _int_or_zero(inputs.get("posterior_age_days_vs_as_of")) == 0
+    assert _int_or_zero(inputs.get("calibration_age_days_vs_as_of")) == 0
+    assert abs(_float_or_zero(sized_signals["000001.SZ"].get("target_position")) - 0.20) < 1e-9
     assert sized_signals["000001.SZ"]["reward"] == signals["000001.SZ"]["reward"]
     assert sized_signals["000001.SZ"]["observation"] == signals["000001.SZ"]["observation"]
     assert sized_signals["000001.SZ"]["action_space"] == signals["000001.SZ"]["action_space"]
@@ -177,7 +180,7 @@ def test_order_builder_accepts_bayes_kelly_sized_signal_with_nonfuture_evidence(
     assert sized_planned_shares == baseline_planned_shares > float(current_shares_by_symbol["000001.SZ"])
 
 
-def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch) -> None:
+def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_position_sizing import (
         _apply_position_sizing_to_signals,
@@ -201,7 +204,7 @@ def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch) 
             "seat_id": "trend",
         }
     }
-    policy = {
+    policy: dict[str, object] = {
         "status": "ok",
         "inputs": {"max_age_days": 21},
         "evidence": {"window_end_max": "2026-03-02"},
@@ -256,13 +259,16 @@ def test_order_builder_bayes_kelly_uses_ready_20d_when_60d_missing(monkeypatch) 
     )
 
     assert sizing_diag["mode_effective"] == "bayes_kelly"
-    assert sizing_diag["bayes_gate"]["selected_horizon_days"] == 20
-    edge = sizing_diag["per_symbol"]["000001.SZ"]["bayes_edge"]
-    assert edge["horizon_days"] == 20
-    assert abs(float(sized_signals["000001.SZ"]["target_position"]) - 0.20) < 1e-9
+    bayes_gate = _mapping_or_empty(sizing_diag.get("bayes_gate"))
+    assert _int_or_zero(bayes_gate.get("selected_horizon_days")) == 20
+    per_symbol = _mapping_or_empty(sizing_diag.get("per_symbol"))
+    symbol_diag = _mapping_or_empty(per_symbol.get("000001.SZ"))
+    edge = _mapping_or_empty(symbol_diag.get("bayes_edge"))
+    assert _int_or_zero(edge.get("horizon_days")) == 20
+    assert abs(_float_or_zero(sized_signals["000001.SZ"].get("target_position")) - 0.20) < 1e-9
 
 
-def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
+def test_order_builder_caps_buys_by_seat_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
@@ -304,7 +310,7 @@ def test_order_builder_caps_buys_by_seat_budget(monkeypatch) -> None:
     assert _int_or_zero(diag.get("seat_budget_buy_qty_adjusted_count")) >= 1
 
 
-def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -> None:
+def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
@@ -349,7 +355,7 @@ def test_order_builder_allows_sell_then_buy_with_same_seat_budget(monkeypatch) -
     assert _float_or_zero(remaining.get("stable")) >= 0.0
 
 
-def test_order_builder_sell_proceeds_first_cover_negative_seat_cash(monkeypatch) -> None:
+def test_order_builder_sell_proceeds_first_cover_negative_seat_cash(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
@@ -395,7 +401,7 @@ def test_order_builder_sell_proceeds_first_cover_negative_seat_cash(monkeypatch)
     assert _float_or_zero(offsets.get("stable")) > 0.0
 
 
-def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch) -> None:
+def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
@@ -432,7 +438,7 @@ def test_order_builder_does_not_auto_sell_unmentioned_holdings(monkeypatch) -> N
     assert diag.get("auto_sell_unmentioned_holdings_policy") == "disabled_requires_explicit_sell_signal"
 
 
-def test_order_builder_formal_default_rebalance_scheduler_uses_static_urgency_v1(monkeypatch) -> None:
+def test_order_builder_formal_default_rebalance_scheduler_uses_static_urgency_v1(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
@@ -487,7 +493,7 @@ def test_order_builder_formal_default_rebalance_scheduler_uses_static_urgency_v1
     assert int(orders[0]["quantity"]) == 1000
 
 
-def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypatch) -> None:
+def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
@@ -542,7 +548,7 @@ def test_order_builder_allows_sell_but_blocks_buy_under_risk_sell_only(monkeypat
     assert _int_or_zero(diag.get("risk_permission_sell_blocked_count")) == 0
 
 
-def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_has_budget(monkeypatch) -> None:
+def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_has_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())
@@ -589,7 +595,7 @@ def test_order_builder_blocks_buy_when_snapshot_budget_is_zero_even_if_signal_ha
     assert "seat_budget_signal_fallback_preview" not in diag
 
 
-def test_order_builder_carries_h3_formal_apply_contract_for_order_attribution(monkeypatch) -> None:
+def test_order_builder_carries_h3_formal_apply_contract_for_order_attribution(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.setattr(m, "get_unified_data_manager", lambda: object())

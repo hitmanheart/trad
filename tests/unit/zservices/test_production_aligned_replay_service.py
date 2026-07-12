@@ -21,6 +21,22 @@ from tests.unit.zservices.production_aligned_replay_test_helpers import (
 )
 
 
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    result: dict[str, object] = {}
+    for key, item in value.items():
+        assert isinstance(key, str)
+        result[key] = item
+    return result
+
+
+def _require_json_path(value: object, *keys: str) -> dict[str, object]:
+    current = _require_json_dict(value)
+    for key in keys:
+        current = _require_json_dict(current[key])
+    return current
+
+
 def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 
@@ -59,11 +75,12 @@ def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path
 
     assert report["status"] == "ok"
     assert report["alignment_mode"] == "historical-baseline"
-    assert report["results"]["selected_window_ends"] == ["2026-01-07"]
+    results = _require_json_dict(report["results"])
+    assert results["selected_window_ends"] == ["2026-01-07"]
     assert len(calls) == 1
     assert calls[0]["window_end"] == "2026-01-07"
     assert calls[0]["write"] is False
-    assert report["results"]["plan_coverage_after"]["missing_days_union_count"] == 0
+    assert _require_json_dict(results["plan_coverage_after"])["missing_days_union_count"] == 0
 
 
 def test_production_aligned_replay_rejects_trajectory_capture_on_official_channel() -> None:
@@ -99,7 +116,7 @@ def test_production_aligned_replay_blocks_formal_current_with_historical_only(tm
 
     assert report["status"] == "error"
     assert report["reason"] == "formal_current_requires_current_aligned_replay_mode"
-    assert report["results"]["alignment_guard"]["alignment_mode"] == "formal-current"
+    assert _require_json_path(report["results"], "alignment_guard")["alignment_mode"] == "formal-current"
 
 
 def test_production_aligned_replay_weekly_mode_backfills_missing_days(tmp_path: Path, monkeypatch) -> None:
@@ -177,7 +194,7 @@ def test_production_aligned_replay_weekly_mode_backfills_missing_days(tmp_path: 
     assert report["status"] == "ok"
     assert len(backfill_calls) == 1
     assert backfill_calls[0]["horizon_trading_days"] == len(trading_days)
-    assert report["results"]["selected_window_ends"] == ["2026-01-09", "2026-01-16"]
+    assert _require_json_dict(report["results"])["selected_window_ends"] == ["2026-01-09", "2026-01-16"]
     assert [call["window_end"] for call in eval_calls] == ["2026-01-09", "2026-01-16"]
 
 
@@ -308,13 +325,15 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     )
 
     assert report["status"] == "ok"
-    effective_plan_root = str(report["results"]["effective_plan_root"])
+    results = _require_json_dict(report["results"])
+    backfill = _require_json_dict(results["backfill"])
+    effective_plan_root = str(results["effective_plan_root"])
     assert effective_plan_root.startswith(str(generated_root).replace("\\", "/"))
-    assert report["results"]["backfill"]["replay_mode"] == "rebuild_all_with_current_incumbents"
-    assert report["results"]["backfill"]["generated_days"] == len(trading_days)
+    assert backfill["replay_mode"] == "rebuild_all_with_current_incumbents"
+    assert backfill["generated_days"] == len(trading_days)
     assert report["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
-    assert report["request"]["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
-    assert report["results"]["backfill"]["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
+    assert _require_json_dict(report["request"])["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
+    assert backfill["readonly_candidate_shadow_field"] == "effective_scores_rank_based"
     assert generate_calls
     cfg = generate_calls[0]["config"]
     assert cfg is not None
@@ -334,10 +353,11 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert str(cfg.arbitration_weights_history_dir_override).startswith(effective_plan_root)
     assert len(eval_calls) == 1
     assert eval_calls[0]["plan_root"] == effective_plan_root
-    assert report["results"]["backfill"]["offline_eval_horizon_override"] == 25
-    assert report["results"]["offline_eval_report_override"]["status"] == "loaded"
-    assert report["results"]["backfill"]["offline_eval_seed"]["status"] == "seeded"
-    assert str(report["results"]["backfill"]["offline_eval_seed"]["path"]).startswith(effective_plan_root)
+    assert backfill["offline_eval_horizon_override"] == 25
+    assert _require_json_dict(results["offline_eval_report_override"])["status"] == "loaded"
+    offline_eval_seed = _require_json_dict(backfill["offline_eval_seed"])
+    assert offline_eval_seed["status"] == "seeded"
+    assert str(offline_eval_seed["path"]).startswith(effective_plan_root)
 
 
 def test_production_aligned_replay_blocks_offline_eval_override_on_official_channel(tmp_path: Path) -> None:
@@ -468,8 +488,9 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_passes_re
     )
 
     assert report["status"] == "ok"
-    assert report["results"]["trading_policy_override"]["status"] == "loaded"
-    assert report["results"]["trading_policy_override"]["policy_version"] == "research_idle_cash_compare_v1"
+    trading_policy_override = _require_json_path(report["results"], "trading_policy_override")
+    assert trading_policy_override["status"] == "loaded"
+    assert trading_policy_override["policy_version"] == "research_idle_cash_compare_v1"
     assert generate_calls
     assert int(generate_calls[0]["config"].max_orders_per_trader) == 2
     assert generate_calls[0]["policy_config_override"] == override_payload
@@ -583,9 +604,11 @@ def test_production_aligned_replay_rebuild_all_with_frozen_incumbent_overrides(
     )
 
     assert report["status"] == "ok"
-    assert report["results"]["current_incumbents_snapshot_override"]["status"] == "loaded"
-    assert report["results"]["trader_rl_serving_registry_override"]["status"] == "loaded"
-    assert report["results"]["current_incumbents_snapshot_override"]["path"].endswith(
+    results = _require_json_dict(report["results"])
+    current_incumbents_snapshot_override = _require_json_dict(results["current_incumbents_snapshot_override"])
+    assert current_incumbents_snapshot_override["status"] == "loaded"
+    assert _require_json_dict(results["trader_rl_serving_registry_override"])["status"] == "loaded"
+    assert str(current_incumbents_snapshot_override["path"]).endswith(
         "override/current_incumbents_snapshot.json"
     )
     assert generate_calls
@@ -730,8 +753,9 @@ def test_production_aligned_replay_rebuild_all_rejects_formal_generated_plan_roo
 
     assert report["status"] == "error"
     assert report["reason"] == "generated_plan_root_base_points_to_formal_trading_plan_root"
-    assert report["results"]["generated_plan_root_guard"]["status"] == "blocked"
-    assert report["results"]["generated_plan_root_guard"]["formal_root_kind"] == "formal_trading_plan_root"
+    generated_plan_root_guard = _require_json_path(report["results"], "generated_plan_root_guard")
+    assert generated_plan_root_guard["status"] == "blocked"
+    assert generated_plan_root_guard["formal_root_kind"] == "formal_trading_plan_root"
 
 
 def test_production_aligned_replay_rebuild_all_rejects_formal_accounting_generated_plan_root() -> None:
@@ -749,7 +773,7 @@ def test_production_aligned_replay_rebuild_all_rejects_formal_accounting_generat
 
     assert report["status"] == "error"
     assert report["reason"] == "generated_plan_root_base_points_to_formal_accounting_root"
-    guard = report["results"]["generated_plan_root_guard"]
+    guard = _require_json_path(report["results"], "generated_plan_root_guard")
     assert guard["status"] == "blocked"
     assert guard["formal_root_kind"] == "formal_accounting_root"
 
@@ -818,8 +842,9 @@ def test_production_aligned_replay_prepare_only_stops_after_plan_artifacts(
 
     assert report["status"] == "prepare_only"
     assert report["reason"] == "prepare_only_stop_after_plan_artifacts"
-    assert report["results"]["prepare_only"]["status"] == "ok"
-    assert report["results"]["selected_window_ends"] == ["2026-01-06"]
+    results = _require_json_dict(report["results"])
+    assert _require_json_dict(results["prepare_only"])["status"] == "ok"
+    assert results["selected_window_ends"] == ["2026-01-06"]
     assert called["eval"] == 0
 
 
@@ -930,7 +955,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_reuses_hi
     assert str((account_config.get("seat_ledger") or {}).get("path") or "").endswith(
         "research_accounts/accounting/seat_ledger_history/2026-01-05_seat_ledger.json"
     )
-    assert report["results"]["backfill"]["days_with_missing_account_snapshot"] == 0
+    assert _require_json_path(report["results"], "backfill")["days_with_missing_account_snapshot"] == 0
 
 
 def test_production_aligned_replay_rebuild_all_with_current_incumbents_requires_explicit_account_snapshot_root(
@@ -963,7 +988,7 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_requires_
 
     assert report["status"] == "error"
     assert report["reason"] == "account_snapshot_root_required_for_rebuild_all_with_current_incumbents"
-    guard = report["results"]["account_snapshot_root_guard"]
+    guard = _require_json_path(report["results"], "account_snapshot_root_guard")
     assert guard["status"] == "blocked"
     assert guard["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert guard["required_account_snapshot_root"] == "explicit_research_account_snapshot_root"
@@ -1040,7 +1065,7 @@ def test_production_aligned_replay_rebuild_all_treats_empty_account_snapshot_as_
     assert report["status"] == "error"
     assert report["reason"] == "no_complete_plan_days_in_range"
     assert called == []
-    assert report["results"]["backfill"]["days_with_missing_account_snapshot"] == 1
+    assert _require_json_path(report["results"], "backfill")["days_with_missing_account_snapshot"] == 1
 
 
 def test_production_aligned_replay_marks_incomplete_formal_current_fair25d_as_not_replaceable(
@@ -1118,7 +1143,7 @@ def test_production_aligned_replay_marks_incomplete_formal_current_fair25d_as_no
     )
 
     assert report["status"] == "ok"
-    qualification = report["results"]["fairness_window_qualification"]
+    qualification = _require_json_path(report["results"], "fairness_window_qualification")
     assert qualification["status"] == "insufficient_coverage"
     assert qualification["required_for_replace_decision"] is True
     assert qualification["can_be_used_for_replace_decision"] is False
@@ -1191,7 +1216,7 @@ def test_production_aligned_replay_rebuild_all_records_error_samples(
     )
 
     assert report["status"] == "ok"
-    backfill = report["results"]["backfill"]
+    backfill = _require_json_path(report["results"], "backfill")
     assert backfill["errors"] == 1
     assert backfill["error_type_counts"] == {"RuntimeError": 1}
     assert backfill["error_samples"] == [

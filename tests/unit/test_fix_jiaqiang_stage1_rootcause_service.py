@@ -9,8 +9,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 from zservices.preflight.fix_jiaqiang_stage1_rootcause_service import (
     generate_fix_jiaqiang_stage1_rootcause_report,
@@ -20,6 +21,32 @@ from zservices.preflight.fix_jiaqiang_stage1_rootcause_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
+
+
+def _is_json_rows(value: object) -> TypeGuard[list[dict[str, object]]]:
+    return isinstance(value, list) and all(_is_json_dict(row) for row in value)
+
+
+def _json_rows(parent: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    value = parent[key]
+    assert _is_json_rows(value)
+    return value
+
+
+def _json_string_list(parent: Mapping[str, object], key: str) -> list[str]:
+    value = parent[key]
+    assert isinstance(value, list) and all(isinstance(item, str) for item in value)
+    return value
 
 
 def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate_pool_is_weak(tmp_path: Path) -> None:
@@ -320,51 +347,62 @@ def test_generate_fix_jiaqiang_stage1_rootcause_report_prefers_3b_when_candidate
 
     assert report["facts_only"] is True
     assert report["read_only"] is True
-    assert report["stage2_split"]["decision"] == "prefer_3B_supervised"
-    assert report["quality_section"]["profitability_gate_status"] == "fail"
-    money_first = report["quality_section"]["selector_money_first_v2"]
+    stage2_split = _json_object(report, "stage2_split")
+    assert stage2_split["decision"] == "prefer_3B_supervised"
+    quality_section = _json_object(report, "quality_section")
+    assert quality_section["profitability_gate_status"] == "fail"
+    money_first = _json_object(quality_section, "selector_money_first_v2")
     assert money_first["policy_version"] == "selector_money_first_v2"
-    assert money_first["core_horizons_by_trader"]["opportunistic"] == ["5d", "10d"]
-    assert money_first["ranking_by_weighted_top10"][0] == "trend"
-    trend_money = next(row for row in money_first["by_trader"] if row["trader_type"] == "trend")
-    assert trend_money["window_weights"]["10d"] == 0.25
-    assert trend_money["weighted_top10_avg_return"] > 0.0
-    assert "selector_money_first_v2=" in report["stage2_split"]["primary_evidence"][0]
-    assert report["quality_section"]["weekly_rollup_status"] == "ok"
-    assert report["quality_section"]["weekly_rollup_lane_snapshot_counts"]["replay_weekly"] == 8
-    assert report["quality_section"]["regime_slice_status"] == "ok"
-    assert report["quality_section"]["regime_slice_best_by_trader"]["trend"]["best_slice_value"] == "trend_up"
-    assert report["downstream_section"]["loss_layer_summary"]["status"] == "ready"
-    assert report["boundary_section"]["profitability_gate_boundary"]["status"] == "gate_and_promotion_only"
-    assert report["boundary_section"]["seat_reentry_boundary"]["status"] == "execution_governance_only"
-    history_summary = report["homogeneity_section"]["signal_homogeneity_history_summary"]
+    assert _json_object(money_first, "core_horizons_by_trader")["opportunistic"] == ["5d", "10d"]
+    assert _json_string_list(money_first, "ranking_by_weighted_top10")[0] == "trend"
+    trend_money = next(row for row in _json_rows(money_first, "by_trader") if row["trader_type"] == "trend")
+    assert _json_object(trend_money, "window_weights")["10d"] == 0.25
+    weighted_top10_avg_return = trend_money["weighted_top10_avg_return"]
+    assert isinstance(weighted_top10_avg_return, (int, float))
+    assert weighted_top10_avg_return > 0.0
+    assert "selector_money_first_v2=" in _json_string_list(stage2_split, "primary_evidence")[0]
+    assert quality_section["weekly_rollup_status"] == "ok"
+    assert _json_object(quality_section, "weekly_rollup_lane_snapshot_counts")["replay_weekly"] == 8
+    assert quality_section["regime_slice_status"] == "ok"
+    assert _json_object(_json_object(quality_section, "regime_slice_best_by_trader"), "trend")["best_slice_value"] == "trend_up"
+    assert _json_object(_json_object(report, "downstream_section"), "loss_layer_summary")["status"] == "ready"
+    boundary_section = _json_object(report, "boundary_section")
+    assert _json_object(boundary_section, "profitability_gate_boundary")["status"] == "gate_and_promotion_only"
+    assert _json_object(boundary_section, "seat_reentry_boundary")["status"] == "execution_governance_only"
+    homogeneity_section = _json_object(report, "homogeneity_section")
+    history_summary = _json_object(homogeneity_section, "signal_homogeneity_history_summary")
     assert history_summary["sample_count"] == 4
     assert history_summary["full_trader_sample_count"] == 3
     assert history_summary["status"] == "historical_ready"
     assert history_summary["latest_full_trader_sample_as_of_date"] == "2026-04-02"
     assert history_summary["latest_full_trader_sample_age_days_vs_latest_signal"] == 1
-    assert report["rl_closure_readiness"]["status"] == "not_ready"
-    assert report["rl_closure_readiness"]["formal_mainline_change_allowed"] is False
-    assert report["rl_closure_readiness"]["step_c_review_ready"] is False
-    assert report["rl_closure_readiness"]["current_evidence"]["posterior_step_c_review_ready"] is True
-    assert report["quality_section"]["upstream_selection_rootcause"]["status"] == "ready"
-    repair_priority = report["quality_section"]["upstream_selection_repair_priority"]
+    rl_closure_readiness = _json_object(report, "rl_closure_readiness")
+    assert rl_closure_readiness["status"] == "not_ready"
+    assert rl_closure_readiness["formal_mainline_change_allowed"] is False
+    assert rl_closure_readiness["step_c_review_ready"] is False
+    assert _json_object(rl_closure_readiness, "current_evidence")["posterior_step_c_review_ready"] is True
+    assert _json_object(quality_section, "upstream_selection_rootcause")["status"] == "ready"
+    repair_priority = _json_object(quality_section, "upstream_selection_repair_priority")
     assert repair_priority["status"] == "ready"
-    assert repair_priority["priority_rows"][0]["trader_type"] == "trend"
-    assert repair_priority["priority_rows"][0]["priority_tier"] == "high"
-    assert repair_priority["priority_rows"][0]["blocking_horizons"] == ["20d", "60d"]
-    assert repair_priority["priority_rows"][1]["trader_type"] == "stable"
-    assert repair_priority["priority_rows"][1]["priority_tier"] == "medium"
-    assert report["deferred_candidate_review"]["status"] == "all_deferred"
-    assert {row["key"] for row in report["deferred_candidate_review"]["rows"]} >= {
+    priority_rows = _json_rows(repair_priority, "priority_rows")
+    assert priority_rows[0]["trader_type"] == "trend"
+    assert priority_rows[0]["priority_tier"] == "high"
+    assert priority_rows[0]["blocking_horizons"] == ["20d", "60d"]
+    assert priority_rows[1]["trader_type"] == "stable"
+    assert priority_rows[1]["priority_tier"] == "medium"
+    deferred_candidate_review = _json_object(report, "deferred_candidate_review")
+    assert deferred_candidate_review["status"] == "all_deferred"
+    assert {row["key"] for row in _json_rows(deferred_candidate_review, "rows")} >= {
         "scarcity_value_score",
         "replacement_advantage_score",
         "bandit_shadow",
         "imitation_learning",
         "execution_intelligence",
     }
-    assert report["source_refs"]["status_checklist_doc"] == "docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md"
-    assert report["artifacts"]["last_path"].endswith("runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json")
+    assert _json_object(report, "source_refs")["status_checklist_doc"] == "docs/architecture/FIX_JIAQIANG_STAGE1_STATUS_CHECKLIST.md"
+    last_path = _json_object(report, "artifacts")["last_path"]
+    assert isinstance(last_path, str)
+    assert last_path.endswith("runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json")
     assert (runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_last.json").exists()
     assert len(list((runtime_root / "review" / "fix_jiaqiang_stage1_rootcause_history").glob("*.json"))) == 1
 
@@ -402,17 +440,19 @@ def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity(tmp
         write=False,
     )
 
-    homogeneity_section = report["homogeneity_section"]
-    latest_signal_h = homogeneity_section["latest_signal_homogeneity"]
-    latest_informative_summary = homogeneity_section["latest_informative_signal_homogeneity_summary"]
-    divergence_facts = homogeneity_section["trader_style_divergence_facts"]
-    divergence_readiness = homogeneity_section["trader_style_divergence_review_readiness"]
-    history_summary = homogeneity_section["signal_homogeneity_history_summary"]
+    homogeneity_section = _json_object(report, "homogeneity_section")
+    latest_signal_h = _json_object(homogeneity_section, "latest_signal_homogeneity")
+    latest_informative_summary = _json_object(homogeneity_section, "latest_informative_signal_homogeneity_summary")
+    divergence_facts = _json_object(homogeneity_section, "trader_style_divergence_facts")
+    divergence_readiness = _json_object(homogeneity_section, "trader_style_divergence_review_readiness")
+    history_summary = _json_object(homogeneity_section, "signal_homogeneity_history_summary")
 
     assert homogeneity_section["latest_signal_homogeneity_full_trader_ready"] is True
     assert homogeneity_section["latest_signal_homogeneity_informative"] is True
     assert homogeneity_section["latest_signal_homogeneity_symbol_count_total"] == 7
-    assert homogeneity_section["latest_signal_homogeneity_path"].endswith("2026-04-18/trading_plan_final.json")
+    latest_signal_homogeneity_path = homogeneity_section["latest_signal_homogeneity_path"]
+    assert isinstance(latest_signal_homogeneity_path, str)
+    assert latest_signal_homogeneity_path.endswith("2026-04-18/trading_plan_final.json")
     assert homogeneity_section["latest_signal_homogeneity_source"] == "reconstructed_from_per_trader_plans"
     assert latest_signal_h["trader_count"] == 4
     assert latest_signal_h["symbol_count_by_trader"] == {
@@ -421,32 +461,36 @@ def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity(tmp
         "stable": 2,
         "trend": 2,
     }
-    assert latest_signal_h["source_plan_paths"]["stable"].endswith("trading_plan_stable.json")
+    stable_source_plan_path = _json_object(latest_signal_h, "source_plan_paths")["stable"]
+    assert isinstance(stable_source_plan_path, str)
+    assert stable_source_plan_path.endswith("trading_plan_stable.json")
     assert history_summary["sample_count"] == 2
     assert history_summary["full_trader_sample_count"] == 2
     assert history_summary["informative_full_trader_sample_count"] == 1
     assert history_summary["latest_full_trader_sample_as_of_date"] == "2026-04-18"
-    assert history_summary["latest_full_trader_sample"]["source"] == "reconstructed_from_per_trader_plans"
+    assert _json_object(history_summary, "latest_full_trader_sample")["source"] == "reconstructed_from_per_trader_plans"
     assert latest_informative_summary["available"] is True
     assert latest_informative_summary["as_of_date"] == "2026-04-18"
-    assert latest_informative_summary["path"].endswith("2026-04-18/trading_plan_final.json")
+    latest_informative_path = latest_informative_summary["path"]
+    assert isinstance(latest_informative_path, str)
+    assert latest_informative_path.endswith("2026-04-18/trading_plan_final.json")
     assert latest_informative_summary["source"] == "reconstructed_from_per_trader_plans"
     assert latest_informative_summary["total_symbol_count"] == 7
     assert latest_informative_summary["age_days_vs_latest_signal"] == 0
     assert divergence_facts["official_latest_full_trader_ready"] is True
     assert divergence_facts["official_latest_informative"] is True
     assert divergence_facts["official_latest_symbol_count_total"] == 7
-    assert divergence_facts["latest_informative_signal_sample"]["as_of_date"] == "2026-04-18"
+    assert _json_object(divergence_facts, "latest_informative_signal_sample")["as_of_date"] == "2026-04-18"
     assert divergence_facts["review_focus"] == "observe_latest_official_sample"
     assert divergence_readiness["status"] == "ready_on_latest_official_sample"
     assert divergence_readiness["official_latest_informative"] is True
     assert divergence_readiness["latest_informative_sample_total_symbol_count"] == 7
     assert divergence_readiness["blocking_reasons"] == []
     assert "signal_homogeneity_latest_full_trader_sample_ready" in {
-        row["id"] for row in report["confirmed_facts"]
+        row["id"] for row in _json_rows(report, "confirmed_facts")
     }
     assert "signal_homogeneity_latest_sample_too_thin" not in {
-        row["id"] for row in report["insufficient_evidence"]
+        row["id"] for row in _json_rows(report, "insufficient_evidence")
     }
 
 
@@ -485,21 +529,27 @@ def test_rootcause_report_reconstructs_latest_full_trader_signal_homogeneity_fro
         write=False,
     )
 
-    homogeneity_section = report["homogeneity_section"]
-    latest_informative_summary = homogeneity_section["latest_informative_signal_homogeneity_summary"]
-    history_summary = homogeneity_section["signal_homogeneity_history_summary"]
+    homogeneity_section = _json_object(report, "homogeneity_section")
+    latest_informative_summary = _json_object(homogeneity_section, "latest_informative_signal_homogeneity_summary")
+    history_summary = _json_object(homogeneity_section, "signal_homogeneity_history_summary")
 
-    assert homogeneity_section["latest_signal_homogeneity_path"].endswith("2026-04-18/trading_plan_final.json")
+    latest_signal_homogeneity_path = homogeneity_section["latest_signal_homogeneity_path"]
+    assert isinstance(latest_signal_homogeneity_path, str)
+    assert latest_signal_homogeneity_path.endswith("2026-04-18/trading_plan_final.json")
     assert homogeneity_section["latest_signal_homogeneity_source"] == "reconstructed_from_per_trader_plans"
     assert homogeneity_section["latest_signal_homogeneity_informative"] is True
     assert latest_informative_summary["available"] is True
     assert latest_informative_summary["as_of_date"] == "2026-04-18"
-    assert latest_informative_summary["path"].endswith("2026-04-18/trading_plan_final.json")
+    latest_informative_path = latest_informative_summary["path"]
+    assert isinstance(latest_informative_path, str)
+    assert latest_informative_path.endswith("2026-04-18/trading_plan_final.json")
     assert latest_informative_summary["source"] == "reconstructed_from_per_trader_plans"
     assert latest_informative_summary["total_symbol_count"] == 7
     assert history_summary["sample_count"] == 2
     assert history_summary["latest_full_trader_sample_as_of_date"] == "2026-04-18"
-    assert history_summary["latest_full_trader_sample"]["path"].endswith("2026-04-18/trading_plan_final.json")
+    latest_full_trader_sample_path = _json_object(history_summary, "latest_full_trader_sample")["path"]
+    assert isinstance(latest_full_trader_sample_path, str)
+    assert latest_full_trader_sample_path.endswith("2026-04-18/trading_plan_final.json")
 
 
 def test_rootcause_report_exposes_latest_informative_summary_when_latest_official_has_no_symbols(tmp_path: Path) -> None:
@@ -528,34 +578,38 @@ def test_rootcause_report_exposes_latest_informative_summary_when_latest_officia
         write=False,
     )
 
-    homogeneity_section = report["homogeneity_section"]
-    latest_informative_summary = homogeneity_section["latest_informative_signal_homogeneity_summary"]
-    divergence_facts = homogeneity_section["trader_style_divergence_facts"]
-    divergence_readiness = homogeneity_section["trader_style_divergence_review_readiness"]
-    history_summary = homogeneity_section["signal_homogeneity_history_summary"]
+    homogeneity_section = _json_object(report, "homogeneity_section")
+    latest_informative_summary = _json_object(homogeneity_section, "latest_informative_signal_homogeneity_summary")
+    divergence_facts = _json_object(homogeneity_section, "trader_style_divergence_facts")
+    divergence_readiness = _json_object(homogeneity_section, "trader_style_divergence_review_readiness")
+    history_summary = _json_object(homogeneity_section, "signal_homogeneity_history_summary")
 
-    assert homogeneity_section["latest_signal_homogeneity_path"].endswith("2026-04-18/trading_plan_final.json")
+    latest_signal_homogeneity_path = homogeneity_section["latest_signal_homogeneity_path"]
+    assert isinstance(latest_signal_homogeneity_path, str)
+    assert latest_signal_homogeneity_path.endswith("2026-04-18/trading_plan_final.json")
     assert homogeneity_section["latest_signal_homogeneity_informative"] is False
     assert homogeneity_section["latest_signal_homogeneity_symbol_count_total"] == 0
     assert latest_informative_summary["available"] is True
     assert latest_informative_summary["as_of_date"] == "2026-04-17"
-    assert latest_informative_summary["path"].endswith("2026-04-17/trading_plan_final.json")
+    latest_informative_path = latest_informative_summary["path"]
+    assert isinstance(latest_informative_path, str)
+    assert latest_informative_path.endswith("2026-04-17/trading_plan_final.json")
     assert latest_informative_summary["total_symbol_count"] == 4
     assert latest_informative_summary["age_days_vs_latest_signal"] == 1
     assert divergence_facts["official_latest_full_trader_ready"] is True
     assert divergence_facts["official_latest_informative"] is False
     assert divergence_facts["official_latest_symbol_count_total"] == 0
-    assert divergence_facts["latest_informative_signal_sample"]["as_of_date"] == "2026-04-17"
+    assert _json_object(divergence_facts, "latest_informative_signal_sample")["as_of_date"] == "2026-04-17"
     assert divergence_facts["review_focus"] == "wait_next_official_signal"
     assert divergence_readiness["status"] == "blocked_latest_official_sample_without_symbols"
     assert divergence_readiness["official_latest_informative"] is False
     assert divergence_readiness["latest_informative_sample_role"] == "historical_reference_only"
     assert divergence_readiness["latest_informative_sample_as_of_date"] == "2026-04-17"
     assert divergence_readiness["latest_informative_sample_total_symbol_count"] == 4
-    assert "official_latest_sample_without_symbols" in set(divergence_readiness["blocking_reasons"])
+    assert "official_latest_sample_without_symbols" in set(_json_string_list(divergence_readiness, "blocking_reasons"))
     assert history_summary["latest_informative_full_trader_sample_as_of_date"] == "2026-04-17"
     assert "signal_homogeneity_latest_sample_without_symbols" in {
-        row["id"] for row in report["insufficient_evidence"]
+        row["id"] for row in _json_rows(report, "insufficient_evidence")
     }
 
 
@@ -590,13 +644,16 @@ def test_rootcause_report_uses_formal_team_plan_diagnostic_labels_when_history_s
         write=False,
     )
 
-    homogeneity_section = report["homogeneity_section"]
-    history_summary = homogeneity_section["signal_homogeneity_history_summary"]
+    homogeneity_section = _json_object(report, "homogeneity_section")
+    history_summary = _json_object(homogeneity_section, "signal_homogeneity_history_summary")
 
     assert homogeneity_section["latest_signal_homogeneity_source"] == "formal_team_plan_diagnostics"
-    assert history_summary["latest_full_trader_sample_path"].endswith("2026-04-18/trading_plan_final.json")
-    assert history_summary["latest_full_trader_sample"]["source"] == "formal_team_plan_diagnostics"
-    assert history_summary["latest_full_trader_sample"]["source_scope"] == "official_team_plan"
+    latest_full_trader_sample_path = history_summary["latest_full_trader_sample_path"]
+    assert isinstance(latest_full_trader_sample_path, str)
+    assert latest_full_trader_sample_path.endswith("2026-04-18/trading_plan_final.json")
+    latest_full_trader_sample = _json_object(history_summary, "latest_full_trader_sample")
+    assert latest_full_trader_sample["source"] == "formal_team_plan_diagnostics"
+    assert latest_full_trader_sample["source_scope"] == "official_team_plan"
 
 
 def test_rootcause_report_ignores_pre_epoch_formal_history(tmp_path: Path) -> None:
@@ -646,6 +703,6 @@ def test_rootcause_report_ignores_pre_epoch_formal_history(tmp_path: Path) -> No
         write=False,
     )
 
-    history_summary = report["homogeneity_section"]["signal_homogeneity_history_summary"]
+    history_summary = _json_object(_json_object(report, "homogeneity_section"), "signal_homogeneity_history_summary")
     assert history_summary["sample_count"] == 1
     assert history_summary["latest_full_trader_sample_as_of_date"] == "2026-06-18"

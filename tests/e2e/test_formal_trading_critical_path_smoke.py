@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,16 @@ from zservices.trading.trading_plan_generation_shared import (
     resolve_workflow_visible_formal_team_plan_path,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import _extract_execution_diagnostics
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _float_or_zero(value: object) -> float:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    return 0.0
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -207,11 +218,16 @@ def test_formal_trading_offline_execution_diagnostics_reads_plan_facts(tmp_path:
         window_end="2026-07-03",
     )
 
-    assert diag["orders"]["filled"] == 1
-    assert diag["cash_utilization"]["avg_cash_ratio"] is not None
-    assert diag["signals_window"]["days_with_any_signal"] == 2
-    assert diag["cost"]["buy_trades"] == 1
-    assert diag["backtest_validity"]["manual_review_required"] is False
+    orders = _mapping_or_empty(diag.get("orders"))
+    cash_utilization = _mapping_or_empty(diag.get("cash_utilization"))
+    signals_window = _mapping_or_empty(diag.get("signals_window"))
+    cost = _mapping_or_empty(diag.get("cost"))
+    backtest_validity = _mapping_or_empty(diag.get("backtest_validity"))
+    assert orders.get("filled") == 1
+    assert cash_utilization.get("avg_cash_ratio") is not None
+    assert signals_window.get("days_with_any_signal") == 2
+    assert cost.get("buy_trades") == 1
+    assert backtest_validity.get("manual_review_required") is False
 
 
 @pytest.mark.e2e
@@ -269,10 +285,15 @@ def test_formal_trading_account_snapshot_rebuilds_from_same_execution_fact(
     ).try_build_account_config(as_of_date="2026-07-03")
 
     assert isinstance(account_config, dict)
-    assert account_config["positions"]["000001.SZ"]["shares"] == 100.0
-    assert account_config["seat_ledger"]["summary"]["legacy_unassigned_symbols"] == []
-    assert account_config["seat_ledger"]["summary"]["owned_symbols"] == ["000001.SZ"]
-    assert account_config["risk_inputs"]["current_portfolio_value"] > 100000.0
+    positions = _mapping_or_empty(account_config.get("positions"))
+    position = _mapping_or_empty(positions.get("000001.SZ"))
+    seat_ledger = _mapping_or_empty(account_config.get("seat_ledger"))
+    seat_summary = _mapping_or_empty(seat_ledger.get("summary"))
+    risk_inputs = _mapping_or_empty(account_config.get("risk_inputs"))
+    assert position.get("shares") == 100.0
+    assert seat_summary.get("legacy_unassigned_symbols") == []
+    assert seat_summary.get("owned_symbols") == ["000001.SZ"]
+    assert _float_or_zero(risk_inputs.get("current_portfolio_value")) > 100000.0
     snapshot = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
     assert snapshot["status"] == "ok"
     assert snapshot["positions"]["000001.SZ"]["shares"] == 100.0

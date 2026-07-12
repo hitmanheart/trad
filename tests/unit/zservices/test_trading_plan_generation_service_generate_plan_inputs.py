@@ -175,8 +175,10 @@ def test_prepare_payload_snapshot_context_applies_manual_and_auto_exclusions() -
 
     assert out["excluded_symbols"] == {"000001.SZ", "000002.SZ"}
     assert captured_exclusions == [{"000001.SZ"}, {"000001.SZ", "000002.SZ"}]
-    assert out["excluded_info"]["reason"] == "manual_block"
-    assert out["excluded_info"]["auto_exclusions"]["count"] == 1
+    excluded_info = _object_dict(out["excluded_info"])
+    auto_exclusions = _object_dict(excluded_info["auto_exclusions"])
+    assert excluded_info["reason"] == "manual_block"
+    assert auto_exclusions["count"] == 1
     assert out["snapshot_universe_exclusions"] == {"status": "ok"}
 
 
@@ -278,8 +280,10 @@ def test_build_default_order_builder_plan_inputs_with_live_team_budget_adds_snap
         load_json=lambda path: json.loads(Path(path).read_text(encoding="utf-8")),
     )
 
-    snapshot = (((out or {}).get("default") or {}).get("portfolio_context") or {}).get("seat_state_snapshot")
-    assert isinstance(snapshot, dict)
+    assert isinstance(out, dict)
+    default_inputs = _object_dict(out.get("default"))
+    portfolio_context = _object_dict(default_inputs.get("portfolio_context"))
+    snapshot = _object_dict(portfolio_context.get("seat_state_snapshot"))
     assert snapshot["as_of_date"] == "2026-01-08"
 
 
@@ -602,9 +606,12 @@ def test_facade_facts_helpers_keep_json_like_contracts() -> None:
     )
 
     assert isinstance(seat_enriched, dict)
-    seat_snapshot = seat_enriched["default"]["portfolio_context"]["seat_state_snapshot"]
-    assert isinstance(seat_snapshot, dict)
-    assert seat_snapshot["seats"]["stable"]["status"] == "active"
+    default_inputs = _object_dict(seat_enriched.get("default"))
+    portfolio_context = _object_dict(default_inputs.get("portfolio_context"))
+    seat_snapshot = _object_dict(portfolio_context.get("seat_state_snapshot"))
+    seats = _object_dict(seat_snapshot.get("seats"))
+    stable = _object_dict(seats.get("stable"))
+    assert stable["status"] == "active"
 
     weights, weights_diag = svc.load_trader_weights_from_offline_eval(
         cfg=svc.TradingPlanGenerationConfig(enable_offline_eval_weights=False),
@@ -1609,16 +1616,19 @@ def test_build_official_full_plan_keeps_shell_contract() -> None:
         attach_contract_validation_func=_fake_attach,
     )
 
-    assert out["plan_metadata"]["as_of_date"] == "2026-01-02"
-    assert out["plan_metadata"]["trader_type"] == "default"
-    assert out["plan_metadata"]["plan_type"] == "official"
+    out_payload = _object_dict(out)
+    plan_metadata = _object_dict(out_payload.get("plan_metadata"))
+    trader_evidence = _object_dict(out_payload.get("trader_evidence"))
+    assert plan_metadata["as_of_date"] == "2026-01-02"
+    assert plan_metadata["trader_type"] == "default"
+    assert plan_metadata["plan_type"] == "official"
     assert gen._build_plan_metadata is shared.build_plan_metadata
-    assert out["trading_plan"] == {"orders": [], "status": "no_signals"}
-    assert out["signals"] == [{"symbol": "000001.SZ", "target_position": 0.1}]
-    assert out["trade_gate"] == {"gate_version_id": "gate_v0"}
-    assert out["diagnostics"] == {"status": "ready"}
-    assert out["plan_inputs"] == {"default": {"x": 1}}
-    assert out["trader_evidence"]["status"] == "ok"
+    assert out_payload["trading_plan"] == {"orders": [], "status": "no_signals"}
+    assert out_payload["signals"] == [{"symbol": "000001.SZ", "target_position": 0.1}]
+    assert out_payload["trade_gate"] == {"gate_version_id": "gate_v0"}
+    assert out_payload["diagnostics"] == {"status": "ready"}
+    assert out_payload["plan_inputs"] == {"default": {"x": 1}}
+    assert trader_evidence["status"] == "ok"
     assert validation_calls == [out]
     assert gen._build_official_full_plan is shared.build_official_full_plan
 
@@ -2053,7 +2063,8 @@ def test_build_held_add_experiment_plan_inputs_sets_flag_without_mutating_source
         held_add_experiment_flag="explorer_held_add",
     )
 
-    default_inputs = _object_dict(out["default"])
+    out_payload = _object_dict(out)
+    default_inputs = _object_dict(out_payload["default"])
     default_portfolio_context = _object_dict(default_inputs["portfolio_context"])
     source_default_inputs = _object_dict(canonical_plan_inputs["default"])
     source_portfolio_context = _object_dict(source_default_inputs["portfolio_context"])
@@ -2063,10 +2074,12 @@ def test_build_held_add_experiment_plan_inputs_sets_flag_without_mutating_source
     }
     assert default_portfolio_context["cash"] == 1000
     assert default_inputs["other"] == {"x": 1}
-    assert out["stable"] == {"payload": True}
+    assert out_payload["stable"] == {"payload": True}
     assert source_portfolio_context["experiment_flags"] == {"old_flag": True}
     assert out is not canonical_plan_inputs
-    assert default_inputs is not canonical_plan_inputs["default"]
+    source_default_reference = canonical_plan_inputs["default"]
+    assert isinstance(source_default_reference, dict)
+    assert default_inputs is not source_default_reference
     assert default_portfolio_context is not source_portfolio_context
     assert gen._build_held_add_experiment_plan_inputs is held_helpers._build_held_add_experiment_plan_inputs
 
@@ -2085,12 +2098,13 @@ def test_build_held_add_experiment_diagnostics_keeps_shell_contract() -> None:
         canonical_path="runtime_data\\trading_plan_default.json",
     )
 
-    assert out["data_manager"] == {"reason": "ok"}
-    assert out["trader"] == {"status": "ready"}
-    assert out["candidate_pool_exclusions"] == {"excluded": ["000001.SZ"]}
-    assert out["universe_exclusions"] == {"snapshot": True}
-    assert out["fail_fast"] is True
-    assert out["held_add_experiment"] == {
+    out_payload = _object_dict(out)
+    assert out_payload["data_manager"] == {"reason": "ok"}
+    assert out_payload["trader"] == {"status": "ready"}
+    assert out_payload["candidate_pool_exclusions"] == {"excluded": ["000001.SZ"]}
+    assert out_payload["universe_exclusions"] == {"snapshot": True}
+    assert out_payload["fail_fast"] is True
+    assert out_payload["held_add_experiment"] == {
         "enabled": True,
         "scope": "explorer_minimal_held_add",
         "baseline_plan_path": "runtime_data/trading_plan_default.json",
@@ -2205,18 +2219,23 @@ def test_build_held_add_experiment_full_plan_keeps_shell_contract() -> None:
         attach_contract_validation_func=_fake_attach,
     )
 
-    assert out["plan_metadata"]["as_of_date"] == "2026-01-02"
-    assert out["plan_metadata"]["trader_type"] == "explorer"
-    assert out["plan_metadata"]["plan_type"] == "held_add_experiment"
-    assert out["plan_metadata"]["held_add_experiment"] is True
-    assert "explorer_held_add_experiment_v1" in out["plan_metadata"]["generator_id"]
-    assert out["trading_plan"] == exp_trading_plan
-    assert out["signals"] == exp_signals_list
-    assert out["diagnostics"] == exp_plan_diagnostics
-    assert out["plan_inputs"] == exp_plan_inputs
-    assert out["trade_gate"]["gate_version_id"] == "gate_v0"
-    assert out["trade_gate"]["kwargs"]["selected_symbols"] == ["000001.SZ"]
-    assert out["trader_evidence"]["status"] == "ok"
+    out_payload = _object_dict(out)
+    plan_metadata = _object_dict(out_payload.get("plan_metadata"))
+    trade_gate = _object_dict(out_payload.get("trade_gate"))
+    trade_gate_kwargs = _object_dict(trade_gate.get("kwargs"))
+    trader_evidence = _object_dict(out_payload.get("trader_evidence"))
+    assert plan_metadata["as_of_date"] == "2026-01-02"
+    assert plan_metadata["trader_type"] == "explorer"
+    assert plan_metadata["plan_type"] == "held_add_experiment"
+    assert plan_metadata["held_add_experiment"] is True
+    assert "explorer_held_add_experiment_v1" in str(plan_metadata["generator_id"])
+    assert out_payload["trading_plan"] == exp_trading_plan
+    assert out_payload["signals"] == exp_signals_list
+    assert out_payload["diagnostics"] == exp_plan_diagnostics
+    assert out_payload["plan_inputs"] == exp_plan_inputs
+    assert trade_gate["gate_version_id"] == "gate_v0"
+    assert trade_gate_kwargs["selected_symbols"] == ["000001.SZ"]
+    assert trader_evidence["status"] == "ok"
     assert validation_calls == [out]
     assert gen._build_held_add_experiment_full_plan is held_helpers._build_held_add_experiment_full_plan
 
@@ -2285,19 +2304,24 @@ def test_build_governed_full_plan_keeps_shell_contract() -> None:
         attach_contract_validation_func=_fake_attach,
     )
 
-    assert out["plan_metadata"]["as_of_date"] == "2026-01-02"
-    assert out["plan_metadata"]["trader_type"] == "default"
-    assert out["plan_metadata"]["plan_type"] == "governed"
-    assert out["plan_metadata"]["governed"] is True
-    assert "tp_v1_governed" in out["plan_metadata"]["generator_id"]
-    assert out["trading_plan"] == gov_plan
-    assert out["signals"] == gov_signals_list
-    assert out["diagnostics"] == gov_plan_diagnostics
-    assert out["governance"] == governance
-    assert out["plan_inputs"] == plan_inputs
-    assert out["trade_gate"]["gate_version_id"] == "gate_v0"
-    assert out["trade_gate"]["kwargs"]["selected_symbols"] == ["000001.SZ"]
-    assert out["trader_evidence"]["status"] == "ok"
+    out_payload = _object_dict(out)
+    plan_metadata = _object_dict(out_payload.get("plan_metadata"))
+    trade_gate = _object_dict(out_payload.get("trade_gate"))
+    trade_gate_kwargs = _object_dict(trade_gate.get("kwargs"))
+    trader_evidence = _object_dict(out_payload.get("trader_evidence"))
+    assert plan_metadata["as_of_date"] == "2026-01-02"
+    assert plan_metadata["trader_type"] == "default"
+    assert plan_metadata["plan_type"] == "governed"
+    assert plan_metadata["governed"] is True
+    assert "tp_v1_governed" in str(plan_metadata["generator_id"])
+    assert out_payload["trading_plan"] == gov_plan
+    assert out_payload["signals"] == gov_signals_list
+    assert out_payload["diagnostics"] == gov_plan_diagnostics
+    assert out_payload["governance"] == governance
+    assert out_payload["plan_inputs"] == plan_inputs
+    assert trade_gate["gate_version_id"] == "gate_v0"
+    assert trade_gate_kwargs["selected_symbols"] == ["000001.SZ"]
+    assert trader_evidence["status"] == "ok"
     assert validation_calls == [out]
     assert gen._build_governed_full_plan is shared.build_governed_full_plan
 

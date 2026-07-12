@@ -14,6 +14,20 @@ from typing import Any
 from tests.unit.zservices.production_aligned_replay_test_helpers import write_plan_file
 
 
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    result: dict[str, object] = {}
+    for key, item in value.items():
+        assert isinstance(key, str)
+        result[key] = item
+    return result
+
+
+def _require_json_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_json_dict(item) for item in value]
+
+
 def _write_replay_plan_file(plan_root: Path, day: str, trader_type: str) -> None:
     write_plan_file(plan_root, day, trader_type)
 
@@ -58,7 +72,8 @@ def test_production_aligned_replay_account_snapshot_root_accepts_accounting_dir(
 
     assert isinstance(account_config, dict)
     assert account_config["available_cash"] == 76000.0
-    assert account_config["positions"]["000001.SZ"]["shares"] == 800.0
+    positions = _require_json_dict(account_config["positions"])
+    assert _require_json_dict(positions["000001.SZ"])["shares"] == 800.0
 
 
 def test_production_aligned_replay_request_fingerprint_includes_account_snapshot_root() -> None:
@@ -141,11 +156,11 @@ def test_production_aligned_replay_resume_reuses_previous_window_result(tmp_path
         write_history=False,
     )
 
-    replay = report["results"]["offline_eval_replay"]
+    replay = _require_json_dict(_require_json_dict(report["results"])["offline_eval_replay"])
     assert report["status"] == "ok"
     assert replay["resume_hits"] == 1
     assert called["eval"] == 0
-    assert replay["items"][0]["resumed"] is True
+    assert _require_json_rows(replay["items"])[0]["resumed"] is True
 
 
 def test_production_aligned_replay_writes_replay_profit_diagnostics_when_reports_enabled(
@@ -346,8 +361,9 @@ def test_production_aligned_replay_research_channel_cannot_refresh_official_late
     assert eval_calls
     assert eval_calls[-1]["write_last"] is False
     assert refresh_calls["count"] == 0
-    assert report["results"]["derived_refresh"]["status"] == "skipped"
-    assert report["results"]["derived_refresh"]["reason"] == (
+    derived_refresh = _require_json_dict(_require_json_dict(report["results"])["derived_refresh"])
+    assert derived_refresh["status"] == "skipped"
+    assert derived_refresh["reason"] == (
         "research_runtime_channel_cannot_refresh_official_derived_reports"
     )
 
@@ -392,8 +408,9 @@ def test_production_aligned_replay_research_channel_uses_isolated_runtime_paths(
     assert report["runtime_channel"] == "research_demo"
     assert report["trace_id"] == "trace-demo"
     assert report["parent_trace_id"] == "parent-demo"
-    assert str(report["artifacts"]["runtime_status"]).endswith("production_aligned_replay_runtime__research_demo.json")
-    assert str(report["artifacts"]["lock_path"]).endswith("production_aligned_replay__research_demo.lock")
+    artifacts = _require_json_dict(report["artifacts"])
+    assert str(artifacts["runtime_status"]).endswith("production_aligned_replay_runtime__research_demo.json")
+    assert str(artifacts["lock_path"]).endswith("production_aligned_replay__research_demo.lock")
 
     runtime_state = json.loads(
         (tmp_path / "runtime" / "production_aligned_replay_runtime__research_demo.json").read_text(encoding="utf-8")

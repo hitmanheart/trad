@@ -23,6 +23,12 @@ def _as_int(value: object) -> int:
     return int(value) if isinstance(value, str | int | float) else 0
 
 
+def _as_float(value: object) -> float:
+    if isinstance(value, (str, int, float)) and not isinstance(value, bool):
+        return float(value)
+    return 0.0
+
+
 def _write_stock_selection_snapshot(
     *,
     path: Path,
@@ -55,11 +61,16 @@ def test_load_team_phase25_verify_summary_handles_missing_reports(tmp_path: Path
     )
 
     assert bool(out.get("facts_only")) is True
-    assert str(((out.get("training_sufficiency_summary") or {}).get("status")) or "") == "report_missing"
-    assert str(((out.get("shadow_verify_summary") or {}).get("status")) or "") == "report_missing"
-    assert str(((out.get("offline_eval_verify_summary") or {}).get("status")) or "") == "report_missing"
-    assert str(((out.get("promotion_verify_summary") or {}).get("status")) or "") == "report_missing"
-    assert str(((out.get("business_readout") or {}).get("headline")) or "") == "P2.5 验收仍缺最新 shadow 证据"
+    training_sufficiency = _as_dict(out.get("training_sufficiency_summary"))
+    shadow_verify = _as_dict(out.get("shadow_verify_summary"))
+    offline_eval_verify = _as_dict(out.get("offline_eval_verify_summary"))
+    promotion_verify = _as_dict(out.get("promotion_verify_summary"))
+    business_readout = _as_dict(out.get("business_readout"))
+    assert str(training_sufficiency.get("status") or "") == "report_missing"
+    assert str(shadow_verify.get("status") or "") == "report_missing"
+    assert str(offline_eval_verify.get("status") or "") == "report_missing"
+    assert str(promotion_verify.get("status") or "") == "report_missing"
+    assert str(business_readout.get("headline") or "") == "P2.5 验收仍缺最新 shadow 证据"
 
 
 
@@ -376,27 +387,27 @@ def test_aggregate_team_learned_fields_summary_rolls_up_learning_counts() -> Non
     )
 
     assert bool(out.get("facts_only")) is True
-    assert int(out.get("traders_total") or 0) == 2
-    assert int(out.get("traders_with_hook") or 0) == 2
-    assert int(out.get("traders_with_learning_fields_emitted") or 0) == 2
-    assert int(out.get("local_intended_target_position_before_position_sizing_count_total") or 0) == 3
-    assert int(out.get("local_urgency_before_rebalance_scheduler_count_total") or 0) == 3
-    assert int(out.get("training_reference_count_total") or 0) == 3
-    assert int(out.get("training_evidence_ready_count_total") or 0) == 2
-    assert int(out.get("shadow_symbol_count_total") or 0) == 3
-    assert int(out.get("technical_feature_snapshot_count_total") or 0) == 3
-    assert int(out.get("sector_feature_snapshot_count_total") or 0) == 2
-    assert int(out.get("sector_feature_snapshot_missing_count_total") or 0) == 1
-    assert int(out.get("d1_sector_moneyflow_snapshot_count_total") or 0) == 2
-    assert int(out.get("d1_sector_moneyflow_snapshot_missing_count_total") or 0) == 1
-    assert int(out.get("d1_cyq_feature_snapshot_count_total") or 0) == 2
-    assert int(out.get("d1_cyq_feature_snapshot_missing_count_total") or 0) == 1
-    assert int(out.get("d1_observation_context_ready_count_total") or 0) == 1
-    assert int(out.get("d1_preflight_success_count_total") or 0) == 1
-    assert int(out.get("d1_preflight_blocked_count_total") or 0) == 1
+    assert _as_int(out.get("traders_total")) == 2
+    assert _as_int(out.get("traders_with_hook")) == 2
+    assert _as_int(out.get("traders_with_learning_fields_emitted")) == 2
+    assert _as_int(out.get("local_intended_target_position_before_position_sizing_count_total")) == 3
+    assert _as_int(out.get("local_urgency_before_rebalance_scheduler_count_total")) == 3
+    assert _as_int(out.get("training_reference_count_total")) == 3
+    assert _as_int(out.get("training_evidence_ready_count_total")) == 2
+    assert _as_int(out.get("shadow_symbol_count_total")) == 3
+    assert _as_int(out.get("technical_feature_snapshot_count_total")) == 3
+    assert _as_int(out.get("sector_feature_snapshot_count_total")) == 2
+    assert _as_int(out.get("sector_feature_snapshot_missing_count_total")) == 1
+    assert _as_int(out.get("d1_sector_moneyflow_snapshot_count_total")) == 2
+    assert _as_int(out.get("d1_sector_moneyflow_snapshot_missing_count_total")) == 1
+    assert _as_int(out.get("d1_cyq_feature_snapshot_count_total")) == 2
+    assert _as_int(out.get("d1_cyq_feature_snapshot_missing_count_total")) == 1
+    assert _as_int(out.get("d1_observation_context_ready_count_total")) == 1
+    assert _as_int(out.get("d1_preflight_success_count_total")) == 1
+    assert _as_int(out.get("d1_preflight_blocked_count_total")) == 1
     preflight_reason_counts = _as_dict(out.get("d1_preflight_reason_counts_total"))
     assert _as_int(preflight_reason_counts.get("cyq_perf_not_aligned")) == 1
-    assert int(out.get("traders_with_observation_contract") or 0) == 2
+    assert _as_int(out.get("traders_with_observation_contract")) == 2
     assert str(out.get("dominant_observation_schema_version") or "") == "d1_observation_v1"
     assert str(out.get("dominant_feature_set_id") or "") == "d1_observation_v1__tech21__fund0__sector7__cyq4__portfolio5"
     assert str(out.get("dominant_seat_target_bucket_count") or "") == "5"
@@ -430,7 +441,7 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
     import zservices.trading.trading_plan_generation_service as svc
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_team_signals as mod
 
-    snapshot = {
+    snapshot: dict[str, object] = {
         "stock_selection_by_trader": {
             "stable": {"selected_symbols": ["AAA.SZ"], "scores": [0.9]},
             "trend": {"selected_symbols": ["AAA.SZ"], "scores": [0.8]},
@@ -564,14 +575,21 @@ def test_build_team_signals_surfaces_rl_serving_diagnostics(monkeypatch: pytest.
     assert str(signals["AAA.SZ"].get("rl_manifest_path") or "") == "runtime_data/training_runs/rl_stable_001/manifest.json"
     assert str(signals["AAA.SZ"].get("seat_action_mode") or "") == "active_buy"
     assert bool(signals["AAA.SZ"].get("seat_budget_ok")) is True
-    assert abs(float(signals["AAA.SZ"].get("local_urgency_before_rebalance_scheduler") or 0.0) - 0.88) < 1e-9
-    assert abs(float(signals["AAA.SZ"].get("current_position") or 0.0) - 0.02) < 1e-9
-    assert abs(float(signals["AAA.SZ"].get("delta_target_position") or 0.0) - 0.08) < 1e-9
-    assert str(((signals["AAA.SZ"].get("rl_signature_summary") or {}).get("feature_set_id")) or "") == "d1_feature_v9"
-    assert str((diag.get("per_trader_decision_source") or {}).get("stable") or "") == "trader_rl_incumbent_serving"
-    assert str((diag.get("per_trader_rl_artifact_id") or {}).get("trend") or "") == "artifact-trend-001"
-    assert str((((diag.get("per_trader_signature_summary") or {}).get("stable") or {}).get("observation_schema_version")) or "") == "d1_observation_v10_3_raw_env_sector_facts"
-    assert int(((diag.get("decision_source_counts") or {}).get("trader_rl_incumbent_serving")) or 0) == 2
+    aaa_signal = _as_dict(signals.get("AAA.SZ"))
+    signature_summary = _as_dict(aaa_signal.get("rl_signature_summary"))
+    decision_sources = _as_dict(diag.get("per_trader_decision_source"))
+    artifact_ids = _as_dict(diag.get("per_trader_rl_artifact_id"))
+    signature_summaries = _as_dict(diag.get("per_trader_signature_summary"))
+    stable_signature = _as_dict(signature_summaries.get("stable"))
+    decision_source_counts = _as_dict(diag.get("decision_source_counts"))
+    assert abs(_as_float(aaa_signal.get("local_urgency_before_rebalance_scheduler")) - 0.88) < 1e-9
+    assert abs(_as_float(aaa_signal.get("current_position")) - 0.02) < 1e-9
+    assert abs(_as_float(aaa_signal.get("delta_target_position")) - 0.08) < 1e-9
+    assert str(signature_summary.get("feature_set_id") or "") == "d1_feature_v9"
+    assert str(decision_sources.get("stable") or "") == "trader_rl_incumbent_serving"
+    assert str(artifact_ids.get("trend") or "") == "artifact-trend-001"
+    assert str(stable_signature.get("observation_schema_version") or "") == "d1_observation_v10_3_raw_env_sector_facts"
+    assert _as_int(decision_source_counts.get("trader_rl_incumbent_serving")) == 2
 
 
 def test_team_fusion_keeps_rank_based_effective_score_out_of_behavior_inputs(
@@ -580,7 +598,7 @@ def test_team_fusion_keeps_rank_based_effective_score_out_of_behavior_inputs(
     import zservices.trading.trading_plan_generation_service as svc
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_team_signals as mod
 
-    snapshot = {
+    snapshot: dict[str, object] = {
         "stock_selection_by_trader": {
             "stable": {"selected_symbols": ["AAA.SZ"], "scores": [0.9]},
             "trend": {"selected_symbols": ["BBB.SZ"], "scores": [0.8]},
@@ -660,12 +678,14 @@ def test_team_fusion_keeps_rank_based_effective_score_out_of_behavior_inputs(
     )
 
     assert captured["weights_by_symbol"] == {"AAA.SZ": 0.70, "BBB.SZ": 0.60}
-    assert abs(float(signals["AAA.SZ"]["target_position"]) - (0.70 / 1.30)) < 1e-9
-    assert abs(float(signals["BBB.SZ"]["target_position"]) - (0.60 / 1.30)) < 1e-9
-    assert abs(float(signals["AAA.SZ"]["policy_entry_score"]) - 0.93) < 1e-9
-    assert abs(float(signals["BBB.SZ"]["policy_entry_score"]) - 0.87) < 1e-9
-    assert abs(float(signals["AAA.SZ"]["signal_strength"]) - (0.70 / 1.30)) < 1e-9
-    assert abs(float(signals["BBB.SZ"]["signal_strength"]) - (0.60 / 1.30)) < 1e-9
+    aaa_signal = _as_dict(signals.get("AAA.SZ"))
+    bbb_signal = _as_dict(signals.get("BBB.SZ"))
+    assert abs(_as_float(aaa_signal.get("target_position")) - (0.70 / 1.30)) < 1e-9
+    assert abs(_as_float(bbb_signal.get("target_position")) - (0.60 / 1.30)) < 1e-9
+    assert abs(_as_float(aaa_signal.get("policy_entry_score")) - 0.93) < 1e-9
+    assert abs(_as_float(bbb_signal.get("policy_entry_score")) - 0.87) < 1e-9
+    assert abs(_as_float(aaa_signal.get("signal_strength")) - (0.70 / 1.30)) < 1e-9
+    assert abs(_as_float(bbb_signal.get("signal_strength")) - (0.60 / 1.30)) < 1e-9
 
 
 def test_summarize_training_evidence_surfaces_bucket_contract_identity(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -718,8 +738,8 @@ def test_summarize_training_evidence_surfaces_bucket_contract_identity(tmp_path:
 
     assert isinstance(out, dict)
     assert str(out.get("bucket_experiment_label") or "") == "trend_b6_even"
-    assert int(out.get("seat_target_bucket_count_effective") or 0) == 6
-    assert list(out.get("seat_target_position_buckets_effective") or []) == [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+    assert _as_int(out.get("seat_target_bucket_count_effective")) == 6
+    assert _as_list(out.get("seat_target_position_buckets_effective")) == [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
     assert str(out.get("bucket_contract_summary_line") or "") == "动作档位=6档｜实验=trend_b6_even"
 
 

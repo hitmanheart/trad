@@ -7,9 +7,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from unittest.mock import patch
 
+from zservices.jobs.data_update_scheduler.context_utils import CompletedTaskLike
 from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
     DataUpdateSchedulerSelectionMixin,
 )
@@ -22,14 +24,18 @@ from zservices.preflight.distribution_t_track_plan_adjustment_service import (
 
 class _Scheduler(DataUpdateSchedulerSelectionMixin):
     def __init__(self) -> None:
-        self.completed_tasks: dict[str, object] = {}
+        self.completed_tasks: dict[object, CompletedTaskLike] = {}
 
-    def _json_safe(self, payload):  # noqa: ANN001
+    def _json_safe(self, payload: object) -> object:
         return payload
 
-    def _write_json(self, path: Path, payload) -> None:  # noqa: ANN001
+    def _write_json(self, path: Path, payload: object) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _mapping_or_empty(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
 
 
 def _write_plan(path: Path, *, trader_type: str, as_of_date: str) -> None:
@@ -222,7 +228,7 @@ def test_signal_generation_exports_from_trader_plans(tmp_path: Path) -> None:
         ok = scheduler._execute_signal_generation(task, trace_id="t1")
 
     assert ok is True
-    meta = task.metadata.get("signal_generation") or {}
+    meta = _mapping_or_empty(task.metadata.get("signal_generation"))
     assert meta.get("generated") is True
 
     signals_csv = Path(str(meta["output_path"]))
@@ -234,12 +240,13 @@ def test_signal_generation_exports_from_trader_plans(tmp_path: Path) -> None:
     df = pd.read_csv(signals_csv)
     assert set(df.columns) >= {"symbol", "position_size", "signal_strength", "confidence", "analysis_date", "source_traders", "owner_trader", "seat_id", "supporting_traders"}
 
-    by_trader = meta.get("signal_generation_by_trader") or {}
+    by_trader = _mapping_or_empty(meta.get("signal_generation_by_trader"))
     assert "stable" in by_trader
-    stable_csv = Path(str(by_trader["stable"]["output_path"]))
+    stable_signal_export = _mapping_or_empty(by_trader.get("stable"))
+    stable_csv = Path(str(stable_signal_export.get("output_path") or ""))
     assert stable_csv.exists()
 
-    gate_meta = task.metadata.get("trade_gate_post_signal") or {}
+    gate_meta = _mapping_or_empty(task.metadata.get("trade_gate_post_signal"))
     assert gate_meta.get("generated") in {True, False}  # 防御性：失败不阻断信号导出
 
 
@@ -264,7 +271,7 @@ def test_signal_generation_fails_fast_when_plan_missing(tmp_path: Path) -> None:
     ok = scheduler._execute_signal_generation(task, trace_id="t1")
     assert ok is False
     assert task.error_message == "missing_formal_team_plan"
-    meta = task.metadata.get("signal_generation") or {}
+    meta = _mapping_or_empty(task.metadata.get("signal_generation"))
     assert meta.get("generated") is False
     assert meta.get("reason") == "missing_formal_team_plan"
 
@@ -293,7 +300,7 @@ def test_signal_generation_fails_fast_when_only_baseline_exists(tmp_path: Path) 
     ok = scheduler._execute_signal_generation(task, trace_id="t1")
     assert ok is False
     assert task.error_message == "missing_formal_team_plan"
-    meta = task.metadata.get("signal_generation") or {}
+    meta = _mapping_or_empty(task.metadata.get("signal_generation"))
     assert meta.get("generated") is False
     assert meta.get("reason") == "missing_formal_team_plan"
 
@@ -318,7 +325,8 @@ def test_signal_generation_reads_formal_active_default_after_t_track_adjustment(
         usage_boundary="formal_active",
         write=True,
     )
-    assert adjusted["distribution_plan_adjustment"]["adjustment_status"] == "final_applied_formal"
+    adjustment = _mapping_or_empty(adjusted.get("distribution_plan_adjustment"))
+    assert adjustment.get("adjustment_status") == "final_applied_formal"
 
     scheduler = _Scheduler()
     task = DataUpdateTask(
@@ -341,7 +349,8 @@ def test_signal_generation_reads_formal_active_default_after_t_track_adjustment(
     assert ok is True
     import pandas as pd
 
-    signals_csv = Path(str((task.metadata.get("signal_generation") or {})["output_path"]))
+    signal_generation = _mapping_or_empty(task.metadata.get("signal_generation"))
+    signals_csv = Path(str(signal_generation.get("output_path") or ""))
     df = pd.read_csv(signals_csv)
     keyed = {str(row["symbol"]): float(row["position_size"]) for _, row in df.iterrows()}
     assert keyed["688347.SH"] == 0.425

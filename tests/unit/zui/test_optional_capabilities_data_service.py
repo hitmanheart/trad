@@ -8,10 +8,38 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import TypeGuard
 
 from tests.fixtures.common import write_json_test_file as _write_json
 from zui.services.optional_capabilities_data_service import build_optional_capabilities_view_model
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
+
+
+def _is_json_rows(value: object) -> TypeGuard[list[dict[str, object]]]:
+    return isinstance(value, list) and all(_is_json_dict(row) for row in value)
+
+
+def _json_rows(parent: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    value = parent[key]
+    assert _is_json_rows(value)
+    return value
+
+
+def _json_string_list(parent: Mapping[str, object], key: str) -> list[str]:
+    value = parent[key]
+    assert isinstance(value, list) and all(isinstance(item, str) for item in value)
+    return value
 
 
 def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path: Path, monkeypatch) -> None:
@@ -533,55 +561,69 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
     out = build_optional_capabilities_view_model(repo_root=repo_root, runtime_root=runtime_root)
 
     assert out["status"] == "ok"
-    assert out["legacy_hpo"]["status"] == "retired_entrypoint"
-    assert out["legacy_hpo"]["physical_delete_keep_for_research_reuse"] == ["hpo_settings.direction 继续保留"]
-    assert out["legacy_hpo"]["physical_delete_candidate_config_field_cleanup"] == ["param_space.env_config 可列为删除候选"]
-    assert out["rl_optuna_batch_readiness"]["status"] == "not_ready"
-    assert out["rl_optuna_batch_readiness"]["readiness_batch_source"] == "last_completed_batch"
-    assert out["rl_optuna_batch_readiness"]["scheduler_iofast_scan"]["status"] == "busy"
-    assert out["rl_optuna_batch_readiness"]["last_completed_optuna_batch"]["batch_id"] == "optuna_batch_rl_demo_completed"
-    assert out["rl_optuna_batch_readiness"]["batch_used_for_readiness"]["batch_id"] == "optuna_batch_rl_demo_completed"
-    assert "scheduler_iofast_busy_with_conflicting_tasks" in out["rl_optuna_batch_readiness"]["blockers"]
-    assert out["optuna_batch_latest"]["batch_id"] == "optuna_batch_rl_demo"
-    assert out["optuna_batch_latest"]["request_fingerprint"] == "abcd1234"
-    assert out["optuna_batch_last_completed"]["batch_id"] == "optuna_batch_rl_demo_completed"
-    assert out["optuna_batch_last_completed"]["request_fingerprint"] == "efgh5678"
-    assert out["optuna_batch_latest"]["diagnostics"]["effective_max_parallel_traders"] == 2
-    assert out["optuna_batch_latest"]["diagnostics"]["aligned_best_trial_count"] == 1
-    assert out["optuna_batch_latest"]["diagnostics"]["registry_aligned_trader_count"] == 1
-    assert out["optuna_batch_latest"]["diagnostics"]["signature_aligned_trader_count"] == 1
-    assert out["optuna_latest"]["study_id"] == "optuna_stable_demo"
-    assert out["optuna_lgbm_latest"]["study_id"] == "optuna_lgbm_stable_demo"
-    assert out["optuna_lgbm_latest"]["best_params"]["num_leaves"] == 31
-    assert out["optuna_lgbm_latest"]["diagnostics"]["window_signature"] == "7/2/1"
-    assert out["optuna_lgbm_latest"]["diagnostics"]["objective_mode"] == "val_ndcg10_primary_v1"
-    assert out["optuna_lgbm_latest"]["diagnostics"]["secondary_acceptance_mode"] == "bend_proxy_v1"
-    assert out["optuna_lgbm_latest"]["diagnostics"]["secondary_acceptance_status"] == "primary_anchor_positive"
-    assert out["optuna_lgbm_latest"]["diagnostics"]["secondary_acceptance_primary_mean"] == 0.031
-    assert out["optuna_lgbm_latest"]["diagnostics"]["train_group_count"] == 6
-    assert out["optuna_lgbm_latest"]["diagnostics"]["val_group_count"] == 13
-    assert out["optuna_latest"]["completed_trial_count"] == 2
-    assert out["optuna_latest"]["diagnostics"]["schedule_mode"] == "smoke"
-    assert out["optuna_latest"]["diagnostics"]["symbol_count"] == 2
-    assert out["optuna_latest"]["diagnostics"]["objective_mode"] == "formal_delta_anchor_v1"
-    assert out["optuna_latest"]["diagnostics"]["secondary_acceptance_mode"] == "holding_drawdown_guard_v1"
-    assert out["optuna_latest"]["diagnostics"]["secondary_acceptance_status"] == "aligned"
-    assert out["optuna_latest"]["diagnostics"]["holding_alignment_status"] == "aligned"
-    assert out["optuna_latest"]["diagnostics"]["incumbent_alignment"]["status"] == "registry_signature_mismatch"
-    assert out["optuna_latest"]["diagnostics"]["incumbent_alignment"]["mismatch_keys"] == [
+    legacy_hpo = _json_object(out, "legacy_hpo")
+    assert legacy_hpo["status"] == "retired_entrypoint"
+    assert legacy_hpo["physical_delete_keep_for_research_reuse"] == ["hpo_settings.direction 继续保留"]
+    assert legacy_hpo["physical_delete_candidate_config_field_cleanup"] == ["param_space.env_config 可列为删除候选"]
+    readiness = _json_object(out, "rl_optuna_batch_readiness")
+    assert readiness["status"] == "not_ready"
+    assert readiness["readiness_batch_source"] == "last_completed_batch"
+    assert _json_object(readiness, "scheduler_iofast_scan")["status"] == "busy"
+    assert _json_object(readiness, "last_completed_optuna_batch")["batch_id"] == "optuna_batch_rl_demo_completed"
+    assert _json_object(readiness, "batch_used_for_readiness")["batch_id"] == "optuna_batch_rl_demo_completed"
+    assert "scheduler_iofast_busy_with_conflicting_tasks" in _json_string_list(readiness, "blockers")
+    optuna_batch_latest_view = _json_object(out, "optuna_batch_latest")
+    assert optuna_batch_latest_view["batch_id"] == "optuna_batch_rl_demo"
+    assert optuna_batch_latest_view["request_fingerprint"] == "abcd1234"
+    optuna_batch_last_completed_view = _json_object(out, "optuna_batch_last_completed")
+    assert optuna_batch_last_completed_view["batch_id"] == "optuna_batch_rl_demo_completed"
+    assert optuna_batch_last_completed_view["request_fingerprint"] == "efgh5678"
+    optuna_batch_diagnostics = _json_object(optuna_batch_latest_view, "diagnostics")
+    assert optuna_batch_diagnostics["effective_max_parallel_traders"] == 2
+    assert optuna_batch_diagnostics["aligned_best_trial_count"] == 1
+    assert optuna_batch_diagnostics["registry_aligned_trader_count"] == 1
+    assert optuna_batch_diagnostics["signature_aligned_trader_count"] == 1
+    optuna_latest = _json_object(out, "optuna_latest")
+    assert optuna_latest["study_id"] == "optuna_stable_demo"
+    optuna_lgbm_latest = _json_object(out, "optuna_lgbm_latest")
+    assert optuna_lgbm_latest["study_id"] == "optuna_lgbm_stable_demo"
+    assert _json_object(optuna_lgbm_latest, "best_params")["num_leaves"] == 31
+    optuna_lgbm_diagnostics = _json_object(optuna_lgbm_latest, "diagnostics")
+    assert optuna_lgbm_diagnostics["window_signature"] == "7/2/1"
+    assert optuna_lgbm_diagnostics["objective_mode"] == "val_ndcg10_primary_v1"
+    assert optuna_lgbm_diagnostics["secondary_acceptance_mode"] == "bend_proxy_v1"
+    assert optuna_lgbm_diagnostics["secondary_acceptance_status"] == "primary_anchor_positive"
+    assert optuna_lgbm_diagnostics["secondary_acceptance_primary_mean"] == 0.031
+    assert optuna_lgbm_diagnostics["train_group_count"] == 6
+    assert optuna_lgbm_diagnostics["val_group_count"] == 13
+    assert optuna_latest["completed_trial_count"] == 2
+    optuna_diagnostics = _json_object(optuna_latest, "diagnostics")
+    assert optuna_diagnostics["schedule_mode"] == "smoke"
+    assert optuna_diagnostics["symbol_count"] == 2
+    assert optuna_diagnostics["objective_mode"] == "formal_delta_anchor_v1"
+    assert optuna_diagnostics["secondary_acceptance_mode"] == "holding_drawdown_guard_v1"
+    assert optuna_diagnostics["secondary_acceptance_status"] == "aligned"
+    assert optuna_diagnostics["holding_alignment_status"] == "aligned"
+    incumbent_alignment = _json_object(optuna_diagnostics, "incumbent_alignment")
+    assert incumbent_alignment["status"] == "registry_signature_mismatch"
+    assert incumbent_alignment["mismatch_keys"] == [
         "feature_set_id",
         "observation_feature_count",
     ]
-    batch_alignment_rows = out["optuna_batch_latest"]["diagnostics"]["incumbent_alignment_rows"]
+    batch_alignment_rows = _json_rows(optuna_batch_diagnostics, "incumbent_alignment_rows")
     assert batch_alignment_rows[0]["status"] == "aligned_to_registry"
     assert batch_alignment_rows[1]["status"] == "registry_signature_mismatch"
     assert batch_alignment_rows[1]["mismatch_keys"] == ["feature_set_id"]
-    assert out["quantstats_latest"]["report_id"] == "quantstats_demo"
-    assert out["quantstats_latest"]["html_path"].endswith("tear_sheet.html")
-    assert out["pandera_alert_summary"]["entry_count"] == 2
-    assert out["capability_rows"][0]["能力"] == "pandera_dataframe_validation"
-    assert out["capability_rows"][1]["默认启用"] == "否"
-    assert out["capability_rows"][2]["能力"] == "optuna_lgbm_research_hpo"
+    quantstats_latest = _json_object(out, "quantstats_latest")
+    assert quantstats_latest["report_id"] == "quantstats_demo"
+    html_path = quantstats_latest["html_path"]
+    assert isinstance(html_path, str)
+    assert html_path.endswith("tear_sheet.html")
+    assert _json_object(out, "pandera_alert_summary")["entry_count"] == 2
+    capability_rows = _json_rows(out, "capability_rows")
+    assert capability_rows[0]["能力"] == "pandera_dataframe_validation"
+    assert capability_rows[1]["默认启用"] == "否"
+    assert capability_rows[2]["能力"] == "optuna_lgbm_research_hpo"
 
 
 def test_build_rl_optuna_incumbent_alignment_marks_disabled_by_metadata_with_matching_signature_as_research_isolated(
