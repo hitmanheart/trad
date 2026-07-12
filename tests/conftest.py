@@ -13,7 +13,7 @@ import warnings
 from collections.abc import Generator, Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlparse
 
 import pytest
@@ -234,7 +234,15 @@ def _test_path_relative_to_project(path: Path) -> Path | None:
         return None
 
 
-def _test_path_from_item(item: pytest.Item) -> Path | None:
+class _TestPathItem(Protocol):
+    @property
+    def nodeid(self) -> str: ...
+
+    @property
+    def fspath(self) -> object: ...
+
+
+def _test_path_from_item(item: _TestPathItem) -> Path | None:
     node_path = str(getattr(item, "nodeid", "")).split("::", 1)[0]
     if node_path:
         return Path(node_path)

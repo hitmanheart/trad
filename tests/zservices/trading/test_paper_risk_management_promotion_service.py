@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _paper_last_stub(*, run_id: str, window_end: str, max_drawdown: float, portfolio_days: int) -> dict:
+def _paper_last_stub(*, run_id: str, window_end: str, max_drawdown: float, portfolio_days: int) -> dict[str, object]:
     # Keep the shape aligned with runtime_data/paper_trading_last.json.
     portfolio_history = [{"portfolio_value": 100000.0 + float(i)} for i in range(int(portfolio_days) + 1)]
     return {
@@ -33,6 +33,12 @@ def _paper_last_stub(*, run_id: str, window_end: str, max_drawdown: float, portf
         },
         "facts_only": True,
     }
+
+
+def _as_object_dict(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
 def test_paper_risk_management_promotion_applies_and_writes_active_overrides(
@@ -112,7 +118,8 @@ def test_paper_risk_management_promotion_requires_manual_ack_before_apply(
 
     out = maybe_apply_paper_risk_management_promotion(write=True, base_params={"max_position_size": 0.30})
     assert out.get("status") == "pending_review"
-    assert (out.get("decision") or {}).get("reason") == "awaiting_manual_ack"
+    decision = _as_object_dict(out.get("decision"))
+    assert decision.get("reason") == "awaiting_manual_ack"
     assert STATE_LAST_PATH.exists()
     assert not ACTIVE_OVERRIDE_PATH.exists()
 
@@ -136,7 +143,8 @@ def test_paper_risk_management_promotion_skips_when_portfolio_days_insufficient(
 
     out = maybe_apply_paper_risk_management_promotion(write=True, base_params={"max_position_size": 0.30})
     assert out.get("status") == "skipped"
-    assert (out.get("decision") or {}).get("reason") == "insufficient_portfolio_days"
+    decision = _as_object_dict(out.get("decision"))
+    assert decision.get("reason") == "insufficient_portfolio_days"
     assert STATE_LAST_PATH.exists()
     assert not ACTIVE_OVERRIDE_PATH.exists()
 
@@ -170,4 +178,5 @@ def test_paper_risk_management_promotion_is_idempotent_for_same_paper_run(
 
     out2 = maybe_apply_paper_risk_management_promotion(write=True, base_params={"max_position_size": 0.30})
     assert out2.get("status") == "skipped"
-    assert (out2.get("decision") or {}).get("reason") == "already_applied_for_paper_run"
+    decision = _as_object_dict(out2.get("decision"))
+    assert decision.get("reason") == "already_applied_for_paper_run"

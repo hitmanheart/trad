@@ -30,6 +30,21 @@ def _metadata_float(value: object, default: float) -> float:
     return float(text)
 
 
+def _metadata_int(value: object, default: int) -> int:
+    candidate = value or default
+    if not isinstance(candidate, (int, float, str)):
+        raise TypeError("task metadata integer value must be int, float, or str")
+    return int(candidate)
+
+
+def _metadata_position_sizes(
+    value: object, default: list[float]
+) -> list[float] | list[str]:
+    if not isinstance(value, list):
+        return list(default)
+    return [str(item) for item in value]
+
+
 def _execute_max_position_size_offline_compare(
     self: object, task: DataUpdateTask, trace_id: str
 ) -> bool:
@@ -45,7 +60,7 @@ def _execute_max_position_size_offline_compare(
             window_end=str(task.metadata.get("window_end") or "").strip() or None,
             window_ends=str(task.metadata.get("window_ends") or "").strip() or None,
             window_ends_file=str(task.metadata.get("window_ends_file") or "").strip() or None,
-            eval_horizon_trading_days=int(task.metadata.get("eval_horizon_trading_days", 60) or 60),
+            eval_horizon_trading_days=_metadata_int(task.metadata.get("eval_horizon_trading_days"), 60),
             snapshot_root=str(task.metadata.get("snapshot_root") or "runtime_data/stock_selection_history"),
             account_snapshot_root=(
                 str(task.metadata.get("account_snapshot_root") or "").strip()
@@ -58,7 +73,9 @@ def _execute_max_position_size_offline_compare(
                 else None
             ),
             plan_root_prefix=str(task.metadata.get("plan_root_prefix") or "reports/max_position_size_compare"),
-            position_sizes=list(task.metadata.get("position_sizes") or [0.10, 0.15, 0.20, 0.25, 0.30]),
+            position_sizes=_metadata_position_sizes(
+                task.metadata.get("position_sizes"), [0.10, 0.15, 0.20, 0.25, 0.30]
+            ),
             position_sizing_mode_requested=str(task.metadata.get("position_sizing_mode_requested") or "auto"),
             apply_mode=str(task.metadata.get("apply_mode") or "enforce"),
             overwrite_plans=bool(task.metadata.get("overwrite_plans", False)),
@@ -68,7 +85,7 @@ def _execute_max_position_size_offline_compare(
             max_trade_fraction_per_day=_metadata_float(
                 task.metadata.get("max_trade_fraction_per_day"), 0.5
             ),
-            plan_generation_workers=int(task.metadata.get("plan_generation_workers", 1) or 1),
+            plan_generation_workers=_metadata_int(task.metadata.get("plan_generation_workers"), 1),
             require_evidence=bool(task.metadata.get("require_evidence", False)),
             print_json=False,
         )

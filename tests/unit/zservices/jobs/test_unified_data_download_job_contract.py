@@ -60,7 +60,11 @@ def test_execute_daily_data_update_returns_no_gap_payload(monkeypatch) -> None:
     result = job.execute_daily_data_update(trace_id="unit-test-trace")
 
     assert result["success"] is True
-    assert result["analysis"]["summary"]["total_gaps"] == "0"
+    analysis = result.get("analysis")
+    assert isinstance(analysis, dict)
+    summary = analysis.get("summary")
+    assert isinstance(summary, dict)
+    assert summary.get("total_gaps") == "0"
     assert result["download"] == {"message": "所有数据完整，无需下载"}
     assert isinstance(result["duration_minutes"], float)
     assert isinstance(result["timestamp"], str)

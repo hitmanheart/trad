@@ -104,6 +104,48 @@ def _status_text(value: object) -> str:
     return mapping.get(key, _text_or_dash(value))
 
 
+def _as_json_dict(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    result: dict[str, object] = {}
+    for key, item in value.items():
+        if not isinstance(key, str):
+            return {}
+        result[key] = item
+    return result
+
+
+def _as_json_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
+def _int_or_zero(value: object) -> int:
+    if not isinstance(value, int | float | str):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _float_or_zero(value: object) -> float:
+    if not isinstance(value, int | float | str):
+        return 0.0
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _json_group_names(rows: list[object]) -> str:
+    names: list[str] = []
+    for item in rows:
+        name = str(_as_json_dict(item).get("group_name") or "").strip()
+        if name:
+            names.append(name)
+    return "、".join(names)
+
+
 def _rename_trader_column(df: pd.DataFrame) -> pd.DataFrame:
     if "trader_type" in df.columns:
         return df.rename(columns={"trader_type": "Trader"})
@@ -157,10 +199,10 @@ class StockSelectionQualityPage(ZBasePage):
         st.write(f"- **标签版本**：`{_text_or_dash(view.get('label_family_version'))}`")
         st.write(f"- **快照来源**：`{_text_or_dash(view.get('source'))}`")
         st.write(f"- **执行方式**：`{_text_or_dash(view.get('execution_mode'))}`")
-        source_human_summary = dict(view.get("source_human_summary") or {})
-        canonical_horizons = list(view.get("canonical_horizons") or [])
-        available_horizons = list(view.get("available_horizons") or [])
-        missing_horizons = list(view.get("missing_horizons") or [])
+        source_human_summary = _as_json_dict(view.get("source_human_summary"))
+        canonical_horizons = _as_json_list(view.get("canonical_horizons"))
+        available_horizons = _as_json_list(view.get("available_horizons"))
+        missing_horizons = _as_json_list(view.get("missing_horizons"))
         if source_human_summary:
             st.info(
                 "这份快照怎么读："
@@ -181,29 +223,29 @@ class StockSelectionQualityPage(ZBasePage):
                 "人话：通常是未来收益窗口还没走满、sample_days 不够，不表示这些 horizon 已下线。"
             )
 
-        traders = list(view.get("traders") or [])
-        horizons = list(view.get("horizons") or [])
-        feature_groups = list(view.get("feature_groups") or [])
-        weekly_rollup_rows = list(view.get("weekly_rollup_rows") or [])
-        weekly_rollup_windows = list(view.get("weekly_rollup_windows") or [])
-        weekly_rollup_summary = dict(view.get("weekly_rollup_summary") or {})
-        regime_slice_rows = list(view.get("regime_slice_rows") or [])
-        regime_slice_kinds = list(view.get("regime_slice_kinds") or [])
-        regime_slice_summary = dict(view.get("regime_slice_summary") or {})
-        factor_governance_groups = list(view.get("factor_governance_groups") or [])
-        factor_governance_details = list(view.get("factor_governance_details") or [])
-        factor_governance_summary = dict(view.get("factor_governance_summary") or {})
-        factor_governance_human_summary = dict(view.get("factor_governance_human_summary") or {})
-        structure_intent_summary = dict(view.get("structure_intent_summary") or {})
-        selector_acceptance_protocol = dict(view.get("selector_acceptance_protocol") or {})
-        selector_acceptance_summary = dict(view.get("selector_acceptance_summary") or {})
-        selector_acceptance_rows = list(view.get("selector_acceptance_rows") or [])
-        selector_scope_summary = dict(view.get("selector_scope_summary") or {})
-        selector_scope_rows = list(view.get("selector_scope_rows") or [])
-        selector_cache_summary = dict(view.get("selector_cache_summary") or {})
-        intervention_summary = dict(view.get("intervention_summary") or {})
-        homogeneity_summary = dict(view.get("homogeneity_summary") or {})
-        metadata = dict(view.get("metadata") or {})
+        traders = _as_json_list(view.get("traders"))
+        horizons = _as_json_list(view.get("horizons"))
+        feature_groups = _as_json_list(view.get("feature_groups"))
+        weekly_rollup_rows = _as_json_list(view.get("weekly_rollup_rows"))
+        weekly_rollup_windows = _as_json_list(view.get("weekly_rollup_windows"))
+        weekly_rollup_summary = _as_json_dict(view.get("weekly_rollup_summary"))
+        regime_slice_rows = _as_json_list(view.get("regime_slice_rows"))
+        regime_slice_kinds = _as_json_list(view.get("regime_slice_kinds"))
+        regime_slice_summary = _as_json_dict(view.get("regime_slice_summary"))
+        factor_governance_groups = _as_json_list(view.get("factor_governance_groups"))
+        factor_governance_details = _as_json_list(view.get("factor_governance_details"))
+        factor_governance_summary = _as_json_dict(view.get("factor_governance_summary"))
+        factor_governance_human_summary = _as_json_dict(view.get("factor_governance_human_summary"))
+        structure_intent_summary = _as_json_dict(view.get("structure_intent_summary"))
+        selector_acceptance_protocol = _as_json_dict(view.get("selector_acceptance_protocol"))
+        selector_acceptance_summary = _as_json_dict(view.get("selector_acceptance_summary"))
+        selector_acceptance_rows = _as_json_list(view.get("selector_acceptance_rows"))
+        selector_scope_summary = _as_json_dict(view.get("selector_scope_summary"))
+        selector_scope_rows = _as_json_list(view.get("selector_scope_rows"))
+        selector_cache_summary = _as_json_dict(view.get("selector_cache_summary"))
+        intervention_summary = _as_json_dict(view.get("intervention_summary"))
+        homogeneity_summary = _as_json_dict(view.get("homogeneity_summary"))
+        metadata = _as_json_dict(view.get("metadata"))
 
         if intervention_summary:
             st.markdown("### 人工介入提示")
@@ -217,10 +259,10 @@ class StockSelectionQualityPage(ZBasePage):
                 st.warning(body or "当前建议尽快人工介入排查 selector。")
             else:
                 st.success(body or "当前没有看到明显的 selector 介入信号。")
-            for item in list(intervention_summary.get("reasons") or []):
+            for item in _as_json_list(intervention_summary.get("reasons")):
                 if str(item or "").strip():
                     st.write(f"- {str(item)}")
-            next_actions = [str(item) for item in list(intervention_summary.get("next_actions") or []) if str(item or "").strip()]
+            next_actions = [str(item) for item in _as_json_list(intervention_summary.get("next_actions")) if str(item or "").strip()]
             if next_actions:
                 st.info("建议下一步：\n- " + "\n- ".join(next_actions))
 
@@ -233,17 +275,13 @@ class StockSelectionQualityPage(ZBasePage):
                     "这块回答的是：这轮 selector 改动对哪个 Trader 真有帮助。"
                     f" 当前协议：`{str(selector_acceptance_protocol.get('version') or '')}`"
                 )
-            final_score_layer = (
-                selector_acceptance_summary.get("final_score_layer")
-                if isinstance(selector_acceptance_summary.get("final_score_layer"), dict)
-                else {}
-            )
+            final_score_layer = _as_json_dict(selector_acceptance_summary.get("final_score_layer"))
             if final_score_layer:
                 st.write(f"- **综合总分摘要**：{str(final_score_layer.get('summary_line') or '')}")
                 overall_mean_score = final_score_layer.get("overall_mean_score")
                 if overall_mean_score is not None:
-                    st.write(f"- **4类 Trader 综合均分**：`{float(overall_mean_score):+.4f}`")
-                final_score_rows = list(final_score_layer.get("by_trader") or [])
+                    st.write(f"- **4类 Trader 综合均分**：`{_float_or_zero(overall_mean_score):+.4f}`")
+                final_score_rows = _as_json_list(final_score_layer.get("by_trader"))
                 if final_score_rows:
                     final_score_df = pd.DataFrame(final_score_rows)
                     preferred_cols = [
@@ -292,7 +330,7 @@ class StockSelectionQualityPage(ZBasePage):
             st.write(f"- **配对角色**：`{str(selector_scope_summary.get('paired_control_role') or '')}`")
             st.write(f"- **配对批次**：`{str(selector_scope_summary.get('paired_control_run_id') or '')}`")
             target_trader = str(selector_scope_summary.get("target_trader") or "").strip()
-            target_traders = [str(item) for item in list(selector_scope_summary.get("target_traders") or []) if str(item).strip()]
+            target_traders = [str(item) for item in _as_json_list(selector_scope_summary.get("target_traders")) if str(item).strip()]
             if target_trader:
                 st.write(f"- **目标 Trader**：`{target_trader}`")
             elif target_traders:
@@ -300,7 +338,7 @@ class StockSelectionQualityPage(ZBasePage):
             scope_decision_note = str(selector_scope_summary.get("scope_decision_note") or "").strip()
             if scope_decision_note:
                 st.write(f"- **Scope 决策说明**：{scope_decision_note}")
-            scope_evidence_run_ids = [str(item) for item in list(selector_scope_summary.get("scope_evidence_run_ids") or []) if str(item).strip()]
+            scope_evidence_run_ids = [str(item) for item in _as_json_list(selector_scope_summary.get("scope_evidence_run_ids")) if str(item).strip()]
             if scope_evidence_run_ids:
                 st.write(f"- **Scope 证据批次**：`{', '.join(scope_evidence_run_ids)}`")
             if selector_scope_rows:
@@ -319,18 +357,18 @@ class StockSelectionQualityPage(ZBasePage):
         if selector_cache_summary:
             st.markdown("### 共享构建缓存")
             st.write(f"- **缓存根目录**：`{str(selector_cache_summary.get('cache_root') or '')}`")
-            st.write(f"- **默认保留组数**：`{int(selector_cache_summary.get('keep_run_count') or 0)}`")
-            st.write(f"- **当前缓存目录数**：`{int(selector_cache_summary.get('cache_dir_count') or 0)}`")
-            total_size_bytes = float(selector_cache_summary.get("total_size_bytes") or 0.0)
+            st.write(f"- **默认保留组数**：`{_int_or_zero(selector_cache_summary.get('keep_run_count'))}`")
+            st.write(f"- **当前缓存目录数**：`{_int_or_zero(selector_cache_summary.get('cache_dir_count'))}`")
+            total_size_bytes = _float_or_zero(selector_cache_summary.get("total_size_bytes"))
             total_size_gb = total_size_bytes / (1024.0 ** 3) if total_size_bytes > 0 else 0.0
             st.write(f"- **当前总占盘**：`{total_size_gb:.2f}GB`")
-            kept_run_ids = [str(item) for item in list(selector_cache_summary.get("kept_paired_control_run_ids") or []) if str(item).strip()]
+            kept_run_ids = [str(item) for item in _as_json_list(selector_cache_summary.get("kept_paired_control_run_ids")) if str(item).strip()]
             if kept_run_ids:
                 st.write(f"- **当前保留批次**：`{', '.join(kept_run_ids)}`")
-            pruned_dirs = [str(item) for item in list(selector_cache_summary.get("pruned_shared_dataset_cache_dirs") or []) if str(item).strip()]
+            pruned_dirs = [str(item) for item in _as_json_list(selector_cache_summary.get("pruned_shared_dataset_cache_dirs")) if str(item).strip()]
             if pruned_dirs:
                 st.write(f"- **本次已清理目录**：`{', '.join(pruned_dirs)}`")
-            cache_rows = list(selector_cache_summary.get("rows") or [])
+            cache_rows = _as_json_list(selector_cache_summary.get("rows"))
             if cache_rows:
                 cache_df = pd.DataFrame(cache_rows)
                 if "size_bytes" in cache_df.columns:
@@ -355,14 +393,14 @@ class StockSelectionQualityPage(ZBasePage):
             st.write(f"- **Selector 层差异状态**：`{str(homogeneity_summary.get('selector_divergence_status') or '')}`")
             st.write(f"- **Official 层差异状态**：`{str(homogeneity_summary.get('official_divergence_status') or '')}`")
             st.write(
-                f"- **latest official 可比较股票数**：`{int(homogeneity_summary.get('official_latest_symbol_count_total') or 0)}`"
+                f"- **latest official 可比较股票数**：`{_int_or_zero(homogeneity_summary.get('official_latest_symbol_count_total'))}`"
             )
             informative_day = str(homogeneity_summary.get("latest_informative_sample_as_of_date") or "").strip()
-            informative_count = int(homogeneity_summary.get("latest_informative_sample_total_symbol_count") or 0)
+            informative_count = _int_or_zero(homogeneity_summary.get("latest_informative_sample_total_symbol_count"))
             if informative_day:
                 st.write(f"- **最近一次有票样本**：`{informative_day}`（symbol_total=`{informative_count}`）")
-            avg_pairwise_jaccard = float(homogeneity_summary.get("avg_pairwise_jaccard") or 0.0)
-            trader_count = int(homogeneity_summary.get("trader_count") or 0)
+            avg_pairwise_jaccard = _float_or_zero(homogeneity_summary.get("avg_pairwise_jaccard"))
+            trader_count = _int_or_zero(homogeneity_summary.get("trader_count"))
             if trader_count > 0:
                 st.write(
                     f"- **最近样本平均重合度**：`{avg_pairwise_jaccard:.4f}`（Trader 数=`{trader_count}`）"
@@ -427,10 +465,10 @@ class StockSelectionQualityPage(ZBasePage):
         st.markdown("### 周度汇总")
         st.write(f"- **周度汇总状态**：`{str(view.get('weekly_rollup_status') or 'missing')}`")
         if weekly_rollup_summary:
-            lane_counts = dict(weekly_rollup_summary.get("lane_snapshot_counts") or {})
-            st.write(f"- **纳入快照数**：`{int(weekly_rollup_summary.get('included_snapshot_count') or 0)}`")
-            st.write(f"- **真实周度快照数**：`{int(lane_counts.get('real_weekly') or 0)}`")
-            st.write(f"- **回放周度快照数**：`{int(lane_counts.get('replay_weekly') or 0)}`")
+            lane_counts = _as_json_dict(weekly_rollup_summary.get("lane_snapshot_counts"))
+            st.write(f"- **纳入快照数**：`{_int_or_zero(weekly_rollup_summary.get('included_snapshot_count'))}`")
+            st.write(f"- **真实周度快照数**：`{_int_or_zero(lane_counts.get('real_weekly'))}`")
+            st.write(f"- **回放周度快照数**：`{_int_or_zero(lane_counts.get('replay_weekly'))}`")
         if weekly_rollup_windows:
             st.markdown("#### 4/12/24 周窗口汇总")
             window_df = pd.DataFrame(weekly_rollup_windows)
@@ -474,9 +512,9 @@ class StockSelectionQualityPage(ZBasePage):
         st.markdown("### 市场环境切片")
         st.write(f"- **切片状态**：`{str(view.get('regime_slice_status') or 'missing')}`")
         if regime_slice_summary:
-            st.write(f"- **纳入快照数**：`{int(regime_slice_summary.get('included_snapshot_count') or 0)}`")
-            st.write(f"- **去重后快照数**：`{int(regime_slice_summary.get('deduped_snapshot_count') or 0)}`")
-            st.write(f"- **切片行数**：`{int(regime_slice_summary.get('slice_row_count') or 0)}`")
+            st.write(f"- **纳入快照数**：`{_int_or_zero(regime_slice_summary.get('included_snapshot_count'))}`")
+            st.write(f"- **去重后快照数**：`{_int_or_zero(regime_slice_summary.get('deduped_snapshot_count'))}`")
+            st.write(f"- **切片行数**：`{_int_or_zero(regime_slice_summary.get('slice_row_count'))}`")
         if regime_slice_kinds:
             st.markdown("#### 切片维度摘要")
             kind_df = pd.DataFrame(regime_slice_kinds)
@@ -514,30 +552,30 @@ class StockSelectionQualityPage(ZBasePage):
         st.markdown("### 因子治理只读")
         st.write(f"- **治理状态**：`{str(view.get('factor_governance_status') or 'missing')}`")
         if factor_governance_summary:
-            st.write(f"- **特征组观测快照数**：`{int(factor_governance_summary.get('feature_group_snapshot_count') or 0)}`")
-            st.write(f"- **治理汇总组数**：`{int(factor_governance_summary.get('group_rollup_count') or 0)}`")
+            st.write(f"- **特征组观测快照数**：`{_int_or_zero(factor_governance_summary.get('feature_group_snapshot_count'))}`")
+            st.write(f"- **治理汇总组数**：`{_int_or_zero(factor_governance_summary.get('group_rollup_count'))}`")
             st.write(f"- **边界说明**：{str(factor_governance_summary.get('claim_boundary') or '')}")
         if factor_governance_human_summary:
             st.markdown("#### 人话速览")
             headline = str(factor_governance_human_summary.get("headline") or "").strip()
             if headline:
                 st.write(f"- **摘要**：{headline}")
-            for item in list(factor_governance_human_summary.get("quick_takeaways") or []):
+            for item in _as_json_list(factor_governance_human_summary.get("quick_takeaways")):
                 if str(item or "").strip():
                     st.write(f"- {str(item)}")
-            keep_groups = list(factor_governance_human_summary.get("keep_observe_groups") or [])
-            data_groups = list(factor_governance_human_summary.get("data_attention_groups") or [])
-            risk_groups = list(factor_governance_human_summary.get("risk_groups") or [])
+            keep_groups = _as_json_list(factor_governance_human_summary.get("keep_observe_groups"))
+            data_groups = _as_json_list(factor_governance_human_summary.get("data_attention_groups"))
+            risk_groups = _as_json_list(factor_governance_human_summary.get("risk_groups"))
             if keep_groups:
-                keep_names = "、".join(str(item.get("group_name") or "") for item in keep_groups if str(item.get("group_name") or ""))
+                keep_names = _json_group_names(keep_groups)
                 if keep_names:
                     st.success(f"继续观察优先：{keep_names}")
             if data_groups:
-                data_names = "、".join(str(item.get("group_name") or "") for item in data_groups if str(item.get("group_name") or ""))
+                data_names = _json_group_names(data_groups)
                 if data_names:
                     st.info(f"先补数据优先：{data_names}")
             if risk_groups:
-                risk_names = "、".join(str(item.get("group_name") or "") for item in risk_groups if str(item.get("group_name") or ""))
+                risk_names = _json_group_names(risk_groups)
                 if risk_names:
                     st.warning(f"优先排查：{risk_names}")
         if factor_governance_groups:

@@ -15,11 +15,14 @@ from typing import Any
 import pytest
 
 from tests.unit.zservices.trader_plan_export_test_helpers import build_trader_plan_export_task
+from zservices.jobs.data_update_scheduler.context_utils import CompletedTaskLike
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
     _LoggerLike,
     _SchedulerConfigLike,
     execute_trader_plan_export,
 )
+from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
 
 class _Logger:
@@ -47,13 +50,15 @@ class _Scheduler:
 
     def __init__(self) -> None:
         self.logger = _Logger()
-        self.completed_tasks = {
-            "legacy_stock_selection": {
-                "metadata": {
+        self.completed_tasks: dict[object, CompletedTaskLike] = {
+            "legacy_stock_selection": DataUpdateTask(
+                task_id="legacy_stock_selection",
+                task_type=DataUpdateTaskType.STOCK_SELECTION,
+                metadata={
                     "workflow_id": "wf-legacy",
                     "as_of_date_effective": "2026-04-30",
-                }
-            }
+                },
+            )
         }
         self.config = _SchedulerConfig()
 

@@ -184,6 +184,7 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
     old_gate_score = promotion_decision.get("model_gate_score")
     old_gate_score_delta = promotion_decision.get("model_gate_score_delta")
     old_gate_score_delta_float = _optional_float(old_gate_score_delta)
+    new_gate_score_float = _optional_float(replayed.get("model_gate_score"))
     new_gate_score_delta_float = _optional_float(replayed.get("model_gate_score_delta"))
     old_passed = bool(promotion_decision.get("model_gate_passed"))
     new_passed = bool(replayed.get("model_gate_passed"))
@@ -223,7 +224,7 @@ def replay_manifest(manifest_path: Path) -> dict[str, Any]:
             "model_gate_version": str(replayed.get("model_gate_version") or ""),
             "model_gate_profile_id": str(replayed.get("model_gate_profile_id") or ""),
             "model_gate_passed": new_passed,
-            "model_gate_score": float(replayed.get("model_gate_score") or 0.0),
+            "model_gate_score": new_gate_score_float if new_gate_score_float is not None else 0.0,
             "model_gate_score_delta": new_gate_score_delta_float,
         },
         "flip_summary": {

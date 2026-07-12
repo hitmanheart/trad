@@ -105,8 +105,12 @@ def test_repair_required_open_day_snapshot_gaps_repairs_tail_missing_day(
     )
 
     assert diag["status"] == "success"
-    assert int(diag.get("missing_required_total_before") or 0) == 1
-    assert int(diag.get("missing_required_total_after") or 0) == 0
+    missing_before = diag.get("missing_required_total_before") or 0
+    missing_after = diag.get("missing_required_total_after") or 0
+    assert isinstance(missing_before, (str, int, float))
+    assert isinstance(missing_after, (str, int, float))
+    assert int(missing_before) == 1
+    assert int(missing_after) == 0
     assert diag.get("missing_required_end_day_keys") == []
     assert ("stock_fundamental", "20260210", False) in core_calls
 

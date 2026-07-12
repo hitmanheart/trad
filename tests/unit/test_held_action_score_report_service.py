@@ -148,10 +148,9 @@ def test_action_row_snapshot_contracts_are_typed() -> None:
         },
     }
 
-    snapshot_metrics = _extract_snapshot_metrics(
-        signal["held_reasoning_snapshot"],
-        signal=signal,
-    )
+    snapshot = signal["held_reasoning_snapshot"]
+    assert isinstance(snapshot, dict)
+    snapshot_metrics = _extract_snapshot_metrics(snapshot, signal=signal)
     action_row = _build_action_row(
         signal=signal,
         plan_display_path="reports/trader_plans/2026-04-18/trading_plan_trend.json",

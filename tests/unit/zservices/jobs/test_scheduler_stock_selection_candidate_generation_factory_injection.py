@@ -53,6 +53,7 @@ def test_candidate_generation_uses_injected_stock_pool_factory_without_global_lo
         metadata={"trader_type": "stable"},
     )
     captured: dict[str, object] = {}
+    snapshots: list[tuple[object, str]] = []
 
     def _generate_candidates(request: object, *, stock_pool: object, config: object) -> object:
         captured["request"] = request
@@ -61,7 +62,7 @@ def test_candidate_generation_uses_injected_stock_pool_factory_without_global_lo
         return _CandidateGenerationResult()
 
     def _write_snapshot(payload: object, output_path: str) -> None:
-        captured.setdefault("snapshots", []).append((payload, output_path))
+        snapshots.append((payload, output_path))
 
     with patch("trad_data.stock_pool_factory.get_stock_pool_manager_factory") as global_getter:
         outputs = _try_run_candidate_generation(

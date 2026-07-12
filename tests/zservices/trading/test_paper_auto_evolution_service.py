@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _minimal_tuning_report(*, window_end: str, portfolio_days: int) -> dict:
+def _minimal_tuning_report(*, window_end: str, portfolio_days: int) -> dict[str, object]:
     # Keep the shape aligned with runtime_data/trading_policy_tuning_last.json.
     baseline = {
         "status": "ok",
@@ -42,6 +42,12 @@ def _minimal_tuning_report(*, window_end: str, portfolio_days: int) -> dict:
         "results": [dict(baseline), dict(best)],
         "facts_only": True,
     }
+
+
+def _as_object_dict(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
 def test_paper_auto_evolution_applies_when_gates_pass(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -127,7 +133,8 @@ def test_paper_auto_evolution_requires_manual_ack(tmp_path: Path, monkeypatch: p
 
     out = maybe_apply_paper_auto_evolution(write=True)
     assert out.get("status") == "pending_review"
-    assert (out.get("decision") or {}).get("reason") == "awaiting_manual_ack"
+    decision = _as_object_dict(out.get("decision"))
+    assert decision.get("reason") == "awaiting_manual_ack"
     assert ACTIVE_POLICY_PATH.exists() is False
 
 
@@ -152,7 +159,8 @@ def test_paper_auto_evolution_skips_if_already_applied_for_same_window_end(
 
     out = maybe_apply_paper_auto_evolution(write=True)
     assert out.get("status") == "skipped"
-    assert (out.get("decision") or {}).get("reason") == "already_applied_for_window_end"
+    decision = _as_object_dict(out.get("decision"))
+    assert decision.get("reason") == "already_applied_for_window_end"
 
 
 def test_paper_auto_evolution_ignores_historical_raw_snapshot_gaps_when_current_window_end_gap_repair_is_clean(
@@ -200,4 +208,5 @@ def test_paper_auto_evolution_ignores_historical_raw_snapshot_gaps_when_current_
 
     out = maybe_apply_paper_auto_evolution(write=True)
     assert out.get("status") == "applied"
-    assert (out.get("decision") or {}).get("apply") is True
+    decision = _as_object_dict(out.get("decision"))
+    assert decision.get("apply") is True

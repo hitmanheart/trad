@@ -263,7 +263,7 @@ def create_data_contract(
     version: str,
     required_fields: list[str],
     optional_fields: list[str] | None = None,
-    validation_rules: JsonDict | None = None,
+    validation_rules: dict[str, JsonDict] | None = None,
 ) -> DataContract:
     """创建数据契约的便捷函数"""
     return DataContract(

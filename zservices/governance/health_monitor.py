@@ -39,6 +39,10 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 
+def _as_service_health_status(value: object) -> ServiceHealthStatus:
+    return value if isinstance(value, ServiceHealthStatus) else UNKNOWN_STATUS
+
+
 # 注意：HealthCheckStrategy 和 RecoveryAction 已迁移到 share.types.performance_types
 # 此处保留注释以说明迁移情况
 
@@ -330,7 +334,7 @@ class ServiceHealthMonitor:
         # 创建检查结果
         result = HealthCheckResult(
             service_name=service_name,
-            status=health_info.get("status", UNKNOWN_STATUS),
+            status=_as_service_health_status(health_info.get("status")),
             check_time=check_time,
             details=details,
             metrics=self._dict_value(health_info.get("metrics")),

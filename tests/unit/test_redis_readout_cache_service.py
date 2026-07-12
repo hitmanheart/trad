@@ -44,8 +44,8 @@ def test_readout_cache_public_contracts_are_typed() -> None:
     set_hints = get_type_hints(service.readout_cache_set_json)
     probe_hints = get_type_hints(service.probe_readout_cache_keys)
 
-    assert get_hints["return"].__args__[0].__name__ == "ReadoutCachePayload"
-    assert set_hints["payload"].__name__ == "ReadoutCachePayload"
+    assert get_hints["return"] == dict[str, object] | None
+    assert set_hints["payload"] == dict[str, object]
     assert probe_hints["return"].__name__ == "ReadoutCacheProbeReport"
 
 

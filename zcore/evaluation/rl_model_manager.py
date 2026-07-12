@@ -7,8 +7,9 @@
 import json
 import logging
 import pickle
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Protocol, cast
+from typing import NotRequired, Protocol, TypedDict, cast
 
 import pandas as pd
 
@@ -20,6 +21,33 @@ from share.contracts.rl_environment_contracts import (
 from zcore.evaluation.rl_feature_extractors import get_feature_extractor_class
 
 logger = logging.getLogger(__name__)
+
+JsonDict = dict[str, object]
+
+
+class _EnhancedRLComparisonOverrides(TypedDict, total=False):
+    """Comparison-only overrides; algorithm and model_name stay anchored to the parent config."""
+
+    policy: NotRequired[str]
+    learning_rate: NotRequired[float]
+    batch_size: NotRequired[int]
+    total_timesteps: NotRequired[int]
+    n_steps: NotRequired[int]
+    n_epochs: NotRequired[int]
+    policy_kwargs: NotRequired[JsonDict]
+    network_arch: NotRequired[JsonDict]
+    features_extractor_class: NotRequired[str | None]
+    features_extractor_kwargs: NotRequired[JsonDict]
+    algorithm_kwargs: NotRequired[JsonDict]
+    train_params: NotRequired[JsonDict]
+    verbose: NotRequired[int]
+    model_comparison: NotRequired[bool]
+    comparison_models: NotRequired[list[JsonDict]]
+    env_config: NotRequired[JsonDict]
+    data_config: NotRequired[JsonDict]
+    device: NotRequired[str]
+    seed: NotRequired[int | None]
+    save_path: NotRequired[str]
 
 RL_MODEL_MANAGER_ADAPT_EXCEPTIONS = (
     OSError,
@@ -43,6 +71,124 @@ RL_MODEL_MANAGER_ALGORITHM_LOAD_EXCEPTIONS = (
     AttributeError,
     RuntimeError,
 )
+
+
+def _json_dict_or_none(value: object) -> JsonDict | None:
+    if not isinstance(value, Mapping) or not all(isinstance(key, str) for key in value):
+        return None
+    return {key: item for key, item in value.items()}
+
+
+def _comparison_config_error(field_name: str) -> TypeError:
+    return TypeError(f"invalid_comparison_model_config:{field_name}")
+
+
+def _required_json_dict(value: object, *, field_name: str) -> JsonDict:
+    result = _json_dict_or_none(value)
+    if result is None:
+        raise _comparison_config_error(field_name)
+    return result
+
+
+def _required_json_dict_list(value: object, *, field_name: str) -> list[JsonDict]:
+    if not isinstance(value, list):
+        raise _comparison_config_error(field_name)
+    return [_required_json_dict(item, field_name=field_name) for item in value]
+
+
+def _build_comparison_model_overrides(value: object) -> _EnhancedRLComparisonOverrides:
+    if not isinstance(value, Mapping) or not all(isinstance(key, str) for key in value):
+        raise _comparison_config_error("not_an_object")
+
+    raw = _required_json_dict(value, field_name="not_an_object")
+    allowed_keys = set(_EnhancedRLComparisonOverrides.__annotations__)
+    unknown_keys = sorted(set(raw).difference(allowed_keys))
+    if unknown_keys:
+        raise _comparison_config_error(f"unknown_fields:{','.join(unknown_keys)}")
+
+    overrides: _EnhancedRLComparisonOverrides = {}
+    for field_name in ("policy", "device", "save_path"):
+        if field_name in raw:
+            field_value = raw[field_name]
+            if not isinstance(field_value, str):
+                raise _comparison_config_error(field_name)
+            if field_name == "policy":
+                overrides["policy"] = field_value
+            elif field_name == "device":
+                overrides["device"] = field_value
+            else:
+                overrides["save_path"] = field_value
+
+    if "learning_rate" in raw:
+        learning_rate = raw["learning_rate"]
+        if not isinstance(learning_rate, int | float):
+            raise _comparison_config_error("learning_rate")
+        overrides["learning_rate"] = float(learning_rate)
+
+    for field_name in ("batch_size", "total_timesteps", "n_steps", "n_epochs", "verbose"):
+        if field_name in raw:
+            field_value = raw[field_name]
+            if not isinstance(field_value, int):
+                raise _comparison_config_error(field_name)
+            if field_name == "batch_size":
+                overrides["batch_size"] = field_value
+            elif field_name == "total_timesteps":
+                overrides["total_timesteps"] = field_value
+            elif field_name == "n_steps":
+                overrides["n_steps"] = field_value
+            elif field_name == "n_epochs":
+                overrides["n_epochs"] = field_value
+            else:
+                overrides["verbose"] = field_value
+
+    for field_name in (
+        "policy_kwargs",
+        "network_arch",
+        "features_extractor_kwargs",
+        "algorithm_kwargs",
+        "train_params",
+        "env_config",
+        "data_config",
+    ):
+        if field_name not in raw:
+            continue
+        field_value = _required_json_dict(raw[field_name], field_name=field_name)
+        if field_name == "policy_kwargs":
+            overrides["policy_kwargs"] = field_value
+        elif field_name == "network_arch":
+            overrides["network_arch"] = field_value
+        elif field_name == "features_extractor_kwargs":
+            overrides["features_extractor_kwargs"] = field_value
+        elif field_name == "algorithm_kwargs":
+            overrides["algorithm_kwargs"] = field_value
+        elif field_name == "train_params":
+            overrides["train_params"] = field_value
+        elif field_name == "env_config":
+            overrides["env_config"] = field_value
+        else:
+            overrides["data_config"] = field_value
+
+    if "features_extractor_class" in raw:
+        extractor_class = raw["features_extractor_class"]
+        if extractor_class is not None and not isinstance(extractor_class, str):
+            raise _comparison_config_error("features_extractor_class")
+        overrides["features_extractor_class"] = extractor_class
+    if "model_comparison" in raw:
+        model_comparison = raw["model_comparison"]
+        if not isinstance(model_comparison, bool):
+            raise _comparison_config_error("model_comparison")
+        overrides["model_comparison"] = model_comparison
+    if "comparison_models" in raw:
+        overrides["comparison_models"] = _required_json_dict_list(
+            raw["comparison_models"],
+            field_name="comparison_models",
+        )
+    if "seed" in raw:
+        seed = raw["seed"]
+        if seed is not None and not isinstance(seed, int):
+            raise _comparison_config_error("seed")
+        overrides["seed"] = seed
+    return overrides
 
 # 检查stable_baselines3依赖
 class SB3AlgorithmInstance(Protocol):
@@ -374,8 +520,9 @@ class RLModelManager:
             model_kwargs = config.to_stable_baselines3_kwargs()
 
             # 处理自定义特征提取器
-            if model_kwargs.get("policy_kwargs"):
-                policy_kwargs = model_kwargs["policy_kwargs"]
+            policy_kwargs = _json_dict_or_none(model_kwargs.get("policy_kwargs"))
+            if policy_kwargs:
+                model_kwargs["policy_kwargs"] = policy_kwargs
 
                 # 处理features_extractor_class字符串引用
                 if "features_extractor_class" in policy_kwargs:
@@ -437,10 +584,11 @@ class RLModelManager:
         if config.model_comparison and config.comparison_models:
             for i, comparison_config in enumerate(config.comparison_models):
                 # 创建对比配置
+                comparison_overrides = _build_comparison_model_overrides(comparison_config)
                 comp_config = EnhancedRLModelConfig(
                     algorithm=config.algorithm,
                     model_name=f"{config.model_name}_comparison_{i + 1}",
-                    **comparison_config,
+                    **comparison_overrides,
                 )
 
                 # 创建对比模型

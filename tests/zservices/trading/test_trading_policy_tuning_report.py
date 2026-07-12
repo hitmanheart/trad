@@ -70,7 +70,9 @@ def test_generate_trading_policy_tuning_report_ok_with_mocked_backtest(tmp_path,
 
     out = m.generate_trading_policy_tuning_report(plan_root=str(plan_root), horizon_trading_days=2, write=False)
     assert out.get("status") == "ok"
-    assert (out.get("best") or {}).get("candidate") is not None
+    best = out.get("best")
+    assert isinstance(best, dict)
+    assert best.get("candidate") is not None
 
 
 def test_generate_trading_policy_tuning_report_can_override_window_end(tmp_path, monkeypatch) -> None:

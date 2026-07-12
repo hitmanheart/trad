@@ -77,6 +77,27 @@ def _require_str_list(value: object) -> list[str]:
     return value
 
 
+def _require_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def _require_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _require_dict_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_dict(item) for item in value]
+
+
+def _require_array(value: object) -> np.ndarray:
+    assert isinstance(value, np.ndarray)
+    return value
+
+
 def _prepare_lgbm_runtime_dirs(tmp_path: Path) -> tuple[Path, Path]:
     runtime_dir = tmp_path / "runtime"
     model_dir = tmp_path / "models"
@@ -228,7 +249,8 @@ def test_build_sample_weights_prefers_recent_and_same_market_state() -> None:
         market_state_weight_profile="market_state_soft_v1",
     )
 
-    assert summary["anchor_market_state"]["anchor_as_of_date"] == "2026-03-03"
+    anchor_market_state = _require_dict(summary["anchor_market_state"])
+    assert anchor_market_state["anchor_as_of_date"] == "2026-03-03"
     assert weights["train"].shape == (2,)
     assert float(weights["train"][0]) > float(weights["train"][1])
 
@@ -254,12 +276,13 @@ def test_validate_shared_dataset_stats_integrity_flags_partial_processed_days() 
 
     assert isinstance(out, dict)
     assert out["error"] == "shared_dataset_build_incomplete"
-    row = out["by_trader"][0]
+    row = _require_dict_rows(out["by_trader"])[0]
     assert row["trader_type"] == "stable"
     assert row["expected_snapshot_days"] == 352
     assert row["processed_snapshot_days"] == 53
-    assert "processed_snapshot_days_mismatch" in row["reasons"]
-    assert "processed_snapshot_days_below_feature_warmup" in row["reasons"]
+    reasons = _require_str_list(row["reasons"])
+    assert "processed_snapshot_days_mismatch" in reasons
+    assert "processed_snapshot_days_below_feature_warmup" in reasons
 
 
 def test_validate_shared_dataset_stats_integrity_surfaces_snapshot_read_failures() -> None:
@@ -288,10 +311,11 @@ def test_validate_shared_dataset_stats_integrity_surfaces_snapshot_read_failures
 
     assert isinstance(out, dict)
     assert "日快照读取失败" in str(out["summary_line"])
-    row = out["by_trader"][0]
+    row = _require_dict_rows(out["by_trader"])[0]
     assert row["snapshot_read_failed_days"] == 1
-    assert "snapshot_read_failures_present" in row["reasons"]
-    assert row["snapshot_read_failure_samples"][0]["snapshot_date"] == "20260401"
+    assert "snapshot_read_failures_present" in _require_str_list(row["reasons"])
+    failure_sample = _require_dict_rows(row["snapshot_read_failure_samples"])[0]
+    assert failure_sample["snapshot_date"] == "20260401"
 
 
 def test_train_lgbm_runtime_prefers_explicit_max_date_override(monkeypatch, tmp_path: Path) -> None:
@@ -545,7 +569,9 @@ def test_train_lgbm_runtime_accepts_research_ranker_overrides(tmp_path, monkeypa
     assert _PickleableDummyRanker.last_init_kwargs["max_depth"] == 7
     assert _PickleableDummyRanker.last_init_kwargs["min_child_samples"] == 15
     assert _PickleableDummyRanker.last_init_kwargs["colsample_bytree"] == 0.7
-    assert res["training_parameter_snapshot"]["lgbm_ranker_overrides"]["feature_fraction"] == 0.7
+    parameter_snapshot = _require_dict(res["training_parameter_snapshot"])
+    ranker_overrides = _require_dict(parameter_snapshot["lgbm_ranker_overrides"])
+    assert ranker_overrides["feature_fraction"] == 0.7
     manifest = json.loads(Path(str(res["manifest_path"])).read_text(encoding="utf-8"))
     assert manifest["training_parameter_snapshot"]["lgbm_ranker_overrides"]["feature_fraction"] == 0.7
     assert manifest["training_parameter_snapshot"]["lgbm_ranker_overrides"]["num_leaves"] == 31
@@ -631,8 +657,11 @@ def test_train_lgbm_runtime_persists_label_spec_overrides_by_trader(tmp_path, mo
     )
 
     assert res["success"] is True
-    assert res["label_spec_overrides_by_trader"]["stable"]["label_family"] == "raw_return_v1"
-    assert res["industry_neutral_label_by_trader"]["stable"] is False
+    label_overrides = _require_dict(res["label_spec_overrides_by_trader"])
+    stable_label_overrides = _require_dict(label_overrides["stable"])
+    industry_neutral_labels = _require_dict(res["industry_neutral_label_by_trader"])
+    assert stable_label_overrides["label_family"] == "raw_return_v1"
+    assert industry_neutral_labels["stable"] is False
 
     manifest_path = Path(str(res["manifest_path"]))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -804,7 +833,7 @@ def test_train_lgbm_runtime_allows_formal_multi_horizon_label_by_default(
     assert res["success"] is True
     assert captured_cfg["allow_experimental_multi_horizon_label"] is False
     assert captured_cfg["label_family"] == "opportunistic_style_horizon_weighting_v1"
-    assert res["training_parameter_snapshot"]["allow_experimental_research_label_families"] is False
+    assert _require_dict(res["training_parameter_snapshot"])["allow_experimental_research_label_families"] is False
 
 
 def test_train_lgbm_runtime_allows_formal_stable_multi_horizon_label_by_default(
@@ -938,7 +967,7 @@ def test_train_lgbm_runtime_allows_formal_stable_multi_horizon_label_by_default(
     assert res["success"] is True
     assert captured_cfg["allow_experimental_multi_horizon_label"] is False
     assert captured_cfg["label_family"] == "stable_compounding_consistency_v1"
-    assert res["training_parameter_snapshot"]["allow_experimental_research_label_families"] is False
+    assert _require_dict(res["training_parameter_snapshot"])["allow_experimental_research_label_families"] is False
 
 
 def test_train_lgbm_runtime_allows_formal_stable_quality_floor_label_by_default(
@@ -1076,7 +1105,7 @@ def test_train_lgbm_runtime_allows_formal_stable_quality_floor_label_by_default(
     assert res["success"] is True
     assert captured_cfg["allow_experimental_multi_horizon_label"] is False
     assert captured_cfg["label_family"] == "stable_compounding_quality_floor_v1"
-    assert res["training_parameter_snapshot"]["allow_experimental_research_label_families"] is False
+    assert _require_dict(res["training_parameter_snapshot"])["allow_experimental_research_label_families"] is False
 
 
 def test_train_lgbm_runtime_accepts_formal_explorer_multi_horizon_label_by_default(tmp_path, monkeypatch) -> None:
@@ -1205,7 +1234,7 @@ def test_train_lgbm_runtime_accepts_formal_explorer_multi_horizon_label_by_defau
     assert res["success"] is True
     assert captured_cfg["allow_experimental_multi_horizon_label"] is False
     assert captured_cfg["label_family"] == "explorer_repair_horizon_confirmation_v1"
-    assert res["training_parameter_snapshot"]["allow_experimental_research_label_families"] is False
+    assert _require_dict(res["training_parameter_snapshot"])["allow_experimental_research_label_families"] is False
 
 
 def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tmp_path, monkeypatch) -> None:
@@ -1306,9 +1335,10 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
 
     assert res["success"] is True
     assert stock_behavior_calls["count"] == 0
-    assert res["training_parameter_snapshot"]["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
-    assert "amplitude_mean_20d" in res["training_parameter_snapshot"]["resolved_excluded_feature_names"]
-    assert res["training_parameter_snapshot"]["feature_scope_signature"] == "fgx_stock_behavior_daily_frame"
+    parameter_snapshot = _require_dict(res["training_parameter_snapshot"])
+    assert parameter_snapshot["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
+    assert "amplitude_mean_20d" in _require_str_list(parameter_snapshot["resolved_excluded_feature_names"])
+    assert parameter_snapshot["feature_scope_signature"] == "fgx_stock_behavior_daily_frame"
     assert res["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
 
     manifest_path = Path(str(res["manifest_path"]))
@@ -1330,10 +1360,13 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     assert payload["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert payload["dataset_weight_summary"]["split_summary"]["train"]["groups"] == 2
     assert payload["future_return_diagnostics"]["val"]["5d"]["future_return_count"] == 1
-    assert res["stock_selection_quality_snapshot_path"].endswith("stock_selection_quality_last.json")
+    stock_selection_quality_snapshot_path = res["stock_selection_quality_snapshot_path"]
+    assert isinstance(stock_selection_quality_snapshot_path, str)
+    assert stock_selection_quality_snapshot_path.endswith("stock_selection_quality_last.json")
     assert "stock_selection_quality_history/" in str(res["stock_selection_quality_frozen_snapshot_path"])
     assert res["stock_selection_quality_history_path"] == res["stock_selection_quality_frozen_snapshot_path"]
-    assert res["stock_selection_quality_summary_by_trader"]["stable"]["status"] == "ready"
+    quality_summary_by_trader = _require_dict(res["stock_selection_quality_summary_by_trader"])
+    assert _require_dict(quality_summary_by_trader["stable"])["status"] == "ready"
 
 
 def test_train_lgbm_runtime_repair_soft_drop_can_continue_experiment(tmp_path, monkeypatch) -> None:
@@ -1598,8 +1631,10 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
     trend_feature_cols = _require_str_list(trend_call["feature_cols"])
     assert "crash_tail_ratio_20d" not in stable_feature_cols
     assert "crash_tail_ratio_20d" in trend_feature_cols
-    assert res["feature_scope_by_trader"]["stable"] == "stable_minus_crash_tail_v1"
-    assert res["feature_scope_signature_by_trader"]["trend"] == "shared_scope_all_traders"
+    feature_scope_by_trader = _require_dict(res["feature_scope_by_trader"])
+    feature_scope_signature_by_trader = _require_dict(res["feature_scope_signature_by_trader"])
+    assert feature_scope_by_trader["stable"] == "stable_minus_crash_tail_v1"
+    assert feature_scope_signature_by_trader["trend"] == "shared_scope_all_traders"
     assert res["scope_evidence_run_ids"] == ["selector_quality_repair_225238"]
     assert res["paired_control_run_id"] == ""
     assert res["paired_control_role"] == ""
@@ -1729,8 +1764,9 @@ def test_train_lgbm_runtime_defaults_v11_1_to_stable_heat_and_non_stable_energy(
         assert name not in stable_feature_cols
         assert name in trend_feature_cols
     assert res["feature_set_version"] == "stock_selection_features_v11_1_energy_profile_trader_specific"
-    assert res["feature_scope_by_trader"]["stable"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
-    assert res["feature_scope_by_trader"]["trend"] == "trend_v11_1_structure_plus_energy_v1"
+    feature_scope_by_trader = _require_dict(res["feature_scope_by_trader"])
+    assert feature_scope_by_trader["stable"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
+    assert feature_scope_by_trader["trend"] == "trend_v11_1_structure_plus_energy_v1"
     manifest = json.loads(Path(str(res["manifest_path"])).read_text(encoding="utf-8"))
     assert manifest["feature_scope_details_by_trader"]["stable"]["excluded_features"] == [
         "amount_ratio_10v10",
@@ -2111,14 +2147,16 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
     assert baseline_res["success"] is True
     assert delta_res["success"] is True
     assert len(build_calls) == 2
-    assert baseline_res["shared_dataset_build_reuse"]["enabled"] is True
-    assert baseline_res["shared_dataset_build_reuse"]["hit_group_count"] == 0
-    assert baseline_res["shared_dataset_build_reuse"]["miss_group_count"] == 1
-    assert baseline_res["shared_dataset_build_reuse"]["written_group_count"] == 1
-    assert delta_res["shared_dataset_build_reuse"]["enabled"] is True
-    assert delta_res["shared_dataset_build_reuse"]["hit_group_count"] == 1
-    assert delta_res["shared_dataset_build_reuse"]["miss_group_count"] == 1
-    hit = delta_res["shared_dataset_build_reuse"]["group_hits"][0]
+    baseline_reuse = _require_dict(baseline_res["shared_dataset_build_reuse"])
+    delta_reuse = _require_dict(delta_res["shared_dataset_build_reuse"])
+    assert baseline_reuse["enabled"] is True
+    assert baseline_reuse["hit_group_count"] == 0
+    assert baseline_reuse["miss_group_count"] == 1
+    assert baseline_reuse["written_group_count"] == 1
+    assert delta_reuse["enabled"] is True
+    assert delta_reuse["hit_group_count"] == 1
+    assert delta_reuse["miss_group_count"] == 1
+    hit = _require_dict_rows(delta_reuse["group_hits"])[0]
     assert hit["requested_traders"] == ["trend"]
     cache_path = Path(str(hit["cache_path"]))
     assert cache_path.exists()
@@ -2194,7 +2232,7 @@ def test_paired_control_shared_dataset_cache_reencodes_multi_horizon_label_witho
         cfg=_cfg("stable_high_certainty_trade_quality_v1"),
         encode_relevance=_encode,
     )
-    parts_by_trader = {
+    parts_by_trader: dict[str, object] = {
         "stable": {
             "feature_cols": ["return_5d", "total_mv_log"],
             "parts_X": {
@@ -2246,7 +2284,7 @@ def test_paired_control_shared_dataset_cache_reencodes_multi_horizon_label_witho
             },
         }
     }
-    stats_by_trader = {
+    stats_by_trader: dict[str, object] = {
         "stable": {
             "success": True,
             "config": {"label_family": "stable_compounding_quality_floor_v1"},
@@ -2273,10 +2311,15 @@ def test_paired_control_shared_dataset_cache_reencodes_multi_horizon_label_witho
     loaded_parts, loaded_stats, event = loaded
     assert event["status"] == "hit_reencoded"
     assert event["reencoded_traders"] == ["stable"]
-    assert loaded_stats["stable"]["config"]["label_family"] == "stable_high_certainty_trade_quality_v1"
-    assert loaded_stats["stable"]["cache_reencoded_from_feature_parts"] is True
-    assert loaded_parts["stable"]["group_symbols"]["val"] == [["000003.SZ", "000004.SZ"]]
-    assert loaded_parts["stable"]["parts_y"]["val"][0].shape == (2,)
+    stable_stats = _require_dict(loaded_stats["stable"])
+    stable_config = _require_dict(stable_stats["config"])
+    stable_parts = _require_dict(loaded_parts["stable"])
+    group_symbols = _require_dict(stable_parts["group_symbols"])
+    parts_y = _require_dict(stable_parts["parts_y"])
+    assert stable_config["label_family"] == "stable_high_certainty_trade_quality_v1"
+    assert stable_stats["cache_reencoded_from_feature_parts"] is True
+    assert group_symbols["val"] == [["000003.SZ", "000004.SZ"]]
+    assert _require_array(_require_list(parts_y["val"])[0]).shape == (2,)
 
 
 def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_rebuild(tmp_path, monkeypatch) -> None:
@@ -2320,7 +2363,7 @@ def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_
         cfg=_cfg(("return_5d", "total_mv_log"), "narrow_feature_set"),
         encode_relevance=_encode,
     )
-    parts_by_trader = {
+    parts_by_trader: dict[str, object] = {
         "stable": {
             "feature_cols": ["return_5d", "total_mv_log", "structure_pullback_quality"],
             "parts_X": {
@@ -2364,7 +2407,7 @@ def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_
             },
         }
     }
-    stats_by_trader = {
+    stats_by_trader: dict[str, object] = {
         "stable": {
             "success": True,
             "config": {"label_family": "stable_compounding_quality_floor_v1"},
@@ -2391,10 +2434,14 @@ def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_
     loaded_parts, loaded_stats, event = loaded
     assert event["status"] == "hit_projected_feature_view"
     assert event["projected_feature_view"] is True
-    assert loaded_parts["stable"]["feature_cols"] == ["return_5d", "total_mv_log"]
-    assert loaded_parts["stable"]["parts_X"]["train"][0].shape == (2, 2)
-    np.testing.assert_allclose(loaded_parts["stable"]["parts_X"]["train"][0][0], [0.01, 10.0])
-    assert loaded_stats["stable"]["config"]["feature_set_version"] == "narrow_feature_set"
+    stable_parts = _require_dict(loaded_parts["stable"])
+    parts_x = _require_dict(stable_parts["parts_X"])
+    train_parts = _require_list(parts_x["train"])
+    stable_stats = _require_dict(loaded_stats["stable"])
+    assert stable_parts["feature_cols"] == ["return_5d", "total_mv_log"]
+    assert _require_array(train_parts[0]).shape == (2, 2)
+    np.testing.assert_allclose(_require_array(train_parts[0])[0], np.asarray([0.01, 10.0]))
+    assert _require_dict(stable_stats["config"])["feature_set_version"] == "narrow_feature_set"
 
 
 def test_paired_control_shared_dataset_cache_reuses_global_content_across_pair_ids(tmp_path, monkeypatch) -> None:
@@ -2428,14 +2475,14 @@ def test_paired_control_shared_dataset_cache_reuses_global_content_across_pair_i
         return [4 if float(value) > 0.0 else 0 for value in values]
 
     request = SharedTraderDatasetRequest(trader_type="stable", cfg=cfg, encode_relevance=_encode)
-    parts_by_trader = {
+    parts_by_trader: dict[str, object] = {
         "stable": {
             "feature_cols": ["return_5d", "total_mv_log"],
             "parts_X": {"train": [np.asarray([[0.01, 10.0]], dtype=float)], "val": [], "test": []},
             "parts_y": {"train": [np.asarray([4], dtype=int)], "val": [], "test": []},
         }
     }
-    stats_by_trader = {"stable": {"success": True, "config": {"feature_set_version": "feature_set_demo"}}}
+    stats_by_trader: dict[str, object] = {"stable": {"success": True, "config": {"feature_set_version": "feature_set_demo"}}}
 
     written = runtime_mod._persist_paired_control_shared_dataset_cache(
         runtime_dir=runtime_dir,
@@ -2458,7 +2505,9 @@ def test_paired_control_shared_dataset_cache_reuses_global_content_across_pair_i
     assert event["status"] == "hit"
     assert event["cache_scope"] == "global_content"
     assert event["paired_control_run_id"] == "pair_a"
-    np.testing.assert_allclose(loaded_parts["stable"]["parts_X"]["train"][0], [[0.01, 10.0]])
+    stable_parts = _require_dict(loaded_parts["stable"])
+    parts_x = _require_dict(stable_parts["parts_X"])
+    np.testing.assert_allclose(_require_array(_require_list(parts_x["train"])[0]), np.asarray([[0.01, 10.0]]))
 
 
 def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_path, monkeypatch) -> None:
@@ -2601,12 +2650,12 @@ def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_pa
     assert baseline_res["success"] is True
     assert delta_res["success"] is True
     assert build_calls == [["stable", "trend"], ["stable"]]
-    baseline_trend = next(item for item in baseline_res["models"] if item["trader_type"] == "trend")
-    delta_trend = next(item for item in delta_res["models"] if item["trader_type"] == "trend")
+    baseline_trend = next(item for item in _require_dict_rows(baseline_res["models"]) if item["trader_type"] == "trend")
+    delta_trend = next(item for item in _require_dict_rows(delta_res["models"]) if item["trader_type"] == "trend")
     assert delta_trend["model_path"] == baseline_trend["model_path"]
-    baseline_quality = json.loads(Path(str(baseline_res["stock_selection_quality_history_path"])).read_text(encoding="utf-8"))
-    delta_quality = json.loads(Path(str(delta_res["stock_selection_quality_history_path"])).read_text(encoding="utf-8"))
-    assert delta_quality["by_trader"]["trend"] == baseline_quality["by_trader"]["trend"]
+    baseline_quality = _require_dict(json.loads(Path(str(baseline_res["stock_selection_quality_history_path"])).read_text(encoding="utf-8")))
+    delta_quality = _require_dict(json.loads(Path(str(delta_res["stock_selection_quality_history_path"])).read_text(encoding="utf-8")))
+    assert _require_dict(delta_quality["by_trader"])["trend"] == _require_dict(baseline_quality["by_trader"])["trend"]
 
 
 def test_train_lgbm_runtime_label_only_paired_control_trains_target_trader(tmp_path, monkeypatch) -> None:
@@ -2748,10 +2797,12 @@ def test_train_lgbm_runtime_label_only_paired_control_trains_target_trader(tmp_p
     assert baseline_res["success"] is True
     assert delta_res["success"] is True
     assert build_calls == [["stable", "trend"], ["stable", "trend"]]
-    baseline_stable = next(item for item in baseline_res["models"] if item["trader_type"] == "stable")
-    delta_stable = next(item for item in delta_res["models"] if item["trader_type"] == "stable")
-    baseline_trend = next(item for item in baseline_res["models"] if item["trader_type"] == "trend")
-    delta_trend = next(item for item in delta_res["models"] if item["trader_type"] == "trend")
+    baseline_models = _require_dict_rows(baseline_res["models"])
+    delta_models = _require_dict_rows(delta_res["models"])
+    baseline_stable = next(item for item in baseline_models if item["trader_type"] == "stable")
+    delta_stable = next(item for item in delta_models if item["trader_type"] == "stable")
+    baseline_trend = next(item for item in baseline_models if item["trader_type"] == "trend")
+    delta_trend = next(item for item in delta_models if item["trader_type"] == "trend")
     assert delta_stable["model_path"] != baseline_stable["model_path"]
     assert delta_stable["tail_risk_threshold"] == 0.03
     assert delta_trend["model_path"] == baseline_trend["model_path"]
@@ -2788,7 +2839,8 @@ def test_recover_paired_control_shared_dataset_cache_capacity_prunes_other_runs_
     assert current_cache_path.exists() is False
     assert old_run_dir.exists() is False
     assert global_cache_dir.exists() is True
-    assert any(path.endswith(runtime_mod._safe_path_segment("pair_old")) for path in result["pruned_run_cache_dirs"])
+    pruned_run_cache_dirs = _require_str_list(result["pruned_run_cache_dirs"])
+    assert any(path.endswith(runtime_mod._safe_path_segment("pair_old")) for path in pruned_run_cache_dirs)
 
 
 def test_persist_paired_control_shared_dataset_cache_retries_after_enospc(tmp_path, monkeypatch) -> None:
@@ -2826,8 +2878,8 @@ def test_persist_paired_control_shared_dataset_cache_retries_after_enospc(tmp_pa
             return values
 
     requests = [_DummyRequest()]
-    parts_by_trader = {"stable": {"parts_X": {"train": [np.zeros((1, 2), dtype=float)]}}}
-    stats_by_trader = {"stable": {"snapshot_days": 1, "lookahead_trading_days": 0}}
+    parts_by_trader: dict[str, object] = {"stable": {"parts_X": {"train": [np.zeros((1, 2), dtype=float)]}}}
+    stats_by_trader: dict[str, object] = {"stable": {"snapshot_days": 1, "lookahead_trading_days": 0}}
 
     global_cache_dir = cache_root / runtime_mod._SHARED_DATASET_GLOBAL_CACHE_DIRNAME
     stale_dir = cache_root / runtime_mod._safe_path_segment("pair_old")
@@ -2856,8 +2908,10 @@ def test_persist_paired_control_shared_dataset_cache_retries_after_enospc(tmp_pa
 
     assert out is not None
     assert out["status"] == "written"
-    assert out["capacity_recovery"]["released_current_cache_path"] is True
-    assert any(path.endswith(runtime_mod._safe_path_segment("pair_old")) for path in out["capacity_recovery"]["pruned_run_cache_dirs"])
+    capacity_recovery = _require_dict(out["capacity_recovery"])
+    pruned_run_cache_dirs = _require_str_list(capacity_recovery["pruned_run_cache_dirs"])
+    assert capacity_recovery["released_current_cache_path"] is True
+    assert any(path.endswith(runtime_mod._safe_path_segment("pair_old")) for path in pruned_run_cache_dirs)
     assert stale_dir.exists() is False
     written_payload = pickle.loads(Path(str(out["cache_path"])).read_bytes())
     assert written_payload["paired_control_run_id"] == "pair_current"

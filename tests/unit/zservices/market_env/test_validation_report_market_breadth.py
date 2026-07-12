@@ -35,4 +35,6 @@ def test_market_breadth_confirmation_is_readonly_warning() -> None:
     assert out["market_env_direction_confirmed"] is False
     assert out["market_env_direction_warning"] is True
     assert out["usage_boundary"] == "market_env_validation_readonly_confirmation_only"
-    assert "rl_observation_input" in out["must_not_read_as"]
+    must_not_read_as = out["must_not_read_as"]
+    assert isinstance(must_not_read_as, list)
+    assert "rl_observation_input" in must_not_read_as

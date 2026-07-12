@@ -15,6 +15,10 @@ from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
 
+class _SchedulerWithStockPoolFactory(DataUpdateSchedulerTrainingMixin):
+    stock_pool_factory: object
+
+
 def test_stock_pool_update_uses_injected_factory_without_global_lookup() -> None:
     stock_pool_manager = Mock()
     stock_pool_manager.is_initialized = False
@@ -23,7 +27,7 @@ def test_stock_pool_update_uses_injected_factory_without_global_lookup() -> None
     )
     stock_pool_factory = Mock()
     stock_pool_factory.get_stock_pool_manager.return_value = stock_pool_manager
-    scheduler = DataUpdateSchedulerTrainingMixin()
+    scheduler = _SchedulerWithStockPoolFactory()
     scheduler.stock_pool_factory = stock_pool_factory
     task = DataUpdateTask(
         task_id="stock-pool-update-unit",

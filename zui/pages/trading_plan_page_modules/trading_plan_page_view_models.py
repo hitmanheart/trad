@@ -120,7 +120,7 @@ def _build_view_plan_from_raw_plan(
         "signals": raw_plan.get("signals") or [],
         "diagnostics": diagnostics,
         "active_experience_warnings": (
-            list(review_memory.get("active_experience_warnings") or [])[:3]
+            _list_or_empty(review_memory.get("active_experience_warnings"))[:3]
             if isinstance(review_memory, dict)
             else []
         ),

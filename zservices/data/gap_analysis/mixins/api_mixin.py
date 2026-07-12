@@ -78,7 +78,7 @@ class GapAnalysisApiMixin:
             symbols: list[str] | None,
             data_type: GapDataType,
             use_full_market: bool,
-            trace_id: str,
+            trace_id: str | None = None,
         ) -> list[str]: ...
 
         def _calculate_date_range(

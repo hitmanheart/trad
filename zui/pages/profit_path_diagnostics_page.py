@@ -16,6 +16,9 @@ import streamlit as st
 from zui.base import ZBasePage
 from zui.services.system_tools_data_service import build_profit_path_diagnostics_view_model
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
 _STATUS_LABELS: dict[str, str] = {
     "missing": "缺失",
     "ready": "就绪",
@@ -257,8 +260,26 @@ def _format_list_text(value: object) -> str:
     return "，".join(items) if items else "-"
 
 
+def _as_json_dict(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _as_json_rows(value: object) -> JsonRows:
+    if not isinstance(value, list):
+        return []
+    return [_as_json_dict(item) for item in value if isinstance(item, dict)]
+
+
+def _as_string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
+
+
 def _build_display_df(
-    rows: list[dict[str, object]],
+    rows: JsonRows,
     *,
     rename_map: dict[str, str],
     value_humanizers: dict[str, Callable[[object], object]] | None = None,
@@ -304,12 +325,12 @@ class ProfitPathDiagnosticsPage(ZBasePage):
             st.warning("当前还没有赚钱诊断快照。先运行 `tools/diagnostics/build_profit_path_diagnostics.py`。")
             return
 
-        summary = dict(view.get("summary") or {})
+        summary = _as_json_dict(view.get("summary"))
         st.write(f"- **场景**：`{_humanize_scene(view.get('scene_type'))}`")
         st.write(f"- **窗口终点**：`{_text_or_dash(view.get('window_end'))}`")
         st.write(f"- **快照时间**：`{_text_or_dash(view.get('generated_at'))}`")
         st.write("阅读顺序：先看“快照时间”判断文件是不是刚生成，再看“窗口终点”判断它评估的是哪段交易窗口。窗口终点较早，通常表示上游正式离线评估或计划历史还没推进到更近日期，不代表 UI 读错了旧文件。")
-        source_refs = dict(view.get("source_refs") or {})
+        source_refs = _as_json_dict(view.get("source_refs"))
         if source_refs:
             st.write(f"- **上游场景快照**：`{_text_or_dash(source_refs.get('scene_ref'))}`")
             st.write(f"- **上游正式团队计划**：`{_text_or_dash(source_refs.get('formal_team_plan'))}`")
@@ -318,15 +339,15 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                 st.write(f"- **上游晋级证据**：`{promotion_ref}`")
         st.info(_text_or_dash(summary.get("headline")))
 
-        missing_inputs = list(view.get("missing_inputs") or [])
+        missing_inputs = _as_string_list(view.get("missing_inputs"))
         if missing_inputs:
             st.warning(f"当前仍有缺口输入：`{', '.join(str(x) for x in missing_inputs)}`")
 
-        team_value_add = dict(view.get("team_value_add") or {})
+        team_value_add = _as_json_dict(view.get("team_value_add"))
         if team_value_add:
             st.markdown("### 团队协作增益")
             st.caption("人话：这里看团队组合，相比最强单个 Trader 和等权对照，到底有没有真正多赚。")
-            aggregate = dict(team_value_add.get("aggregate") or {})
+            aggregate = _as_json_dict(team_value_add.get("aggregate"))
             if aggregate:
                 st.write(f"- **团队相对最强单 Trader 收益差**：`{aggregate.get('team_minus_best_single_total_return')}`")
                 st.write(f"- **团队相对等权对照收益差**：`{aggregate.get('team_minus_equal_weight_total_return')}`")
@@ -334,34 +355,35 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                 st.write(f"- **最强单 Trader 扣费后净收益**：`{aggregate.get('best_single_fee_after_net_return')}`")
                 st.write(f"- **团队换手**：`{aggregate.get('team_turnover')}`")
                 st.write(f"- **最强单 Trader 换手**：`{aggregate.get('best_single_turnover')}`")
-            role_rows = list(team_value_add.get("role_rows") or [])
+            role_rows = _as_json_rows(team_value_add.get("role_rows"))
             if role_rows:
                 st.dataframe(
                     _build_display_df(role_rows, rename_map=_ROLE_ROWS_COLUMN_LABELS),
                     use_container_width=True,
                     hide_index=True,
                 )
-            best_single = dict(team_value_add.get("best_single_trader") or {})
-            equal_weight = dict(team_value_add.get("equal_weight") or {})
+            best_single = _as_json_dict(team_value_add.get("best_single_trader"))
+            equal_weight = _as_json_dict(team_value_add.get("equal_weight"))
             st.write(f"- **最强单 Trader**：`{_text_or_dash(best_single.get('role') or best_single.get('status'))}`")
             st.write(f"- **相对最强单 Trader 差值**：`{best_single.get('delta_vs_default')}`")
             st.write(f"- **相对等权对照差值**：`{equal_weight.get('delta_vs_default')}`")
             st.write("相对最强单 Trader 只作机会成本观察：提示可能错过当期强势 Trader，不是团队门禁硬失败门槛；正式判断优先看正式基线、等权对照、回撤、换手、费用和稳定性。")
-            eq_committee = dict(team_value_add.get("equal_weight_committee") or {})
+            eq_committee = _as_json_dict(team_value_add.get("equal_weight_committee"))
             if str(eq_committee.get("status") or "") == "missing_research_comparator":
                 st.write("等权对照（equal_weight_committee）当前仍是研究占位，不是正式可直接比较的资产。")
 
-        style = dict(view.get("trader_style_authenticity") or {})
-        if list(style.get("rows") or []):
+        style = _as_json_dict(view.get("trader_style_authenticity"))
+        style_rows = _as_json_rows(style.get("rows"))
+        if style_rows:
             st.markdown("### Trader 风格真实性")
             st.caption("人话：这里看 4 个 Trader 有没有做出各自风格，还是越来越像，最后只剩一套信号。")
-            aggregate = dict(style.get("aggregate") or {})
+            aggregate = _as_json_dict(style.get("aggregate"))
             st.write(f"- **是否疑似风格塌缩**：`{_yes_no_text(style.get('is_collapsed'))}`")
             st.write(f"- **平均标的重叠率**：`{aggregate.get('avg_overlap_ratio')}`")
             st.write(f"- **疑似塌缩配对数**：`{aggregate.get('collapse_pair_count')}`")
             st.dataframe(
                 _build_display_df(
-                    list(style.get("rows") or []),
+                    style_rows,
                     rename_map=_STYLE_ROWS_COLUMN_LABELS,
                     value_humanizers={
                         "dominant_mode": lambda value: _humanize_code(value, _ACTION_MODE_LABELS),
@@ -377,7 +399,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                 use_container_width=True,
                 hide_index=True,
             )
-            overlap_rows = list(style.get("overlap_rows") or [])
+            overlap_rows = _as_json_rows(style.get("overlap_rows"))
             if overlap_rows:
                 st.markdown("#### Trader 重叠度")
                 st.dataframe(
@@ -390,21 +412,25 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                     hide_index=True,
                 )
 
-        dilution = dict(view.get("buy_path_dilution") or {})
-        if list(dilution.get("rows") or []):
+        dilution = _as_json_dict(view.get("buy_path_dilution"))
+        dilution_rows = _as_json_rows(dilution.get("rows"))
+        if dilution_rows:
             st.markdown("### 买入路径稀释")
             st.caption("人话：从原始意图到团队目标、再到排程执行，看看利润是不是在一层层被削薄。")
-            aggregate = dict(dilution.get("aggregate") or {})
+            aggregate = _as_json_dict(dilution.get("aggregate"))
             st.write(f"- **总标的数**：`{aggregate.get('symbol_count')}`")
             st.write(f"- **上游/团队稀释绝对值总和**：`{aggregate.get('team_or_upstream_gap_abs_sum')}`")
             st.write(f"- **仓位排程稀释绝对值总和**：`{aggregate.get('sizing_gap_abs_sum')}`")
             st.write(f"- **缺真实执行事实数**：`{aggregate.get('execution_missing_count')}`")
-            by_trader = dict(dilution.get("by_trader") or {})
+            by_trader = _as_json_dict(dilution.get("by_trader"))
             if by_trader:
                 st.markdown("#### 按 Trader 汇总")
                 st.dataframe(
                     _build_display_df(
-                        [{"trader_type": key, **dict(value)} for key, value in by_trader.items()],
+                        [
+                            {"trader_type": key, **_as_json_dict(value)}
+                            for key, value in by_trader.items()
+                        ],
                         rename_map=_DILUTION_SUMMARY_COLUMN_LABELS,
                     ),
                     use_container_width=True,
@@ -412,7 +438,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                 )
             st.dataframe(
                 _build_display_df(
-                    list(dilution.get("rows") or []),
+                    dilution_rows,
                     rename_map=_DILUTION_ROWS_COLUMN_LABELS,
                     value_humanizers={
                         "seat_action_mode": lambda value: _humanize_code(value, _ACTION_MODE_LABELS),
@@ -430,20 +456,21 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                 hide_index=True,
             )
 
-        seat = dict(view.get("seat_capacity_pressure") or {})
-        if list(seat.get("rows") or []):
+        seat = _as_json_dict(view.get("seat_capacity_pressure"))
+        seat_rows = _as_json_rows(seat.get("rows"))
+        if seat_rows:
             st.markdown("### 席位容量压力")
             st.caption("人话：这里看是不是老仓占住位置、现金受限，导致新机会进不来。")
-            aggregate = dict(seat.get("aggregate") or {})
+            aggregate = _as_json_dict(seat.get("aggregate"))
             st.write(f"- **总已持仓位数**：`{aggregate.get('total_held_symbol_count')}`")
             st.write(f"- **总预测目标位数**：`{aggregate.get('total_projected_symbol_count')}`")
             st.write(f"- **总新增机会槽位数**：`{aggregate.get('total_new_candidate_slot_count')}`")
-            focus = list(aggregate.get("focus_traders_under_pressure") or [])
+            focus = _as_string_list(aggregate.get("focus_traders_under_pressure"))
             if focus:
                 st.warning(f"重点关注受挤压 Trader：`{', '.join(str(x) for x in focus)}`")
             st.dataframe(
                 _build_display_df(
-                    list(seat.get("rows") or []),
+                    seat_rows,
                     rename_map=_SEAT_ROWS_COLUMN_LABELS,
                     value_humanizers={
                         "status": lambda value: _humanize_code(value, _SEAT_STATUS_LABELS),
@@ -456,7 +483,7 @@ class ProfitPathDiagnosticsPage(ZBasePage):
                 hide_index=True,
             )
 
-        behavior = dict(view.get("behavior_quality_watch") or {})
+        behavior = _as_json_dict(view.get("behavior_quality_watch"))
         if behavior:
             st.markdown("### 行为质量只读提醒")
             st.write(
@@ -465,11 +492,11 @@ class ProfitPathDiagnosticsPage(ZBasePage):
             st.write(
                 f"- **原因**：`{_humanize_code(behavior.get('recommendation_reason') or behavior.get('headline'), _REASON_LABELS)}`"
             )
-            blockers = list(behavior.get("blockers") or [])
+            blockers = _as_string_list(behavior.get("blockers"))
             if blockers:
                 st.write(f"- **阻塞项**：`{', '.join(_BLOCKER_LABELS.get(str(x), str(x)) for x in blockers)}`")
 
-        history_rows = list(view.get("history_rows") or [])
+        history_rows = _as_json_rows(view.get("history_rows"))
         if history_rows:
             st.markdown("### 最近历史")
             history_df = pd.DataFrame(history_rows).rename(columns=_HISTORY_COLUMN_LABELS)

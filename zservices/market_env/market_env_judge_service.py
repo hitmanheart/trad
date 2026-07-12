@@ -538,11 +538,18 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
         environment = self._map_cluster_to_environment(cluster_labels[-1])
         # 构建概率分布
         probability_distribution = self._build_probability_distribution(transformer_probs[-1])
-        axis_read = build_market_env_axis_probability_read(
-            {str(getattr(env, "value", env)): float(prob) for env, prob in dict(probability_distribution).items()}
-        )
+        axis_probabilities: dict[str, float] = {
+            str(getattr(env, "value", env)): probability
+            for env, probability in probability_distribution.items()
+        }
+        axis_read = build_market_env_axis_probability_read(axis_probabilities)
         legacy_cross_axis_confidence = float(np.max(transformer_probs[-1]))
-        confidence = float(axis_read.get("probability_combined_confidence") or 0.0)
+        confidence_raw = axis_read.get("probability_combined_confidence")
+        confidence = (
+            float(confidence_raw)
+            if isinstance(confidence_raw, (str, int, float))
+            else 0.0
+        )
 
         # 分析波动性和趋势
         volatility_state = self._analyze_volatility_state(features)

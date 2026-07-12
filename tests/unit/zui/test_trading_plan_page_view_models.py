@@ -6,14 +6,31 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
-from typing import Any, cast
+from typing import TypeGuard
 
 from zui.pages.trading_plan_page import _build_trader_raw_plan_compare_view, _humanize_trader_label
 
 
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
+
+
+def _json_rows(parent: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    value = parent[key]
+    assert isinstance(value, list) and all(_is_json_dict(item) for item in value)
+    return value
+
+
 def test_trader_raw_plan_compare_view_is_readonly_and_does_not_write_back() -> None:
-    full_plan = {
+    full_plan: dict[str, object] = {
         "portfolio": {
             "total_value": 100000.0,
             "available_cash": 70000.0,
@@ -41,16 +58,16 @@ def test_trader_raw_plan_compare_view_is_readonly_and_does_not_write_back() -> N
 
     assert full_plan == before
     assert view["available"] is True
-    raw_layer = view["raw_layer"]
+    raw_layer = _json_object(view, "raw_layer")
     assert raw_layer["title"] == "席位原始层"
-    rows = cast(list[dict[str, Any]], raw_layer["rows"])
+    rows = _json_rows(raw_layer, "rows")
     raw_row = rows[0]
     assert raw_row["raw_target_position"] == 0.12
     assert raw_row["formal_target_position"] == 0.05
     assert raw_row["owner_trader_human"] == "稳健席位"
     assert raw_row["source_traders_human"] == "稳健席位、趋势席位"
     assert raw_row["override_reason_human"] == "账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位"
-    signals = cast(list[dict[str, Any]], full_plan["signals"])
+    signals = _json_rows(full_plan, "signals")
     assert "raw_target_position" not in signals[0]
     assert "formal_target_position" not in signals[0]
 
@@ -73,7 +90,8 @@ def test_trader_raw_plan_compare_view_humanizes_unknown_reason_by_fallback_code(
         }
     )
 
-    raw_row = cast(list[dict[str, Any]], view["raw_layer"]["rows"])[0]
+    raw_layer = _json_object(view, "raw_layer")
+    raw_row = _json_rows(raw_layer, "rows")[0]
     assert raw_row["owner_trader_human"] == "unknown_custom"
     assert raw_row["source_traders_human"] == "unknown_custom"
     assert raw_row["override_reason_human"] == "custom_reason_code"

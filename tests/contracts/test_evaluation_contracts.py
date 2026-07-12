@@ -145,13 +145,20 @@ class TestEvaluationResult:
         result = EvaluationResult(
             evaluator_type=EvaluatorType.BACKTEST,
             evaluation_mode=EvaluationMode.PRODUCTION,
-            performance_metrics={
+            performance_metrics=None,
+        )
+        # 历史 JSON 反序列化输入不带静态类型；__post_init__ 是该兼容边界的唯一归一化点。
+        object.__setattr__(
+            result,
+            "performance_metrics",
+            {
                 "total_return": 0.12,
                 "sharpe_ratio": 1.3,
                 "total_trades": 17,
                 "unknown_metric": 999,
             },
         )
+        result.__post_init__()
 
         assert isinstance(result.performance_metrics, PerformanceMetrics)
         assert result.performance_metrics.total_return == 0.12

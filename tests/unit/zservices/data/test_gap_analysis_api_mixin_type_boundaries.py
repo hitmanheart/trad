@@ -85,7 +85,7 @@ class _SamplingHarness(GapAnalysisApiMixin):
         symbols: list[str] | None,
         data_type: GapDataType,
         use_full_market: bool,
-        trace_id: str,
+        trace_id: str | None = None,
     ) -> list[str]:
         del data_type, use_full_market, trace_id
         return symbols or ["000001.SZ", "000002.SZ", "000003.SZ", "000004.SZ"]

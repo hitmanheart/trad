@@ -180,7 +180,7 @@ class TestTrainingConfigValidation:
 
     def test_custom_params_override_defaults(self) -> None:
         """测试自定义参数覆盖默认值"""
-        custom_rl_params = {"n_steps": 1024, "gamma": 0.95, "clip_range": 0.1}
+        custom_rl_params: dict[str, object] = {"n_steps": 1024, "gamma": 0.95, "clip_range": 0.1}
 
         config = TrainingConfig(
             algorithm=TrainingAlgorithm.PPO,
@@ -267,7 +267,7 @@ class TestContractCompatibility:
         result = TrainingResult(success=True, model=mock_model, metrics={"accuracy": 0.95})
 
         # 验证任意类型模型被接受
-        assert result.model is not None
+        assert isinstance(result.model, MockModel)
         assert result.model.name == "test_model"
         assert result.success is True
 

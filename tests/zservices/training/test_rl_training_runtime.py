@@ -130,6 +130,26 @@ def _ensure_gate_rolling_20d(summary: dict[str, Any] | None) -> dict[str, Any]:
     return out
 
 
+def _as_int(value: object) -> int:
+    assert isinstance(value, int | float | str | bytes | bytearray)
+    return int(value)
+
+
+def _as_float(value: object) -> float:
+    assert isinstance(value, int | float | str | bytes | bytearray)
+    return float(value)
+
+
+def _as_object_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _as_object_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
 def _apply_training_model_gate(**kwargs: Any) -> dict[str, Any]:
     # Unit fixtures here use compact legacy window summaries; normalize them so
     # production gate code remains strict about current artifact fields.
@@ -405,7 +425,7 @@ def test_build_market_env_preflight_summary_reads_formal_daily_facts(monkeypatch
     assert bool(out.get("ready")) is True
     assert str(out.get("model_version_id") or "") == "market_env_v_test"
     assert str(out.get("feature_profile") or "") == "index_core_v2"
-    assert int(out.get("feature_count") or 0) == 12
+    assert _as_int(out.get("feature_count") or 0) == 12
     assert str(out.get("cache_trade_date_max") or "") == "2026-03-12"
     assert str(out.get("data_path") or "") == "runtime_data/market_env_daily_facts/mock.csv"
 
@@ -445,7 +465,7 @@ def test_evaluate_bootstrap_incumbent_decision_rejects_bad_floor() -> None:
     )
 
     assert bool(decision.get("recorded")) is False
-    assert list(decision.get("decision_reasons") or []) == ["bootstrap_registry_retired_from_mainline"]
+    assert _as_object_list(decision.get("decision_reasons") or []) == ["bootstrap_registry_retired_from_mainline"]
 
 
 def test_evaluate_bootstrap_incumbent_decision_does_not_skip_for_fallback_only() -> None:
@@ -531,8 +551,8 @@ def test_build_eval_compare_summary_marks_degraded_when_cost_or_action_diagnosti
 
     assert str(out.get("status") or "") == "degraded"
     assert str(out.get("turnover_cost_ratio_source") or "") == "default_zero_missing_cost_diagnostics"
-    assert "turnover_cost_ratio_missing_from_cost_diagnostics" in list(out.get("errors") or [])
-    assert "cost_diagnostics_status=degraded" in list(out.get("notes") or [])
+    assert "turnover_cost_ratio_missing_from_cost_diagnostics" in _as_object_list(out.get("errors") or [])
+    assert "cost_diagnostics_status=degraded" in _as_object_list(out.get("notes") or [])
     diag = out.get("diagnostics_state")
     assert isinstance(diag, dict)
     cost_diag = diag.get("cost_diagnostics")
@@ -619,7 +639,7 @@ def test_build_eval_compare_summary_keeps_ready_when_no_trade_eval_has_zero_cost
     assert str(out.get("status") or "") == "ready"
     assert out["turnover_cost_ratio"] == pytest.approx(0.0)
     assert str(out.get("turnover_cost_ratio_source") or "") == "zero_notional_no_trade_cost_diagnostics"
-    assert "turnover_cost_ratio_missing_from_cost_diagnostics" not in list(out.get("errors") or [])
+    assert "turnover_cost_ratio_missing_from_cost_diagnostics" not in _as_object_list(out.get("errors") or [])
 
 
 def test_compute_compare_score_requires_rolling_20d_profitability_after_fee() -> None:
@@ -904,7 +924,8 @@ def test_normalize_rolling_20d_profitability_after_fee_summary_recomputes_legacy
 
     normalized = _normalize_rolling_20d_profitability_after_fee_summary(summary=legacy_summary)
 
-    payload = normalized["rolling_20d_profitability_after_fee"]
+    payload = normalized.get("rolling_20d_profitability_after_fee")
+    assert isinstance(payload, dict)
     assert payload["recent_horizon_window_days"] == 40
     assert payload["sample_count"] == 21
     assert normalized["rolling_20d_profitability_after_fee_p50"] == pytest.approx(0.00990099009900991)
@@ -912,7 +933,7 @@ def test_normalize_rolling_20d_profitability_after_fee_summary_recomputes_legacy
 
 
 def test_hydrate_incumbent_candidate_recomputes_recent_40d_p50_from_eval_metrics() -> None:
-    manifest = {
+    manifest: dict[str, object] = {
         "metrics": {
             "compare": {
                 "challenger_summary": {
@@ -936,6 +957,10 @@ def test_hydrate_incumbent_candidate_recomputes_recent_40d_p50_from_eval_metrics
         }
     }
 
+    def _read_manifest(path: str | Path) -> dict[str, object] | None:
+        _ = path
+        return manifest
+
     hydrated = _hydrate_incumbent_candidate(
         {
             "artifact_id": "rl_explorer_legacy",
@@ -951,15 +976,18 @@ def test_hydrate_incumbent_candidate_recomputes_recent_40d_p50_from_eval_metrics
                 "rolling_20d_profitability_after_fee_p50": 0.0,
             },
         },
-        read_json_dict_fn=lambda _path: manifest,
+        read_json_dict_fn=_read_manifest,
         diagnostic_exceptions=(),
     )
 
     assert hydrated is not None
-    payload = hydrated["summary"]["rolling_20d_profitability_after_fee"]
+    summary = hydrated.get("summary")
+    assert isinstance(summary, dict)
+    payload = summary.get("rolling_20d_profitability_after_fee")
+    assert isinstance(payload, dict)
     assert payload["recent_horizon_window_days"] == 40
     assert payload["sample_count"] == 21
-    assert hydrated["summary"]["rolling_20d_profitability_after_fee_p50"] == pytest.approx(0.00990099009900991)
+    assert summary.get("rolling_20d_profitability_after_fee_p50") == pytest.approx(0.00990099009900991)
 
 
 def test_build_post_eval_gate_and_compare_payloads_includes_recent_horizon_fields() -> None:
@@ -1098,11 +1126,14 @@ def test_build_post_eval_gate_and_compare_payloads_includes_recent_horizon_field
     assert "long_horizon_window_days" not in challenger_compare_summary
     assert challenger_compare_summary["recent_horizon_window_days"] == 40
     assert challenger_compare_summary["recent_compare_status"] == "ready"
-    trader_window_summaries = challenger_compare_summary["trader_window_eval_summaries"]
-    assert trader_window_summaries["window_10d"]["window_days"] == 10
-    assert trader_window_summaries["window_10d"]["profitability_after_fee"] == pytest.approx(0.04)
-    assert trader_window_summaries["window_20d"]["profitability_after_fee"] == pytest.approx(0.05)
-    assert trader_window_summaries["window_60d"]["risk_adjusted_return_mean"] == pytest.approx(0.35)
+    trader_window_summaries = _as_object_dict(challenger_compare_summary.get("trader_window_eval_summaries"))
+    window_10d = _as_object_dict(trader_window_summaries.get("window_10d"))
+    window_20d = _as_object_dict(trader_window_summaries.get("window_20d"))
+    window_60d = _as_object_dict(trader_window_summaries.get("window_60d"))
+    assert window_10d.get("window_days") == 10
+    assert window_10d.get("profitability_after_fee") == pytest.approx(0.04)
+    assert window_20d.get("profitability_after_fee") == pytest.approx(0.05)
+    assert window_60d.get("risk_adjusted_return_mean") == pytest.approx(0.35)
 
 
 def test_build_post_eval_gate_and_compare_payloads_propagates_trader_type_and_window_fee_fallbacks() -> None:
@@ -1186,12 +1217,13 @@ def test_build_post_eval_gate_and_compare_payloads_propagates_trader_type_and_wi
     )
 
     assert challenger_compare_summary["trader_type"] == "stable"
-    trader_window_summaries = challenger_compare_summary["trader_window_eval_summaries"]
-    assert trader_window_summaries["window_20d"]["profitability_after_fee"] == pytest.approx(0.05)
-    assert trader_window_summaries["window_20d"]["profitability_after_fee_source"] == (
+    trader_window_summaries = _as_object_dict(challenger_compare_summary.get("trader_window_eval_summaries"))
+    window_20d = _as_object_dict(trader_window_summaries.get("window_20d"))
+    assert window_20d.get("profitability_after_fee") == pytest.approx(0.05)
+    assert window_20d.get("profitability_after_fee_source") == (
         "eval_metrics.profitability_after_fee_estimate.realistic_with_min_commission"
     )
-    assert trader_window_summaries["window_20d"]["turnover_cost_ratio"] == pytest.approx(0.0012)
+    assert window_20d.get("turnover_cost_ratio") == pytest.approx(0.0012)
     assert "eval_profitability_after_fee_20d_equivalent" not in challenger_compare_summary
     assert "eval_profitability_after_fee_20d_equivalent_base_trading_days" not in challenger_compare_summary
     assert "fixed_window_profitability_after_fee_20d" not in challenger_compare_summary
@@ -1371,11 +1403,12 @@ def test_build_post_eval_gate_and_compare_payloads_band_summary_uses_after_fee_a
         },
     )
 
-    band_20d = challenger_compare_summary["trader_window_band_eval_summaries"]["band_20d"]
-    assert band_20d["profitability_after_fee"] == pytest.approx(0.06)
-    assert band_20d["turnover_cost_ratio"] == pytest.approx(0.0013)
+    band_summaries = _as_object_dict(challenger_compare_summary.get("trader_window_band_eval_summaries"))
+    band_20d = _as_object_dict(band_summaries.get("band_20d"))
+    assert band_20d.get("profitability_after_fee") == pytest.approx(0.06)
+    assert band_20d.get("turnover_cost_ratio") == pytest.approx(0.0013)
     assert (
-        band_20d["profitability_after_fee_source"]
+        band_20d.get("profitability_after_fee_source")
         == "eval_metrics.profitability_after_fee_estimate.realistic_with_min_commission"
     )
 
@@ -1452,21 +1485,23 @@ def test_build_post_eval_gate_and_compare_payloads_populates_rolling20_and_holdi
         },
     )
 
-    rolling20 = challenger_compare_summary["rolling_20d_profitability_after_fee"]
-    assert rolling20["status"] == "ready"
-    assert rolling20["window_days"] == 20
-    assert int(rolling20["sample_count"]) == 9
-    assert rolling20["source"] == "episode_metrics.daily_profitability_after_fee_path"
-    holding_days = challenger_compare_summary["position_holding_days"]
-    assert holding_days["status"] == "ready"
-    assert int(holding_days["sample_count"]) == 2
-    assert float(holding_days["mean"]) == pytest.approx(5.0)
-    assert float(holding_days["p50"]) == pytest.approx(5.0)
+    rolling20 = _as_object_dict(challenger_compare_summary.get("rolling_20d_profitability_after_fee"))
+    assert rolling20.get("status") == "ready"
+    assert rolling20.get("window_days") == 20
+    assert _as_int(rolling20.get("sample_count")) == 9
+    assert rolling20.get("source") == "episode_metrics.daily_profitability_after_fee_path"
+    holding_days = _as_object_dict(challenger_compare_summary.get("position_holding_days"))
+    assert holding_days.get("status") == "ready"
+    assert _as_int(holding_days.get("sample_count")) == 2
+    assert _as_float(holding_days.get("mean")) == pytest.approx(5.0)
+    assert _as_float(holding_days.get("p50")) == pytest.approx(5.0)
 
 
 def test_apply_completed_manifest_metadata_preserves_trader_window_eval_summaries() -> None:
-    manifest_metadata = {"observation_runtime_consistency": {"status": "pending", "failure_reason": "stub"}}
-    runtime_metadata: dict[str, Any] = {}
+    manifest_metadata: dict[str, object] = {
+        "observation_runtime_consistency": {"status": "pending", "failure_reason": "stub"}
+    }
+    runtime_metadata: dict[str, object] = {}
     compare_summary = {
         "profitability_after_fee": 0.08,
         "trader_window_eval_summaries": {
@@ -1500,12 +1535,18 @@ def test_apply_completed_manifest_metadata_preserves_trader_window_eval_summarie
         disable_incumbent_resolution=False,
     )
 
-    manifest_windows = (((out_manifest.get("compare_summary") or {}).get("trader_window_eval_summaries")) or {})
-    runtime_windows = (((out_runtime.get("compare_summary") or {}).get("trader_window_eval_summaries")) or {})
-    assert manifest_windows["window_10d"]["window_days"] == 10
-    assert manifest_windows["window_20d"]["profitability_after_fee"] == pytest.approx(0.05)
-    assert runtime_windows["window_60d"]["profitability_after_fee"] == pytest.approx(0.06)
-    assert str((out_manifest.get("promotion_decision") or {}).get("model_gate_version") or "") == "rl_model_gate_v2"
+    manifest_compare_summary = _as_object_dict(out_manifest.get("compare_summary"))
+    runtime_compare_summary = _as_object_dict(out_runtime.get("compare_summary"))
+    manifest_windows = _as_object_dict(manifest_compare_summary.get("trader_window_eval_summaries"))
+    runtime_windows = _as_object_dict(runtime_compare_summary.get("trader_window_eval_summaries"))
+    manifest_window_10d = _as_object_dict(manifest_windows.get("window_10d"))
+    manifest_window_20d = _as_object_dict(manifest_windows.get("window_20d"))
+    runtime_window_60d = _as_object_dict(runtime_windows.get("window_60d"))
+    assert manifest_window_10d.get("window_days") == 10
+    assert manifest_window_20d.get("profitability_after_fee") == pytest.approx(0.05)
+    assert runtime_window_60d.get("profitability_after_fee") == pytest.approx(0.06)
+    promotion = _as_object_dict(out_manifest.get("promotion_decision"))
+    assert str(promotion.get("model_gate_version") or "") == "rl_model_gate_v2"
 
 
 def test_should_replace_bootstrap_incumbent_prefers_higher_compare_score() -> None:
@@ -1553,8 +1594,8 @@ def test_training_repeat_plan_builds_mode_specific_seed_offsets() -> None:
     second_plan = plan[1]
     assert isinstance(first_plan, dict)
     assert isinstance(second_plan, dict)
-    assert int(first_plan.get("seed") or 0) == 42
-    assert int(second_plan.get("seed") or 0) == 45
+    assert _as_int(first_plan.get("seed") or 0) == 42
+    assert _as_int(second_plan.get("seed") or 0) == 45
     first_meta = first_plan.get("extra_metadata")
     second_meta = second_plan.get("extra_metadata")
     assert isinstance(first_meta, dict)
@@ -1605,12 +1646,12 @@ def test_training_repeat_summary_counts_quality_and_promotion() -> None:
         ],
     )
 
-    assert int(summary.get("repeat_runs_planned") or 0) == 2
-    assert int(summary.get("repeat_runs_completed") or 0) == 2
-    assert int(summary.get("successful_runs") or 0) == 2
-    assert int(summary.get("quality_gate_passed_runs") or 0) == 1
-    assert int(summary.get("evidence_gate_passed_runs") or 0) == 1
-    assert int(summary.get("promoted_runs") or 0) == 1
+    assert _as_int(summary.get("repeat_runs_planned") or 0) == 2
+    assert _as_int(summary.get("repeat_runs_completed") or 0) == 2
+    assert _as_int(summary.get("successful_runs") or 0) == 2
+    assert _as_int(summary.get("quality_gate_passed_runs") or 0) == 1
+    assert _as_int(summary.get("evidence_gate_passed_runs") or 0) == 1
+    assert _as_int(summary.get("promoted_runs") or 0) == 1
     assert str(summary.get("primary_run_id") or "") == "run_a"
     assert str(summary.get("latest_run_id") or "") == "run_b"
     assert str(summary.get("latest_repeat_selection_mode") or "") == "same_pool"
@@ -1626,9 +1667,9 @@ def test_build_curriculum_window_plan_and_clip_symbol_map(tmp_path: Path) -> Non
         window_days=120,
         min_rows_required=10,
     )
-    assert int(plan.get("long_cycle_window_days") or 0) == 120
-    assert int(plan.get("recent_adaptation_window_days") or 0) == 40
-    assert int(plan.get("current_market_window_days") or 0) == 20
+    assert _as_int(plan.get("long_cycle_window_days") or 0) == 120
+    assert _as_int(plan.get("recent_adaptation_window_days") or 0) == 40
+    assert _as_int(plan.get("current_market_window_days") or 0) == 20
 
     dates = pd.date_range("2025-01-01", periods=100, freq="D")
     df = pd.DataFrame({"close": list(range(100))}, index=dates)
@@ -1637,9 +1678,9 @@ def test_build_curriculum_window_plan_and_clip_symbol_map(tmp_path: Path) -> Non
         keep_days=20,
         min_rows_required=10,
     )
-    assert int(stats.get("symbols") or 0) == 1
-    assert int(stats.get("rows_before") or 0) == 100
-    assert int(stats.get("rows_after") or 0) == 20
+    assert _as_int(stats.get("symbols") or 0) == 1
+    assert _as_int(stats.get("rows_before") or 0) == 100
+    assert _as_int(stats.get("rows_after") or 0) == 20
     assert len(clipped_map["000001.SZ"]) == 20
 
 
@@ -1647,8 +1688,8 @@ def test_select_algo_supports_minimal_algo_overrides() -> None:
     meta0: dict[str, object] = {}
     algo_cls, algo_cfg = _select_algo('stable', meta=meta0)
     assert algo_cls.__name__ == 'PPO'
-    assert abs(float(algo_cfg['gamma']) - 0.99) < 1e-9
-    assert abs(float(algo_cfg['ent_coef']) - 0.005) < 1e-9
+    assert abs(_as_float(algo_cfg['gamma']) - 0.99) < 1e-9
+    assert abs(_as_float(algo_cfg['ent_coef']) - 0.005) < 1e-9
     contract0 = meta0.get("algo_override_contract") if isinstance(meta0.get("algo_override_contract"), dict) else {}
     assert isinstance(contract0, dict)
     assert str(contract0.get("status") or "") == "no_overrides"
@@ -1670,10 +1711,10 @@ def test_filter_symbols_for_local_d1_features_excludes_symbols_missing_cyq(tmp_p
     )
 
     assert ready == ["000001.SZ"]
-    assert int(diag.get("input_count") or 0) == 2
-    assert int(diag.get("output_count") or 0) == 1
-    assert int(diag.get("removed_missing_cyq_count") or 0) == 1
-    assert list(diag.get("removed_missing_cyq_sample") or []) == ["000002.SZ"]
+    assert _as_int(diag.get("input_count") or 0) == 2
+    assert _as_int(diag.get("output_count") or 0) == 1
+    assert _as_int(diag.get("removed_missing_cyq_count") or 0) == 1
+    assert _as_object_list(diag.get("removed_missing_cyq_sample") or []) == ["000002.SZ"]
 
 
 def test_restrict_symbols_to_formal_universe_keeps_only_stock_pool_symbols() -> None:
@@ -1684,11 +1725,11 @@ def test_restrict_symbols_to_formal_universe_keeps_only_stock_pool_symbols() -> 
     )
 
     assert out == ["000001.SZ", "000003.SZ"]
-    assert int(diag.get("input_count") or 0) == 3
-    assert int(diag.get("allowed_count") or 0) == 2
-    assert int(diag.get("output_count") or 0) == 2
-    assert int(diag.get("removed_count") or 0) == 1
-    assert list(diag.get("removed_sample") or []) == ["000002.SZ"]
+    assert _as_int(diag.get("input_count") or 0) == 3
+    assert _as_int(diag.get("allowed_count") or 0) == 2
+    assert _as_int(diag.get("output_count") or 0) == 2
+    assert _as_int(diag.get("removed_count") or 0) == 1
+    assert _as_object_list(diag.get("removed_sample") or []) == ["000002.SZ"]
 
 
 def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
@@ -1700,7 +1741,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
     assert str(out.get("profile_alias_status") or "") == "exact"
     assert str(out.get("effective_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str(out.get("status") or "") == "exact"
-    assert dict(out.get("expected_switches") or {}) == {
+    assert _as_object_dict(out.get("expected_switches") or {}) == {
         "enable_fundamental": False,
         "enable_sector_features": True,
         "enable_sector_weak_moneyflow_features": False,
@@ -1713,7 +1754,7 @@ def test_resolve_observation_profile_defaults_to_frozen_d1_profile() -> None:
         "enable_stock_behavior_features": True,
         "enable_distribution_risk_candidate_features": False,
     }
-    assert dict(out.get("requested_switches") or {}) == {
+    assert _as_object_dict(out.get("requested_switches") or {}) == {
         "enable_fundamental": False,
         "enable_sector_features": True,
         "enable_sector_weak_moneyflow_features": False,
@@ -1768,8 +1809,8 @@ def test_resolve_observation_profile_marks_explicit_flag_override() -> None:
     assert str(out.get("observation_schema_version") or "") == "d1_observation_v1"
     assert str(out.get("effective_profile") or "") == "custom_from_d1_observation_v1"
     assert str(out.get("status") or "") == "explicit_flag_override"
-    assert list(out.get("explicit_override_keys") or []) == ["enable_fundamental"]
-    assert dict(out.get("requested_switches") or {}) == {
+    assert _as_object_list(out.get("explicit_override_keys") or []) == ["enable_fundamental"]
+    assert _as_object_dict(out.get("requested_switches") or {}) == {
         "enable_fundamental": True,
         "enable_sector_features": True,
         "enable_sector_weak_moneyflow_features": False,
@@ -1796,9 +1837,9 @@ def test_resolve_observation_profile_ignores_external_weak_moneyflow_override() 
     assert str(out.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str(out.get("effective_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str(out.get("status") or "") == "exact"
-    assert list(out.get("explicit_override_keys") or []) == []
-    assert list(out.get("ignored_compat_only_keys") or []) == ["enable_sector_weak_moneyflow_features"]
-    assert dict(out.get("requested_switches") or {}) == {
+    assert _as_object_list(out.get("explicit_override_keys") or []) == []
+    assert _as_object_list(out.get("ignored_compat_only_keys") or []) == ["enable_sector_weak_moneyflow_features"]
+    assert _as_object_dict(out.get("requested_switches") or {}) == {
         "enable_fundamental": False,
         "enable_sector_features": True,
         "enable_sector_weak_moneyflow_features": False,
@@ -1826,7 +1867,8 @@ def test_resolve_observation_profile_supports_raw_env_facts_candidate() -> None:
     assert str(out.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
     assert str(out.get("effective_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
     assert str(out.get("status") or "") == "exact"
-    assert dict(out.get("requested_switches") or {})["enable_market_env_raw_facts"] is True
+    requested_switches = _as_object_dict(out.get("requested_switches") or {})
+    assert requested_switches.get("enable_market_env_raw_facts") is True
 
 
 def test_resolve_observation_profile_supports_raw_env_facts_breadth_candidate() -> None:
@@ -1842,8 +1884,9 @@ def test_resolve_observation_profile_supports_raw_env_facts_breadth_candidate() 
     assert str(out.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH
     assert str(out.get("effective_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS_BREADTH
     assert str(out.get("status") or "") == "exact"
-    assert dict(out.get("requested_switches") or {})["enable_market_env_raw_facts"] is True
-    assert dict(out.get("requested_switches") or {})["enable_market_env_raw_breadth"] is True
+    requested_switches = _as_object_dict(out.get("requested_switches") or {})
+    assert requested_switches.get("enable_market_env_raw_facts") is True
+    assert requested_switches.get("enable_market_env_raw_breadth") is True
 
 
 def test_resolve_observation_profile_supports_distribution_risk_candidate_override() -> None:
@@ -1857,8 +1900,9 @@ def test_resolve_observation_profile_supports_distribution_risk_candidate_overri
     assert str(out.get("observation_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str(out.get("effective_profile") or "") == f"custom_from_{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
     assert str(out.get("status") or "") == "explicit_flag_override"
-    assert list(out.get("explicit_override_keys") or []) == ["enable_distribution_risk_candidate_features"]
-    assert dict(out.get("requested_switches") or {})["enable_distribution_risk_candidate_features"] is True
+    assert _as_object_list(out.get("explicit_override_keys") or []) == ["enable_distribution_risk_candidate_features"]
+    requested_switches = _as_object_dict(out.get("requested_switches") or {})
+    assert requested_switches.get("enable_distribution_risk_candidate_features") is True
 
 
 def test_resolve_observation_profile_prefers_schema_version_over_profile() -> None:

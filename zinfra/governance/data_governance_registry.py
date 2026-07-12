@@ -122,7 +122,7 @@ class DataConsumerInfo:
     description: str  # Consumer description
     required_fields: list[str]  # Required data fields
     optional_fields: list[str] = field(default_factory=list)  # Optional data fields
-    data_requirements: JsonDict = field(default_factory=dict)  # Data requirements
+    data_requirements: Mapping[str, object] = field(default_factory=dict)  # Data requirements
 
     def __post_init__(self) -> None:
         """Validate consumer information completeness"""

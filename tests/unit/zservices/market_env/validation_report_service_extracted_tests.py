@@ -10,6 +10,7 @@ import ast
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from tests.unit.zservices.market_env.validation_report_test_helpers import (
     _build_axis_probability_frame,
@@ -82,6 +83,26 @@ def _dict_or_empty(value: object) -> dict[str, object]:
 
 def _list_or_empty(value: object) -> list[object]:
     return value if isinstance(value, list) else []
+
+
+def _required_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return value
+
+
+def _required_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _required_dict_rows(value: object) -> list[dict[str, object]]:
+    rows = _required_list(value)
+    assert all(isinstance(row, dict) for row in rows)
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _optional_dict_rows(value: object) -> list[dict[str, object]]:
+    return [] if value is None else _required_dict_rows(value)
 
 
 def _required_float(value: object) -> float:
@@ -204,29 +225,34 @@ def test_low_volatility_shadow_candidate_research_artifact_writes_tmp_only(tmp_p
     assert payload.get("research_version") == "market_env_low_volatility_shadow_candidate_research_v1"
     assert payload.get("formal_latest_written") is False
     assert payload.get("formal_consumers") == []
-    assert (payload.get("summary") or {}).get("ready_for_formal_promotion") is False
+    summary = _required_dict(payload.get("summary"))
+    assert summary.get("ready_for_formal_promotion") is False
     assert isinstance(payload.get("representative_rows"), list)
-    annual_case = payload.get("annual_stability_and_representative_case_review") or {}
+    annual_case = _required_dict(payload.get("annual_stability_and_representative_case_review"))
     assert annual_case.get("review_version") == "low_volatility_shadow_annual_case_review_v1"
     assert isinstance(annual_case.get("annual_failure_scenarios"), list)
     assert annual_case.get("annual_failure_scenarios")
     assert isinstance(annual_case.get("representative_case_review"), list)
     assert isinstance(annual_case.get("failed_support_conditions"), list)
-    assert "formal_latest_history_manifest_written" in (annual_case.get("must_not_read_as") or [])
-    rootcause = payload.get("annual_failure_rootcause_review") or {}
+    assert "formal_latest_history_manifest_written" in _required_list(
+        annual_case.get("must_not_read_as")
+    )
+    rootcause = _required_dict(payload.get("annual_failure_rootcause_review"))
     assert (
         rootcause.get("review_version")
         == "low_volatility_shadow_annual_failure_rootcause_v1"
     )
-    assert "2025" in (rootcause.get("target_periods") or [])
+    assert "2025" in _required_list(rootcause.get("target_periods"))
     assert isinstance(rootcause.get("rootcause_by_period"), list)
     assert rootcause.get("rootcause_counts")
     assert "boundary_uncertain_return_better_than_true_low" in (
-        rootcause.get("rootcause_counts") or {}
+        _required_dict(rootcause.get("rootcause_counts"))
     )
     assert isinstance(rootcause.get("recommended_rule_adjustment_candidates"), list)
-    assert "formal_latest_history_manifest_written" in (rootcause.get("must_not_read_as") or [])
-    repair_context = payload.get("boundary_uncertain_repair_context_review") or {}
+    assert "formal_latest_history_manifest_written" in _required_list(
+        rootcause.get("must_not_read_as")
+    )
+    repair_context = _required_dict(payload.get("boundary_uncertain_repair_context_review"))
     assert (
         repair_context.get("review_version")
         == "low_volatility_boundary_uncertain_repair_context_review_v1"
@@ -234,20 +260,20 @@ def test_low_volatility_shadow_candidate_research_artifact_writes_tmp_only(tmp_p
     assert repair_context.get("apply_path") == "readonly_or_zero_behavior"
     assert repair_context.get("facts_only") is True
     assert repair_context.get("diagnostic_only") is True
-    rule = repair_context.get("repair_context_rule") or {}
+    rule = _required_dict(repair_context.get("repair_context_rule"))
     assert rule.get("classification_uses_future_data") is False
-    repair_summary = repair_context.get("repair_context_summary") or {}
-    non_repair_summary = repair_context.get("non_repair_boundary_summary") or {}
+    repair_summary = _required_dict(repair_context.get("repair_context_summary"))
+    non_repair_summary = _required_dict(repair_context.get("non_repair_boundary_summary"))
     assert repair_summary.get("sample_count") == 1
     assert non_repair_summary.get("sample_count") == 1
     assert isinstance(repair_context.get("by_period"), list)
-    validation_read = repair_context.get("validation_read") or {}
+    validation_read = _required_dict(repair_context.get("validation_read"))
     assert validation_read.get("ready_for_formal_promotion") is False
     assert isinstance(validation_read.get("support_conditions"), list)
     assert "formal_latest_history_manifest_written" in (
-        repair_context.get("must_not_read_as") or []
+        _required_list(repair_context.get("must_not_read_as"))
     )
-    assert "formal_latest_history_manifest_written" in (payload.get("must_not_read_as") or [])
+    assert "formal_latest_history_manifest_written" in _required_list(payload.get("must_not_read_as"))
 
 
 def test_market_env_shadow_training_manifest_artifact_writes_tmp_only(tmp_path: Path) -> None:
@@ -273,17 +299,19 @@ def test_market_env_shadow_training_manifest_artifact_writes_tmp_only(tmp_path: 
     assert payload.get("model_artifact_written") is False
     assert payload.get("formal_latest_written") is False
     assert payload.get("formal_consumers") == []
-    assert (payload.get("candidate_versions") or {}).get("candidate_feature_profile") == (
+    candidate_versions = _required_dict(payload.get("candidate_versions"))
+    assert candidate_versions.get("candidate_feature_profile") == (
         "market_env_axis_repair_profile_v1_readonly"
     )
-    artifacts = payload.get("artifacts") or {}
+    artifacts = _required_dict(payload.get("artifacts"))
     assert "market_env_shadow_training" in str(artifacts.get("last") or "")
-    data_policy = payload.get("data_isolation_policy") or {}
+    data_policy = _required_dict(payload.get("data_isolation_policy"))
     assert "runtime_data/market_env_training_history.json" in (
-        data_policy.get("must_not_write_paths") or []
+        _required_list(data_policy.get("must_not_write_paths"))
     )
-    assert "active_pointer_change" in (payload.get("must_not_read_as") or [])
-    assert "model_training_run" in (payload.get("must_not_read_as") or [])
+    payload_must_not_read_as = _required_list(payload.get("must_not_read_as"))
+    assert "active_pointer_change" in payload_must_not_read_as
+    assert "model_training_run" in payload_must_not_read_as
 
 
 def test_semantic_mismatch_fact_profile_classifies_low_volatility_neutral_boundary() -> None:
@@ -299,24 +327,24 @@ def test_semantic_mismatch_fact_profile_classifies_low_volatility_neutral_bounda
         guard_mask=guard_mask,
     )
 
-    pair = (profile.get("pairs") or [])[0]
-    classification = pair.get("neutral_boundary_fact_classification") or {}
-    counts = classification.get("classification_counts") or {}
-    detail = classification.get("low_confidence_detail") or {}
-    detail_counts = detail.get("breakdown_counts") or {}
-    medium_detail = classification.get("medium_volatility_detail") or {}
-    medium_detail_counts = medium_detail.get("breakdown_counts") or {}
-    high_position_detail = medium_detail.get("high_position_medium_neutral_detail") or {}
-    high_position_counts = high_position_detail.get("breakdown_counts") or {}
-    high_position_expressions = high_position_detail.get("candidate_expression_counts") or {}
+    pair = _required_dict_rows(profile.get("pairs"))[0]
+    classification = _required_dict(pair.get("neutral_boundary_fact_classification"))
+    counts = _required_dict(classification.get("classification_counts"))
+    detail = _required_dict(classification.get("low_confidence_detail"))
+    detail_counts = _required_dict(detail.get("breakdown_counts"))
+    medium_detail = _required_dict(classification.get("medium_volatility_detail"))
+    medium_detail_counts = _required_dict(medium_detail.get("breakdown_counts"))
+    high_position_detail = _required_dict(medium_detail.get("high_position_medium_neutral_detail"))
+    high_position_counts = _required_dict(high_position_detail.get("breakdown_counts"))
+    high_position_expressions = _required_dict(high_position_detail.get("candidate_expression_counts"))
     low_confidence_high_position_detail = (
-        high_position_detail.get("low_confidence_high_position_detail") or {}
+        _required_dict(high_position_detail.get("low_confidence_high_position_detail"))
     )
     low_confidence_high_position_counts = (
-        low_confidence_high_position_detail.get("breakdown_counts") or {}
+        _required_dict(low_confidence_high_position_detail.get("breakdown_counts"))
     )
     low_confidence_high_position_reads = (
-        low_confidence_high_position_detail.get("candidate_read_counts") or {}
+        _required_dict(low_confidence_high_position_detail.get("candidate_read_counts"))
     )
 
     assert pair.get("predicted") == "low_volatility"
@@ -338,7 +366,7 @@ def test_semantic_mismatch_fact_profile_classifies_low_volatility_neutral_bounda
     assert detail_counts.get("low_confidence_with_low_volatility_state") == 1
     assert detail_counts.get("low_confidence_with_turn_context") == 0
     assert detail_counts.get("isolated_low_confidence_without_medium_turn_or_short_run") == 1
-    assert "team_gate_or_position_sizing_signal" in (detail.get("must_not_read_as") or [])
+    assert "team_gate_or_position_sizing_signal" in _required_list(detail.get("must_not_read_as"))
     assert medium_detail.get("apply_path") == "readonly_or_zero_behavior"
     assert medium_detail.get("facts_only") is True
     assert medium_detail.get("medium_volatility_count") == 2
@@ -378,12 +406,14 @@ def test_semantic_mismatch_fact_profile_classifies_low_volatility_neutral_bounda
         == 1
     )
     assert "rl_observation_change" in (
-        low_confidence_high_position_detail.get("must_not_read_as") or []
+        _required_list(low_confidence_high_position_detail.get("must_not_read_as"))
     )
-    assert "trading_decision_change" in (high_position_detail.get("must_not_read_as") or [])
+    assert "trading_decision_change" in _required_list(high_position_detail.get("must_not_read_as"))
 
 
-def test_generate_market_env_validation_report_handles_single_index_mode(tmp_path: Path, monkeypatch) -> None:
+def test_generate_market_env_validation_report_handles_single_index_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import zservices.market_env.validation_report_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -396,14 +426,18 @@ def test_generate_market_env_validation_report_handles_single_index_mode(tmp_pat
     out = svc.generate_market_env_validation_report(index_symbols=["000001.SH"], write=False)
 
     assert out.get("status") == "ok"
-    divergence = out.get("multi_index_divergence") or {}
+    divergence = _required_dict(out.get("multi_index_divergence"))
     assert divergence.get("status") == "not_enough_indices"
-    report = (out.get("by_index_symbol") or {}).get("000001.SH") or {}
+    by_index_symbol = _required_dict(out.get("by_index_symbol"))
+    report = _required_dict(by_index_symbol.get("000001.SH"))
     assert report.get("status") == "ok"
-    assert (report.get("semantic_proxy") or {}).get("agreement_rate") is not None
+    semantic_proxy = _required_dict(report.get("semantic_proxy"))
+    assert semantic_proxy.get("agreement_rate") is not None
 
 
-def test_generate_market_env_validation_report_reads_custom_pointer_path(tmp_path: Path, monkeypatch) -> None:
+def test_generate_market_env_validation_report_reads_custom_pointer_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import zservices.market_env.validation_report_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -423,15 +457,15 @@ def test_generate_market_env_validation_report_reads_custom_pointer_path(tmp_pat
     )
 
     assert out.get("status") == "ok"
-    inputs = out.get("inputs") or {}
+    inputs = _required_dict(out.get("inputs"))
     assert inputs.get("daily_facts_pointer_path") == str(custom_pointer).replace("\\", "/")
-    feature_contract = inputs.get("feature_contract") or {}
+    feature_contract = _required_dict(inputs.get("feature_contract"))
     assert feature_contract.get("feature_profile") == "index_core_v4"
 
 
 def test_write_market_env_boundary_candidate_pointer_artifact_is_tmp_only(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     _prepare_low_confidence_boundary_candidate_pointer(
@@ -451,18 +485,19 @@ def test_write_market_env_boundary_candidate_pointer_artifact_is_tmp_only(
     assert payload.get("formal_consumers") == []
     assert payload.get("validation_only") is True
     assert payload.get("proxy_transform_validation_only") is True
-    artifacts = payload.get("artifacts") or {}
+    artifacts = _required_dict(payload.get("artifacts"))
     pointer_path = tmp_path / str(artifacts.get("pointer") or "")
     assert pointer_path.exists()
-    symbol_payload = (payload.get("files_by_index_symbol") or {}).get("000300.SH") or {}
+    files_by_index_symbol = _required_dict(payload.get("files_by_index_symbol"))
+    symbol_payload = _required_dict(files_by_index_symbol.get("000300.SH"))
     assert symbol_payload.get("candidate_removed_row_count") == 8
     assert symbol_payload.get("row_count") == 0
-    assert "formal_latest_history_manifest_written" in (payload.get("must_not_read_as") or [])
+    assert "formal_latest_history_manifest_written" in _required_list(payload.get("must_not_read_as"))
 
 
 def test_write_market_env_boundary_candidate_pointer_narrows_downward_split_rows(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     _prepare_low_confidence_boundary_candidate_pointer(
@@ -475,7 +510,7 @@ def test_write_market_env_boundary_candidate_pointer_narrows_downward_split_rows
         output_root=tmp_path / "runtime_data" / "tmp",
     )
 
-    summary = payload.get("candidate_transform_summary") or {}
+    summary = _required_dict(payload.get("candidate_transform_summary"))
     assert summary.get("narrowing_policy") == "low_confidence_and_top2_margin_lt_0_05"
     assert summary.get("rows_matched_before_narrowing") == 8
     assert summary.get("rows_selected_after_narrowing") == 1
@@ -484,14 +519,17 @@ def test_write_market_env_boundary_candidate_pointer_narrows_downward_split_rows
     assert summary.get("confidence_calibration_proxy") == (
         "raise_selected_low_confidence_rows_to_low_confidence_threshold_plus_0_05_capped_0_42"
     )
-    symbol_payload = (payload.get("files_by_index_symbol") or {}).get("000300.SH") or {}
+    files_by_index_symbol = _required_dict(payload.get("files_by_index_symbol"))
+    symbol_payload = _required_dict(files_by_index_symbol.get("000300.SH"))
     assert symbol_payload.get("candidate_matched_row_count") == 1
     assert symbol_payload.get("candidate_narrowing_policy") == (
         "low_confidence_and_top2_margin_lt_0_05"
     )
 
 
-def test_generate_market_env_validation_report_exposes_harmful_low_confidence_rate(tmp_path: Path, monkeypatch) -> None:
+def test_generate_market_env_validation_report_exposes_harmful_low_confidence_rate(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import zservices.market_env.validation_report_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -503,10 +541,11 @@ def test_generate_market_env_validation_report_exposes_harmful_low_confidence_ra
 
     out = svc.generate_market_env_validation_report(index_symbols=["000300.SH"], write=False)
 
-    report_300 = (out.get("by_index_symbol") or {}).get("000300.SH") or {}
-    low_conf = report_300.get("low_confidence") or {}
-    summary = out.get("summary") or {}
-    confidence_calibration = report_300.get("confidence_calibration") or {}
+    by_index_symbol = _required_dict(out.get("by_index_symbol"))
+    report_300 = _required_dict(by_index_symbol.get("000300.SH"))
+    low_conf = _required_dict(report_300.get("low_confidence"))
+    summary = _required_dict(out.get("summary"))
+    confidence_calibration = _required_dict(report_300.get("confidence_calibration"))
 
     assert low_conf.get("rate") is not None
     assert low_conf.get("harmful_rate") is not None
@@ -514,16 +553,16 @@ def test_generate_market_env_validation_report_exposes_harmful_low_confidence_ra
     assert low_conf.get("turn_overlap_rate") is not None
     assert confidence_calibration.get("ece_proxy") is not None
     assert confidence_calibration.get("calibrated_low_confidence_rate") is not None
-    assert float(low_conf.get("harmful_rate") or 0.0) <= float(low_conf.get("rate") or 0.0)
-    assert float(summary.get("low_confidence_harmful_rate_mean") or 0.0) <= float(
-        summary.get("low_confidence_rate_mean") or 0.0
+    assert _required_float(low_conf.get("harmful_rate")) <= _required_float(low_conf.get("rate"))
+    assert _required_float(summary.get("low_confidence_harmful_rate_mean")) <= _required_float(
+        summary.get("low_confidence_rate_mean")
     )
-    assert float(summary.get("confidence_ece_proxy_mean") or 0.0) >= 0.0
+    assert _required_float(summary.get("confidence_ece_proxy_mean")) >= 0.0
 
 
 def test_generate_market_env_validation_report_avoids_stale_v4_feature_advice(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.market_env.validation_report_service as svc
 
@@ -544,14 +583,16 @@ def test_generate_market_env_validation_report_avoids_stale_v4_feature_advice(
         ),
     )
 
-    recommendations = out.get("recommendations") or []
+    recommendations = _required_dict_rows(out.get("recommendations"))
     assert recommendations
     joined_reasons = " ".join(str(item.get("reason") or "") for item in recommendations)
     assert "环境持续天数 / 最近切换距离 / RSI 5 日变化" not in joined_reasons
     assert "标签映射" in joined_reasons or "低置信度口径" in joined_reasons
 
 
-def test_load_index_daily_frame_drops_invalid_ohlcv_rows(tmp_path: Path, monkeypatch) -> None:
+def test_load_index_daily_frame_drops_invalid_ohlcv_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     _write_invalid_ohlcv_daily_csv(tmp_path, "000300.SH")
 
@@ -574,7 +615,7 @@ def test_confidence_traceability_review_recognizes_daily_facts_provenance_column
     ]
     assert review.get("missing_trace_columns") == []
     assert review.get("probability_distribution_available_rate") == 1.0
-    assert "rl_observation_change" in (review.get("must_not_read_as") or [])
+    assert "rl_observation_change" in _required_list(review.get("must_not_read_as"))
 
 
 def test_probability_distribution_shape_review_flags_flat_model_probabilities() -> None:
@@ -589,19 +630,19 @@ def test_probability_distribution_shape_review_flags_flat_model_probabilities() 
     assert review.get("status") == "complete"
     assert review.get("parsed_probability_count") == 4
     assert review.get("compression_driver") == "model_probability_flat_or_ambiguous"
-    assert abs(float(review.get("empty_probability_distribution_rate") or 0.0) - 0.2) < 1e-9
-    overall = review.get("overall_shape") or {}
+    assert abs(_required_float(review.get("empty_probability_distribution_rate")) - 0.2) < 1e-9
+    overall = _required_dict(review.get("overall_shape"))
     assert overall.get("flat_distribution_rate") == 1.0
-    assert float(overall.get("normalized_entropy_mean") or 0.0) > 0.99
-    boundary = review.get("flat_probability_label_boundary_review") or {}
+    assert _required_float(overall.get("normalized_entropy_mean")) > 0.99
+    boundary = _required_dict(review.get("flat_probability_label_boundary_review"))
     assert boundary.get("status") == "candidate_observing"
     assert boundary.get("sample_count") == 4
     assert boundary.get("semantic_mismatch_rate") == 0.75
-    label_pairs = boundary.get("top_probability_label_pairs") or []
+    label_pairs = _required_dict_rows(boundary.get("top_probability_label_pairs"))
     assert label_pairs[0].get("top_label") == "neutral"
     assert label_pairs[0].get("second_label") == "trend_up"
-    semantic_pairs = boundary.get("market_env_semantic_proxy_pairs") or []
-    probability_pairs = boundary.get("probability_top1_semantic_proxy_pairs") or []
+    semantic_pairs = _optional_dict_rows(boundary.get("market_env_semantic_proxy_pairs"))
+    probability_pairs = _required_dict_rows(boundary.get("probability_top1_semantic_proxy_pairs"))
     assert probability_pairs
     assert probability_pairs[0].get("probability_top1_label") == "low_volatility"
     assert probability_pairs[0].get("semantic_proxy_environment") == "neutral"
@@ -622,24 +663,23 @@ def test_axis_probability_combination_review_splits_direction_and_volatility_axe
     assert review.get("apply_path") == "readonly_or_zero_behavior"
     assert review.get("facts_only") is True
     assert review.get("parsed_probability_count") == 3
-    direction_axis = review.get("direction_axis") or {}
-    volatility_axis = review.get("volatility_axis") or {}
-    legacy_axis = review.get("legacy_cross_axis") or {}
+    direction_axis = _required_dict(review.get("direction_axis"))
+    volatility_axis = _required_dict(review.get("volatility_axis"))
+    legacy_axis = _required_dict(review.get("legacy_cross_axis"))
     assert direction_axis.get("sample_count") == 3
     assert volatility_axis.get("sample_count") == 3
-    assert float(legacy_axis.get("flat_rate_lt_0_10") or 0.0) == 1.0
-    assert float(volatility_axis.get("unclear_rate_lt_0_10") or 0.0) == 0.0
-    assert float(direction_axis.get("unclear_rate_lt_0_10") or 0.0) > 0.0
+    assert _required_float(legacy_axis.get("flat_rate_lt_0_10")) == 1.0
+    assert _required_float(volatility_axis.get("unclear_rate_lt_0_10")) == 0.0
+    assert _required_float(direction_axis.get("unclear_rate_lt_0_10")) > 0.0
     combinations = {
         str(item.get("label") or "")
-        for item in review.get("top_combination_distribution") or []
-        if isinstance(item, dict)
+        for item in _required_dict_rows(review.get("top_combination_distribution"))
     }
     assert "trend_up+high_volatility" in combinations
     assert "trend_down+low_volatility" in combinations
     assert review.get("formal_consumers") == []
     assert review.get("ready_for_formal_promotion") is False
-    assert "model_training_change" in (review.get("must_not_read_as") or [])
+    assert "model_training_change" in _required_list(review.get("must_not_read_as"))
 
 
 def test_axis_probability_formal_migration_precheck_compares_legacy_and_axis_gate() -> None:
@@ -654,14 +694,14 @@ def test_axis_probability_formal_migration_precheck_compares_legacy_and_axis_gat
     assert review.get("review_version") == "market_env_axis_probability_formal_migration_precheck_v1"
     assert review.get("status") == "candidate_observing"
     assert review.get("parsed_probability_count") == 3
-    coverage = review.get("coverage_read") or {}
+    coverage = _required_dict(review.get("coverage_read"))
     assert coverage.get("combined_state_available_rate") == 1.0
-    uncertainty = review.get("uncertainty_read") or {}
-    assert float(uncertainty.get("two_axis_uncertain_rate") or 0.0) > 0.0
-    retirement = review.get("legacy_retirement_safety_read") or {}
-    assert float(retirement.get("legacy_allows_axis_blocks_rate") or 0.0) > 0.0
+    uncertainty = _required_dict(review.get("uncertainty_read"))
+    assert _required_float(uncertainty.get("two_axis_uncertain_rate")) > 0.0
+    retirement = _required_dict(review.get("legacy_retirement_safety_read"))
+    assert _required_float(retirement.get("legacy_allows_axis_blocks_rate")) > 0.0
     assert retirement.get("safe_to_retire_legacy_now") is False
-    timing = review.get("timing_read") or {}
+    timing = _required_dict(review.get("timing_read"))
     assert timing.get("uses_future_data") is False
     assert review.get("ready_for_formal_promotion") is False
 
@@ -692,13 +732,14 @@ def test_direction_axis_shadow_candidate_review_stays_validation_only() -> None:
     assert review.get("apply_path") == "readonly_or_zero_behavior"
     assert review.get("facts_only") is True
     assert review.get("candidate_id") == "direction_axis_kline_proxy_shadow_v1"
-    assert (review.get("candidate_definition") or {}).get("uses_future_data_for_label") is False
+    candidate_definition = _required_dict(review.get("candidate_definition"))
+    assert candidate_definition.get("uses_future_data_for_label") is False
     assert review.get("future_fields_usage") == "validation_only_not_same_day_classification"
     assert review.get("formal_consumers") == []
     assert review.get("ready_for_formal_promotion") is False
-    assert "model_training_change" in (review.get("must_not_read_as") or [])
-    baseline = review.get("baseline_formal_direction_read") or {}
-    candidate = review.get("shadow_candidate_read") or {}
+    assert "model_training_change" in _required_list(review.get("must_not_read_as"))
+    baseline = _required_dict(review.get("baseline_formal_direction_read"))
+    candidate = _required_dict(review.get("shadow_candidate_read"))
     assert baseline.get("sample_count") == 8
     assert candidate.get("sample_count") == 8
     assert review.get("by_index")
@@ -732,13 +773,16 @@ def test_confidence_improvement_feasibility_review_blocks_confidence_only_route(
     assert review.get("formal_consumers") == []
     assert review.get("ready_for_formal_promotion") is False
     assert review.get("verdict") == "do_not_raise_confidence_without_label_or_model_repair"
-    current_read = review.get("current_read") or {}
+    current_read = _required_dict(review.get("current_read"))
     assert current_read.get("gate_0_65_combined_conf_and_0_10_direction_margin_count") == 0
     assert current_read.get("future_20d_direction_match_rate_validation_only") == 0.0
-    route_by_name = {str(row.get("route")): row for row in review.get("route_assessment") or []}
+    route_by_name = {
+        str(row.get("route")): row
+        for row in _required_dict_rows(review.get("route_assessment"))
+    }
     assert route_by_name["probability_sharpening_or_temperature_only"].get("verdict") == "not_recommended"
     assert route_by_name["label_or_model_repair_then_calibration"].get("verdict") == "recommended"
-    must_not_read_as = review.get("must_not_read_as") or []
+    must_not_read_as = _required_list(review.get("must_not_read_as"))
     assert "behavior_gate_relaxation" in must_not_read_as
     assert "trading_decision_change" in must_not_read_as
 
@@ -754,16 +798,16 @@ def test_low_volatility_trend_down_neutral_boundary_review_profiles_flat_pairs()
 
     assert review.get("status") == "candidate_observing"
     assert review.get("source_traceability_status") == "complete"
-    overall = review.get("overall_profile") or {}
+    overall = _required_dict(review.get("overall_profile"))
     assert overall.get("sample_count") == 2
     assert overall.get("low_confidence_rate") == 1.0
-    assert "model_predict_proba" in (overall.get("prediction_source_distribution") or {})
-    family_rows = review.get("boundary_rows") or []
+    assert "model_predict_proba" in _required_dict(overall.get("prediction_source_distribution"))
+    family_rows = _required_dict_rows(review.get("boundary_rows"))
     family_ids = {str(row.get("boundary_family") or "") for row in family_rows}
     assert "low_volatility_vs_trend_down" in family_ids
-    non_model_read = review.get("non_model_prediction_source_policy_read") or {}
+    non_model_read = _required_dict(review.get("non_model_prediction_source_policy_read"))
     assert "非模型预测来源" in str(non_model_read.get("business_position") or "")
-    assert "rl_observation_change" in (review.get("must_not_read_as") or [])
+    assert "rl_observation_change" in _required_list(review.get("must_not_read_as"))
 
 
 def test_low_volatility_boundary_feature_expression_review_compares_boundary_families() -> None:
@@ -774,11 +818,11 @@ def test_low_volatility_boundary_feature_expression_review_compares_boundary_fam
     assert review.get("status") == "candidate_observing"
     assert review.get("source_traceability_status") == "complete"
     assert review.get("recommended_expression_focus") in {"location_axis", "trend_axis"}
-    rows = review.get("feature_separation_rows") or []
+    rows = _required_dict_rows(review.get("feature_separation_rows"))
     names = {str(row.get("feature_name") or "") for row in rows}
     assert "drawdown_from_60d_high_mean" in names
     assert "rally_from_60d_low_mean" in names
-    assert "new_training_feature_contract" in (review.get("must_not_read_as") or [])
+    assert "new_training_feature_contract" in _required_list(review.get("must_not_read_as"))
 
 
 def test_low_volatility_trend_label_boundary_repair_plan_review_builds_readonly_plan() -> None:
@@ -788,17 +832,17 @@ def test_low_volatility_trend_label_boundary_repair_plan_review_builds_readonly_
 
     assert review.get("status") == "candidate_plan_ready"
     assert review.get("recommended_boundary_action") == "prioritize_downtrend_low_volatility_boundary"
-    rows = review.get("repair_candidate_rows") or []
+    rows = _required_dict_rows(review.get("repair_candidate_rows"))
     candidate_ids = {str(row.get("candidate_id") or "") for row in rows}
     assert "downtrend_low_volatility_boundary_readonly" in candidate_ids
     assert "rebound_or_calm_neutral_low_volatility_boundary_readonly" in candidate_ids
-    degraded_read = review.get("degraded_read_policy") or {}
+    degraded_read = _required_dict(review.get("degraded_read_policy"))
     assert degraded_read.get("can_remove_as_normal_judgment") is True
     assert degraded_read.get("runtime_change_in_this_review") is False
     assert "degraded read" in str(degraded_read.get("business_read") or "")
     assert degraded_read.get("business_read_semantics") == "readback_only_unreliable_capability_signal"
     assert "不能把它当成可交易环境标签" in str(degraded_read.get("business_read_human_read") or "")
-    assert "new_training_label_contract" in (review.get("must_not_read_as") or [])
+    assert "new_training_label_contract" in _required_list(review.get("must_not_read_as"))
 
 
 def test_low_volatility_downtrend_boundary_shadow_replay_summarizes_candidate_risk() -> None:
@@ -815,7 +859,7 @@ def test_low_volatility_downtrend_boundary_shadow_replay_summarizes_candidate_ri
     assert review.get("row_count_total") == 4
     metrics = {
         str(row.get("shadow_candidate_id") or ""): row
-        for row in (review.get("candidate_metrics") or [])
+        for row in _required_dict_rows(review.get("candidate_metrics"))
     }
     assert metrics["downtrend_low_volatility_boundary_readonly"].get("sample_count") == 2
     assert (
@@ -851,7 +895,10 @@ def test_location_axis_standalone_validation_summarizes_position_buckets() -> No
     assert review.get("status") == "candidate_observing"
     assert review.get("future_fields_usage") == "validation_only"
     assert review.get("classification_uses_future_data") is False
-    rows = {str(row.get("bucket_id") or ""): row for row in review.get("bucket_rows") or []}
+    rows = {
+        str(row.get("bucket_id") or ""): row
+        for row in _required_dict_rows(review.get("bucket_rows"))
+    }
     assert rows["near_high"].get("sample_count") == 1
     assert rows["deep_drawdown"].get("sample_count") == 1
     assert rows["strong_rebound"].get("sample_count") == 1
@@ -862,13 +909,13 @@ def test_location_axis_standalone_validation_summarizes_position_buckets() -> No
     assert "probability_top1_label_distribution" in rows["strong_rebound"]
     assert "market_environment_distribution" not in rows["strong_rebound"]
     assert "market_environment_distribution_compatibility_alias_of" not in rows["strong_rebound"]
-    stability = review.get("stability_read") or {}
+    stability = _required_dict(review.get("stability_read"))
     assert stability.get("stable_enough_for_rl_observation") is False
     assert stability.get("target_bucket_id") == "deep_drawdown"
-    assert len(stability.get("cross_index_rows") or []) == 1
-    assert len(stability.get("calendar_year_rows") or []) == 1
-    assert "cross_index_stability_not_proven" in (stability.get("blocker_reasons") or [])
-    assert "rl_observation_change" in (review.get("must_not_read_as") or [])
+    assert len(_required_list(stability.get("cross_index_rows"))) == 1
+    assert len(_required_list(stability.get("calendar_year_rows"))) == 1
+    assert "cross_index_stability_not_proven" in _required_list(stability.get("blocker_reasons"))
+    assert "rl_observation_change" in _required_list(review.get("must_not_read_as"))
 
 
 def test_location_axis_stability_read_requires_cross_index_and_year_support() -> None:
@@ -878,14 +925,14 @@ def test_location_axis_stability_read_requires_cross_index_and_year_support() ->
         frames_by_symbol={"000300.SH": frame_a, "000905.SH": frame_b}
     )
 
-    stability = review.get("stability_read") or {}
+    stability = _required_dict(review.get("stability_read"))
     assert stability.get("supported_index_count") == 2
     assert stability.get("supported_year_count") == 2
     assert stability.get("deep_drawdown_positive_delta_index_count") == 1
     assert stability.get("deep_drawdown_positive_delta_year_count") == 1
     assert stability.get("stable_across_index") is False
     assert stability.get("stable_across_year") is False
-    assert "calendar_year_stability_not_proven" in (stability.get("blocker_reasons") or [])
+    assert "calendar_year_stability_not_proven" in _required_list(stability.get("blocker_reasons"))
     assert review.get("ready_for_formal_promotion") is False
     _assert_no_team_gate_or_position_signal(review)
 
@@ -903,13 +950,14 @@ def test_location_axis_rl_observation_contract_precheck_stays_readonly() -> None
     assert review.get("status") == "precheck_ready_but_blocked_research_only"
     assert review.get("formal_consumers") == []
     assert review.get("ready_for_formal_promotion") is False
-    readiness = review.get("rl_readiness") or {}
+    readiness = _required_dict(review.get("rl_readiness"))
     assert readiness.get("ready_for_rl_observation") is False
-    assert "offline_rl_ablation_missing" in (review.get("promotion_blockers") or [])
-    assert "observation_contract_not_defined" in (review.get("promotion_blockers") or [])
+    promotion_blockers = _required_list(review.get("promotion_blockers"))
+    assert "offline_rl_ablation_missing" in promotion_blockers
+    assert "observation_contract_not_defined" in promotion_blockers
     fields = {
         str(row.get("field_name") or "")
-        for row in review.get("candidate_observation_fields") or []
+        for row in _required_dict_rows(review.get("candidate_observation_fields"))
     }
     assert {
         "drawdown_from_60d_high",
@@ -919,14 +967,14 @@ def test_location_axis_rl_observation_contract_precheck_stays_readonly() -> None
     }.issubset(fields)
     assert "future_20d_return" not in fields
     assert "future_20d_max_drawdown" not in fields
-    field_policy = review.get("field_policy") or {}
+    field_policy = _required_dict(review.get("field_policy"))
     assert field_policy.get("classification_uses_future_data") is False
     assert field_policy.get("future_fields_must_not_enter_observation") is True
-    assert "future_20d_return" in (field_policy.get("validation_only_fields") or [])
-    contract = review.get("proposed_contract_draft") or {}
+    assert "future_20d_return" in _required_list(field_policy.get("validation_only_fields"))
+    contract = _required_dict(review.get("proposed_contract_draft"))
     assert contract.get("observation_space_shape_delta") == "not_applied"
     assert contract.get("latest_history_manifest_delta") == "not_applied"
-    assert "rl_observation_space_change" in (review.get("must_not_read_as") or [])
+    assert "rl_observation_space_change" in _required_list(review.get("must_not_read_as"))
     _assert_no_team_gate_or_position_signal(review)
 
 
@@ -945,27 +993,29 @@ def test_rl_observation_probability_candidate_export_stays_tmp_only(tmp_path: Pa
     )
     assert payload.get("rollback_observation_schema_version") == "d1_observation_v9_sector13"
     assert payload.get("feature_count") == 14
-    assert "market_env_prob_high_volatility" in (payload.get("feature_names") or [])
-    assert "market_env_probability_top2_margin" in (payload.get("feature_names") or [])
-    assert "market_env_transition_axis_score_candidate" in (payload.get("feature_names") or [])
-    rows = payload.get("feature_rows") or []
+    feature_names = _required_list(payload.get("feature_names"))
+    assert "market_env_prob_high_volatility" in feature_names
+    assert "market_env_probability_top2_margin" in feature_names
+    assert "market_env_transition_axis_score_candidate" in feature_names
+    rows = _required_dict_rows(payload.get("feature_rows"))
     assert len(rows) == 1
-    first_values = rows[0].get("feature_values") or {}
+    first_values = _required_dict(rows[0].get("feature_values"))
     assert first_values.get("market_env_prob_trend_up") == 0.40
     assert first_values.get("market_env_probability_missing_flag") == 0.0
     assert payload.get("formal_consumers") == []
     assert payload.get("ready_for_runtime_profile") is False
     assert payload.get("ready_for_training_run") is False
-    assert (payload.get("write_policy") or {}).get("formal_latest_written") is False
-    assert "training_dataset" in (payload.get("must_not_read_as") or [])
+    write_policy = _required_dict(payload.get("write_policy"))
+    assert write_policy.get("formal_latest_written") is False
+    assert "training_dataset" in _required_list(payload.get("must_not_read_as"))
 
     written = svc.write_rl_observation_probability_candidate_export_artifact(
         report,
         output_root=tmp_path,
     )
 
-    artifacts = written.get("artifacts") or {}
-    assert artifacts.get("last", "").endswith(
+    artifacts = _required_dict(written.get("artifacts"))
+    assert str(artifacts.get("last") or "").endswith(
         "rl_observation_probability_candidate/rl_observation_probability_candidate_export_last.json"
     )
     assert (tmp_path / "rl_observation_probability_candidate").exists()
@@ -984,19 +1034,21 @@ def test_rl_observation_probability_vs_legacy_ablation_design_is_validation_only
 
     assert review.get("status") == "design_ready_validation_only"
     assert review.get("source_export_version") == "rl_observation_probability_candidate_export_v1"
-    assert (review.get("baseline_contract") or {}).get("observation_schema_version") == (
+    baseline_contract = _required_dict(review.get("baseline_contract"))
+    assert baseline_contract.get("observation_schema_version") == (
         "d1_observation_v9_sector13"
     )
-    assert (review.get("candidate_contract") or {}).get("observation_schema_version") == (
+    candidate_contract = _required_dict(review.get("candidate_contract"))
+    assert candidate_contract.get("observation_schema_version") == (
         "d1_observation_v10_marketprob5_axisfacts_candidate"
     )
-    metrics = review.get("comparison_metrics") or {}
+    metrics = _required_dict(review.get("comparison_metrics"))
     assert metrics.get("coverage_rate") == 0.98
     assert metrics.get("missing_rate") == 0.02
     assert metrics.get("feature_count_delta") == 14
     assert metrics.get("probability_label_order_ok") is True
     assert metrics.get("rollback_ready") is True
-    safety = review.get("safety_floor") or {}
+    safety = _required_dict(review.get("safety_floor"))
     assert safety.get("no_runtime_profile") is True
     assert safety.get("no_formal_cutover") is True
     assert review.get("formal_consumers") == []
@@ -1008,7 +1060,7 @@ def test_rl_observation_probability_vs_legacy_ablation_design_is_validation_only
         "formal_rl_cutover",
         "legacy_market_env_fields_deleted",
         "team_gate_or_position_sizing_signal",
-    } <= set(review.get("must_not_read_as") or [])
+    } <= set(_required_list(review.get("must_not_read_as")))
 
 
 def test_rl_observation_probability_vs_legacy_ablation_readout_reuses_proxy_metrics() -> None:
@@ -1025,22 +1077,23 @@ def test_rl_observation_probability_vs_legacy_ablation_readout_reuses_proxy_metr
     )
 
     assert readout.get("status") == "readout_ready_validation_only"
-    metrics = readout.get("observation_proxy_metrics") or {}
+    metrics = _required_dict(readout.get("observation_proxy_metrics"))
     assert metrics.get("coverage_rate") == 0.98
     assert metrics.get("missing_rate") == 0.02
     assert metrics.get("baseline_sample_count") == 100
     assert metrics.get("candidate_sample_count") == 98
     assert metrics.get("candidate_top2_margin_mean") == 0.12
-    readiness = readout.get("by_index_readiness") or {}
+    readiness = _required_dict(readout.get("by_index_readiness"))
     assert readiness.get("readout_ready_index_count") == 1
-    verdict = readout.get("verdict") or {}
+    verdict = _required_dict(readout.get("verdict"))
     assert verdict.get("proceed_to_isolated_offline_experiment") is True
     assert verdict.get("readout_is_formal_ablation_result") is False
     assert verdict.get("readout_is_training_dataset") is False
     assert readout.get("ready_for_runtime_profile") is False
     assert readout.get("ready_for_training_run") is False
-    assert "runtime_profile_registered" in (readout.get("must_not_read_as") or [])
-    assert "formal_rl_cutover" in (readout.get("must_not_read_as") or [])
+    readout_must_not_read_as = _required_list(readout.get("must_not_read_as"))
+    assert "runtime_profile_registered" in readout_must_not_read_as
+    assert "formal_rl_cutover" in readout_must_not_read_as
 
 
 def test_low_volatility_downtrend_annual_reversal_rootcause_review_flags_instability() -> None:
@@ -1049,10 +1102,10 @@ def test_low_volatility_downtrend_annual_reversal_rootcause_review_flags_instabi
     review = _build_low_volatility_downtrend_annual_reversal_rootcause_review(report)
 
     assert review.get("status") == "annual_reversal_rootcause_observed"
-    counts = review.get("rootcause_counts") or {}
+    counts = _required_dict(review.get("rootcause_counts"))
     assert counts.get("downtrend_mean_return_not_worse") == 2
     assert counts.get("positive_mean_negative_median_extreme_tail") == 1
     assert counts.get("downtrend_sample_too_sparse") == 1
-    stability = review.get("stability_read") or {}
+    stability = _required_dict(review.get("stability_read"))
     assert stability.get("stable_for_legacy_label") is False
-    assert "new_training_label_contract" in (review.get("must_not_read_as") or [])
+    assert "new_training_label_contract" in _required_list(review.get("must_not_read_as"))

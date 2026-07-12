@@ -1400,10 +1400,21 @@ def test_ensure_latest_trading_plan_input_consistency_uses_plan_not_newer_than_t
         "zservices.trading.trading_plan_offline_evaluation_service._list_plan_days",
         lambda _plan_root: [date(2026, 3, 22), date(2026, 3, 23)],
     )
+
+    def _build_snapshot(
+        *, window_end_day: date, **_kwargs: object
+    ) -> dict[str, object]:
+        observed_window_days.append(window_end_day)
+        return {
+            "status": "ok",
+            "stale_plan_inputs": False,
+            "stale_traders": [],
+            "by_trader": {},
+        }
+
     monkeypatch.setattr(
         "zservices.trading.trading_plan_offline_evaluation_service._build_window_end_plan_input_consistency_snapshot",
-        lambda **kwargs: observed_window_days.append(kwargs["window_end_day"])
-        or {"status": "ok", "stale_plan_inputs": False, "stale_traders": [], "by_trader": {}},
+        _build_snapshot,
     )
 
     out = mod._ensure_latest_trading_plan_input_consistency(

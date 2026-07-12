@@ -48,7 +48,10 @@ def test_generate_market_env_validation_report_no_write_empty_pointer_is_readonl
     assert out["by_index_symbol"] == {}
     assert out["summary"] == {}
     assert out["recommendations"] == []
-    assert out["inputs"]["daily_facts_pointer_path"] == str(pointer_path).replace("\\", "/")
+    inputs = out["inputs"]
+    assert isinstance(inputs, dict)
+    assert all(isinstance(key, str) for key in inputs)
+    assert inputs["daily_facts_pointer_path"] == str(pointer_path).replace("\\", "/")
     assert "artifacts" not in out
     assert not (tmp_path / "runtime_data" / "market_env_validation_last.json").exists()
 

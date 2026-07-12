@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import Any, TypeGuard, get_type_hints
 
 from zservices.preflight.distribution_risk_fact_service import (
     PRODUCER_VERSION,
@@ -22,6 +23,22 @@ from zservices.preflight.distribution_risk_fact_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
+
+
+def _json_string_list(parent: Mapping[str, object], key: str) -> list[str]:
+    value = parent[key]
+    assert isinstance(value, list) and all(isinstance(item, str) for item in value)
+    return value
 
 
 def _snapshot_payload(*, trade_date: str = "2026-05-29") -> dict[str, Any]:
@@ -212,7 +229,8 @@ def test_generate_distribution_risk_fact_report_uses_snapshot_history_for_as_of_
     )
 
     assert out["as_of_date"] == "2026-05-28"
-    assert out["input_sources"]["distribution_risk_daily_snapshot"].endswith("2026-05-28__demo.json")
+    snapshot_path = out["input_sources"]["distribution_risk_daily_snapshot"]
+    assert isinstance(snapshot_path, str) and snapshot_path.endswith("2026-05-28__demo.json")
     assert out["fact_map"]["688347.SH"]["source_dates"]["structure_trade_date"] == "2026-05-28"
 
 
@@ -301,7 +319,8 @@ def test_generate_distribution_risk_fact_report_retires_intraday_confirmation_fr
     fact = out["fact_map"]["688347.SH"]
     assert fact["market_intraday_confirmation_score"] is None
     assert fact["metadata"]["market_intraday_confirmation_state"] == "retired"
-    assert "market_intraday_confirmation:confirmed_risk_off" not in fact["metadata"]["hit_reasons"]
+    fact_metadata = _json_object(fact, "metadata")
+    assert "market_intraday_confirmation:confirmed_risk_off" not in _json_string_list(fact_metadata, "hit_reasons")
     assert fact["source_dates"]["market_intraday_confirmation_trade_date"] == "2026-05-29"
 
 
@@ -360,6 +379,8 @@ def test_generate_distribution_risk_fact_report_adds_l2_second_stage_candidate_e
     assert evidence["status"] == "retired"
     assert evidence["review_status"] == "retired"
     assert evidence["history_day_count"] == 0
-    assert evidence["coverage"]["index_ready_rate_mean"] is None
-    assert evidence["false_positive_proxy"]["proxy_definition"] == "retired_idx_mins_permission_unavailable"
+    coverage = _json_object(evidence, "coverage")
+    false_positive_proxy = _json_object(evidence, "false_positive_proxy")
+    assert coverage["index_ready_rate_mean"] is None
+    assert false_positive_proxy["proxy_definition"] == "retired_idx_mins_permission_unavailable"
     assert evidence["usage_boundary"] == "retired/no_future_use"

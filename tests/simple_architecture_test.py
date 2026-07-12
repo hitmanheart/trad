@@ -32,6 +32,7 @@ def test_metadata_manager_round_trips_stock_metadata(tmp_path: Path) -> None:
     meta = metadata_manager.get_metadata(DataType.STOCK, "000001.SZ")
     stats = metadata_manager.get_statistics(DataType.STOCK)
 
+    assert meta is not None
     assert meta["start_date"] == "20250719"
     assert meta["end_date"] == "20251018"
     assert meta["record_count"] == 59
@@ -81,6 +82,8 @@ def test_local_dataframe_end_to_end_metadata_update_removes_gap(tmp_path: Path) 
         end_date="20251015",
     )
 
-    assert metadata_manager.get_metadata(DataType.STOCK, symbol)["record_count"] == 1
+    metadata = metadata_manager.get_metadata(DataType.STOCK, symbol)
+    assert metadata is not None
+    assert metadata["record_count"] == 1
     assert result.total_symbols == 1
     assert result.total_gaps == 0

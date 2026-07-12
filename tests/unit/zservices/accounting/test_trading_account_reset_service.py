@@ -7,9 +7,27 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
+
+
+def _required_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
+def _archived_sources(result: Mapping[str, object]) -> set[str]:
+    archived = result.get("archived")
+    assert isinstance(archived, list)
+    sources: set[str] = set()
+    for item in archived:
+        assert isinstance(item, dict)
+        source = item.get("source")
+        assert isinstance(source, str)
+        sources.add(source)
+    return sources
 
 
 def test_execute_trading_account_reset_archives_and_seeds_clean_account(
@@ -37,7 +55,7 @@ def test_execute_trading_account_reset_archives_and_seeds_clean_account(
     assert result["status"] == "ok"
     assert result["reset_at"] == "2026-04-17"
     assert result["initial_capital"] == 100000.0
-    assert result["archived_count"] >= 2
+    assert _required_int(result["archived_count"]) >= 2
     assert not old_plan_dir.exists()
     assert not (Path("runtime_data") / "accounting" / "account_events.jsonl").exists()
 
@@ -104,9 +122,7 @@ def test_execute_trading_account_reset_keeps_replay_history_dirs_untouched(
     )
 
     archive_root = Path(str(result["archive_root"]))
-    archived_sources = {
-        str(item.get("source") or "") for item in result.get("archived", []) if isinstance(item, dict)
-    }
+    archived_sources = _archived_sources(result)
 
     assert replay_root.exists()
     assert replay_hist_dir.exists()
@@ -147,9 +163,7 @@ def test_execute_trading_account_reset_keeps_non_account_evidence_untouched(
     )
 
     archive_root = Path(str(result["archive_root"]))
-    archived_sources = {
-        str(item.get("source") or "") for item in result.get("archived", []) if isinstance(item, dict)
-    }
+    archived_sources = _archived_sources(result)
 
     assert review_file.exists()
     assert context_file.exists()
@@ -231,9 +245,7 @@ def test_execute_non_account_artifact_cleanup_archives_only_non_account_evidence
     )
 
     archive_root = Path(str(result["archive_root"]))
-    archived_sources = {
-        str(item.get("source") or "") for item in result.get("archived", []) if isinstance(item, dict)
-    }
+    archived_sources = _archived_sources(result)
 
     assert not review_file.exists()
     assert not context_file.exists()

@@ -126,6 +126,8 @@ class _MongoDatabase(Protocol):
 class _MongoClient(Protocol):
     def __getitem__(self, db_name: str) -> _MongoDatabase: ...
 
+    def close(self) -> None: ...
+
 
 @dataclass(frozen=True)
 class ContextHubMongoMirrorResult:
@@ -340,7 +342,7 @@ def get_context_hub_mongo_collection(
     mongo_uri: str | None = None,
     db_name: str | None = None,
     collection_name: str = DEFAULT_CONTEXT_HUB_MONGO_COLLECTION,
-) -> tuple[object, _MongoCollection]:
+) -> tuple[_MongoClient, _MongoCollection]:
     """Create a Mongo client and return the target collection."""
     from pymongo import MongoClient
 

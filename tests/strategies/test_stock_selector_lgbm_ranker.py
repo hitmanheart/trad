@@ -814,11 +814,24 @@ def test_lgbm_ranker_blends_supervised_style_fit_into_formal_score(tmp_path, mon
     assert diag.get("score_contract_version") == "lgbm_ranker_style_fit_formal_blend_v1"
     assert diag.get("style_fit_formal_blend_enabled") is True
     assert diag.get("style_fit_formal_blend_applied_count") == 3
-    by_symbol = {row["symbol"]: row for row in diag.get("top_candidate_diagnostics") or []}
-    assert by_symbol["CCC"]["score_style_fit"] == 1.0
-    assert by_symbol["CCC"]["style_fit_formal_blend_applied"] is True
-    assert by_symbol["CCC"]["score_lgbm_raw"] == 0.75
-    assert by_symbol["CCC"]["score_final"] > by_symbol["BBB"]["score_final"]
+    top_candidate_diagnostics = diag.get("top_candidate_diagnostics")
+    assert isinstance(top_candidate_diagnostics, list)
+    assert all(isinstance(row, dict) for row in top_candidate_diagnostics)
+    by_symbol = {
+        str(row["symbol"]): row
+        for row in top_candidate_diagnostics
+        if isinstance(row, dict)
+    }
+    ccc = by_symbol["CCC"]
+    bbb = by_symbol["BBB"]
+    assert ccc["score_style_fit"] == 1.0
+    assert ccc["style_fit_formal_blend_applied"] is True
+    assert ccc["score_lgbm_raw"] == 0.75
+    ccc_score_final = ccc["score_final"]
+    bbb_score_final = bbb["score_final"]
+    assert isinstance(ccc_score_final, (int, float))
+    assert isinstance(bbb_score_final, (int, float))
+    assert ccc_score_final > bbb_score_final
 
 
 def test_lgbm_ranker_fails_fast_when_formal_style_fit_model_missing(tmp_path, monkeypatch) -> None:

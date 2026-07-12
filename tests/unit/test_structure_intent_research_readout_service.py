@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import get_type_hints
 
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 from zservices.preflight.structure_intent_research_readout_service import (
@@ -20,9 +20,25 @@ from zservices.preflight.structure_intent_research_readout_service import (
 from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _required_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def _required_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _required_bool(value: object) -> bool:
+    assert isinstance(value, bool)
+    return value
 
 
 def test_structure_intent_research_readout_helpers_are_typed() -> None:
@@ -118,11 +134,15 @@ def test_generate_structure_intent_research_readout_marks_deeper_candidate_when_
     out = generate_structure_intent_research_readout(input_root=input_root, output_root=input_root, write=True)
 
     assert out["status"] == "ready"
-    assert out["formal_use_allowed"] is False
-    assert out["current_candidate_readout"]["candidate_count"] == 3
-    assert out["current_candidate_readout"]["readout_counts"]["pullback_confirmed"] == 1
-    assert out["deeper_candidate_recommendation"]["status"] == "worth_lgbm_stock_selection_research_candidate"
-    assert "formal_lgbm_feature_enabled" in out["deeper_candidate_recommendation"]["must_not_read_as"]
+    assert _required_bool(out["formal_use_allowed"]) is False
+    current_candidate_readout = _required_dict(out["current_candidate_readout"])
+    readout_counts = _required_dict(current_candidate_readout["readout_counts"])
+    deeper_candidate_recommendation = _required_dict(out["deeper_candidate_recommendation"])
+    must_not_read_as = _required_list(deeper_candidate_recommendation["must_not_read_as"])
+    assert current_candidate_readout["candidate_count"] == 3
+    assert readout_counts["pullback_confirmed"] == 1
+    assert deeper_candidate_recommendation["status"] == "worth_lgbm_stock_selection_research_candidate"
+    assert "formal_lgbm_feature_enabled" in must_not_read_as
     assert (input_root / OUT_LAST_RELATIVE_PATH).exists()
 
 

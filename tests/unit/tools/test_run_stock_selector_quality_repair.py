@@ -2653,6 +2653,49 @@ def test_run_stock_selector_quality_repair_can_retrain_and_adopt(tmp_path: Path,
     assert out["adopt_result"]["version_id_after"] == "selector_v2"
 
 
+def test_run_lgbm_retrain_normalizes_malformed_runtime_container_fields(monkeypatch: MonkeyPatch) -> None:
+    from tools import stock_selector_quality_repair_flow_helpers as flow_helpers
+    from zservices.training import lgbm_training_runtime
+
+    def _fake_train(**_kwargs: object) -> dict[str, object]:
+        return {
+            "success": True,
+            "feature_cols": "not-a-list",
+            "training_parameter_snapshot": [],
+            "feature_scope_by_trader": [],
+            "feature_scope_signature_by_trader": [],
+            "feature_scope_details_by_trader": [],
+            "shared_dataset_build_reuse": [],
+            "stock_behavior_preflight": [],
+            "stock_selection_quality_summary_by_trader": [],
+            "label_distribution_by_trader": [],
+            "market_state_slice_diagnostics_by_trader": [],
+            "models": {"not": "a-list"},
+        }
+
+    monkeypatch.setattr(lgbm_training_runtime, "_train_lgbm_ranker_models_from_ssot_daily_snapshots", _fake_train)
+
+    result = flow_helpers._run_lgbm_retrain(
+        runtime_dir=Path("runtime_data"),
+        model_dir=Path("models"),
+        as_of_date="2026-04-13",
+        trader_types=["stable"],
+    )
+
+    assert result["success"] is True
+    assert result["feature_cols"] == []
+    assert result["training_parameter_snapshot"] == {}
+    assert result["feature_scope_by_trader"] == {}
+    assert result["feature_scope_signature_by_trader"] == {}
+    assert result["feature_scope_details_by_trader"] == {}
+    assert result["shared_dataset_build_reuse"] == {}
+    assert result["stock_behavior_preflight"] == {}
+    assert result["stock_selection_quality_summary_by_trader"] == {}
+    assert result["label_distribution_by_trader"] == {}
+    assert result["market_state_slice_diagnostics_by_trader"] == {}
+    assert result["models"] == []
+
+
 def test_run_stock_selector_quality_repair_updates_independent_factor_matrix(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
     repair_tool = _repair_tool()
     runtime_dir, model_dir = _prepare_selector_repair_runtime(tmp_path)

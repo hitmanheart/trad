@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import fields, is_dataclass, replace
 
 
@@ -76,7 +77,7 @@ def test_default_runtime_factory_reads_current_facade_bindings(monkeypatch) -> N
     assert runtime.get_unified_data_manager is m.get_unified_data_manager
     assert runtime.build_executable_orders(
         as_of_date="2025-01-01",
-        cfg=object(),
+        cfg=m.TradingPlanGenerationConfig(),
         portfolio={},
         shares_by_symbol={},
         signals={},
@@ -85,7 +86,7 @@ def test_default_runtime_factory_reads_current_facade_bindings(monkeypatch) -> N
         {},
         trader_type="stable",
         as_of_date="2025-01-01",
-        cfg=object(),
+        cfg=m.TradingPlanGenerationConfig(),
         data_manager=None,
         history_cache={},
     ) == ({}, {"status": "fake"})
@@ -175,10 +176,34 @@ def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime(
         return None, ""
 
     class FakeConfig:
-        pass
+        total_value_default = 100000.0
+        max_position_size = 0.1
+        target_gross_exposure = 1.0
+        exposure_cap = 0.9
+        max_orders_per_trader = 3
+        max_orders_per_trader_cap = 15
+        max_candidate_eval_per_trader = 60
+        candidate_ohlcv_lookback_days = 180
+        enable_offline_eval_weights = True
+        offline_eval_report_path = "runtime_data/trading_plan_offline_eval_last.json"
+        offline_eval_horizon = 25
+        offline_eval_max_staleness_trading_days = 10
+        commission = None
+        slippage = None
+        cost_model_id = None
 
     class FakeCoordinator:
-        pass
+        def build_team_signals(
+            self,
+            snapshot: Mapping[str, object],
+            *,
+            as_of_date: str,
+            market_env_trader_suggestions: Mapping[str, object] | None = None,
+            plan_inputs: Mapping[str, object] | None = None,
+            account_config: Mapping[str, object] | None = None,
+        ) -> tuple[dict[str, dict[str, object]], dict[str, object]]:
+            del snapshot, as_of_date, market_env_trader_suggestions, plan_inputs, account_config
+            return {}, {}
 
     def fake_extract_candidates(*_args, **_kwargs):
         return []

@@ -56,6 +56,12 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _as_nonempty_strings(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str) and item.strip()]
+
+
 def _fmt_signed(value: float | None, ndigits: int = 4) -> str:
     if value is None:
         return "-"
@@ -508,7 +514,7 @@ def build_plan_input_consistency_facts(
     node = _as_dict(by_trader.get(trader_key))
     trader_status = str(node.get("status") or snapshot.get("status") or "unknown")
     global_status = str(snapshot.get("status") or "unknown")
-    stale_traders = [str(x) for x in (snapshot.get("stale_traders") or []) if str(x).strip()]
+    stale_traders = _as_nonempty_strings(snapshot.get("stale_traders"))
     stale_plan_inputs = bool(snapshot.get("stale_plan_inputs"))
     return {
         "status": "ready",

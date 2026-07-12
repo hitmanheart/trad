@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TypeGuard
 
 import pytest
 
@@ -17,6 +18,10 @@ from zservices.jobs.data_update_scheduler.scheduler_task_registry import (
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
 class _Host:
@@ -258,4 +263,6 @@ def test_trader_plan_export_retries_once_after_stale_import(
 
     assert host.calls == 2
     assert refresh_calls == [True]
-    assert task.metadata["stale_import_recovery"]["status"] == "retried_after_refresh"
+    stale_import_recovery = task.metadata["stale_import_recovery"]
+    assert _is_json_dict(stale_import_recovery)
+    assert stale_import_recovery["status"] == "retried_after_refresh"

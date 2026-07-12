@@ -89,7 +89,10 @@ def test_low_confidence_market_env_does_not_reduce_effective_generation_limits()
 
     assert float(cap_factor) == 1.0
     assert float(cfg_out.target_gross_exposure) == float(cfg.exposure_cap)
-    gate = ((diag.get("derived") or {}).get("market_env_behavior_gate") or {})
+    derived = diag.get("derived")
+    assert isinstance(derived, dict)
+    gate = derived.get("market_env_behavior_gate")
+    assert isinstance(gate, dict)
     assert gate == {} or gate.get("allowed") is False
 
 

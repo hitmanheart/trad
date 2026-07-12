@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import Any, TypeGuard, get_type_hints
 
 from tools.diagnostics.build_rl_step_d_candidate_lane_evidence import (
     build_rl_step_d_candidate_lane_evidence,
@@ -26,6 +27,22 @@ from zservices.preflight.rl_step_c_system_review_service import (
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
+
+
+def _json_string_list(parent: Mapping[str, object], key: str) -> list[str]:
+    value = parent[key]
+    assert isinstance(value, list) and all(isinstance(item, str) for item in value)
+    return value
 
 
 def test_path_read_guardrails_contract_is_typed() -> None:
@@ -257,15 +274,17 @@ def test_generate_rl_step_c_system_review_allows_selection_scores_raw_zero_behav
     assert out["ready_for_formal_deletion"] is True
     assert out["blocking_reason"] == "formal_behavior_blocked_but_zero_behavior_cleanup_allowed"
     assert out["blocking_scope"] == "formal_behavior_only"
-    assert "rl_closure_readiness_not_ready" in out["hard_blockers"]
-    assert out["local_shadow"]["status"] == "ready"
-    assert out["local_shadow"]["local_shadow_passed_count"] == 2
-    assert out["system_review_gate"]["profitability_gate_reason"] == "missing_required_weeks_or_data: horizons=[20, 60]"
-    assert out["system_review_gate"]["profitability_gate_core_horizons"] == ["20", "60"]
-    assert out["system_review_gate"]["posterior_reason"] == "too_few_windows_per_trader"
-    assert out["system_review_gate"]["posterior_step_c_review_ready"] is False
-    assert out["system_review_gate"]["posterior_windows_used"] == 0
-    assert out["system_review_gate"]["posterior_traders_ready_count"] == 0
+    assert "rl_closure_readiness_not_ready" in _json_string_list(out, "hard_blockers")
+    local_shadow = _json_object(out, "local_shadow")
+    assert local_shadow["status"] == "ready"
+    assert local_shadow["local_shadow_passed_count"] == 2
+    system_review_gate = _json_object(out, "system_review_gate")
+    assert system_review_gate["profitability_gate_reason"] == "missing_required_weeks_or_data: horizons=[20, 60]"
+    assert system_review_gate["profitability_gate_core_horizons"] == ["20", "60"]
+    assert system_review_gate["posterior_reason"] == "too_few_windows_per_trader"
+    assert system_review_gate["posterior_step_c_review_ready"] is False
+    assert system_review_gate["posterior_windows_used"] == 0
+    assert system_review_gate["posterior_traders_ready_count"] == 0
     assert (runtime_root / "tmp" / "rl_step_c_selection_scores_raw_system_review_last.json").exists()
 
     _write_step_c_smoke_plan(runtime_root, "effective_scores")
@@ -333,8 +352,9 @@ def test_generate_rl_step_c_system_review_accepts_final_only_smoke_plan(tmp_path
         write=False,
     )
 
-    assert out["local_shadow"]["status"] == "ready"
-    assert out["local_shadow"]["local_shadow_passed_count"] == 2
+    local_shadow = _json_object(out, "local_shadow")
+    assert local_shadow["status"] == "ready"
+    assert local_shadow["local_shadow_passed_count"] == 2
 
 
 def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_source_shadow(tmp_path: Path) -> None:
@@ -375,89 +395,101 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     )
 
     assert out["field"] == "effective_scores"
-    assert out["replacement_source_shadow"]["status"] == "ready"
-    assert out["replacement_source_shadow"]["field_under_test"] == "effective_scores"
-    assert out["replacement_source_shadow"]["shadow_lane"] == "effective_scores_rank_based"
-    assert out["replacement_source_shadow"]["replacement_source_ready"] is True
-    assert out["replacement_source_shadow"]["effective_scores_replacement_policy"] == "rank_based_effective_score_v1"
-    assert out["evidence_refs"]["replacement_source_shadow_plan_path"].endswith(
+    replacement_source_shadow = _json_object(out, "replacement_source_shadow")
+    assert replacement_source_shadow["status"] == "ready"
+    assert replacement_source_shadow["field_under_test"] == "effective_scores"
+    assert replacement_source_shadow["shadow_lane"] == "effective_scores_rank_based"
+    assert replacement_source_shadow["replacement_source_ready"] is True
+    assert replacement_source_shadow["effective_scores_replacement_policy"] == "rank_based_effective_score_v1"
+    evidence_refs = _json_object(out, "evidence_refs")
+    replacement_source_shadow_plan_path = evidence_refs["replacement_source_shadow_plan_path"]
+    assert isinstance(replacement_source_shadow_plan_path, str)
+    assert replacement_source_shadow_plan_path.endswith(
         "runtime_data/test/step_c_readout_smoke/effective_scores_rank_based/2026-04-17/trading_plan_final.json"
     )
     assert out["apply_path"] == "bounded_responsibility_transfer"
     assert out["apply_path_status"] == "ready_for_bounded_transfer_review"
     assert out["path_read"] == "bounded_transfer_manual_review_not_deletion"
-    assert "强弱解释供货方" in out["path_human_read"]
-    assert "formal_deletion_allowed" in out["must_not_read_as"]
-    assert "rl_mainline_released" in out["must_not_read_as"]
+    path_human_read = out["path_human_read"]
+    assert isinstance(path_human_read, str) and "强弱解释供货方" in path_human_read
+    assert "formal_deletion_allowed" in _json_string_list(out, "must_not_read_as")
+    assert "rl_mainline_released" in _json_string_list(out, "must_not_read_as")
     assert out["path_blockers"] == []
     assert out["system_review_status"] == "blocked"
     assert out["blocking_reason"] == "formal_behavior_blocked_but_bounded_transfer_review_allowed"
     assert out["formal_behavior_apply_allowed"] is False
     assert out["ready_for_deletion_discussion"] is True
-    bounded_review = out["bounded_transfer_review"]
+    bounded_review = _json_object(out, "bounded_transfer_review")
     assert bounded_review["owner_module"] == "StockSelector effective scoring + RL post-processing diagnostics"
     assert bounded_review["source_of_truth"] == "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
     assert bounded_review["replacement_source"] == "effective_scores_rank_based"
     assert bounded_review["replacement_policy"] == "rank_based_effective_score_v1"
-    assert bounded_review["behavior_delta_scope"]["allowed_changes"] == [
+    behavior_delta_scope = _json_object(bounded_review, "behavior_delta_scope")
+    assert behavior_delta_scope["allowed_changes"] == [
         "confidence",
         "raw_strength",
         "effective_selection_score",
     ]
-    assert "target_position" in bounded_review["behavior_delta_scope"]["forbidden_changes"]
-    assert "no_order_or_position_change" in bounded_review["risk_bounds"]
+    assert "target_position" in _json_string_list(behavior_delta_scope, "forbidden_changes")
+    assert "no_order_or_position_change" in _json_string_list(bounded_review, "risk_bounds")
     assert bounded_review["system_evidence_status"] == "review_ready_but_formal_behavior_blocked"
     assert bounded_review["formal_deletion_allowed"] is False
-    supplier_stability = bounded_review["supplier_stability_review"]
+    supplier_stability = _json_object(bounded_review, "supplier_stability_review")
     assert supplier_stability["status"] == "stable_for_manual_review_not_deletion"
     assert supplier_stability["scope"] == "strength_explanation_supplier_only"
-    assert supplier_stability["main_lane"]["stable_for_supplier_review"] is True
-    assert supplier_stability["replacement_lane"]["shadow_lane"] == "effective_scores_rank_based"
-    assert supplier_stability["replacement_lane"]["replacement_policy"] == "rank_based_effective_score_v1"
-    assert supplier_stability["replacement_lane"]["replacement_policy_matched"] is True
-    assert supplier_stability["replacement_lane"]["stable_for_supplier_review"] is True
+    main_lane = _json_object(supplier_stability, "main_lane")
+    replacement_lane = _json_object(supplier_stability, "replacement_lane")
+    assert main_lane["stable_for_supplier_review"] is True
+    assert replacement_lane["shadow_lane"] == "effective_scores_rank_based"
+    assert replacement_lane["replacement_policy"] == "rank_based_effective_score_v1"
+    assert replacement_lane["replacement_policy_matched"] is True
+    assert replacement_lane["stable_for_supplier_review"] is True
     assert supplier_stability["allowed_difference_scope"] == [
         "confidence",
         "raw_strength",
         "effective_selection_score",
     ]
-    assert "change_orders_or_positions" in supplier_stability["forbidden_unlocks"]
+    assert "change_orders_or_positions" in _json_string_list(supplier_stability, "forbidden_unlocks")
     assert supplier_stability["manual_review_allowed"] is True
     assert supplier_stability["deletion_allowed"] is False
     assert supplier_stability["formal_behavior_apply_allowed"] is False
     assert supplier_stability["next_required_action"] == "manual_review_strength_explanation_supplier_only"
-    candidate_admission = bounded_review["candidate_lane_replay_admission"]
+    candidate_admission = _json_object(bounded_review, "candidate_lane_replay_admission")
     assert candidate_admission["status"] == "ready_for_candidate_lane_replay_design_not_deletion"
     assert candidate_admission["ready_for_replay_admission"] is True
     assert candidate_admission["scope"] == "effective_scores_rank_based_candidate_lane_isolated_replay_only"
-    assert candidate_admission["baseline_lane"]["shadow_lane"] == "effective_scores"
-    assert candidate_admission["candidate_lane"]["shadow_lane"] == "effective_scores_rank_based"
-    assert candidate_admission["candidate_lane"]["replacement_policy"] == "rank_based_effective_score_v1"
+    baseline_lane = _json_object(candidate_admission, "baseline_lane")
+    candidate_lane = _json_object(candidate_admission, "candidate_lane")
+    assert baseline_lane["shadow_lane"] == "effective_scores"
+    assert candidate_lane["shadow_lane"] == "effective_scores_rank_based"
+    assert candidate_lane["replacement_policy"] == "rank_based_effective_score_v1"
     assert candidate_admission["source_of_truth"] == "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
-    assert "row_contract_stable" in candidate_admission["required_stability_checks"]
-    assert "no_active_symbols_for_rl_serving_not_worse" in candidate_admission["required_stability_checks"]
+    assert "row_contract_stable" in _json_string_list(candidate_admission, "required_stability_checks")
+    assert "no_active_symbols_for_rl_serving_not_worse" in _json_string_list(candidate_admission, "required_stability_checks")
     assert candidate_admission["allowed_output_delta_fields"] == [
         "confidence",
         "raw_strength",
         "effective_selection_score",
     ]
-    assert "target_position" in candidate_admission["forbidden_output_delta_fields"]
-    assert "orders" in candidate_admission["forbidden_output_delta_fields"]
-    assert "overwrite_formal_latest" in candidate_admission["forbidden_actions"]
-    assert "delete_effective_scores_runtime_input" in candidate_admission["forbidden_actions"]
-    assert "keep_formal_effective_scores_runtime_input" in candidate_admission["rollback_plan"]
-    assert "formal_deletion" in candidate_admission["does_not_allow"]
-    candidate_evidence = bounded_review["candidate_lane_replay_evidence"]
+    assert "target_position" in _json_string_list(candidate_admission, "forbidden_output_delta_fields")
+    assert "orders" in _json_string_list(candidate_admission, "forbidden_output_delta_fields")
+    assert "overwrite_formal_latest" in _json_string_list(candidate_admission, "forbidden_actions")
+    assert "delete_effective_scores_runtime_input" in _json_string_list(candidate_admission, "forbidden_actions")
+    assert "keep_formal_effective_scores_runtime_input" in _json_string_list(candidate_admission, "rollback_plan")
+    assert "formal_deletion" in _json_string_list(candidate_admission, "does_not_allow")
+    candidate_evidence = _json_object(bounded_review, "candidate_lane_replay_evidence")
     assert candidate_evidence["status"] == "complete_isolated_candidate_lane_evidence_not_deletion"
     assert candidate_evidence["evidence_ready"] is True
     assert candidate_evidence["source_of_truth"] == "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
-    assert candidate_evidence["baseline_lane"]["shadow_lane"] == "effective_scores"
-    assert candidate_evidence["baseline_lane"]["stable_for_replay_evidence"] is True
-    assert candidate_evidence["candidate_lane"]["shadow_lane"] == "effective_scores_rank_based"
-    assert candidate_evidence["candidate_lane"]["replacement_policy"] == "rank_based_effective_score_v1"
-    assert candidate_evidence["candidate_lane"]["stable_for_replay_evidence"] is True
-    assert candidate_evidence["candidate_lane"]["unexpected_difference_symbol_count_total"] == 0
-    historical_replay = candidate_evidence["historical_production_aligned_replay"]
+    baseline_evidence_lane = _json_object(candidate_evidence, "baseline_lane")
+    candidate_evidence_lane = _json_object(candidate_evidence, "candidate_lane")
+    assert baseline_evidence_lane["shadow_lane"] == "effective_scores"
+    assert baseline_evidence_lane["stable_for_replay_evidence"] is True
+    assert candidate_evidence_lane["shadow_lane"] == "effective_scores_rank_based"
+    assert candidate_evidence_lane["replacement_policy"] == "rank_based_effective_score_v1"
+    assert candidate_evidence_lane["stable_for_replay_evidence"] is True
+    assert candidate_evidence_lane["unexpected_difference_symbol_count_total"] == 0
+    historical_replay = _json_object(candidate_evidence, "historical_production_aligned_replay")
     assert historical_replay["status"] == "complete_historical_isolated_replay_not_deletion"
     assert historical_replay["evidence_ready"] is True
     assert historical_replay["trading_days_count"] == 2
@@ -475,19 +507,21 @@ def test_generate_rl_step_c_system_review_attaches_effective_scores_replacement_
     assert historical_replay["days_with_missing_account_snapshot"] == 1
     assert historical_replay["formal_latest_not_overwritten"] is True
     assert historical_replay["orders_positions_reward_observation_action_space_label_unchanged"] is True
-    assert "formal_deletion" in historical_replay["does_not_allow"]
-    assert "formal_latest_not_overwritten" in candidate_evidence["acceptance_checks"]
-    assert "orders_positions_reward_observation_action_space_label_unchanged" in candidate_evidence["acceptance_checks"]
-    assert "overwrite_formal_latest" in candidate_evidence["does_not_allow"]
-    closure_contract = bounded_review["manual_review_closure_contract"]
+    assert "formal_deletion" in _json_string_list(historical_replay, "does_not_allow")
+    assert "formal_latest_not_overwritten" in _json_string_list(candidate_evidence, "acceptance_checks")
+    assert "orders_positions_reward_observation_action_space_label_unchanged" in _json_string_list(candidate_evidence, "acceptance_checks")
+    assert "overwrite_formal_latest" in _json_string_list(candidate_evidence, "does_not_allow")
+    closure_contract = _json_object(bounded_review, "manual_review_closure_contract")
     assert closure_contract["ack_meaning"] == "effective_scores_bounded_transfer_review_closed_not_deletion"
     assert closure_contract["ack_closes_pending_item_only"] is True
-    assert "delete_effective_scores_runtime_input" in closure_contract["ack_does_not_allow"]
-    assert "change_orders_or_positions" in closure_contract["ack_does_not_allow"]
+    assert "delete_effective_scores_runtime_input" in _json_string_list(closure_contract, "ack_does_not_allow")
+    assert "change_orders_or_positions" in _json_string_list(closure_contract, "ack_does_not_allow")
     assert closure_contract["next_allowed_work_after_ack"] == "ranked_symbols_readonly_precondition_recheck_only"
-    assert "effective_scores_replacement_source_shadow_ready" in out["soft_warnings"]
-    assert "effective_scores_explicit_bounded_transfer_contract_ready" in out["soft_warnings"]
-    assert "effective_scores_rank_based" not in out["artifacts"]["last_path"]
+    assert "effective_scores_replacement_source_shadow_ready" in _json_string_list(out, "soft_warnings")
+    assert "effective_scores_explicit_bounded_transfer_contract_ready" in _json_string_list(out, "soft_warnings")
+    artifacts = _json_object(out, "artifacts")
+    last_path = artifacts["last_path"]
+    assert isinstance(last_path, str) and "effective_scores_rank_based" not in last_path
     assert out["ready_for_formal_deletion"] is False
 
     next_candidate = build_rl_step_c_next_apply_candidate_summary({"effective_scores": out})
@@ -1047,24 +1081,23 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert out["apply_path"] == "readonly_or_zero_behavior"
     assert out["apply_path_status"] == "blocked_by_contract_sequence"
     assert out["path_read"] == "readonly_shadow_blocked_no_deletion_no_transfer"
-    assert "不允许删除" in out["path_human_read"]
-    assert "bounded_transfer_review_allowed" in out["must_not_read_as"]
-    assert "rl_mainline_released" in out["must_not_read_as"]
+    path_human_read = out["path_human_read"]
+    assert isinstance(path_human_read, str) and "不允许删除" in path_human_read
+    assert "bounded_transfer_review_allowed" in _json_string_list(out, "must_not_read_as")
+    assert "rl_mainline_released" in _json_string_list(out, "must_not_read_as")
     assert out["path_blockers"] == ["ranked_symbols_requires_explicit_contract_after_selection_scores_raw"]
     assert out["ready_for_formal_deletion"] is False
-    assert "ranked_symbols_is_heavier_than_selection_scores_raw" in out["soft_warnings"]
-    blocking_review = out["ranked_symbols_blocking_review"]
+    assert "ranked_symbols_is_heavier_than_selection_scores_raw" in _json_string_list(out, "soft_warnings")
+    blocking_review = _json_object(out, "ranked_symbols_blocking_review")
     assert blocking_review["status"] == "formal_owner_handoff_applied_keep_field_for_trace"
     assert blocking_review["deletion_allowed"] is False
     assert blocking_review["bounded_transfer_review_allowed"] is True
     assert blocking_review["formal_behavior_apply_allowed"] is False
-    assert "selection_scores_raw_zero_behavior_cleanup_completed" in blocking_review[
-        "required_preconditions_before_next_review"
-    ]
-    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in blocking_review[
-        "required_preconditions_before_next_review"
-    ]
-    closure_precondition = blocking_review["precondition_contracts"]["effective_scores_review_closure"]
+    required_preconditions = _json_string_list(blocking_review, "required_preconditions_before_next_review")
+    assert "selection_scores_raw_zero_behavior_cleanup_completed" in required_preconditions
+    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in required_preconditions
+    precondition_contracts = _json_object(blocking_review, "precondition_contracts")
+    closure_precondition = _json_object(precondition_contracts, "effective_scores_review_closure")
     assert closure_precondition["required_ack_meaning"] == (
         "effective_scores_bounded_transfer_review_closed_not_deletion"
     )
@@ -1072,17 +1105,18 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert closure_precondition["manual_review_acknowledged"] is False
     assert closure_precondition["precondition_status"] == "missing_effective_scores_bounded_transfer_review"
     assert closure_precondition["deletion_allowed_after_closure"] is False
-    recheck = blocking_review["readonly_precondition_recheck"]
+    recheck = _json_object(blocking_review, "readonly_precondition_recheck")
     assert recheck["status"] == "checked"
     assert recheck["effective_scores_closure_visible"] is False
     assert recheck["precondition_recheck_result"] == "pending_or_missing_keep_field"
     assert recheck["ranked_symbols_status_after_recheck"] == (
         "formal_owner_handoff_applied_keep_field_for_trace"
     )
-    assert recheck["effective_scores_review_closure"]["manual_review_acknowledged"] is False
+    effective_scores_review_closure = _json_object(recheck, "effective_scores_review_closure")
+    assert effective_scores_review_closure["manual_review_acknowledged"] is False
     assert recheck["deletion_allowed_after_precondition_recheck"] is False
     assert recheck["next_required_action"] == "cleanup_remaining_ranked_symbols_consumers_before_field_deletion"
-    closure_readout = blocking_review["readonly_closure_readout"]
+    closure_readout = _json_object(blocking_review, "readonly_closure_readout")
     assert closure_readout["status"] == "pending_readonly_closure_keep_blocked"
     assert closure_readout["effective_scores_closure_visible"] is False
     assert closure_readout["candidate_order_integrity_complete"] is True
@@ -1095,8 +1129,8 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert closure_readout["formal_behavior_apply_allowed_after_readonly_closure"] is False
     assert closure_readout["rl_mainline_burden_reduction_done"] is False
     assert closure_readout["next_allowed_work"] == "keep_ranked_symbols_field_retained_until_consumer_cleanup"
-    assert "ranked_symbols_deletion_allowed" in closure_readout["must_not_read_as"]
-    integrity = blocking_review["candidate_order_integrity_review"]
+    assert "ranked_symbols_deletion_allowed" in _json_string_list(closure_readout, "must_not_read_as")
+    integrity = _json_object(blocking_review, "candidate_order_integrity_review")
     assert integrity["status"] == "complete_owner_handoff_integrity_not_deletion"
     assert integrity["scope"] == "ranked_symbols_candidate_order_only"
     assert integrity["expected_replacement_order"] == "effective_scores_then_selection_scores_raw_then_symbol"
@@ -1113,7 +1147,7 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert integrity["bounded_transfer_review_allowed_after_integrity_complete"] is True
     assert integrity["formal_behavior_apply_allowed_after_integrity_complete"] is False
     assert integrity["next_required_action"] == "cleanup_remaining_ranked_symbols_consumers_before_field_deletion"
-    completeness = blocking_review["readonly_evidence_completeness_review"]
+    completeness = _json_object(blocking_review, "readonly_evidence_completeness_review")
     assert completeness["status"] == "complete_readonly_blocking_evidence"
     assert completeness["effective_scores_review_closure_status"] == (
         "missing_effective_scores_bounded_transfer_review"
@@ -1122,16 +1156,17 @@ def test_generate_rl_step_c_system_review_keeps_ranked_symbols_blocked_readonly_
     assert completeness["no_active_symbols_for_rl_serving_status"] == "not_observed_worse"
     assert completeness["forbidden_actions_complete"] is True
     assert completeness["deletion_allowed_after_evidence_complete"] is False
-    safety = blocking_review["final_safety_contract"]
+    safety = _json_object(blocking_review, "final_safety_contract")
     assert safety["status"] == "closed_owner_handoff_keep_field_contract"
     assert safety["evidence_complete_does_not_unlock_deletion"] is True
     assert safety["deletion_allowed"] is False
-    assert "projection_unstable_under_deterministic_shadow_order" in safety["stop_conditions"]
-    assert "attempt_to_delete_ranked_symbols_runtime_input" in safety["stop_conditions"]
-    assert "delete_ranked_symbols_runtime_input" in blocking_review["forbidden_actions"]
-    assert "empty_candidate_pool" in blocking_review["forbidden_actions"]
-    assert "change_reward" in blocking_review["forbidden_actions"]
-    assert blocking_review["shadow_contract"]["replacement_order"] == (
+    assert "projection_unstable_under_deterministic_shadow_order" in _json_string_list(safety, "stop_conditions")
+    assert "attempt_to_delete_ranked_symbols_runtime_input" in _json_string_list(safety, "stop_conditions")
+    assert "delete_ranked_symbols_runtime_input" in _json_string_list(blocking_review, "forbidden_actions")
+    assert "empty_candidate_pool" in _json_string_list(blocking_review, "forbidden_actions")
+    assert "change_reward" in _json_string_list(blocking_review, "forbidden_actions")
+    shadow_contract = _json_object(blocking_review, "shadow_contract")
+    assert shadow_contract["replacement_order"] == (
         "effective_scores_then_selection_scores_raw_then_symbol"
     )
 
@@ -1205,28 +1240,31 @@ def test_generate_rl_step_c_system_review_reads_effective_scores_ack_for_ranked_
         write=False,
     )
 
-    blocking_review = out["ranked_symbols_blocking_review"]
-    closure_precondition = blocking_review["precondition_contracts"]["effective_scores_review_closure"]
+    blocking_review = _json_object(out, "ranked_symbols_blocking_review")
+    precondition_contracts = _json_object(blocking_review, "precondition_contracts")
+    closure_precondition = _json_object(precondition_contracts, "effective_scores_review_closure")
     assert closure_precondition["manual_review_item_id"] == (
         f"rl_step_c_bounded_transfer:effective_scores:{generated_at}"
     )
     assert closure_precondition["manual_review_acknowledged"] is True
     assert closure_precondition["precondition_status"] == "closed_not_deletion"
     assert closure_precondition["deletion_allowed_after_closure"] is False
-    recheck = blocking_review["readonly_precondition_recheck"]
+    recheck = _json_object(blocking_review, "readonly_precondition_recheck")
     assert recheck["effective_scores_closure_visible"] is True
     assert recheck["precondition_recheck_result"] == "closed_not_deletion_owner_handoff_applied_keep_field"
     assert recheck["ranked_symbols_status_after_recheck"] == (
         "formal_owner_handoff_applied_keep_field_for_trace"
     )
-    assert recheck["effective_scores_review_closure"]["status"] == "closed_not_deletion"
-    assert recheck["effective_scores_review_closure"]["manual_review_acknowledged"] is True
+    effective_scores_review_closure = _json_object(recheck, "effective_scores_review_closure")
+    assert effective_scores_review_closure["status"] == "closed_not_deletion"
+    assert effective_scores_review_closure["manual_review_acknowledged"] is True
     assert recheck["deletion_allowed_after_precondition_recheck"] is False
     assert recheck["bounded_transfer_review_allowed_after_precondition_recheck"] is True
     assert recheck["formal_behavior_apply_allowed_after_precondition_recheck"] is False
     assert recheck["next_required_action"] == "cleanup_remaining_ranked_symbols_consumers_before_field_deletion"
-    assert "字段仍不可删除" in recheck["headline"]
-    closure_readout = blocking_review["readonly_closure_readout"]
+    headline = recheck["headline"]
+    assert isinstance(headline, str) and "字段仍不可删除" in headline
+    closure_readout = _json_object(blocking_review, "readonly_closure_readout")
     assert closure_readout["status"] == "complete_readonly_closure_keep_blocked"
     assert closure_readout["effective_scores_closure_visible"] is True
     assert closure_readout["candidate_order_integrity_complete"] is True
@@ -1239,8 +1277,8 @@ def test_generate_rl_step_c_system_review_reads_effective_scores_ack_for_ranked_
     assert closure_readout["formal_behavior_apply_allowed_after_readonly_closure"] is False
     assert closure_readout["rl_mainline_burden_reduction_done"] is False
     assert closure_readout["next_allowed_work"] == "remaining_consumer_cleanup_before_ranked_symbols_field_deletion"
-    assert "rl_mainline_released" in closure_readout["must_not_read_as"]
-    completeness = blocking_review["readonly_evidence_completeness_review"]
+    assert "rl_mainline_released" in _json_string_list(closure_readout, "must_not_read_as")
+    completeness = _json_object(blocking_review, "readonly_evidence_completeness_review")
     assert completeness["effective_scores_review_closure_status"] == "closed_not_deletion"
     assert blocking_review["deletion_allowed"] is False
     assert blocking_review["bounded_transfer_review_allowed"] is True

@@ -99,3 +99,34 @@ def test_backfill_market_breadth_daily_history_skips_existing_day(
     assert payload["summary"]["skipped_existing"] == 1
     assert payload["summary"]["ready"] == 1
     assert calls == ["2026-04-03"]
+
+
+def test_backfill_market_breadth_daily_history_ignores_non_object_artifacts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = importlib.import_module("tools.diagnostics.backfill_market_breadth_daily_history")
+    calendar = tmp_path / "trading_calendar.csv"
+    _write_calendar(calendar)
+
+    def _fake_generate_market_breadth_daily_report(**kwargs: Any) -> dict[str, Any]:
+        return {
+            "status": "ready",
+            "reason": "",
+            "source_trade_date": kwargs["as_of_date"],
+            "no_behavior_change": True,
+            "artifacts": ["not-a-json-object"],
+        }
+
+    monkeypatch.setattr(module, "generate_market_breadth_daily_report", _fake_generate_market_breadth_daily_report)
+    payload = module.backfill_market_breadth_daily_history(
+        start_day="20260401",
+        end_day="20260401",
+        trading_calendar=calendar,
+        output_root=tmp_path / "runtime_data",
+        write=True,
+    )
+
+    results_sample = payload["results_sample"]
+    assert isinstance(results_sample, list)
+    assert results_sample[0]["history_path"] is None

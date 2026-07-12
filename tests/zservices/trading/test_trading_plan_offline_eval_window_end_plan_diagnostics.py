@@ -71,11 +71,15 @@ def test_build_window_end_plan_diagnostics_snapshot_trims_payload(tmp_path: Path
 
     assert snap["facts_only"] is True
     assert snap["complete"] is True
-    row = snap["by_trader"]["default"]
-    diag = row["diagnostics"]
-    assert diag["universe_exclusions"]["excluded_total"] == 2
+    by_trader = _as_dict(snap["by_trader"])
+    row = _as_dict(by_trader["default"])
+    diag = _as_dict(row["diagnostics"])
+    universe_exclusions = _as_dict(diag["universe_exclusions"])
+    assert universe_exclusions["excluded_total"] == 2
     assert "missing_price_preview" not in json.dumps(diag.get("executable_orders") or {})
-    auto = diag["candidate_pool_exclusions"]["auto_exclusions"]["diagnostics"]
+    candidate_pool_exclusions = _as_dict(diag["candidate_pool_exclusions"])
+    auto_exclusions = _as_dict(candidate_pool_exclusions["auto_exclusions"])
+    auto = _as_dict(auto_exclusions["diagnostics"])
     assert "excluded_preview" not in auto
 
 

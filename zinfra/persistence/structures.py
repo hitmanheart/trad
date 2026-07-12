@@ -14,7 +14,7 @@ from typing import Protocol
 import pandas as pd
 
 # 统一异常：Share 层提供零依赖异常类型（避免同名重复定义漂移；不引入 zcore 依赖）
-from share.contracts.trading_signal_contracts import MarketSnapshot
+from share.contracts.trading_signal_contracts import MarketSnapshot, MarketSnapshotValue
 from share.exceptions import InsufficientPositionError
 
 # 先此处直接导入会造成循环依赖:
@@ -40,6 +40,12 @@ def _number_or_none(value: object) -> float | None:
     if isinstance(value, (int, float)):
         return float(value)
     return None
+
+
+def _market_snapshot_value(value: object) -> MarketSnapshotValue:
+    if value is None or isinstance(value, (bool, int, float, str)):
+        return value
+    return str(value)
 
 
 class MarketData:
@@ -107,10 +113,16 @@ class MarketData:
                 except (KeyError, TypeError, ValueError):
                     continue
                 if isinstance(fields, pd.Series):
-                    snapshot[symbol] = {str(k): fields[k] for k in fields.index}
+                    snapshot[symbol] = {
+                        str(key): _market_snapshot_value(fields[key]) for key in fields.index
+                    }
             return snapshot
 
-        return {str(sym): {self.price_field: row[sym]} for sym in self.assets if sym in row.index}
+        return {
+            str(symbol): {self.price_field: _market_snapshot_value(row[symbol])}
+            for symbol in self.assets
+            if symbol in row.index
+        }
 
 
 class Portfolio:

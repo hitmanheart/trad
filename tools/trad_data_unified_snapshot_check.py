@@ -19,6 +19,12 @@ from pathlib import Path
 from zservices.data.trad_data_snapshot_runtime import build_snapshot_status
 
 
+def _dict_or_empty(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
 def _parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser()
     p.add_argument(
@@ -51,8 +57,9 @@ def main() -> int:
         required_end_date=end_iso,
         refresh_reason="manual_snapshot_check",
     )
-    latest_stock = str((((status.get("snapshot") or {}).get("stock_daily") or {}).get("latest_trade_date")) or "")
-    latest_index = str((((status.get("snapshot") or {}).get("index_daily") or {}).get("latest_trade_date")) or "")
+    snapshot = _dict_or_empty(status.get("snapshot"))
+    latest_stock = str(_dict_or_empty(snapshot.get("stock_daily")).get("latest_trade_date") or "")
+    latest_index = str(_dict_or_empty(snapshot.get("index_daily")).get("latest_trade_date") or "")
     if not latest_stock or not latest_index:
         print("snapshot_invalid: latest_trade_date missing in snapshot contents; inspect /app/trad_data/unified")
         return 2

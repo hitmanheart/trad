@@ -21,7 +21,9 @@ def test_get_download_history_returns_error_record_on_failure() -> None:
     assert isinstance(history, list)
     assert len(history) == 1
     assert history[0].get("status") == "error"
-    assert "boom" in (history[0].get("error") or "")
+    error = history[0].get("error") or ""
+    assert isinstance(error, str)
+    assert "boom" in error
 
 
 def test_check_need_initial_download_reports_error_when_ssot_missing(tmp_path: Path) -> None:

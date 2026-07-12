@@ -8,12 +8,23 @@
 
 from __future__ import annotations
 
-from typing import SupportsFloat, SupportsIndex
+from typing import Protocol, SupportsFloat, SupportsIndex, runtime_checkable
 
 CONTINUATION_POLICY_DIAGNOSTIC_KEY = "continuation_policy_v1"
 CONTINUATION_POLICY_LEGACY_DIAGNOSTIC_KEY = "continuation_shadow_v1"
 
 JsonDict = dict[str, object]
+
+
+@runtime_checkable
+class _TradingPolicyParamsLike(Protocol):
+    risk_level: str
+    policy_version: str
+    target_cash_ratio: float
+    max_daily_turnover_buy: float
+    max_daily_turnover_sell: float
+    entry_delta_score: float
+    take_profit_ladder: list[object]
 
 
 def _dict_or_empty(value: object) -> JsonDict:
@@ -178,7 +189,12 @@ def _trading_policy_display_from_diagnostics(diagnostics: JsonDict | None) -> Js
             try:
                 from zui.services.trading_plan_operations import derive_policy_params
 
-                params, _diag, _cfg = derive_policy_params(market_env_evidence=dict(me))
+                derived = derive_policy_params(market_env_evidence=dict(me))
+                if not isinstance(derived, tuple) or len(derived) != 3:
+                    return {"status": "missing", "source": "diagnostics.trading_policy"}
+                params = derived[0]
+                if not isinstance(params, _TradingPolicyParamsLike):
+                    return {"status": "missing", "source": "diagnostics.trading_policy"}
                 rl = str(params.risk_level)
                 rl_map = {
                     "low": "低风险（偏进攻/可更高仓位）",

@@ -7,8 +7,12 @@
 from __future__ import annotations
 
 import inspect
+from datetime import datetime
+
+import pytest
 
 from zservices.governance.health_monitor import HealthMonitorConfig, ServiceHealthMonitor
+from zservices.governance.service_base import ServiceHealthStatus
 from zservices.governance.service_factory import ServiceGovernanceFactory
 
 
@@ -37,3 +41,23 @@ def test_health_monitor_registers_custom_recovery_action() -> None:
     monitor.register_custom_recovery_action("demo", _recover)
 
     assert monitor._custom_recovery_actions["demo"] is _recover  # noqa: SLF001
+
+
+def test_health_monitor_coerces_invalid_dynamic_status_to_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    factory = ServiceGovernanceFactory()
+
+    class _Service:
+        def check_health(self) -> dict[str, object]:
+            return {"status": "unhealthy"}
+
+    monkeypatch.setattr(factory, "get_service", lambda _service_name: _Service())
+    monitor = ServiceHealthMonitor(
+        service_factory=factory,
+        config=HealthMonitorConfig(enable_auto_recovery=False),
+    )
+
+    result = monitor._check_service_health("demo", datetime.now())  # noqa: SLF001
+
+    assert result.status is ServiceHealthStatus.UNKNOWN

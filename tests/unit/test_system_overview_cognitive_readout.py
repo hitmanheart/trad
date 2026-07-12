@@ -6,11 +6,20 @@
 
 from __future__ import annotations
 
+from typing import TypeGuard
+
 from zui.pages.system_overview_page import (
     _build_cognitive_readout_display_blocks,
     _build_cognitive_readout_summary,
     _status_text,
 )
+
+
+def _is_json_rows(value: object) -> TypeGuard[list[dict[str, object]]]:
+    return isinstance(value, list) and all(
+        isinstance(row, dict) and all(isinstance(key, str) for key in row)
+        for row in value
+    )
 
 
 def test_build_cognitive_readout_summary_prefers_existing_warning_and_primary_focus() -> None:
@@ -84,7 +93,9 @@ def test_build_cognitive_readout_summary_prefers_existing_warning_and_primary_fo
     assert out["cloud_primary_cause_code"] == "trade_gate_blocked"
     assert out["rl_attribution_headline"] == "更多 trader 表现出上游选股质量变弱，先回看 ICIR / 因子治理。"
     assert out["rl_attribution_path"] == "runtime_data/rl_attribution_last.json"
-    assert out["warnings"][0]["source_lane"] == "real"
+    warnings = out["warnings"]
+    assert _is_json_rows(warnings)
+    assert warnings[0]["source_lane"] == "real"
     assert str(out["review_memory_path"]).endswith("review_memory_last.json")
     assert str(out["strategy_quality_path"]).endswith("strategy_quality_last.json")
     assert str(out["cloud_review_path"]).endswith("cloud_review_last.json")

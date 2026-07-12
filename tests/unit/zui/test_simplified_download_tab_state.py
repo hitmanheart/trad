@@ -1,3 +1,4 @@
+from typing import TypeGuard
 from unittest.mock import patch
 
 from zui.pages.data_management_page_modules import simplified_download_tab as simplified_download_tab_module
@@ -7,6 +8,10 @@ from zui.pages.data_management_page_modules.simplified_download_tab import (
     _filter_retired_download_summary,
     render_simplified_download_tab,
 )
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
 def test_initial_download_submit_state_locks_when_active_download_exists() -> None:
@@ -102,7 +107,9 @@ def test_filter_retired_download_summary_hides_index_minute_30m_counts() -> None
     assert summary["data_types"] == ["stock", "margin"]
     assert summary["total_rows"] == 2
     assert summary["failed_rows"] == 0
-    assert "index_minute_30m" not in summary["by_type"]
+    by_type = summary["by_type"]
+    assert _is_json_dict(by_type)
+    assert "index_minute_30m" not in by_type
 
 
 def test_render_simplified_download_tab_logs_error_on_recoverable_failure() -> None:

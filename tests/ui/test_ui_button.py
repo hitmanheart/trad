@@ -64,5 +64,7 @@ def test_ui_button_data_operation_request_contract(monkeypatch: pytest.MonkeyPat
     }
     assert result["success"] is True
     assert result["download_needs"] == {"stock": False, "index": False}
-    assert result["summary"]["stock_symbols_count"] == 5
-    assert result["summary"]["index_symbols_count"] == 3
+    summary = result.get("summary")
+    assert isinstance(summary, dict)
+    assert summary.get("stock_symbols_count") == 5
+    assert summary.get("index_symbols_count") == 3

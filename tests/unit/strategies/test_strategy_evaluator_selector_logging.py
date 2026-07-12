@@ -7,8 +7,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from types import SimpleNamespace
-from typing import cast
+from typing import TypeGuard, cast
 
 import pandas as pd
 import pytest
@@ -17,12 +18,28 @@ from share.interfaces import IMarketEnvJudge
 from strategies.strategy_evaluator_selector import StrategySelector
 
 
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_rows(parent: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    value = parent[key]
+    assert isinstance(value, list) and all(_is_json_dict(item) for item in value)
+    return value
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
+
+
 class _EvaluatorStub:
     def evaluate_strategy(
         self,
         strategy_name: str,
         market_data: pd.DataFrame,
-        config: dict[str, object],
+        config: Mapping[str, object],
     ) -> dict[str, object]:
         return {"returns": [0.01, -0.005, 0.02]}
 
@@ -53,7 +70,8 @@ def test_evaluate_strategies_logs_successful_strategy_evaluation(
     out = selector.evaluate_strategies(["alpha"], _build_market_data())
 
     assert out["status"] == "success"
-    assert out["rankings"][0]["strategy_name"] == "alpha"
+    rankings = _json_rows(out, "rankings")
+    assert rankings[0]["strategy_name"] == "alpha"
     assert "开始评估策略: alpha" in caplog.text
 
 
@@ -77,7 +95,7 @@ def test_evaluate_single_strategy_logs_per_strategy_error(
             self,
             strategy_name: str,
             market_data: pd.DataFrame,
-            config: dict[str, object],
+            config: Mapping[str, object],
         ) -> dict[str, object]:
             raise ValueError("boom")
 
@@ -90,7 +108,9 @@ def test_evaluate_single_strategy_logs_per_strategy_error(
     out = selector.evaluate_strategies(["broken"], _build_market_data())
 
     assert out["status"] == "success"
-    assert out["results"]["broken"]["error"] == "boom"
+    results = _json_object(out, "results")
+    broken_result = _json_object(results, "broken")
+    assert broken_result["error"] == "boom"
     assert "评估策略 broken 时发生错误: boom" in caplog.text
 
 

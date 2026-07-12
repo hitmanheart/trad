@@ -15,6 +15,7 @@ from stable_baselines3.common.base_class import BaseAlgorithm
 
 import strategies.ai_traders.ai_base_trader as trader_module
 from share.interfaces import IModelArtifactStore
+from share.interfaces.i_model_artifact_store import ModelArtifactMetadata
 from strategies.ai_traders.ai_base_trader import (
     BaseEnvTrader,
     EvaluationMetrics,
@@ -57,7 +58,7 @@ class _StoreStub(IModelArtifactStore):
     def __init__(self) -> None:
         self.saved: list[dict[str, object]] = []
         self.load_result: object = None
-        self.list_result: list[dict[str, object]] = []
+        self.list_result: list[ModelArtifactMetadata] = []
         self.save_error: Exception | None = None
         self.load_error: Exception | None = None
         self.list_error: Exception | None = None
@@ -80,7 +81,7 @@ class _StoreStub(IModelArtifactStore):
             raise self.load_error
         return self.load_result
 
-    def list_models(self, *, prefix: str | None = None) -> list[dict[str, object]]:
+    def list_models(self, *, prefix: str | None = None) -> list[ModelArtifactMetadata]:
         _ = prefix
         if self.list_error is not None:
             raise self.list_error

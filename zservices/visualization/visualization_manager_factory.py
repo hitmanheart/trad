@@ -356,6 +356,8 @@ def reset_visualization_manager_factory_for_tests() -> None:
 def get_visualization_manager(
     config: Mapping[str, object] | None = None,
     config_manager: object | None = None,
+    *,
+    create_if_not_exists: bool = True,
     **kwargs: object,
 ) -> "VisualizationManager":
     """获取可视化管理器实例
@@ -369,8 +371,9 @@ def get_visualization_manager(
 
     """
     factory = get_visualization_manager_factory()
-    manager = factory.get_instance(
+    manager = factory.get_or_create_instance(
         "default",
+        create_if_not_exists=create_if_not_exists,
         config=config,
         config_manager=config_manager,
         **kwargs,

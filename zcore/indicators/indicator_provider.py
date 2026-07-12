@@ -7,7 +7,7 @@
 import json
 import os
 from collections.abc import Mapping
-from typing import Protocol, cast, runtime_checkable
+from typing import Protocol, runtime_checkable
 
 import pandas as pd
 
@@ -59,11 +59,10 @@ class IndicatorProvider:
             config_dir: 指标配置文件目录
 
         """
-        self._calculator: _ProviderIndicatorCalculator = cast(
-            _ProviderIndicatorCalculator,
+        self._calculator = (
             calculator
             if isinstance(calculator, _ProviderIndicatorCalculator)
-            else TechnicalIndicatorCalculator(),
+            else TechnicalIndicatorCalculator()
         )
         self.config_dir = config_dir
         self._presets: dict[str, JsonRows] = {}

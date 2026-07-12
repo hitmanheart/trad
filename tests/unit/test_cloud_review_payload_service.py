@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator, KeysView
 from pathlib import Path
 from typing import get_type_hints
 
@@ -24,6 +25,56 @@ from zservices.preflight.cloud_review_payload_service import (
     humanize_cloud_review_scene,
     resolve_cloud_review_producer_task_type,
 )
+
+
+class _CheckedJson:
+    """测试侧动态 JSON 的运行时类型边界。"""
+
+    def __init__(self, value: object) -> None:
+        self.value = value
+
+    def __getitem__(self, key: str | int | slice) -> _CheckedJson:
+        if isinstance(key, str):
+            assert isinstance(self.value, dict)
+            assert key in self.value
+            return _CheckedJson(self.value[key])
+        assert isinstance(self.value, list)
+        return _CheckedJson(self.value[key])
+
+    def __contains__(self, item: object) -> bool:
+        assert isinstance(self.value, (dict, list, str))
+        if isinstance(self.value, str):
+            assert isinstance(item, str)
+        return item in self.value
+
+    def __eq__(self, other: object) -> bool:
+        return self.value == (other.value if isinstance(other, _CheckedJson) else other)
+
+    def __bool__(self) -> bool:
+        return bool(self.value)
+
+    def __str__(self) -> str:
+        return str(self.value)
+
+    def __repr__(self) -> str:
+        return repr(self.value)
+
+    def keys(self) -> KeysView[str]:
+        assert isinstance(self.value, dict)
+        assert all(isinstance(key, str) for key in self.value)
+        return self.value.keys()
+
+    def __iter__(self) -> Iterator[_CheckedJson]:
+        assert isinstance(self.value, list)
+        return iter(_CheckedJson(item) for item in self.value)
+
+    def endswith(self, suffix: str) -> bool:
+        assert isinstance(self.value, str)
+        return self.value.endswith(suffix)
+
+    def is_bool(self, expected: bool) -> bool:
+        assert isinstance(self.value, bool)
+        return self.value is expected
 
 
 def test_cloud_review_request_and_scene_metadata_contracts_are_typed() -> None:
@@ -60,8 +111,8 @@ def test_cloud_review_request_and_scene_metadata_contracts_are_typed() -> None:
     assert scene_metadata["review_scene"] == "training_post_eval"
     assert scene_metadata["evidence_level"] == "offline_eval"
     assert scene_metadata["window_type"] == "post_training_eval"
-    assert scene_metadata["scene_context"]["training_review_target"]["source_boundary"] == "formal_training_batch_latest"
-    assert scene_metadata["model_context"]["latest_training_by_trader"] == [{"trader_type": "stable"}]
+    assert _CheckedJson(scene_metadata)["scene_context"]["training_review_target"]["source_boundary"] == "formal_training_batch_latest"
+    assert _CheckedJson(scene_metadata)["model_context"]["latest_training_by_trader"] == [{"trader_type": "stable"}]
 
 
 def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_root(tmp_path: Path) -> None:
@@ -72,15 +123,15 @@ def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_
     seed_default_cloud_review_inputs(input_root)
     write_cloud_review_prompt(prompt_path)
 
-    payload = generate_cloud_review_payload(
+    payload = _CheckedJson(generate_cloud_review_payload(
         input_root=input_root,
         output_root=output_root,
         prompt_path=prompt_path,
         write=True,
-    )
+    ))
 
     assert payload["status"] == "ok"
-    assert payload["read_only"] is True
+    assert payload["read_only"].is_bool(True)
     assert payload["as_of_date"] == "2026-03-28"
     assert payload["review_request"]["evidence_priority"] == ["real", "paper", "backfill", "replay"]
     assert payload["review_request"]["rootcause_order"] == ["formal_evaluation", "cognitive_review"]
@@ -116,12 +167,12 @@ def test_generate_cloud_review_payload_fail_closed_on_missing_required_inputs(tm
     )
     write_cloud_review_prompt(prompt_path)
 
-    payload = generate_cloud_review_payload(
+    payload = _CheckedJson(generate_cloud_review_payload(
         input_root=input_root,
         output_root=output_root,
         prompt_path=prompt_path,
         write=True,
-    )
+    ))
 
     assert payload["status"] == "missing_required_inputs"
     assert payload["missing_required_inputs"] == ["review_memory", "strategy_quality"]
@@ -136,14 +187,14 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     seed_training_post_eval_cloud_review_inputs(input_root)
     write_cloud_review_prompt(prompt_path)
 
-    payload = generate_cloud_review_payload(
+    payload = _CheckedJson(generate_cloud_review_payload(
         input_root=input_root,
         output_root=output_root,
         prompt_path=prompt_path,
         review_scene="training_post_eval",
         producer_task_type="rl_high_budget_training",
         write=True,
-    )
+    ))
 
     assert payload["status"] == "ok"
     assert payload["review_scene"] == "training_post_eval"
@@ -169,7 +220,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["formal_evidence_summary"]["stock_selection_quality"]["by_trader"]["stable"]["20d"] == 0.02
     assert payload["formal_evidence_summary"]["style_fit_shadow_report"]["by_trader"]["stable"]["style_fit_bucket"] == "fit"
     assert payload["formal_evidence_summary"]["held_action_score_report"]["by_trader"]["stable"]["action_hint_counts"]["add_candidate"] == 1
-    assert payload["formal_evidence_summary"]["held_action_score_report"]["formal_use_allowed"] is False
+    assert payload["formal_evidence_summary"]["held_action_score_report"]["formal_use_allowed"].is_bool(False)
     assert payload["formal_input_sources"]["held_action_formal_candidate_evidence"].endswith(
         "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"
     )
@@ -186,17 +237,17 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
         "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json"
     )
     held_candidate = payload["formal_evidence_summary"]["held_action_formal_candidate_evidence"]
-    assert held_candidate["formal_use_allowed"] is False
+    assert held_candidate["formal_use_allowed"].is_bool(False)
     assert held_candidate["same_direction_assist_stage"] == ""
     assert held_candidate["totals"]["held_action_count"] == 5
     assert held_candidate["by_trader"]["stable"]["formal_candidate_allowed_count"] == 1
     assert held_candidate["same_direction_assist_stage_by_trader"] == {}
     assert held_candidate["h2_candidate_by_trader"] == {}
-    assert held_candidate["examples"][0]["same_direction_with_formal_plan"] is True
+    assert held_candidate["examples"][0]["same_direction_with_formal_plan"].is_bool(True)
     assert held_candidate["examples"][0]["score_source_semantics"] == "supervised_shadow_model"
     assert "shadow 模型读板" in str(held_candidate["examples"][0]["score_source_human_read"] or "")
     held_gate = payload["formal_evidence_summary"]["held_action_same_direction_assist_gate"]
-    assert held_gate["formal_apply_candidate_allowed"] is False
+    assert held_gate["formal_apply_candidate_allowed"].is_bool(False)
     assert held_gate["status"] == "blocked_by_structure"
     assert "same_direction_assist_compare_not_passed" in held_gate["system_blockers"]
     assert "profit_path_has_dominant_loss_layers" in held_gate["system_warnings"]
@@ -205,15 +256,15 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert held_compare["blocking_reason"] == "same_direction_assist_apply_candidate_compare_not_run"
     held_apply_request = payload["formal_evidence_summary"]["held_action_same_direction_assist_apply_request"]
     assert held_apply_request["request_status"] == "blocked"
-    assert held_apply_request["formal_apply_candidate_allowed"] is False
-    assert held_apply_request["manual_decision_required"] is False
+    assert held_apply_request["formal_apply_candidate_allowed"].is_bool(False)
+    assert held_apply_request["manual_decision_required"].is_bool(False)
     assert held_apply_request["gate_status"] == "blocked_by_structure"
     assert held_apply_request["next_action"] == "keep_formal_candidate_readonly_disable_apply_candidate"
     assert payload["formal_evidence_summary"]["position_sizing_posterior"]["reason"] == "too_few_windows_per_trader"
     assert payload["formal_evidence_summary"]["position_sizing_posterior"]["min_windows_per_trader"] == 0
     assert payload["formal_evidence_summary"]["position_sizing_posterior"]["insufficient_windows_sample"] == []
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["status"] == "not_ready"
-    assert payload["formal_evidence_summary"]["rl_closure_readiness"]["formal_mainline_change_allowed"] is False
+    assert payload["formal_evidence_summary"]["rl_closure_readiness"]["formal_mainline_change_allowed"].is_bool(False)
     assert (
         payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"][
             "profitability_gate_reason"
@@ -227,9 +278,9 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     overview = payload["formal_evidence_summary"]["responsibility_layers_completion_overview"]
     assert overview["current_phase_closure_status"] == "in_progress"
     assert overview["current_phase_closure_read"] == "not_all_layers_current_phase_complete"
-    assert overview["formal_behavior_change_allowed"] is False
-    assert overview["rl_overall_burden_reduction_claim_allowed"] is False
-    assert overview["step_c_field_matrix"]["new_readboard_added"] is False
+    assert overview["formal_behavior_change_allowed"].is_bool(False)
+    assert overview["rl_overall_burden_reduction_claim_allowed"].is_bool(False)
+    assert overview["step_c_field_matrix"]["new_readboard_added"].is_bool(False)
     assert overview["step_c_field_matrix"]["field_reuse_policy"]["rule"] == (
         "responsibility_handoff_does_not_imply_field_deletion"
     )
@@ -268,13 +319,13 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert strength_review["status"] == "ready_for_manual_review_not_deletion"
     assert strength_review["replacement_source"] == "effective_scores_rank_based"
     assert strength_review["replacement_policy"] == "rank_based_effective_score_v1"
-    assert strength_review["ready_for_formal_deletion"] is False
-    assert strength_review["formal_behavior_apply_allowed"] is False
+    assert strength_review["ready_for_formal_deletion"].is_bool(False)
+    assert strength_review["formal_behavior_apply_allowed"].is_bool(False)
     assert "rl_mainline_released" in strength_review["does_not_claim"]
     closure_readout = strength_review["manual_review_closure_readout"]
     assert closure_readout["status"] == "pending_manual_review"
     assert closure_readout["ack_state_source"] == "runtime_data/manual_review_ack.json"
-    assert closure_readout["formal_deletion_allowed_after_ack"] is False
+    assert closure_readout["formal_deletion_allowed_after_ack"].is_bool(False)
     assert "delete_effective_scores_runtime_input" in closure_readout["does_not_unlock"]
     assert "responsibility_layer_1_capability_handoff" in payload["prompt_bundle"]["user_prompt"]
     assert "strength_explanation_supplier_review" in payload["prompt_bundle"]["user_prompt"]
@@ -283,9 +334,9 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert step_c_review["apply_path_status"] == "ready_for_zero_behavior_cleanup"
     assert step_c_review["path_blockers"] == []
     assert step_c_review["system_review_status"] == "blocked"
-    assert step_c_review["zero_behavior_cleanup_allowed"] is True
+    assert step_c_review["zero_behavior_cleanup_allowed"].is_bool(True)
     assert step_c_review["zero_behavior_cleanup_blockers"] == []
-    assert step_c_review["formal_behavior_apply_allowed"] is False
+    assert step_c_review["formal_behavior_apply_allowed"].is_bool(False)
     assert step_c_review["formal_behavior_blockers"] == ["rl_closure_readiness_not_ready"]
     assert step_c_review["blocking_scope"] == "formal_behavior_only"
     assert step_c_review["local_shadow"]["local_shadow_passed_count"] == 4
@@ -322,7 +373,7 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert effective_review["apply_path"] == "bounded_responsibility_transfer"
     assert effective_review["apply_path_status"] == "ready_for_bounded_transfer_review"
     assert effective_review["bounded_transfer_review"]["replacement_policy"] == "rank_based_effective_score_v1"
-    assert effective_review["bounded_transfer_review"]["formal_deletion_allowed"] is False
+    assert effective_review["bounded_transfer_review"]["formal_deletion_allowed"].is_bool(False)
     assert effective_review["bounded_transfer_review"]["behavior_delta_scope"]["allowed_changes"] == [
         "confidence",
         "raw_strength",
@@ -339,34 +390,34 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert ranked_review["field"] == "ranked_symbols"
     assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
     assert ranked_review["ranked_symbols_blocking_review"]["status"] == "blocked_readonly_shadow_only"
-    assert ranked_review["ranked_symbols_blocking_review"]["deletion_allowed"] is False
+    assert ranked_review["ranked_symbols_blocking_review"]["deletion_allowed"].is_bool(False)
     assert "effective_scores_bounded_transfer_review_closed_not_deletion" in ranked_review[
         "ranked_symbols_blocking_review"
     ]["required_preconditions_before_next_review"]
     assert ranked_review["ranked_symbols_blocking_review"]["precondition_contracts"][
         "effective_scores_review_closure"
-    ]["deletion_allowed_after_closure"] is False
+    ]["deletion_allowed_after_closure"].is_bool(False)
     assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"][
         "no_active_symbols_for_rl_serving_status"
     ] == "not_observed_worse"
     assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"][
         "bounded_transfer_review_allowed_after_evidence_complete"
-    ] is False
+    ].is_bool(False)
     assert ranked_review["ranked_symbols_blocking_review"]["final_safety_contract"][
         "bounded_transfer_review_allowed"
-    ] is False
+    ].is_bool(False)
     assert "projection_unstable_under_deterministic_shadow_order" in ranked_review[
         "ranked_symbols_blocking_review"
     ]["final_safety_contract"]["stop_conditions"]
     assert "empty_candidate_pool" in ranked_review["ranked_symbols_blocking_review"]["forbidden_actions"]
     nested_ranked_review = payload["formal_evidence_summary"]["rl_step_c_system_reviews"]["ranked_symbols"]
     assert nested_ranked_review["system_review_status"] == "blocked"
-    assert nested_ranked_review["ranked_symbols_blocking_review"]["bounded_transfer_review_allowed"] is False
+    assert nested_ranked_review["ranked_symbols_blocking_review"]["bounded_transfer_review_allowed"].is_bool(False)
     assert payload["formal_evidence_summary"]["profit_path"]["dominant_loss_layers"] == [
         "upstream_selection_loss",
         "team_gate_loss",
     ]
-    assert payload["formal_evidence_summary"]["team_gate_context"]["policy_retired"] is True
+    assert payload["formal_evidence_summary"]["team_gate_context"]["policy_retired"].is_bool(True)
     assert payload["formal_evidence_summary"]["team_gate_context"]["environment"] == ""
     assert payload["review_request"]["rootcause_order"][:3] == [
         "formal_evaluation",
@@ -421,13 +472,13 @@ def test_generate_cloud_review_payload_supports_paper_trading_window_scene(tmp_p
     )
     write_cloud_review_prompt(prompt_path)
 
-    payload = generate_cloud_review_payload(
+    payload = _CheckedJson(generate_cloud_review_payload(
         input_root=input_root,
         output_root=output_root,
         prompt_path=prompt_path,
         producer_task_type="paper_trading_window",
         write=True,
-    )
+    ))
 
     assert payload["status"] == "ok"
     assert payload["review_scene"] == "paper_trading_window"
@@ -448,13 +499,13 @@ def test_generate_cloud_review_payload_accepts_manual_compat_producer_as_trainin
     seed_training_post_eval_cloud_review_inputs(input_root)
     write_cloud_review_prompt(prompt_path)
 
-    payload = generate_cloud_review_payload(
+    payload = _CheckedJson(generate_cloud_review_payload(
         input_root=input_root,
         output_root=output_root,
         prompt_path=prompt_path,
         producer_task_type="rl_manual_compat_training",
         write=True,
-    )
+    ))
 
     assert payload["status"] == "ok"
     assert payload["review_scene"] == "training_post_eval"
@@ -515,14 +566,14 @@ def test_generate_cloud_review_payload_training_post_eval_prefers_mainline_batch
         },
     )
 
-    payload = generate_cloud_review_payload(
+    payload = _CheckedJson(generate_cloud_review_payload(
         input_root=input_root,
         output_root=output_root,
         prompt_path=prompt_path,
         review_scene="training_post_eval",
         producer_task_type="training_post_eval",
         write=False,
-    )
+    ))
 
     target = payload["scene_context"]["training_review_target"]
     assert target["source_boundary"] == "formal_training_batch_latest"

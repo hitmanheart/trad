@@ -24,6 +24,16 @@ from zservices.data.stock_behavior_runtime import (
 from zservices.providers.stock_behavior_provider import StockBehaviorProvider
 
 
+def _required_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return value
+
+
+def _required_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
 @pytest.fixture(autouse=True)
 def _stub_stock_behavior_asset_index_refresh(monkeypatch):
     def _fake_refresh(*, daily_path: Path, manifest_path: Path) -> dict:
@@ -81,7 +91,8 @@ def test_stock_behavior_runtime_writes_daily_manifest_and_pointer(tmp_path, monk
     )
     assert out.get("status") == "ready"
     assert out.get("success") is True
-    assert out.get("trad_data_asset_index_refresh", {}).get("upserted_count") == 2
+    asset_index_refresh = _required_dict(out.get("trad_data_asset_index_refresh"))
+    assert asset_index_refresh.get("upserted_count") == 2
 
     pointer = json.loads((pm.get_runtime_dir() / "stock_behavior_last.json").read_text(encoding="utf-8"))
     assert pointer["trade_date"] == "20260311"
@@ -161,7 +172,7 @@ def test_stock_behavior_provider_attachs_features(tmp_path, monkeypatch) -> None
             [10.0 + i * 0.1],
         )
     backfill = backfill_stock_behavior_range(start_date="20260101", end_date="20260311")
-    assert backfill["total_days"] >= 1
+    assert _required_int(backfill["total_days"]) >= 1
 
     provider = StockBehaviorProvider()
     stock_df = pd.DataFrame(
@@ -255,7 +266,7 @@ def test_stock_behavior_range_ready_refreshes_stale_schema_days(tmp_path, monkey
         refresh_reason="unit_test_stale_schema_second",
     )
     assert out_second["success"] is True
-    assert out_second["stale_schema_days"] >= 1
+    assert _required_int(out_second["stale_schema_days"]) >= 1
     refreshed, diag = load_stock_behavior_daily_frame(trade_date="20260303")
     assert diag["status"] == "ready"
     assert "volume_ratio_10d" in refreshed.columns

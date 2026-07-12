@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, TypeAlias
+from typing import Any, TypeAlias, TypeGuard
 
 from tests.zservices.trading.trading_policy_test_helpers import (
     setup_structure_and_breadth_snapshot,
@@ -51,6 +51,24 @@ def _subsection(mapping: object, key: str) -> DiagMap:
     return section if isinstance(section, dict) else {}
 
 
+def _is_json_object(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(item_key, str) for item_key in value)
+
+
+def _json_section(mapping: object, key: str) -> dict[str, object]:
+    if not _is_json_object(mapping):
+        return {}
+    value = mapping.get(key)
+    return value if _is_json_object(value) else {}
+
+
+def _json_string_list(mapping: object, key: str) -> list[str]:
+    if not _is_json_object(mapping):
+        return []
+    value = mapping.get(key)
+    return value if isinstance(value, list) and all(isinstance(item, str) for item in value) else []
+
+
 def _number(value: object, default: float = 0.0) -> float:
     if isinstance(value, str | int | float):
         return float(value)
@@ -78,7 +96,9 @@ def test_evaluate_stop_loss_signal_uses_formal_ladder_threshold() -> None:
     assert out['status'] == 'success'
     assert out['signal'] == 'stop_loss'
     assert out['severity'] == 'mild'
-    assert abs(float(out['sell_fraction']) - (1.0 / 3.0)) < 1e-9
+    sell_fraction = out['sell_fraction']
+    assert isinstance(sell_fraction, (int, float, str))
+    assert abs(float(sell_fraction) - (1.0 / 3.0)) < 1e-9
 
 
 def _held_keep_signal(*, owner_trader: str = 'stable', policy_entry_score: float = 0.70) -> DiagMap:
@@ -2209,10 +2229,10 @@ def test_policy_below_65_confidence_market_env_falls_back_to_medium_risk() -> No
 
     assert params.risk_level == 'medium'
     assert params.target_cash_ratio == 0.20
-    gate = diag.get('market_env_behavior_gate') or {}
+    gate = _json_section(diag, 'market_env_behavior_gate')
     assert gate.get('allowed') is False
     assert gate.get('probability_top2_margin_scope') == 'direction_volatility_axis_combined'
-    axis_read = gate.get('probability_axis_read') or {}
+    axis_read = _json_section(gate, 'probability_axis_read')
     assert axis_read.get('direction_top1') == 'trend_up'
     assert axis_read.get('volatility_top1') == 'high_volatility'
 
@@ -2267,7 +2287,7 @@ def test_policy_prefers_market_regime_4state_over_low_confidence_market_env() ->
     assert params.risk_level == 'low'
     assert params.target_cash_ratio == 0.10
     assert diag.get('risk_level_source') == 'market_regime_4state'
-    regime = diag.get('market_regime_position') or {}
+    regime = _json_section(diag, 'market_regime_position')
     assert regime.get('bucket_4_state') == 'strong'
 
 
@@ -2311,7 +2331,7 @@ def test_policy_keeps_behavior_gate_conservative_default_when_market_regime_4sta
 
     assert params.risk_level == 'medium'
     assert diag.get('risk_level_source') == 'market_env_behavior_gate_conservative_default'
-    gate = diag.get('market_env_behavior_gate') or {}
+    gate = _json_section(diag, 'market_env_behavior_gate')
     assert gate.get('probability_top2_margin_scope') == 'direction_volatility_axis_combined'
 
 
@@ -2409,30 +2429,36 @@ def test_policy_records_market_fact_shadow_advice_without_changing_risk_level() 
     )
 
     assert params.risk_level == 'low'
-    shadow = diag.get('market_fact_shadow_advice') or {}
+    shadow = _json_section(diag, 'market_fact_shadow_advice')
     assert shadow.get('status') == 'ready'
     assert shadow.get('advice_level') == 'risk_reduce_shadow'
     assert shadow.get('used_for_behavior') is False
     assert shadow.get('no_behavior_change') is True
-    assert shadow['shadow_suggestions']['target_cash_ratio_shadow'] == 0.35
-    assert shadow['shadow_suggestions']['max_daily_turnover_buy_shadow'] == 0.10
-    assert shadow['shadow_suggestions']['actions']['reduce_buy_budget_shadow'] is True
-    shadow_v2 = diag.get('market_fact_shadow_advice_v2') or {}
+    shadow_suggestions = _json_section(shadow, 'shadow_suggestions')
+    shadow_actions = _json_section(shadow_suggestions, 'actions')
+    assert shadow_suggestions['target_cash_ratio_shadow'] == 0.35
+    assert shadow_suggestions['max_daily_turnover_buy_shadow'] == 0.10
+    assert shadow_actions['reduce_buy_budget_shadow'] is True
+    shadow_v2 = _json_section(diag, 'market_fact_shadow_advice_v2')
     assert shadow_v2.get('status') == 'ready'
     assert shadow_v2.get('advice_level') == 'risk_reduce_shadow_v2_action'
     assert shadow_v2.get('used_for_behavior') is False
     assert shadow_v2.get('no_behavior_change') is True
-    assert shadow_v2['shadow_suggestions']['target_cash_ratio_shadow'] == params.target_cash_ratio
-    assert shadow_v2['shadow_suggestions']['max_gross_exposure_shadow'] is None
-    assert shadow_v2['shadow_suggestions']['entry_delta_score_add_shadow'] == 0.0
-    assert shadow_v2['shadow_suggestions']['actions']['reduce_buy_budget_shadow'] is True
-    assert shadow_v2['shadow_suggestions']['actions']['cap_total_position_shadow'] is False
-    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    shadow_v2_suggestions = _json_section(shadow_v2, 'shadow_suggestions')
+    shadow_v2_actions = _json_section(shadow_v2_suggestions, 'actions')
+    assert shadow_v2_suggestions['target_cash_ratio_shadow'] == params.target_cash_ratio
+    assert shadow_v2_suggestions['max_gross_exposure_shadow'] is None
+    assert shadow_v2_suggestions['entry_delta_score_add_shadow'] == 0.0
+    assert shadow_v2_actions['reduce_buy_budget_shadow'] is True
+    assert shadow_v2_actions['cap_total_position_shadow'] is False
+    shadow_v3 = _json_section(diag, 'market_fact_attack_quality_shadow_v3')
     assert shadow_v3.get('status') == 'ready'
     assert shadow_v3.get('advice_level') == 'neutral_shadow_v3'
     assert shadow_v3.get('used_for_behavior') is False
     assert shadow_v3.get('no_behavior_change') is True
-    assert shadow_v3['shadow_suggestions']['actions']['reduce_existing_position_shadow'] is False
+    shadow_v3_suggestions = _json_section(shadow_v3, 'shadow_suggestions')
+    shadow_v3_actions = _json_section(shadow_v3_suggestions, 'actions')
+    assert shadow_v3_actions['reduce_existing_position_shadow'] is False
 
 
 def test_policy_market_fact_shadow_v2_demotes_caution_when_long_trend_is_repairing() -> None:
@@ -2479,13 +2505,16 @@ def test_policy_market_fact_shadow_v2_demotes_caution_when_long_trend_is_repairi
         policy_config_override=policy_override,
     )
 
-    shadow = diag.get('market_fact_shadow_advice') or {}
+    shadow = _json_section(diag, 'market_fact_shadow_advice')
     assert shadow.get('advice_level') == 'caution_shadow'
-    shadow_v2 = diag.get('market_fact_shadow_advice_v2') or {}
+    shadow_v2 = _json_section(diag, 'market_fact_shadow_advice_v2')
     assert shadow_v2.get('advice_level') == 'recovery_support_shadow_v2'
-    assert shadow_v2['condition_readout']['repair_guard'] is True
-    assert shadow_v2['shadow_suggestions']['actions']['reduce_buy_budget_shadow'] is False
-    assert shadow_v2['shadow_suggestions']['actions']['cap_total_position_shadow'] is False
+    condition_readout = _json_section(shadow_v2, 'condition_readout')
+    shadow_suggestions = _json_section(shadow_v2, 'shadow_suggestions')
+    shadow_actions = _json_section(shadow_suggestions, 'actions')
+    assert condition_readout['repair_guard'] is True
+    assert shadow_actions['reduce_buy_budget_shadow'] is False
+    assert shadow_actions['cap_total_position_shadow'] is False
 
 
 def test_policy_market_fact_attack_quality_v3_allows_only_shadow_attack_permission() -> None:
@@ -2533,14 +2562,19 @@ def test_policy_market_fact_attack_quality_v3_allows_only_shadow_attack_permissi
     )
 
     assert params.risk_level == 'low'
-    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    shadow_v3 = _json_section(diag, 'market_fact_attack_quality_shadow_v3')
     assert shadow_v3.get('status') == 'ready'
     assert shadow_v3.get('advice_level') == 'attack_support_v3'
-    assert shadow_v3['condition_readout']['attack_support'] is True
-    assert shadow_v3['shadow_suggestions']['actions']['allow_extra_buy_acceleration_shadow'] is True
-    assert shadow_v3['shadow_suggestions']['actions']['release_idle_cash_buffer_shadow'] is True
-    assert shadow_v3['shadow_suggestions']['actions']['reduce_existing_position_shadow'] is False
-    assert shadow_v3['shadow_suggestions']['max_daily_turnover_buy_shadow'] > params.max_daily_turnover_buy
+    condition_readout = _json_section(shadow_v3, 'condition_readout')
+    shadow_suggestions = _json_section(shadow_v3, 'shadow_suggestions')
+    shadow_actions = _json_section(shadow_suggestions, 'actions')
+    assert condition_readout['attack_support'] is True
+    assert shadow_actions['allow_extra_buy_acceleration_shadow'] is True
+    assert shadow_actions['release_idle_cash_buffer_shadow'] is True
+    assert shadow_actions['reduce_existing_position_shadow'] is False
+    max_daily_turnover_buy_shadow = shadow_suggestions['max_daily_turnover_buy_shadow']
+    assert isinstance(max_daily_turnover_buy_shadow, (int, float))
+    assert max_daily_turnover_buy_shadow > params.max_daily_turnover_buy
     assert shadow_v3.get('used_for_behavior') is False
     assert shadow_v3.get('no_behavior_change') is True
 
@@ -2589,12 +2623,15 @@ def test_policy_market_fact_attack_quality_v3_blocks_extra_acceleration_in_weak_
         policy_config_override=policy_override,
     )
 
-    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    shadow_v3 = _json_section(diag, 'market_fact_attack_quality_shadow_v3')
     assert shadow_v3.get('advice_level') == 'weak_no_accelerate_v3'
-    assert shadow_v3['condition_readout']['weak_no_accelerate'] is True
-    assert shadow_v3['shadow_suggestions']['actions']['block_extra_buy_acceleration_shadow'] is True
-    assert shadow_v3['shadow_suggestions']['actions']['allow_extra_buy_acceleration_shadow'] is False
-    assert shadow_v3['shadow_suggestions']['actions']['reduce_existing_position_shadow'] is False
+    condition_readout = _json_section(shadow_v3, 'condition_readout')
+    shadow_suggestions = _json_section(shadow_v3, 'shadow_suggestions')
+    shadow_actions = _json_section(shadow_suggestions, 'actions')
+    assert condition_readout['weak_no_accelerate'] is True
+    assert shadow_actions['block_extra_buy_acceleration_shadow'] is True
+    assert shadow_actions['allow_extra_buy_acceleration_shadow'] is False
+    assert shadow_actions['reduce_existing_position_shadow'] is False
 
 
 def test_policy_market_fact_attack_quality_v3_keeps_extreme_as_probe_or_observe() -> None:
@@ -2641,14 +2678,17 @@ def test_policy_market_fact_attack_quality_v3_keeps_extreme_as_probe_or_observe(
         policy_config_override=policy_override,
     )
 
-    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    shadow_v3 = _json_section(diag, 'market_fact_attack_quality_shadow_v3')
     assert shadow_v3.get('advice_level') == 'extreme_repair_probe_v3'
-    assert shadow_v3['condition_readout']['extreme_repair_probe'] is True
-    assert shadow_v3['condition_readout']['extreme_risk_default_mode'] == 'observe_only_until_repair_evidence'
-    assert shadow_v3['shadow_suggestions']['actions']['probe_extreme_repair_shadow'] is True
-    assert shadow_v3['shadow_suggestions']['actions']['allow_extra_buy_acceleration_shadow'] is False
-    assert shadow_v3['shadow_suggestions']['actions']['reduce_existing_position_shadow'] is False
-    semantics = shadow_v3['shadow_suggestions']['extreme_risk_semantics']
+    condition_readout = _json_section(shadow_v3, 'condition_readout')
+    shadow_suggestions = _json_section(shadow_v3, 'shadow_suggestions')
+    shadow_actions = _json_section(shadow_suggestions, 'actions')
+    assert condition_readout['extreme_repair_probe'] is True
+    assert condition_readout['extreme_risk_default_mode'] == 'observe_only_until_repair_evidence'
+    assert shadow_actions['probe_extreme_repair_shadow'] is True
+    assert shadow_actions['allow_extra_buy_acceleration_shadow'] is False
+    assert shadow_actions['reduce_existing_position_shadow'] is False
+    semantics = _json_section(shadow_suggestions, 'extreme_risk_semantics')
     assert semantics['default_mode'] == 'observe_only'
     assert semantics['formal_buy_acceleration_allowed'] is False
     assert semantics['requires_repair_evidence_for_probe'] is True
@@ -2698,13 +2738,16 @@ def test_policy_extreme_observe_keeps_default_watch_semantics() -> None:
         policy_config_override=policy_override,
     )
 
-    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    shadow_v3 = _json_section(diag, 'market_fact_attack_quality_shadow_v3')
     assert shadow_v3.get('advice_level') == 'extreme_observe_v3'
-    assert shadow_v3['condition_readout']['extreme_observe'] is True
-    assert shadow_v3['condition_readout']['extreme_risk_default_mode'] == 'observe_only_until_repair_evidence'
-    assert shadow_v3['shadow_suggestions']['actions']['probe_extreme_repair_shadow'] is False
-    assert shadow_v3['shadow_suggestions']['actions']['allow_extra_buy_acceleration_shadow'] is False
-    semantics = shadow_v3['shadow_suggestions']['extreme_risk_semantics']
+    condition_readout = _json_section(shadow_v3, 'condition_readout')
+    shadow_suggestions = _json_section(shadow_v3, 'shadow_suggestions')
+    shadow_actions = _json_section(shadow_suggestions, 'actions')
+    assert condition_readout['extreme_observe'] is True
+    assert condition_readout['extreme_risk_default_mode'] == 'observe_only_until_repair_evidence'
+    assert shadow_actions['probe_extreme_repair_shadow'] is False
+    assert shadow_actions['allow_extra_buy_acceleration_shadow'] is False
+    semantics = _json_section(shadow_suggestions, 'extreme_risk_semantics')
     assert semantics['default_mode'] == 'observe_only'
 
 
@@ -2735,16 +2778,16 @@ def test_policy_market_fact_shadow_degrades_when_required_fields_missing() -> No
         policy_config_override=policy_override,
     )
 
-    shadow = diag.get('market_fact_shadow_advice') or {}
+    shadow = _json_section(diag, 'market_fact_shadow_advice')
     assert shadow.get('status') == 'degraded'
     assert shadow.get('reason') == 'required_market_fact_missing'
-    assert 'drawdown_20d' in shadow.get('missing_fields', [])
+    assert 'drawdown_20d' in _json_string_list(shadow, 'missing_fields')
     assert shadow.get('used_for_behavior') is False
-    shadow_v2 = diag.get('market_fact_shadow_advice_v2') or {}
+    shadow_v2 = _json_section(diag, 'market_fact_shadow_advice_v2')
     assert shadow_v2.get('status') == 'degraded'
     assert shadow_v2.get('reason') == 'required_market_fact_missing'
     assert shadow_v2.get('used_for_behavior') is False
-    shadow_v3 = diag.get('market_fact_attack_quality_shadow_v3') or {}
+    shadow_v3 = _json_section(diag, 'market_fact_attack_quality_shadow_v3')
     assert shadow_v3.get('status') == 'degraded'
     assert shadow_v3.get('reason') == 'required_market_fact_missing'
     assert shadow_v3.get('used_for_behavior') is False
@@ -2825,14 +2868,14 @@ def test_policy_records_continuation_policy_v1_without_new_top_level_legacy_shad
         policy_config_override=policy_override,
     )
 
-    assert float(adjusted['AAA']['target_position']) == 0.4
-    assert float(adjusted['BBB']['target_position']) == 0.3
-    assert float(adjusted['CCC']['target_position']) == 0.2
-    policy = diag.get('continuation_policy_v1') or {}
+    assert _number(_json_section(adjusted, 'AAA')['target_position']) == 0.4
+    assert _number(_json_section(adjusted, 'BBB')['target_position']) == 0.3
+    assert _number(_json_section(adjusted, 'CCC')['target_position']) == 0.2
+    policy = _json_section(diag, 'continuation_policy_v1')
     assert 'continuation_shadow_v1' not in diag
     assert policy.get('business_strategy_version') == 'v3.2'
     assert '买入加速重定向到仓位管理' in str(policy.get('business_strategy_definition') or '')
-    compat = policy.get('history_read_compatibility') or {}
+    compat = _json_section(policy, 'history_read_compatibility')
     assert compat.get('legacy_top_level_alias') == 'continuation_shadow_v1'
     assert compat.get('legacy_top_level_alias_new_write_stopped') is True
     assert compat.get('legacy_per_symbol_shadow_fields_retained') is True
@@ -2842,12 +2885,15 @@ def test_policy_records_continuation_policy_v1_without_new_top_level_legacy_shad
     assert policy.get('formal_use_allowed') is False
     assert policy.get('formal_use_scope') == 'diagnostic_only'
     assert policy.get('parameterization_mode') == 'stable_not_market_4state_specific'
-    thresholds = policy.get('thresholds') or {}
-    assert (thresholds.get('strong_confirmed_continuation') or {}).get('breadth_gte') == 0.72
-    assert (thresholds.get('normal_watch_continuation') or {}).get('breadth_gte') == 0.70
-    aaa = (policy.get('per_symbol') or {}).get('AAA', {})
-    bbb = (policy.get('per_symbol') or {}).get('BBB', {})
-    ccc = (policy.get('per_symbol') or {}).get('CCC', {})
+    thresholds = _json_section(policy, 'thresholds')
+    strong_confirmed_continuation = _json_section(thresholds, 'strong_confirmed_continuation')
+    normal_watch_continuation = _json_section(thresholds, 'normal_watch_continuation')
+    assert strong_confirmed_continuation.get('breadth_gte') == 0.72
+    assert normal_watch_continuation.get('breadth_gte') == 0.70
+    per_symbol = _json_section(policy, 'per_symbol')
+    aaa = _json_section(per_symbol, 'AAA')
+    bbb = _json_section(per_symbol, 'BBB')
+    ccc = _json_section(per_symbol, 'CCC')
     assert aaa.get('hold_extension_shadow') is True
     assert aaa.get('take_profit_slowdown_shadow') is True
     assert aaa.get('reduce_slowdown_shadow') is True
@@ -2869,7 +2915,7 @@ def test_policy_records_continuation_policy_v1_without_new_top_level_legacy_shad
     assert ccc.get('continuation_shadow_status') == 'ready'
     assert ccc.get('continuation_shadow_tier') == 'strong_confirmed_continuation'
     assert ccc.get('reduce_slowdown_shadow') is True
-    summary = policy.get('summary') or {}
+    summary = _json_section(policy, 'summary')
     assert summary.get('strong_confirmed_count') == 2
     assert summary.get('candidate_watch_count') == 0
     assert summary.get('reduce_slowdown_count') == 2
@@ -2932,25 +2978,26 @@ def test_policy_records_continuation_policy_v1_candidate_watch_as_diagnostic_onl
         policy_config_override=policy_override,
     )
 
-    assert float(adjusted['AAA']['target_position']) == 0.4
-    shadow = diag.get('continuation_policy_v1') or {}
+    assert _number(_json_section(adjusted, 'AAA')['target_position']) == 0.4
+    shadow = _json_section(diag, 'continuation_policy_v1')
     assert shadow.get('business_strategy_version') == 'v3.2'
-    per_symbol = shadow.get('per_symbol') or {}
-    aaa = per_symbol.get('AAA') or {}
+    per_symbol = _json_section(shadow, 'per_symbol')
+    aaa = _json_section(per_symbol, 'AAA')
     assert aaa.get('hold_extension_shadow') is False
     assert aaa.get('take_profit_slowdown_shadow') is True
     assert aaa.get('reduce_slowdown_shadow') is True
     assert aaa.get('continuation_shadow_status') == 'watch'
     assert aaa.get('continuation_shadow_tier') == 'normal_watch_continuation'
     assert aaa.get('continuation_shadow_tier_label') == 'normal_watch'
-    assert (aaa.get('continuation_shadow_tier_thresholds') or {}).get('breadth_gte') == 0.70
+    continuation_shadow_tier_thresholds = _json_section(aaa, 'continuation_shadow_tier_thresholds')
+    assert continuation_shadow_tier_thresholds.get('breadth_gte') == 0.70
     assert aaa.get('take_profit_slowdown_policy_signal') is True
     assert aaa.get('continuation_policy_status') == 'watch'
     assert aaa.get('continuation_policy_tier') == 'normal_watch_continuation'
     assert aaa.get('formal_behavior_eligible') is False
     assert aaa.get('formal_behavior_scope') == 'diagnostic_only'
     assert aaa.get('candidate_formal_behavior_eligible') is False
-    summary = shadow.get('summary') or {}
+    summary = _json_section(shadow, 'summary')
     assert summary.get('strong_confirmed_count') == 0
     assert summary.get('candidate_watch_count') == 1
     assert summary.get('reduce_slowdown_count') == 1

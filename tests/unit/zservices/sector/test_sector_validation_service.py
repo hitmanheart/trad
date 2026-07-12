@@ -145,8 +145,9 @@ def test_sector_env_validation_marks_proxy_window_as_research_only(monkeypatch) 
     assert "rl_observation_input" in member_must_not_read_as
     assert summary.get("ready_for_governed_reference") is False
     assert summary.get("claim_boundary") == "research_only_member_snapshot_proxy"
-    assert isinstance(out.get("feature_checks"), dict)
-    assert "sector_heat_strength" in out["feature_checks"]
+    feature_checks = out.get("feature_checks")
+    assert isinstance(feature_checks, dict)
+    assert "sector_heat_strength" in feature_checks
     resonance = out.get("resonance_shadow_summary") or {}
     assert isinstance(resonance, dict)
     assert resonance.get("status") == "ready"

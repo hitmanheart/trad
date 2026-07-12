@@ -6,11 +6,17 @@
 
 from __future__ import annotations
 
+from typing import TypeGuard
+
 import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
 class _DummyScheduler(DataUpdateSchedulerTrainingMixin):
@@ -42,5 +48,9 @@ def test_stock_behavior_weekly_prepare_records_asset_index_reconcile(
     ok = _DummyScheduler()._execute_stock_behavior_weekly_prepare(task, "trace1")
 
     assert ok is True
-    assert (task.metadata.get("stock_behavior_weekly_prepare") or {}).get("success") is True
-    assert (task.metadata.get("trad_data_asset_index_reconcile") or {}).get("status") == "ok"
+    stock_behavior_weekly_prepare = task.metadata["stock_behavior_weekly_prepare"]
+    trad_data_asset_index_reconcile = task.metadata["trad_data_asset_index_reconcile"]
+    assert _is_json_dict(stock_behavior_weekly_prepare)
+    assert _is_json_dict(trad_data_asset_index_reconcile)
+    assert stock_behavior_weekly_prepare["success"] is True
+    assert trad_data_asset_index_reconcile["status"] == "ok"

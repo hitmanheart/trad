@@ -27,6 +27,7 @@ from zservices.preflight.import_surface_audit_service import (
 )
 from zservices.preflight.raw_snapshot_coverage_audit_service import (
     OUT_LAST_DEFAULT as RAW_SNAPSHOT_OUT_LAST_DEFAULT,
+    RawSnapshotCoveragePayload,
     generate_raw_snapshot_coverage_audit_report,
 )
 
@@ -80,6 +81,7 @@ __all__ = [
     "IMPORT_SURFACE_AUDIT_OUT_HIST_DIR",
     "IMPORT_SURFACE_AUDIT_OUT_LAST",
     "RAW_SNAPSHOT_OUT_LAST_DEFAULT",
+    "RawSnapshotCoveragePayload",
     "generate_governance_inventory",
     "generate_cache_governance_inventory",
     "generate_formal_fallback_inventory",

@@ -234,7 +234,9 @@ def test_update_metadata_no_data_preserves_existing_symbol_file_metadata(tmp_pat
     assert entry["file_path"] == rel_path
     assert entry["start_date"] == "20260311"
     assert entry["end_date"] == "20260312"
-    assert int(entry["record_count"]) == 2
+    record_count = entry["record_count"]
+    assert isinstance(record_count, (str, int, float))
+    assert int(record_count) == 2
     assert bool(entry["downloaded"]) is True
     assert entry["note"] == "no_data_existing_local_file_preserved"
 
@@ -272,7 +274,11 @@ def test_metadata_manager_update_repairs_legacy_storage_shape(tmp_path: Path) ->
     md = mm._cache[DataType.FUND_DATA.value]
     assert md["storage_mode"] == "date_based"
     assert md["legacy_storage_mode"] == "symbol_based"
-    assert md["date_index"]["20260529"]["downloaded"] is True
+    date_index = md["date_index"]
+    assert isinstance(date_index, dict)
+    date_entry = date_index["20260529"]
+    assert isinstance(date_entry, dict)
+    assert date_entry["downloaded"] is True
 
 
 def test_unified_download_core_metadata_key_coercion() -> None:

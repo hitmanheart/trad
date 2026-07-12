@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -8,6 +9,7 @@ from tools.rl_evaluation_p1_facts import (
     build_cross_seed_consistency,
     build_market_stage_fit_facts,
     build_multi_window_consistency,
+    build_plan_input_consistency_facts,
     build_rl_evaluation_p1_facts,
 )
 
@@ -216,6 +218,30 @@ def test_build_cross_seed_consistency_accepts_completed_status(tmp_path: Path) -
 
     assert out["status"] == "stable"
     assert out["sample_runs"] == 2
+
+
+def test_build_plan_input_consistency_facts_ignores_non_string_stale_traders(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import zservices.trading.trading_plan_offline_evaluation_service as offline_eval
+
+    monkeypatch.setattr(offline_eval, "_list_plan_days", lambda _root: [date(2026, 3, 13)])
+    monkeypatch.setattr(
+        offline_eval,
+        "_build_window_end_plan_input_consistency_snapshot",
+        lambda **_kwargs: {
+            "status": "attention",
+            "by_trader": {"stable": {"status": "attention"}},
+            "stale_traders": ["stable", "", 7, None],
+            "stale_plan_inputs": True,
+        },
+    )
+
+    out = build_plan_input_consistency_facts(trader="stable", plan_root=tmp_path / "plans")
+
+    assert out["stale_traders"] == ["stable"]
+    assert out["stale_plan_inputs"] is True
 
 
 def test_build_rl_evaluation_p1_facts_combines_three_sections(tmp_path: Path, monkeypatch) -> None:

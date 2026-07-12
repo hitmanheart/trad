@@ -12,6 +12,12 @@ from typing import Any, cast
 import pytest
 
 
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
 def test_exit_policy_offline_compare_rejects_formal_trading_plan_root(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -150,9 +156,10 @@ def test_exit_policy_offline_compare_report_contains_usage_contract(
     )
 
     assert out.get("status") == "ok"
-    assert (out.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
+    usage_contract = _require_json_dict(out.get("usage_contract"))
+    assert usage_contract.get("result_usage_scope") == "historical_attribution_only"
     assert (
-        (out.get("usage_contract") or {}).get("current_promote_guidance")
+        usage_contract.get("current_promote_guidance")
         == "not_valid_for_current_promote_without_formal_current_pair"
     )
 

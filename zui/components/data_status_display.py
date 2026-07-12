@@ -17,6 +17,12 @@ from zservices.data.unified_data_status_service import (
 )
 
 
+def _metric_value(value: object) -> int | float | str | None:
+    if value is None or isinstance(value, (int, float, str)):
+        return value
+    return str(value)
+
+
 class DataStatusDisplay:
     """数据状态显示组件
 
@@ -154,13 +160,13 @@ class DataStatusDisplay:
                 with bucket_cols[i]:
                     # 根据缺口天数设置不同的颜色提示
                     if label == "1天":
-                        st.metric(f"🟡 {label}", value, help="轻微缺口，影响较小")
+                        st.metric(f"🟡 {label}", _metric_value(value), help="轻微缺口，影响较小")
                     elif label == "2-5天":
-                        st.metric(f"🟠 {label}", value, help="中等缺口，建议关注")
+                        st.metric(f"🟠 {label}", _metric_value(value), help="中等缺口，建议关注")
                     elif label == "6-20天":
-                        st.metric(f"🔴 {label}", value, help="较大缺口，需要处理")
+                        st.metric(f"🔴 {label}", _metric_value(value), help="较大缺口，需要处理")
                     else:  # >20天
-                        st.metric(f"🆘 {label}", value, help="严重缺口，优先处理")
+                        st.metric(f"🆘 {label}", _metric_value(value), help="严重缺口，优先处理")
 
             # 缺口详情（可选展开）
             if show_gap_details and hasattr(analysis_result, "gaps") and analysis_result.gaps:

@@ -15,7 +15,29 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+
+import pytest
+
+
+def _required_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return value
+
+
+def _required_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _required_dict_rows(value: object) -> list[dict[str, object]]:
+    rows = _required_list(value)
+    assert all(isinstance(row, dict) for row in rows)
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _required_float(value: object) -> float:
+    assert isinstance(value, (int, float))
+    return float(value)
 
 
 class _DummyCfg:
@@ -51,7 +73,7 @@ def test_governed_inverse_vol_blocks_when_volatility_evidence_missing() -> None:
         _apply_inverse_vol_governance_to_signals,
     )
 
-    signals: dict[str, dict[str, Any]] = {
+    signals: dict[str, dict[str, object]] = {
         "AAA": {"target_position": 0.20},
         "BBB": {"target_position": 0.10},
     }
@@ -80,7 +102,7 @@ def test_position_sizer_off_is_noop() -> None:
     )
 
     cfg = _cfg(max_position_size=0.1)
-    signals = {"000001.SZ": {"target_position": 0.1}}
+    signals: dict[str, dict[str, object]] = {"000001.SZ": {"target_position": 0.1}}
     out, diag = _apply_position_sizing_to_signals(
         as_of_date="2026-03-02",
         cfg=cfg,
@@ -100,11 +122,11 @@ def test_position_sizer_kelly_cap_only_caps_high_vol_when_enforce() -> None:
     )
 
     cfg = _cfg(max_position_size=0.1)
-    signals: dict[str, dict[str, Any]] = {
+    signals: dict[str, dict[str, object]] = {
         "AAA": {"target_position": 0.1},
         "BBB": {"target_position": 0.1},
     }
-    vol_evidence = {
+    vol_evidence: dict[str, object] = {
         "status": "success",
         "annualized_volatility_by_symbol": {"AAA": 0.2, "BBB": 0.4},  # median=0.3
     }
@@ -117,12 +139,12 @@ def test_position_sizer_kelly_cap_only_caps_high_vol_when_enforce() -> None:
         apply_mode_requested="enforce",
     )
     # AAA vol below median -> multiplier clipped to 1.0 -> no cap beyond cfg.max_position_size
-    assert abs(out["AAA"]["target_position"] - 0.1) < 1e-9
+    assert abs(_required_float(_required_dict(out["AAA"])["target_position"]) - 0.1) < 1e-9
     # BBB vol above median -> cap to 0.1*(0.3/0.4)=0.075
-    assert abs(out["BBB"]["target_position"] - 0.075) < 1e-9
+    assert abs(_required_float(_required_dict(out["BBB"])["target_position"]) - 0.075) < 1e-9
     assert diag["status"] == "success"
     assert diag["apply_mode_effective"] == "enforce"
-    assert "BBB" in diag["per_symbol"]
+    assert "BBB" in _required_dict(diag["per_symbol"])
 
 
 def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics_only() -> None:
@@ -175,25 +197,28 @@ def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics
         apply_mode_requested="enforce",
     )
 
-    assert abs(float(out["AAA"]["target_position"]) - 0.10) < 1e-9
-    assert out["AAA"]["local_intended_target_position_before_position_sizing"] == signals["AAA"]["local_intended_target_position_before_position_sizing"]
-    assert out["AAA"]["local_urgency_before_rebalance_scheduler"] == signals["AAA"]["local_urgency_before_rebalance_scheduler"]
-    assert out["AAA"]["local_action_intent_before_h3_team_gate_orders"] == signals["AAA"]["local_action_intent_before_h3_team_gate_orders"]
-    assert "trader_intended_target_position" not in out["AAA"]
-    assert "urgency" not in out["AAA"]
-    assert "trader_local_action_intent" not in out["AAA"]
-    assert out["AAA"]["reward"] == signals["AAA"]["reward"]
-    assert out["AAA"]["observation"] == signals["AAA"]["observation"]
-    assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
-    assert out["AAA"]["training_label"] == signals["AAA"]["training_label"]
-    trace = diag["per_symbol"]["AAA"]["learning_intent_successor_candidate_readonly_trace"]
+    out_aaa = _required_dict(out["AAA"])
+    signal_aaa = signals["AAA"]
+    assert abs(_required_float(out_aaa["target_position"]) - 0.10) < 1e-9
+    assert out_aaa["local_intended_target_position_before_position_sizing"] == signal_aaa["local_intended_target_position_before_position_sizing"]
+    assert out_aaa["local_urgency_before_rebalance_scheduler"] == signal_aaa["local_urgency_before_rebalance_scheduler"]
+    assert out_aaa["local_action_intent_before_h3_team_gate_orders"] == signal_aaa["local_action_intent_before_h3_team_gate_orders"]
+    assert "trader_intended_target_position" not in out_aaa
+    assert "urgency" not in out_aaa
+    assert "trader_local_action_intent" not in out_aaa
+    assert out_aaa["reward"] == signal_aaa["reward"]
+    assert out_aaa["observation"] == signal_aaa["observation"]
+    assert out_aaa["action_space"] == signal_aaa["action_space"]
+    assert out_aaa["training_label"] == signal_aaa["training_label"]
+    diag_aaa = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    trace = _required_dict(diag_aaa["learning_intent_successor_candidate_readonly_trace"])
     assert trace["status"] == "readable_not_released"
     assert trace["consumer"] == "position_sizing"
     assert trace["candidate_sample_complete"] is True
     assert trace["candidate_local_intended_target_position_before_position_sizing"] == 0.20
     assert trace["used_for_behavior"] is False
     assert trace["release_allowed_now"] is False
-    shadow_trace = diag["per_symbol"]["AAA"]["learning_intent_independent_producer_shadow_trace"]
+    shadow_trace = _required_dict(diag_aaa["learning_intent_independent_producer_shadow_trace"])
     assert shadow_trace["status"] == "readable_shadow_not_released"
     assert shadow_trace["consumer"] == "position_sizing"
     assert shadow_trace["candidate_local_intended_target_position_before_position_sizing"] == 0.16
@@ -201,15 +226,15 @@ def test_position_sizer_reads_learning_intent_successor_candidate_as_diagnostics
     assert shadow_trace["current_local_urgency_before_rebalance_scheduler"] == 0.8
     assert shadow_trace["used_for_behavior"] is False
     assert shadow_trace["release_allowed_now"] is False
-    shadow_precheck = shadow_trace["behavior_release_precheck"]
+    shadow_precheck = _required_dict(shadow_trace["behavior_release_precheck"])
     assert shadow_precheck["status"] == "blocked_shadow_diff_detected"
     assert shadow_precheck["behavior_source_switch_allowed_now"] is False
-    assert abs(shadow_precheck["target_position_delta_vs_current_local_intent"] + 0.04) < 1e-9
-    assert abs(shadow_precheck["urgency_delta_vs_current_local_intent"] + 0.16) < 1e-9
-    assert abs(shadow_precheck["target_position_delta_vs_current_formal_intent"] + 0.04) < 1e-9
-    assert abs(shadow_precheck["urgency_delta_vs_current_formal_intent"] + 0.16) < 1e-9
-    assert "reward" in shadow_precheck["must_not_change"]
-    assert abs(float(diag["per_symbol"]["AAA"]["final_target_position"]) - 0.10) < 1e-9
+    assert abs(_required_float(shadow_precheck["target_position_delta_vs_current_local_intent"]) + 0.04) < 1e-9
+    assert abs(_required_float(shadow_precheck["urgency_delta_vs_current_local_intent"]) + 0.16) < 1e-9
+    assert abs(_required_float(shadow_precheck["target_position_delta_vs_current_formal_intent"]) + 0.04) < 1e-9
+    assert abs(_required_float(shadow_precheck["urgency_delta_vs_current_formal_intent"]) + 0.16) < 1e-9
+    assert "reward" in _required_list(shadow_precheck["must_not_change"])
+    assert abs(_required_float(diag_aaa["final_target_position"]) - 0.10) < 1e-9
 
 
 def test_position_sizer_learning_intent_guard_uses_policy_original_reference() -> None:
@@ -239,16 +264,16 @@ def test_position_sizer_learning_intent_guard_uses_policy_original_reference() -
         apply_mode_requested="enforce",
     )
 
-    row = diag["per_symbol"]["AAA"]
-    guard = row["learning_intent_governed_apply_guard"]
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    guard = _required_dict(row["learning_intent_governed_apply_guard"])
     assert guard["status"] == "passed"
     assert guard["baseline_source"] == "policy_original_target_position"
-    assert abs(float(guard["baseline_target_position"]) - 0.10) < 1e-9
-    assert abs(float(guard["candidate_target_position_raw"]) - 0.20) < 1e-9
-    assert abs(float(guard["candidate_target_position_after_cap"]) - 0.10) < 1e-9
+    assert abs(_required_float(guard["baseline_target_position"]) - 0.10) < 1e-9
+    assert abs(_required_float(guard["candidate_target_position_raw"]) - 0.20) < 1e-9
+    assert abs(_required_float(guard["candidate_target_position_after_cap"]) - 0.10) < 1e-9
     assert diag["apply_mode_effective"] == "enforce"
-    assert abs(float(out["AAA"]["target_position"]) - 0.03) < 1e-9
-    assert "candidate_target_raise_retired_formal_behavior" in row["reasons"]
+    assert abs(_required_float(_required_dict(out["AAA"])["target_position"]) - 0.03) < 1e-9
+    assert "candidate_target_raise_retired_formal_behavior" in _required_list(row["reasons"])
 
 
 def test_position_sizer_shadow_does_not_change_targets_but_emits_diagnostics() -> None:
@@ -257,8 +282,8 @@ def test_position_sizer_shadow_does_not_change_targets_but_emits_diagnostics() -
     )
 
     cfg = _cfg(max_position_size=0.1)
-    signals = {"BBB": {"target_position": 0.1}}
-    vol_evidence = {
+    signals: dict[str, dict[str, object]] = {"BBB": {"target_position": 0.1}}
+    vol_evidence: dict[str, object] = {
         "status": "success",
         "annualized_volatility_by_symbol": {"BBB": 0.4},
     }
@@ -270,9 +295,9 @@ def test_position_sizer_shadow_does_not_change_targets_but_emits_diagnostics() -
         mode_requested="kelly_cap_only",
         apply_mode_requested="shadow",
     )
-    assert abs(out["BBB"]["target_position"] - 0.1) < 1e-9
+    assert abs(_required_float(_required_dict(out["BBB"])["target_position"]) - 0.1) < 1e-9
     assert diag["apply_mode_effective"] == "shadow"
-    assert "BBB" in diag["per_symbol"]
+    assert "BBB" in _required_dict(diag["per_symbol"])
 
 
 def test_position_sizer_auto_policy_from_future_fail_closed_to_kelly() -> None:
@@ -281,9 +306,9 @@ def test_position_sizer_auto_policy_from_future_fail_closed_to_kelly() -> None:
     )
 
     cfg = _cfg(max_position_size=0.1)
-    signals = {"BBB": {"target_position": 0.1}}
-    vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
-    policy = {
+    signals: dict[str, dict[str, object]] = {"BBB": {"target_position": 0.1}}
+    vol_evidence: dict[str, object] = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
+    policy: dict[str, object] = {
         "status": "ok",
         "inputs": {"max_age_days": 21},
         "evidence": {"window_end_max": "2026-03-02"},
@@ -305,7 +330,7 @@ def test_position_sizer_auto_policy_from_future_fail_closed_to_kelly() -> None:
     assert diag["mode_effective"] == "kelly_cap_only"
     assert diag["status"] == "degraded"
     assert "auto_policy_from_future_default_kelly_cap_only" in str(diag.get("reason") or "")
-    assert abs(out["BBB"]["target_position"] - 0.1) < 1e-9
+    assert abs(_required_float(_required_dict(out["BBB"])["target_position"]) - 0.1) < 1e-9
 
 
 def test_position_sizer_auto_policy_stale_fail_closed_to_kelly() -> None:
@@ -314,9 +339,9 @@ def test_position_sizer_auto_policy_stale_fail_closed_to_kelly() -> None:
     )
 
     cfg = _cfg(max_position_size=0.1)
-    signals = {"BBB": {"target_position": 0.1}}
-    vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
-    policy = {
+    signals: dict[str, dict[str, object]] = {"BBB": {"target_position": 0.1}}
+    vol_evidence: dict[str, object] = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
+    policy: dict[str, object] = {
         "status": "ok",
         "inputs": {"max_age_days": 21},
         "evidence": {"window_end_max": "2026-03-02"},
@@ -336,7 +361,7 @@ def test_position_sizer_auto_policy_stale_fail_closed_to_kelly() -> None:
     assert diag["mode_effective"] == "kelly_cap_only"
     assert diag["status"] == "degraded"
     assert "auto_policy_stale_default_kelly_cap_only" in str(diag.get("reason") or "")
-    assert abs(out["BBB"]["target_position"] - 0.1) < 1e-9
+    assert abs(_required_float(_required_dict(out["BBB"])["target_position"]) - 0.1) < 1e-9
 
 
 def test_position_sizer_auto_policy_not_ready_fail_closed_to_kelly() -> None:
@@ -345,9 +370,9 @@ def test_position_sizer_auto_policy_not_ready_fail_closed_to_kelly() -> None:
     )
 
     cfg = _cfg(max_position_size=0.1)
-    signals = {"BBB": {"target_position": 0.1}}
-    vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
-    policy = {
+    signals: dict[str, dict[str, object]] = {"BBB": {"target_position": 0.1}}
+    vol_evidence: dict[str, object] = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.4}}
+    policy: dict[str, object] = {
         "status": "partial_error",
         "inputs": {"max_age_days": 21},
         "evidence": {"window_end_max": "2026-03-02"},
@@ -367,12 +392,12 @@ def test_position_sizer_auto_policy_not_ready_fail_closed_to_kelly() -> None:
     assert diag["mode_effective"] == "kelly_cap_only"
     assert diag["status"] == "degraded"
     assert "auto_policy_not_ready_default_kelly_cap_only" in str(diag.get("reason") or "")
-    auto_res = diag.get("auto_mode_resolution") or {}
+    auto_res = _required_dict(diag.get("auto_mode_resolution"))
     assert auto_res.get("status") == "degraded"
     assert auto_res.get("selected_mode_by_policy") == "bayes_kelly"
     assert auto_res.get("selected_mode_applied") == "kelly_cap_only"
     assert auto_res.get("policy_ready_for_governed_enforce") is False
-    assert abs(out["BBB"]["target_position"] - 0.1) < 1e-9
+    assert abs(_required_float(_required_dict(out["BBB"])["target_position"]) - 0.1) < 1e-9
 
 
 def test_position_sizer_auto_policy_ready_applies_bayes_kelly_without_touching_rl_fields() -> None:
@@ -384,7 +409,7 @@ def test_position_sizer_auto_policy_ready_applies_bayes_kelly_without_touching_r
         max_position_size=0.4,
         position_sizing_candidate_behavior_allowed_override=True,
     )
-    signals = {
+    signals: dict[str, dict[str, object]] = {
         "AAA": {
             "target_position": 0.10,
             "policy_entry_score": 0.9,
@@ -396,15 +421,15 @@ def test_position_sizer_auto_policy_ready_applies_bayes_kelly_without_touching_r
             "training_label": "rl_label_kept",
         }
     }
-    vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"AAA": 0.3}}
-    policy = {
+    vol_evidence: dict[str, object] = {"status": "success", "annualized_volatility_by_symbol": {"AAA": 0.3}}
+    policy: dict[str, object] = {
         "status": "ok",
         "inputs": {"max_age_days": 21},
         "evidence": {"window_end_max": "2026-03-02"},
         "diagnostics": {"ready_for_governed_enforce": True},
         "decision": {"mode_selected": "bayes_kelly", "reason": "manual_authorized_small_scope"},
     }
-    calibration = {
+    calibration: dict[str, object] = {
         "inputs": {
             "bucket_edges": [0.0, 1.0],
             "window_end_latest": "2026-03-02",
@@ -427,7 +452,7 @@ def test_position_sizer_auto_policy_ready_applies_bayes_kelly_without_touching_r
         },
         "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
     }
-    posterior = {
+    posterior: dict[str, object] = {
         "inputs": {"max_age_days": 21},
         "governed": {
             "window_end_latest": "2026-03-02",
@@ -451,15 +476,16 @@ def test_position_sizer_auto_policy_ready_applies_bayes_kelly_without_touching_r
     assert diag["mode_requested"] == "auto"
     assert diag["mode_effective"] == "bayes_kelly"
     assert diag["apply_mode_effective"] == "enforce"
-    auto_res = diag.get("auto_mode_resolution") or {}
+    auto_res = _required_dict(diag.get("auto_mode_resolution"))
     assert auto_res.get("status") == "success"
     assert auto_res.get("selected_mode_by_policy") == "bayes_kelly"
     assert auto_res.get("selected_mode_applied") == "bayes_kelly"
-    assert abs(float(out["AAA"]["target_position"]) - 0.10) < 1e-9
-    assert out["AAA"]["reward"] == signals["AAA"]["reward"]
-    assert out["AAA"]["observation"] == signals["AAA"]["observation"]
-    assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
-    assert out["AAA"]["training_label"] == signals["AAA"]["training_label"]
+    out_aaa = _required_dict(out["AAA"])
+    assert abs(_required_float(out_aaa["target_position"]) - 0.10) < 1e-9
+    assert out_aaa["reward"] == signals["AAA"]["reward"]
+    assert out_aaa["observation"] == signals["AAA"]["observation"]
+    assert out_aaa["action_space"] == signals["AAA"]["action_space"]
+    assert out_aaa["training_label"] == signals["AAA"]["training_label"]
 
 
 def test_position_sizer_bayes_gate_exposes_calibration_shortage_reason() -> None:
@@ -471,9 +497,9 @@ def test_position_sizer_bayes_gate_exposes_calibration_shortage_reason() -> None
         max_position_size=0.1,
         position_sizing_candidate_behavior_allowed_override=True,
     )
-    signals = {"BBB": {"target_position": 0.08, "trader_weights": {"trend": 1.0}}}
-    vol_evidence = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.2}}
-    calibration = {
+    signals: dict[str, dict[str, object]] = {"BBB": {"target_position": 0.08, "trader_weights": {"trend": 1.0}}}
+    vol_evidence: dict[str, object] = {"status": "success", "annualized_volatility_by_symbol": {"BBB": 0.2}}
+    calibration: dict[str, object] = {
         "diagnostics": {
             "status": "insufficient_calibration_data",
             "reason": "too_few_total_samples",
@@ -483,7 +509,7 @@ def test_position_sizer_bayes_gate_exposes_calibration_shortage_reason() -> None
             "skipped": {"missing_score": 182},
         }
     }
-    posterior = {
+    posterior: dict[str, object] = {
         "diagnostics": {"status": "success", "reason": "ok", "ready_for_governed_enforce": True},
         "governed": {"window_end_latest": "2026-04-03"},
     }
@@ -501,17 +527,17 @@ def test_position_sizer_bayes_gate_exposes_calibration_shortage_reason() -> None
     assert diag["mode_effective"] == "kelly_cap_only"
     assert diag["status"] == "degraded"
     assert "insufficient_calibration_data:too_few_total_samples" in str(diag.get("reason") or "")
-    bayes_gate = diag.get("bayes_gate") or {}
+    bayes_gate = _required_dict(diag.get("bayes_gate"))
     assert bayes_gate.get("status") == "degraded"
     assert bayes_gate.get("selected_mode") == "bayes_kelly"
     assert "insufficient_calibration_data:too_few_total_samples" in str(bayes_gate.get("reason") or "")
-    cal_gate = bayes_gate.get("calibration") or {}
+    cal_gate = _required_dict(bayes_gate.get("calibration"))
     assert cal_gate.get("status") == "insufficient_calibration_data"
     assert cal_gate.get("reason") == "too_few_total_samples"
     assert cal_gate.get("ready_for_governed_enforce") is False
     assert cal_gate.get("samples_by_horizon") == {"5": 112, "20": 79, "60": 0}
-    assert (cal_gate.get("skipped") or {}).get("missing_score") == 182
-    assert abs(out["BBB"]["target_position"] - 0.08) < 1e-9
+    assert _required_dict(cal_gate.get("skipped"))["missing_score"] == 182
+    assert abs(_required_float(_required_dict(out["BBB"])["target_position"]) - 0.08) < 1e-9
 
 
 def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> None:
@@ -520,7 +546,7 @@ def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> Non
     )
 
     # Use team keys to pass scope guard.
-    signals: dict[str, dict[str, Any]] = {
+    signals: dict[str, dict[str, object]] = {
         "AAA": {
             "target_position": 0.10,
             "policy_entry_score": 0.8,
@@ -543,22 +569,24 @@ def test_rebalance_scheduler_enforce_moves_towards_target_with_fraction() -> Non
         max_trade_fraction_per_day=0.5,
     )
     # AAA: buy/increase, urgency=0.8 from formal policy_entry_score, move=0.4 -> 0.04
-    assert abs(out["AAA"]["target_position"] - 0.04) < 1e-9
+    assert abs(_required_float(_required_dict(out["AAA"])["target_position"]) - 0.04) < 1e-9
     # BBB: sell/decrease, urgency=0.5, move=0.25 -> 0.075
-    assert abs(out["BBB"]["target_position"] - 0.075) < 1e-9
+    assert abs(_required_float(_required_dict(out["BBB"])["target_position"]) - 0.075) < 1e-9
     assert diag["status"] == "success"
     assert diag["apply_mode_effective"] == "enforce"
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position"
-    assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "static_urgency_v1_baseline"
-    assert diag["per_symbol"]["AAA"]["policy_entry_strength_read_source"] == "policy_entry_score"
-    assert diag["per_symbol"]["AAA"]["strength_explanation_contract"]["consumer"] == (
+    diag_aaa = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    assert diag_aaa["target_position_source"] == "upstream_final_target_position"
+    assert diag_aaa["local_urgency_source"] == "static_urgency_v1_baseline"
+    assert diag_aaa["policy_entry_strength_read_source"] == "policy_entry_score"
+    strength_contract = _required_dict(diag_aaa["strength_explanation_contract"])
+    assert strength_contract["consumer"] == (
         "rebalance_scheduler_policy_entry_fallback"
     )
-    assert diag["per_symbol"]["AAA"]["strength_explanation_contract"]["status"] == (
+    assert strength_contract["status"] == (
         "owner_source_contract_read_ready"
     )
-    assert abs(diag["per_symbol"]["AAA"]["desired_delta_position"] - 0.10) < 1e-9
-    assert abs(diag["per_symbol"]["AAA"]["desired_delta"] - diag["per_symbol"]["AAA"]["desired_delta_position"]) < 1e-9
+    assert abs(_required_float(diag_aaa["desired_delta_position"]) - 0.10) < 1e-9
+    assert abs(_required_float(diag_aaa["desired_delta"]) - _required_float(diag_aaa["desired_delta_position"])) < 1e-9
 
 
 
@@ -580,11 +608,12 @@ def test_rebalance_scheduler_enforce_bypasses_fraction_for_explicit_sell() -> No
         apply_mode_requested="enforce",
         max_trade_fraction_per_day=0.5,
     )
-    assert abs(out["BBB"]["target_position"] - 0.0) < 1e-12
+    assert abs(_required_float(_required_dict(out["BBB"])["target_position"]) - 0.0) < 1e-12
     assert diag["status"] == "success"
     assert diag["apply_mode_effective"] == "enforce"
-    assert str(diag["per_symbol"]["BBB"]["local_urgency_source"] or "") == "explicit_sell_bypass"
-    assert abs(float(diag["per_symbol"]["BBB"]["scheduled_target_today"]) - 0.0) < 1e-12
+    diag_bbb = _required_dict(_required_dict(diag["per_symbol"])["BBB"])
+    assert str(diag_bbb["local_urgency_source"] or "") == "explicit_sell_bypass"
+    assert abs(_required_float(diag_bbb["scheduled_target_today"]) - 0.0) < 1e-12
 
 
 def test_rebalance_scheduler_blocks_buy_when_policy_entry_score_missing() -> None:
@@ -592,7 +621,7 @@ def test_rebalance_scheduler_blocks_buy_when_policy_entry_score_missing() -> Non
         _apply_rebalance_scheduler_static_urgency_v1,
     )
 
-    signals = {
+    signals: dict[str, dict[str, object]] = {
         "AAA": {
             "target_position": 0.10,
             "confidence": 0.8,
@@ -609,12 +638,12 @@ def test_rebalance_scheduler_blocks_buy_when_policy_entry_score_missing() -> Non
         max_trade_fraction_per_day=0.5,
     )
 
-    row = diag["per_symbol"]["AAA"]
-    assert abs(out["AAA"]["target_position"] - 0.0) < 1e-12
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    assert abs(_required_float(_required_dict(out["AAA"])["target_position"]) - 0.0) < 1e-12
     assert row["local_urgency_source"] == "policy_entry_score_missing_blocked"
     assert row["policy_entry_strength_read_source"] == "policy_entry_score_missing_blocked"
     assert row["blocked_reasons"] == ["policy_entry_score_missing_blocked"]
-    assert "policy_entry_score_missing_blocked" in diag["degradation_events"]
+    assert "policy_entry_score_missing_blocked" in _required_list(diag["degradation_events"])
 
 
 def test_trading_plan_contract_accepts_rebalance_scheduler_canonical_fields() -> None:
@@ -623,7 +652,7 @@ def test_trading_plan_contract_accepts_rebalance_scheduler_canonical_fields() ->
         _apply_rebalance_scheduler_static_urgency_v1,
     )
 
-    signals = {
+    signals: dict[str, dict[str, object]] = {
         "AAA": {"target_position": 0.10, "policy_entry_score": 1.0, "team_score": 1.0},
     }
     _out, diag = _apply_rebalance_scheduler_static_urgency_v1(
@@ -913,7 +942,7 @@ def test_rebalance_scheduler_dispatcher_retired_learned_mode_is_unsupported() ->
         apply_rebalance_scheduler,
     )
 
-    signals = {
+    signals: dict[str, dict[str, object]] = {
         "AAA": {"target_position": 0.10, "policy_entry_score": 1.0, "team_score": 1.0},
     }
     out, diag = apply_rebalance_scheduler(
@@ -971,24 +1000,27 @@ def test_position_sizing_learning_intent_successor_keeps_baseline_target_and_kee
     assert diag["status"] == "success"
     assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "enforce"
-    assert ((diag.get("formal_boundary") or {}).get("target_owner_effective") or "") == "upstream_target_position"
-    assert ((diag.get("formal_boundary") or {}).get("behavior_scope_effective") or "") == (
+    formal_boundary = _required_dict(diag.get("formal_boundary"))
+    assert (formal_boundary.get("target_owner_effective") or "") == "upstream_target_position"
+    assert (formal_boundary.get("behavior_scope_effective") or "") == (
         "cap_shrink_fail_closed_only"
     )
-    assert ((diag.get("formal_boundary") or {}).get("successor_target_candidate_used_for_behavior")) is False
-    assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
-    assert abs(out["AAA"]["local_intended_target_position_before_position_sizing"] - 0.20) < 1e-9
-    assert "trader_intended_target_position" not in out["AAA"]
-    row = diag["per_symbol"]["AAA"]
+    assert formal_boundary.get("successor_target_candidate_used_for_behavior") is False
+    out_aaa = _required_dict(out["AAA"])
+    assert abs(_required_float(out_aaa["target_position"]) - 0.20) < 1e-9
+    assert abs(_required_float(out_aaa["local_intended_target_position_before_position_sizing"]) - 0.20) < 1e-9
+    assert "trader_intended_target_position" not in out_aaa
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
     assert row["behavior_source"] == "learning_intent_successor_v1"
     assert row["formal_target_owner_effective"] == "upstream_target_position"
     assert row["formal_behavior_scope_effective"] == "cap_shrink_fail_closed_only"
     assert row["learning_intent_successor_target_position"] == 0.17
-    assert row["learning_intent_governed_apply_guard"]["status"] == "passed"
-    assert row["learning_intent_governed_apply_guard"]["max_single_target_delta"] == 0.05
-    assert "candidate_target_reduce_retired_formal_behavior" in row["reasons"]
-    assert out["AAA"]["learning_intent_governed_apply_allowed"] is True
-    assert "reward" in row["protected_fields_unchanged"]
+    guard = _required_dict(row["learning_intent_governed_apply_guard"])
+    assert guard["status"] == "passed"
+    assert guard["max_single_target_delta"] == 0.05
+    assert "candidate_target_reduce_retired_formal_behavior" in _required_list(row["reasons"])
+    assert out_aaa["learning_intent_governed_apply_allowed"] is True
+    assert "reward" in _required_list(row["protected_fields_unchanged"])
 
 
 def test_position_sizing_learning_intent_successor_allows_five_pct_delta_but_keeps_baseline_target() -> None:
@@ -1026,17 +1058,18 @@ def test_position_sizing_learning_intent_successor_allows_five_pct_delta_but_kee
         apply_mode_requested="enforce",
     )
 
-    row = diag["per_symbol"]["AAA"]
-    guard = row["learning_intent_governed_apply_guard"]
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    guard = _required_dict(row["learning_intent_governed_apply_guard"])
     assert guard["status"] == "passed"
     assert guard["max_single_target_delta"] == 0.05
-    assert abs(float(out["AAA"]["target_position"]) - 0.20) < 1e-9
-    assert out["AAA"]["learning_intent_governed_apply_allowed"] is True
-    assert "candidate_target_raise_retired_formal_behavior" in row["reasons"]
-    assert out["AAA"]["reward"] == signals["AAA"]["reward"]
-    assert out["AAA"]["observation"] == signals["AAA"]["observation"]
-    assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
-    assert out["AAA"]["training_label"] == signals["AAA"]["training_label"]
+    out_aaa = _required_dict(out["AAA"])
+    assert abs(_required_float(out_aaa["target_position"]) - 0.20) < 1e-9
+    assert out_aaa["learning_intent_governed_apply_allowed"] is True
+    assert "candidate_target_raise_retired_formal_behavior" in _required_list(row["reasons"])
+    assert out_aaa["reward"] == signals["AAA"]["reward"]
+    assert out_aaa["observation"] == signals["AAA"]["observation"]
+    assert out_aaa["action_space"] == signals["AAA"]["action_space"]
+    assert out_aaa["training_label"] == signals["AAA"]["training_label"]
 
 
 def test_position_sizing_learning_intent_successor_no_longer_chains_bayes_kelly_overlay() -> None:
@@ -1113,16 +1146,18 @@ def test_position_sizing_learning_intent_successor_no_longer_chains_bayes_kelly_
 
     assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["cap_method"] == "baseline_target_cap_only_successor_target_diagnostic_only"
-    assert diag["bayes_kelly_overlay"]["status"] == "not_used"
-    assert ((diag.get("formal_boundary") or {}).get("target_owner_effective") or "") == "upstream_target_position"
-    assert ((diag.get("formal_boundary") or {}).get("posterior_scale_up_retired")) is True
-    assert abs(out["AAA"]["target_position"] - 0.15) < 1e-9
-    assert out["AAA"]["reward"] == signals["AAA"]["reward"]
-    assert out["AAA"]["observation"] == signals["AAA"]["observation"]
-    assert out["AAA"]["action_space"] == signals["AAA"]["action_space"]
-    assert out["AAA"]["training_label"] == signals["AAA"]["training_label"]
-    row = diag["per_symbol"]["AAA"]
-    assert "candidate_target_raise_retired_formal_behavior" in row["reasons"]
+    assert _required_dict(diag["bayes_kelly_overlay"])["status"] == "not_used"
+    formal_boundary = _required_dict(diag.get("formal_boundary"))
+    assert (formal_boundary.get("target_owner_effective") or "") == "upstream_target_position"
+    assert formal_boundary.get("posterior_scale_up_retired") is True
+    out_aaa = _required_dict(out["AAA"])
+    assert abs(_required_float(out_aaa["target_position"]) - 0.15) < 1e-9
+    assert out_aaa["reward"] == signals["AAA"]["reward"]
+    assert out_aaa["observation"] == signals["AAA"]["observation"]
+    assert out_aaa["action_space"] == signals["AAA"]["action_space"]
+    assert out_aaa["training_label"] == signals["AAA"]["training_label"]
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    assert "candidate_target_raise_retired_formal_behavior" in _required_list(row["reasons"])
 
 
 def _write_index_daily(path: Path, closes: Sequence[float], *, start_day: str = "2026-01-01") -> None:
@@ -1139,7 +1174,9 @@ def _write_index_daily(path: Path, closes: Sequence[float], *, start_day: str = 
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def test_position_sizing_market_regime_overlay_caps_short_risk_to_20pct(tmp_path, monkeypatch) -> None:
+def test_position_sizing_market_regime_overlay_caps_short_risk_to_20pct(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
 
@@ -1174,19 +1211,22 @@ def test_position_sizing_market_regime_overlay_caps_short_risk_to_20pct(tmp_path
 
     assert diag["status"] == "success"
     assert diag["mode_effective"] == "market_regime_position_overlay_v1"
-    assert diag["market_regime_position_overlay_v1"]["bucket"] == "short_risk"
-    assert diag["market_regime_position_overlay_v1"]["market_index_risk_facts_schema_version"] == "market_index_risk_facts_v1"
-    assert diag["market_regime_position_overlay_v1"]["market_index_risk_facts_no_behavior_change"] is True
-    assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
-    row = diag["per_symbol"]["AAA"]
+    overlay = _required_dict(diag["market_regime_position_overlay_v1"])
+    assert overlay["bucket"] == "short_risk"
+    assert overlay["market_index_risk_facts_schema_version"] == "market_index_risk_facts_v1"
+    assert overlay["market_index_risk_facts_no_behavior_change"] is True
+    assert abs(_required_float(_required_dict(out["AAA"])["target_position"]) - 0.20) < 1e-9
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
     assert row["market_regime_position_cap_4_state"] == 0.20
     assert "market_regime_position_cap" not in row
     assert "market_regime_position_bucket" not in row
-    assert "cap_by_market_regime_position_overlay_v1" in row["reasons"]
-    assert diag["bayes_kelly_overlay"]["research_compare_only"] is True
+    assert "cap_by_market_regime_position_overlay_v1" in _required_list(row["reasons"])
+    assert _required_dict(diag["bayes_kelly_overlay"])["research_compare_only"] is True
 
 
-def test_position_sizing_market_regime_overlay_caps_extreme_risk_to_15pct(tmp_path, monkeypatch) -> None:
+def test_position_sizing_market_regime_overlay_caps_extreme_risk_to_15pct(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
 
@@ -1218,11 +1258,13 @@ def test_position_sizing_market_regime_overlay_caps_extreme_risk_to_15pct(tmp_pa
         apply_mode_requested="enforce",
     )
 
-    assert diag["market_regime_position_overlay_v1"]["bucket"] == "extreme_risk"
-    assert abs(out["AAA"]["target_position"] - 0.15) < 1e-9
+    assert _required_dict(diag["market_regime_position_overlay_v1"])["bucket"] == "extreme_risk"
+    assert abs(_required_float(_required_dict(out["AAA"])["target_position"]) - 0.15) < 1e-9
 
 
-def test_position_sizing_market_regime_overlay_formal_4state_strong_allows_30pct(tmp_path, monkeypatch) -> None:
+def test_position_sizing_market_regime_overlay_formal_4state_strong_allows_30pct(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
 
@@ -1255,24 +1297,27 @@ def test_position_sizing_market_regime_overlay_formal_4state_strong_allows_30pct
         apply_mode_requested="enforce",
     )
 
-    assert diag["market_regime_position_overlay_v1"]["bucket"] == "strong"
-    assert diag["position_cap_4_state_read"]["bucket_4_state"] == "strong"
-    assert diag["position_cap_4_state_read"]["used_for_behavior"] is True
-    assert diag["position_cap_4_state_read"]["cap_if_promoted"] == 0.30
-    assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
-    assert "market_regime_position_bucket" not in diag["per_symbol"]["AAA"]
-    assert "market_regime_position_cap" not in diag["per_symbol"]["AAA"]
-    assert diag["per_symbol"]["AAA"]["market_regime_position_bucket_4_state"] == "strong"
-    assert diag["per_symbol"]["AAA"]["market_regime_position_cap_4_state"] == 0.30
-    assert diag["per_symbol"]["AAA"]["market_regime_position_cap_4_state_used_for_behavior"] is True
-    assert out["AAA"]["market_regime_position_bucket_4_state"] == "strong"
-    assert out["AAA"]["market_regime_position_cap_4_state"] == 0.30
-    assert out["AAA"]["market_regime_position_cap_4_state_used_for_behavior"] is True
-    assert out["AAA"]["position_sizing_behavior_chain"] == "baseline_target_then_market_regime_position_overlay_v1"
+    assert _required_dict(diag["market_regime_position_overlay_v1"])["bucket"] == "strong"
+    cap_read = _required_dict(diag["position_cap_4_state_read"])
+    assert cap_read["bucket_4_state"] == "strong"
+    assert cap_read["used_for_behavior"] is True
+    assert cap_read["cap_if_promoted"] == 0.30
+    out_aaa = _required_dict(out["AAA"])
+    assert abs(_required_float(out_aaa["target_position"]) - 0.20) < 1e-9
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    assert "market_regime_position_bucket" not in row
+    assert "market_regime_position_cap" not in row
+    assert row["market_regime_position_bucket_4_state"] == "strong"
+    assert row["market_regime_position_cap_4_state"] == 0.30
+    assert row["market_regime_position_cap_4_state_used_for_behavior"] is True
+    assert out_aaa["market_regime_position_bucket_4_state"] == "strong"
+    assert out_aaa["market_regime_position_cap_4_state"] == 0.30
+    assert out_aaa["market_regime_position_cap_4_state_used_for_behavior"] is True
+    assert out_aaa["position_sizing_behavior_chain"] == "baseline_target_then_market_regime_position_overlay_v1"
 
 
 def test_position_sizing_market_regime_overlay_4state_candidate_preserves_compat_normal_floor(
-    tmp_path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
@@ -1311,27 +1356,30 @@ def test_position_sizing_market_regime_overlay_4state_candidate_preserves_compat
     )
 
     assert diag["mode_effective"] == "market_regime_position_overlay_4state_candidate_v1"
-    assert diag["market_regime_position_overlay_v1"]["bucket"] == "normal"
-    assert diag["position_cap_4_state_read"]["bucket_4_state"] == "normal"
-    assert diag["position_cap_4_state_read"]["used_for_behavior"] is True
-    assert diag["position_cap_4_state_read"]["cap_if_promoted"] == 0.30
-    assert diag["position_cap_4_state_candidate"]["used_for_behavior"] is True
-    assert diag["position_cap_4_state_candidate"]["cap_if_promoted"] == 0.30
-    assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
-    row = diag["per_symbol"]["AAA"]
+    assert _required_dict(diag["market_regime_position_overlay_v1"])["bucket"] == "normal"
+    cap_read = _required_dict(diag["position_cap_4_state_read"])
+    assert cap_read["bucket_4_state"] == "normal"
+    assert cap_read["used_for_behavior"] is True
+    assert cap_read["cap_if_promoted"] == 0.30
+    candidate = _required_dict(diag["position_cap_4_state_candidate"])
+    assert candidate["used_for_behavior"] is True
+    assert candidate["cap_if_promoted"] == 0.30
+    out_aaa = _required_dict(out["AAA"])
+    assert abs(_required_float(out_aaa["target_position"]) - 0.20) < 1e-9
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
     assert "market_regime_position_bucket" not in row
     assert "market_regime_position_cap" not in row
     assert row["market_regime_position_bucket_4_state"] == "normal"
     assert row["market_regime_position_cap_4_state"] == 0.30
     assert row["market_regime_position_cap_4_state_used_for_behavior"] is True
-    assert "cap_by_market_regime_position_overlay_4state_candidate_v1" not in row["reasons"]
-    assert out["AAA"]["position_sizing_behavior_chain"] == (
+    assert "cap_by_market_regime_position_overlay_4state_candidate_v1" not in _required_list(row["reasons"])
+    assert out_aaa["position_sizing_behavior_chain"] == (
         "baseline_target_then_market_regime_position_overlay_4state_candidate_v1"
     )
 
 
 def test_position_sizing_market_regime_overlay_ssot_default_enforces_with_constructed_signals(
-    tmp_path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from zservices.trading.trading_plan_generation_service import (
         try_build_trading_plan_generation_config_from_ssot,
@@ -1383,19 +1431,22 @@ def test_position_sizing_market_regime_overlay_ssot_default_enforces_with_constr
     assert diag["status"] == "success"
     assert diag["mode_effective"] == "market_regime_position_overlay_v1"
     assert diag["apply_mode_effective"] == "enforce"
-    assert diag["constraints"]["max_position_size"] == 0.30
-    assert diag["market_regime_position_overlay_v1"]["bucket"] == "strong"
-    assert diag["per_symbol"]["AAA"]["market_regime_position_cap_4_state"] == 0.30
-    assert "market_regime_position_cap" not in diag["per_symbol"]["AAA"]
-    assert abs(out["AAA"]["target_position"] - 0.30) < 1e-9
+    assert _required_dict(diag["constraints"])["max_position_size"] == 0.30
+    assert _required_dict(diag["market_regime_position_overlay_v1"])["bucket"] == "strong"
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    assert row["market_regime_position_cap_4_state"] == 0.30
+    assert "market_regime_position_cap" not in row
+    assert abs(_required_float(_required_dict(out["AAA"])["target_position"]) - 0.30) < 1e-9
 
 
-def test_position_sizing_market_regime_overlay_missing_index_degrades_shadow(tmp_path, monkeypatch) -> None:
+def test_position_sizing_market_regime_overlay_missing_index_degrades_shadow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
 
     monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
-    signals = {"AAA": {"target_position": 0.30}}
+    signals: dict[str, dict[str, object]] = {"AAA": {"target_position": 0.30}}
 
     out, diag = m._apply_position_sizing_to_signals(
         as_of_date="2026-01-21",
@@ -1412,13 +1463,15 @@ def test_position_sizing_market_regime_overlay_missing_index_degrades_shadow(tmp
     assert diag["reason"] == "market_regime_index_daily_missing_or_empty"
 
 
-def test_position_sizing_market_regime_overlay_missing_multi_index_degrades_shadow(tmp_path, monkeypatch) -> None:
+def test_position_sizing_market_regime_overlay_missing_multi_index_degrades_shadow(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
 
     monkeypatch.setattr(m, "INDEX_DAILY_DIR", tmp_path)
     _write_index_daily(tmp_path / "399006.SZ_daily.csv", [100.0 + idx for idx in range(80)])
-    signals = {"AAA": {"target_position": 0.30}}
+    signals: dict[str, dict[str, object]] = {"AAA": {"target_position": 0.30}}
 
     out, diag = m._apply_position_sizing_to_signals(
         as_of_date="2026-03-30",
@@ -1433,12 +1486,12 @@ def test_position_sizing_market_regime_overlay_missing_multi_index_degrades_shad
     assert diag["status"] == "degraded"
     assert diag["apply_mode_effective"] == "shadow"
     assert diag["reason"] == "insufficient_multi_index_history"
-    cap_read = diag["position_cap_4_state_read"]
+    cap_read = _required_dict(diag["position_cap_4_state_read"])
     assert cap_read["status"] == "blocked_multi_index_unavailable"
     assert cap_read["bucket_4_state"] == "unknown"
     assert cap_read["cap_if_promoted"] is None
     assert cap_read["used_for_behavior"] is False
-    row = diag["per_symbol"]["AAA"]
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
     assert row["market_regime_position_cap_4_state"] is None
     assert row["market_regime_position_cap_4_state_used_for_behavior"] is False
 
@@ -1476,15 +1529,16 @@ def test_position_sizing_learning_intent_successor_guard_blocks_large_target_del
         apply_mode_requested="enforce",
     )
 
-    row = diag["per_symbol"]["AAA"]
-    guard = row["learning_intent_governed_apply_guard"]
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    guard = _required_dict(row["learning_intent_governed_apply_guard"])
     assert guard["status"] == "blocked"
     assert guard["apply_allowed"] is False
-    assert "single_target_delta_exceeds_guard" in guard["blocked_reasons"]
-    assert abs(out["AAA"]["target_position"] - 0.20) < 1e-9
-    assert out["AAA"]["learning_intent_governed_apply_allowed"] is False
-    assert out["AAA"]["learning_intent_governed_apply_guard_status"] == "blocked"
-    assert "learning_intent_behavior_source" not in out["AAA"]
+    assert "single_target_delta_exceeds_guard" in _required_list(guard["blocked_reasons"])
+    out_aaa = _required_dict(out["AAA"])
+    assert abs(_required_float(out_aaa["target_position"]) - 0.20) < 1e-9
+    assert out_aaa["learning_intent_governed_apply_allowed"] is False
+    assert out_aaa["learning_intent_governed_apply_guard_status"] == "blocked"
+    assert "learning_intent_behavior_source" not in out_aaa
 
 
 def test_position_sizing_learning_intent_successor_relaxes_scoped_new_buy_entry_zero_target() -> None:
@@ -1522,15 +1576,16 @@ def test_position_sizing_learning_intent_successor_relaxes_scoped_new_buy_entry_
         apply_mode_requested="enforce",
     )
 
-    row = diag["per_symbol"]["AAA"]
-    guard = row["learning_intent_governed_apply_guard"]
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    guard = _required_dict(row["learning_intent_governed_apply_guard"])
     assert guard["status"] == "passed"
     assert guard["apply_allowed"] is True
     assert guard["scoped_new_buy_entry_relaxation_applied"] is True
     assert row["scoped_new_buy_entry_guard_relaxation_applied"] is True
-    assert abs(float(out["AAA"]["target_position"]) - 0.0) < 1e-9
-    assert out["AAA"]["learning_intent_governed_apply_allowed"] is True
-    assert "learning_intent_behavior_source" not in out["AAA"]
+    out_aaa = _required_dict(out["AAA"])
+    assert abs(_required_float(out_aaa["target_position"]) - 0.0) < 1e-9
+    assert out_aaa["learning_intent_governed_apply_allowed"] is True
+    assert "learning_intent_behavior_source" not in out_aaa
 
 
 def test_position_sizing_learning_intent_successor_keeps_block_for_weak_scoped_new_buy_entry() -> None:
@@ -1568,14 +1623,14 @@ def test_position_sizing_learning_intent_successor_keeps_block_for_weak_scoped_n
         apply_mode_requested="enforce",
     )
 
-    row = diag["per_symbol"]["AAA"]
-    guard = row["learning_intent_governed_apply_guard"]
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    guard = _required_dict(row["learning_intent_governed_apply_guard"])
     assert guard["status"] == "blocked"
     assert guard["apply_allowed"] is False
     assert guard.get("scoped_new_buy_entry_relaxation_applied") is not True
     assert row["scoped_new_buy_entry_guard_relaxation_applied"] is False
-    assert "single_target_delta_exceeds_guard" in guard["blocked_reasons"]
-    assert abs(float(out["AAA"]["target_position"]) - 0.0) < 1e-9
+    assert "single_target_delta_exceeds_guard" in _required_list(guard["blocked_reasons"])
+    assert abs(_required_float(_required_dict(out["AAA"])["target_position"]) - 0.0) < 1e-9
 
 
 def test_position_sizing_learning_intent_successor_does_not_relax_reduce_path() -> None:
@@ -1613,13 +1668,13 @@ def test_position_sizing_learning_intent_successor_does_not_relax_reduce_path() 
         apply_mode_requested="enforce",
     )
 
-    row = diag["per_symbol"]["AAA"]
-    guard = row["learning_intent_governed_apply_guard"]
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    guard = _required_dict(row["learning_intent_governed_apply_guard"])
     assert guard["status"] == "blocked"
     assert guard["apply_allowed"] is False
     assert row["scoped_new_buy_entry_guard_relaxation_applied"] is False
-    assert "single_target_delta_exceeds_guard" in guard["blocked_reasons"]
-    assert abs(float(out["AAA"]["target_position"]) - 0.0) < 1e-9
+    assert "single_target_delta_exceeds_guard" in _required_list(guard["blocked_reasons"])
+    assert abs(_required_float(_required_dict(out["AAA"])["target_position"]) - 0.0) < 1e-9
 
 
 def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_urgency() -> None:
@@ -1661,15 +1716,17 @@ def test_rebalance_scheduler_learning_intent_successor_enforce_uses_candidate_ur
     assert diag["status"] == "success"
     assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "enforce"
-    assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "learning_intent_successor_v1"
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position"
-    assert abs(diag["per_symbol"]["AAA"]["intended_delta_position"] - 0.16) < 1e-9
-    assert abs(out["AAA"]["target_position"] - 0.0512) < 1e-9
-    assert abs(out["AAA"]["local_urgency_before_rebalance_scheduler"] - 0.64) < 1e-9
-    assert out["AAA"]["local_urgency_source"] == "learning_intent_successor_v1"
-    assert out["AAA"]["local_action_intent_source"] == "learning_intent_successor_v1"
-    assert "urgency" not in out["AAA"]
-    assert "trader_local_action_intent" not in out["AAA"]
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    assert row["local_urgency_source"] == "learning_intent_successor_v1"
+    assert row["target_position_source"] == "upstream_final_target_position"
+    assert abs(_required_float(row["intended_delta_position"]) - 0.16) < 1e-9
+    out_aaa = _required_dict(out["AAA"])
+    assert abs(_required_float(out_aaa["target_position"]) - 0.0512) < 1e-9
+    assert abs(_required_float(out_aaa["local_urgency_before_rebalance_scheduler"]) - 0.64) < 1e-9
+    assert out_aaa["local_urgency_source"] == "learning_intent_successor_v1"
+    assert out_aaa["local_action_intent_source"] == "learning_intent_successor_v1"
+    assert "urgency" not in out_aaa
+    assert "trader_local_action_intent" not in out_aaa
 
 
 def test_rebalance_scheduler_learning_intent_successor_uses_urgency_when_target_guard_blocked() -> None:
@@ -1712,12 +1769,14 @@ def test_rebalance_scheduler_learning_intent_successor_uses_urgency_when_target_
     assert diag["status"] == "success"
     assert diag["reason"] == "ok_urgency_only_after_target_guard_blocked"
     assert diag["apply_mode_effective"] == "enforce"
-    assert "learning_intent_target_guard_blocked_urgency_only" in diag["degradation_events"]
-    assert diag["per_symbol"]["AAA"]["local_urgency_source"] == "learning_intent_successor_v1"
-    assert diag["per_symbol"]["AAA"]["final_target_position"] == 0.20
-    assert diag["per_symbol"]["AAA"]["learning_intent_successor_target_position"] == 0.31
-    assert abs(out["AAA"]["target_position"] - 0.09) < 1e-9
-    assert out["AAA"]["local_urgency_source"] == "learning_intent_successor_v1"
+    assert "learning_intent_target_guard_blocked_urgency_only" in _required_list(diag["degradation_events"])
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    assert row["local_urgency_source"] == "learning_intent_successor_v1"
+    assert row["final_target_position"] == 0.20
+    assert row["learning_intent_successor_target_position"] == 0.31
+    out_aaa = _required_dict(out["AAA"])
+    assert abs(_required_float(out_aaa["target_position"]) - 0.09) < 1e-9
+    assert out_aaa["local_urgency_source"] == "learning_intent_successor_v1"
 
 
 def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None:
@@ -1733,47 +1792,49 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
     assert contract["status"] == "superseded_by_learning_intent_independent_producer_shadow_v1"
     assert contract["release_allowed_now"] is True
     assert contract["current_owner_remains"] == "learning_intent_independent_producer_shadow_v1"
-    independent_gap = contract["independent_producer_gap_review"]
+    independent_gap = _required_dict(contract["independent_producer_gap_review"])
     assert independent_gap["status"] == "independent_producer_available_behavior_source_released"
     assert independent_gap["candidate_is_independent_producer"] is True
     assert independent_gap["current_candidate_source"] == "pre_rl_prediction_context_without_current_rl_intent_fields"
     assert independent_gap["release_decision"] == (
         "release_behavior_source_for_position_sizing_and_rebalance_scheduler_use_local_fields_stop_legacy_fallback"
     )
-    source_plan = contract["minimal_independent_producer_source_plan"]
+    source_plan = _required_dict(contract["minimal_independent_producer_source_plan"])
     assert source_plan["status"] == "behavior_source_successor_released_for_position_sizing_and_rebalance_scheduler"
     assert source_plan["recommended_source"] == (
         "canonical_prediction_adapter_learning_fields_hook_v2_shadow_only"
     )
     assert source_plan["shadow_sample_builder"] == "build_learning_intent_independent_producer_shadow_sample"
-    assert "training_manifest_path" in source_plan["allowed_inputs"]
-    assert "trader_intended_target_position" in source_plan["forbidden_inputs"]
-    assert "orders" in source_plan["forbidden_inputs"]
+    assert "training_manifest_path" in _required_list(source_plan["allowed_inputs"])
+    assert "trader_intended_target_position" in _required_list(source_plan["forbidden_inputs"])
+    assert "orders" in _required_list(source_plan["forbidden_inputs"])
     assert source_plan["release_allowed_now"] is True
-    assert "local_intended_target_position_before_position_sizing" in contract["candidate_may_consume_current_fields"]
-    assert "trader_intended_target_position" in contract["legacy_fields_unsupported_for_formal_readout"]
-    assert "position_sizing_final_target_position" in contract["forbidden_replacement_sources"]
-    assert "scheduled_target_today" in contract["forbidden_replacement_sources"]
-    assert "reward" in contract["protected_fields_unchanged_until_separate_signout"]
-    assert "observation" in contract["protected_fields_unchanged_until_separate_signout"]
-    assert "position_sizing" in contract["required_same_change_consumer_migration"]
-    assert "learned_fields_team_summary" in contract["required_same_change_consumer_migration"]
-    plan = contract["consumer_migration_plan"]
-    assert plan["position_sizing"]["release_required_read"] == (
+    assert "local_intended_target_position_before_position_sizing" in _required_list(contract["candidate_may_consume_current_fields"])
+    assert "trader_intended_target_position" in _required_list(contract["legacy_fields_unsupported_for_formal_readout"])
+    assert "position_sizing_final_target_position" in _required_list(contract["forbidden_replacement_sources"])
+    assert "scheduled_target_today" in _required_list(contract["forbidden_replacement_sources"])
+    assert "reward" in _required_list(contract["protected_fields_unchanged_until_separate_signout"])
+    assert "observation" in _required_list(contract["protected_fields_unchanged_until_separate_signout"])
+    assert "position_sizing" in _required_list(contract["required_same_change_consumer_migration"])
+    assert "learned_fields_team_summary" in _required_list(contract["required_same_change_consumer_migration"])
+    plan = _required_dict(contract["consumer_migration_plan"])
+    position_sizing_plan = _required_dict(plan["position_sizing"])
+    rebalance_plan = _required_dict(plan["rebalance_scheduler"])
+    assert position_sizing_plan["release_required_read"] == (
         "candidate_local_intended_target_position_before_position_sizing"
     )
-    assert "position_sizing_final_target_position" in plan["position_sizing"]["must_not_read_from"]
-    assert plan["rebalance_scheduler"]["release_required_read"] == (
+    assert "position_sizing_final_target_position" in _required_list(position_sizing_plan["must_not_read_from"])
+    assert rebalance_plan["release_required_read"] == (
         "candidate_local_intended_target_position_and_local_urgency_before_scheduler"
     )
-    assert "scheduled_target_today" in plan["rebalance_scheduler"]["must_not_read_from"]
-    assert "policy_entry_score" in plan["policy_entry_context"]["must_not_read_from"]
-    assert "h3_final_held_decision" in plan["held_action_evidence"]["must_not_read_from"]
-    assert "formal_team_weight" in plan["learned_fields_team_summary"]["must_not_read_from"]
-    assert plan["held_action_shadow_training_samples"]["migration_action_before_release"] == (
+    assert "scheduled_target_today" in _required_list(rebalance_plan["must_not_read_from"])
+    assert "policy_entry_score" in _required_list(_required_dict(plan["policy_entry_context"])["must_not_read_from"])
+    assert "h3_final_held_decision" in _required_list(_required_dict(plan["held_action_evidence"])["must_not_read_from"])
+    assert "formal_team_weight" in _required_list(_required_dict(plan["learned_fields_team_summary"])["must_not_read_from"])
+    assert _required_dict(plan["held_action_shadow_training_samples"])["migration_action_before_release"] == (
         "replace_context_source_only_reward_observation_action_space_training_label_unchanged"
     )
-    assert "orders_or_positions" in plan["trading_plan_brief_and_review_case_pack"]["must_not_read_from"]
+    assert "orders_or_positions" in _required_list(_required_dict(plan["trading_plan_brief_and_review_case_pack"])["must_not_read_from"])
     assert contract["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
 
     sample = build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
@@ -1794,17 +1855,19 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
     assert sample["status"] == "local_learning_intent_sample_readout"
     assert sample["release_allowed_now"] is True
     assert sample["candidate_sample_complete"] is True
-    outputs = sample["candidate_outputs"]
+    outputs = _required_dict(sample["candidate_outputs"])
     assert outputs["local_intended_target_position_before_position_sizing"] == 0.18
     assert outputs["local_urgency_before_rebalance_scheduler"] == 0.72
     assert outputs["local_action_intent_before_h3_team_gate_orders"] == "increase"
-    assert "local_intended_target_position_before_position_sizing" in sample["source_fields_used"]
-    assert "local_urgency_before_rebalance_scheduler" in sample["source_fields_used"]
-    assert "trader_intended_target_position" not in sample["source_fields_used"]
-    assert "urgency" not in sample["source_fields_used"]
-    assert "policy_entry_score" in sample["forbidden_sources_not_used"]
-    assert "scheduled_target_today" in sample["forbidden_sources_not_used"]
-    assert "reward" in sample["protected_fields_unchanged"]
+    assert "local_intended_target_position_before_position_sizing" in _required_list(sample["source_fields_used"])
+    source_fields_used = _required_list(sample["source_fields_used"])
+    assert "local_urgency_before_rebalance_scheduler" in source_fields_used
+    assert "trader_intended_target_position" not in source_fields_used
+    assert "urgency" not in source_fields_used
+    forbidden_sources_not_used = _required_list(sample["forbidden_sources_not_used"])
+    assert "policy_entry_score" in forbidden_sources_not_used
+    assert "scheduled_target_today" in forbidden_sources_not_used
+    assert "reward" in _required_list(sample["protected_fields_unchanged"])
     assert sample["safe_action_now"] == "keep_rl_outputs_do_not_delete_or_rename"
 
     independent_sample = build_learning_intent_independent_producer_shadow_sample(
@@ -1820,11 +1883,11 @@ def test_rebalance_scheduler_intent_adapter_contract_is_candidate_only() -> None
     assert independent_sample["candidate_sample_complete"] is True
     assert independent_sample["release_allowed_now"] is False
     assert independent_sample["used_for_behavior"] is False
-    independent_outputs = independent_sample["candidate_outputs"]
+    independent_outputs = _required_dict(independent_sample["candidate_outputs"])
     assert independent_outputs["local_intended_target_position_before_position_sizing"] == 0.16
     assert independent_outputs["local_urgency_before_rebalance_scheduler"] == 0.64
     assert independent_outputs["local_action_intent_before_h3_team_gate_orders"] == "increase"
-    assert "training_manifest_path" in independent_sample["allowed_sources_used"]
+    assert "training_manifest_path" in _required_list(independent_sample["allowed_sources_used"])
     assert independent_sample["forbidden_sources_used"] == []
     assert independent_sample["forbidden_sources_present"] == []
     assert independent_sample["trader_style_profile_applied"] is False
@@ -1835,7 +1898,7 @@ def test_learning_intent_independent_producer_applies_trader_style_profile() -> 
         build_learning_intent_independent_producer_shadow_sample,
     )
 
-    outputs_by_trader = {}
+    outputs_by_trader: dict[str, dict[str, object]] = {}
     for trader_type in ["stable", "trend", "opportunistic", "explorer"]:
         sample = build_learning_intent_independent_producer_shadow_sample(
             source={
@@ -1853,10 +1916,10 @@ def test_learning_intent_independent_producer_applies_trader_style_profile() -> 
         assert sample["trader_style_target_profile_retired"] is True
         assert sample["trader_style_target_profile_applied"] is False
         assert sample["trader_style_urgency_profile_applied"] is True
-        assert sample["trader_style_profile"]["trader_type"] == trader_type
+        assert _required_dict(sample["trader_style_profile"])["trader_type"] == trader_type
         assert sample["trader_style_profile_source"] == "owner_trader"
         assert sample["forbidden_sources_used"] == []
-        outputs_by_trader[trader_type] = sample["candidate_outputs"]
+        outputs_by_trader[trader_type] = _required_dict(sample["candidate_outputs"])
 
     assert outputs_by_trader["stable"]["local_intended_target_position_before_position_sizing"] == 0.16
     assert outputs_by_trader["stable"]["local_urgency_before_rebalance_scheduler"] == 0.544
@@ -1878,7 +1941,7 @@ def test_rebalance_scheduler_not_team_plan_is_disabled() -> None:
     )
 
     # No team_score/score_by_trader -> treated as non-team plan.
-    signals = {"AAA": {"target_position": 0.10, "policy_entry_score": 1.0}}
+    signals: dict[str, dict[str, object]] = {"AAA": {"target_position": 0.10, "policy_entry_score": 1.0}}
     out, diag = _apply_rebalance_scheduler_static_urgency_v1(
         as_of_date="2026-03-02",
         signals=signals,
@@ -1919,10 +1982,11 @@ def test_rebalance_scheduler_successor_reduce_signal_without_local_intent_degrad
     assert diag["status"] == "blocked"
     assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "shadow"
-    assert "missing_learning_intent_successor_urgency" in diag["degradation_events"]
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position"
-    assert "legacy_trader_intended_target_position" not in diag["per_symbol"]["AAA"]
-    assert diag["per_symbol"]["AAA"]["intended_delta_position"] is None
+    assert "missing_learning_intent_successor_urgency" in _required_list(diag["degradation_events"])
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    assert row["target_position_source"] == "upstream_final_target_position"
+    assert "legacy_trader_intended_target_position" not in row
+    assert row["intended_delta_position"] is None
 
 
 def test_rebalance_scheduler_successor_sell_to_zero_without_local_intent_degrades() -> None:
@@ -1952,7 +2016,8 @@ def test_rebalance_scheduler_successor_sell_to_zero_without_local_intent_degrade
     assert diag["status"] == "blocked"
     assert diag["mode_effective"] == "learning_intent_successor_v1"
     assert diag["apply_mode_effective"] == "shadow"
-    assert "missing_learning_intent_successor_urgency" in diag["degradation_events"]
-    assert diag["per_symbol"]["AAA"]["target_position_source"] == "upstream_final_target_position"
-    assert "legacy_trader_intended_target_position" not in diag["per_symbol"]["AAA"]
-    assert diag["per_symbol"]["AAA"]["intended_delta_position"] is None
+    assert "missing_learning_intent_successor_urgency" in _required_list(diag["degradation_events"])
+    row = _required_dict(_required_dict(diag["per_symbol"])["AAA"])
+    assert row["target_position_source"] == "upstream_final_target_position"
+    assert "legacy_trader_intended_target_position" not in row
+    assert row["intended_delta_position"] is None

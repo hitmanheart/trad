@@ -264,7 +264,7 @@ class TestEnhancedTrainingContracts(BaseTestCase):
     def test_backward_compatibility_legacy_parameters(self) -> None:
         """验证遗留参数调用方式的兼容性"""
         # 测试遗留参数格式的兼容性
-        legacy_params = {
+        legacy_params: dict[str, object] = {
             "n_episodes": 100,  # 旧参数名
             "lr": 0.001,  # 旧参数名
             "batch": 32,  # 旧参数名

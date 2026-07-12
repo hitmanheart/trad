@@ -29,8 +29,8 @@ def test_scheduler_trader_plan_export_imports_context_helpers() -> None:
 
 def test_find_completed_task_metadata_matches_workflow_and_task_type() -> None:
     task_type = object()
-    metadata = {"workflow_id": "wf-1", "result": "ok"}
-    completed_tasks: dict[object, _Task] = {
+    metadata: dict[str, object] = {"workflow_id": "wf-1", "result": "ok"}
+    completed_tasks: dict[object, CompletedTaskLike] = {
         "other": _Task(task_type=object(), metadata={"workflow_id": "wf-1"}),
         "match": _Task(task_type=task_type, metadata=metadata),
     }
@@ -47,7 +47,7 @@ def test_find_completed_task_metadata_matches_workflow_and_task_type() -> None:
 
 def test_find_completed_task_metadata_returns_none_when_missing() -> None:
     task_type = object()
-    completed_tasks: dict[object, _Task] = {
+    completed_tasks: dict[object, CompletedTaskLike] = {
         "task": _Task(task_type=task_type, metadata={"workflow_id": "wf-2"})
     }
 

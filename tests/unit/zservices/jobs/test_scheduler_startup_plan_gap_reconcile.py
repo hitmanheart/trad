@@ -9,12 +9,33 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import pytest
 
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _is_json_rows(value: object) -> TypeGuard[list[dict[str, object]]]:
+    return isinstance(value, list) and all(_is_json_dict(item) for item in value)
+
+
+def _json_string_list(parent: Mapping[str, object], key: str) -> list[str]:
+    value = parent[key]
+    assert isinstance(value, list) and all(isinstance(item, str) for item in value)
+    return value
+
+
+def _json_rows(parent: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    value = parent[key]
+    assert _is_json_rows(value)
+    return value
 
 
 class _CalendarResult:
@@ -178,7 +199,7 @@ def test_scheduler_startup_gap_scan_detects_existing_snapshot_with_missing_plan(
     gap = next(item for item in gaps if item["as_of_date"] == "2026-07-06")
     assert gap["missing_snapshot"] is False
     assert gap["snapshot_path"] == "runtime_data/stock_selection_history/2026-07-06_stock_selection_by_trader.json"
-    assert "reports/trader_plans/2026-07-06/trading_plan_final.json" in gap["missing_plan_paths"]
+    assert "reports/trader_plans/2026-07-06/trading_plan_final.json" in _json_string_list(gap, "missing_plan_paths")
 
 
 def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
@@ -256,7 +277,8 @@ def test_scheduler_startup_gap_repair_skips_days_before_account_epoch_reset(
 
     assert result["status"] == "ok"
     assert result["account_epoch_reset_day"] == "2026-04-08"
-    assert [item["as_of_date"] for item in result["skipped_before_account_reset"]] == ["2026-04-03", "2026-04-07"]
+    skipped_before_account_reset = _json_rows(result, "skipped_before_account_reset")
+    assert [item["as_of_date"] for item in skipped_before_account_reset] == ["2026-04-03", "2026-04-07"]
     assert result["repaired_days"] == ["2026-04-08"]
     assert called_days == ["2026-04-08"]
     assert not (tmp_path / "reports" / "trader_plans" / "2026-04-07").exists()
@@ -268,7 +290,7 @@ def test_create_scheduled_task_runs_periodic_trading_plan_gap_repair(monkeypatch
     called: list[str] = []
 
     class _Host(m.DataUpdateSchedulerCoreMixin):
-        def _run_trading_plan_gap_repair_cycle(self, *, trigger_source: str) -> dict[str, str]:
+        def _run_trading_plan_gap_repair_cycle(self, *, trigger_source: str) -> dict[str, object]:
             called.append(str(trigger_source))
             return {"status": "ok"}
 
@@ -296,8 +318,8 @@ def test_trading_plan_gap_repair_cycle_returns_error_when_repair_raises(
         def _repair_recent_trading_plan_chain_gaps_on_startup(
             self,
             *,
-            snapshot_reconcile: dict[str, Any] | None = None,
-        ) -> dict[str, Any]:
+            snapshot_reconcile: Mapping[str, object] | None = None,
+        ) -> dict[str, object]:
             _ = snapshot_reconcile
             raise ImportError("broken context helper")
 

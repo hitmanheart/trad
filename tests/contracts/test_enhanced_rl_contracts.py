@@ -158,6 +158,70 @@ class TestRLModelManagerContracts:
         except (ValueError, ImportError, AttributeError) as e:
             assert isinstance(e, (ValueError, ImportError, AttributeError))
 
+    def test_model_comparison_preserves_defaults_and_valid_json_overrides(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        manager = RLModelManager()
+        created_configs: list[EnhancedRLModelConfig] = []
+
+        def _fake_create(config: EnhancedRLModelConfig, env: object | None = None) -> object:
+            created_configs.append(config)
+            return {"model_name": config.model_name, "env": env}
+
+        monkeypatch.setattr(manager, "create_enhanced_model", _fake_create)
+        config = EnhancedRLModelConfig(
+            algorithm=RLAlgorithmType.PPO,
+            model_name="parent",
+            model_comparison=True,
+            comparison_models=[
+                {
+                    "policy": "CnnPolicy",
+                    "learning_rate": 1e-4,
+                    "policy_kwargs": {"custom_option": "kept"},
+                    "algorithm_kwargs": {"gamma": 0.95},
+                    "seed": 7,
+                }
+            ],
+        )
+
+        models = manager.create_model_comparison(config, env="fake-env")
+
+        assert sorted(models) == ["parent", "parent_comparison_1"]
+        assert len(created_configs) == 2
+        comparison = created_configs[1]
+        assert comparison.algorithm is RLAlgorithmType.PPO
+        assert comparison.model_name == "parent_comparison_1"
+        assert comparison.policy == "CnnPolicy"
+        assert comparison.learning_rate == 1e-4
+        assert comparison.batch_size == 64
+        assert comparison.policy_kwargs["custom_option"] == "kept"
+        assert comparison.algorithm_kwargs["gamma"] == 0.95
+        assert comparison.seed == 7
+
+    @pytest.mark.parametrize(
+        "comparison_config",
+        [
+            {"unknown_option": True},
+            {"policy_kwargs": []},
+        ],
+    )
+    def test_model_comparison_rejects_unknown_or_malformed_json_overrides(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        comparison_config: dict[str, object],
+    ) -> None:
+        manager = RLModelManager()
+        monkeypatch.setattr(manager, "create_enhanced_model", lambda *_args, **_kwargs: object())
+        config = EnhancedRLModelConfig(
+            algorithm=RLAlgorithmType.PPO,
+            model_comparison=True,
+            comparison_models=[comparison_config],
+        )
+
+        with pytest.raises(TypeError, match="invalid_comparison_model_config"):
+            manager.create_model_comparison(config, env="fake-env")
+
 
 class TestUnifiedTrainingEvaluatorContracts:
     """测试UnifiedTrainingEvaluator契约"""

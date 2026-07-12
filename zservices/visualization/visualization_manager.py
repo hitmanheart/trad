@@ -185,7 +185,7 @@ class VisualizationManager(UnifiedManager):
     def _resolve_effective_config(
         self,
         *,
-        config: Mapping[str, object] | str | None,
+        config: object | None,
         config_manager: object | None,
     ) -> JsonDict:
         if isinstance(config, str):
@@ -194,8 +194,14 @@ class VisualizationManager(UnifiedManager):
                     config=config, config_manager=config_manager
                 )
             )
-        if config is not None:
+        if isinstance(config, Mapping):
             return self._merge_config_with_default(config)
+        if config is not None:
+            return _dict_value(
+                super()._resolve_effective_config(
+                    config=config, config_manager=config_manager
+                )
+            )
         if config_manager is None:
             return self._get_default_config()
 
@@ -278,7 +284,8 @@ class VisualizationManager(UnifiedManager):
 
         设置可视化服务的性能监控功能
         """
-        if self._config.get("performance_monitoring", {}).get("enabled", True):
+        performance_monitoring = _dict_value(self._config.get("performance_monitoring"))
+        if performance_monitoring.get("enabled", True):
             # 设置性能监控
             self._logger.info("性能监控已启用")
         else:
@@ -289,7 +296,8 @@ class VisualizationManager(UnifiedManager):
 
         设置可视化服务的健康检查功能
         """
-        if self._config.get("health_check", {}).get("enabled", True):
+        health_check = _dict_value(self._config.get("health_check"))
+        if health_check.get("enabled", True):
             # 设置健康检查
             self._logger.info("健康检查已启用")
         else:

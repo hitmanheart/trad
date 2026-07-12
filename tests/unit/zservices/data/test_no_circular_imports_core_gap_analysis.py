@@ -23,7 +23,9 @@ def test_import_core_and_lazy_unified_download_core_does_not_crash() -> None:
     # zservices.data.core uses lazy import for UnifiedDataDownloadCore.
     from zservices.data import core as core_mod
 
-    assert core_mod.UnifiedDataDownloadCore.__name__ == "UnifiedDataDownloadCore"
+    unified_download_core = core_mod.UnifiedDataDownloadCore
+    assert isinstance(unified_download_core, type)
+    assert unified_download_core.__name__ == "UnifiedDataDownloadCore"
 
 
 def test_gap_analysis_audit_import_surface_stays_internal() -> None:

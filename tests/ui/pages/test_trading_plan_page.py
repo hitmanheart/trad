@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from contextlib import nullcontext
 from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Protocol, TypeGuard, cast
 from unittest.mock import patch
 
 from tests.ui.pages.trading_plan_page_test_helpers import (
@@ -44,6 +45,28 @@ from zui.pages.trading_plan_page import (
 
 class _TradingPlanPageMarketEnvCache(Protocol):
     _market_env_judge: object
+
+
+def _is_json_object(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_object(value)
+    return value
+
+
+def _json_rows(parent: Mapping[str, object], key: str) -> list[dict[str, object]]:
+    value = parent[key]
+    assert isinstance(value, list) and all(_is_json_object(item) for item in value)
+    return value
+
+
+def _json_string(parent: Mapping[str, object], key: str) -> str:
+    value = parent[key]
+    assert isinstance(value, str)
+    return value
 
 
 def test_trading_plan_page_no_ui_signal_generation_methods() -> None:
@@ -223,7 +246,7 @@ def test_trading_plan_page_workflow_plan_loader_uses_file_stat_cache(tmp_path: P
 
 
 def test_sort_rows_by_trader_type_uses_formal_trader_order() -> None:
-    rows = [
+    rows: list[dict[str, object]] = [
         {"symbol": "000001.SZ", "owner_trader": "explorer"},
         {"symbol": "000002.SZ", "owner_trader": "trend"},
         {"symbol": "000003.SZ", "owner_trader": "stable"},
@@ -349,8 +372,9 @@ def test_load_current_holdings_readout_reads_snapshot_rows_and_mtime(
     assert out["as_of_date"] == "2026-05-28"
     assert out["row_count"] == 1
     assert out["updated_at"] != "更新时间缺失"
-    assert out["rows"][0]["symbol"] == "601991.SH"
-    assert out["rows"][0]["owner_trader"] == "stable"
+    rows = _json_rows(out, "rows")
+    assert rows[0]["symbol"] == "601991.SH"
+    assert rows[0]["owner_trader"] == "stable"
 
 
 def test_load_account_snapshot_summary_readout_marks_zero_asset_anomaly(
@@ -382,7 +406,8 @@ def test_load_account_snapshot_summary_readout_marks_zero_asset_anomaly(
     assert out["position_count"] == 0
     assert out["holding_value"] == 0.0
     assert out["has_zero_asset_anomaly"] is True
-    assert "不能直接理解成" in out["anomaly_message"]
+    anomaly_message = out["anomaly_message"]
+    assert isinstance(anomaly_message, str) and "不能直接理解成" in anomaly_message
 
 
 def test_build_final_plan_summary_rows_prefers_orders_and_signal_targets() -> None:
@@ -483,7 +508,7 @@ def test_build_team_gate_weight_strategy_readout_exposes_equal_weight_fallback()
     assert out["reason_label"] == "近期离线评估证据不足，暂不直接更新权重"
     assert out["regularized"] is False
     assert out["original_top"] == ""
-    rows = {str(row["Trader"]): row for row in out["rows"]}
+    rows = {str(row["Trader"]): row for row in _json_rows(out, "rows")}
     assert rows["稳健席位"]["权重"] == "25.0%"
     assert rows["趋势席位"]["权重"] == "25.0%"
     assert rows["机会席位"]["权重"] == "25.0%"
@@ -531,11 +556,11 @@ def test_build_team_gate_weight_strategy_readout_flags_stale_plan_weights() -> N
     assert out["available"] is True
     assert out["is_stale_or_mismatch"] is True
     assert out["plan_generated_at"] == "2026-07-07T06:36:21+00:00"
-    plan_rows = {str(row["Trader"]): row for row in out["plan_rows"]}
-    latest_rows = {str(row["Trader"]): row for row in out["latest_rows"]}
+    plan_rows = {str(row["Trader"]): row for row in _json_rows(out, "plan_rows")}
+    latest_rows = {str(row["Trader"]): row for row in _json_rows(out, "latest_rows")}
     assert plan_rows["稳健席位"]["权重"] == "86.0%"
     assert latest_rows["稳健席位"]["权重"] == "24.7%"
-    latest = out["latest"]
+    latest = _json_object(out, "latest")
     assert latest["evidence_source"] == "research_current_incumbents_fair25d"
 
 
@@ -649,12 +674,12 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
 
     out = _load_latest_arbitration_weight_snapshot()
 
-    fair25d = out["fair25d"]
+    fair25d = _json_object(out, "fair25d")
     assert fair25d["window_start"] == "2026-05-29"
     assert fair25d["window_end"] == "2026-07-03"
     assert fair25d["generated_at"] == "2026-07-06T08:03:21+00:00"
     assert fair25d["low_return_traders"] == ["stable", "trend"]
-    rows = {str(row["Trader"]): row for row in out["rows"]}
+    rows = {str(row["Trader"]): row for row in _json_rows(out, "rows")}
     assert rows["稳健席位"]["25d收益"] == "8.5%"
     assert rows["趋势席位"]["训练提醒"] == "收益<10%，建议训练/诊断"
     assert rows["机会席位"]["25d回撤"] == "-5.7%"
@@ -663,7 +688,7 @@ def test_load_latest_arbitration_weight_snapshot_adds_fair25d_performance(
 
 def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> None:
     page = TradingPlanPage()
-    full_plan = {
+    full_plan: dict[str, object] = {
         "diagnostics": {
             "team_gate": {
                 "weights_by_trader": {
@@ -693,7 +718,7 @@ def test_trading_plan_page_renders_team_gate_weight_strategy_under_orders() -> N
 
 def test_trading_plan_page_renders_latest_fair25d_training_alert() -> None:
     page = TradingPlanPage()
-    full_plan = {
+    full_plan: dict[str, object] = {
         "diagnostics": {
             "team_gate": {
                 "weights_by_trader": {
@@ -798,7 +823,7 @@ def test_resolve_next_trading_day_for_display_uses_calendar() -> None:
 
 
 def test_build_view_plan_from_raw_plan_sets_display_date_from_next_trading_day() -> None:
-    raw_plan = {
+    raw_plan: dict[str, object] = {
         "plan_metadata": {"as_of_date": "2026-05-28"},
         "generated_at": "2026-05-30T19:41:14+00:00",
         "trading_plan": {"orders": []},
@@ -1156,7 +1181,7 @@ def test_trading_plan_page_workflow_history_index_prioritizes_final_baseline_and
 def test_build_same_day_plan_file_row_includes_order_count_in_history_label(tmp_path: Path) -> None:
     plan_path = tmp_path / "reports" / "trader_plans" / "2026-05-30" / "trading_plan_final.json"
     plan_path.parent.mkdir(parents=True, exist_ok=True)
-    raw_plan = {
+    raw_plan: dict[str, object] = {
         "plan_metadata": {},
         "generated_at": "2026-05-30T09:00:00+08:00",
         "signals": [
@@ -1256,7 +1281,7 @@ def test_build_today_workflow_plan_status_does_not_treat_previous_default_only_a
     assert status["current_formal_plan_role"] == "missing"
     assert status["resolved_source_as_of_date"] == ""
     assert status["resolved_plan_dir_path"] == ""
-    assert "今日正式计划缺失" in status["today_formal_plan_banner_text"]
+    assert "今日正式计划缺失" in _json_string(status, "today_formal_plan_banner_text")
 
 
 def test_build_today_workflow_plan_status_treats_previous_final_only_as_t1_today_plan(tmp_path: Path) -> None:
@@ -1286,8 +1311,8 @@ def test_build_today_workflow_plan_status_treats_previous_final_only_as_t1_today
     assert status["current_formal_plan_file"] == "trading_plan_final.json"
     assert status["current_formal_plan_role"] == "final"
     assert status["resolved_source_as_of_date"] == "2026-06-01"
-    assert status["resolved_plan_dir_path"].endswith("reports/trader_plans/2026-06-01")
-    assert "T+1 正式计划" in status["today_formal_plan_banner_text"]
+    assert _json_string(status, "resolved_plan_dir_path").endswith("reports/trader_plans/2026-06-01")
+    assert "T+1 正式计划" in _json_string(status, "today_formal_plan_banner_text")
 
 
 def test_build_today_workflow_plan_status_does_not_treat_stale_previous_as_of_date_as_today_plan(tmp_path: Path) -> None:
@@ -1463,12 +1488,14 @@ def test_build_formal_plan_status_warns_when_account_inputs_are_stale(
 
     assert status["today_formal_plan_status_kind"] == "formal_exists_but_account_input_stale"
     assert status["today_formal_plan_banner_level"] == "warning"
-    assert "账户输入已落后" in status["today_formal_plan_banner_text"]
-    freshness = status["formal_plan_account_input_freshness"]
+    assert "账户输入已落后" in _json_string(status, "today_formal_plan_banner_text")
+    freshness = _json_object(status, "formal_plan_account_input_freshness")
     assert freshness["status"] == "stale"
     assert freshness["mismatch_count"] == 1
-    assert freshness["mismatches"][0]["field"] == "total_value"
-    assert freshness["cash_comparison"]["status"] == "skipped_not_comparable"
+    mismatches = _json_rows(freshness, "mismatches")
+    cash_comparison = _json_object(freshness, "cash_comparison")
+    assert mismatches[0]["field"] == "total_value"
+    assert cash_comparison["status"] == "skipped_not_comparable"
 
 
 def test_build_formal_plan_status_treats_post_snapshot_plan_as_fresh(
@@ -1512,7 +1539,7 @@ def test_build_formal_plan_status_treats_post_snapshot_plan_as_fresh(
     )
 
     assert status["today_formal_plan_status_kind"] == "ready"
-    freshness = status["formal_plan_account_input_freshness"]
+    freshness = _json_object(status, "formal_plan_account_input_freshness")
     assert freshness["status"] == "fresh"
     assert freshness["comparison_basis"] == "plan_generated_after_account_snapshot_mtime"
 
@@ -1542,7 +1569,7 @@ def test_build_distribution_plan_adjustment_readout_handles_missing_payload() ->
 
 
 def test_build_distribution_plan_adjustment_readout_extracts_diff_summary() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "as_of_date": "2026-05-30",
         "generated_at": "2026-05-30T09:01:00+08:00",
         "research_only": True,
@@ -1580,12 +1607,12 @@ def test_build_distribution_plan_adjustment_readout_extracts_diff_summary() -> N
     assert out["blocked_count"] == 1
     assert out["reduced_held_count"] == 1
     assert out["removed_order_count"] == 1
-    assert out["final_plan_path"].endswith("trading_plan_final.json")
-    assert out["snapshot_path"].endswith("2026-05-30__demo.json")
+    assert _json_string(out, "final_plan_path").endswith("trading_plan_final.json")
+    assert _json_string(out, "snapshot_path").endswith("2026-05-30__demo.json")
 
 
 def test_build_distribution_plan_adjustment_readout_exposes_formal_candidate_boundary() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "as_of_date": "2026-05-30",
         "generated_at": "2026-05-30T09:01:00+08:00",
         "research_only": False,
@@ -1611,7 +1638,7 @@ def test_build_distribution_plan_adjustment_readout_exposes_formal_candidate_bou
 
 
 def test_build_distribution_t_track_formal_pre_review_readout_extracts_summary() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "as_of_date": "2026-05-30",
         "generated_at": "2026-05-30T08:55:00+08:00",
         "_snapshot_path": (
@@ -1649,7 +1676,7 @@ def test_build_distribution_t_track_formal_pre_review_readout_extracts_summary()
     assert out["manual_signoff_required"] is True
     assert out["candidate_preview_status"] == "ready"
     assert out["active_preview_adjustment_status"] == "baseline_only"
-    assert out["snapshot_path"].endswith("2026-05-30__demo.json")
+    assert _json_string(out, "snapshot_path").endswith("2026-05-30__demo.json")
 
 
 def test_build_same_day_workflow_plan_compare_readout_builds_plan_rows_and_symbol_diffs(
@@ -1689,7 +1716,7 @@ def test_build_same_day_workflow_plan_compare_readout_builds_plan_rows_and_symbo
     write_json(date_dir / "trading_plan_final.json", final_payload)
     write_json(date_dir / "trading_plan_default.json", default_payload)
 
-    adjustment_payload = {
+    adjustment_payload: dict[str, object] = {
         "distribution_plan_adjustment": {
             "diff_summary": {
                 "blocked_buy_rows": [
@@ -1710,12 +1737,12 @@ def test_build_same_day_workflow_plan_compare_readout_builds_plan_rows_and_symbo
     )
 
     assert out["available"] is True
-    plan_rows = out["plan_rows"]
+    plan_rows = _json_rows(out, "plan_rows")
     assert [row["role"] for row in plan_rows[:2]] == ["final", "baseline"]
     assert plan_rows[0]["signal_count"] == 3
     assert plan_rows[1]["signal_count"] == 2
 
-    diff_rows = out["diff_rows"]
+    diff_rows = _json_rows(out, "diff_rows")
     keyed = {(str(row["变化类型"]), str(row["symbol"])) for row in diff_rows}
     assert ("阻断新买", "002407.SZ") in keyed
     assert ("下调持仓", "688347.SH") in keyed
@@ -1780,7 +1807,7 @@ def test_build_same_day_workflow_plan_compare_readout_ignores_retired_default_wh
     assert out["baseline_exists"] is True
     assert out["baseline_source_role"] == "baseline"
     assert out["compare_target_label"] == "final"
-    assert [row["role"] for row in out["plan_rows"]] == ["baseline"]
+    assert [row["role"] for row in _json_rows(out, "plan_rows")] == ["baseline"]
     assert out["diff_rows"] == []
 
 
@@ -1879,7 +1906,7 @@ def test_trading_plan_page_workflow_history_index_keeps_near_one_year_only(
 
 
 def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
-    full_plan = {
+    full_plan: dict[str, object] = {
         "market_env": {
             "status": "success",
             "environment": "震荡（无明显趋势）",
@@ -1939,33 +1966,37 @@ def test_trading_plan_page_opening_overview_uses_existing_plan_facts() -> None:
         },
     )
 
-    assert out["market"]["environment"] == "震荡（无明显趋势）"
-    assert out["market"]["volatility"] == "中等"
-    assert out["market"]["trend"] == "横盘/无明显趋势"
-    assert out["market"]["breadth_signal"] == "YELLOW"
-    assert out["market"]["breadth"] == "52.0%"
-    assert out["market"]["directions"] == "up/flat/up"
-    assert out["market"]["sector_resonance"] == "0.45"
-    assert out["budget"]["target_gross_exposure"] == "80.0%"
-    assert out["budget"]["total_exposure_after"] == "65.0%"
-    assert out["budget"]["remaining_unallocated"] == "15.0%"
-    assert out["trader_rows"][0]["trader"] == "稳健席位"
-    assert out["trader_rows"][0]["今日归属信号"] == "3"
-    assert out["trader_rows"][0]["当前持仓数"] == "2"
-    assert out["trader_rows"][0]["今日可批新增"] == "6,000.00"
-    assert out["sector_env"]["status"] == "research_only"
-    assert out["sector_env"]["ready_for_governed_reference"] is False
-    assert out["sector_env"]["claim_boundary"] == "research_only_member_snapshot_proxy"
-    assert out["sector_env"]["sector_heat_resonance_score"] == "0.65"
-    assert out["sector_env"]["sector_resonance_read_as"] == "continuous_fact_only"
-    assert out["sector_env"]["legacy_state_fields_display"] == "retired"
-    assert "sector_heat_resonance_level_code" not in (out["sector_env"] or {})
-    assert "sector_heat_trend_phase_code" not in (out["sector_env"] or {})
+    market = _json_object(out, "market")
+    budget = _json_object(out, "budget")
+    trader_rows = _json_rows(out, "trader_rows")
+    sector_env = _json_object(out, "sector_env")
+    assert market["environment"] == "震荡（无明显趋势）"
+    assert market["volatility"] == "中等"
+    assert market["trend"] == "横盘/无明显趋势"
+    assert market["breadth_signal"] == "YELLOW"
+    assert market["breadth"] == "52.0%"
+    assert market["directions"] == "up/flat/up"
+    assert market["sector_resonance"] == "0.45"
+    assert budget["target_gross_exposure"] == "80.0%"
+    assert budget["total_exposure_after"] == "65.0%"
+    assert budget["remaining_unallocated"] == "15.0%"
+    assert trader_rows[0]["trader"] == "稳健席位"
+    assert trader_rows[0]["今日归属信号"] == "3"
+    assert trader_rows[0]["当前持仓数"] == "2"
+    assert trader_rows[0]["今日可批新增"] == "6,000.00"
+    assert sector_env["status"] == "research_only"
+    assert sector_env["ready_for_governed_reference"] is False
+    assert sector_env["claim_boundary"] == "research_only_member_snapshot_proxy"
+    assert sector_env["sector_heat_resonance_score"] == "0.65"
+    assert sector_env["sector_resonance_read_as"] == "continuous_fact_only"
+    assert sector_env["legacy_state_fields_display"] == "retired"
+    assert "sector_heat_resonance_level_code" not in sector_env
+    assert "sector_heat_trend_phase_code" not in sector_env
 
 
 def test_trading_plan_page_render_plan_defers_low_priority_sections_by_default() -> None:
     page = TradingPlanPage()
-    full_plan = {
+    full_plan: dict[str, object] = {
         "date": "2026-05-05",
         "generated_at": "2026-05-05T09:00:00",
         "market_env": {},
@@ -2000,7 +2031,7 @@ def test_trading_plan_page_render_plan_defers_low_priority_sections_by_default()
 
 def test_trading_plan_page_render_plan_shows_low_priority_sections_on_demand() -> None:
     page = TradingPlanPage()
-    full_plan = {
+    full_plan: dict[str, object] = {
         "date": "2026-05-05",
         "generated_at": "2026-05-05T09:00:00",
         "market_env": {},
@@ -2049,7 +2080,7 @@ def test_trading_plan_page_render_content_only_renders_selected_root_section() -
 
 def test_trading_plan_page_detail_sections_renders_position_and_hides_evidence_in_expander() -> None:
     page = TradingPlanPage()
-    plan = {"date": "2026-04-08", "generated_at": "2026-04-08T10:00:00Z"}
+    plan: dict[str, object] = {"date": "2026-04-08", "generated_at": "2026-04-08T10:00:00Z"}
 
     with (
         patch("zui.pages.trading_plan_page.st.expander", return_value=nullcontext()) as mock_expander,
@@ -2065,7 +2096,7 @@ def test_trading_plan_page_detail_sections_renders_position_and_hides_evidence_i
 
 def test_trading_plan_page_detail_sections_marks_evidence_as_pending_research() -> None:
     page = TradingPlanPage()
-    plan = {"date": "2026-04-08", "generated_at": "2026-04-08T10:00:00Z"}
+    plan: dict[str, object] = {"date": "2026-04-08", "generated_at": "2026-04-08T10:00:00Z"}
 
     with (
         patch("zui.pages.trading_plan_page.st.expander", return_value=nullcontext()),

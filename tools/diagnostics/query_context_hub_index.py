@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Any
 
 from pymongo.errors import PyMongoError
 
@@ -26,6 +25,8 @@ from zservices.preflight.context_hub_mongo.index_service import (
     get_context_hub_mongo_collection,
     query_context_hub_mongo_index,
 )
+
+JsonDict = dict[str, object]
 
 
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -55,7 +56,7 @@ def _query_file_manifest(
     key: str | None,
     exists: bool | None,
     limit: int,
-) -> list[dict[str, Any]]:
+) -> list[JsonDict]:
     manifest = generate_context_hub_manifest(
         input_root=Path(input_root),
         output_root=Path(output_root),
@@ -63,7 +64,7 @@ def _query_file_manifest(
     )
     assets_raw = manifest.get("assets")
     assets = assets_raw if isinstance(assets_raw, list) else []
-    rows: list[dict[str, Any]] = []
+    rows: list[JsonDict] = []
     for item in assets:
         if not isinstance(item, dict):
             continue
@@ -96,7 +97,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     exists_filter = False if args.missing_only else None
     source = "file"
-    rows: list[dict[str, Any]] = []
+    rows: list[JsonDict] = []
     mongo_error = ""
 
     if not args.file_only:
@@ -107,13 +108,16 @@ def main(argv: list[str] | None = None) -> int:
                 db_name=args.mongo_db,
                 collection_name=str(args.collection),
             )
-            rows = query_context_hub_mongo_index(
-                collection=collection,
-                topic=args.topic,
-                key=args.key,
-                exists=exists_filter,
-                limit=args.limit,
-            )
+            rows = [
+                dict(row)
+                for row in query_context_hub_mongo_index(
+                    collection=collection,
+                    topic=args.topic,
+                    key=args.key,
+                    exists=exists_filter,
+                    limit=args.limit,
+                )
+            ]
             source = "mongo" if rows else "file"
         except (PyMongoError, OSError, RuntimeError, TypeError, ValueError, AttributeError) as exc:
             mongo_error = str(exc)

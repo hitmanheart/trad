@@ -24,6 +24,7 @@ from zservices.data.data_baseline_service import (
     resolve_data_baseline_service,
 )
 from zservices.data.gap_analysis.audit import audit_logger
+from zservices.data.gap_analysis.mixins.cache_mixin import _CacheManagerLike
 from zservices.data.gap_analysis.defaults import (
     _EstimationParams,
     _clone_default_estimation_params,
@@ -36,7 +37,7 @@ class GapAnalysisInitConfigMixin:
     universe_resolver: UniverseResolver | None
     data_baseline_service: DataBaselineServiceLike | None
     data_consistency_manager: object | None
-    cache_manager: object | None
+    cache_manager: _CacheManagerLike | None
     metadata_manager: object | None
     # B2（元数据统一 SSOT）后：不再支持 legacy MetaManagerFactory。
     # 为避免脑裂，保留该字段名但固定为 None，方便旧调用点快速暴露问题（fail-fast）。

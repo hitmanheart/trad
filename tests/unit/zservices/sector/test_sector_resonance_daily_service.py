@@ -16,6 +16,11 @@ import pytest
 from zservices.sector.sector_resonance_daily_service import generate_sector_resonance_daily_report
 
 
+def _json_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
 class _DummyProvider:
     def __init__(self, *_args: Any, **_kwargs: Any) -> None:
         pass
@@ -48,9 +53,10 @@ def test_generate_sector_resonance_daily_report_writes_facts_only_artifacts(
     assert out["research_only"] is True
     assert out["facts_only"] is True
     assert out["formal_use_allowed"] is False
-    assert out["latest"]["sector_heat_resonance_score"] == 0.42
-    assert out["latest"]["sector_breadth_ratio"] == 0.63
-    assert out["latest"]["sector_concentration_hhi"] == 0.27
+    latest = _json_object(out["latest"])
+    assert latest["sector_heat_resonance_score"] == 0.42
+    assert latest["sector_breadth_ratio"] == 0.63
+    assert latest["sector_concentration_hhi"] == 0.27
     last_path = tmp_path / "runtime_data" / "sector_resonance_daily_last.json"
     manifest_path = tmp_path / "runtime_data" / "sector_resonance_daily_manifest_last.json"
     assert last_path.exists()

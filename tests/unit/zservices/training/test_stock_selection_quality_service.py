@@ -116,7 +116,13 @@ def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
         as_of_date="2026-04-05",
     )
     assert summary["status"] == "ready"
-    assert summary["rank_ic_by_horizon"]["5d"]["rank_ic_mean"] > 0.99
+    rank_ic_by_horizon = summary["rank_ic_by_horizon"]
+    assert isinstance(rank_ic_by_horizon, dict)
+    rank_ic_5d = rank_ic_by_horizon["5d"]
+    assert isinstance(rank_ic_5d, dict)
+    rank_ic_mean = rank_ic_5d["rank_ic_mean"]
+    assert isinstance(rank_ic_mean, (int, float))
+    assert rank_ic_mean > 0.99
 
 
 def test_load_latest_trader_quality_manifest_summary_marks_stale(tmp_path) -> None:

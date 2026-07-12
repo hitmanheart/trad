@@ -23,6 +23,12 @@ from zservices.market_env.model_feature_contract import (
 )
 
 
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
 def test_ensure_active_market_env_daily_facts_ready_refreshes_missing_pointer(tmp_path: Path, monkeypatch) -> None:
     src = load_index_daily_sample_path()
     dest = tmp_path / "trad_data" / "unified" / "raw" / "index" / "daily"
@@ -138,7 +144,8 @@ def test_refresh_market_env_daily_facts_marks_attention_when_output_lags_target_
 
     assert out["status"] == "attention"
     assert out["success"] is False
-    file_node = dict((out.get("files_by_index_symbol") or {}).get("000001.SH") or {})
+    files_by_index_symbol = _require_json_dict(out.get("files_by_index_symbol"))
+    file_node = _require_json_dict(files_by_index_symbol.get("000001.SH"))
     assert file_node["status"] == "attention"
     assert file_node["coverage_ready"] is False
     assert file_node["trade_date_max"] == "2026-04-02"
@@ -656,7 +663,9 @@ def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_model
     )
 
     assert rebuilt["success"] is True
-    assert rebuilt["files_by_index_symbol"]["000300.SH"]["refresh_mode"] == "full_rebuild_missing_feature_columns"
+    rebuilt_files_by_index_symbol = _require_json_dict(rebuilt["files_by_index_symbol"])
+    rebuilt_file = _require_json_dict(rebuilt_files_by_index_symbol["000300.SH"])
+    assert rebuilt_file["refresh_mode"] == "full_rebuild_missing_feature_columns"
     new_df = pd.read_csv(csv_path)
     for col in MARKET_ENV_MODEL_FEATURE_NAMES:
         assert col in new_df.columns
@@ -700,7 +709,9 @@ def test_refresh_market_env_daily_facts_rebuilds_when_existing_csv_missing_prove
     )
 
     assert rebuilt["success"] is True
-    assert rebuilt["files_by_index_symbol"]["000300.SH"]["refresh_mode"] == (
+    rebuilt_files_by_index_symbol = _require_json_dict(rebuilt["files_by_index_symbol"])
+    rebuilt_file = _require_json_dict(rebuilt_files_by_index_symbol["000300.SH"])
+    assert rebuilt_file["refresh_mode"] == (
         "full_rebuild_missing_provenance_columns"
     )
     new_df = pd.read_csv(csv_path)

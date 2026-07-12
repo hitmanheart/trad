@@ -39,6 +39,25 @@ COGNITIVE_CLOUD_REVIEW_EXCEPTIONS = (
 )
 
 
+def _as_json_dict(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _as_json_list(value: object) -> list[object]:
+    if not isinstance(value, list):
+        return []
+    return list(value)
+
+
+def _int_or_default(value: object, default: int) -> int:
+    candidate = value or default
+    if not isinstance(candidate, (int, float, str)):
+        raise TypeError("task metadata integer value must be int, float, or str")
+    return int(candidate)
+
+
 def _execute_market_env_regime_similarity(
     self: object, task: DataUpdateTask, trace_id: str
 ) -> bool:
@@ -48,7 +67,7 @@ def _execute_market_env_regime_similarity(
         report = generate_market_env_regime_similarity_report(
             as_of_date=str(task.metadata.get("as_of_date") or "") or None,
             index_symbol=str(task.metadata.get("index_symbol") or "") or None,
-            top_k=int(task.metadata.get("top_k", 5) or 5),
+            top_k=_int_or_default(task.metadata.get("top_k"), 5),
             write=True,
         )
         task.metadata["market_env_regime_similarity"] = {
@@ -106,17 +125,17 @@ def _execute_review_case_pack(self: object, task: DataUpdateTask, trace_id: str)
         task.metadata["review_case_pack"] = {
             "generated": True,
             "status": str(report.get("status") or ""),
-            "case_id": str(((report.get("case_meta") or {}) if isinstance(report.get("case_meta"), dict) else {}).get("case_id") or ""),
+            "case_id": str(_as_json_dict(report.get("case_meta")).get("case_id") or ""),
         }
         task.metadata["review_memory"] = {
             "generated": True,
             "status": str(memory.get("status") or ""),
-            "warning_count": int(len(memory.get("active_experience_warnings") or [])) if isinstance(memory.get("active_experience_warnings"), list) else 0,
+            "warning_count": len(_as_json_list(memory.get("active_experience_warnings"))),
         }
         task.metadata["strategy_quality"] = {
             "generated": True,
             "status": str(quality.get("status") or ""),
-            "primary_focus_code": str(((quality.get("summary") or {}) if isinstance(quality.get("summary"), dict) else {}).get("primary_focus_code") or ""),
+            "primary_focus_code": str(_as_json_dict(quality.get("summary")).get("primary_focus_code") or ""),
         }
         try:
             cloud_review = run_cloud_review_auto(

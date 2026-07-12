@@ -222,4 +222,6 @@ def test_build_health_check_status_details_returns_healthy_summary() -> None:
     assert status == adapter_mod.ServiceHealthStatus.HEALTHY
     assert details["data_status"] == "正常"
     assert details["task_status"] == "idle"
-    assert details["data_summary"]["total_files"] == 5
+    data_summary = details["data_summary"]
+    assert isinstance(data_summary, dict)
+    assert data_summary["total_files"] == 5

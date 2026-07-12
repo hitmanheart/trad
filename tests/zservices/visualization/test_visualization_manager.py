@@ -2,7 +2,6 @@
 """Visualization manager unit tests"""
 
 import unittest
-from typing import Any
 
 from tests.base.base_test_case import BaseTestCase
 
@@ -94,26 +93,34 @@ class TestVisualizationManager(BaseTestCase):
         partial = {"service_config": {"auto_initialize": False}}
         manager = VisualizationManager(config=partial)
         cfg = manager._config
+        assert isinstance(cfg, dict)
 
         # 未提供的必需块应被填充
         self.assertIn("performance_monitoring", cfg)
         self.assertIn("health_check", cfg)
         self.assertIn("cache_management", cfg)
-        self.assertFalse(cfg["service_config"]["auto_initialize"])
+        service_config = cfg.get("service_config")
+        assert isinstance(service_config, dict)
+        self.assertFalse(service_config.get("auto_initialize"))
 
     def test_config_manager_fallback(self) -> None:
         """config_manager 异常时应回退默认配置"""
         from zservices.visualization.visualization_manager import VisualizationManager
 
         class BoomConfig:
-            def get_config(self, *_args: object, **_kwargs: object) -> dict[str, Any]:
+            def get_config(self, *_args: object, **_kwargs: object) -> dict[str, object]:
                 raise RuntimeError("boom")
 
         manager = VisualizationManager(config_manager=BoomConfig())
         cfg = manager._config
+        assert isinstance(cfg, dict)
 
-        self.assertEqual(cfg["service_config"]["retry_attempts"], 3)
-        self.assertEqual(cfg["health_check"]["failure_threshold"], 3)
+        service_config = cfg.get("service_config")
+        health_check = cfg.get("health_check")
+        assert isinstance(service_config, dict)
+        assert isinstance(health_check, dict)
+        self.assertEqual(service_config.get("retry_attempts"), 3)
+        self.assertEqual(health_check.get("failure_threshold"), 3)
 
 
 if __name__ == "__main__":

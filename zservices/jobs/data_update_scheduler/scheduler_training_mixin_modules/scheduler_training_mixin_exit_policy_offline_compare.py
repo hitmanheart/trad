@@ -23,6 +23,13 @@ SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
 )
 
 
+def _metadata_int(value: object, default: int) -> int:
+    candidate = value or default
+    if not isinstance(candidate, (int, float, str)):
+        raise TypeError("task metadata integer value must be int, float, or str")
+    return int(candidate)
+
+
 def _execute_exit_policy_offline_compare(
     self: object, task: DataUpdateTask, trace_id: str
 ) -> bool:
@@ -38,9 +45,9 @@ def _execute_exit_policy_offline_compare(
             window_end=str(task.metadata.get('window_end') or '').strip() or None,
             window_ends=str(task.metadata.get('window_ends') or '').strip() or None,
             window_ends_file=str(task.metadata.get('window_ends_file') or '').strip() or None,
-            eval_horizon_trading_days=int(task.metadata.get('eval_horizon_trading_days', 60) or 60),
-            exit_policy_horizon_days=int(task.metadata.get('exit_policy_horizon_days', 5) or 5),
-            calib_min_samples_per_bucket=int(task.metadata.get('calib_min_samples_per_bucket', 20) or 20),
+            eval_horizon_trading_days=_metadata_int(task.metadata.get('eval_horizon_trading_days'), 60),
+            exit_policy_horizon_days=_metadata_int(task.metadata.get('exit_policy_horizon_days'), 5),
+            calib_min_samples_per_bucket=_metadata_int(task.metadata.get('calib_min_samples_per_bucket'), 20),
             snapshot_root=str(task.metadata.get('snapshot_root') or 'runtime_data/stock_selection_history'),
             plan_root_off=str(task.metadata.get('plan_root_off') or 'reports/exit_policy_compare/plans_off'),
             plan_root_on=str(task.metadata.get('plan_root_on') or 'reports/exit_policy_compare/plans_on'),

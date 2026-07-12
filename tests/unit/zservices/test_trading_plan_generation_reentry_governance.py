@@ -345,7 +345,9 @@ def test_account_recovery_evidence_uses_shared_helper_and_preserves_rebound_payl
     assert out["current_portfolio_value"] == 80.0
     assert out["recent_low_portfolio_value"] == 76.0
     assert out["positions_symbol_count"] == 3
-    assert out["sources"][-1] == "account_config.risk_inputs"
+    sources = out["sources"]
+    assert isinstance(sources, list)
+    assert sources[-1] == "account_config.risk_inputs"
 
 
 def test_sector_reentry_evidence_uses_shared_helper_and_preserves_default_aggregation() -> None:
@@ -385,7 +387,9 @@ def test_sector_reentry_evidence_uses_shared_helper_and_preserves_default_aggreg
     assert out["reason"] == "sector_features_well_covered"
     assert out["coverage_ratio"] == 0.9
     assert out["turnover_ratio"] == 0.9
-    assert abs(out["nonzero_ratio"] - 0.6) < 1e-12
+    nonzero_ratio = out["nonzero_ratio"]
+    assert isinstance(nonzero_ratio, (int, float))
+    assert abs(nonzero_ratio - 0.6) < 1e-12
     assert out["traders_checked"] == ["stable", "trend", "opportunistic", "explorer"]
 
 

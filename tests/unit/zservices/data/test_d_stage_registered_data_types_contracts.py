@@ -174,7 +174,9 @@ def test_cyq_perf_dual_storage_appends_newer_trade_date_without_reordering_heade
     assert isinstance(meta, dict)
     assert meta["start_date"] == "20260310"
     assert meta["end_date"] == "20260311"
-    assert int(meta["record_count"]) == 2
+    record_count = meta["record_count"]
+    assert isinstance(record_count, (str, int, float))
+    assert int(record_count) == 2
 
 
 def test_normalize_snapshot_df_index_daily_uses_shared_ohlcv_trade_date_contract() -> None:

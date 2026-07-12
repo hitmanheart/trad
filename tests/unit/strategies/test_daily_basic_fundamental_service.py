@@ -6,11 +6,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
+from typing import TypeGuard
 
 import pandas as pd
 
 from share.utils.daily_basic_fundamental_service import LocalDailyBasicFundamentalService
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
 
 
 def _write_daily_basic_snapshot(
@@ -51,9 +63,12 @@ def test_local_daily_basic_fundamental_service_returns_stable_contract(tmp_path:
 
     assert isinstance(analysis, dict)
     assert analysis["data_mode"] == "daily_basic"
-    assert float(analysis["comprehensive_score"]) > 0.0
+    comprehensive_score = analysis["comprehensive_score"]
+    assert isinstance(comprehensive_score, (int, float, str))
+    assert float(comprehensive_score) > 0.0
     assert analysis["rating"] in {"A+", "A", "B", "C", "D"}
-    assert analysis["advanced_valuation"]["dividend_yield"] == 0.03
+    advanced_valuation = _json_object(analysis, "advanced_valuation")
+    assert advanced_valuation["dividend_yield"] == 0.03
     assert analysis["raw_daily_basic"] == {
         "pe": 12.0,
         "pb": 1.2,

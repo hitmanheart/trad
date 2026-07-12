@@ -96,6 +96,7 @@ def test_market_env_behavior_gate_uses_two_axis_confidence() -> None:
     )
     assert blocked["allowed"] is False
     assert blocked["reason"] == "market_env_low_confidence_noop"
-    axis_read = blocked.get("probability_axis_read") or {}
+    axis_read = blocked.get("probability_axis_read")
+    assert isinstance(axis_read, Mapping)
     assert axis_read.get("combined_state") == "trend_up+high_volatility"
     assert float(axis_read.get("combined_confidence") or 0.0) < 0.65

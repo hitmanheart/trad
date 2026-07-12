@@ -130,11 +130,19 @@ def test_build_trader_signals_snapshot_preserves_opportunistic_reduce_target(mon
     )
 
     row = sigs["000001.SZ"]
-    assert 0.0 < float(row["target_position"]) < 0.2
+    target_position = row["target_position"]
+    assert isinstance(target_position, (str, int, float))
+    assert 0.0 < float(target_position) < 0.2
     assert str(row.get("signal_action") or "") == "reduce"
     assert str(row.get("owner_trader") or "") == "opportunistic"
     assert str(row.get("rank_reason") or "") == "rl_incumbent_target_position"
     assert str(diag.get("reason") or "") == "ok"
-    lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
-    assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 0
-    assert int((lfs or {}).get("local_intended_target_position_before_position_sizing_count") or 0) == 0
+    lfs_raw = diag.get("learned_fields_summary") if isinstance(diag, dict) else None
+    assert lfs_raw is None or isinstance(lfs_raw, dict)
+    lfs = lfs_raw if isinstance(lfs_raw, dict) else {}
+    emitted_symbol_count = lfs.get("learning_fields_emitted_symbol_count") or 0
+    intended_target_count = lfs.get("local_intended_target_position_before_position_sizing_count") or 0
+    assert isinstance(emitted_symbol_count, (str, int, float))
+    assert isinstance(intended_target_count, (str, int, float))
+    assert int(emitted_symbol_count) == 0
+    assert int(intended_target_count) == 0

@@ -57,6 +57,12 @@ def _write_symbol_daily(sym_dir: Path, symbol: str, first_day: str, last_day: st
     )
 
 
+def _as_object_dict(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
 def test_short_history_filter_fills_to_top_k(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
@@ -110,16 +116,20 @@ def test_short_history_filter_fills_to_top_k(monkeypatch: pytest.MonkeyPatch, tm
         enable_execution_short_history_filter=True,
     )
 
-    stable = by_trader.get("stable") or {}
-    selected = stable.get("selected_symbols") or []
-    out_scores = stable.get("scores") or []
+    stable = _as_object_dict(by_trader.get("stable"))
+    selected = stable.get("selected_symbols")
+    out_scores = stable.get("scores")
+    assert isinstance(selected, list)
+    assert isinstance(out_scores, list)
 
     assert selected == long_ok
     assert len(selected) == 3
     assert len(out_scores) == 3
     assert out_scores == [3.0, 2.0, 1.0]
 
-    gate = stable.get("execution_history_gate") or {}
+    gate = _as_object_dict(stable.get("execution_history_gate"))
     assert gate.get("enabled") is True
-    assert int(gate.get("fill_target_top_k") or 0) == 3
+    fill_target_top_k = gate.get("fill_target_top_k")
+    assert isinstance(fill_target_top_k, int)
+    assert fill_target_top_k == 3
     assert gate.get("fill_status") == "full"

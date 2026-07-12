@@ -12,6 +12,12 @@ def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _as_object_dict(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
 def test_offline_eval_candidate_replay_keeps_zero_target_exit_semantics(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -76,7 +82,10 @@ def test_offline_eval_candidate_replay_keeps_zero_target_exit_semantics(
     assert candidate_signals["2026-01-03"][0]["target_position"] == 0.0
     assert candidate_signals["2026-01-03"][0]["tag"] == "rebalance_sell_to_zero"
 
-    row = report["results"]["default__2"]
-    diag = row["candidate"]["execution_diagnostics"]
-    assert diag["signals_last_day"]["nonzero_count"] == 0
-    assert diag["signals_last_day"]["sum_target_position"] == 0.0
+    results = _as_object_dict(report.get("results"))
+    row = _as_object_dict(results.get("default__2"))
+    candidate = _as_object_dict(row.get("candidate"))
+    diagnostics = _as_object_dict(candidate.get("execution_diagnostics"))
+    signals_last_day = _as_object_dict(diagnostics.get("signals_last_day"))
+    assert signals_last_day.get("nonzero_count") == 0
+    assert signals_last_day.get("sum_target_position") == 0.0

@@ -2400,9 +2400,11 @@ def _build_pass_search_signature(
     pass_seed: int,
     continue_overrides: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
-    signature = _shared_build_repeat_search_signature(
-        repeat_seed=int(pass_seed),
-        continue_overrides=continue_overrides,
+    signature = _as_dict(
+        _shared_build_repeat_search_signature(
+            repeat_seed=int(pass_seed),
+            continue_overrides=continue_overrides,
+        )
     )
     return {
         "pass_seed": int(signature.get("repeat_seed") or pass_seed),
@@ -2423,10 +2425,10 @@ def _build_search_reuse_diagnostics(*, pass_reports: list[dict[str, Any]]) -> di
         item["seed"] = int(item.get("pass_seed") or item.get("seed") or 0)
         item["search_signature"] = signature0
         normalized_repeat_reports.append(item)
-    shared = _shared_build_repeat_search_reuse_diagnostics(repeat_reports=normalized_repeat_reports)
+    shared = _as_dict(_shared_build_repeat_search_reuse_diagnostics(repeat_reports=normalized_repeat_reports))
     duplicate_signatures = []
-    for node in list(shared.get("duplicate_signatures") or []):
-        item = dict(node)
+    for node in _as_list(shared.get("duplicate_signatures")):
+        item = _as_dict(node)
         item["first_seen_pass_index"] = int(item.pop("first_seen_repeat_index", 0) or 0)
         item["repeated_pass_index"] = int(item.pop("repeated_repeat_index", 0) or 0)
         item["pass_seed"] = int(item.pop("repeat_seed", 0) or 0)

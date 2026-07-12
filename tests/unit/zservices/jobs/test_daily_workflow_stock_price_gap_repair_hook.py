@@ -181,10 +181,12 @@ def test_stock_price_handler_records_gap_repair_diagnostics(monkeypatch: pytest.
     context = TaskContext(task_id=task.task_id, metadata={"trace_id": "t_gap_repair_hook"})
     DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, context)
 
-    assert isinstance(task.metadata.get("stock_daily_snapshot_gap_repair"), dict)
-    assert task.metadata["stock_daily_snapshot_gap_repair"]["status"] in {"success", "partial", "detected", "skipped"}
-    assert isinstance(task.metadata.get("required_open_day_snapshot_gap_repair"), dict)
-    assert task.metadata["required_open_day_snapshot_gap_repair"]["status"] in {"success", "partial", "skipped"}
+    stock_daily_snapshot_gap_repair = task.metadata.get("stock_daily_snapshot_gap_repair")
+    assert isinstance(stock_daily_snapshot_gap_repair, dict)
+    assert stock_daily_snapshot_gap_repair.get("status") in {"success", "partial", "detected", "skipped"}
+    required_open_day_snapshot_gap_repair = task.metadata.get("required_open_day_snapshot_gap_repair")
+    assert isinstance(required_open_day_snapshot_gap_repair, dict)
+    assert required_open_day_snapshot_gap_repair.get("status") in {"success", "partial", "skipped"}
 
 
 def test_stock_price_handler_detect_only_when_disabled(monkeypatch: pytest.MonkeyPatch):
@@ -219,7 +221,13 @@ def test_stock_price_handler_detect_only_when_disabled(monkeypatch: pytest.Monke
     context = TaskContext(task_id=task.task_id, metadata={"trace_id": "t_gap_repair_hook"})
     DataUpdateSchedulerHandlersMixin()._handle_stock_price_update(task, context)
 
-    d = task.metadata.get("stock_daily_snapshot_gap_repair") or {}
-    assert int(d.get("max_repair_days") or 0) == 0
-    d2 = task.metadata.get("required_open_day_snapshot_gap_repair") or {}
-    assert int(d2.get("max_repair_days") or 0) == 0
+    d = task.metadata.get("stock_daily_snapshot_gap_repair")
+    assert isinstance(d, dict)
+    max_repair_days = d.get("max_repair_days")
+    assert isinstance(max_repair_days, int)
+    assert max_repair_days == 0
+    d2 = task.metadata.get("required_open_day_snapshot_gap_repair")
+    assert isinstance(d2, dict)
+    required_open_day_max_repair_days = d2.get("max_repair_days")
+    assert isinstance(required_open_day_max_repair_days, int)
+    assert required_open_day_max_repair_days == 0

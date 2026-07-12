@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, get_type_hints
 
@@ -17,6 +18,11 @@ from zservices.preflight.rl_attribution_service import generate_rl_attribution
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _require_mapping(value: object) -> Mapping[str, object]:
+    assert isinstance(value, Mapping)
+    return value
 
 
 def test_rl_attribution_keeps_typed_payload_boundary() -> None:
@@ -118,7 +124,11 @@ def test_generate_rl_attribution_builds_minimal_summary_and_writes_history(tmp_p
     assert payload["status"] == "ok"
     assert payload["read_only"] is True
     assert payload["window_end"] == "2026-04-03"
-    assert payload["formal_evidence_summary"]["offline_eval"]["by_trader"]["stable"]["candidate"]["total_return"] == 0.08
+    offline_eval = _require_mapping(payload["formal_evidence_summary"].get("offline_eval"))
+    offline_eval_by_trader = _require_mapping(offline_eval.get("by_trader"))
+    stable_offline_eval = _require_mapping(offline_eval_by_trader.get("stable"))
+    stable_candidate = _require_mapping(stable_offline_eval.get("candidate"))
+    assert stable_candidate.get("total_return") == 0.08
     assert payload["by_trader"]["stable"]["selection_quality_summary"]["status"] == "supportive"
     assert payload["by_trader"]["stable"]["execution_quality_summary"]["status"] == "warn"
     assert payload["by_trader"]["stable"]["regime_slice_summary"]["best_slice"]["slice_value"] == "trend_up"

@@ -6,13 +6,17 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypeGuard
 
 import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
 class _Host(DataUpdateSchedulerTrainingMixin):
@@ -51,7 +55,8 @@ def test_scheduler_position_sizing_mode_offline_compare_task_writes_metadata(mon
 
     ok = _Host()._execute_position_sizing_mode_offline_compare(task, trace_id='t1')
     assert ok is True
-    meta = task.metadata.get('position_sizing_mode_offline_compare') or {}
+    meta = task.metadata['position_sizing_mode_offline_compare']
+    assert _is_json_dict(meta)
     assert meta.get('generated') is True
     assert meta.get('output_path') == 'runtime_data/position_sizing_mode_offline_compare_last.json'
     assert meta.get('window_end') == '2026-03-06'

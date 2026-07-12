@@ -25,6 +25,15 @@ from zservices.training.lgbm_training_runtime import _resolve_lgbm_ranker_featur
 FORMAL_CONSUMERS = {"lgbm", "rl", "trading", "position_sizing", "team_gate"}
 
 
+def _string_tuple(value: object) -> tuple[str, ...]:
+    assert isinstance(value, (list, tuple))
+    items: list[str] = []
+    for item in value:
+        assert isinstance(item, str)
+        items.append(item)
+    return tuple(items)
+
+
 def test_market_env_axis_candidates_are_diagnostic_only_in_feature_registry() -> None:
     registry = get_stock_selection_feature_supply_registry()
 
@@ -32,9 +41,11 @@ def test_market_env_axis_candidates_are_diagnostic_only_in_feature_registry() ->
         spec = registry[feature_name]
         assert spec["status"] == "diagnostic_only"
         assert spec["enabled_by_default"] is False
-        assert tuple(spec["consumers"]) == ("diagnostic",)
-        assert FORMAL_CONSUMERS.isdisjoint(set(spec["consumers"]))
-        assert "formal_consumers_zero" in tuple(spec["notes"])
+        consumers = _string_tuple(spec["consumers"])
+        notes = _string_tuple(spec["notes"])
+        assert consumers == ("diagnostic",)
+        assert FORMAL_CONSUMERS.isdisjoint(set(consumers))
+        assert "formal_consumers_zero" in notes
 
 
 def test_market_env_probability_contract_excludes_axis_candidates_by_default() -> None:

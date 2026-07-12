@@ -9,7 +9,7 @@ from __future__ import annotations
 from collections import deque
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, TypeGuard, cast
 
 import pytest
 
@@ -57,6 +57,10 @@ class _Scheduler:
 
 def _runner_host(scheduler: _Scheduler) -> _LegacySchedulerRunnerHost:
     return cast("_LegacySchedulerRunnerHost", scheduler)
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
 def test_get_runnable_tasks_defers_research_iofast_task_on_formal_lane(
@@ -129,7 +133,9 @@ def test_expire_timed_out_running_tasks_fails_closed_without_downstream(
     assert scheduler.completed_tasks[task.task_id] is task
     assert task.status == TaskStatus.FAILED
     assert str(task.error_message or "").startswith("scheduler_task_timeout:")
-    assert task.metadata["scheduler_timeout"]["policy"] == "fail_closed_no_downstream"
+    scheduler_timeout = task.metadata["scheduler_timeout"]
+    assert _is_json_dict(scheduler_timeout)
+    assert scheduler_timeout["policy"] == "fail_closed_no_downstream"
     assert scheduler.persisted == 1
     assert alerts and alerts[0]["dedupe_key"] == "scheduler_task_timeout:stuck-data-collection"
 
@@ -155,7 +161,9 @@ def test_expire_timed_out_running_tasks_uses_task_timeout_override(
     expired = expire_timed_out_running_tasks(_runner_host(scheduler))
 
     assert expired == [task]
-    assert task.metadata["scheduler_timeout"]["timeout_seconds"] == 120
+    scheduler_timeout = task.metadata["scheduler_timeout"]
+    assert _is_json_dict(scheduler_timeout)
+    assert scheduler_timeout["timeout_seconds"] == 120
     assert alerts and alerts[0]["evidence"]["timeout_seconds"] == 120
 
 

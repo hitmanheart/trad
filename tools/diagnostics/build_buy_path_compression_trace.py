@@ -17,6 +17,12 @@ from zservices.review.buy_path_compression_trace_service import (
 )
 
 
+def _dict_or_empty(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="构造 buy path compression 只读追踪")
     parser.add_argument("--as-of-date", required=True, help="计划日期，格式 YYYY-MM-DD")
@@ -49,11 +55,14 @@ def main(argv: list[str] | None = None) -> int:
         write=True,
     )
     print("build_buy_path_compression_trace ok" if str(payload.get("status") or "") == "ok" else "build_buy_path_compression_trace missing_plan")
-    print(f"as_of_date {str((payload.get('inputs') or {}).get('as_of_date') or '')}")
-    print(f"input_root {str((payload.get('inputs') or {}).get('input_root') or '')}")
-    print(f"output_root {str((payload.get('inputs') or {}).get('output_root') or '')}")
-    print(f"headline {str((payload.get('summary') or {}).get('headline') or '')}")
-    print(f"wrote {str((payload.get('artifacts') or {}).get('last_path') or '')}")
+    inputs = _dict_or_empty(payload.get("inputs"))
+    summary = _dict_or_empty(payload.get("summary"))
+    artifacts = _dict_or_empty(payload.get("artifacts"))
+    print(f"as_of_date {str(inputs.get('as_of_date') or '')}")
+    print(f"input_root {str(inputs.get('input_root') or '')}")
+    print(f"output_root {str(inputs.get('output_root') or '')}")
+    print(f"headline {str(summary.get('headline') or '')}")
+    print(f"wrote {str(artifacts.get('last_path') or '')}")
     return 0 if str(payload.get("status") or "") == "ok" else 1
 
 

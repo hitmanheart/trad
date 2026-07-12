@@ -69,7 +69,10 @@ def test_label_distribution_acc_tracks_quantiles_and_neutral_variance() -> None:
         label_values=[-0.12, -0.04, 0.01, 0.05, 0.09],
     )
     out = _finalize_future_return_diag_stats(stats)
-    dist = out["label_distribution_by_split"]["train"]
+    label_distribution_by_split = out["label_distribution_by_split"]
+    assert isinstance(label_distribution_by_split, dict)
+    dist = label_distribution_by_split["train"]
+    assert isinstance(dist, dict)
     assert dist["count"] == 5
     assert dist["p01"] <= dist["p50"] <= dist["p99"]
     assert 0.0 <= float(dist["positive_rate"]) <= 1.0

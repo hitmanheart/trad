@@ -12,6 +12,17 @@ import pytest
 from zservices.data.gap_analysis_service import GapAnalysisService
 
 
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_json_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return list(value)
+
+
 class TestCoverageFieldConsistency:
     """Test coverage field format consistency"""
 
@@ -64,11 +75,12 @@ class TestCoverageFieldConsistency:
 
         # Verify conversion uses contract specification start/end fields
         assert "covered_ranges" in legacy_format
-        for range_info in legacy_format["covered_ranges"]:
-            assert "start" in range_info  # Contract specification field
-            assert "end" in range_info  # Contract specification field
-            assert "start_date" not in range_info  # Should not have non-standard fields
-            assert "end_date" not in range_info  # Should not have non-standard fields
+        for range_info in _require_json_list(legacy_format["covered_ranges"]):
+            range_payload = _require_json_dict(range_info)
+            assert "start" in range_payload  # Contract specification field
+            assert "end" in range_payload  # Contract specification field
+            assert "start_date" not in range_payload  # Should not have non-standard fields
+            assert "end_date" not in range_payload  # Should not have non-standard fields
 
         # Step 2: Test parsing function can correctly handle converted format
         baseline_active_days = [
@@ -129,7 +141,8 @@ class TestCoverageFieldConsistency:
         result = self.service._convert_accurate_coverage_to_legacy_format(mock_coverage)
 
         # Verify contract specification compliance (DateRange definition in contracts/coverage_analysis_contract.py)
-        covered_range = result["covered_ranges"][0]
+        covered_ranges = _require_json_list(result["covered_ranges"])
+        covered_range = _require_json_dict(covered_ranges[0])
         assert covered_range["start"] == "2024-01-01"  # Contract field DateRange.start
         assert covered_range["end"] == "2024-01-01"  # Contract field DateRange.end
 

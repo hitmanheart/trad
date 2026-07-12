@@ -6,12 +6,18 @@
 
 from __future__ import annotations
 
+from typing import TypeGuard
+
 import pytest
 
 from share.types import TaskStatus
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
 
 
 class _DummyScheduler(DataUpdateSchedulerTrainingMixin):
@@ -47,6 +53,10 @@ def test_execute_review_case_pack_calls_cloud_review_auto(monkeypatch: pytest.Mo
     ok = _DummyScheduler()._execute_review_case_pack(task, "trace-1")
 
     assert ok is True
-    assert task.metadata["review_case_pack"]["generated"] is True
-    assert task.metadata["cloud_review"]["status"] == "ok"
-    assert task.metadata["cloud_review"]["model"] == "gpt-5.5"
+    review_case_pack = task.metadata["review_case_pack"]
+    cloud_review = task.metadata["cloud_review"]
+    assert _is_json_dict(review_case_pack)
+    assert _is_json_dict(cloud_review)
+    assert review_case_pack["generated"] is True
+    assert cloud_review["status"] == "ok"
+    assert cloud_review["model"] == "gpt-5.5"

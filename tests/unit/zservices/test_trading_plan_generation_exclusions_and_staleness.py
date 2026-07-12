@@ -38,8 +38,12 @@ def testfilter_stock_selection_snapshot_excluding_symbols_preserves_score_alignm
         excluded_symbols={"000002.SZ", "000004.SZ"},
     )
 
-    stable = filtered["stock_selection_by_trader"]["stable"]
-    trend = filtered["stock_selection_by_trader"]["trend"]
+    stock_selection_by_trader = filtered["stock_selection_by_trader"]
+    assert isinstance(stock_selection_by_trader, dict)
+    stable = stock_selection_by_trader["stable"]
+    trend = stock_selection_by_trader["trend"]
+    assert isinstance(stable, dict)
+    assert isinstance(trend, dict)
     assert stable["selected_symbols"] == ["000001.SZ", "000003.SZ"]
     assert stable["scores"] == [0.11, 0.33]
     assert trend["selected_symbols"] == ["000005.SZ"]

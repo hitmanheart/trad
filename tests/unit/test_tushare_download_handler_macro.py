@@ -47,11 +47,16 @@ def test_download_macro_v2_builds_long_fact_table(monkeypatch: pytest.MonkeyPatc
         shibor=lambda **kwargs: fake_api("shibor", **kwargs),
     )
     handler = object.__new__(TushareDownloadHandler)
-    handler.tushare_loader = types.SimpleNamespace(
-        pro=pro,
-        rate_limit_retry_count=1,
-        base_retry_delay=0,
-        max_retry_delay=0,
+    monkeypatch.setattr(
+        handler,
+        "tushare_loader",
+        types.SimpleNamespace(
+            pro=pro,
+            rate_limit_retry_count=1,
+            base_retry_delay=0,
+            max_retry_delay=0,
+        ),
+        raising=False,
     )
     monkeypatch.setattr(handler, "_call_with_retries", lambda *, api_name, call, wait=None, log_label: call())
 

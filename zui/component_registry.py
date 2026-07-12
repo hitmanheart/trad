@@ -46,7 +46,7 @@ class ComponentRegistry(UnifiedBaseManager):
         """
         self._components: dict[str, _ComponentFactory] = {}
         self._instances: dict[str, object] = {}
-        self._dependencies: dict[str, list[str]] = {}
+        self._component_dependencies: dict[str, list[str]] = {}
 
     def register_component(
         self,
@@ -66,7 +66,7 @@ class ComponentRegistry(UnifiedBaseManager):
             self.logger.warning("组件 %s 已存在，将被覆盖", name)
 
         self._components[name] = component_class
-        self._dependencies[name] = dependencies or []
+        self._component_dependencies[name] = dependencies or []
 
         self.logger.info("组件已注册: %s", name)
 
@@ -84,8 +84,8 @@ class ComponentRegistry(UnifiedBaseManager):
 
             # 清理注册信息
             del self._components[name]
-            if name in self._dependencies:
-                del self._dependencies[name]
+            if name in self._component_dependencies:
+                del self._component_dependencies[name]
 
             self.logger.info("组件已注销: %s", name)
         else:
@@ -144,7 +144,7 @@ class ComponentRegistry(UnifiedBaseManager):
 
         """
         dependencies: JsonDict = {}
-        dep_names = self._dependencies.get(name, [])
+        dep_names = self._component_dependencies.get(name, [])
 
         for dep_name in dep_names:
             dep_instance = self.get_component(dep_name)
@@ -185,7 +185,7 @@ class ComponentRegistry(UnifiedBaseManager):
         """清理所有注册信息和实例"""
         self._components.clear()
         self._instances.clear()
-        self._dependencies.clear()
+        self._component_dependencies.clear()
         self.logger.info("组件注册表已清空")
 
     def get_component_info(self, name: str) -> JsonDict | None:
@@ -205,7 +205,7 @@ class ComponentRegistry(UnifiedBaseManager):
             "name": name,
             "class": self._components[name].__name__,
             "module": self._components[name].__module__,
-            "dependencies": self._dependencies.get(name, []),
+            "dependencies": self._component_dependencies.get(name, []),
             "has_instance": name in self._instances,
         }
 

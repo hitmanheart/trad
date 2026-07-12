@@ -22,7 +22,7 @@ def test_periodic_rows_include_stock_behavior_prepare_and_lgbm_weekly(monkeypatc
     monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
     monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
 
-    history_entries = [
+    history_entries: list[dict[str, object]] = [
         {
             "task_type": "stock_behavior_weekly_prepare",
             "status": "completed",
@@ -95,7 +95,7 @@ def test_daily_stock_selection_summary_shows_style_fit_shadow_refresh(monkeypatc
     monkeypatch.setattr(page, "_load_sector_env_calibration_snapshot", lambda: {})
     monkeypatch.setattr(page, "_try_read_json_dict", lambda _path: {})
 
-    history_entries = [
+    history_entries: list[dict[str, object]] = [
         {
             "task_type": "stock_selection",
             "status": "completed",

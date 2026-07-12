@@ -29,8 +29,24 @@ from zservices.training.rl_training_runtime import (
 )
 
 
-def _as_dict(value: object) -> dict:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _as_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _as_int(value: object) -> int:
+    assert isinstance(value, int | float | str | bytes | bytearray)
+    return int(value)
+
+
+def _as_float(value: object) -> float:
+    assert isinstance(value, int | float | str | bytes | bytearray)
+    return float(value)
 
 
 def _require_timestamp(value: pd.Timestamp | None) -> pd.Timestamp:
@@ -60,16 +76,16 @@ def test_seat_portfolio_env_net_fee_reward_subtracts_rate_only_fee() -> None:
     )
 
     _obs, info = env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
-    assert list(info.get("symbols") or []) == ["000001.SZ"]
+    assert _as_list(info.get("symbols") or []) == ["000001.SZ"]
     _obs2, reward, _terminated, _truncated, step_info = env.step(np.asarray([1], dtype=int))
 
-    trades = [t for t in list(step_info.get("trades") or []) if isinstance(t, dict) and bool(t.get("executed"))]
+    trades = [t for t in _as_list(step_info.get("trades") or []) if isinstance(t, dict) and bool(t.get("executed"))]
     assert len(trades) == 1
-    executed_value = float(trades[0].get("value") or 0.0)
+    executed_value = _as_float(trades[0].get("value") or 0.0)
     expected_fee = max(executed_value * 0.00018, 5.0)
     assert str(step_info.get("fee_reward_model") or "") == "broker_min5_v1"
-    assert abs(float(step_info.get("estimated_fee_value") or 0.0) - expected_fee) < 1e-9
-    assert abs(float(step_info.get("estimated_fee_ratio") or 0.0) - (expected_fee / 10_000.0)) < 1e-12
+    assert abs(_as_float(step_info.get("estimated_fee_value") or 0.0) - expected_fee) < 1e-9
+    assert abs(_as_float(step_info.get("estimated_fee_ratio") or 0.0) - (expected_fee / 10_000.0)) < 1e-12
     assert abs(float(reward) - (-(expected_fee / 10_000.0))) < 1e-12
 
 
@@ -85,9 +101,9 @@ def test_seat_portfolio_env_log_return_reward_is_zero_when_value_unchanged() -> 
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
     _obs, reward, _terminated, _truncated, info = env.step(np.asarray([0], dtype=int))
 
-    assert list(info.get("trades") or []) == []
-    assert int(info.get("invalid_action_count") or 0) == 0
-    assert abs(float(info.get("turnover_value") or 0.0)) < 1e-12
+    assert _as_list(info.get("trades") or []) == []
+    assert _as_int(info.get("invalid_action_count") or 0) == 0
+    assert abs(_as_float(info.get("turnover_value") or 0.0)) < 1e-12
     assert abs(float(reward)) < 1e-12
 
 
@@ -105,7 +121,7 @@ def test_seat_portfolio_env_turnover_penalty_scales_with_executed_value() -> Non
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
     _obs, reward, _terminated, _truncated, info = env.step(np.asarray([1], dtype=int))
 
-    turnover_value = float(info.get("turnover_value") or 0.0)
+    turnover_value = _as_float(info.get("turnover_value") or 0.0)
     assert turnover_value > 0.0
     assert abs(float(reward) - (-(0.5 * turnover_value / 10_000.0))) < 1e-12
 
@@ -125,11 +141,11 @@ def test_seat_portfolio_env_applies_light_holding_count_penalty_and_records_summ
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
     _obs2, reward, _terminated, _truncated, step_info = env.step(np.asarray([0], dtype=int))
 
-    summary = dict(step_info.get("holding_style_summary") or {})
+    summary = _as_dict(step_info.get("holding_style_summary") or {})
     assert summary["band_status"] == "below_min"
     assert summary["current_holding_count"] == 0
     assert summary["holding_count_distance"] == 1
-    assert abs(float(step_info.get("holding_count_penalty") or 0.0) - 0.01) < 1e-9
+    assert abs(_as_float(step_info.get("holding_count_penalty") or 0.0) - 0.01) < 1e-9
     assert float(reward) < 0.0
 
 
@@ -164,12 +180,12 @@ def test_seat_portfolio_env_reports_reward_candidate_shaping_details() -> None:
     _obs1, _reward1, _terminated1, _truncated1, _info1 = env.step(np.asarray([1], dtype=int))
     _obs2, reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([1], dtype=int))
 
-    shaping = dict(info2.get("reward_candidate_shaping") or {})
-    components = dict(shaping.get("components") or {})
+    shaping = _as_dict(info2.get("reward_candidate_shaping") or {})
+    components = _as_dict(shaping.get("components") or {})
     assert bool(shaping.get("enabled")) is True
     assert str(shaping.get("pack_id") or "") == "opportunistic_reward_regression_v1"
-    assert float(info2.get("reward_candidate_reward_adjustment") or 0.0) != 0.0
-    assert float(components.get("multi_horizon_return") or 0.0) != 0.0
+    assert _as_float(info2.get("reward_candidate_reward_adjustment") or 0.0) != 0.0
+    assert _as_float(components.get("multi_horizon_return") or 0.0) != 0.0
     assert float(reward2) != 0.0
 
 
@@ -204,17 +220,18 @@ def test_seat_portfolio_env_reward_candidate_shaping_supports_h60_and_false_reve
     _obs1, _reward1, _terminated1, _truncated1, _info1 = env.step(np.asarray([1], dtype=int))
     _obs2, reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([1], dtype=int))
 
-    shaping = dict(info2.get("reward_candidate_shaping") or {})
-    components = dict(shaping.get("components") or {})
-    per_symbol = list(shaping.get("per_symbol") or [])
+    shaping = _as_dict(info2.get("reward_candidate_shaping") or {})
+    components = _as_dict(shaping.get("components") or {})
+    per_symbol = _as_list(shaping.get("per_symbol") or [])
     assert bool(shaping.get("enabled")) is True
     assert str(shaping.get("pack_id") or "") == "explorer_reward_regression_v1"
-    assert float(components.get("multi_horizon_return") or 0.0) > 0.0
-    assert float(components.get("false_reversal_penalty") or 0.0) > 0.0
+    assert _as_float(components.get("multi_horizon_return") or 0.0) > 0.0
+    assert _as_float(components.get("false_reversal_penalty") or 0.0) > 0.0
     assert len(per_symbol) == 1
-    assert float(per_symbol[0].get("ret60") or 0.0) > 0.0
-    assert float(per_symbol[0].get("false_reversal_penalty") or 0.0) > 0.0
-    assert float(info2.get("reward_candidate_reward_adjustment") or 0.0) > 0.0
+    symbol_summary = _as_dict(per_symbol[0])
+    assert _as_float(symbol_summary.get("ret60") or 0.0) > 0.0
+    assert _as_float(symbol_summary.get("false_reversal_penalty") or 0.0) > 0.0
+    assert _as_float(info2.get("reward_candidate_reward_adjustment") or 0.0) > 0.0
     assert float(reward2) != 0.0
 
 
@@ -303,8 +320,12 @@ def test_seat_portfolio_env_price_date_fast_view_preserves_offsets_and_cache() -
         }
     )
     fast_view = build_symbol_price_date_fast_view(data=df)
-    np.testing.assert_allclose(fast_view["close_values"], close.astype(np.float32))
-    assert pd.Timestamp(fast_view["date_values"][4]) == pd.Timestamp(dates[4])
+    close_values = fast_view["close_values"]
+    date_values = fast_view["date_values"]
+    assert close_values is not None
+    assert date_values is not None
+    np.testing.assert_allclose(np.asarray(close_values, dtype=np.float32), close.astype(np.float32))
+    assert _require_timestamp(date_values[4]) == pd.Timestamp(dates[4])
 
     env = _SeatPortfolioEnv(
         symbol_to_df={"000001.SZ": df},
@@ -331,8 +352,12 @@ def test_seat_portfolio_env_price_date_fast_view_preserves_offsets_and_cache() -
     assert _require_timestamp(observed_date) == pd.Timestamp(dates[4])
     assert _require_timestamp(trade_date) == pd.Timestamp(dates[5])
 
-    symbol_env._seat_cached_close_values[4] = 999.0
-    symbol_env._seat_cached_date_values[4] = pd.Timestamp("2099-01-01")
+    cached_close_values = symbol_env._seat_cached_close_values
+    cached_date_values = symbol_env._seat_cached_date_values
+    assert isinstance(cached_close_values, np.ndarray)
+    assert isinstance(cached_date_values, list)
+    cached_close_values[4] = 999.0
+    cached_date_values[4] = pd.Timestamp("2099-01-01")
     assert env._get_step_price(env=symbol_env, current_step=2, for_trade=False) == float(close[4])
     assert _require_timestamp(env._get_step_date(env=symbol_env, current_step=2, for_trade=False)) == pd.Timestamp(dates[4])
 
@@ -748,7 +773,7 @@ def test_seat_portfolio_env_supports_multi_asset_observation_and_actions() -> No
 
     obs, info = env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ", "000002.SZ"]})
     assert tuple(_require_multi_discrete(env.action_space).nvec.tolist()) == (5, 5)
-    assert list(info.get("symbols") or []) == ["000001.SZ", "000002.SZ"]
+    assert _as_list(info.get("symbols") or []) == ["000001.SZ", "000002.SZ"]
     assert obs.shape == env.observation_space.shape
 
     obs2, reward, terminated, truncated, step_info = env.step(np.asarray([1, 0], dtype=int))
@@ -814,7 +839,7 @@ def test_seat_portfolio_env_supports_configurable_target_buckets() -> None:
     )
     _obs, info = env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ", "000002.SZ"]})
     assert tuple(_require_multi_discrete(env.action_space).nvec.tolist()) == (6, 6)
-    assert list(info.get("symbols") or []) == ["000001.SZ", "000002.SZ"]
+    assert _as_list(info.get("symbols") or []) == ["000001.SZ", "000002.SZ"]
 
 
 def test_seat_portfolio_env_allocates_cash_proportionally_across_buy_requests() -> None:
@@ -871,13 +896,13 @@ def test_seat_portfolio_env_allocates_cash_proportionally_across_buy_requests() 
     )
     obs, info = env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ", "000002.SZ"]})
     assert obs.shape == env.observation_space.shape
-    assert list(info.get("symbols") or []) == ["000001.SZ", "000002.SZ"]
+    assert _as_list(info.get("symbols") or []) == ["000001.SZ", "000002.SZ"]
 
     _obs2, _reward, _terminated, _truncated, step_info = env.step(np.asarray([4, 4], dtype=int))
-    trades = [t for t in list(step_info.get("trades") or []) if isinstance(t, dict) and str(t.get("action") or "") == "buy" and bool(t.get("executed"))]
+    trades = [t for t in _as_list(step_info.get("trades") or []) if isinstance(t, dict) and str(t.get("action") or "") == "buy" and bool(t.get("executed"))]
     assert len(trades) == 2
     values = sorted(float(t.get("value") or 0.0) for t in trades)
-    assert abs(float(step_info.get("buy_allocation_scale") or 0.0) - 0.625) < 1e-6
+    assert abs(_as_float(step_info.get("buy_allocation_scale") or 0.0) - 0.625) < 1e-6
     assert abs(values[0] - 5000.0) < 1e-6
     assert abs(values[1] - 5000.0) < 1e-6
     buy_summary = step_info.get("buy_execution_summary") if isinstance(step_info, dict) else {}
@@ -943,20 +968,19 @@ def test_seat_portfolio_env_tracks_avg_cost_and_stop_loss_pressure() -> None:
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
 
     _obs1, _reward1, _terminated1, _truncated1, info1 = env.step(np.asarray([4], dtype=int))
-    trades1 = [t for t in list(info1.get("trades") or []) if isinstance(t, dict) and bool(t.get("executed"))]
+    trades1 = [t for t in _as_list(info1.get("trades") or []) if isinstance(t, dict) and bool(t.get("executed"))]
     assert trades1
     assert abs(float(env._avg_costs.get("000001.SZ") or 0.0) - 10.0) < 1e-6
 
     _obs2, reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([4], dtype=int))
-    risk_pressure = info2.get("risk_pressure_summary") if isinstance(info2, dict) else {}
-    runtime_state = info2.get("risk_manager_runtime_state") if isinstance(info2, dict) else {}
-    per_symbol = (risk_pressure or {}).get("per_symbol") if isinstance(risk_pressure, dict) else {}
-    row = (per_symbol or {}).get("000001.SZ") if isinstance(per_symbol, dict) else {}
-    assert isinstance(row, dict)
-    assert bool((runtime_state or {}).get("has_error")) is False
+    risk_pressure = _as_dict(info2.get("risk_pressure_summary") or {})
+    runtime_state = _as_dict(info2.get("risk_manager_runtime_state") or {})
+    per_symbol = _as_dict(risk_pressure.get("per_symbol") or {})
+    row = _as_dict(per_symbol.get("000001.SZ") or {})
+    assert bool(runtime_state.get("has_error")) is False
     assert str(row.get("signal") or "") == "stop_loss"
-    assert 0.0 < float(row.get("avg_cost") or 0.0) <= 10.0
-    assert float(info2.get("risk_pressure_reward_adjustment") or 0.0) > 0.0
+    assert 0.0 < _as_float(row.get("avg_cost") or 0.0) <= 10.0
+    assert _as_float(info2.get("risk_pressure_reward_adjustment") or 0.0) > 0.0
     assert float(reward2) < 0.0
     env._current_step += 1
     obs3 = env._build_state()
@@ -1117,9 +1141,9 @@ def test_seat_portfolio_env_formal_semantics_suppresses_legacy_take_profit_press
 
     symbol_views = env._collect_state_symbol_views(current_step=int(env._current_step), for_trade=False)
     view = dict(symbol_views[0])
-    assert float(view.get("pnl_ratio") or 0.0) > 0.0
+    assert _as_float(view.get("pnl_ratio") or 0.0) > 0.0
     assert str(view.get("signal") or "") == "hold"
-    assert float(view.get("take_profit_progress_ratio") or 0.0) == 0.0
+    assert _as_float(view.get("take_profit_progress_ratio") or 0.0) == 0.0
 
 
 def test_seat_portfolio_env_sell_priority_uses_formal_stop_loss_semantics() -> None:
@@ -1159,12 +1183,12 @@ def test_seat_portfolio_env_sell_priority_uses_formal_stop_loss_semantics() -> N
     summary = _as_dict(info.get("sell_priority_summary") if isinstance(info, dict) else {})
     sell_trades = [
         t
-        for t in list(info.get("trades") or [])
+        for t in _as_list(info.get("trades") or [])
         if isinstance(t, dict) and str(t.get("action") or "") == "sell" and bool(t.get("executed"))
     ]
     assert str(sell_trades[0].get("symbol") or "") == "000001.SZ"
     assert str(sell_trades[0].get("sell_priority_signal") or "") == "stop_loss"
-    assert list(summary.get("ordered_signals") or [])[:2] == ["stop_loss", "hold"]
+    assert _as_list(summary.get("ordered_signals") or [])[:2] == ["stop_loss", "hold"]
 
 
 def test_seat_portfolio_env_formal_stop_loss_uses_market_env_multiplier() -> None:
@@ -1205,7 +1229,7 @@ def test_seat_portfolio_env_formal_stop_loss_uses_market_env_multiplier() -> Non
     formal_stop_loss = _as_dict(row.get("formal_stop_loss"))
     assert str(row.get("signal") or "") == "hold"
     assert str(formal_stop_loss.get("market_env") or "") == "low_volatility"
-    assert float(formal_stop_loss.get("threshold_multiplier") or 0.0) == 1.1
+    assert _as_float(formal_stop_loss.get("threshold_multiplier") or 0.0) == 1.1
     assert str(formal_stop_loss.get("reason") or "") == "below_threshold"
 
 
@@ -1345,8 +1369,10 @@ def test_seat_portfolio_env_runtime_risk_meta_preserves_override_and_error_trace
 
     summary = env._build_runtime_risk_manager_state_summary()
     assert bool(summary["has_error"]) is True
-    assert summary["per_symbol"]["000001.SZ"]["status"] == "error"
-    assert "risk_params_unavailable" in str(summary["per_symbol"]["000001.SZ"]["error"])
+    per_symbol = _as_dict(summary["per_symbol"])
+    symbol_summary = _as_dict(per_symbol["000001.SZ"])
+    assert symbol_summary.get("status") == "error"
+    assert "risk_params_unavailable" in str(symbol_summary.get("error") or "")
 
 
 def test_seat_portfolio_env_runtime_risk_meta_fails_closed_when_thresholds_missing() -> None:
@@ -1408,8 +1434,10 @@ def test_seat_portfolio_env_runtime_risk_meta_fails_closed_when_thresholds_missi
 
     summary = env._build_runtime_risk_manager_state_summary()
     assert bool(summary["has_error"]) is True
-    assert summary["per_symbol"]["000001.SZ"]["status"] == "error"
-    assert "missing_required_risk_thresholds" in str(summary["per_symbol"]["000001.SZ"]["error"])
+    per_symbol = _as_dict(summary["per_symbol"])
+    symbol_summary = _as_dict(per_symbol["000001.SZ"])
+    assert symbol_summary.get("status") == "error"
+    assert "missing_required_risk_thresholds" in str(symbol_summary.get("error") or "")
 
 
 def test_seat_portfolio_env_continuous_target_ratio_uses_runtime_max_position_size() -> None:
@@ -1462,12 +1490,12 @@ def test_seat_portfolio_env_continuous_target_ratio_uses_runtime_max_position_si
     env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([0.6], dtype=np.float32))
-    raw_ratios = list(info.get("slot_target_position_ratio_raws") or [])
-    target_ratios = list(info.get("slot_target_position_ratios") or [])
+    raw_ratios = _as_list(info.get("slot_target_position_ratio_raws") or [])
+    target_ratios = _as_list(info.get("slot_target_position_ratios") or [])
     assert len(raw_ratios) == 1
     assert len(target_ratios) == 1
-    assert abs(float(raw_ratios[0]) - 0.6) < 1e-6
-    assert abs(float(target_ratios[0]) - (0.37 * 0.6)) < 1e-6
+    assert abs(_as_float(raw_ratios[0]) - 0.6) < 1e-6
+    assert abs(_as_float(target_ratios[0]) - (0.37 * 0.6)) < 1e-6
 
 
 def test_learning_fields_shadow_intended_target_uses_runtime_risk_metadata(tmp_path) -> None:
@@ -1817,7 +1845,7 @@ def test_seat_portfolio_env_rewards_de_risking_under_stop_loss_pressure() -> Non
     assert int((stop_loss_summary or {}).get("holding_risk_count") or 0) == 0
     assert int((stop_loss_summary or {}).get("adding_risk_count") or 0) == 0
     assert float((stop_loss_summary or {}).get("avg_de_risk_ratio") or 0.0) >= 0.70
-    assert float(info2.get("risk_pressure_reward_adjustment") or 0.0) > 0.0
+    assert _as_float(info2.get("risk_pressure_reward_adjustment") or 0.0) > 0.0
     assert float(reward2) > -1.0
 
 
@@ -1883,16 +1911,15 @@ def test_seat_portfolio_env_formal_stop_loss_prioritizes_before_rebalance() -> N
     }
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([0, 0], dtype=int))
-    sell_trades = [t for t in list(info.get("trades") or []) if isinstance(t, dict) and str(t.get("action") or "") == "sell" and bool(t.get("executed"))]
+    sell_trades = [t for t in _as_list(info.get("trades") or []) if isinstance(t, dict) and str(t.get("action") or "") == "sell" and bool(t.get("executed"))]
     assert len(sell_trades) == 2
     assert str(sell_trades[0].get("symbol") or "") == "000001.SZ"
     assert str(sell_trades[0].get("sell_priority_signal") or "") == "stop_loss"
-    summary = info.get("sell_priority_summary") if isinstance(info, dict) else {}
-    assert isinstance(summary, dict)
-    assert list(summary.get("ordered_symbols") or [])[:2] == ["000001.SZ", "000002.SZ"]
-    assert list(summary.get("ordered_signals") or [])[:2] == ["stop_loss", "hold"]
-    risk_pressure = info.get("risk_pressure_summary") if isinstance(info, dict) else {}
-    assert str((risk_pressure or {}).get("risk_pressure_semantics") or "") == "formal_trading_policy_v1"
+    summary = _as_dict(info.get("sell_priority_summary") or {})
+    assert _as_list(summary.get("ordered_symbols") or [])[:2] == ["000001.SZ", "000002.SZ"]
+    assert _as_list(summary.get("ordered_signals") or [])[:2] == ["stop_loss", "hold"]
+    risk_pressure = _as_dict(info.get("risk_pressure_summary") or {})
+    assert str(risk_pressure.get("risk_pressure_semantics") or "") == "formal_trading_policy_v1"
 
 
 def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics() -> None:
@@ -1963,9 +1990,9 @@ def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics()
     assert isinstance(summary, dict)
     assert int(summary.get("sell_trade_count") or 0) == 2
     by_signal = _as_dict(summary.get("by_signal"))
-    assert int(by_signal.get("stop_loss") or 0) == 1
-    assert int(by_signal.get("take_profit") or 0) == 0
-    assert int(by_signal.get("rebalance") or 0) == 1
+    assert _as_int(by_signal.get("stop_loss") or 0) == 1
+    assert _as_int(by_signal.get("take_profit") or 0) == 0
+    assert _as_int(by_signal.get("rebalance") or 0) == 1
     assert float(summary.get("stop_loss_realized_pnl_ratio_mean") or 0.0) < 0.0
     assert summary.get("take_profit_realized_pnl_ratio_mean") is None
     assert float(summary.get("rebalance_realized_pnl_ratio_mean") or 0.0) > 0.0
@@ -1987,14 +2014,14 @@ def test_seat_portfolio_env_reports_sell_execution_summary_and_episode_metrics()
     risk_response = _as_dict(info.get("risk_response_summary") if isinstance(info, dict) else {})
     by_signal_response = _as_dict(risk_response.get("by_signal"))
     stop_loss_response = _as_dict(by_signal_response.get("stop_loss"))
-    assert int(stop_loss_response.get("seen_count") or 0) == 1
-    assert int(stop_loss_response.get("de_risking_count") or 0) == 1
+    assert _as_int(stop_loss_response.get("seen_count") or 0) == 1
+    assert _as_int(stop_loss_response.get("de_risking_count") or 0) == 1
     episode_risk_response = _as_dict(episode_metrics.get("risk_response_summary"))
     episode_by_signal_response = _as_dict(episode_risk_response.get("by_signal"))
     episode_stop_loss_response = _as_dict(episode_by_signal_response.get("stop_loss"))
     episode_take_profit_response = _as_dict(episode_by_signal_response.get("take_profit"))
-    assert int(episode_stop_loss_response.get("seen_count") or 0) == 1
-    assert int(episode_take_profit_response.get("seen_count") or 0) == 0
+    assert _as_int(episode_stop_loss_response.get("seen_count") or 0) == 1
+    assert _as_int(episode_take_profit_response.get("seen_count") or 0) == 0
 
 
 def test_seat_portfolio_env_prevents_adding_risk_under_formal_stop_loss_pressure() -> None:
@@ -2050,12 +2077,12 @@ def test_seat_portfolio_env_prevents_adding_risk_under_formal_stop_loss_pressure
     _obs2, _reward2, _terminated2, _truncated2, info2 = env.step(np.asarray([4], dtype=int))
     buy_trades = [
         trade
-        for trade in list(info2.get("trades") or [])
+        for trade in _as_list(info2.get("trades") or [])
         if isinstance(trade, dict) and str(trade.get("action") or "") == "buy" and bool(trade.get("executed"))
     ]
     sell_trades = [
         trade
-        for trade in list(info2.get("trades") or [])
+        for trade in _as_list(info2.get("trades") or [])
         if isinstance(trade, dict) and str(trade.get("action") or "") == "sell" and bool(trade.get("executed"))
     ]
     risk_response = info2.get("risk_response_summary") if isinstance(info2, dict) else {}
@@ -2094,13 +2121,13 @@ def test_seat_portfolio_env_keeps_buy_action_without_formal_stop_loss_pressure()
 
     buy_trades = [
         trade
-        for trade in list(info.get("trades") or [])
+        for trade in _as_list(info.get("trades") or [])
         if isinstance(trade, dict) and str(trade.get("action") or "") == "buy" and bool(trade.get("executed"))
     ]
     assert len(buy_trades) == 1
     risk_response = _as_dict(info.get("risk_response_summary"))
     stop_loss_summary = _as_dict(_as_dict(risk_response.get("by_signal")).get("stop_loss"))
-    assert int(stop_loss_summary.get("seen_count") or 0) == 0
+    assert _as_int(stop_loss_summary.get("seen_count") or 0) == 0
 
 
 def test_seat_portfolio_env_reports_buy_execution_summary_in_episode_metrics() -> None:
@@ -2229,7 +2256,7 @@ def test_seat_portfolio_env_reports_bucket_action_summary_in_info_and_episode_me
 
     _obs, _reward, terminated, _truncated, info = env.step(np.asarray([0, 4], dtype=int))
     assert terminated is True
-    assert list(info.get("slot_target_bucket_ids") or []) == [0, 4]
+    assert _as_list(info.get("slot_target_bucket_ids") or []) == [0, 4]
 
     summary = info.get("bucket_action_summary") if isinstance(info, dict) else {}
     assert isinstance(summary, dict)
@@ -2326,16 +2353,16 @@ def test_seat_portfolio_env_supports_continuous_target_position_actions() -> Non
     _obs, _reward, terminated, _truncated, info = env.step(np.asarray([0.5, 1.0], dtype=np.float32))
     assert terminated is True
     assert str(info.get("action_space_family") or "") == "continuous_target_position"
-    assert list(info.get("slot_target_bucket_ids") or []) == []
+    assert _as_list(info.get("slot_target_bucket_ids") or []) == []
     assert "bucket_action_summary" not in info
-    raw_ratios = list(info.get("slot_target_position_ratio_raws") or [])
-    target_ratios = list(info.get("slot_target_position_ratios") or [])
+    raw_ratios = _as_list(info.get("slot_target_position_ratio_raws") or [])
+    target_ratios = _as_list(info.get("slot_target_position_ratios") or [])
     assert len(raw_ratios) == 2
     assert len(target_ratios) == 2
-    assert abs(float(raw_ratios[0]) - 0.5) < 1e-6
-    assert abs(float(raw_ratios[1]) - 1.0) < 1e-6
-    assert abs(float(target_ratios[0]) - 0.4) < 1e-6
-    assert abs(float(target_ratios[1]) - 0.8) < 1e-6
+    assert abs(_as_float(raw_ratios[0]) - 0.5) < 1e-6
+    assert abs(_as_float(raw_ratios[1]) - 1.0) < 1e-6
+    assert abs(_as_float(target_ratios[0]) - 0.4) < 1e-6
+    assert abs(_as_float(target_ratios[1]) - 0.8) < 1e-6
 
     episode_metrics = info.get("episode_metrics") if isinstance(info, dict) else {}
     assert isinstance(episode_metrics, dict)
@@ -2393,7 +2420,7 @@ def test_seat_portfolio_env_continuous_buy_guard_lifts_sub_lot_request_to_min_ex
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([0.1], dtype=np.float32))
     buy_trades = [
-        t for t in list(info.get("trades") or [])
+        t for t in _as_list(info.get("trades") or [])
         if isinstance(t, dict) and str(t.get("action") or "") == "buy" and bool(t.get("executed"))
     ]
     assert len(buy_trades) == 1
@@ -2428,10 +2455,10 @@ def test_build_action_space_identity_surfaces_continuous_edge_breakdown() -> Non
 
     assert isinstance(out, dict)
     assert str(out.get("family") or "") == "continuous_target_position"
-    assert abs(float(out.get("boundary_hit_rate") or 0.0) - 0.7) < 1e-6
-    assert abs(float(out.get("lower_boundary_hit_rate") or 0.0) - 0.3) < 1e-6
-    assert abs(float(out.get("upper_boundary_hit_rate") or 0.0) - 0.4) < 1e-6
-    assert abs(float(out.get("non_boundary_rate") or 0.0) - 0.3) < 1e-6
+    assert abs(_as_float(out.get("boundary_hit_rate") or 0.0) - 0.7) < 1e-6
+    assert abs(_as_float(out.get("lower_boundary_hit_rate") or 0.0) - 0.3) < 1e-6
+    assert abs(_as_float(out.get("upper_boundary_hit_rate") or 0.0) - 0.4) < 1e-6
+    assert abs(_as_float(out.get("non_boundary_rate") or 0.0) - 0.3) < 1e-6
     summary_line = str(out.get("summary_line") or "")
     assert "贴0边占比=30.0%" in summary_line
     assert "贴1边占比=40.0%" in summary_line
@@ -2488,7 +2515,7 @@ def test_seat_portfolio_env_buy_rounds_down_to_a_share_lot_size() -> None:
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([4], dtype=int))
     buy_trades = [
-        t for t in list(info.get("trades") or [])
+        t for t in _as_list(info.get("trades") or [])
         if isinstance(t, dict) and str(t.get("action") or "") == "buy" and bool(t.get("executed"))
     ]
     assert len(buy_trades) == 1
@@ -2555,7 +2582,7 @@ def test_seat_portfolio_env_blocks_buy_when_less_than_one_a_share_lot() -> None:
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([4], dtype=int))
     buy_trades = [
-        t for t in list(info.get("trades") or [])
+        t for t in _as_list(info.get("trades") or [])
         if isinstance(t, dict) and str(t.get("action") or "") == "buy"
     ]
     assert len(buy_trades) == 1
@@ -2628,7 +2655,7 @@ def test_seat_portfolio_env_reallocates_leftover_cash_after_lot_rounding() -> No
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([4, 4], dtype=int))
     trades = [
-        t for t in list(info.get("trades") or [])
+        t for t in _as_list(info.get("trades") or [])
         if isinstance(t, dict) and str(t.get("action") or "") == "buy" and bool(t.get("executed"))
     ]
     assert len(trades) == 3
@@ -2714,7 +2741,7 @@ def test_continuous_buy_prunes_weaker_guarded_sub_lot_intents() -> None:
     )
     buy_trades = [
         t
-        for t in list(info.get("trades") or [])
+        for t in _as_list(info.get("trades") or [])
         if isinstance(t, dict) and str(t.get("action") or "") == "buy" and bool(t.get("executed"))
     ]
     assert len(buy_trades) == 1
@@ -2789,7 +2816,7 @@ def test_seat_portfolio_env_blocks_buy_when_limit_up(monkeypatch) -> None:
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([4], dtype=int))
     buy_trades = [
-        t for t in list(info.get("trades") or [])
+        t for t in _as_list(info.get("trades") or [])
         if isinstance(t, dict) and str(t.get("action") or "") == "buy"
     ]
     assert len(buy_trades) == 1
@@ -2924,7 +2951,7 @@ def test_seat_portfolio_env_blocks_sell_when_suspended(monkeypatch) -> None:
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([0], dtype=int))
     sell_trades = [
-        t for t in list(info.get("trades") or [])
+        t for t in _as_list(info.get("trades") or [])
         if isinstance(t, dict) and str(t.get("action") or "") == "sell"
     ]
     assert len(sell_trades) == 1
@@ -2997,7 +3024,7 @@ def test_seat_portfolio_env_only_sells_preexisting_lot_under_t_plus_1() -> None:
 
     _obs, _reward, _terminated, _truncated, info = env.step(np.asarray([0], dtype=int))
     sell_trades = [
-        t for t in list(info.get("trades") or [])
+        t for t in _as_list(info.get("trades") or [])
         if isinstance(t, dict) and str(t.get("action") or "") == "sell" and bool(t.get("executed"))
     ]
     assert len(sell_trades) == 1
@@ -3076,7 +3103,7 @@ def test_seat_portfolio_env_reports_cash_reserve_hint_when_stop_loss_pressure_bl
     assert isinstance(controls, dict)
     assert str(controls.get("mode") or "") == "diagnostic_only"
     assert float(controls.get("cash_reserve_ratio") or 0.0) >= 0.20
-    assert float(info.get("buy_allocation_scale") or 0.0) == float(info.get("buy_base_allocation_scale") or 0.0)
+    assert _as_float(info.get("buy_allocation_scale") or 0.0) == _as_float(info.get("buy_base_allocation_scale") or 0.0)
     episode_metrics = env.get_performance_metrics()
     cash_reserve_summary = episode_metrics.get("cash_reserve_summary") if isinstance(episode_metrics, dict) else {}
     assert isinstance(cash_reserve_summary, dict)
@@ -3086,7 +3113,7 @@ def test_seat_portfolio_env_reports_cash_reserve_hint_when_stop_loss_pressure_bl
     assert float(cash_reserve_summary.get("deployable_cash_target_hint_mean") or 0.0) >= 0.0
 
     buy_trades = [
-        t for t in list(info.get("trades") or [])
+        t for t in _as_list(info.get("trades") or [])
         if isinstance(t, dict) and str(t.get("action") or "") == "buy" and bool(t.get("executed"))
     ]
     assert len(buy_trades) == 1

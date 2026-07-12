@@ -17,6 +17,12 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+def _required_int(values: dict[str, object], key: str) -> int:
+    value = values.get(key)
+    assert isinstance(value, int)
+    return value
+
+
 def test_build_plan_fs_diagnostics_buckets_missing_and_empty_signals(tmp_path: Path) -> None:
     plan_root = tmp_path / "reports" / "trader_plans"
     expected_days = ["2026-01-01", "2026-01-02", "2026-01-03"]
@@ -89,15 +95,15 @@ def test_build_trader_plan_export_history_diagnostics_counts_status_by_day(tmp_p
     )
 
     assert bool(diag.get("facts_only"))
-    assert int(diag.get("days_expected") or 0) == 3
-    assert int(diag.get("days_with_task") or 0) == 2
-    assert int(diag.get("days_without_task") or 0) == 1
+    assert _required_int(diag, "days_expected") == 3
+    assert _required_int(diag, "days_with_task") == 2
+    assert _required_int(diag, "days_without_task") == 1
     assert str(diag.get("first_task_day")) == "2026-01-01"
 
     status_counts = diag.get("status_counts")
     assert isinstance(status_counts, dict)
-    assert int(status_counts.get("completed") or 0) == 1
-    assert int(status_counts.get("failed") or 0) == 1
+    assert _required_int(status_counts, "completed") == 1
+    assert _required_int(status_counts, "failed") == 1
 
     missing_sample = diag.get("missing_task_days_sample")
     assert isinstance(missing_sample, list)

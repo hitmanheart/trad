@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, TypeGuard, cast
 
 import pytest
 
@@ -26,6 +27,22 @@ class _TradingDayCalendar:
 def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
+    return isinstance(value, dict) and all(isinstance(key, str) for key in value)
+
+
+def _json_object(parent: Mapping[str, object], key: str) -> dict[str, object]:
+    value = parent[key]
+    assert _is_json_dict(value)
+    return value
+
+
+def _json_string_list(parent: Mapping[str, object], key: str) -> list[str]:
+    value = parent[key]
+    assert isinstance(value, list) and all(isinstance(item, str) for item in value)
+    return value
 
 
 def _write_min_plan_day(plan_root: Path, day: str) -> None:
@@ -164,8 +181,10 @@ def test_offline_eval_default_window_falls_back_when_trading_calendar_unavailabl
     )
 
     assert out["window_end"] == "2026-03-05"
-    assert out["inputs"]["window_end_resolution"]["status"] == "fallback"
-    assert out["inputs"]["window_end_resolution"]["reason"] == (
+    inputs = _json_object(out, "inputs")
+    window_end_resolution = _json_object(inputs, "window_end_resolution")
+    assert window_end_resolution["status"] == "fallback"
+    assert window_end_resolution["reason"] == (
         "trading_calendar_unavailable_fallback_to_latest_dir_day"
     )
 
@@ -212,11 +231,12 @@ def test_build_window_end_plan_input_consistency_snapshot_marks_stale_for_missin
 
     assert out["status"] == "stale"
     assert out["stale_plan_inputs"] is True
-    assert "default" in out["stale_traders"]
-    node = out["by_trader"]["default"]
-    assert "plan_metadata.generated_at" in node["missing_metadata_keys"]
-    assert "plan_metadata.market_env.feature_profile" in node["mismatch_fields"]
-    assert "plan_metadata.stock_selection.stock_selector_version_id" in node["mismatch_fields"]
+    assert "default" in _json_string_list(out, "stale_traders")
+    by_trader = _json_object(out, "by_trader")
+    node = _json_object(by_trader, "default")
+    assert "plan_metadata.generated_at" in _json_string_list(node, "missing_metadata_keys")
+    assert "plan_metadata.market_env.feature_profile" in _json_string_list(node, "mismatch_fields")
+    assert "plan_metadata.stock_selection.stock_selector_version_id" in _json_string_list(node, "mismatch_fields")
 
 
 def test_offline_eval_helper_backfills_missing_trader_plans_before_generation(

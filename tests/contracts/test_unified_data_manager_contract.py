@@ -35,7 +35,7 @@ class TestUnifiedDataManagerContract(BaseTestCase):
         assert hasattr(manager, "logger")
 
         # 测试带配置初始化
-        config = {"base_path": "test_data"}
+        config: dict[str, object] = {"base_path": "test_data"}
         manager_with_config = UnifiedDataManager(config=config)
         assert manager_with_config is not None
         assert manager_with_config.config is not None

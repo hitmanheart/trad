@@ -1133,9 +1133,13 @@ def test_load_stock_selection_plan_metadata_exposes_effective_feature_cols(
     )
 
     assert meta["stock_selector_version_id"] == "selector_v_meta"
-    assert (meta.get("feature_scope_signature_by_trader") or {}).get("explorer") == "repair_scope_v1_sig"
-    assert (meta.get("effective_feature_cols_by_trader") or {}).get("trend") == ["feat_trend", "feat_shared"]
-    assert ((meta.get("feature_scope_details_by_trader") or {}).get("stable") or {}).get("feature_cols") == [
+    feature_scope_signature_by_trader = _as_dict(meta.get("feature_scope_signature_by_trader"))
+    effective_feature_cols_by_trader = _as_dict(meta.get("effective_feature_cols_by_trader"))
+    feature_scope_details_by_trader = _as_dict(meta.get("feature_scope_details_by_trader"))
+    stable_feature_scope_details = _as_dict(feature_scope_details_by_trader.get("stable"))
+    assert feature_scope_signature_by_trader.get("explorer") == "repair_scope_v1_sig"
+    assert effective_feature_cols_by_trader.get("trend") == ["feat_trend", "feat_shared"]
+    assert stable_feature_scope_details.get("feature_cols") == [
         "feat_stable",
         "feat_shared",
     ]

@@ -19,6 +19,7 @@ from typing import Any
 
 from zservices.preflight.governance_inventory.index_service import (
     RAW_SNAPSHOT_OUT_LAST_DEFAULT,
+    RawSnapshotCoveragePayload,
     generate_raw_snapshot_coverage_audit_report,
 )
 
@@ -38,7 +39,7 @@ def main() -> int:
     ap.add_argument("--write", action="store_true", help="写入 runtime_data/raw_snapshot_coverage_last.json")
     args = ap.parse_args()
 
-    payload: dict[str, Any] = generate_raw_snapshot_coverage_audit_report(
+    payload: RawSnapshotCoveragePayload = generate_raw_snapshot_coverage_audit_report(
         end_day=str(args.end_day).strip() if args.end_day else None,
         lookback_years=float(args.lookback_years),
         write=bool(args.write),

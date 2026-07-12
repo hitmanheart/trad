@@ -87,7 +87,7 @@ class DataStatisticsComponent(BaseUIComponent):
                 normalized.append(nullcontext())
         return normalized
 
-    def _get_default_config(self) -> dict[str, str]:
+    def _get_default_config(self) -> JsonDict:
         """获取默认配置"""
         return {
             "component_name": "data_statistics",

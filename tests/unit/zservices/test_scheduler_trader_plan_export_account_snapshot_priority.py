@@ -284,7 +284,9 @@ def test_execute_trader_plan_export_fails_closed_when_accounting_health_gate_fai
 
     assert ok is False
     assert "accounting_health_gate_failed" in str(task.error_message or "")
-    assert task.metadata["accounting_health_gate"]["status"] == "fail"
+    accounting_health_gate = task.metadata["accounting_health_gate"]
+    assert isinstance(accounting_health_gate, dict)
+    assert accounting_health_gate["status"] == "fail"
 
 
 def test_execute_trader_plan_export_refreshes_paper_report_with_formal_account_ledger_write(

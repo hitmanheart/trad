@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Generator
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,7 @@ def _as_dict(value: Any) -> dict[Any, Any]:
 
 
 @pytest.fixture(autouse=True)
-def _restore_d1_preflight_local_udm_provider() -> None:
+def _restore_d1_preflight_local_udm_provider() -> Generator[None, None, None]:
     import zinfra.persistence.unified_data_manager as udm_mod
     import zservices.preflight.d1_observation_preflight_service as svc
 

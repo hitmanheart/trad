@@ -19,6 +19,22 @@ from zservices.preflight.structure_intent_phase1a_probe_service import OUT_MANIF
 from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
 
 
+def _required_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return value
+
+
+def _required_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _required_dict_rows(value: object) -> list[dict[str, object]]:
+    rows = _required_list(value)
+    assert all(isinstance(row, dict) for row in rows)
+    return [row for row in rows if isinstance(row, dict)]
+
+
 def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -703,40 +719,58 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     out = generate_trading_plan_briefing_report(as_of_date=as_of, write=True)
 
     assert out["status"] == "ok"
-    assert out["orders_summary"]["order_count"] == 1
-    assert out["orders_summary"]["symbols_preview"] == ["600001.SH"]
-    assert out["governance_applied"]["status"] == "missing"
+    orders_summary = _required_dict(out["orders_summary"])
+    assert orders_summary["order_count"] == 1
+    assert orders_summary["symbols_preview"] == ["600001.SH"]
+    governance_applied = _required_dict(out["governance_applied"])
+    assert governance_applied["status"] == "missing"
     assert "top_picks" not in out
-    stable_weight_source = out["team_weights"]["stable"]["weight_source_summary"]
+    team_weights = _required_dict(out["team_weights"])
+    stable_team_weight = _required_dict(team_weights["stable"])
+    stable_weight_source = _required_dict(stable_team_weight["weight_source_summary"])
     assert stable_weight_source["scope"] == "default_team_only"
     assert stable_weight_source["weights_source_mode"] == "offline_eval_applied"
     assert stable_weight_source["team_gate_weight"] == 0.55
     assert stable_weight_source["market_env_bias_mode"] == "off"
-    assert out["active_experience_warnings"][0]["code"] == "low_conviction_or_no_valid_order"
-    assert out["active_experience_warnings"][0]["responsibility_layer"] == "upstream_selection"
-    assert out["active_experience_warnings"][0]["owner_module"] == "zservices/training/stock_selection_quality_service.py"
-    assert out["active_experience_warnings"][0]["evidence_mode"] == "formal_candidate"
-    assert out["posterior_evidence"]["trader_credibility_summary"]["by_trader"]["stable"]["credibility_bucket"] == "credible_positive"
-    assert out["posterior_evidence"]["regime_conditional_credibility"]["regime_count"] == 1
-    assert out["posterior_evidence"]["rebalance_evidence_thresholds"]["threshold_source"] == "edge_lcb_positive_v0"
-    market_crosscheck = out["market_breadth_crosscheck"]
+    active_experience_warnings = _required_dict_rows(out["active_experience_warnings"])
+    active_experience_warning = active_experience_warnings[0]
+    assert active_experience_warning["code"] == "low_conviction_or_no_valid_order"
+    assert active_experience_warning["responsibility_layer"] == "upstream_selection"
+    assert active_experience_warning["owner_module"] == "zservices/training/stock_selection_quality_service.py"
+    assert active_experience_warning["evidence_mode"] == "formal_candidate"
+    posterior_evidence = _required_dict(out["posterior_evidence"])
+    trader_credibility_summary = _required_dict(posterior_evidence["trader_credibility_summary"])
+    by_trader = _required_dict(trader_credibility_summary["by_trader"])
+    stable_credibility = _required_dict(by_trader["stable"])
+    assert stable_credibility["credibility_bucket"] == "credible_positive"
+    regime_conditional_credibility = _required_dict(
+        posterior_evidence["regime_conditional_credibility"]
+    )
+    assert regime_conditional_credibility["regime_count"] == 1
+    rebalance_evidence_thresholds = _required_dict(
+        posterior_evidence["rebalance_evidence_thresholds"]
+    )
+    assert rebalance_evidence_thresholds["threshold_source"] == "edge_lcb_positive_v0"
+    market_crosscheck = _required_dict(out["market_breadth_crosscheck"])
     assert market_crosscheck["status"] == "ready"
     assert market_crosscheck["crosscheck_signal"] == "YELLOW"
     assert market_crosscheck["index_direction"] == "up"
     assert market_crosscheck["sector_direction"] == "up"
     assert market_crosscheck["stock_direction"] == "flat"
     assert market_crosscheck["no_behavior_change"] is True
-    assert "orders" in market_crosscheck["forbidden_uses"]
-    assert str(out["input_sources"]["market_breadth_daily"]).endswith("runtime_data/test/market_breadth_daily_last.json")
-    stable_shadow = out["stable_env_shadow_summary"]
+    assert "orders" in _required_list(market_crosscheck["forbidden_uses"])
+    input_sources = _required_dict(out["input_sources"])
+    assert str(input_sources["market_breadth_daily"]).endswith("runtime_data/test/market_breadth_daily_last.json")
+    stable_shadow = _required_dict(out["stable_env_shadow_summary"])
     assert stable_shadow["schema_version"] == "stable_env_shadow_summary_v1"
     assert stable_shadow["stable_env_shadow_hint"] == "mixed_or_divergent"
     assert stable_shadow["no_behavior_change"] is True
-    assert "orders" in stable_shadow["forbidden_uses"]
-    assert "sector_heat_resonance_level_code" not in (stable_shadow.get("sector_resonance") or {})
-    assert "sector_heat_trend_phase_code" not in (stable_shadow.get("sector_resonance") or {})
-    assert str(out["input_sources"]["sector_env_validation"]).endswith("runtime_data/test/sector_env_validation_last.json")
-    structure_intent = out["structure_intent_research_summary"]
+    assert "orders" in _required_list(stable_shadow["forbidden_uses"])
+    sector_resonance = _required_dict(stable_shadow.get("sector_resonance"))
+    assert "sector_heat_resonance_level_code" not in sector_resonance
+    assert "sector_heat_trend_phase_code" not in sector_resonance
+    assert str(input_sources["sector_env_validation"]).endswith("runtime_data/test/sector_env_validation_last.json")
+    structure_intent = _required_dict(out["structure_intent_research_summary"])
     assert structure_intent["status"] == "ready"
     assert structure_intent["mode"] == "phase1b_scores"
     assert structure_intent["research_only"] is True
@@ -747,25 +781,30 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert structure_intent["coverage_ratio"] == 0.75
     assert structure_intent["quality_status"] == "degraded"
     assert structure_intent["missing_required_features"] == ["stock_behavior_missing_for_trade_date"]
-    assert structure_intent["score_rows"]["pullback_quality"]["high_bucket_sample_count"] == 22
-    assert structure_intent["score_rows"]["distribution_risk_score"]["mean_return_spread_5d_pct"] == -2.4
-    assert structure_intent["score_rows"]["pullback_quality"]["path_stat_confidence"] == 0.88
-    assert structure_intent["score_rows"]["breakdown_risk_score"]["path_stat_confidence_bucket"] == "low"
-    assert "orders" in structure_intent["forbidden_uses"]
-    assert str(out["input_sources"]["structure_intent_report"]).endswith(
+    score_rows = _required_dict(structure_intent["score_rows"])
+    pullback_quality = _required_dict(score_rows["pullback_quality"])
+    distribution_risk_score = _required_dict(score_rows["distribution_risk_score"])
+    breakdown_risk_score = _required_dict(score_rows["breakdown_risk_score"])
+    assert pullback_quality["high_bucket_sample_count"] == 22
+    assert distribution_risk_score["mean_return_spread_5d_pct"] == -2.4
+    assert pullback_quality["path_stat_confidence"] == 0.88
+    assert breakdown_risk_score["path_stat_confidence_bucket"] == "low"
+    assert "orders" in _required_list(structure_intent["forbidden_uses"])
+    assert str(input_sources["structure_intent_report"]).endswith(
         (Path("runtime_data") / "test" / FULLSCOPE_RELATIVE_PATH).as_posix()
     )
-    theme_structure = out["theme_structure_brief"]
+    theme_structure = _required_dict(out["theme_structure_brief"])
     assert theme_structure["status"] == "ready"
     assert theme_structure["theme_structure_status"] == "localized_resilience"
     assert theme_structure["member_window_segment"] == "safe"
     assert theme_structure["theme_count"] == 1
-    assert theme_structure["themes"][0]["theme_name"] == "黄金概念"
-    assert "orders" in theme_structure["forbidden_uses"]
-    assert str(out["input_sources"]["theme_structure_research_readout"]).endswith(
+    theme_rows = _required_dict_rows(theme_structure["themes"])
+    assert theme_rows[0]["theme_name"] == "黄金概念"
+    assert "orders" in _required_list(theme_structure["forbidden_uses"])
+    assert str(input_sources["theme_structure_research_readout"]).endswith(
         "runtime_data/tmp/theme_structure_research_readout_last.json"
     )
-    t_track_pre_review = out["distribution_t_track_formal_pre_review"]
+    t_track_pre_review = _required_dict(out["distribution_t_track_formal_pre_review"])
     assert t_track_pre_review["review_status"] == "ready_for_manual_formal_candidate_review"
     assert t_track_pre_review["recommended_usage_boundary"] == "formal_candidate"
     assert t_track_pre_review["formal_candidate_ready"] is True
@@ -773,16 +812,17 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert t_track_pre_review["manual_signoff_required"] is True
     assert t_track_pre_review["candidate_preview_status"] == "ready"
     assert t_track_pre_review["active_preview_adjustment_status"] == "baseline_only"
-    assert str(out["input_sources"]["distribution_t_track_formal_pre_review"]).endswith(
+    assert str(input_sources["distribution_t_track_formal_pre_review"]).endswith(
         "runtime_data/test/research/distribution_t_track/distribution_t_track_formal_pre_review_last.json"
     )
     assert "distribution_d_track_formal_pre_review" not in out
-    assert "distribution_d_track_formal_pre_review" not in out["input_sources"]
-    repair_priority = out["upstream_selection_repair_priority_summary"]
+    assert "distribution_d_track_formal_pre_review" not in input_sources
+    repair_priority = _required_dict(out["upstream_selection_repair_priority_summary"])
     assert repair_priority["status"] == "ready"
-    assert repair_priority["priority_rows"][0]["trader_type"] == "trend"
-    assert repair_priority["priority_rows"][0]["priority_tier"] == "high"
-    layer1 = out["responsibility_layer_1_completion"]
+    priority_rows = _required_dict_rows(repair_priority["priority_rows"])
+    assert priority_rows[0]["trader_type"] == "trend"
+    assert priority_rows[0]["priority_tier"] == "high"
+    layer1 = _required_dict(out["responsibility_layer_1_completion"])
     assert layer1["responsibility_layer"] == "layer_1_selector_upstream_candidate_quality"
     assert layer1["status"] == "complete_readonly_selector_responsibility_strict_money_split"
     assert layer1["selector_responsibility_review_ready"] is True
@@ -790,97 +830,117 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert layer1["formal_selector_registry_change_allowed"] is False
     assert layer1["formal_selector_money_improvement_confirmed"] is False
     assert layer1["blockers"] == []
-    layer1_handoff = out["responsibility_layer_1_capability_handoff"]
+    layer1_handoff = _required_dict(out["responsibility_layer_1_capability_handoff"])
     assert layer1_handoff["status"] == "ready_for_selector_repair_plan_readonly"
     assert layer1_handoff["apply_path"] == "bounded_responsibility_transfer"
     assert layer1_handoff["script_added"] is False
     assert layer1_handoff["new_latest_or_history_added"] is False
     assert layer1_handoff["selected_repair_traders"] == ["trend", "stable"]
-    assert layer1_handoff["responsibility_scope_validation"]["scope"] == (
+    responsibility_scope_validation = _required_dict(
+        layer1_handoff["responsibility_scope_validation"]
+    )
+    assert responsibility_scope_validation["scope"] == (
         "layer_1_selector_candidate_quality_style_fit_repair_priority"
     )
-    assert layer1_handoff["responsibility_scope_validation"]["selected_repair_traders"] == ["trend", "stable"]
-    assert layer1_handoff["responsibility_scope_validation"]["priority_handoff_claim"] == (
+    assert responsibility_scope_validation["selected_repair_traders"] == ["trend", "stable"]
+    assert responsibility_scope_validation["priority_handoff_claim"] == (
         "selected_repair_priority_is_covered"
     )
-    assert layer1_handoff["responsibility_scope_validation"]["paired_control_evidence_status"] == (
+    assert responsibility_scope_validation["paired_control_evidence_status"] == (
         "selected_pairs_need_review_or_run"
     )
-    assert "final_portfolio_return" in layer1_handoff["responsibility_scope_validation"]["out_of_scope_hard_gates"]
+    assert "final_portfolio_return" in _required_list(
+        responsibility_scope_validation["out_of_scope_hard_gates"]
+    )
     assert layer1_handoff["formal_selector_model_change_allowed"] is False
     assert layer1_handoff["formal_selector_registry_change_allowed"] is False
     assert layer1_handoff["formal_selector_money_claim_allowed"] is False
-    strength_review = layer1_handoff["strength_explanation_supplier_review"]
+    strength_review = _required_dict(layer1_handoff["strength_explanation_supplier_review"])
     assert strength_review["status"] == "ready_for_manual_review_not_deletion"
     assert strength_review["replacement_source"] == "effective_scores_rank_based"
     assert strength_review["replacement_policy"] == "rank_based_effective_score_v1"
     assert strength_review["ready_for_formal_deletion"] is False
     assert strength_review["formal_behavior_apply_allowed"] is False
-    assert "orders" in strength_review["forbidden_changes"]
-    assert "effective_scores_formal_deletion_allowed" in strength_review["does_not_claim"]
-    closure_readout = strength_review["manual_review_closure_readout"]
+    assert "orders" in _required_list(strength_review["forbidden_changes"])
+    assert "effective_scores_formal_deletion_allowed" in _required_list(
+        strength_review["does_not_claim"]
+    )
+    closure_readout = _required_dict(strength_review["manual_review_closure_readout"])
     assert closure_readout["status"] == "pending_manual_review"
     assert closure_readout["ack_state_source"] == "runtime_data/manual_review_ack.json"
     assert closure_readout["acknowledged"] is False
     assert closure_readout["formal_deletion_allowed_after_ack"] is False
     assert closure_readout["formal_behavior_apply_allowed_after_ack"] is False
-    assert "delete_effective_scores_runtime_input" in closure_readout["does_not_unlock"]
-    assert str(out["input_sources"]["fix_jiaqiang_stage1_rootcause"]).endswith(
+    assert "delete_effective_scores_runtime_input" in _required_list(
+        closure_readout["does_not_unlock"]
+    )
+    assert str(input_sources["fix_jiaqiang_stage1_rootcause"]).endswith(
         "runtime_data/review/fix_jiaqiang_stage1_rootcause_last.json"
     )
-    assert str(out["input_sources"]["stock_selection_quality"]).endswith(
+    assert str(input_sources["stock_selection_quality"]).endswith(
         "runtime_data/stock_selection_quality_last.json"
     )
-    held_assist = out["held_action_same_direction_assist"]
+    held_assist = _required_dict(out["held_action_same_direction_assist"])
     assert held_assist["current_stage"] == "h1_formal_candidate"
     assert held_assist["eligible_traders"] == ["stable"]
-    assert held_assist["by_trader"]["stable"]["h2_candidate"] is True
-    assert held_assist["by_trader"]["trend"]["formal_disabled_with_reason"] == "insufficient_samples"
-    assert held_assist["examples"][0]["score_source_semantics"] == "supervised_shadow_pending_readback_only"
-    assert "不表示正式业务降级" in str(held_assist["examples"][0]["score_source_human_read"] or "")
-    held_gate = out["held_action_same_direction_assist_gate"]
+    held_assist_by_trader = _required_dict(held_assist["by_trader"])
+    held_assist_stable = _required_dict(held_assist_by_trader["stable"])
+    held_assist_trend = _required_dict(held_assist_by_trader["trend"])
+    assert held_assist_stable["h2_candidate"] is True
+    assert held_assist_trend["formal_disabled_with_reason"] == "insufficient_samples"
+    held_assist_examples = _required_dict_rows(held_assist["examples"])
+    assert held_assist_examples[0]["score_source_semantics"] == "supervised_shadow_pending_readback_only"
+    assert "不表示正式业务降级" in str(held_assist_examples[0]["score_source_human_read"] or "")
+    held_gate = _required_dict(out["held_action_same_direction_assist_gate"])
     assert held_gate["formal_apply_candidate_allowed"] is False
     assert held_gate["status"] == "await_apply_candidate_compare"
     assert held_gate["reason"] == "same_direction_assist_compare_not_passed"
-    assert "same_direction_assist_compare_not_run" not in held_gate["system_blockers"]
-    assert "same_direction_assist_compare_not_passed" in held_gate["system_blockers"]
-    assert held_gate["blocking_attribution"]["scope"] == "readonly_h2_apply_candidate_diagnostics_only"
-    assert held_gate["blocking_attribution"]["does_not_block"] == [
+    held_gate_system_blockers = _required_list(held_gate["system_blockers"])
+    assert "same_direction_assist_compare_not_run" not in held_gate_system_blockers
+    assert "same_direction_assist_compare_not_passed" in held_gate_system_blockers
+    blocking_attribution = _required_dict(held_gate["blocking_attribution"])
+    assert blocking_attribution["scope"] == "readonly_h2_apply_candidate_diagnostics_only"
+    assert blocking_attribution["does_not_block"] == [
         "layer_2_current_phase_readonly_completion",
         "research_positive_record",
         "five_layer_current_phase_readonly_overview",
     ]
-    assert held_gate["system_review_gate"]["promotion_evidence_status"] == "ready"
-    assert held_gate["system_review_gate"]["profit_path_status"] == "ready"
-    compare_summary = out["held_action_same_direction_assist_apply_candidate_compare"]
+    system_review_gate = _required_dict(held_gate["system_review_gate"])
+    assert system_review_gate["promotion_evidence_status"] == "ready"
+    assert system_review_gate["profit_path_status"] == "ready"
+    compare_summary = _required_dict(out["held_action_same_direction_assist_apply_candidate_compare"])
     assert compare_summary["system_review_status"] == "pending"
     assert compare_summary["blocking_reason"] == "compare_attribution_not_explained"
-    assert compare_summary["candidate_compare"]["compare_scope"] == "same_direction_assist_apply_candidate"
-    assert compare_summary["soft_gate_readout"]["scope"] == "h2_apply_candidate_profitability_advisory_only"
-    assert compare_summary["soft_gate_readout"]["blocks_h2_apply_candidate_by_itself"] is False
-    assert compare_summary["soft_gate_readout"]["blocks_layer_2_current_phase_readonly_completion"] is False
-    assert "promotion_recommendation_blocked" in compare_summary["soft_gate_readout"]["must_not_read_as"]
-    h3_readiness = out["held_action_h3_independent_override_readiness"]
+    candidate_compare = _required_dict(compare_summary["candidate_compare"])
+    soft_gate_readout = _required_dict(compare_summary["soft_gate_readout"])
+    assert candidate_compare["compare_scope"] == "same_direction_assist_apply_candidate"
+    assert soft_gate_readout["scope"] == "h2_apply_candidate_profitability_advisory_only"
+    assert soft_gate_readout["blocks_h2_apply_candidate_by_itself"] is False
+    assert soft_gate_readout["blocks_layer_2_current_phase_readonly_completion"] is False
+    assert "promotion_recommendation_blocked" in _required_list(soft_gate_readout["must_not_read_as"])
+    h3_readiness = _required_dict(out["held_action_h3_independent_override_readiness"])
     assert h3_readiness["status"] == "blocked_h3_frozen"
     assert h3_readiness["global_h3_enable_allowed"] is False
     assert h3_readiness["all_trader_enable_policy"] == "all_or_none"
-    assert h3_readiness["by_trader"]["stable"]["sample_count"] == 8
-    held_quality = out["held_quality_for_team_gate_shadow"]
+    h3_readiness_by_trader = _required_dict(h3_readiness["by_trader"])
+    assert _required_dict(h3_readiness_by_trader["stable"])["sample_count"] == 8
+    held_quality = _required_dict(out["held_quality_for_team_gate_shadow"])
     assert held_quality["status"] == "shadow_ready"
     assert held_quality["team_gate_formal_weight_allowed"] is False
-    assert held_quality["by_trader"]["stable"]["held_action_count"] == 8
-    held_apply_request = out["held_action_same_direction_assist_apply_request"]
+    held_quality_by_trader = _required_dict(held_quality["by_trader"])
+    assert _required_dict(held_quality_by_trader["stable"])["held_action_count"] == 8
+    held_apply_request = _required_dict(out["held_action_same_direction_assist_apply_request"])
     assert held_apply_request["request_status"] == "pending"
     assert held_apply_request["formal_apply_candidate_allowed"] is False
     assert held_apply_request["manual_decision_required"] is False
     assert held_apply_request["next_action"] == "wait_for_compare_or_missing_evidence"
-    layer2 = out["responsibility_layer_2_completion"]
+    layer2 = _required_dict(out["responsibility_layer_2_completion"])
     assert layer2["responsibility_layer"] == "layer_2_style_fit_held_action_score"
     assert layer2["status"] == "complete_h0_to_h2_readonly_assist_h3_frozen"
     assert layer2["apply_path"] == "bounded_responsibility_transfer"
     assert layer2["h3_independent_override_allowed"] is False
     assert layer2["blockers"] == []
-    h3_completion = out["held_action_h3_stage_completion"]
+    h3_completion = _required_dict(out["held_action_h3_stage_completion"])
     assert h3_completion["status"] == "complete_readonly_h3_research_scaffold_formal_override_frozen"
     assert h3_completion["apply_path"] == "capital_behavior_change"
     assert h3_completion["global_h3_enable_allowed"] is False
@@ -888,37 +948,39 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert h3_completion["team_gate_formal_weight_allowed"] is False
     assert h3_completion["rl_mainline_feedback_allowed"] is False
     assert h3_completion["blockers"] == []
-    layer3 = out["responsibility_layer_3_completion"]
+    layer3 = _required_dict(out["responsibility_layer_3_completion"])
     assert layer3["responsibility_layer"] == "layer_3_posterior_position_confidence"
     assert layer3["status"] == "complete_readonly_posterior_confidence_strict_enforce_split"
     assert layer3["posterior_step_c_review_ready"] is True
     assert layer3["formal_position_sizing_enforce_allowed"] is True
     assert layer3["blockers"] == []
-    team_gate_context = out["team_gate_context"]
+    team_gate_context = _required_dict(out["team_gate_context"])
     assert team_gate_context["policy_status"] == "retired"
     assert team_gate_context["policy_retired"] is True
     assert team_gate_context["seat_budget_status"] == "success"
-    layer4 = out["responsibility_layer_4_completion"]
+    layer4 = _required_dict(out["responsibility_layer_4_completion"])
     assert layer4["responsibility_layer"] == "layer_4_team_gate_trader_weight_coordination"
     assert layer4["status"] == "complete_readonly_team_coordination_strict_apply_split"
     assert layer4["team_gate_coordination_review_ready"] is True
     assert layer4["formal_team_weight_change_allowed"] is True
     assert layer4["formal_seat_budget_behavior_change_allowed"] is False
     assert layer4["blockers"] == []
-    layer5 = out["responsibility_layer_5_completion"]
+    layer5 = _required_dict(out["responsibility_layer_5_completion"])
     assert layer5["responsibility_layer"] == "layer_5_rl_retained_local_action_and_held_adjustment"
     assert layer5["status"] == "complete_rl_retention_boundary_readonly"
     assert layer5["formal_rl_mainline_change_allowed"] is False
-    assert "local_intended_target_position_before_position_sizing" in layer5["retained_responsibilities"]
-    assert "final_team_gate_decision" in layer5["forbidden_feedback_to_rl"]
-    output_contract = layer5["rl_output_default_responsibility_contract"]
+    assert "local_intended_target_position_before_position_sizing" in _required_list(
+        layer5["retained_responsibilities"]
+    )
+    assert "final_team_gate_decision" in _required_list(layer5["forbidden_feedback_to_rl"])
+    output_contract = _required_dict(layer5["rl_output_default_responsibility_contract"])
     assert output_contract["status"] == "current_phase_strength_explanation_supplier_wiring_landed_no_output_deletion"
-    assert "target_position" in output_contract["stable_signal_outputs_keep_for_now"]
-    assert "orders" in output_contract["downstream_owned_outputs_not_rl_default"]
+    assert "target_position" in _required_list(output_contract["stable_signal_outputs_keep_for_now"])
+    assert "orders" in _required_list(output_contract["downstream_owned_outputs_not_rl_default"])
     assert output_contract["output_reduction_allowed"] is False
     assert output_contract["default_responsibility_expansion_allowed"] is False
     assert layer5["blockers"] == []
-    overview = out["responsibility_layers_completion_overview"]
+    overview = _required_dict(out["responsibility_layers_completion_overview"])
     assert overview["status"] == "complete_all_five_layers_current_phase_readonly_overview"
     assert overview["current_phase_closure_status"] == "complete_responsibility_handoff_current_phase"
     assert overview["current_phase_closure_read"] == (
@@ -931,21 +993,29 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert overview["h3_formal_override_frozen"] is True
     assert overview["formal_behavior_change_allowed"] is False
     assert overview["rl_overall_burden_reduction_claim_allowed"] is False
-    readonly_precheck = (
+    migration_progress_summary = _required_dict(
         overview["rl_responsibility_migration_progress_summary"]
-        ["rl_mainline_io_deletion_independent_workflow"]
-        ["core_rl_retained_output_review"]
-        ["learning_intent_behavior_source_contract_review"]
-        ["feasibility_pre_review"]
-        ["readonly_candidate_sample_precheck"]
     )
-    assert "trading_plan_brief_and_review_case_pack" in readonly_precheck["readonly_consumers_attached"]
+    independent_workflow = _required_dict(
+        migration_progress_summary["rl_mainline_io_deletion_independent_workflow"]
+    )
+    retained_output_review = _required_dict(
+        independent_workflow["core_rl_retained_output_review"]
+    )
+    learning_intent_review = _required_dict(
+        retained_output_review["learning_intent_behavior_source_contract_review"]
+    )
+    feasibility_pre_review = _required_dict(learning_intent_review["feasibility_pre_review"])
+    readonly_precheck = _required_dict(feasibility_pre_review["readonly_candidate_sample_precheck"])
+    assert "trading_plan_brief_and_review_case_pack" in _required_list(
+        readonly_precheck["readonly_consumers_attached"]
+    )
     assert readonly_precheck["release_allowed_now"] is False
-    readonly_closure = readonly_precheck["readonly_consumer_attachment_closure"]
+    readonly_closure = _required_dict(readonly_precheck["readonly_consumer_attachment_closure"])
     assert readonly_closure["current_scope_complete"] is True
     assert readonly_closure["successor_released"] is False
     assert readonly_closure["behavior_change_allowed"] is False
-    burden_contract = overview["handoff_first_burden_reduction_contract"]
+    burden_contract = _required_dict(overview["handoff_first_burden_reduction_contract"])
     assert burden_contract["sequence"] == [
         "non_rl_responsibility_handoff_first",
         "then_reduce_rl_input_output_or_default_responsibility",
@@ -957,52 +1027,64 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
     assert burden_contract["current_allowed_claim"] == (
         "selection_scores_raw_runtime_input_removed_signal_trace_preserved;effective_scores_rank_based_strength_wiring_landed_not_deletion;learning_intent_successor_behavior_source_released;h3_guarded_all_held_signals_owner_handoff;team_gate_fair25d_weight_only_market_env_policy_noop;position_sizing_default_auto_fail_safe"
     )
-    assert "money_weakness_blocks_readonly_handoff" in burden_contract["must_not_read_as"]
-    overview_output_contract = overview["rl_output_default_responsibility_contract"]
+    assert "money_weakness_blocks_readonly_handoff" in _required_list(
+        burden_contract["must_not_read_as"]
+    )
+    overview_output_contract = _required_dict(overview["rl_output_default_responsibility_contract"])
     assert overview_output_contract["current_allowed_reduction"] == (
         "selection_scores_raw_input_cleanup_and_effective_scores_rank_based_strength_wiring"
     )
     assert overview_output_contract["output_reduction_allowed"] is False
-    assert "final_decisions_can_feedback_to_rl" in overview_output_contract["must_not_read_as"]
-    step_c_matrix = overview["step_c_field_matrix"]
+    assert "final_decisions_can_feedback_to_rl" in _required_list(
+        overview_output_contract["must_not_read_as"]
+    )
+    step_c_matrix = _required_dict(overview["step_c_field_matrix"])
     assert step_c_matrix["new_readboard_added"] is False
-    assert step_c_matrix["by_field"]["selection_scores_raw"]["field_status"] == "zero_behavior_cleanup_applied"
-    assert step_c_matrix["by_field"]["selection_scores_raw"]["action_allowed"] == (
+    step_c_by_field = _required_dict(step_c_matrix["by_field"])
+    selection_scores_raw = _required_dict(step_c_by_field["selection_scores_raw"])
+    effective_scores = _required_dict(step_c_by_field["effective_scores"])
+    ranked_symbols = _required_dict(step_c_by_field["ranked_symbols"])
+    assert selection_scores_raw["field_status"] == "zero_behavior_cleanup_applied"
+    assert selection_scores_raw["action_allowed"] == (
         "runtime_input_removed_output_trace_preserved"
     )
-    assert step_c_matrix["by_field"]["effective_scores"]["field_status"] == "bounded_strength_supplier_formal_wiring_landed_not_deletion"
-    assert step_c_matrix["by_field"]["ranked_symbols"]["field_status"] == (
+    assert effective_scores["field_status"] == "bounded_strength_supplier_formal_wiring_landed_not_deletion"
+    assert ranked_symbols["field_status"] == (
         "formal_owner_handoff_applied_keep_field_for_trace"
     )
-    assert step_c_matrix["final_status_summary"]["selection_scores_raw"]["final_read"] == (
+    final_status_summary = _required_dict(step_c_matrix["final_status_summary"])
+    selection_scores_raw_status = _required_dict(final_status_summary["selection_scores_raw"])
+    effective_scores_status = _required_dict(final_status_summary["effective_scores"])
+    ranked_symbols_status = _required_dict(final_status_summary["ranked_symbols"])
+    assert selection_scores_raw_status["final_read"] == (
         "runtime_input_removed_output_trace_preserved"
     )
-    assert step_c_matrix["final_status_summary"]["effective_scores"]["final_read"] == (
+    assert effective_scores_status["final_read"] == (
         "bounded_strength_supplier_formal_wiring_landed_not_deletion"
     )
-    assert step_c_matrix["final_status_summary"]["ranked_symbols"]["final_read"] == (
+    assert ranked_symbols_status["final_read"] == (
         "explicit_candidate_order_owner_handoff_guarded_not_deletion"
     )
-    assert "ranked_symbols_owner_handoff_is_not_field_deletion" in step_c_matrix[
-        "misread_guardrails"
-    ]
-    assert str(out["input_sources"]["held_action_formal_candidate_evidence"]).endswith(
+    assert "ranked_symbols_owner_handoff_is_not_field_deletion" in _required_list(
+        step_c_matrix["misread_guardrails"]
+    )
+    assert str(input_sources["held_action_formal_candidate_evidence"]).endswith(
         "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"
     )
-    assert "market_env_trader_weight_policy" not in out["input_sources"]
-    assert str(out["input_sources"]["team_seat_budget"]).endswith(
+    assert "market_env_trader_weight_policy" not in input_sources
+    assert str(input_sources["team_seat_budget"]).endswith(
         "runtime_data/team_seat_budget_last.json"
     )
-    assert str(out["input_sources"]["held_action_same_direction_assist_apply_candidate_compare"]).endswith(
+    assert str(input_sources["held_action_same_direction_assist_apply_candidate_compare"]).endswith(
         "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json"
     )
-    assert str(out["input_sources"]["held_action_h3_independent_override_readiness"]).endswith(
+    assert str(input_sources["held_action_h3_independent_override_readiness"]).endswith(
         "runtime_data/tmp/held_action_h3_independent_override_readiness_last.json"
     )
-    assert str(out["input_sources"]["held_quality_for_team_gate_shadow"]).endswith(
+    assert str(input_sources["held_quality_for_team_gate_shadow"]).endswith(
         "runtime_data/tmp/held_quality_for_team_gate_shadow_last.json"
     )
-    step_c_review = out["rl_step_c_selection_scores_raw_system_review"]
+    step_c_review = _required_dict(out["rl_step_c_selection_scores_raw_system_review"])
     assert step_c_review["apply_path"] == "readonly_or_zero_behavior"
     assert step_c_review["apply_path_status"] == "ready_for_zero_behavior_cleanup"
     assert step_c_review["path_blockers"] == []
@@ -1019,12 +1101,12 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
         "money_gate_status",
     ):
         assert retired_key not in step_c_review
-    step_c_next = out["rl_step_c_next_apply_candidate"]
+    step_c_next = _required_dict(out["rl_step_c_next_apply_candidate"])
     assert step_c_next["field"] == "selection_scores_raw"
     assert step_c_next["apply_path"] == "readonly_or_zero_behavior"
     assert step_c_next["apply_path_status"] == "ready_for_zero_behavior_cleanup"
     assert step_c_next["path_read"] == "zero_behavior_cleanup_runtime_input_removed_trace_preserved"
-    assert "rl_mainline_released" in step_c_next["must_not_read_as"]
+    assert "rl_mainline_released" in _required_list(step_c_next["must_not_read_as"])
     assert step_c_next["request_status"] == "zero_behavior_ready_for_apply"
     assert step_c_next["path_blockers"] == []
     for retired_key in (
@@ -1036,65 +1118,81 @@ def test_trading_plan_briefing_report_uses_orders_and_selection_snapshot(
         assert retired_key not in step_c_next
     assert step_c_next["why_this_next"] == "lightest_candidate_first"
     assert step_c_next["next_action"] == "apply_zero_behavior_serving_cleanup"
-    assert step_c_next["same_window_evidence_preparation"]["status"] == "not_needed_for_zero_behavior_apply"
-    assert step_c_next["same_window_evidence_preparation"]["system_gate_snapshot"]["formal_mainline_change_allowed"] is False
-    assert step_c_next["same_window_evidence_preparation"]["system_gate_snapshot"]["rl_closure_readiness_status"] == ""
-    assert str(out["input_sources"]["rl_step_c_selection_scores_raw_system_review"]).endswith(
+    same_window_evidence_preparation = _required_dict(
+        step_c_next["same_window_evidence_preparation"]
+    )
+    assert same_window_evidence_preparation["status"] == "not_needed_for_zero_behavior_apply"
+    system_gate_snapshot = _required_dict(same_window_evidence_preparation["system_gate_snapshot"])
+    assert system_gate_snapshot["formal_mainline_change_allowed"] is False
+    assert system_gate_snapshot["rl_closure_readiness_status"] == ""
+    assert str(input_sources["rl_step_c_selection_scores_raw_system_review"]).endswith(
         "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json"
     )
-    effective_review = out["rl_step_c_effective_scores_system_review"]
+    effective_review = _required_dict(out["rl_step_c_effective_scores_system_review"])
     assert effective_review["field"] == "effective_scores"
     assert effective_review["system_review_status"] == "blocked"
     assert effective_review["apply_path"] == "bounded_responsibility_transfer"
     assert effective_review["apply_path_status"] == "ready_for_bounded_transfer_review"
-    assert effective_review["bounded_transfer_review"]["replacement_policy"] == "rank_based_effective_score_v1"
-    assert effective_review["bounded_transfer_review"]["formal_deletion_allowed"] is False
-    assert effective_review["bounded_transfer_review"]["behavior_delta_scope"]["allowed_changes"] == [
+    bounded_transfer_review = _required_dict(effective_review["bounded_transfer_review"])
+    assert bounded_transfer_review["replacement_policy"] == "rank_based_effective_score_v1"
+    assert bounded_transfer_review["formal_deletion_allowed"] is False
+    behavior_delta_scope = _required_dict(bounded_transfer_review["behavior_delta_scope"])
+    assert behavior_delta_scope["allowed_changes"] == [
         "confidence",
         "raw_strength",
         "effective_selection_score",
     ]
-    assert "orders" in effective_review["bounded_transfer_review"]["behavior_delta_scope"]["forbidden_changes"]
-    nested_effective_review = out["rl_step_c_system_reviews"]["effective_scores"]
+    assert "orders" in _required_list(behavior_delta_scope["forbidden_changes"])
+    step_c_system_reviews = _required_dict(out["rl_step_c_system_reviews"])
+    nested_effective_review = _required_dict(step_c_system_reviews["effective_scores"])
     assert nested_effective_review["blocking_reason"] == "formal_behavior_blocked_but_bounded_transfer_review_allowed"
-    assert nested_effective_review["bounded_transfer_review"]["rollback_plan"] == (
+    nested_bounded_transfer_review = _required_dict(
+        nested_effective_review["bounded_transfer_review"]
+    )
+    assert nested_bounded_transfer_review["rollback_plan"] == (
         "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only"
     )
-    assert str(out["input_sources"]["rl_step_c_effective_scores_system_review"]).endswith(
+    assert str(input_sources["rl_step_c_effective_scores_system_review"]).endswith(
         "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
     )
-    ranked_review = out["rl_step_c_system_reviews"]["ranked_symbols"]
+    ranked_review = _required_dict(step_c_system_reviews["ranked_symbols"])
     assert ranked_review["field"] == "ranked_symbols"
     assert ranked_review["system_review_status"] == "blocked"
     assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
-    assert ranked_review["ranked_symbols_blocking_review"]["status"] == (
+    ranked_symbols_blocking_review = _required_dict(ranked_review["ranked_symbols_blocking_review"])
+    assert ranked_symbols_blocking_review["status"] == (
         "formal_owner_handoff_applied_keep_field_for_trace"
     )
-    assert ranked_review["ranked_symbols_blocking_review"]["deletion_allowed"] is False
-    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in ranked_review[
-        "ranked_symbols_blocking_review"
-    ]["required_preconditions_before_next_review"]
-    assert ranked_review["ranked_symbols_blocking_review"]["precondition_contracts"][
-        "effective_scores_review_closure"
-    ]["deletion_allowed_after_closure"] is False
-    assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"][
-        "status"
-    ] == "complete_readonly_blocking_evidence"
-    assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"][
+    assert ranked_symbols_blocking_review["deletion_allowed"] is False
+    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in _required_list(
+        ranked_symbols_blocking_review["required_preconditions_before_next_review"]
+    )
+    precondition_contracts = _required_dict(ranked_symbols_blocking_review["precondition_contracts"])
+    assert _required_dict(precondition_contracts["effective_scores_review_closure"])[
+        "deletion_allowed_after_closure"
+    ] is False
+    readonly_evidence_completeness_review = _required_dict(
+        ranked_symbols_blocking_review["readonly_evidence_completeness_review"]
+    )
+    assert readonly_evidence_completeness_review["status"] == "complete_readonly_blocking_evidence"
+    assert readonly_evidence_completeness_review[
         "bounded_transfer_review_allowed_after_evidence_complete"
     ] is True
-    assert ranked_review["ranked_symbols_blocking_review"]["final_safety_contract"][
-        "evidence_complete_does_not_unlock_deletion"
-    ] is True
-    assert "attempt_to_delete_ranked_symbols_runtime_input" in ranked_review[
-        "ranked_symbols_blocking_review"
-    ]["final_safety_contract"]["stop_conditions"]
-    assert "delete_ranked_symbols_runtime_input" in ranked_review["ranked_symbols_blocking_review"]["forbidden_actions"]
-    ranked_top_level_review = out["rl_step_c_ranked_symbols_system_review"]
+    final_safety_contract = _required_dict(ranked_symbols_blocking_review["final_safety_contract"])
+    assert final_safety_contract["evidence_complete_does_not_unlock_deletion"] is True
+    assert "attempt_to_delete_ranked_symbols_runtime_input" in _required_list(
+        final_safety_contract["stop_conditions"]
+    )
+    assert "delete_ranked_symbols_runtime_input" in _required_list(
+        ranked_symbols_blocking_review["forbidden_actions"]
+    )
+    ranked_top_level_review = _required_dict(out["rl_step_c_ranked_symbols_system_review"])
     assert ranked_top_level_review["field"] == "ranked_symbols"
     assert ranked_top_level_review["system_review_status"] == "blocked"
-    assert ranked_top_level_review["ranked_symbols_blocking_review"]["bounded_transfer_review_allowed"] is True
-    assert str(out["input_sources"]["rl_step_c_ranked_symbols_system_review"]).endswith(
+    assert _required_dict(ranked_top_level_review["ranked_symbols_blocking_review"])[
+        "bounded_transfer_review_allowed"
+    ] is True
+    assert str(input_sources["rl_step_c_ranked_symbols_system_review"]).endswith(
         "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json"
     )
     assert (tmp_path / "runtime_data" / "test" / "trading_plan_brief_last.json").exists()
@@ -1132,10 +1230,11 @@ def test_trading_plan_briefing_input_sources_expose_governed_final_key(
 
     out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
 
-    assert str(out["input_sources"]["trading_plan_governed_final"]).endswith(
+    input_sources = _required_dict(out["input_sources"])
+    assert str(input_sources["trading_plan_governed_final"]).endswith(
         f"reports/trader_plans/{as_of}/trading_plan_governed_final.json"
     )
-    assert "trading_plan_governed_default" not in out["input_sources"]
+    assert "trading_plan_governed_default" not in input_sources
 
 
 def test_trading_plan_briefing_report_reads_current_final_only_formal_plan(
@@ -1171,6 +1270,7 @@ def test_trading_plan_briefing_report_reads_current_final_only_formal_plan(
     out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
 
     assert out["status"] == "ok"
-    assert str(out["input_sources"]["formal_team_plan"]).endswith(f"reports/trader_plans/{as_of}/trading_plan_final.json")
-    assert out["input_sources"]["formal_team_plan_role"] == "final"
-    assert "当前正式计划" in str(out["input_sources"]["formal_team_plan_label"] or "")
+    input_sources = _required_dict(out["input_sources"])
+    assert str(input_sources["formal_team_plan"]).endswith(f"reports/trader_plans/{as_of}/trading_plan_final.json")
+    assert input_sources["formal_team_plan_role"] == "final"
+    assert "当前正式计划" in str(input_sources["formal_team_plan_label"] or "")

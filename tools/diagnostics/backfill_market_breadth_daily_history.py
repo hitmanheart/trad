@@ -102,13 +102,15 @@ def backfill_market_breadth_daily_history(
             write=write,
             config=MarketBreadthConfig(min_valid_symbols=int(min_valid_symbols)),
         )
+        artifacts = payload.get("artifacts")
+        history_path = artifacts.get("history_path") if isinstance(artifacts, dict) else None
         results.append(
             {
                 "day": day,
                 "status": payload.get("status"),
                 "reason": payload.get("reason"),
                 "source_trade_date": payload.get("source_trade_date"),
-                "history_path": ((payload.get("artifacts") or {}).get("history_path")),
+                "history_path": history_path,
                 "no_behavior_change": payload.get("no_behavior_change"),
             }
         )

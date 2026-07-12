@@ -3500,25 +3500,25 @@ def _run_lgbm_retrain(
         "job_id": job_id,
         "manifest_path": str(out.get("manifest_path") or ""),
         "feature_set_version": str(out.get("feature_set_version") or ""),
-        "feature_cols": list(out.get("feature_cols") or []),
+        "feature_cols": _as_list(out.get("feature_cols")),
         "training_profile_id": str(out.get("training_profile_id") or ""),
-        "training_parameter_snapshot": dict(out.get("training_parameter_snapshot") or {}),
+        "training_parameter_snapshot": _as_dict(out.get("training_parameter_snapshot")),
         "allow_experimental_research_label_families": bool(
             out.get("allow_experimental_research_label_families", allow_experimental_research_label_families)
         ),
-        "feature_scope_by_trader": dict(out.get("feature_scope_by_trader") or {}),
-        "feature_scope_signature_by_trader": dict(out.get("feature_scope_signature_by_trader") or {}),
-        "feature_scope_details_by_trader": dict(out.get("feature_scope_details_by_trader") or {}),
+        "feature_scope_by_trader": _as_dict(out.get("feature_scope_by_trader")),
+        "feature_scope_signature_by_trader": _as_dict(out.get("feature_scope_signature_by_trader")),
+        "feature_scope_details_by_trader": _as_dict(out.get("feature_scope_details_by_trader")),
         "paired_control_run_id": str(out.get("paired_control_run_id") or ""),
         "paired_control_role": str(out.get("paired_control_role") or ""),
-        "shared_dataset_build_reuse": dict(out.get("shared_dataset_build_reuse") or {}),
-        "stock_behavior_preflight": dict(out.get("stock_behavior_preflight") or {}),
+        "shared_dataset_build_reuse": _as_dict(out.get("shared_dataset_build_reuse")),
+        "stock_behavior_preflight": _as_dict(out.get("stock_behavior_preflight")),
         "stock_selection_quality_snapshot_path": str(out.get("stock_selection_quality_snapshot_path") or ""),
         "stock_selection_quality_frozen_snapshot_path": str(out.get("stock_selection_quality_frozen_snapshot_path") or ""),
         "stock_selection_quality_history_path": str(out.get("stock_selection_quality_history_path") or ""),
-        "stock_selection_quality_summary_by_trader": dict(out.get("stock_selection_quality_summary_by_trader") or {}),
-        "label_distribution_by_trader": dict(out.get("label_distribution_by_trader") or {}),
-        "market_state_slice_diagnostics_by_trader": dict(out.get("market_state_slice_diagnostics_by_trader") or {}),
+        "stock_selection_quality_summary_by_trader": _as_dict(out.get("stock_selection_quality_summary_by_trader")),
+        "label_distribution_by_trader": _as_dict(out.get("label_distribution_by_trader")),
+        "market_state_slice_diagnostics_by_trader": _as_dict(out.get("market_state_slice_diagnostics_by_trader")),
         "models": [
             {
                 "trader_type": str(item.get("trader_type") or ""),
@@ -3526,7 +3526,7 @@ def _run_lgbm_retrain(
                 "model_path": str(item.get("model_path") or ""),
                 "label_version": str(item.get("label_version") or ""),
             }
-            for item in list(out.get("models") or [])
+            for item in _as_list(out.get("models"))
             if isinstance(item, dict)
         ],
     }

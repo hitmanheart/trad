@@ -67,11 +67,7 @@ class _RedisModuleLike(Protocol):
     ) -> _ReadoutRedisClient: ...
 
 
-class ReadoutCachePayload(TypedDict, total=False):
-    source: str
-    status: str
-    asset_count: int
-    catalog: dict[str, object]
+ReadoutCachePayload = dict[str, object]
 
 
 class ReadoutCacheProbeEntry(TypedDict):
@@ -130,7 +126,9 @@ def readout_cache_get_json(key: str) -> ReadoutCachePayload | None:
         if not raw:
             return None
         payload = json.loads(str(raw))
-        return cast(ReadoutCachePayload, payload) if isinstance(payload, dict) else None
+        if not isinstance(payload, dict):
+            return None
+        return {str(key): value for key, value in payload.items()}
     except REDIS_JSON_READ_ERRORS:
         return None
 

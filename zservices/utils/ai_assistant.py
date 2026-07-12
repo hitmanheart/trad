@@ -21,16 +21,34 @@ from zinfra.config.secret_provider import get_secret_provider
 logger = get_logger(__name__)
 
 
+def _config_mapping(value: object) -> dict[str, object]:
+    if not isinstance(value, Mapping):
+        return {}
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _config_string(value: object, default: str) -> str:
+    return value if isinstance(value, str) else default
+
+
+def _config_number(value: object, default: int | float) -> int | float:
+    return value if isinstance(value, int | float) else default
+
+
+def _config_int(value: object, default: int) -> int:
+    return value if isinstance(value, int) else default
+
+
 class GPTAssistant:
     """GPT-5助手，用于集成OpenAI API提供AI辅助开发和炒股分析功能"""
 
     def __init__(self, config_path: str = "config/ai_assistant_config.json") -> None:
         self.api_key = get_secret_provider().get_optional("OPENAI_API_KEY", default="")
         self.config = load_config(config_path)
-        self.model = self.config.get("model", "gpt-4-turbo")  # Default model
-        self.timeout = self.config.get("timeout", 30)
-        self.max_retries = self.config.get("max_retries", 3)
-        self.prompts = self.config.get("prompts", {})
+        self.model = _config_string(self.config.get("model"), "gpt-4-turbo")
+        self.timeout = _config_number(self.config.get("timeout"), 30)
+        self.max_retries = _config_int(self.config.get("max_retries"), 3)
+        self.prompts = _config_mapping(self.config.get("prompts"))
         self.conversation_history: list[dict[str, str]] = []
 
         # 检查是否有API密钥和openai模块
@@ -48,9 +66,10 @@ class GPTAssistant:
 
     def _get_prompt(self, task: str, sub_task: str | None = None) -> str | None:
         """从配置中获取提示"""
+        task_prompt = self.prompts.get(task)
         if sub_task:
-            return self.prompts.get(task, {}).get(sub_task)
-        return self.prompts.get(task)
+            return _config_string(_config_mapping(task_prompt).get(sub_task), "") or None
+        return _config_string(task_prompt, "") or None
 
     def _call_api(self, messages: list[dict[str, str]], max_tokens: int = 1000) -> str | None:
         """内部方法, 用于调用OpenAI API并处理重试逻辑"""

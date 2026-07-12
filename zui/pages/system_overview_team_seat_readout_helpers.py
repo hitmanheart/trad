@@ -175,10 +175,10 @@ def extract_team_seat_readout_from_offline_eval(tp_eval: JsonDict | None) -> Jso
         comparison_rows = _build_team_trader_held_reasoning_comparison_rows(normalized_action_rows)
         if comparison_rows:
             normalized_comparison_rows: JsonRows = []
-            for row in comparison_rows:
-                if not isinstance(row, dict):
+            for comparison_row in comparison_rows:
+                if not isinstance(comparison_row, dict):
                     continue
-                normalized = _dict_or_empty(row)
+                normalized = _dict_or_empty(comparison_row)
                 normalized["动作摘要"] = _normalize_system_overview_action_headline(
                     normalized.get("动作摘要")
                 )

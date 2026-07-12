@@ -24,7 +24,8 @@ def test_register_component_logs_duplicate_warning_and_success(
     registry = ComponentRegistry()
 
     class DummyComponent:
-        pass
+        def __init__(self, **_kwargs: object) -> None:
+            return None
 
     caplog.set_level(logging.INFO)
 
@@ -41,7 +42,8 @@ def test_unregister_component_logs_existing_and_missing(
     registry = ComponentRegistry()
 
     class DummyComponent:
-        pass
+        def __init__(self, **_kwargs: object) -> None:
+            return None
 
     registry.register_component("dummy", DummyComponent)
     caplog.set_level(logging.INFO)
@@ -65,7 +67,7 @@ def test_get_component_logs_instance_created(caplog: pytest.LogCaptureFixture) -
     registry = ComponentRegistry()
 
     class DummyComponent:
-        def __init__(self, **kwargs) -> None:  # noqa: ANN003
+        def __init__(self, **kwargs: object) -> None:
             self.kwargs = kwargs
 
     registry.register_component("dummy", DummyComponent)
@@ -82,7 +84,7 @@ def test_get_component_logs_creation_failure(caplog: pytest.LogCaptureFixture) -
     registry = ComponentRegistry()
 
     class BrokenComponent:
-        def __init__(self, **_kwargs) -> None:  # noqa: ANN003
+        def __init__(self, **_kwargs: object) -> None:
             raise RuntimeError("boom")
 
     registry.register_component("broken", BrokenComponent)
@@ -98,7 +100,8 @@ def test_resolve_dependencies_logs_missing_dependency(
     registry = ComponentRegistry()
 
     class DummyComponent:
-        pass
+        def __init__(self, **_kwargs: object) -> None:
+            return None
 
     registry.register_component("dummy", DummyComponent, dependencies=["dep_a"])
     caplog.set_level(logging.WARNING)
