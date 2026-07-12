@@ -15,6 +15,23 @@ from zservices.trading.candidate_generation_config.index_service import (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
 def test_resolve_candidate_generation_config_for_trader_merges_default_and_specific() -> None:
     base = {
         "score_field": "avg_amount_60d",
@@ -67,14 +84,16 @@ def test_generate_candidates_by_trader_exposes_role_contract_diagnostics() -> No
     )
 
     result = generate_candidates_by_trader(request, stock_pool=stock_pool, config={})
-    per_trader = result.diagnostics["per_trader"]
+    per_trader = _require_object(result.diagnostics["per_trader"])
+    opportunistic = _require_object(per_trader["opportunistic"])
+    explorer = _require_object(per_trader["explorer"])
 
-    assert per_trader["opportunistic"]["role_contract_version"] == "controlled_offensive_v2"
-    assert "受控进攻" in per_trader["opportunistic"]["role_identity"]
-    assert "return_20d(asymmetric_positive_preference_v2)" in per_trader["opportunistic"]["divergence_seed_fields"]
-    assert per_trader["explorer"]["role_contract_version"] == "explorer_repair_v1"
-    assert "结构修复" in per_trader["explorer"]["role_identity"]
-    assert "return_20d(repair_zone_preference)" in per_trader["explorer"]["divergence_seed_fields"]
+    assert opportunistic["role_contract_version"] == "controlled_offensive_v2"
+    assert "受控进攻" in _require_text(opportunistic["role_identity"])
+    assert "return_20d(asymmetric_positive_preference_v2)" in _require_texts(opportunistic["divergence_seed_fields"])
+    assert explorer["role_contract_version"] == "explorer_repair_v1"
+    assert "结构修复" in _require_text(explorer["role_identity"])
+    assert "return_20d(repair_zone_preference)" in _require_texts(explorer["divergence_seed_fields"])
 
 
 def test_candidate_generation_registry_bootstrap_uses_fix_fengge1_version(tmp_path: Path) -> None:

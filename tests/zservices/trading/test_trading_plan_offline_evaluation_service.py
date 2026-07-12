@@ -14,6 +14,38 @@ def _write_json(path: Path, obj: dict[str, Any]) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    result: dict[str, object] = {}
+    for key, item in value.items():
+        assert isinstance(key, str)
+        result[key] = item
+    return result
+
+
+def _require_json_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_json_dict(item) for item in value]
+
+
+def _require_object_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _require_json_path(value: object, *keys: str) -> dict[str, object]:
+    current = _require_json_dict(value)
+    for key in keys:
+        current = _require_json_dict(current[key])
+    return current
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, (int, float))
+    assert not isinstance(value, bool)
+    return float(value)
+
+
 def test_build_rolling_20d_profitability_from_daily_returns() -> None:
     from zservices.trading import trading_plan_offline_evaluation_service as svc
 
@@ -141,33 +173,103 @@ def test_trading_plan_offline_eval_report_smoke(monkeypatch, tmp_path: Path) -> 
     )
 
     assert report["window_end"] == "2026-01-03"
-    assert report["config"]["commission"] == pytest.approx(0.001)
-    assert report["config"]["slippage"] == pytest.approx(0.002)
-    assert report["config"]["cost_model_source"] == "plan_metadata.cost_model"
-    assert report["config"]["execution_snapshot"]["engine"] == "real_daily_backtest"
-    assert report["config"]["execution_snapshot"]["venue"]["config"]["fee"]["params"]["fee_rate"] == pytest.approx(
+    config = _require_json_dict(report["config"])
+    execution_snapshot = _require_json_dict(config["execution_snapshot"])
+    assert config["commission"] == pytest.approx(0.001)
+    assert config["slippage"] == pytest.approx(0.002)
+    assert config["cost_model_source"] == "plan_metadata.cost_model"
+    assert execution_snapshot["engine"] == "real_daily_backtest"
+    assert _require_json_path(execution_snapshot, "venue", "config", "fee", "params")["fee_rate"] == pytest.approx(
         0.001
     )
     key = "stable__2"
-    assert key in report["results"]
-    row = report["results"][key]
+    results = _require_json_dict(report["results"])
+    assert key in results
+    row = _require_json_dict(results[key])
     assert row["missing_days"] == ["2026-01-03"]
 
-    cand = row["candidate"]["metrics"]
+    cand = _require_json_path(row, "candidate", "metrics")
     assert cand["success"] is True
     assert cand["total_return"] == pytest.approx(0.2)
-    diag = row["candidate"]["execution_diagnostics"]
+    diag = _require_json_path(row, "candidate", "execution_diagnostics")
     assert diag["facts_only"] is True
     assert diag["trade_count"] == 0
-    assert diag["signals_last_day"]["nonzero_count"] == 0
+    assert _require_json_dict(diag["signals_last_day"])["nonzero_count"] == 0
 
-    gov = row["candidate_governed"]["metrics"]
+    gov = _require_json_path(row, "candidate_governed", "metrics")
     assert gov["success"] is True
     assert gov["total_return"] == pytest.approx(0.15)
 
-    eq = row["baselines"]["equal_weight"]["metrics"]
+    eq = _require_json_path(row, "baselines", "equal_weight", "metrics")
     assert eq["success"] is True
     assert eq["total_return"] == pytest.approx(0.1)
+
+
+def test_trading_plan_offline_eval_writes_candidate_trajectory_only_when_report_writes(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from share.contracts.evaluation_contracts import EvaluationResult
+    from share.contracts.unified_evaluator_schema import PerformanceMetrics
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
+    monkeypatch.setattr(svc, "OUT_LAST", tmp_path / "runtime" / "offline_eval_last.json")
+    monkeypatch.setattr(svc, "OUT_HIST_DIR", tmp_path / "runtime" / "offline_eval_history")
+
+    def _fake_run_backtest_via_unified(*_a, config, **_kw):  # noqa: ANN001
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=0.03),
+            portfolio_history=[
+                {"date": "2026-01-02", "portfolio_value": 100_000.0},
+                {"date": "2026-01-03", "portfolio_value": 103_000.0},
+            ],
+            trade_history=[{"date": "2026-01-02", "symbol": "000001.SZ", "quantity": 100.0}],
+            metadata={
+                "engine_facts": {
+                    "daily_returns": [0.0, 0.03],
+                    "order_history": [{"date": "2026-01-02", "symbol": "000001.SZ"}],
+                }
+            },
+        )
+
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+    plan_root = tmp_path / "plans"
+    for day in ["2026-01-02", "2026-01-03"]:
+        _write_json(
+            plan_root / day / "trading_plan_stable.json",
+            {"signals": [{"symbol": "000001.SZ", "target_position": 0.5}]},
+        )
+
+    trajectory_dir = tmp_path / "formal_reference_eval" / "trajectories" / "challenger"
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["stable"],
+        horizons=[2],
+        index_symbol=None,
+        write=True,
+        write_last=False,
+        write_history=False,
+        cleanup_history=False,
+        trajectory_output_dir=str(trajectory_dir),
+    )
+
+    artifact = _require_json_path(report["results"], "stable__2", "candidate", "trajectory_artifact")
+    assert artifact["status"] == "written"
+    trajectory_path = Path(str(artifact["path"]))
+    assert trajectory_path == trajectory_dir / "stable__2__candidate.json"
+    payload = json.loads(trajectory_path.read_text(encoding="utf-8"))
+    assert payload["trader_type"] == "stable"
+    assert payload["horizon"] == 2
+    assert payload["lane"] == "candidate"
+    assert len(payload["portfolio_history"]) == 2
+    assert len(payload["trade_history"]) == 1
+    assert len(payload["order_history"]) == 1
 
 
 def test_trading_plan_offline_eval_disables_equal_weight_by_default(
@@ -193,7 +295,8 @@ def test_trading_plan_offline_eval_disables_equal_weight_by_default(
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _CalendarStub())
     monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **kwargs: (kwargs["universe"], []))
     def _fake_run_backtest_via_unified(_ue: Any, *, config: Any, strategy_instance: Any):
-        from share.contracts.unified_evaluator_schema import EvaluationResult, PerformanceMetrics
+        from share.contracts.evaluation_contracts import EvaluationResult
+        from share.contracts.unified_evaluator_schema import PerformanceMetrics
 
         del strategy_instance
         return EvaluationResult(
@@ -225,11 +328,12 @@ def test_trading_plan_offline_eval_disables_equal_weight_by_default(
         index_symbol=None,
     )
 
-    row = report["results"]["stable__1"]
-    eq = row["baselines"]["equal_weight"]
+    row = _require_json_dict(_require_json_dict(report["results"])["stable__1"])
+    eq = _require_json_path(row, "baselines", "equal_weight")
     assert eq["diagnostic_only"] is True
-    assert eq["metrics"]["success"] is False
-    assert eq["metrics"]["reason"] == "equal_weight_diagnostic_disabled"
+    eq_metrics = _require_json_dict(eq["metrics"])
+    assert eq_metrics["success"] is False
+    assert eq_metrics["reason"] == "equal_weight_diagnostic_disabled"
 
 
 def test_trading_plan_offline_eval_report_includes_rolling20_payload(monkeypatch, tmp_path: Path) -> None:
@@ -294,8 +398,8 @@ def test_trading_plan_offline_eval_report_includes_rolling20_payload(monkeypatch
         index_symbol=None,
     )
 
-    row = report["results"]["explorer__25"]["candidate"]
-    rolling_payload = row["rolling_20d_profitability_after_fee"]
+    row = _require_json_path(report["results"], "explorer__25", "candidate")
+    rolling_payload = _require_json_dict(row["rolling_20d_profitability_after_fee"])
     expected = (1.01**20) - 1.0
     assert rolling_payload["status"] == "ready"
     assert rolling_payload["sample_count"] == 5
@@ -367,16 +471,17 @@ def test_trading_plan_offline_eval_blocks_25d_result_when_effective_signal_days_
         index_symbol=None,
     )
 
-    row = report["results"]["explorer__25"]
-    gate = row["effective_25d_evidence"]
+    row = _require_json_dict(_require_json_dict(report["results"])["explorer__25"])
+    gate = _require_json_dict(row["effective_25d_evidence"])
     assert gate["status"] == "insufficient"
     assert gate["reason"] == "insufficient_effective_25d_evidence"
     assert gate["days_with_any_signal"] == 10
     assert row["plan_coverage_ratio"] == pytest.approx(1.0)
-    assert row["candidate"]["metrics"]["success"] is False
-    assert row["candidate"]["metrics"]["reason"] == "insufficient_effective_25d_evidence"
-    assert "total_return" not in row["candidate"]["metrics"]
-    assert row["candidate"]["raw_metrics_before_effective_25d_gate"]["total_return"] == pytest.approx(0.42)
+    candidate_metrics = _require_json_path(row, "candidate", "metrics")
+    assert candidate_metrics["success"] is False
+    assert candidate_metrics["reason"] == "insufficient_effective_25d_evidence"
+    assert "total_return" not in candidate_metrics
+    assert _require_json_path(row, "candidate", "raw_metrics_before_effective_25d_gate")["total_return"] == pytest.approx(0.42)
 
 
 def test_trading_plan_offline_eval_keeps_h3_order_attribution_snapshot(monkeypatch, tmp_path: Path) -> None:
@@ -446,11 +551,11 @@ def test_trading_plan_offline_eval_keeps_h3_order_attribution_snapshot(monkeypat
         index_symbol=None,
     )
 
-    diag = report["inputs"]["plan_diagnostics_window_end"]["by_trader"]["trend"]["diagnostics"]
-    executable = diag["executable_orders"]
-    assert executable["summary"]["order_count"] == 1
+    diag = _require_json_path(report["inputs"], "plan_diagnostics_window_end", "by_trader", "trend", "diagnostics")
+    executable = _require_json_dict(diag["executable_orders"])
+    assert _require_json_dict(executable["summary"])["order_count"] == 1
     assert executable["h3_formal_apply_contract_order_count"] == 1
-    h3_summary = diag["h3_order_attribution_summary"]
+    h3_summary = _require_json_dict(diag["h3_order_attribution_summary"])
     assert h3_summary["facts_only"] is True
     assert h3_summary["h3_signal_contract_count"] == 1
     assert h3_summary["h3_order_attributed_count"] == 1
@@ -517,9 +622,9 @@ def test_trading_plan_offline_eval_derives_h3_order_attribution_from_signal_cont
         index_symbol=None,
     )
 
-    diag = report["inputs"]["plan_diagnostics_window_end"]["by_trader"]["default"]["diagnostics"]
-    assert diag["executable_orders"]["h3_formal_apply_contract_order_count"] == 1
-    assert diag["h3_order_attribution_summary"]["h3_order_attributed_count"] == 1
+    diag = _require_json_path(report["inputs"], "plan_diagnostics_window_end", "by_trader", "default", "diagnostics")
+    assert _require_json_dict(diag["executable_orders"])["h3_formal_apply_contract_order_count"] == 1
+    assert _require_json_dict(diag["h3_order_attribution_summary"])["h3_order_attributed_count"] == 1
 
 
 def test_trading_plan_offline_eval_keeps_order_change_attribution_summary(
@@ -625,14 +730,14 @@ def test_trading_plan_offline_eval_keeps_order_change_attribution_summary(
         index_symbol=None,
     )
 
-    diag = report["inputs"]["plan_diagnostics_window_end"]["by_trader"]["trend"]["diagnostics"]
-    summary = diag["order_change_attribution_summary"]
+    diag = _require_json_path(report["inputs"], "plan_diagnostics_window_end", "by_trader", "trend", "diagnostics")
+    summary = _require_json_dict(diag["order_change_attribution_summary"])
     assert summary["facts_only"] is True
     assert summary["source"] == "orders_and_diagnostics_facts_only"
-    assert summary["h3_order_attribution_summary"]["h3_order_attributed_count"] == 1
-    assert summary["position_sizing_preview_summary"]["status"] == "success"
-    assert summary["trade_gate_summary"]["gate_version_id"] == "gate_v0"
-    assert summary["team_seat_budget_summary"]["status"] == "ok"
+    assert _require_json_dict(summary["h3_order_attribution_summary"])["h3_order_attributed_count"] == 1
+    assert _require_json_dict(summary["position_sizing_preview_summary"])["status"] == "success"
+    assert _require_json_dict(summary["trade_gate_summary"])["gate_version_id"] == "gate_v0"
+    assert _require_json_dict(summary["team_seat_budget_summary"])["status"] == "ok"
 
 
 def test_trading_plan_offline_eval_defaults_include_default_team(monkeypatch, tmp_path: Path) -> None:
@@ -675,8 +780,10 @@ def test_trading_plan_offline_eval_defaults_include_default_team(monkeypatch, tm
         index_symbol=None,
     )
 
-    assert report["config"]["trader_types"][0] == "default"
-    assert "default__1" in report["results"]
+    config = _require_json_dict(report["config"])
+    trader_types = _require_object_list(config["trader_types"])
+    assert trader_types[0] == "default"
+    assert "default__1" in _require_json_dict(report["results"])
 
 
 def test_trading_plan_offline_eval_supports_window_end_and_history_only_write(monkeypatch, tmp_path: Path) -> None:
@@ -727,8 +834,9 @@ def test_trading_plan_offline_eval_supports_window_end_and_history_only_write(mo
         index_symbol=None,
     )
     assert rep["window_end"] == "2026-01-02"
-    assert rep["inputs"]["window_end_resolution"]["reason"] == "requested_day_exists"
-    assert rep["inputs"]["available_days"] == ["2026-01-02"]
+    inputs = _require_json_dict(rep["inputs"])
+    assert _require_json_dict(inputs["window_end_resolution"])["reason"] == "requested_day_exists"
+    assert inputs["available_days"] == ["2026-01-02"]
 
     with pytest.raises(RuntimeError, match="requested window_end plan day missing"):
         svc.generate_trading_plan_offline_evaluation_report(
@@ -762,7 +870,7 @@ def test_trading_plan_offline_eval_supports_window_end_and_history_only_write(mo
     assert out_hist.exists() is True
     hist_files = list(out_hist.glob("*_trading_plan_offline_eval.json"))
     assert len(hist_files) == 1
-    assert rep3["inputs"]["evidence_mode"] == "backfill"
+    assert _require_json_dict(rep3["inputs"])["evidence_mode"] == "backfill"
 
 
 def test_offline_eval_metrics_prefer_performance_metrics_contract(monkeypatch, tmp_path: Path) -> None:
@@ -811,9 +919,9 @@ def test_offline_eval_metrics_prefer_performance_metrics_contract(monkeypatch, t
         write=False,
         index_symbol=None,
     )
-    row = rep["results"]["stable__1"]
+    row = _require_json_dict(_require_json_dict(rep["results"])["stable__1"])
     # Must reflect contract total_return=+1%, not re-derived +50%.
-    assert abs(float(row["candidate"]["metrics"]["total_return"]) - 0.01) < 1e-12
+    assert abs(_require_float(_require_json_path(row, "candidate", "metrics")["total_return"]) - 0.01) < 1e-12
 
 
 def test_trading_plan_offline_eval_report_includes_trend_held_add_experiment_when_present(monkeypatch, tmp_path: Path) -> None:
@@ -884,13 +992,13 @@ def test_trading_plan_offline_eval_report_includes_trend_held_add_experiment_whe
         index_symbol=None,
     )
 
-    row = report["results"]["trend__2"]
+    row = _require_json_dict(_require_json_dict(report["results"])["trend__2"])
     assert row["held_add_experiment_days_present"] == 2
     assert row["held_add_experiment_coverage_ratio"] == pytest.approx(1.0)
-    exp_metrics = row["candidate_held_add_experiment"]["metrics"]
+    exp_metrics = _require_json_path(row, "candidate_held_add_experiment", "metrics")
     assert exp_metrics["success"] is True
     assert exp_metrics["total_return"] == pytest.approx(0.08)
-    compare_preview = row["candidate_held_add_experiment"].get("target_position_compare_preview")
+    compare_preview = _require_json_dict(row["candidate_held_add_experiment"]).get("target_position_compare_preview")
     assert compare_preview == [{"symbol": "000001.SZ", "baseline_action": "hold", "experiment_action": "buy", "baseline_target_position": 0.50, "experiment_target_position": 0.62, "delta_target_position": 0.12}]
 
 
@@ -962,11 +1070,11 @@ def test_trading_plan_offline_eval_report_includes_explorer_held_add_experiment_
         index_symbol=None,
     )
 
-    row = report["results"]["explorer__2"]
+    row = _require_json_dict(_require_json_dict(report["results"])["explorer__2"])
     assert row["held_add_experiment_days_present"] == 2
     assert row["held_add_experiment_coverage_ratio"] == pytest.approx(1.0)
-    exp_metrics = row["candidate_held_add_experiment"]["metrics"]
+    exp_metrics = _require_json_path(row, "candidate_held_add_experiment", "metrics")
     assert exp_metrics["success"] is True
     assert exp_metrics["total_return"] == pytest.approx(0.09)
-    compare_preview = row["candidate_held_add_experiment"].get("target_position_compare_preview")
+    compare_preview = _require_json_dict(row["candidate_held_add_experiment"]).get("target_position_compare_preview")
     assert compare_preview == [{"symbol": "000001.SZ", "baseline_action": "hold", "experiment_action": "buy", "baseline_target_position": 0.50, "experiment_target_position": 0.65, "delta_target_position": 0.15}]

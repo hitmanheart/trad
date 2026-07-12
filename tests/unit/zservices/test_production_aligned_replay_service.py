@@ -66,6 +66,20 @@ def test_production_aligned_replay_latest_only_uses_latest_complete_day(tmp_path
     assert report["results"]["plan_coverage_after"]["missing_days_union_count"] == 0
 
 
+def test_production_aligned_replay_rejects_trajectory_capture_on_official_channel() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-05",
+        trajectory_output_dir="runtime_data/training_runs/demo/formal_reference_eval/trajectories/challenger",
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "invalid_research_override_request"
+    assert "official_runtime_channel_cannot_write_research_trajectory" in str(report["error"])
+
+
 def test_production_aligned_replay_blocks_formal_current_with_historical_only(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.production_aligned_replay_service as svc
 

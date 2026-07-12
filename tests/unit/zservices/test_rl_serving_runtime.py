@@ -13,6 +13,49 @@ import numpy as np
 import pandas as pd
 import pytest
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _require_json_dict(value: object) -> JsonDict:
+    assert isinstance(value, dict)
+    result: JsonDict = {}
+    for key, item in value.items():
+        assert isinstance(key, str)
+        result[key] = item
+    return result
+
+
+def _require_json_rows(value: object) -> JsonRows:
+    assert isinstance(value, list)
+    return [_require_json_dict(item) for item in value]
+
+
+def _require_object_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _require_str_list(value: object) -> list[str]:
+    return [_require_str(item) for item in _require_object_list(value)]
+
+
+def _require_str(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    assert not isinstance(value, bool)
+    return value
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, (int, float))
+    assert not isinstance(value, bool)
+    return float(value)
+
 
 def _build_price_df(close_values: list[float]) -> pd.DataFrame:
     idx = pd.date_range("2026-01-01", periods=len(close_values), freq="B")
@@ -145,7 +188,8 @@ def test_live_seat_runtime_state_ignores_terminal_fields_in_owned_positions() ->
     )
 
     assert out["status"] == "ready"
-    row = out["position_rows"]["AAA.SZ"]
+    position_rows = _require_json_dict(out["position_rows"])
+    row = _require_json_dict(position_rows["AAA.SZ"])
     assert row == {
         "symbol": "AAA.SZ",
         "shares_total": 100.0,
@@ -298,28 +342,31 @@ def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
     )
 
     assert out["status"] == "ready"
-    rows = list(out["rows"])
+    rows = _require_json_rows(out["rows"])
     assert len(rows) == 2
     by_symbol = {str(row["symbol"]): row for row in rows}
     assert by_symbol["AAA.SZ"]["action_hint"] == "buy"
-    assert abs(float(by_symbol["AAA.SZ"]["current_position"]) - 0.05) < 1e-9
-    assert abs(float(by_symbol["AAA.SZ"]["delta_target_position"]) - 0.03) < 1e-9
+    assert abs(_require_float(by_symbol["AAA.SZ"]["current_position"]) - 0.05) < 1e-9
+    assert abs(_require_float(by_symbol["AAA.SZ"]["delta_target_position"]) - 0.03) < 1e-9
     assert bool(by_symbol["AAA.SZ"]["seat_budget_ok"]) is True
     assert str(by_symbol["AAA.SZ"]["seat_action_mode"]) == "active_buy"
-    assert abs(float(by_symbol["AAA.SZ"]["local_urgency_before_rebalance_scheduler"]) - 0.655) < 1e-9
+    assert abs(_require_float(by_symbol["AAA.SZ"]["local_urgency_before_rebalance_scheduler"]) - 0.655) < 1e-9
     assert str(by_symbol["AAA.SZ"]["local_urgency_source"]) == "rl_target_gap_v1"
     assert "urgency" not in by_symbol["AAA.SZ"]
     assert "urgency_source" not in by_symbol["AAA.SZ"]
     assert by_symbol["AAA.SZ"]["budget_block_reason"] is None
     assert by_symbol["BBB.SZ"]["action_hint"] == "buy"
-    assert float(by_symbol["BBB.SZ"]["target_position"]) == 0.03
-    diag = dict(out["diagnostics"])
-    assert diag["action_counts"]["buy"] == 2
-    assert diag["seat_action_mode_counts"]["active_buy"] == 2
-    assert diag["projection"]["projected_symbol_count"] == 2
-    assert diag["seat_symbol_count_source"] == "incumbent_signature"
-    assert diag["seat_symbol_count_source_semantics"] == "formal_signature"
-    assert diag["projection"]["projection_loss_status"] == "no_ranked_projection_loss"
+    assert _require_float(by_symbol["BBB.SZ"]["target_position"]) == 0.03
+    diagnostics = _require_json_dict(out["diagnostics"])
+    action_counts = _require_json_dict(diagnostics["action_counts"])
+    seat_action_mode_counts = _require_json_dict(diagnostics["seat_action_mode_counts"])
+    projection = _require_json_dict(diagnostics["projection"])
+    assert action_counts["buy"] == 2
+    assert seat_action_mode_counts["active_buy"] == 2
+    assert projection["projected_symbol_count"] == 2
+    assert diagnostics["seat_symbol_count_source"] == "incumbent_signature"
+    assert diagnostics["seat_symbol_count_source_semantics"] == "formal_signature"
+    assert projection["projection_loss_status"] == "no_ranked_projection_loss"
 
 
 def test_rl_serving_runtime_records_projection_loss_diagnostics(monkeypatch) -> None:
@@ -387,11 +434,12 @@ def test_rl_serving_runtime_records_projection_loss_diagnostics(monkeypatch) -> 
         registry_path="runtime_data/trader_rl_incumbent_registry.json",
     )
 
-    projection = dict((out.get("diagnostics") or {}).get("projection") or {})
+    diagnostics = _require_json_dict(out.get("diagnostics"))
+    projection = _require_json_dict(diagnostics.get("projection"))
     assert projection["dropped_ranked_symbol_count"] == 1
     assert projection["projection_loss_status"] == "seat_blocking_new_candidates"
     assert projection["dropped_ranked_symbols_sample"] == ["BBB.SZ"]
-    assert abs(float(projection["dropped_ranked_score_sum"]) - 0.9) < 1e-9
+    assert abs(_require_float(projection["dropped_ranked_score_sum"]) - 0.9) < 1e-9
 
 
 def test_rl_serving_runtime_explains_budget_block_reason(monkeypatch) -> None:
@@ -455,12 +503,12 @@ def test_rl_serving_runtime_explains_budget_block_reason(monkeypatch) -> None:
         registry_path="runtime_data/trader_rl_incumbent_registry.json",
     )
 
-    row = dict(out["rows"][0])
+    row = _require_json_rows(out["rows"])[0]
     assert str(row["action_hint"]) == "hold"
     assert bool(row["seat_budget_ok"]) is False
     assert str(row["seat_action_mode"]) == "blocked"
     assert str(row["budget_block_reason"]) == "approved_buying_power_exhausted+deployable_cash_exhausted"
-    assert float(row["local_urgency_before_rebalance_scheduler"]) <= 0.15
+    assert _require_float(row["local_urgency_before_rebalance_scheduler"]) <= 0.15
 
 
 def test_selection_scores_raw_shadow_summary_stays_local_and_attributable(monkeypatch) -> None:
@@ -570,7 +618,7 @@ def test_selection_scores_raw_shadow_summary_stays_local_and_attributable(monkey
     assert summary["action_counts_stable"] is True
     assert summary["seat_action_mode_counts_stable"] is True
     assert summary["local_shadow_passed"] is True
-    assert int(summary["difference_symbol_count"]) == 0
+    assert _require_int(summary["difference_symbol_count"]) == 0
     assert str(summary["attribution_hint"]) == "selection_scores_raw_only_affects_diagnostics"
 
 
@@ -780,7 +828,8 @@ def test_rl_serving_runtime_emits_portfolio_context_guard_summary(monkeypatch) -
         registry_path="runtime_data/trader_rl_incumbent_registry.json",
     )
 
-    guard = ((out.get("diagnostics") or {}).get("portfolio_context_guard") or {})
+    diagnostics = _require_json_dict(out.get("diagnostics"))
+    guard = _require_json_dict(diagnostics.get("portfolio_context_guard"))
     assert str(guard.get("policy") or "") == "seat_state_snapshot_only_v1"
     assert guard.get("kept_keys") == ["seat_state_snapshot"]
     assert guard.get("input_keys") == ["market_env_bias", "promotion_evidence", "seat_state_snapshot", "team_gate"]
@@ -938,7 +987,7 @@ def test_selection_scores_raw_shadow_summary_stays_stable_when_predictor_mutates
 
     assert summary["row_contract_stable"] is True
     assert summary["local_shadow_passed"] is True
-    assert int(summary["difference_symbol_count"]) == 0
+    assert _require_int(summary["difference_symbol_count"]) == 0
 
 
 def test_effective_scores_shadow_summary_allows_only_post_processing_differences(monkeypatch) -> None:
@@ -1030,15 +1079,15 @@ def test_effective_scores_shadow_summary_allows_only_post_processing_differences
     assert str(summary["field_under_test"]) == "effective_scores"
     assert summary["row_contract_stable"] is True
     assert summary["local_shadow_passed"] is True
-    assert int(summary["difference_symbol_count"]) == 1
-    assert int(summary["allowed_difference_symbol_count"]) == 1
-    assert int(summary["unexpected_difference_symbol_count"]) == 0
+    assert _require_int(summary["difference_symbol_count"]) == 1
+    assert _require_int(summary["allowed_difference_symbol_count"]) == 1
+    assert _require_int(summary["unexpected_difference_symbol_count"]) == 0
     assert str(summary["attribution_hint"]) == "effective_scores_affects_post_processing_only"
     assert summary["projection_stable"] is True
     assert summary["action_counts_stable"] is True
     assert summary["seat_action_mode_counts_stable"] is True
-    diff_example = list(summary["difference_examples"])[0]
-    assert set(diff_example["diff_fields"]).issubset(
+    diff_example = _require_json_rows(summary["difference_examples"])[0]
+    assert set(_require_object_list(diff_example["diff_fields"])).issubset(
         {"confidence", "effective_selection_score", "raw_strength"}
     )
     stable_fields = {
@@ -1050,8 +1099,10 @@ def test_effective_scores_shadow_summary_allows_only_post_processing_differences
         "target_position_ratio_raw",
         "local_urgency_before_rebalance_scheduler",
     }
+    baseline_row = _require_json_dict(diff_example["baseline"])
+    shadow_row = _require_json_dict(diff_example["shadow"])
     for field in stable_fields:
-        assert diff_example["baseline"][field] == diff_example["shadow"][field]
+        assert baseline_row[field] == shadow_row[field]
     assert diff_example["unexpected_diff_fields"] == []
 
 
@@ -1216,7 +1267,7 @@ def test_effective_scores_rank_based_shadow_summary_uses_ranked_order(monkeypatc
     assert str(summary["shadow_effective_scores_source"]) == "rank_based_effective_score_v1"
     assert summary["row_contract_stable"] is True
     assert summary["local_shadow_passed"] is True
-    assert int(summary["unexpected_difference_symbol_count"]) == 0
+    assert _require_int(summary["unexpected_difference_symbol_count"]) == 0
     assert str(summary["attribution_hint"]) == "effective_scores_replaced_by_rank_based_effective_score_v1"
 
 
@@ -1380,7 +1431,7 @@ def test_ranked_symbols_shadow_summary_uses_deterministic_shadow_order(monkeypat
     assert summary["projection_stable"] is True
     assert summary["local_shadow_passed"] is True
     assert str(summary["shadow_ranked_symbols_source"]) == "effective_scores_then_selection_scores_raw_then_symbol"
-    assert list(summary["shadow_ranked_symbols_sample"]) == ["AAA.SZ", "BBB.SZ"]
+    assert _require_object_list(summary["shadow_ranked_symbols_sample"]) == ["AAA.SZ", "BBB.SZ"]
     assert str(summary["attribution_hint"]) == "ranked_symbols_replaced_by_deterministic_shadow_order"
 
 
@@ -1589,11 +1640,11 @@ def test_predict_live_target_position_ratios_uses_runtime_max_position_size(monk
         symbol_to_df={"AAA.SZ": _build_price_df([10.0] * 80)},
     )
 
-    row = out["slot_rows"][0]
+    row = _require_json_rows(out["slot_rows"])[0]
     assert row["symbol"] == "AAA.SZ"
-    assert abs(float(row["target_position_ratio_raw"]) - 0.4) < 1e-6
-    assert abs(float(row["runtime_max_position_size"]) - 0.35) < 1e-6
-    assert abs(float(row["target_position"]) - (0.35 * 0.4)) < 1e-6
+    assert abs(_require_float(row["target_position_ratio_raw"]) - 0.4) < 1e-6
+    assert abs(_require_float(row["runtime_max_position_size"]) - 0.35) < 1e-6
+    assert abs(_require_float(row["target_position"]) - (0.35 * 0.4)) < 1e-6
 
 
 def test_predict_trader_rl_target_rows_attaches_distribution_risk_candidate_features(monkeypatch) -> None:
@@ -1869,7 +1920,7 @@ def test_training_and_serving_seat_env_snapshots_match_for_same_empty_seat_world
         seed=0,
         options={"fixed_active_symbols": ["AAA.SZ", "BBB.SZ"]},
     )
-    training_active_symbols = list(training_reset_info.get("symbols") or [])
+    training_active_symbols = _require_str_list(training_reset_info.get("symbols"))
     training_latest_start = min(
         max(0, int(len(training_env._get_or_create_symbol_env(sym).data)) - int(training_env._window_size))
         for sym in training_env._active_symbols
@@ -1917,7 +1968,7 @@ def test_training_and_serving_seat_env_snapshots_match_for_same_empty_seat_world
     )
 
     assert live_state["status"] == "ready"
-    assert list(live_state.get("active_symbols") or []) == list(training_active_symbols)
+    assert _require_str_list(live_state.get("active_symbols")) == training_active_symbols
 
     serving_env = serving_mod._build_runtime_env(
         bundle=dict(bundle),
@@ -1951,7 +2002,7 @@ def test_training_and_serving_seat_env_snapshots_match_for_same_empty_seat_world
     assert str(live_state.get("status") or "") == "ready"
     assert live_state.get("positions") == {"AAA.SZ": 0.0, "BBB.SZ": 0.0}
     assert live_state.get("avg_costs") == {"AAA.SZ": 0.0, "BBB.SZ": 0.0}
-    assert float(live_state.get("balance_cash") or 0.0) == initial_balance
+    assert _require_float(live_state.get("balance_cash")) == initial_balance
     assert serving_risk_meta == training_risk_meta
     np.testing.assert_allclose(serving_obs, training_obs, rtol=1e-6, atol=1e-6)
 
@@ -1969,7 +2020,9 @@ def test_training_and_serving_seat_env_snapshots_match_for_same_empty_seat_world
     np.testing.assert_allclose(serving_next_obs, training_next_obs, rtol=1e-6, atol=1e-6)
     for key in ("turnover_value", "invalid_action_count", "trade_count", "estimated_fee_value"):
         assert serving_step_info.get(key) == training_step_info.get(key)
-    assert list(serving_step_info.get("trades") or []) == list(training_step_info.get("trades") or [])
+    assert _require_object_list(serving_step_info.get("trades")) == _require_object_list(
+        training_step_info.get("trades")
+    )
 
 
 def test_training_and_serving_seat_env_snapshots_match_for_same_held_position_world() -> None:
@@ -2046,7 +2099,7 @@ def test_training_and_serving_seat_env_snapshots_match_for_same_held_position_wo
         state_standardization_mode="window",
     )
     _obs, info = training_env.reset(seed=0, options={"fixed_active_symbols": ["AAA.SZ"]})
-    assert list(info.get("symbols") or []) == ["AAA.SZ"]
+    assert _require_str_list(info.get("symbols")) == ["AAA.SZ"]
 
     as_of_date = "2026-04-03"
     training_env._balance = 8_000.0
@@ -2113,8 +2166,9 @@ def test_training_and_serving_seat_env_snapshots_match_for_same_held_position_wo
     assert live_state["status"] == "ready"
     assert live_state.get("positions") == {"AAA.SZ": 200.0}
     assert live_state.get("avg_costs") == {"AAA.SZ": 9.0}
-    assert float(live_state.get("balance_cash") or 0.0) == 8_000.0
-    assert list(live_state.get("purchase_dates", {}).get("AAA.SZ") or []) == [
+    assert _require_float(live_state.get("balance_cash")) == 8_000.0
+    purchase_dates = _require_json_dict(live_state.get("purchase_dates"))
+    assert _require_object_list(purchase_dates.get("AAA.SZ")) == [
         (pd.Timestamp("2026-03-29"), 120.0),
         (pd.Timestamp("2026-04-03"), 80.0),
     ]
@@ -2343,7 +2397,7 @@ def test_rl_serving_runtime_opportunistic_research_candidate_a_can_override_hold
     }
 
     baseline = mod.predict_trader_rl_target_rows(**kwargs)
-    baseline_row = baseline["rows"][0]
+    baseline_row = _require_json_rows(baseline["rows"])[0]
     assert baseline_row["action_hint"] == "hold"
     assert baseline_row["research_experiment_candidate_a_applied"] is False
 
@@ -2351,13 +2405,14 @@ def test_rl_serving_runtime_opportunistic_research_candidate_a_can_override_hold
         **kwargs,
         research_experiment_flags={"opportunistic_research_candidate_a": True},
     )
-    row = candidate["rows"][0]
+    row = _require_json_rows(candidate["rows"])[0]
     assert row["action_hint"] == "reduce"
     assert row["seat_action_mode"] == "held_reduce"
     assert row["research_experiment_candidate_a_applied"] is True
     assert row["research_experiment_candidate_a_hit"] is True
     assert row["research_experiment_candidate_b_hit"] is True
-    assert row["research_experiment_candidate_a_held_days_estimate"] >= 5
-    assert candidate["diagnostics"]["research_experiment_flags"] == {
+    assert _require_int(row["research_experiment_candidate_a_held_days_estimate"]) >= 5
+    candidate_diagnostics = _require_json_dict(candidate["diagnostics"])
+    assert candidate_diagnostics["research_experiment_flags"] == {
         "opportunistic_research_candidate_a": True
     }

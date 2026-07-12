@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -71,6 +72,11 @@ class _Handlers(DataUpdateSchedulerHandlersMixin):
     pass
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
 def _task_context(task: DataUpdateTask) -> TaskContext:
     return TaskContext(task_id=task.task_id, metadata={"trace_id": task.task_id})
 
@@ -121,7 +127,7 @@ def test_daily_stock_price_skips_non_trading_day(monkeypatch: pytest.MonkeyPatch
     _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
     assert calls == []
-    dc = task.metadata.get("data_collection") or {}
+    dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("skipped") is True
     assert dc.get("reason") == "non_trading_day"
     assert dc.get("success") is True
@@ -166,9 +172,9 @@ def test_daily_stock_price_retries_prev_trading_day_when_failed(monkeypatch: pyt
     assert calls[0]["force"] is True
     assert calls[1]["force"] is False
 
-    dc = task.metadata.get("data_collection") or {}
+    dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("skipped") is False
-    prev = dc.get("prev_trading_day_retry") or {}
+    prev = _require_mapping(dc.get("prev_trading_day_retry"))
     assert prev.get("attempted") is True
     assert prev.get("date") == "2026-01-19"
     assert prev.get("previous_failed") is True
@@ -214,13 +220,14 @@ def test_daily_stock_price_skips_prev_retry_when_raw_snapshot_complete(
     assert [c["date"] for c in calls] == ["2026-01-20"]
     assert calls[0]["force"] is False
 
-    dc = task.metadata.get("data_collection") or {}
-    prev = dc.get("prev_trading_day_retry") or {}
+    dc = _require_mapping(task.metadata.get("data_collection"))
+    prev = _require_mapping(dc.get("prev_trading_day_retry"))
     assert prev.get("attempted") is False
     assert prev.get("date") == "2026-01-19"
     assert prev.get("previous_failed") is False
     assert prev.get("previous_failed_status_overridden_by_raw_coverage") is True
-    assert (prev.get("raw_snapshot_coverage") or {}).get("complete") is True
+    raw_snapshot_coverage = _require_mapping(prev.get("raw_snapshot_coverage"))
+    assert raw_snapshot_coverage.get("complete") is True
 
 
 def test_daily_stock_price_auto_weekly_redownload_after_two_consecutive_failures(
@@ -287,16 +294,16 @@ def test_daily_stock_price_auto_weekly_redownload_after_two_consecutive_failures
     assert all(c["force"] is True for c in calls[:-1])
     assert calls[-1]["force"] is False
 
-    dc = task.metadata.get("data_collection") or {}
-    auto = dc.get("auto_weekly_redownload") or {}
+    dc = _require_mapping(task.metadata.get("data_collection"))
+    auto = _require_mapping(dc.get("auto_weekly_redownload"))
     assert auto.get("attempted") is True
     assert auto.get("reason") == "two_consecutive_incomplete_trading_days"
-    prev = dc.get("prev_trading_day_retry") or {}
+    prev = _require_mapping(dc.get("prev_trading_day_retry"))
     assert prev.get("skipped") is True
 
 
 def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_blocking_main_chain(
-    tmp_path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -375,9 +382,9 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
     assert extra_metadata["date"] == today
     assert extra_metadata["margin_retry_attempt"] == 1
 
-    dc = task.metadata.get("data_collection") or {}
+    dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("success") is True
-    delayed = dc.get("margin_delayed_retry") or {}
+    delayed = _require_mapping(dc.get("margin_delayed_retry"))
     assert delayed.get("scheduled") is True
     assert delayed.get("next_attempt") == 1
     assert delayed.get("schedule_strategy") == "next_trading_day_publish_window"
@@ -386,7 +393,7 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
 
 
 def test_daily_stock_price_default_daily_excludes_index_minute_30m(
-    tmp_path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -418,7 +425,7 @@ def test_daily_stock_price_default_daily_excludes_index_minute_30m(
     task = _make_task(mode="daily", date="2026-04-08")
     _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
-    dc = task.metadata.get("data_collection") or {}
+    dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("success") is True
     assert calls
     requested = calls[0].get("data_types")
@@ -428,7 +435,7 @@ def test_daily_stock_price_default_daily_excludes_index_minute_30m(
 
 
 def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
-    tmp_path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -478,14 +485,14 @@ def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
     with pytest.raises(RuntimeError, match="daily_data_collection_incomplete"):
         _Handlers()._handle_stock_price_update(task, context=_task_context(task))
 
-    dc = task.metadata.get("data_collection") or {}
+    dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("success") is False
     assert dc.get("non_blocking_failed_types") == []
     assert dc.get("blocking_failed_types") == ["adj_factor"]
 
 
 def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
-    tmp_path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
@@ -560,10 +567,10 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
     assert calls[0]["data_types"] == [DataType.MARGIN]
     assert submitted and submitted[0]["payload"]["extra_metadata"]["margin_retry_attempt"] == 2
 
-    dc = task.metadata.get("data_collection") or {}
+    dc = _require_mapping(task.metadata.get("data_collection"))
     assert dc.get("targeted_daily_retry") is True
     assert dc.get("success") is True
-    delayed = dc.get("margin_delayed_retry") or {}
+    delayed = _require_mapping(dc.get("margin_delayed_retry"))
     assert delayed.get("scheduled") is True
     assert delayed.get("next_attempt") == 2
     assert delayed.get("schedule_strategy") == "publish_window_followup"
@@ -572,7 +579,7 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
 
 
 def test_daily_stock_price_rejects_read_only_write_env(
-    tmp_path,
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)

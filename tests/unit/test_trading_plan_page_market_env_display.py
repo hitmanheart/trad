@@ -25,8 +25,14 @@ from zui.pages.trading_plan_page import (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
 def test_market_env_display_neutral_is_not_missing_and_keeps_probabilities() -> None:
-    diagnostics = {
+    diagnostics: dict[str, object] = {
         "market_env": {
             "status": "success",
             "environment": "neutral",
@@ -48,14 +54,14 @@ def test_market_env_display_neutral_is_not_missing_and_keeps_probabilities() -> 
 
 
 def test_market_env_display_missing_is_unknown() -> None:
-    diagnostics = {"market_env": {"status": "failed", "reason": "index_data_missing"}}
+    diagnostics: dict[str, object] = {"market_env": {"status": "failed", "reason": "index_data_missing"}}
     out = _market_env_display_from_diagnostics(diagnostics)
     assert out.get("status") == "failed"
     assert out.get("environment") == "未知"
 
 
 def test_trading_policy_display_reads_historical_legacy_continuation_alias() -> None:
-    diagnostics = {
+    diagnostics: dict[str, object] = {
         "trading_policy": {
             "status": "success",
             "risk_level": "low",
@@ -83,14 +89,15 @@ def test_trading_policy_display_reads_historical_legacy_continuation_alias() -> 
 
     assert out.get("status") == "success"
     assert out.get("risk_level_raw") == "low"
-    assert (out.get("continuation_summary") or {}).get("strong_confirmed_count") == 1
+    continuation_summary = _require_object(out.get("continuation_summary"))
+    assert continuation_summary.get("strong_confirmed_count") == 1
     assert out.get("continuation_summary_line") == (
         "v3.2续航摘要：held=3｜strong=1｜watch=0｜slowdown_applied=1｜symbols=AAA"
     )
 
 
 def test_trading_policy_display_prefers_continuation_policy_v1_over_legacy_alias_when_both_exist() -> None:
-    diagnostics = {
+    diagnostics: dict[str, object] = {
         "trading_policy": {
             "status": "success",
             "risk_level": "low",
@@ -124,9 +131,10 @@ def test_trading_policy_display_prefers_continuation_policy_v1_over_legacy_alias
     out = _trading_policy_display_from_diagnostics(diagnostics)
 
     assert out.get("status") == "success"
-    assert (out.get("continuation_summary") or {}).get("held_symbol_count") == 5
-    assert (out.get("continuation_summary") or {}).get("strong_confirmed_count") == 2
-    assert (out.get("continuation_summary") or {}).get("candidate_watch_count") == 1
+    continuation_summary = _require_object(out.get("continuation_summary"))
+    assert continuation_summary.get("held_symbol_count") == 5
+    assert continuation_summary.get("strong_confirmed_count") == 2
+    assert continuation_summary.get("candidate_watch_count") == 1
     assert out.get("continuation_summary_line") == (
         "v3.2续航摘要：held=5｜strong=2｜watch=1｜slowdown_applied=1｜symbols=AAA"
     )

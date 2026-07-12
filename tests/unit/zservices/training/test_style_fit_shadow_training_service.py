@@ -9,9 +9,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pandas as pd
+import pytest
 
 from zservices.training.style_fit_shadow_training_service import (
     _build_style_fit_feature_row,
@@ -25,7 +27,42 @@ class _BacktestCfg:
     slippage = 0.001
 
 
-def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(tmp_path, monkeypatch) -> None:
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_mapping_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_mapping(item) for item in value]
+
+
+def _require_string_rows(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
+def _require_string(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
+def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -47,7 +84,7 @@ def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(tmp
         ),
     )
 
-    def _fake_build(**kwargs):  # noqa: ANN003
+    def _fake_build(**kwargs: object) -> tuple[dict[str, float], float, dict[str, str]]:
         seq = float(int(str(kwargs["as_of_date"]).split("-")[-1]))
         return (
             {
@@ -87,23 +124,35 @@ def test_train_style_fit_shadow_supervised_trains_models_and_writes_manifest(tmp
 
     assert result["success"] is True
     assert result["status"] == "supervised_shadow_trained"
-    shadow_meta = result["resolved_shadow_metadata"]
+    shadow_meta = _require_mapping(result["resolved_shadow_metadata"])
+    models = _require_mapping_rows(result["models"])
+    first_model = models[0]
+    score_calibration = _require_mapping(first_model["score_calibration"])
+    sample_weight_summary = _require_mapping(first_model["sample_weight_summary"])
     assert shadow_meta["style_fit_source_mode"] == "supervised"
     assert shadow_meta["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-31__job_demo"
-    artifact_path = runtime_dir / shadow_meta["style_fit_shadow_artifact_path"].replace("runtime_data/", "", 1)
+    artifact_path = runtime_dir / _require_string(shadow_meta["style_fit_shadow_artifact_path"]).replace(
+        "runtime_data/", "", 1
+    )
     assert artifact_path.exists()
-    assert any(item["trader_type"] == "stable" and item["success"] for item in result["models"])
-    assert any(item["trader_type"] == "trend" and item["success"] for item in result["models"])
-    assert result["models"][0]["label_version"] == "style_fit_shadow_label_trader_aligned_v1"
-    assert result["models"][0]["score_calibration"]["method"] == "empirical_quantile_v1"
-    assert result["models"][0]["sample_weight_policy"] == "uniform_v1"
-    assert result["models"][0]["sample_weight_summary"]["mean"] == 1.0
-    artifact_payload = json.loads(artifact_path.read_text(encoding="utf-8"))
-    assert artifact_payload["score_calibration_by_trader"]["stable"]["method"] == "empirical_quantile_v1"
-    assert artifact_payload["sample_weight_policy_by_trader"]["stable"] == "uniform_v1"
+    assert any(item["trader_type"] == "stable" and item["success"] for item in models)
+    assert any(item["trader_type"] == "trend" and item["success"] for item in models)
+    assert first_model["label_version"] == "style_fit_shadow_label_trader_aligned_v1"
+    assert score_calibration["method"] == "empirical_quantile_v1"
+    assert first_model["sample_weight_policy"] == "uniform_v1"
+    assert sample_weight_summary["mean"] == 1.0
+    artifact_payload = _require_mapping(json.loads(artifact_path.read_text(encoding="utf-8")))
+    score_calibration_by_trader = _require_mapping(artifact_payload["score_calibration_by_trader"])
+    stable_score_calibration = _require_mapping(score_calibration_by_trader["stable"])
+    sample_weight_policy_by_trader = _require_mapping(artifact_payload["sample_weight_policy_by_trader"])
+    assert stable_score_calibration["method"] == "empirical_quantile_v1"
+    assert sample_weight_policy_by_trader["stable"] == "uniform_v1"
 
 
-def test_train_style_fit_shadow_supervised_keeps_previous_metadata_on_failure(tmp_path, monkeypatch) -> None:
+def test_train_style_fit_shadow_supervised_keeps_previous_metadata_on_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -141,13 +190,16 @@ def test_train_style_fit_shadow_supervised_keeps_previous_metadata_on_failure(tm
 
     assert result["success"] is False
     assert result["status"] == "stale_previous_version_kept"
-    shadow_meta = result["resolved_shadow_metadata"]
+    shadow_meta = _require_mapping(result["resolved_shadow_metadata"])
     assert shadow_meta["style_fit_source_mode"] == "supervised"
     assert shadow_meta["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
     assert shadow_meta["style_fit_shadow_status"] == "stale_previous_version_kept"
 
 
-def test_train_style_fit_shadow_supervised_caps_explorer_daily_samples(tmp_path, monkeypatch) -> None:
+def test_train_style_fit_shadow_supervised_caps_explorer_daily_samples(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -210,22 +262,28 @@ def test_train_style_fit_shadow_supervised_caps_explorer_daily_samples(tmp_path,
     )
 
     assert result["success"] is True
-    model_row = result["models"][0]
+    model_row = _require_mapping_rows(result["models"])[0]
+    sample_cap = _require_mapping(model_row["sample_cap"])
+    score_calibration = _require_mapping(model_row["score_calibration"])
+    sample_weight_summary = _require_mapping(model_row["sample_weight_summary"])
+    feature_cols = _require_string_rows(model_row["feature_cols"])
     assert model_row["trader_type"] == "explorer"
-    assert model_row["sample_cap"]["cap_per_day"] == 30
-    assert model_row["sample_cap"]["dropped_samples"] == 20
+    assert sample_cap["cap_per_day"] == 30
+    assert sample_cap["dropped_samples"] == 20
     assert model_row["row_count"] == 30
-    assert model_row["score_calibration"]["sample_count"] == 30
+    assert score_calibration["sample_count"] == 30
     assert model_row["sample_weight_policy"] == "explorer_repair_focus_v1"
-    assert 0.15 <= float(model_row["sample_weight_summary"]["min"]) <= float(model_row["sample_weight_summary"]["max"]) <= 2.5
-    assert "return_5d" in model_row["feature_cols"]
-    assert "return_10d" in model_row["feature_cols"]
-    assert "rebound_from_10d_low" in model_row["feature_cols"]
-    assert "volume_recovery_ratio_5d" in model_row["feature_cols"]
-    assert "repair_zone_score_20d" in model_row["feature_cols"]
-    assert "repair_overheat_excess_20d" in model_row["feature_cols"]
-    assert "repair_falling_knife_excess_20d" in model_row["feature_cols"]
-    assert "volatility_contraction_ratio_5d_20d" in model_row["feature_cols"]
+    assert 0.15 <= _require_float(sample_weight_summary["min"]) <= _require_float(
+        sample_weight_summary["max"]
+    ) <= 2.5
+    assert "return_5d" in feature_cols
+    assert "return_10d" in feature_cols
+    assert "rebound_from_10d_low" in feature_cols
+    assert "volume_recovery_ratio_5d" in feature_cols
+    assert "repair_zone_score_20d" in feature_cols
+    assert "repair_overheat_excess_20d" in feature_cols
+    assert "repair_falling_knife_excess_20d" in feature_cols
+    assert "volatility_contraction_ratio_5d_20d" in feature_cols
 
 
 def test_resolve_style_fit_training_context_uses_mixed_registry_current() -> None:
@@ -268,7 +326,10 @@ def test_resolve_style_fit_training_context_uses_mixed_registry_current() -> Non
     }
 
 
-def test_train_style_fit_shadow_supervised_uses_mixed_registry_current_even_if_manifest_is_single_trader(tmp_path, monkeypatch) -> None:
+def test_train_style_fit_shadow_supervised_uses_mixed_registry_current_even_if_manifest_is_single_trader(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -300,9 +361,9 @@ def test_train_style_fit_shadow_supervised_uses_mixed_registry_current_even_if_m
 
     captured_horizons: dict[str, int] = {}
 
-    def _fake_build(**kwargs):  # noqa: ANN003
+    def _fake_build(**kwargs: object) -> tuple[dict[str, float], float, dict[str, str]]:
         trader_type = str(kwargs["trader_type"])
-        captured_horizons[trader_type] = int(kwargs["horizon_days"])
+        captured_horizons[trader_type] = _require_int(kwargs["horizon_days"])
         seq = float(int(str(kwargs["as_of_date"]).split("-")[-1]))
         return (
             {
@@ -377,20 +438,25 @@ def test_train_style_fit_shadow_supervised_uses_mixed_registry_current_even_if_m
     )
 
     assert result["success"] is True
-    assert result["maintenance"]["training_context_source"] == "previous_registry_metadata_mixed_current"
-    assert result["maintenance"]["training_trader_types"] == trader_types
+    maintenance = _require_mapping(result["maintenance"])
+    models = _require_mapping_rows(result["models"])
+    assert maintenance["training_context_source"] == "previous_registry_metadata_mixed_current"
+    assert _require_string_rows(maintenance["training_trader_types"]) == trader_types
     assert captured_horizons == {
         "stable": 20,
         "trend": 10,
         "opportunistic": 5,
         "explorer": 5,
     }
-    trained_traders = [item["trader_type"] for item in result["models"] if item.get("success")]
+    trained_traders = [item["trader_type"] for item in models if item.get("success")]
     assert trained_traders == trader_types
-    artifact_path = runtime_dir / result["artifact_manifest_path"].replace("runtime_data/", "", 1)
-    artifact_payload = json.loads(artifact_path.read_text(encoding="utf-8"))
-    assert artifact_payload["training_context"]["context_source"] == "previous_registry_metadata_mixed_current"
-    assert artifact_payload["training_context"]["trader_types"] == trader_types
+    artifact_path = runtime_dir / _require_string(result["artifact_manifest_path"]).replace(
+        "runtime_data/", "", 1
+    )
+    artifact_payload = _require_mapping(json.loads(artifact_path.read_text(encoding="utf-8")))
+    training_context = _require_mapping(artifact_payload["training_context"])
+    assert training_context["context_source"] == "previous_registry_metadata_mixed_current"
+    assert _require_string_rows(training_context["trader_types"]) == trader_types
 
 
 def test_build_style_fit_feature_row_adds_explorer_repair_features() -> None:

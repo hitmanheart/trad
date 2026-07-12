@@ -7,18 +7,35 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 
-def _write_json(path: Path, payload: dict) -> None:
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def _mapping_or_empty(value: object | None) -> dict[str, object]:
+    return {} if value is None else _require_mapping(value)
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, (int, float))
+    return float(value)
+
+
+def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def _patch_rl_serving_row(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
     *,
     action_hint: str,
     target_position: float,
@@ -29,7 +46,7 @@ def _patch_rl_serving_row(
         trading_plan_generation_service_trader_rl_serving as rl_mod,
     )
 
-    def _predict(**kwargs):
+    def _predict(**kwargs: object) -> dict[str, object]:
         return {
             "status": "ready",
             "rows": [
@@ -66,7 +83,10 @@ def _patch_rl_serving_row(
     monkeypatch.setattr(rl_mod, "predict_trader_rl_target_rows", _predict)
 
 
-def test_build_trader_signals_snapshot_preserves_reduce_target(monkeypatch, tmp_path) -> None:
+def test_build_trader_signals_snapshot_preserves_reduce_target(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     import zservices.trading.trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
@@ -122,22 +142,28 @@ def test_build_trader_signals_snapshot_preserves_reduce_target(monkeypatch, tmp_
     )
 
     row = sigs["000001.SZ"]
-    assert float(row["target_position"]) == 0.03
+    assert _require_float(row["target_position"]) == 0.03
     assert row.get("local_intended_target_position_before_position_sizing") is not None
     assert "trader_intended_target_position" not in row
     assert str(row.get("signal_action") or "") == "reduce"
     assert str(row.get("rank_reason") or "") == "rl_incumbent_target_position"
     assert str(diag.get("reason") or "") == "ok"
-    lfs = diag.get("learned_fields_summary") if isinstance(diag, dict) else {}
-    assert int((lfs or {}).get("learning_fields_emitted_symbol_count") or 0) == 0
-    assert int((lfs or {}).get("local_intended_target_position_before_position_sizing_count") or 0) == 0
+    lfs = _mapping_or_empty(_require_mapping(diag).get("learned_fields_summary"))
+    assert _require_float(lfs.get("learning_fields_emitted_symbol_count") or 0) == 0
+    assert _require_float(lfs.get("local_intended_target_position_before_position_sizing_count") or 0) == 0
 
 
-def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatch) -> None:
+def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.trading.trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
-    def _fake_build(snapshot, *, trader_type, **kwargs):
+    def _fake_build(
+        snapshot: object,
+        *,
+        trader_type: object,
+        **kwargs: object,
+    ) -> tuple[dict[str, dict[str, object]], dict[str, object]]:
+        _ = snapshot, kwargs
         if str(trader_type) == "stable":
             return {
                 "000001.SZ": {
@@ -178,8 +204,8 @@ def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatc
     )
 
     row = signals["000001.SZ"]
-    assert float(row["target_position"]) == 0.03
-    assert float(row.get("local_intended_target_position_before_position_sizing") or 0.0) == 0.03
+    assert _require_float(row["target_position"]) == 0.03
+    assert _require_float(row["local_intended_target_position_before_position_sizing"]) == 0.03
     assert str(row.get("local_action_intent_before_h3_team_gate_orders") or "") == "reduce"
     assert "trader_intended_target_position" not in row
     assert str(row.get("signal_action") or "") == "reduce"
@@ -188,7 +214,10 @@ def test_build_team_signals_preserves_reduce_target_from_owner_signal(monkeypatc
     assert str(diag.get("fallback_mode") or "") == "trader_models"
 
 
-def test_build_trader_signals_snapshot_preserves_hold_target(monkeypatch, tmp_path) -> None:
+def test_build_trader_signals_snapshot_preserves_hold_target(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     import zservices.trading.trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
@@ -244,18 +273,24 @@ def test_build_trader_signals_snapshot_preserves_hold_target(monkeypatch, tmp_pa
     )
 
     row = sigs["000001.SZ"]
-    assert float(row["target_position"]) == 0.10
+    assert _require_float(row["target_position"]) == 0.10
     assert str(row.get("signal_action") or "") == "hold"
     assert str(row.get("seat_action_mode") or "") == "held_keep"
     assert row.get("local_intended_target_position_before_position_sizing") is not None
     assert str(diag.get("reason") or "") == "ok"
 
 
-def test_build_team_signals_preserves_hold_target_from_owner_signal(monkeypatch) -> None:
+def test_build_team_signals_preserves_hold_target_from_owner_signal(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.trading.trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
-    def _fake_build(snapshot, *, trader_type, **kwargs):
+    def _fake_build(
+        snapshot: object,
+        *,
+        trader_type: object,
+        **kwargs: object,
+    ) -> tuple[dict[str, dict[str, object]], dict[str, object]]:
+        _ = snapshot, kwargs
         if str(trader_type) == "stable":
             return {
                 "000001.SZ": {
@@ -299,17 +334,20 @@ def test_build_team_signals_preserves_hold_target_from_owner_signal(monkeypatch)
     )
 
     row = signals["000001.SZ"]
-    assert float(row["target_position"]) == 0.10
+    assert _require_float(row["target_position"]) == 0.10
     assert str(row.get("signal_action") or "") == "hold"
     assert str(row.get("seat_action_mode") or "") == "held_keep"
-    assert float(row.get("local_intended_target_position_before_position_sizing") or 0.0) == 0.10
+    assert _require_float(row["local_intended_target_position_before_position_sizing"]) == 0.10
     assert str(row.get("local_action_intent_before_h3_team_gate_orders") or "") == "hold"
     assert str(row.get("owner_trader") or "") == "stable"
     assert "team_hold" in str(row.get("rank_reason") or "")
     assert str(diag.get("fallback_mode") or "") == "trader_models"
 
 
-def test_build_trader_signals_snapshot_preserves_held_add_evidence(monkeypatch, tmp_path) -> None:
+def test_build_trader_signals_snapshot_preserves_held_add_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     import zservices.trading.trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
@@ -369,17 +407,23 @@ def test_build_trader_signals_snapshot_preserves_held_add_evidence(monkeypatch, 
     assert row.get("local_intended_target_position_before_position_sizing") is not None
     assert "trader_intended_target_position" not in row
     assert bool(row.get("has_position")) is True
-    assert float(row.get("sellable_shares") or 0.0) == 1000.0
+    assert _require_float(row["sellable_shares"]) == 1000.0
     assert str(row.get("seat_action_mode") or "") == "active_buy"
     assert str(row.get("reasoning") or "").startswith("rl_incumbent_target(")
     assert str(diag.get("reason") or "") == "ok"
 
 
-def test_build_team_signals_preserves_held_add_evidence_from_owner_signal(monkeypatch) -> None:
+def test_build_team_signals_preserves_held_add_evidence_from_owner_signal(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.trading.trading_plan_generation_service as m
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
 
-    def _fake_build(snapshot, *, trader_type, **kwargs):
+    def _fake_build(
+        snapshot: object,
+        *,
+        trader_type: object,
+        **kwargs: object,
+    ) -> tuple[dict[str, dict[str, object]], dict[str, object]]:
+        _ = snapshot, kwargs
         if str(trader_type) == "stable":
             return {
                 "000001.SZ": {
@@ -421,7 +465,7 @@ def test_build_team_signals_preserves_held_add_evidence_from_owner_signal(monkey
     )
 
     row = signals["000001.SZ"]
-    assert float(row["target_position"]) > 0.0
+    assert _require_float(row["target_position"]) > 0.0
     assert str(row.get("owner_trader") or "") == "stable"
     assert bool(row.get("has_position")) is True
     assert str(row.get("seat_action_mode") or "") == "active_buy"

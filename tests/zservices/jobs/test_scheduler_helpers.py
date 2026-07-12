@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
+from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
 from zservices.jobs.data_update_scheduler.context_utils import dedup_keep_order
+from zservices.jobs.data_update_scheduler.context_utils import CompletedTaskLike
 from zservices.jobs.data_update_scheduler.scheduler_core_mixin import DataUpdateSchedulerCoreMixin
 from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
     DataUpdateSchedulerSelectionMixin,
@@ -30,6 +33,23 @@ from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
 )
 from zservices.jobs.data_update_scheduler.snapshot_utils import get_runtime_dir
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
+
+
+@dataclass
+class _CompletedTask:
+    task_type: object
+    metadata: dict[str, object]
 
 
 def test_normalize_trader_types_defaults_to_stable() -> None:
@@ -111,7 +131,7 @@ def test_should_refresh_canonical_latest_rejects_partial_trader_smoke() -> None:
 
 
 def test_persist_candidate_generation_snapshots_skips_root_latest_when_partial(
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     written: list[str] = []
 
@@ -160,8 +180,9 @@ def test_adjust_max_candidates_by_trader_for_top_k_raises_limits_with_buffer() -
     assert after["stable"] == 600
     # explorer: 200 * 3 => 600 (raise from 450)
     assert after["explorer"] == 600
-    assert "stable" in (diag.get("changes") or {})
-    assert "explorer" in (diag.get("changes") or {})
+    changes = _require_mapping(diag["changes"])
+    assert "stable" in changes
+    assert "explorer" in changes
 
 
 def test_adjust_max_candidates_by_trader_for_top_k_respects_cap() -> None:
@@ -186,10 +207,12 @@ def test_adjust_max_candidates_by_trader_for_top_k_allows_per_trader_buffer_over
     )
     assert after["explorer"] == 50
     assert after["stable"] == 60
-    assert float(diag["buffer_multiplier_by_trader"]["explorer"]) == 2.5
-    assert float(diag["buffer_multiplier_by_trader"]["stable"]) == 3.0
-    assert "explorer" not in (diag.get("changes") or {})
-    assert "stable" in (diag.get("changes") or {})
+    buffer_multiplier_by_trader = _require_mapping(diag["buffer_multiplier_by_trader"])
+    changes = _require_mapping(diag["changes"])
+    assert _require_float(buffer_multiplier_by_trader["explorer"]) == 2.5
+    assert _require_float(buffer_multiplier_by_trader["stable"]) == 3.0
+    assert "explorer" not in changes
+    assert "stable" in changes
 
 
 def test_trade_gate_post_signal_paths_are_stable() -> None:
@@ -225,12 +248,12 @@ def test_startup_gap_plan_paths_include_formal_entry_and_business_plan_body() ->
     ]
 
 
-def test_persist_stock_selection_snapshot_can_skip_latest(tmp_path) -> None:
+def test_persist_stock_selection_snapshot_can_skip_latest(tmp_path: Path) -> None:
     class _Dummy(DataUpdateSchedulerSelectionMixin):
-        def _json_safe(self, payload):
+        def _json_safe(self, payload: object) -> object:
             return payload
 
-        def _write_json(self, path, payload):
+        def _write_json(self, path: Path, payload: object) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
 
@@ -294,9 +317,9 @@ def test_build_plan_inputs_default_merges_by_trader() -> None:
         selected_symbols_by_trader={"stable": ["A", "B"], "trend": ["B", "C"]},
     )
     assert plan_inputs is not None
-    payload = plan_inputs["default"]
+    payload = _require_mapping(plan_inputs["default"])
     assert "candidate_symbols" not in payload
-    pool = payload["candidate_pool"]
+    pool = _require_mapping(payload["candidate_pool"])
     assert pool["count"] == 3
     assert pool["preview"] == ["A", "B", "C"]
 
@@ -310,12 +333,12 @@ def test_build_plan_inputs_for_trader_includes_snapshot_paths_even_when_empty() 
         stock_selection_snapshot_paths={"runtime_history": "runtime_data/x.json"},
     )
     assert plan_inputs is not None
-    payload = plan_inputs["stable"]
-    pool = payload["candidate_pool"]
-    assert isinstance(pool, dict)
+    payload = _require_mapping(plan_inputs["stable"])
+    pool = _require_mapping(payload["candidate_pool"])
     assert pool["count"] == 0
     assert pool["preview"] == []
-    assert pool["stock_selection_snapshot_paths"]["runtime_history"] == "runtime_data/x.json"
+    snapshot_paths = _require_mapping(pool["stock_selection_snapshot_paths"])
+    assert snapshot_paths["runtime_history"] == "runtime_data/x.json"
 
 
 def test_build_plan_inputs_default_can_fallback_to_snapshot_paths() -> None:
@@ -326,9 +349,11 @@ def test_build_plan_inputs_default_can_fallback_to_snapshot_paths() -> None:
         stock_selection_snapshot_paths={"runtime_history": "runtime_data/x.json"},
     )
     assert plan_inputs is not None
-    pool = plan_inputs["default"]["candidate_pool"]
+    default_payload = _require_mapping(plan_inputs["default"])
+    pool = _require_mapping(default_payload["candidate_pool"])
     assert pool["count"] == 0
-    assert pool["stock_selection_snapshot_paths"]["runtime_history"] == "runtime_data/x.json"
+    snapshot_paths = _require_mapping(pool["stock_selection_snapshot_paths"])
+    assert snapshot_paths["runtime_history"] == "runtime_data/x.json"
 
 
 def test_daily_workflow_trader_plan_export_force_regenerate() -> None:
@@ -405,8 +430,8 @@ def test_aggregate_orders_groups_by_trader_and_action() -> None:
 
 
 def test_infer_unique_workflow_id_prefers_signal_generation() -> None:
-    completed = {
-        "t1": SimpleNamespace(
+    completed: dict[object, CompletedTaskLike] = {
+        "t1": _CompletedTask(
             task_type=DataUpdateTaskType.SIGNAL_GENERATION,
             metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_1"},
         )
@@ -425,12 +450,12 @@ def test_infer_unique_workflow_id_prefers_signal_generation() -> None:
 
 
 def test_infer_unique_workflow_id_returns_none_when_ambiguous() -> None:
-    completed = {
-        "t1": SimpleNamespace(
+    completed: dict[object, CompletedTaskLike] = {
+        "t1": _CompletedTask(
             task_type=DataUpdateTaskType.SIGNAL_GENERATION,
             metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_1"},
         ),
-        "t2": SimpleNamespace(
+        "t2": _CompletedTask(
             task_type=DataUpdateTaskType.STOCK_SELECTION,
             metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_2"},
         ),
@@ -449,8 +474,8 @@ def test_infer_unique_workflow_id_returns_none_when_ambiguous() -> None:
 
 
 def test_infer_unique_workflow_id_falls_back_to_any_task_types() -> None:
-    completed = {
-        "t1": SimpleNamespace(
+    completed: dict[object, CompletedTaskLike] = {
+        "t1": _CompletedTask(
             task_type=DataUpdateTaskType.STOCK_POOL_UPDATE,
             metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_1"},
         )

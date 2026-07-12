@@ -13,6 +13,26 @@ from pathlib import Path
 from tests.zservices.rl_training_runtime_test_support import *
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
+def _require_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return list(value)
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
+
+
 def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -226,15 +246,16 @@ def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: P
 
     assert isinstance(out, dict)
     assert bool(out.get("ready_for_learned_fields")) is True
-    assert list(out.get("quality_gate_reasons") or []) == []
+    assert _require_list(out.get("quality_gate_reasons")) == []
     assert str(out.get("observation_preflight_status") or "") == "success"
     assert str(out.get("latest_complete_trade_date") or "") == "20260311"
     assert str(out.get("latest_date_based_complete_trade_date") or "") == "20260311"
     assert str(out.get("observation_latest_complete_trade_date_resolution_status") or "") == "exact_date_based"
-    assert list(out.get("observation_required_sources") or []) == ["moneyflow", "ths_daily", "moneyflow_ind_ths", "moneyflow_cnt_ths", "cyq_perf"]
-    assert str((out.get("observation_source_latest_dates") or {}).get("ths_daily") or "") == "20260311"
-    assert int(out.get("observation_cyq_missing_symbols_count") or 0) == 0
-    assert int(out.get("observation_cyq_suspend_exempt_symbol_count") or 0) == 0
+    assert _require_list(out.get("observation_required_sources")) == ["moneyflow", "ths_daily", "moneyflow_ind_ths", "moneyflow_cnt_ths", "cyq_perf"]
+    observation_source_latest_dates = _require_mapping(out.get("observation_source_latest_dates"))
+    assert str(observation_source_latest_dates.get("ths_daily") or "") == "20260311"
+    assert _require_int(out.get("observation_cyq_missing_symbols_count")) == 0
+    assert _require_int(out.get("observation_cyq_suspend_exempt_symbol_count")) == 0
     assert str(out.get("observation_sector_mapping_status") or "") == "success"
     assert bool(out.get("observation_auto_repair_required_open_day_eligible")) is False
     assert bool(out.get("observation_auto_repair_cyq_history_bootstrap_eligible")) is False
@@ -261,36 +282,36 @@ def test_summarize_training_evidence_surfaces_d1_observation_context(tmp_path: P
     assert "训练对比摘要未就绪" in str(out.get("registry_write_gate_summary_line") or "")
     assert str(out.get("shadow_observation_builder_id") or "") == "stable_trading_env_v6"
     assert bool(out.get("bucket_action_usage_found")) is True
-    assert int(out.get("bucket_configured_count") or 0) == 5
-    assert int(out.get("bucket_distinct_bucket_count") or 0) == 2
-    assert abs(float(out.get("bucket_edge_rate") or 0.0) - 1.0) < 1e-6
-    assert abs(float(out.get("bucket_avg_target_position_ratio") or 0.0) - 0.6) < 1e-6
+    assert _require_int(out.get("bucket_configured_count")) == 5
+    assert _require_int(out.get("bucket_distinct_bucket_count")) == 2
+    assert abs(_require_float(out.get("bucket_edge_rate")) - 1.0) < 1e-6
+    assert abs(_require_float(out.get("bucket_avg_target_position_ratio")) - 0.6) < 1e-6
     assert bool(out.get("bucket_saturation_suspected")) is True
     assert "bucket=5档" in str(out.get("bucket_action_usage_summary_line") or "")
     assert bool(out.get("risk_response_observed")) is True
-    assert int(out.get("risk_stop_loss_seen_count") or 0) == 3
-    assert abs(float(out.get("risk_stop_loss_de_risk_rate") or 0.0) - (2.0 / 3.0)) < 1e-6
-    assert abs(float(out.get("risk_stop_loss_adding_risk_rate") or 0.0) - (1.0 / 3.0)) < 1e-6
-    assert int(out.get("risk_take_profit_seen_count") or 0) == 2
+    assert _require_int(out.get("risk_stop_loss_seen_count")) == 3
+    assert abs(_require_float(out.get("risk_stop_loss_de_risk_rate")) - (2.0 / 3.0)) < 1e-6
+    assert abs(_require_float(out.get("risk_stop_loss_adding_risk_rate")) - (1.0 / 3.0)) < 1e-6
+    assert _require_int(out.get("risk_take_profit_seen_count")) == 2
     assert "止损响应=3次" in str(out.get("risk_response_summary_line") or "")
     assert bool(out.get("buy_execution_observed")) is True
     assert bool(out.get("buy_reallocation_observed")) is True
-    assert abs(float(out.get("buy_fill_ratio_total_mean") or 0.0) - 0.625) < 1e-6
-    assert abs(float(out.get("buy_reallocation_fill_count_mean") or 0.0) - 1.0) < 1e-6
-    assert abs(float(out.get("buy_reallocated_value_total_mean") or 0.0) - 100.0) < 1e-6
+    assert abs(_require_float(out.get("buy_fill_ratio_total_mean")) - 0.625) < 1e-6
+    assert abs(_require_float(out.get("buy_reallocation_fill_count_mean")) - 1.0) < 1e-6
+    assert abs(_require_float(out.get("buy_reallocated_value_total_mean")) - 100.0) < 1e-6
     assert "买入满足率=62.5%" in str(out.get("buy_execution_summary_line") or "")
     assert "二次回填=1.0次" in str(out.get("buy_execution_summary_line") or "")
     assert bool(out.get("cash_reserve_observed")) is True
-    assert abs(float(out.get("cash_reserve_ratio_mean") or 0.0) - 0.2) < 1e-6
-    assert abs(float(out.get("reserved_cash_target_mean") or 0.0) - 2000.0) < 1e-6
-    assert abs(float(out.get("deployable_cash_target_hint_mean") or 0.0) - 8000.0) < 1e-6
+    assert abs(_require_float(out.get("cash_reserve_ratio_mean")) - 0.2) < 1e-6
+    assert abs(_require_float(out.get("reserved_cash_target_mean")) - 2000.0) < 1e-6
+    assert abs(_require_float(out.get("deployable_cash_target_hint_mean")) - 8000.0) < 1e-6
     assert "现金保留提示=20.0%" in str(out.get("cash_reserve_summary_line") or "")
     assert "目标留现=2000.0" in str(out.get("cash_reserve_summary_line") or "")
     assert bool(out.get("sell_execution_observed")) is True
-    assert abs(float(out.get("sell_trade_count_mean") or 0.0) - 2.0) < 1e-6
-    assert abs(float(out.get("sell_stop_loss_count_mean") or 0.0) - 1.0) < 1e-6
-    assert abs(float(out.get("sell_take_profit_count_mean") or 0.0) - 1.0) < 1e-6
-    assert abs(float(out.get("sell_realized_pnl_ratio_mean") or 0.0) - (-0.05)) < 1e-6
+    assert abs(_require_float(out.get("sell_trade_count_mean")) - 2.0) < 1e-6
+    assert abs(_require_float(out.get("sell_stop_loss_count_mean")) - 1.0) < 1e-6
+    assert abs(_require_float(out.get("sell_take_profit_count_mean")) - 1.0) < 1e-6
+    assert abs(_require_float(out.get("sell_realized_pnl_ratio_mean")) - (-0.05)) < 1e-6
     assert "卖出执行=2.0笔" in str(out.get("sell_execution_summary_line") or "")
     assert "信号=止损=1.0/止盈=1.0" in str(out.get("sell_execution_summary_line") or "")
 
@@ -425,10 +446,10 @@ def test_summarize_training_evidence_surfaces_suspend_exemption_and_resolution_s
     )
 
     assert isinstance(out, dict)
-    assert list(out.get("quality_gate_reasons") or []) == []
+    assert _require_list(out.get("quality_gate_reasons")) == []
     assert str(out.get("observation_latest_complete_trade_date_resolution_status") or "") == "exact_date_based_with_suspend_exemption"
-    assert int(out.get("observation_cyq_suspend_exempt_symbol_count") or 0) == 1
-    assert list(out.get("observation_cyq_suspend_exempt_symbols_sample") or []) == ["600673.SH"]
+    assert _require_int(out.get("observation_cyq_suspend_exempt_symbol_count")) == 1
+    assert _require_list(out.get("observation_cyq_suspend_exempt_symbols_sample")) == ["600673.SH"]
 
 
 def test_summarize_training_evidence_compares_required_open_day_repair_last_with_preflight(tmp_path: Path, monkeypatch) -> None:
@@ -510,9 +531,9 @@ def test_summarize_training_evidence_compares_required_open_day_repair_last_with
     assert bool(out.get("observation_required_open_day_repair_last_found")) is True
     assert str(out.get("observation_required_open_day_repair_last_status") or "") == "partial"
     assert str(out.get("observation_required_open_day_repair_last_end_day") or "") == "20260312"
-    assert list(out.get("observation_required_open_day_repair_relevant_dataset_keys") or []) == ["ths_daily_snapshot"]
-    assert list(out.get("observation_required_open_day_repair_relevant_attempted_dataset_keys") or []) == ["ths_daily_snapshot"]
-    assert list(out.get("observation_required_open_day_repair_relevant_pending_dataset_keys") or []) == ["ths_daily_snapshot"]
+    assert _require_list(out.get("observation_required_open_day_repair_relevant_dataset_keys")) == ["ths_daily_snapshot"]
+    assert _require_list(out.get("observation_required_open_day_repair_relevant_attempted_dataset_keys")) == ["ths_daily_snapshot"]
+    assert _require_list(out.get("observation_required_open_day_repair_relevant_pending_dataset_keys")) == ["ths_daily_snapshot"]
 
 
 def test_summarize_training_evidence_surfaces_continuous_action_space_identity(tmp_path: Path, monkeypatch) -> None:
@@ -633,4 +654,4 @@ def test_summarize_training_evidence_surfaces_quality_gate_reasons(tmp_path: Pat
     )
 
     assert isinstance(out, dict)
-    assert list(out.get("quality_gate_reasons") or []) == ["profitability_below_min", "win_rate_below_min"]
+    assert _require_list(out.get("quality_gate_reasons")) == ["profitability_below_min", "win_rate_below_min"]

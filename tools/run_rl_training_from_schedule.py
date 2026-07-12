@@ -778,6 +778,20 @@ def _build_trader_plan_context(
         meta.setdefault("fundamental_config", {})
         meta.setdefault("fundamental_note", "forced_disable_fundamental_by_cli")
 
+    # Keep narrow formal confirms on the main entry while preserving the
+    # schedule as the default source of truth for every unprovided setting.
+    for field in ("max_broad_symbols", "max_fine_symbols"):
+        requested = getattr(args, field, None)
+        if requested is None:
+            continue
+        try:
+            resolved = int(requested)
+        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
+            continue
+        if resolved > 0:
+            meta[field] = resolved
+            meta[f"{field}_source"] = "cli_explicit_override"
+
     if str(mode) == "smoke":
         try:
             s1 = int(args.smoke_stage1_timesteps)
@@ -860,6 +874,17 @@ def _build_parallel_child_command(
         command.extend(["--observation-profile", str(args.observation_profile).strip()])
     if str(args.observation_schema_version or "").strip():
         command.extend(["--observation-schema-version", str(args.observation_schema_version).strip()])
+    for option, field in (
+        ("--max-broad-symbols", "max_broad_symbols"),
+        ("--max-fine-symbols", "max_fine_symbols"),
+    ):
+        requested = getattr(args, field, None)
+        try:
+            resolved = int(requested) if requested is not None else 0
+        except RECOVERABLE_TRAINING_SCHEDULE_NUMERIC_EXCEPTIONS:
+            resolved = 0
+        if resolved > 0:
+            command.extend([option, str(resolved)])
     command.extend(
         [
             "--smoke-eval-episodes",
@@ -1213,6 +1238,24 @@ def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
         type=int,
         default=4,
         help="外层批次并行度（正式推荐 4；单 trader 或 child-run 会自动退回 1）",
+    )
+    ap.add_argument(
+        "--max-broad-symbols",
+        type=int,
+        default=None,
+        help=(
+            "可选：仅覆盖本次训练的 broad 候选池上限，正整数；不传则继承 schedule。"
+            "覆盖值会写入 manifest，适合 current-as-of 的窄池公平确认。"
+        ),
+    )
+    ap.add_argument(
+        "--max-fine-symbols",
+        type=int,
+        default=None,
+        help=(
+            "可选：仅覆盖本次训练的 fine 候选池上限，正整数；不传则继承 schedule。"
+            "覆盖值会写入 manifest，适合 current-as-of 的窄池公平确认。"
+        ),
     )
     ap.add_argument(
         "--new-standard-precheck",

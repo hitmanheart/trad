@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, MutableMapping
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -55,6 +56,17 @@ from zservices.training.rl_training_runtime_incumbent_runtime_helpers import (
     resolve_training_mode_and_budget,
 )
 from zservices.training.rl_training_runtime_schedule import summarize_training_repeat_results
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, str | int | float)
+    return float(value)
 
 
 def test_artifact_save_metadata_payload_preserves_contract_shape(tmp_path: Path) -> None:
@@ -928,7 +940,7 @@ def test_resolve_explicit_compare_baseline_candidate_prefers_manifest_identity_o
     assert isinstance(out, dict)
     assert str(out.get("artifact_id") or "") == "artifact_from_manifest"
     assert str(out.get("run_id") or "") == "baseline_run"
-    assert float(out.get("compare_score") or 0.0) == pytest.approx(1.23)
+    assert _require_float(out["compare_score"]) == pytest.approx(1.23)
 
 
 def test_resolve_training_mode_and_budget_uses_explicit_compare_baseline_without_changing_warm_start_lineage(
@@ -957,7 +969,7 @@ def test_resolve_training_mode_and_budget_uses_explicit_compare_baseline_without
     )
 
     manifest = SimpleNamespace(metadata={})
-    meta = {
+    meta: dict[str, object] = {
         "compare_baseline_run_id": "baseline_run",
         "compare_baseline_manifest_path": str(baseline_manifest_path),
         "compare_baseline_source": "selection_reuse_control",
@@ -968,6 +980,13 @@ def test_resolve_training_mode_and_budget_uses_explicit_compare_baseline_without
         "signature": {"trader_type": "stable"},
         "compare_score": 9.9,
     }
+
+    def _apply_optimization_context_metadata(
+        target_meta: MutableMapping[str, object],
+        optimization_context: Mapping[str, object],
+    ) -> MutableMapping[str, object]:
+        target_meta["optimization_context"] = dict(optimization_context)
+        return target_meta
 
     out = resolve_training_mode_and_budget(
         tt="stable",
@@ -1002,9 +1021,7 @@ def test_resolve_training_mode_and_budget_uses_explicit_compare_baseline_without
         evaluate_fallback_incumbent_continue_guard_fn=lambda **kwargs: {"blocked": False, "reason": ""},
         should_exclude_fallback_incumbent_from_compare_fn=lambda **kwargs: {"excluded": False, "reason": ""},
         remove_optimization_context_compare_baseline_fn=lambda optimization_context, reason: dict(optimization_context),
-        apply_optimization_context_metadata_fn=lambda meta, optimization_context: meta.update(
-            {"optimization_context": dict(optimization_context)}
-        ),
+        apply_optimization_context_metadata_fn=_apply_optimization_context_metadata,
         build_compare_formula_payload_fn=lambda compare_cfg: dict(compare_cfg),
         build_training_budget_effective_metadata_fn=lambda **kwargs: {"training_mode": kwargs.get("training_mode")},
         write_training_run_manifest_fn=lambda **kwargs: None,
@@ -1014,7 +1031,7 @@ def test_resolve_training_mode_and_budget_uses_explicit_compare_baseline_without
     assert isinstance(compare_candidate, dict)
     assert str(compare_candidate.get("artifact_id") or "") == "artifact_baseline"
     assert str(compare_candidate.get("run_id") or "") == "baseline_run"
-    assert float(compare_candidate.get("compare_score") or 0.0) == pytest.approx(2.5)
+    assert _require_float(compare_candidate["compare_score"]) == pytest.approx(2.5)
     assert str(out.get("training_mode") or "") == "scratch_no_continue"
     assert str((out.get("meta") or {}).get("incumbent_candidate_source") or "") == "registry"
     assert str((out.get("meta") or {}).get("incumbent_artifact_id_before_run") or "") == "artifact_registry_current"
@@ -1076,7 +1093,7 @@ def test_training_progress_payloads_preserve_contract_shape(tmp_path: Path) -> N
         assert list(payload.keys()) == expected_key_orders[payload_name]
 
     assert initial_payload["manifest_path"] == manifest_path.as_posix()
-    assert initial_payload["stages"]["stage1"] == {"timesteps_total": 64, "timesteps_done": 0}
+    assert _require_mapping(initial_payload["stages"])["stage1"] == {"timesteps_total": 64, "timesteps_done": 0}
     assert reset_payload["overall"] == {"timesteps_total": 96, "timesteps_done": 0, "percent": 0.0}
     assert finish_payload["overall"] == {"timesteps_total": 96, "timesteps_done": 96, "percent": 100.0}
     assert finish_payload["stage_progress"] == {

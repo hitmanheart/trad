@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -22,6 +21,29 @@ from zservices.preflight.structure_intent_phase1a_probe_service import (
     _structure_symbol_readout_map,
     generate_structure_intent_phase1a_probe_report,
 )
+
+JsonObject = dict[str, object]
+
+
+def _require_object(value: object) -> JsonObject:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
 
 
 def _write_stock_daily_window(root: Path, *, anchor: date, symbols: list[str]) -> list[str]:
@@ -52,8 +74,8 @@ def _window(
     breakdown_ret: float,
     unknown_n: int,
     unknown_ret: float,
-) -> dict[str, Any]:
-    def item(n: int, ret: float) -> dict[str, Any]:
+) -> JsonObject:
+    def item(n: int, ret: float) -> JsonObject:
         return {
             "row_count": n,
             "forward": {
@@ -119,15 +141,17 @@ def test_structure_intent_stock_daily_symbol_scope_expands_beyond_snapshot_candi
 
     assert default_window["symbol_scope"] == "snapshot_candidates"
     assert default_window["candidate_symbol_count"] == 1
-    assert set(default_window["symbol_readout_map"]) == {"000001.SZ"}
+    default_symbol_readout_map = _require_object(default_window["symbol_readout_map"])
+    assert set(default_symbol_readout_map) == {"000001.SZ"}
     assert expanded_window["symbol_scope"] == "stock_daily_symbols"
     assert expanded_window["candidate_symbol_count"] == 2
-    assert set(expanded_window["symbol_readout_map"]) == {"000001.SZ", "000002.SZ"}
-    assert expanded_window["symbol_readout_map"]["000002.SZ"]["sample_scope"] == "candidate_pool_only"
+    expanded_symbol_readout_map = _require_object(expanded_window["symbol_readout_map"])
+    assert set(expanded_symbol_readout_map) == {"000001.SZ", "000002.SZ"}
+    assert _require_object(expanded_symbol_readout_map["000002.SZ"])["sample_scope"] == "candidate_pool_only"
 
 
 def test_acceptance_unknown_ratio_uses_main_structure_denominator_only() -> None:
-    windows = [
+    windows: list[JsonObject] = [
         _window(
             startup_n=20,
             startup_ret=0.03,
@@ -157,13 +181,14 @@ def test_acceptance_unknown_ratio_uses_main_structure_denominator_only() -> None
     out = _acceptance_read(windows, horizons=[5])
 
     assert out["unknown_or_mixed_ratio"] == 0.5
-    assert out["checks"]["unknown_or_mixed_ratio_le_70pct"] is True
-    assert out["checks"]["min_two_focus_labels_sample_ge_30"] is True
-    assert out["checks"]["positive_vs_risk_5d_return_diff_ge_0_5pct_or_drawdown_diff_ge_1pct"] is True
+    checks = _require_object(out["checks"])
+    assert checks["unknown_or_mixed_ratio_le_70pct"] is True
+    assert checks["min_two_focus_labels_sample_ge_30"] is True
+    assert checks["positive_vs_risk_5d_return_diff_ge_0_5pct_or_drawdown_diff_ge_1pct"] is True
 
 
 def test_score_acceptance_read_requires_two_scores_with_separation() -> None:
-    windows = [
+    windows: list[JsonObject] = [
         {
             "score_bucket_stats_core": {
                 "startup_strength": {
@@ -188,15 +213,18 @@ def test_score_acceptance_read_requires_two_scores_with_separation() -> None:
 
     out = _score_acceptance_read(windows, horizons=[5])
 
-    assert out["checks"]["all_scores_have_some_bucket_coverage"] is True
-    assert out["checks"]["at_least_two_scores_have_high_vs_very_low_separation"] is True
+    checks = _require_object(out["checks"])
+    score_rows = _require_object(out["score_rows"])
+    pullback_quality = _require_object(score_rows["pullback_quality"])
+    assert checks["all_scores_have_some_bucket_coverage"] is True
+    assert checks["at_least_two_scores_have_high_vs_very_low_separation"] is True
     assert out["phase1c_allowed"] is True
-    assert out["score_rows"]["pullback_quality"]["path_stat_confidence"] == 0.65
-    assert out["score_rows"]["pullback_quality"]["path_stat_confidence_bucket"] == "medium"
+    assert pullback_quality["path_stat_confidence"] == 0.65
+    assert pullback_quality["path_stat_confidence_bucket"] == "medium"
 
 
 def test_score_acceptance_read_marks_low_confidence_when_samples_and_stability_are_weak() -> None:
-    windows = [
+    windows: list[JsonObject] = [
         {
             "score_bucket_stats_core": {
                 "pullback_quality": {
@@ -217,13 +245,15 @@ def test_score_acceptance_read_marks_low_confidence_when_samples_and_stability_a
 
     out = _score_acceptance_read(windows, horizons=[5])
 
-    assert out["score_rows"]["pullback_quality"]["forward_path_stability_score"] == 0.5
-    assert out["score_rows"]["pullback_quality"]["path_stat_confidence"] < 0.4
-    assert out["score_rows"]["pullback_quality"]["path_stat_confidence_bucket"] == "low"
+    score_rows = _require_object(out["score_rows"])
+    pullback_quality = _require_object(score_rows["pullback_quality"])
+    assert pullback_quality["forward_path_stability_score"] == 0.5
+    assert _require_float(pullback_quality["path_stat_confidence"]) < 0.4
+    assert pullback_quality["path_stat_confidence_bucket"] == "low"
 
 
 def test_score_bucket_stats_uses_adaptive_quantile_bucket_for_phase1b_research() -> None:
-    rows = []
+    rows: list[JsonObject] = []
     for idx in range(12):
         base = idx / 11
         rows.append(
@@ -247,15 +277,15 @@ def test_score_bucket_stats_uses_adaptive_quantile_bucket_for_phase1b_research()
 
     out = _score_bucket_stats(rows, horizons=[5])
 
-    startup = out["startup_strength"]
+    startup = _require_object(out["startup_strength"])
     assert startup["bucket_mode"] == "adaptive_quantile_v1"
-    assert startup["bucket_thresholds"]["q25"] is not None
-    assert startup["high"]["row_count"] > 0
-    assert startup["very_low"]["row_count"] > 0
+    assert _require_object(startup["bucket_thresholds"])["q25"] is not None
+    assert _require_int(_require_object(startup["high"])["row_count"]) > 0
+    assert _require_int(_require_object(startup["very_low"])["row_count"]) > 0
 
 
 def test_structure_symbol_readout_map_keeps_full_candidate_rows_without_future_payload() -> None:
-    rows = [
+    rows: list[JsonObject] = [
         {
             "trade_date": "2026-05-12",
             "symbol": "600001.SH",
@@ -300,8 +330,10 @@ def test_structure_symbol_readout_map_keeps_full_candidate_rows_without_future_p
     out = _structure_symbol_readout_map(rows)
 
     assert set(out) == {"600001.SH", "300001.SZ"}
-    assert out["600001.SH"]["structure_scores"]["pullback_quality"] == 0.72
-    assert out["300001.SZ"]["trader_hits"] == ["trend"]
+    first_row = _require_object(out["600001.SH"])
+    second_row = _require_object(out["300001.SZ"])
+    assert _require_object(first_row["structure_scores"])["pullback_quality"] == 0.72
+    assert second_row["trader_hits"] == ["trend"]
     assert "future" not in out["600001.SH"]
 
 
@@ -370,9 +402,11 @@ def test_generate_structure_intent_phase1c_writes_tmp_report_and_manifest(
     assert last_path.exists()
     assert manifest_path.exists()
     assert any(history_dir.glob("*.json"))
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest = _require_object(json.loads(manifest_path.read_text(encoding="utf-8")))
     assert manifest["research_only"] is True
-    assert manifest["artifacts"]["report_last"].endswith("structure_intent_report_last.json")
+    assert _require_text(_require_object(manifest["artifacts"])["report_last"]).endswith(
+        "structure_intent_report_last.json"
+    )
     assert manifest["coverage_ratio"] == 1.0
     assert manifest["missing_required_features"] == [
         "snapshot_root_missing",
@@ -381,7 +415,7 @@ def test_generate_structure_intent_phase1c_writes_tmp_report_and_manifest(
     ]
     assert report["coverage_ratio"] == 1.0
     assert report["quality_status"] == "ready"
-    assert report["write_scope"]["status"] == "tmp_only"
+    assert _require_object(report["write_scope"])["status"] == "tmp_only"
 
 
 def test_generate_structure_intent_window_uses_stock_behavior_dataframe_as_ready(
@@ -471,9 +505,9 @@ def test_generate_structure_intent_defaults_to_fullscope_output_and_symbol_scope
         "zservices.preflight.structure_intent_phase1a_probe_service._select_snapshot_paths",
         lambda **kwargs: [dummy_snapshot],
     )
-    captured: dict[str, Any] = {}
+    captured: JsonObject = {}
 
-    def _fake_build_window_report(**kwargs: Any) -> dict[str, Any]:
+    def _fake_build_window_report(**kwargs: object) -> JsonObject:
         captured["symbol_scope"] = kwargs.get("symbol_scope")
         return {
             "status": "ready",
@@ -508,8 +542,10 @@ def test_generate_structure_intent_defaults_to_fullscope_output_and_symbol_scope
     )
 
     assert captured["symbol_scope"] == "stock_daily_symbols"
-    assert report["inputs"]["symbol_scope"] == "stock_daily_symbols"
-    assert Path(report["artifacts"]["report_last"]) == DEFAULT_OUTPUT_ROOT / "structure_intent_report_last.json"
+    assert _require_object(report["inputs"])["symbol_scope"] == "stock_daily_symbols"
+    assert Path(_require_text(_require_object(report["artifacts"])["report_last"])) == (
+        DEFAULT_OUTPUT_ROOT / "structure_intent_report_last.json"
+    )
 
 
 def test_generate_structure_intent_write_blocks_legacy_snapshot_candidates(

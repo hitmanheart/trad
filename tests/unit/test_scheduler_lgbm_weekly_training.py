@@ -17,6 +17,15 @@ from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 
 
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    result: dict[str, object] = {}
+    for key, item in value.items():
+        assert isinstance(key, str)
+        result[key] = item
+    return result
+
+
 class _PathManagerStub:
     def __init__(self, root: Path) -> None:
         self._root = root
@@ -88,7 +97,7 @@ def test_execute_stock_behavior_weekly_prepare_uses_recent_snapshot_window(tmp_p
     assert _Host()._execute_stock_behavior_weekly_prepare(task, "trace-1") is True
     assert captured["start_date"] == "20260319"
     assert captured["end_date"] == "20260325"
-    prep = task.metadata["stock_behavior_weekly_prepare"]
+    prep = _require_json_dict(task.metadata["stock_behavior_weekly_prepare"])
     assert prep["latest_trade_date"] == "20260325"
     assert prep["selected_trade_days"] == 5
     assert prep["refreshed_days"] == 2
@@ -164,7 +173,10 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
 
     assert _Host()._execute_lgbm_weekly_training(task, "trace-2") is True
     assert captured["as_of_date"] == "2026-03-25"
-    meta = task.metadata["lgbm_weekly_training"]
+    meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    style_fit_shadow_maintenance = _require_json_dict(meta.get("style_fit_shadow_maintenance"))
+    auto_promotion = _require_json_dict(meta.get("auto_promotion"))
+    auto_promotion_decision = _require_json_dict(auto_promotion.get("decision"))
     assert meta["as_of_date"] == "2026-03-25"
     assert meta["requested_as_of_date"] == "2026-03-26"
     assert meta["success_trader_count"] == 2
@@ -173,8 +185,8 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
     assert meta["style_fit_source_mode"] == "supervised"
     assert meta["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-25__job123"
     assert meta["style_fit_shadow_status"] == "supervised_shadow_pending_refresh"
-    assert ((meta.get("style_fit_shadow_maintenance") or {}).get("status")) == "supervised_shadow_pending_refresh_wait_daily_stock_selection"
-    assert ((meta.get("auto_promotion") or {}).get("decision") or {}).get("auto_adopted") is True
+    assert style_fit_shadow_maintenance.get("status") == "supervised_shadow_pending_refresh_wait_daily_stock_selection"
+    assert auto_promotion_decision.get("auto_adopted") is True
     assert auto_promotion_captured["manifest_path"] == "runtime_data/stock_selection_lgbm_ranker/demo.json"
 
 
@@ -218,7 +230,8 @@ def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_pat
     )
 
     assert _Host()._execute_lgbm_weekly_training(task, "trace-3") is True
-    auto_meta = (task.metadata.get("lgbm_weekly_training") or {}).get("auto_promotion") or {}
+    weekly_training = _require_json_dict(task.metadata.get("lgbm_weekly_training"))
+    auto_meta = _require_json_dict(weekly_training.get("auto_promotion"))
     assert auto_meta.get("status") == "skipped"
     assert auto_meta.get("reason") == "partial_trader_scope"
 
@@ -336,10 +349,11 @@ def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_
     )
 
     assert _Host()._execute_lgbm_weekly_training(task, "trace-4") is True
-    meta = task.metadata["lgbm_weekly_training"]
+    meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    style_fit_shadow_maintenance = _require_json_dict(meta.get("style_fit_shadow_maintenance"))
     assert meta["style_fit_source_mode"] == "supervised"
     assert meta["style_fit_shadow_status"] == "supervised_shadow_trained"
-    assert ((meta.get("style_fit_shadow_maintenance") or {}).get("status")) == "supervised_shadow_trained"
+    assert style_fit_shadow_maintenance.get("status") == "supervised_shadow_trained"
     assert shadow_train_captured["selector_version_id"] == "lgbm_ranker__2026-03-25__job123"
     prev_meta = shadow_train_captured["previous_registry_metadata"]
     assert isinstance(prev_meta, dict)
@@ -467,9 +481,9 @@ def test_execute_lgbm_weekly_training_passes_mixed_current_registry_context_to_s
         "stable",
         "trend",
     ]
-    assert (task.metadata["lgbm_weekly_training"].get("style_fit_shadow_maintenance") or {}).get(
-        "training_context_source"
-    ) == "previous_registry_metadata_mixed_current"
+    weekly_training = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    style_fit_shadow_maintenance = _require_json_dict(weekly_training.get("style_fit_shadow_maintenance"))
+    assert style_fit_shadow_maintenance.get("training_context_source") == "previous_registry_metadata_mixed_current"
 
 
 def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrain_fails(tmp_path, monkeypatch) -> None:
@@ -548,10 +562,11 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
     )
 
     assert _Host()._execute_lgbm_weekly_training(task, "trace-5") is True
-    meta = task.metadata["lgbm_weekly_training"]
+    meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    style_fit_shadow_maintenance = _require_json_dict(meta.get("style_fit_shadow_maintenance"))
     assert meta["style_fit_source_mode"] == "supervised"
     assert meta["style_fit_shadow_status"] == "stale_previous_version_kept"
-    assert ((meta.get("style_fit_shadow_maintenance") or {}).get("status")) == "stale_previous_version_kept"
+    assert style_fit_shadow_maintenance.get("status") == "stale_previous_version_kept"
     captured_manifest = captured_auto_promote["manifest"]
     assert isinstance(captured_manifest, Mapping)
     assert captured_manifest["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"

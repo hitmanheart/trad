@@ -18,6 +18,16 @@ from zservices.preflight.distribution_phase5_gate_review_service import (
 )
 
 
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
+def _require_json_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
 def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -74,23 +84,31 @@ def test_generate_distribution_phase5_gate_review_summarizes_current_track_signa
         as_of_date=as_of,
         write=True,
     )
+    summary = _require_json_dict(out["summary"])
+    track_reviews = _require_json_dict(out["track_reviews"])
+    t_track = _require_json_dict(track_reviews["t_track"])
+    positive_tracks = _require_json_list(summary["positive_tracks"])
+    blocker_tracks = _require_json_list(summary["blocker_tracks"])
+    caution_tracks = _require_json_list(summary["caution_tracks"])
+    manual_review_tracks = _require_json_list(summary["ready_for_manual_review_tracks"])
+    retired_tracks = _require_json_list(summary["optional_retired_candidate_tracks"])
 
     assert out["schema_version"] == SCHEMA_VERSION
     assert out["producer_version"] == PRODUCER_VERSION
     assert out["status"] == "ready"
     assert out["formal_use_allowed"] is False
-    assert "s_track" not in out["summary"]["positive_tracks"]
-    assert "r_track" not in out["summary"]["positive_tracks"]
-    assert "d_track" not in out["summary"]["positive_tracks"]
-    assert out["summary"]["blocker_tracks"] == []
-    assert out["summary"]["caution_tracks"] == ["t_track"]
-    assert out["summary"]["ready_for_manual_review_tracks"] == []
-    assert out["summary"]["optional_retired_candidate_tracks"] == ["s_track", "r_track", "d_track"]
-    assert out["summary"]["decision_hint"] == "still_research_only_wait_more_evidence"
-    assert out["track_reviews"]["t_track"]["promotion_view"] == "needs_long_window_replay"
-    assert "s_track" not in out["track_reviews"]
-    assert "r_track" not in out["track_reviews"]
-    assert "d_track" not in out["track_reviews"]
+    assert "s_track" not in positive_tracks
+    assert "r_track" not in positive_tracks
+    assert "d_track" not in positive_tracks
+    assert blocker_tracks == []
+    assert caution_tracks == ["t_track"]
+    assert manual_review_tracks == []
+    assert retired_tracks == ["s_track", "r_track", "d_track"]
+    assert summary["decision_hint"] == "still_research_only_wait_more_evidence"
+    assert t_track["promotion_view"] == "needs_long_window_replay"
+    assert "s_track" not in track_reviews
+    assert "r_track" not in track_reviews
+    assert "d_track" not in track_reviews
     assert (runtime_root / "research" / "distribution_phase5" / "distribution_phase5_gate_review_last.json").exists()
     assert any((runtime_root / "research" / "distribution_phase5" / "distribution_phase5_gate_review_history").glob("*.json"))
 
@@ -104,17 +122,24 @@ def test_generate_distribution_phase5_gate_review_marks_missing_tracks_as_insuff
         as_of_date="2026-05-30",
         write=False,
     )
+    summary = _require_json_dict(out["summary"])
+    insufficient_tracks = _require_json_list(summary["insufficient_tracks"])
+    blocker_tracks = _require_json_list(summary["blocker_tracks"])
+    caution_tracks = _require_json_list(summary["caution_tracks"])
+    manual_review_tracks = _require_json_list(summary["ready_for_manual_review_tracks"])
+    retired_tracks = _require_json_list(summary["optional_retired_candidate_tracks"])
+    track_reviews = _require_json_dict(out["track_reviews"])
 
     assert out["status"] == "ready"
-    assert out["summary"]["insufficient_tracks"] == ["t_track"]
-    assert out["summary"]["blocker_tracks"] == ["t_track"]
-    assert out["summary"]["caution_tracks"] == []
-    assert out["summary"]["ready_for_manual_review_tracks"] == []
-    assert out["summary"]["optional_retired_candidate_tracks"] == ["s_track", "r_track", "d_track"]
-    assert out["summary"]["decision_hint"] == "still_research_only_blockers_present"
-    assert "s_track" not in out["track_reviews"]
-    assert "r_track" not in out["track_reviews"]
-    assert "d_track" not in out["track_reviews"]
+    assert insufficient_tracks == ["t_track"]
+    assert blocker_tracks == ["t_track"]
+    assert caution_tracks == []
+    assert manual_review_tracks == []
+    assert retired_tracks == ["s_track", "r_track", "d_track"]
+    assert summary["decision_hint"] == "still_research_only_blockers_present"
+    assert "s_track" not in track_reviews
+    assert "r_track" not in track_reviews
+    assert "d_track" not in track_reviews
 
 
 def test_build_distribution_phase5_gate_review_summary_extracts_manual_review_tracks() -> None:
@@ -141,14 +166,16 @@ def test_build_distribution_phase5_gate_review_summary_extracts_manual_review_tr
     }
 
     out = build_distribution_phase5_gate_review_summary(payload)
+    track_review_summaries = _require_json_list(out["track_review_summaries"])
+    first_track_summary = _require_json_dict(track_review_summaries[0])
 
     assert out["status"] == "ready"
     assert out["decision_hint"] == "ready_for_track_specific_manual_review_only"
     assert out["ready_for_manual_review_tracks"] == ["t_track"]
     assert out["optional_retired_candidate_tracks"] == ["s_track", "r_track", "d_track"]
-    assert out["track_review_summaries"][0]["track_id"] == "t_track"
-    assert out["track_review_summaries"][0]["promotion_view"] == "long_window_positive_but_still_research_only"
-    assert len(out["track_review_summaries"]) == 1
+    assert first_track_summary["track_id"] == "t_track"
+    assert first_track_summary["promotion_view"] == "long_window_positive_but_still_research_only"
+    assert len(track_review_summaries) == 1
 
 
 def test_generate_distribution_phase5_gate_review_prefers_t_track_long_window_payload(tmp_path: Path) -> None:
@@ -184,9 +211,12 @@ def test_generate_distribution_phase5_gate_review_prefers_t_track_long_window_pa
         as_of_date=as_of,
         write=False,
     )
+    track_reviews = _require_json_dict(out["track_reviews"])
+    t_track = _require_json_dict(track_reviews["t_track"])
+    key_metrics = _require_json_dict(t_track["key_metrics"])
 
-    assert out["track_reviews"]["t_track"]["promotion_view"] == "positive_research_signal_but_sample_thin"
-    assert out["track_reviews"]["t_track"]["key_metrics"]["replayed_window_count"] == 8
+    assert t_track["promotion_view"] == "positive_research_signal_but_sample_thin"
+    assert key_metrics["replayed_window_count"] == 8
 
 
 def test_generate_distribution_phase5_gate_review_marks_t_track_long_window_positive_as_positive_track(
@@ -224,10 +254,15 @@ def test_generate_distribution_phase5_gate_review_marks_t_track_long_window_posi
         as_of_date=as_of,
         write=False,
     )
+    track_reviews = _require_json_dict(out["track_reviews"])
+    t_track = _require_json_dict(track_reviews["t_track"])
+    summary = _require_json_dict(out["summary"])
+    positive_tracks = _require_json_list(summary["positive_tracks"])
+    manual_review_tracks = _require_json_list(summary["ready_for_manual_review_tracks"])
 
-    assert out["track_reviews"]["t_track"]["promotion_view"] == "long_window_positive_but_still_research_only"
-    assert "t_track" in out["summary"]["positive_tracks"]
-    assert "t_track" in out["summary"]["ready_for_manual_review_tracks"]
+    assert t_track["promotion_view"] == "long_window_positive_but_still_research_only"
+    assert "t_track" in positive_tracks
+    assert "t_track" in manual_review_tracks
 
 
 def test_generate_distribution_phase5_gate_review_ignores_retired_s_track_payloads(tmp_path: Path) -> None:
@@ -267,11 +302,16 @@ def test_generate_distribution_phase5_gate_review_ignores_retired_s_track_payloa
         as_of_date=as_of,
         write=False,
     )
+    track_reviews = _require_json_dict(out["track_reviews"])
+    summary = _require_json_dict(out["summary"])
+    positive_tracks = _require_json_list(summary["positive_tracks"])
+    manual_review_tracks = _require_json_list(summary["ready_for_manual_review_tracks"])
+    retired_tracks = _require_json_list(summary["optional_retired_candidate_tracks"])
 
-    assert "s_track" not in out["track_reviews"]
-    assert "s_track" not in out["summary"]["positive_tracks"]
-    assert "s_track" not in out["summary"]["ready_for_manual_review_tracks"]
-    assert out["summary"]["optional_retired_candidate_tracks"] == ["s_track", "r_track", "d_track"]
+    assert "s_track" not in track_reviews
+    assert "s_track" not in positive_tracks
+    assert "s_track" not in manual_review_tracks
+    assert retired_tracks == ["s_track", "r_track", "d_track"]
 
 
 def test_generate_distribution_phase5_gate_review_ignores_retired_d_track_payloads(tmp_path: Path) -> None:
@@ -312,11 +352,16 @@ def test_generate_distribution_phase5_gate_review_ignores_retired_d_track_payloa
         as_of_date=as_of,
         write=False,
     )
+    track_reviews = _require_json_dict(out["track_reviews"])
+    summary = _require_json_dict(out["summary"])
+    positive_tracks = _require_json_list(summary["positive_tracks"])
+    manual_review_tracks = _require_json_list(summary["ready_for_manual_review_tracks"])
+    retired_tracks = _require_json_list(summary["optional_retired_candidate_tracks"])
 
-    assert "d_track" not in out["track_reviews"]
-    assert "d_track" not in out["summary"]["positive_tracks"]
-    assert "d_track" not in out["summary"]["ready_for_manual_review_tracks"]
-    assert "d_track" in out["summary"]["optional_retired_candidate_tracks"]
+    assert "d_track" not in track_reviews
+    assert "d_track" not in positive_tracks
+    assert "d_track" not in manual_review_tracks
+    assert "d_track" in retired_tracks
 
 
 def test_generate_distribution_phase5_gate_review_ignores_retired_r_track_backfill_payload(tmp_path: Path) -> None:
@@ -358,11 +403,16 @@ def test_generate_distribution_phase5_gate_review_ignores_retired_r_track_backfi
         as_of_date=as_of,
         write=False,
     )
+    track_reviews = _require_json_dict(out["track_reviews"])
+    summary = _require_json_dict(out["summary"])
+    positive_tracks = _require_json_list(summary["positive_tracks"])
+    manual_review_tracks = _require_json_list(summary["ready_for_manual_review_tracks"])
+    retired_tracks = _require_json_list(summary["optional_retired_candidate_tracks"])
 
-    assert "r_track" not in out["track_reviews"]
-    assert "r_track" not in out["summary"]["positive_tracks"]
-    assert "r_track" not in out["summary"]["ready_for_manual_review_tracks"]
-    assert "r_track" in out["summary"]["optional_retired_candidate_tracks"]
+    assert "r_track" not in track_reviews
+    assert "r_track" not in positive_tracks
+    assert "r_track" not in manual_review_tracks
+    assert "r_track" in retired_tracks
 
 
 def test_generate_distribution_phase5_gate_review_ignores_retired_r_track_no_write_ablation_readout(
@@ -420,8 +470,13 @@ def test_generate_distribution_phase5_gate_review_ignores_retired_r_track_no_wri
         as_of_date=as_of,
         write=False,
     )
+    track_reviews = _require_json_dict(out["track_reviews"])
+    summary = _require_json_dict(out["summary"])
+    positive_tracks = _require_json_list(summary["positive_tracks"])
+    manual_review_tracks = _require_json_list(summary["ready_for_manual_review_tracks"])
+    retired_tracks = _require_json_list(summary["optional_retired_candidate_tracks"])
 
-    assert "r_track" not in out["track_reviews"]
-    assert "r_track" not in out["summary"]["positive_tracks"]
-    assert "r_track" not in out["summary"]["ready_for_manual_review_tracks"]
-    assert "r_track" in out["summary"]["optional_retired_candidate_tracks"]
+    assert "r_track" not in track_reviews
+    assert "r_track" not in positive_tracks
+    assert "r_track" not in manual_review_tracks
+    assert "r_track" in retired_tracks

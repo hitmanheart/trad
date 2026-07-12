@@ -8,14 +8,30 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 from zservices.review.cloud_review_reasoning_service import materialize_cloud_review_reasoning
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(row) for row in value]
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
 
 
 def test_materialize_cloud_review_reasoning_writes_valid_result(tmp_path: Path) -> None:
@@ -55,7 +71,7 @@ def test_materialize_cloud_review_reasoning_writes_valid_result(tmp_path: Path) 
     assert result["status"] == "ok"
     assert result["read_only"] is True
     assert result["guard_grade"] == "B"
-    assert result["validation"]["issues"] == []
+    assert _require_texts(_require_object(result["validation"])["issues"]) == []
     assert (output_root / "review" / "cloud_review_last.json").exists()
     assert not (tmp_path / "runtime_data" / "review" / "cloud_review_last.json").exists()
 
@@ -83,9 +99,10 @@ def test_materialize_cloud_review_reasoning_fail_closed_on_invalid_breakdown(tmp
     )
 
     assert result["status"] == "invalid_cloud_review_response"
-    assert "attribution_breakdown_sum_not_1:0.900000" in result["validation"]["issues"]
-    assert "guard_grade_invalid:Z" in result["validation"]["issues"]
-    assert "read_only_must_be_true" in result["validation"]["issues"]
+    issues = _require_texts(_require_object(result["validation"])["issues"])
+    assert "attribution_breakdown_sum_not_1:0.900000" in issues
+    assert "guard_grade_invalid:Z" in issues
+    assert "read_only_must_be_true" in issues
 
 
 def test_materialize_cloud_review_reasoning_accepts_realistic_synonym_fields(tmp_path: Path) -> None:
@@ -124,9 +141,10 @@ def test_materialize_cloud_review_reasoning_accepts_realistic_synonym_fields(tmp
     )
 
     assert result["status"] == "ok"
-    assert result["primary_cause"]["code"] == "primary_cause"
-    assert result["attribution_breakdown"][0]["code"] == "factor_1"
-    assert result["attribution_breakdown"][1]["code"] == "factor_2"
+    assert _require_object(result["primary_cause"])["code"] == "primary_cause"
+    attribution_breakdown = _require_object_rows(result["attribution_breakdown"])
+    assert attribution_breakdown[0]["code"] == "factor_1"
+    assert attribution_breakdown[1]["code"] == "factor_2"
     assert result["recommendations"] == ["先补 paper 验证", "再做回放核对"]
     assert result["missing_facts"] == ["缺少更多 real case"]
 
@@ -177,8 +195,8 @@ def test_materialize_cloud_review_reasoning_persists_scene_fields_and_scene_last
     assert result["scene_label"] == "纸面交易窗口复盘"
     assert result["evidence_level"] == "paper"
     assert result["window_end"] == "2026-03-28"
-    assert result["scene_context"]["paper_status"] == "ok"
+    assert _require_object(result["scene_context"])["paper_status"] == "ok"
     assert scene_last_path.exists()
     assert len(list(scene_hist_dir.glob("*.json"))) == 1
-    scene_last = json.loads(scene_last_path.read_text(encoding="utf-8"))
+    scene_last = _require_object(json.loads(scene_last_path.read_text(encoding="utf-8")))
     assert scene_last["review_scene"] == "paper_trading_window"

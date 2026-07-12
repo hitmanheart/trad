@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pytest
+
 from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL
 from tests.fixtures.common import write_json_test_file
 from zui.services.rl_training_data_service import (
@@ -8,6 +10,17 @@ from zui.services.rl_training_data_service import (
     _build_rl_root_cause_rows,
     build_rl_training_workspace_view_model,
 )
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_mapping_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_mapping(item) for item in value]
 
 
 def test_build_incumbent_rows_reads_core_registry_fields() -> None:
@@ -84,7 +97,10 @@ def test_build_rl_root_cause_rows_humanizes_weights() -> None:
     ]
 
 
-def test_build_rl_training_workspace_view_model_reads_training_post_eval(tmp_path: Path, monkeypatch) -> None:
+def test_build_rl_training_workspace_view_model_reads_training_post_eval(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
     review_root = runtime_root / "review" / "cloud_review_scene_last"
     review_root.mkdir(parents=True, exist_ok=True)
@@ -125,14 +141,14 @@ def test_build_rl_training_workspace_view_model_reads_training_post_eval(tmp_pat
 
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
-    training_post_eval = view["training_post_eval_cloud_review"]
+    training_post_eval = _require_mapping(view["training_post_eval_cloud_review"])
     assert training_post_eval["status"] == "ok"
     assert training_post_eval["primary_cause"] == "训练方向需要先补正式证据"
     assert training_post_eval["recommendations"] == ["先看offline_eval", "再看promotion_evidence"]
     assert training_post_eval["training_source_boundary"] == "formal_training_batch_latest"
     assert training_post_eval["training_report_path"] == "runtime_data/tmp/rl_training_batch_last.json"
     assert training_post_eval["completed_traders"] == ["stable"]
-    assert training_post_eval["latest_research_training_hint"]["completed_traders"] == [
+    assert _require_mapping(training_post_eval["latest_research_training_hint"])["completed_traders"] == [
         "stable",
         "trend",
         "opportunistic",
@@ -140,7 +156,10 @@ def test_build_rl_training_workspace_view_model_reads_training_post_eval(tmp_pat
     ]
 
 
-def test_build_rl_training_workspace_view_model_exposes_latest_training_rows(tmp_path: Path, monkeypatch) -> None:
+def test_build_rl_training_workspace_view_model_exposes_latest_training_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
     runtime_root.mkdir(parents=True, exist_ok=True)
     write_json_test_file(
@@ -178,12 +197,15 @@ def test_build_rl_training_workspace_view_model_exposes_latest_training_rows(tmp
 
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
-    latest_row = next(item for item in view["latest_training_rows"] if item["Trader"] == "stable")
+    latest_row = next(item for item in _require_mapping_rows(view["latest_training_rows"]) if item["Trader"] == "stable")
     assert latest_row["滚动20日真钱能力（中位）"] == "1.40%"
     assert "training_window_rows" not in view
 
 
-def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(tmp_path: Path, monkeypatch) -> None:
+def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     runtime_root = tmp_path / "runtime_data"
     runtime_root.mkdir(parents=True, exist_ok=True)
     write_json_test_file(
@@ -207,13 +229,15 @@ def test_build_rl_training_workspace_view_model_exposes_manual_training_alias(tm
 
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
-    assert view["manual_training"]["status"] == "success"
-    assert str(view["manual_training"]["report_path"]).endswith("runtime_data/tmp/rl_training_batch_last.json")
+    manual_training = _require_mapping(view["manual_training"])
+    assert manual_training["status"] == "success"
+    assert str(manual_training["report_path"]).endswith("runtime_data/tmp/rl_training_batch_last.json")
     assert "high_budget" not in view
 
 
 def test_build_rl_training_workspace_view_model_marks_stale_running_batch_without_active_task(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
     runtime_root.mkdir(parents=True, exist_ok=True)
@@ -238,13 +262,15 @@ def test_build_rl_training_workspace_view_model_marks_stale_running_batch_withou
 
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
-    assert view["manual_training"]["status"] == "stale_running_without_active_task"
-    assert view["manual_training"]["status_raw"] == "running"
-    assert view["manual_training"]["status_reason"] == "running_batch_without_active_task"
+    manual_training = _require_mapping(view["manual_training"])
+    assert manual_training["status"] == "stale_running_without_active_task"
+    assert manual_training["status_raw"] == "running"
+    assert manual_training["status_reason"] == "running_batch_without_active_task"
 
 
 def test_build_rl_training_workspace_view_model_prefers_formal_mainline_batch_over_evidence_latest(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runtime_root = tmp_path / "runtime_data"
     runtime_root.mkdir(parents=True, exist_ok=True)
@@ -288,5 +314,6 @@ def test_build_rl_training_workspace_view_model_prefers_formal_mainline_batch_ov
 
     view = build_rl_training_workspace_view_model(runtime_root=runtime_root)
 
-    assert view["manual_training"]["status"] == "finished"
-    assert str(view["manual_training"]["report_path"]).endswith("runtime_data/tmp/rl_training_batch/mainline.json")
+    manual_training = _require_mapping(view["manual_training"])
+    assert manual_training["status"] == "finished"
+    assert str(manual_training["report_path"]).endswith("runtime_data/tmp/rl_training_batch/mainline.json")

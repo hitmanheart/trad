@@ -13,6 +13,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 
 def _write_csv(path: Path, df: pd.DataFrame) -> None:
@@ -20,7 +21,21 @@ def _write_csv(path: Path, df: pd.DataFrame) -> None:
     df.to_csv(path, index=False)
 
 
-def test_iter_ssot_cross_section_ranker_groups_v3_builds_features(monkeypatch, tmp_path) -> None:
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_ndarray(value: object) -> np.ndarray:
+    assert isinstance(value, np.ndarray)
+    return value
+
+
+def test_iter_ssot_cross_section_ranker_groups_v3_builds_features(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
 
     # --- build a minimal fake SSOT raw root ---
@@ -143,10 +158,11 @@ def test_iter_ssot_cross_section_ranker_groups_v3_builds_features(monkeypatch, t
 
     assert bool(stats.get("success", True)) is True
     assert isinstance(stats.get("industry_code_map"), dict)
-    assert str((stats.get("config") or {}).get("label_family") or "") == "controlled_offensive_v1"
+    config = _require_mapping(stats.get("config"))
+    assert str(config.get("label_family") or "") == "controlled_offensive_v1"
 
     g = next(iter(it))
-    X = g["X"]
+    X = _require_ndarray(g["X"])
     assert isinstance(X, np.ndarray)
     assert X.shape[1] == len(cfg.feature_cols)
 
@@ -158,8 +174,8 @@ def test_iter_ssot_cross_section_ranker_groups_v3_builds_features(monkeypatch, t
 
 
 def test_iter_ssot_cross_section_ranker_groups_v3_maps_blank_industry_to_unknown(
-    monkeypatch,
-    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
 
@@ -283,16 +299,17 @@ def test_iter_ssot_cross_section_ranker_groups_v3_maps_blank_industry_to_unknown
     )
 
     g = next(iter(it))
-    X = g["X"]
+    X = _require_ndarray(g["X"])
     col_idx = {c: i for i, c in enumerate(cfg.feature_cols)}
     assert np.isfinite(X[0, col_idx["industry_code"]])
     assert np.isfinite(X[1, col_idx["industry_code"]])
-    assert "unknown" in (stats.get("industry_code_map") or {})
+    industry_code_map = _require_mapping(stats.get("industry_code_map"))
+    assert "unknown" in industry_code_map
 
 
 def test_iter_ssot_cross_section_ranker_groups_v3_rejects_future_stock_basic_snapshot_by_default(
-    monkeypatch,
-    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
 
@@ -411,8 +428,9 @@ def test_iter_ssot_cross_section_ranker_groups_v3_rejects_future_stock_basic_sna
     )
 
     g = next(iter(it))
-    X = g["X"]
+    X = _require_ndarray(g["X"])
     col_idx = {c: i for i, c in enumerate(cfg.feature_cols)}
     assert np.isfinite(X[0, col_idx["industry_code"]])
-    assert bool((stats.get("stock_basic_snapshot") or {}).get("fallback_used")) is False
-    assert str((stats.get("stock_basic_snapshot") or {}).get("status") or "") == "missing"
+    stock_basic_snapshot = _require_mapping(stats.get("stock_basic_snapshot"))
+    assert bool(stock_basic_snapshot.get("fallback_used")) is False
+    assert str(stock_basic_snapshot.get("status") or "") == "missing"

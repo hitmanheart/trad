@@ -1437,6 +1437,7 @@ def generate_trading_plan_offline_evaluation_report(
     evidence_mode: str | None = None,
     pandera_enabled: bool | None = None,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
+    trajectory_output_dir: str | None = None,
 ) -> JsonDict:
     plan_root_path = Path(plan_root)
     days_all = _svc_helper("_list_plan_days")(plan_root_path)
@@ -1500,6 +1501,14 @@ def generate_trading_plan_offline_evaluation_report(
             get_pandera_readonly_alerts_path(runtime_root=svc.OUT_LAST.parent)
         ).replace("\\", "/"),
         "pandera_validation_strictness": _normalize_pandera_strictness(pandera_strictness),
+    }
+    trajectory_dir_text = str(trajectory_output_dir or "").strip()
+    trajectory_dir = Path(trajectory_dir_text) if trajectory_dir_text else None
+    inputs["trajectory_capture"] = {
+        "status": "requested" if trajectory_dir is not None else "not_requested",
+        "output_dir": str(trajectory_dir).replace("\\", "/") if trajectory_dir is not None else "",
+        "scope": "candidate_only",
+        "facts_only": True,
     }
     config_payload: JsonDict = {
         "initial_capital": float(initial_capital),
@@ -1921,6 +1930,9 @@ def generate_trading_plan_offline_evaluation_report(
                 cfg_local: EvaluationConfig = cfg,
                 window_start_local: str = window_start,
                 window_end_local: str = window_end2,
+                trajectory_label: str = "",
+                trajectory_trader_type: str = str(trader_type),
+                trajectory_horizon: int = int(horizon),
             ) -> JsonDict:
                 try:
                     res = _svc_helper("_run_backtest_via_unified")(
@@ -1943,6 +1955,69 @@ def generate_trading_plan_offline_evaluation_report(
                         if isinstance(rolling_20d_payload, dict)
                         else None
                     )
+                    trajectory_artifact: JsonDict = {"status": "not_requested", "facts_only": True}
+                    if trajectory_dir is not None and trajectory_label:
+                        if not bool(write):
+                            trajectory_artifact = {
+                                "status": "skipped",
+                                "reason": "report_write_disabled",
+                                "facts_only": True,
+                            }
+                        else:
+                            trajectory_path = trajectory_dir / (
+                                f"{str(trajectory_trader_type)}__{int(trajectory_horizon)}__{str(trajectory_label)}.json"
+                            )
+                            portfolio_history = _json_rows_or_empty(getattr(res, "portfolio_history", None))
+                            trade_history = _json_rows_or_empty(getattr(res, "trade_history", None))
+                            order_history = _json_rows_or_empty(ef.get("order_history"))
+                            trajectory_payload: JsonDict = {
+                                "schema_version": 1,
+                                "source": "trading_plan_offline_eval_candidate_trajectory",
+                                "run_id": str(run_id),
+                                "generated_at": str(generated_at),
+                                "trader_type": str(trajectory_trader_type),
+                                "horizon": int(trajectory_horizon),
+                                "lane": str(trajectory_label),
+                                "window_start": str(window_start_local),
+                                "window_end": str(window_end_local),
+                                "plan_root": str(plan_root_path).replace("\\", "/"),
+                                "initial_capital": float(initial_capital),
+                                "cost_model": {
+                                    "commission": float(cost.commission),
+                                    "slippage": float(cost.slippage),
+                                },
+                                "raw": {
+                                    "daily_returns": ef.get("daily_returns")
+                                    if isinstance(ef.get("daily_returns"), list)
+                                    else [],
+                                },
+                                "metrics": compute_basic_metrics(res),
+                                "portfolio_history": portfolio_history,
+                                "trade_history": trade_history,
+                                "order_history": order_history,
+                                "execution_diagnostics": _svc_helper("_extract_execution_diagnostics")(
+                                    result=res,
+                                    signals_by_date=sbd,
+                                    window_end=window_end_local,
+                                ),
+                                "facts_only": True,
+                            }
+                            try:
+                                _svc_helper("_safe_write_json")(trajectory_path, trajectory_payload)
+                                trajectory_artifact = {
+                                    "status": "written",
+                                    "path": str(trajectory_path).replace("\\", "/"),
+                                    "portfolio_rows": int(len(portfolio_history)),
+                                    "trade_rows": int(len(trade_history)),
+                                    "order_rows": int(len(order_history)),
+                                    "facts_only": True,
+                                }
+                            except (OSError, TypeError, ValueError, AttributeError) as exc:
+                                trajectory_artifact = {
+                                    "status": "error",
+                                    "reason": str(exc),
+                                    "facts_only": True,
+                                }
                     return {
                         "raw": {
                             "start_date": getattr(res, "start_date", "") or ef.get("start_date") or str(window_start_local),
@@ -1961,6 +2036,7 @@ def generate_trading_plan_offline_evaluation_report(
                             if isinstance(rolling_20d_p50, (int, float))
                             else None
                         ),
+                        "trajectory_artifact": trajectory_artifact,
                     }
                 except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover
                     return {
@@ -1993,7 +2069,11 @@ def generate_trading_plan_offline_evaluation_report(
                         "reason": "equal_weight_diagnostic_disabled",
                     },
                 }
-            candidate_payload = _run_safe("TradingPlanSignals", signals_by_date)
+            candidate_payload = _run_safe(
+                "TradingPlanSignals",
+                signals_by_date,
+                trajectory_label="candidate",
+            )
             per["candidate"] = candidate_payload
             candidate_metrics_raw = candidate_payload.get("metrics")
             if isinstance(candidate_metrics_raw, dict):

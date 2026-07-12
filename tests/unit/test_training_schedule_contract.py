@@ -17,6 +17,22 @@ from zservices.training.rl_training_runtime_reward_shaping_helpers import build_
 from zservices.training.rl_training_runtime_schedule import build_training_repeat_plan
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_number(value: object) -> int | float:
+    assert isinstance(value, (int, float))
+    return value
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
 def test_regular_schedule_does_not_carry_shadow_reset_switches() -> None:
     schedule = json.loads(Path("config/training_schedule.json").read_text(encoding="utf-8"))
 
@@ -130,8 +146,8 @@ def test_regular_schedule_reward_reversal_penalty_keys_are_consumed_by_helper() 
         lookup_future_price_fn=_lookup_future_price_fn,
     )
 
-    components = dict(out.get("components") or {})
-    assert float(components.get("false_reversal_penalty") or 0.0) > 0.0
+    components = _require_object(out.get("components"))
+    assert float(_require_number(components.get("false_reversal_penalty"))) > 0.0
 
 
 def test_regular_schedule_algo_overrides_are_supported_by_formal_runtime() -> None:
@@ -160,7 +176,7 @@ def test_regular_schedule_algo_overrides_are_effective_in_formal_runtime() -> No
             continue
         assert isinstance(algo_overrides, dict)
 
-        meta = {"algo_overrides": dict(algo_overrides)}
+        meta: dict[str, object] = {"algo_overrides": _require_object(algo_overrides)}
         _algo_cls, _algo_cfg = _select_algo(trader, meta=meta)
         contract = meta.get("algo_override_contract")
         assert isinstance(contract, dict)
@@ -239,7 +255,7 @@ def test_regular_schedule_repeat_runs_are_consumed_by_repeat_plan() -> None:
 
         assert len(smoke_plan) == int(node.get("smoke_repeat_runs") or 0)
         assert len(formal_plan) == int(node.get("formal_repeat_runs") or 0)
-        assert int(formal_plan[1].get("seed") or 0) - int(formal_plan[0].get("seed") or 0) == int(
+        assert _require_int(formal_plan[1].get("seed")) - _require_int(formal_plan[0].get("seed")) == int(
             node.get("repeat_seed_stride") or 0
         )
 
@@ -275,16 +291,16 @@ def test_regular_schedule_compare_thresholds_are_consumed_by_promotion_config() 
 
         compare_cfg = _resolve_compare_config(node)
 
-        assert float(compare_cfg.get("min_improvement_threshold") or 0.0) == float(
+        assert float(_require_number(compare_cfg.get("min_improvement_threshold"))) == float(
             node.get("min_improvement_threshold") or 0.0
         )
-        assert float(compare_cfg.get("max_drawdown_degrade_tolerance") or 0.0) == float(
+        assert float(_require_number(compare_cfg.get("max_drawdown_degrade_tolerance"))) == float(
             node.get("max_drawdown_degrade_tolerance") or 0.0
         )
-        assert float(compare_cfg.get("turnover_cost_degrade_tolerance") or 0.0) == float(
+        assert float(_require_number(compare_cfg.get("turnover_cost_degrade_tolerance"))) == float(
             node.get("turnover_cost_degrade_tolerance") or 0.0
         )
-        assert dict(compare_cfg.get("weights") or {}) == dict(node.get("compare_score_weights") or {})
+        assert _require_object(compare_cfg.get("weights")) == _require_object(node.get("compare_score_weights"))
 
 
 def test_regular_schedule_curriculum_windows_are_consumed_by_window_plan() -> None:
@@ -300,8 +316,8 @@ def test_regular_schedule_curriculum_windows_are_consumed_by_window_plan() -> No
             min_rows_required=int(node.get("min_rows_required") or 0),
         )
 
-        assert int(plan.get("long_cycle_window_days") or 0) == int(node.get("window_days") or 0)
-        assert int(plan.get("recent_adaptation_window_days") or 0) == int(
+        assert _require_int(plan.get("long_cycle_window_days")) == int(node.get("window_days") or 0)
+        assert _require_int(plan.get("recent_adaptation_window_days")) == int(
             node.get("recent_adaptation_window_days") or 0
         )
-        assert int(plan.get("current_market_window_days") or 0) == int(node.get("current_market_window_days") or 0)
+        assert _require_int(plan.get("current_market_window_days")) == int(node.get("current_market_window_days") or 0)

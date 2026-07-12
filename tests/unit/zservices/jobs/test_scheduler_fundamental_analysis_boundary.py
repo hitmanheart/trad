@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, cast
+from typing import cast
 
 import pytest
 
@@ -22,6 +22,12 @@ class _Host(DataUpdateSchedulerTrainingMixin):
     pass
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
 def test_scheduler_fundamental_analysis_writes_retired_tombstone_metadata() -> None:
     task = DataUpdateTask(
         task_id="fa_1",
@@ -33,7 +39,7 @@ def test_scheduler_fundamental_analysis_writes_retired_tombstone_metadata() -> N
     ok = _Host()._execute_fundamental_analysis(task, "trace-fa-1")
 
     assert ok is True
-    meta = task.metadata["fundamental_summary"]
+    meta = _require_mapping(task.metadata["fundamental_summary"])
     assert meta["chain_boundary"] == "historical_task_retired"
     assert meta["mainline_affects_formal_selection"] is False
     assert meta["mainline_affects_formal_rl_training"] is False
@@ -44,7 +50,7 @@ def test_scheduler_fundamental_analysis_writes_retired_tombstone_metadata() -> N
     assert meta["analyzed_count"] == 0
     assert meta["top_symbols"] == []
     assert meta["ranked_symbols"] == []
-    assert "fundamental_analysis_task_retired" in meta["reason"]
+    assert "fundamental_analysis_task_retired" in str(meta["reason"])
 
 
 def test_scheduler_fundamental_analysis_logs_failure_when_metadata_is_invalid(
@@ -55,7 +61,7 @@ def test_scheduler_fundamental_analysis_logs_failure_when_metadata_is_invalid(
         task_id="fa_invalid_meta",
         task_type=DataUpdateTaskType.FUNDAMENTAL_ANALYSIS,
         priority=TaskPriority.LOW,
-        metadata=cast(Any, None),
+        metadata=cast(dict[str, object], None),
     )
 
     ok = _Host()._execute_fundamental_analysis(task, "trace-fa-err")

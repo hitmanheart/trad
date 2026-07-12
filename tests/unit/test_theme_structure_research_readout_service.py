@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import get_type_hints
 
 import pandas as pd
 
@@ -20,9 +20,26 @@ from zservices.preflight.theme_structure_research_readout_service import (
 )
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(row) for row in value]
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
 
 
 def _write_text(path: Path, text: str) -> None:
@@ -152,10 +169,12 @@ def test_generate_theme_structure_research_readout_builds_localized_resilience_p
     assert out["formal_use_allowed"] is False
     assert out["member_window_segment"] == "safe"
     assert out["theme_structure_status"] == "localized_resilience"
-    assert out["theme_structure_brief_preview"]["theme_structure_status"] == "localized_resilience"
-    assert len(out["selected_themes"]) == 3
-    assert out["selected_themes"][0]["theme_name"] == "黄金概念"
-    assert "orders" in out["must_not_read_as"]
+    preview = _require_object(out["theme_structure_brief_preview"])
+    selected_themes = _require_object_rows(out["selected_themes"])
+    assert preview["theme_structure_status"] == "localized_resilience"
+    assert len(selected_themes) == 3
+    assert selected_themes[0]["theme_name"] == "黄金概念"
+    assert "orders" in _require_texts(out["must_not_read_as"])
     assert (runtime_root / OUT_LAST_RELATIVE_PATH).exists()
 
 
@@ -176,5 +195,5 @@ def test_generate_theme_structure_research_readout_returns_missing_when_required
     assert out["status"] == "missing_inputs"
     assert out["research_only"] is True
     assert out["formal_use_allowed"] is False
-    assert out["theme_structure_brief_preview"]["status"] == "missing"
-    assert "formal_trading_signal" in out["must_not_read_as"]
+    assert _require_object(out["theme_structure_brief_preview"])["status"] == "missing"
+    assert "formal_trading_signal" in _require_texts(out["must_not_read_as"])

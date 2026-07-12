@@ -8,12 +8,11 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 
-def _validate_offline_eval_minimal(obj: dict[str, Any]) -> list[str]:
+def _validate_offline_eval_minimal(obj: dict[str, object]) -> list[str]:
     errs: list[str] = []
     if not isinstance(obj.get("run_id"), str) or not str(obj.get("run_id")).strip():
         errs.append("run_id")
@@ -27,7 +26,7 @@ def _validate_offline_eval_minimal(obj: dict[str, Any]) -> list[str]:
     return errs
 
 
-def _validate_promotion_evidence_minimal(obj: dict[str, Any]) -> list[str]:
+def _validate_promotion_evidence_minimal(obj: dict[str, object]) -> list[str]:
     errs: list[str] = []
     if not isinstance(obj.get("run_id"), str) or not str(obj.get("run_id")).strip():
         errs.append("run_id")
@@ -44,7 +43,7 @@ def _validate_promotion_evidence_minimal(obj: dict[str, Any]) -> list[str]:
 
 
 def test_offline_eval_ssot_minimal_schema_smoke() -> None:
-    obj = {
+    obj: dict[str, object] = {
         "run_id": "offline_eval_demo",
         "generated_at": "2026-02-04T00:00:00Z",
         "window_end": "2026-02-03",
@@ -54,7 +53,7 @@ def test_offline_eval_ssot_minimal_schema_smoke() -> None:
 
 
 def test_promotion_evidence_ssot_minimal_schema_smoke() -> None:
-    obj = {
+    obj: dict[str, object] = {
         "run_id": "promotion_evidence_demo",
         "generated_at": "2026-02-04T00:00:00Z",
         "recommendation": {
@@ -74,19 +73,19 @@ def test_manual_review_item_id_contract_smoke() -> None:
         stock_selector_quality_repair_item_id,
     )
 
-    payload = {"run_id": "abc", "generated_at": "2026-02-04T00:00:00Z"}
+    payload: dict[str, object] = {"run_id": "abc", "generated_at": "2026-02-04T00:00:00Z"}
     assert promotion_evidence_item_id(payload) == "promotion_evidence:abc"
 
-    payload2 = {"generated_at": "2026-02-04T00:00:00Z"}
+    payload2: dict[str, object] = {"generated_at": "2026-02-04T00:00:00Z"}
     assert promotion_evidence_item_id(payload2) == "promotion_evidence:2026-02-04T00:00:00Z"
 
-    payload3 = {
+    payload3: dict[str, object] = {
         "generated_at": "2026-03-27T12:00:00Z",
         "decision": {"version_id_after": "lgbm_ranker__2026-03-27__job_new"},
     }
     assert stock_selector_auto_promotion_item_id(payload3) == "stock_selector_auto_promotion:lgbm_ranker__2026-03-27__job_new"
     assert stock_selector_quality_repair_item_id(payload) == "stock_selector_quality_repair:abc"
-    payload4 = {"field": "effective_scores", "generated_at": "2026-04-26T09:00:00+00:00"}
+    payload4: dict[str, object] = {"field": "effective_scores", "generated_at": "2026-04-26T09:00:00+00:00"}
     assert (
         rl_step_c_bounded_transfer_item_id(payload4)
         == "rl_step_c_bounded_transfer:effective_scores:2026-04-26T09:00:00+00:00"
@@ -102,7 +101,7 @@ def test_manual_review_optional_snapshots_includes_d1d2_when_present(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
 
-    d1d2 = {
+    d1d2: dict[str, object] = {
         "run_id": "demo",
         "generated_at": "2026-02-04T00:00:00Z",
         "facts_only": True,
@@ -135,5 +134,5 @@ def test_manual_review_optional_snapshots_includes_d1d2_when_present(
         {"run_id": "x", "generated_at": "t", "window_end": "d"},
     ],
 )
-def test_offline_eval_schema_smoke_rejects_missing_fields(bad: dict[str, Any]) -> None:
+def test_offline_eval_schema_smoke_rejects_missing_fields(bad: dict[str, object]) -> None:
     assert _validate_offline_eval_minimal(bad) != []

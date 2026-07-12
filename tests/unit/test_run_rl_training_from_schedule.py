@@ -59,6 +59,8 @@ def _build_args(**overrides: object) -> Namespace:
         "smoke_invalid_action_penalty": None,
         "trader_types": "stable,trend",
         "max_parallel_traders": 2,
+        "max_broad_symbols": None,
+        "max_fine_symbols": None,
     }
     payload.update(overrides)
     return Namespace(**payload)
@@ -108,6 +110,20 @@ def test_build_parallel_child_command_propagates_new_standard_precheck() -> None
     assert "--new-standard-precheck" in out
 
 
+def test_build_parallel_child_command_propagates_explicit_pool_limits() -> None:
+    args = _build_args(max_broad_symbols=24, max_fine_symbols=48)
+
+    out = _build_parallel_child_command(
+        args=args,
+        sched_path=Path("config/training_schedule.json"),
+        as_of_date="2026-07-10",
+        mode="formal",
+    )
+
+    assert out[out.index("--max-broad-symbols") + 1] == "24"
+    assert out[out.index("--max-fine-symbols") + 1] == "48"
+
+
 def test_build_trader_plan_context_smoke_clamps_to_small_budgets() -> None:
     args = _build_args()
     cfg = {
@@ -134,6 +150,27 @@ def test_build_trader_plan_context_smoke_clamps_to_small_budgets() -> None:
     assert meta["stage2_timesteps"] == 256
     assert planned["meta"]["stage1_timesteps"] == 512
     assert planned["meta"]["stage2_timesteps"] == 256
+
+
+def test_build_trader_plan_context_records_explicit_formal_pool_limits() -> None:
+    args = _build_args(max_broad_symbols=24, max_fine_symbols=48)
+    cfg = {"max_broad_symbols": 240, "max_fine_symbols": 360}
+
+    meta, planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="batch_pool_override",
+        as_of_date="2026-07-10",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["max_broad_symbols"] == 24
+    assert meta["max_fine_symbols"] == 48
+    assert meta["max_broad_symbols_source"] == "cli_explicit_override"
+    assert planned["meta"]["max_fine_symbols_source"] == "cli_explicit_override"
 
 
 def test_build_reward_candidate_pack_summary_marks_formalized_pack_as_formal_default() -> None:

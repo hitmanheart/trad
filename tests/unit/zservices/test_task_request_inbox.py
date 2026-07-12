@@ -19,6 +19,17 @@ from zservices.jobs.data_update_scheduler.task_request_inbox import (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
 class _FakeScheduler:
     def __init__(self) -> None:
         self.created: list[tuple[object, object, dict[str, Any]]] = []
@@ -134,7 +145,8 @@ def test_task_request_inbox_daily_workflow_creates_explicit_date_workflow(
         paths=paths,
     )
     assert receipt and receipt.get("status") == "accepted"
-    assert receipt.get("resolved", {}).get("as_of_date") == "2026-06-01"
+    resolved = _require_object(receipt.get("resolved"))
+    assert resolved.get("as_of_date") == "2026-06-01"
 
 
 def test_task_request_inbox_trader_plan_export_creates_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -388,9 +400,9 @@ def test_task_request_inbox_skips_conflicting_active_data_download(tmp_path: Pat
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
     assert receipt and receipt.get('status') == 'skipped'
     assert receipt.get('reasons') == ['active_data_download_conflict']
-    resolved = receipt.get('resolved') or {}
+    resolved = _require_object(receipt.get('resolved'))
     assert resolved.get('requested_data_types') == ['cyq_perf']
-    conflicts = resolved.get('active_conflicts') or []
+    conflicts = _require_object_rows(resolved.get('active_conflicts'))
     assert len(conflicts) == 1
     assert conflicts[0].get('task_id') == 'task_running_1'
 
@@ -589,7 +601,7 @@ def test_task_request_inbox_trader_plan_export_idempotent_when_plan_exists(tmp_p
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
     assert receipt and receipt.get('status') == 'accepted'
     assert receipt.get('created_task_ids') == ['task_1']
-    resolved = receipt.get('resolved') or {}
+    resolved = _require_object(receipt.get('resolved'))
     assert resolved.get('already_satisfied') is False
     assert resolved.get('missing_plan_files') == [
         'trading_plan_final.json',
@@ -640,7 +652,7 @@ def test_task_request_inbox_trader_plan_export_idempotent_when_all_plans_exist(t
     receipt = try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths)
     assert receipt and receipt.get('status') == 'accepted'
     assert receipt.get('created_task_ids') == []
-    resolved = receipt.get('resolved') or {}
+    resolved = _require_object(receipt.get('resolved'))
     assert resolved.get('already_satisfied') is True
     assert resolved.get('already_satisfied_reason') == 'plans_exist'
 

@@ -189,6 +189,7 @@ class TestEnhancedRewardMechanismContract:
 
         # 验证混合模式配置结构
         hybrid_config = config["hybrid_mode"]
+        assert isinstance(hybrid_config, dict)
         assert "legacy_weight" in hybrid_config
         assert "new_system_weight" in hybrid_config
 

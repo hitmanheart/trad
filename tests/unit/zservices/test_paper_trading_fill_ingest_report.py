@@ -6,21 +6,33 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NoReturn
+
+import pytest
 
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
 
 
-def _dict_value(payload: object, key: str) -> dict[object, object]:
+def _dict_value(payload: object, key: str) -> dict[str, object]:
     if not isinstance(payload, dict):
         return {}
     value = payload.get(key)
     if not isinstance(value, dict):
         return {}
+    if not all(isinstance(item_key, str) for item_key in value):
+        return {}
     return value
+
+
+def _dict_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_dict_value({"row": row}, "row") for row in value]
 
 
 class _DummyCalendarResult:
@@ -84,14 +96,14 @@ class _DummyResult:
 
 
 @contextmanager
-def _noop_offline_env(reason: str, enabled: bool = True):
+def _noop_offline_env(reason: str, enabled: bool = True) -> Iterator[None]:
     _ = (reason, enabled)
     yield
 
 
 def test_generate_paper_trading_last_report_skips_account_ledger_write_by_default(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -103,7 +115,7 @@ def test_generate_paper_trading_last_report_skips_account_ledger_write_by_defaul
     (plan_root / "2025-01-02").mkdir(parents=True, exist_ok=True)
     (plan_root / "2025-01-03").mkdir(parents=True, exist_ok=True)
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -173,7 +185,7 @@ def test_generate_paper_trading_last_report_skips_account_ledger_write_by_defaul
 
 def test_generate_paper_trading_last_report_writes_fill_into_account_ledger_when_explicitly_allowed(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -185,7 +197,7 @@ def test_generate_paper_trading_last_report_writes_fill_into_account_ledger_when
     (plan_root / "2025-01-02").mkdir(parents=True, exist_ok=True)
     (plan_root / "2025-01-03").mkdir(parents=True, exist_ok=True)
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -254,19 +266,19 @@ def test_generate_paper_trading_last_report_writes_fill_into_account_ledger_when
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
     events = ledger.load_events()
     assert len(events) == 1
-    payload = events[0]["payload"]
+    payload = _dict_value(events[0], "payload")
     assert payload["symbol"] == "AAA"
     assert payload["owner_trader"] == "stable"
     assert payload["seat_id"] == "stable"
     assert payload["source"] == "official_order_based_replay"
     assert payload["source_scope"] == "official_team_plan"
-    assert payload["source_plan_identity"].endswith("|default|2025-01-03")
+    assert str(payload["source_plan_identity"]).endswith("|default|2025-01-03")
     assert payload["source_trace_id"] == out["run_id"]
 
 
 def test_generate_paper_trading_last_report_official_replay_ingest_uses_replay_trade_history(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -278,7 +290,7 @@ def test_generate_paper_trading_last_report_official_replay_ingest_uses_replay_t
     (plan_root / "2025-01-02").mkdir(parents=True, exist_ok=True)
     (plan_root / "2025-01-03").mkdir(parents=True, exist_ok=True)
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -386,7 +398,7 @@ def test_generate_paper_trading_last_report_official_replay_ingest_uses_replay_t
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
     events = ledger.load_events()
     assert len(events) == 1
-    payload = events[0]["payload"]
+    payload = _dict_value(events[0], "payload")
     assert payload["symbol"] == "AAA"
     assert payload["quantity"] == 100.0
     assert payload["price"] == 10.0
@@ -397,7 +409,7 @@ def test_generate_paper_trading_last_report_official_replay_ingest_uses_replay_t
 
 def test_generate_paper_trading_last_report_official_replay_ingest_respects_executed_sell_quantity(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -414,7 +426,7 @@ def test_generate_paper_trading_last_report_official_replay_ingest_respects_exec
         encoding="utf-8",
     )
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -493,7 +505,7 @@ def test_generate_paper_trading_last_report_official_replay_ingest_respects_exec
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=tmp_path / "runtime_data" / "accounting"))
     events = ledger.load_events()
     assert len(events) == 1
-    payload = events[0]["payload"]
+    payload = _dict_value(events[0], "payload")
     assert payload["symbol"] == "AAA"
     assert payload["side"] == "buy"
     assert payload["quantity"] == 100.0
@@ -604,7 +616,8 @@ def test_official_paper_fill_ingest_blocks_conflicting_replay_slot(tmp_path: Pat
     assert guard.get("blocked_count") == 1
     events = AccountLedger(paths=ledger_paths).load_events()
     assert len(events) == 1
-    assert events[0]["payload"]["quantity"] == 100.0
+    payload = _dict_value(events[0], "payload")
+    assert payload["quantity"] == 100.0
 
 
 def test_official_paper_fill_ingest_blocks_oversell_against_ledger_position(tmp_path: Path) -> None:
@@ -674,14 +687,18 @@ def test_official_paper_fill_ingest_blocks_oversell_against_ledger_position(tmp_
     guard = _dict_value(second, "seat_position_guard")
     assert guard.get("blocked_count") == 1
     preview = guard.get("blocked_preview")
-    assert isinstance(preview, list)
-    assert preview[0]["available_before_sell"] == 100.0
+    preview_row = _dict_rows(preview)[0]
+    assert preview_row["available_before_sell"] == 100.0
     events = AccountLedger(paths=ledger_paths).load_events()
     assert len(events) == 1
-    assert events[0]["payload"]["side"] == "buy"
+    payload = _dict_value(events[0], "payload")
+    assert payload["side"] == "buy"
 
 
-def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(tmp_path: Path, monkeypatch) -> None:
+def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
     from zinfra.utils import offline_mode as offline_mode_mod
@@ -692,7 +709,7 @@ def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(tmp_p
     (plan_root / "2025-01-02").mkdir(parents=True, exist_ok=True)
     (plan_root / "2025-01-03").mkdir(parents=True, exist_ok=True)
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -739,7 +756,7 @@ def test_generate_paper_trading_last_report_skips_non_official_plan_ingest(tmp_p
 
 def test_generate_paper_trading_last_report_cold_starts_account_when_epoch_reset_window_has_one_day(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -749,7 +766,7 @@ def test_generate_paper_trading_last_report_cold_starts_account_when_epoch_reset
     plan_root = tmp_path / "reports" / "trader_plans"
     (plan_root / "2026-04-17").mkdir(parents=True, exist_ok=True)
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2026, 4, 17)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2026, 4, 17)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2026-04-17"]))
     monkeypatch.setattr(
         svc,
@@ -784,7 +801,7 @@ def test_generate_paper_trading_last_report_cold_starts_account_when_epoch_reset
         },
     )
 
-    def _fail_if_backtest_called(*_args, **_kwargs):
+    def _fail_if_backtest_called(*_args: object, **_kwargs: object) -> NoReturn:
         raise AssertionError("single-day reset window must not call replay backtest")
 
     monkeypatch.setattr(svc, "_run_backtest_via_unified", _fail_if_backtest_called)
@@ -803,15 +820,18 @@ def test_generate_paper_trading_last_report_cold_starts_account_when_epoch_reset
     assert out["reasons"] == []
     assert out["window_start"] == "2026-04-17"
     assert out["window_end"] == "2026-04-17"
-    assert out["epoch"]["epoch_id"] == "trading_reset_20260419_091327"
+    epoch = _dict_value(out, "epoch")
+    assert epoch["epoch_id"] == "trading_reset_20260419_091327"
     assert out["plan_days_expected"] == 1
     assert out["plan_days_present"] == 1
     assert out["plan_coverage_ratio"] == 1.0
     assert out["universe_size"] == 2
-    assert out["result"]["metrics"]["reason"] == "new_formal_epoch_initial_state"
-    assert out["result"]["account_source"] == "account_epoch_initial_state"
-    assert out["result"]["replay_available"] is False
-    assert out["result"]["portfolio_history"] == [
+    result = _dict_value(out, "result")
+    metrics = _dict_value(result, "metrics")
+    assert metrics["reason"] == "new_formal_epoch_initial_state"
+    assert result["account_source"] == "account_epoch_initial_state"
+    assert result["replay_available"] is False
+    assert result["portfolio_history"] == [
         {
             "date": "2026-04-17",
             "cash": 100000.0,

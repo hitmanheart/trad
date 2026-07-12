@@ -9,9 +9,11 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import get_type_hints
 
 import pandas as pd
+import pytest
 
 from zservices.training.held_action_shadow_shared import (
     apply_formal_action_hint_target_shaping,
@@ -21,6 +23,7 @@ from zservices.training.held_action_shadow_shared import (
     runtime_relative,
 )
 from zservices.training.held_action_shadow_training_service import (
+    HeldActionTrainingSampleRow,
     _build_success_shadow_metadata,
     _collect_training_rows,
     _resolve_previous_shadow_metadata,
@@ -33,7 +36,36 @@ from zservices.training.held_action_shadow_training_service import (
 )
 
 
-def _fake_report(as_of_date: str, trader_type: str, symbol: str, action_hint: str) -> dict:
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    result: dict[str, object] = {}
+    for key, item in value.items():
+        assert isinstance(key, str)
+        result[key] = item
+    return result
+
+
+def _require_mapping_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_mapping(item) for item in value]
+
+
+def _require_string(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
+def _fake_report(as_of_date: str, trader_type: str, symbol: str, action_hint: str) -> dict[str, object]:
     return {
         "status": "ok",
         "per_trader": {
@@ -96,6 +128,12 @@ def _fake_report(as_of_date: str, trader_type: str, symbol: str, action_hint: st
     }
 
 
+def _fake_report_trader_payload(as_of_date: str, trader_type: str, symbol: str, action_hint: str) -> dict[str, object]:
+    report = _fake_report(as_of_date, trader_type, symbol, action_hint)
+    per_trader = _require_mapping(report["per_trader"])
+    return _require_mapping(per_trader[trader_type])
+
+
 def test_held_action_shadow_metadata_contract_is_typed() -> None:
     build_hints = get_type_hints(_build_success_shadow_metadata)
     load_hints = get_type_hints(load_previous_training_summary)
@@ -122,12 +160,16 @@ def test_held_action_shadow_readiness_contracts_are_typed() -> None:
     successor_hints = get_type_hints(_summarise_learning_intent_successor_candidate_readiness)
     independent_hints = get_type_hints(_summarise_learning_intent_independent_producer_shadow_readiness)
 
-    rows = [
+    report = _require_mapping(_fake_report("2026-03-01", "trend", "600001.SH", "keep"))
+    per_trader = _require_mapping(report["per_trader"])
+    trend_payload = _require_mapping(per_trader["trend"])
+    trend_actions = _require_mapping_rows(trend_payload["actions"])
+    rows: list[HeldActionTrainingSampleRow] = [
         {
+            "reports_root": "runtime_data/reports",
+            "as_of_date": "2026-03-01",
             "trader_type": "trend",
-            "action_row": _fake_report("2026-03-01", "trend", "600001.SH", "keep")["per_trader"]["trend"][
-                "actions"
-            ][0],
+            "action_row": trend_actions[0],
         }
     ]
 
@@ -144,7 +186,9 @@ def test_held_action_shadow_readiness_contracts_are_typed() -> None:
     assert independent["release_allowed_now"] is False
 
 
-def test_train_held_action_shadow_supervised_trains_models_and_writes_manifest(tmp_path, monkeypatch) -> None:
+def test_train_held_action_shadow_supervised_trains_models_and_writes_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -153,20 +197,20 @@ def test_train_held_action_shadow_supervised_trains_models_and_writes_manifest(t
     for day in range(1, 31):
         (reports_root / f"2026-03-{day:02d}").mkdir(parents=True, exist_ok=True)
 
-    def _fake_generate(**kwargs):  # noqa: ANN003
+    def _fake_generate(**kwargs: object) -> dict[str, object]:
         assert kwargs["evidence_mode"] == "diagnostic"
-        as_of_date = str(kwargs["as_of_date"])
+        as_of_date = _require_string(kwargs["as_of_date"])
         if int(as_of_date[-2:]) % 2 == 0:
             return {
                 "per_trader": {
-                    "trend": _fake_report(as_of_date, "trend", f"600{as_of_date[-2:]}.SH", "keep")["per_trader"]["trend"],
-                    "explorer": _fake_report(as_of_date, "explorer", f"300{as_of_date[-2:]}.SZ", "exit")["per_trader"]["explorer"],
+                    "trend": _fake_report_trader_payload(as_of_date, "trend", f"600{as_of_date[-2:]}.SH", "keep"),
+                    "explorer": _fake_report_trader_payload(as_of_date, "explorer", f"300{as_of_date[-2:]}.SZ", "exit"),
                 }
             }
         return {
             "per_trader": {
-                "trend": _fake_report(as_of_date, "trend", f"600{as_of_date[-2:]}.SH", "reduce")["per_trader"]["trend"],
-                "explorer": _fake_report(as_of_date, "explorer", f"300{as_of_date[-2:]}.SZ", "keep")["per_trader"]["explorer"],
+                "trend": _fake_report_trader_payload(as_of_date, "trend", f"600{as_of_date[-2:]}.SH", "reduce"),
+                "explorer": _fake_report_trader_payload(as_of_date, "explorer", f"300{as_of_date[-2:]}.SZ", "keep"),
             }
         }
 
@@ -200,22 +244,25 @@ def test_train_held_action_shadow_supervised_trains_models_and_writes_manifest(t
 
     assert result["success"] is True
     assert result["status"] == "supervised_shadow_trained"
-    meta = result["resolved_shadow_metadata"]
+    meta = _require_mapping(result["resolved_shadow_metadata"])
     assert meta["held_action_source_mode"] == "supervised_shadow"
     assert meta["held_action_shadow_version_id"] == "supervised_shadow::held_shadow_job_demo"
-    artifact_path = runtime_dir / meta["held_action_shadow_artifact_path"].replace("runtime_data/", "", 1)
+    artifact_path = runtime_dir / _require_string(meta["held_action_shadow_artifact_path"]).replace("runtime_data/", "", 1)
     assert artifact_path.exists()
-    artifact_payload = json.loads(artifact_path.read_text(encoding="utf-8"))
+    artifact_payload = _require_mapping(json.loads(artifact_path.read_text(encoding="utf-8")))
     assert artifact_payload["label_version"] == "held_action_shadow_label_hold_quality_v3"
-    readiness = result["sample_stats"]["strength_explanation_contract_readiness"]
+    sample_stats = _require_mapping(result["sample_stats"])
+    readiness = _require_mapping(sample_stats["strength_explanation_contract_readiness"])
     assert readiness["status"] == "owner_source_contract_read_ready"
     assert readiness["owner_source_ready_count"] == readiness["sample_count"]
     assert readiness["old_strength_values_still_required"] is True
     assert readiness["feature_cols_or_labels_changed"] is False
-    assert artifact_payload["sample_stats"]["strength_explanation_contract_readiness"]["status"] == (
+    artifact_sample_stats = _require_mapping(artifact_payload["sample_stats"])
+    artifact_strength_readiness = _require_mapping(artifact_sample_stats["strength_explanation_contract_readiness"])
+    assert artifact_strength_readiness["status"] == (
         "owner_source_contract_read_ready"
     )
-    intent_readiness = result["sample_stats"]["learning_intent_successor_candidate_readiness"]
+    intent_readiness = _require_mapping(sample_stats["learning_intent_successor_candidate_readiness"])
     assert intent_readiness["status"] == "readonly_candidate_read_ready"
     assert intent_readiness["consumer"] == "held_action_shadow_training_samples"
     assert intent_readiness["readonly_candidate_readable_count"] == intent_readiness["sample_count"]
@@ -224,10 +271,11 @@ def test_train_held_action_shadow_supervised_trains_models_and_writes_manifest(t
     assert intent_readiness["old_rl_intent_fields_still_required"] is True
     assert intent_readiness["feature_cols_or_labels_changed"] is False
     assert intent_readiness["reward_observation_action_space_training_label_changed"] is False
-    assert artifact_payload["sample_stats"]["learning_intent_successor_candidate_readiness"]["status"] == (
+    artifact_intent_readiness = _require_mapping(artifact_sample_stats["learning_intent_successor_candidate_readiness"])
+    assert artifact_intent_readiness["status"] == (
         "readonly_candidate_read_ready"
     )
-    independent_readiness = result["sample_stats"]["learning_intent_independent_producer_shadow_readiness"]
+    independent_readiness = _require_mapping(sample_stats["learning_intent_independent_producer_shadow_readiness"])
     assert independent_readiness["status"] == "independent_shadow_read_ready"
     assert independent_readiness["consumer"] == "held_action_shadow_training_samples"
     assert independent_readiness["independent_shadow_readable_count"] == independent_readiness["sample_count"]
@@ -237,15 +285,21 @@ def test_train_held_action_shadow_supervised_trains_models_and_writes_manifest(t
     assert independent_readiness["old_rl_intent_fields_still_required"] is True
     assert independent_readiness["feature_cols_or_labels_changed"] is False
     assert independent_readiness["reward_observation_action_space_training_label_changed"] is False
-    assert artifact_payload["sample_stats"]["learning_intent_independent_producer_shadow_readiness"]["status"] == (
+    artifact_independent_readiness = _require_mapping(
+        artifact_sample_stats["learning_intent_independent_producer_shadow_readiness"]
+    )
+    assert artifact_independent_readiness["status"] == (
         "independent_shadow_read_ready"
     )
-    assert any(item["trader_type"] == "trend" and item["success"] for item in result["models"])
-    assert any(item["trader_type"] == "explorer" and item["success"] for item in result["models"])
+    models = _require_mapping_rows(result["models"])
+    assert any(item["trader_type"] == "trend" and item["success"] for item in models)
+    assert any(item["trader_type"] == "explorer" and item["success"] for item in models)
     assert (runtime_dir / "tmp" / "held_action_shadow_training_last.json").exists()
 
 
-def test_train_held_action_shadow_supervised_unifies_four_traders_with_readiness(tmp_path, monkeypatch) -> None:
+def test_train_held_action_shadow_supervised_unifies_four_traders_with_readiness(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -254,13 +308,13 @@ def test_train_held_action_shadow_supervised_unifies_four_traders_with_readiness
     for day in range(1, 21):
         (reports_root / f"2026-03-{day:02d}").mkdir(parents=True, exist_ok=True)
 
-    def _fake_generate(**kwargs):  # noqa: ANN003
+    def _fake_generate(**kwargs: object) -> dict[str, object]:
         assert kwargs["evidence_mode"] == "diagnostic"
-        as_of_date = str(kwargs["as_of_date"])
+        as_of_date = _require_string(kwargs["as_of_date"])
         return {
             "per_trader": {
-                "trend": _fake_report(as_of_date, "trend", f"600{as_of_date[-2:]}.SH", "keep")["per_trader"]["trend"],
-                "explorer": _fake_report(as_of_date, "explorer", f"300{as_of_date[-2:]}.SZ", "exit")["per_trader"]["explorer"],
+                "trend": _fake_report_trader_payload(as_of_date, "trend", f"600{as_of_date[-2:]}.SH", "keep"),
+                "explorer": _fake_report_trader_payload(as_of_date, "explorer", f"300{as_of_date[-2:]}.SZ", "exit"),
                 "stable": {"actions": []},
                 "opportunistic": {"actions": []},
             }
@@ -293,18 +347,22 @@ def test_train_held_action_shadow_supervised_unifies_four_traders_with_readiness
     )
 
     assert result["success"] is True
-    readiness = result["model_readiness_by_trader"]
+    readiness = _require_mapping(result["model_readiness_by_trader"])
     assert readiness["trend"] == "trained"
     assert readiness["explorer"] == "trained"
     assert readiness["stable"] == "insufficient_samples"
     assert readiness["opportunistic"] == "insufficient_samples"
-    artifact_path = runtime_dir / result["resolved_shadow_metadata"]["held_action_shadow_artifact_path"].replace("runtime_data/", "", 1)
-    artifact_payload = json.loads(artifact_path.read_text(encoding="utf-8"))
-    assert artifact_payload["model_readiness_by_trader"]["stable"] == "insufficient_samples"
-    assert artifact_payload["model_readiness_by_trader"]["trend"] == "trained"
+    metadata = _require_mapping(result["resolved_shadow_metadata"])
+    artifact_path = runtime_dir / _require_string(metadata["held_action_shadow_artifact_path"]).replace("runtime_data/", "", 1)
+    artifact_payload = _require_mapping(json.loads(artifact_path.read_text(encoding="utf-8")))
+    artifact_readiness = _require_mapping(artifact_payload["model_readiness_by_trader"])
+    assert artifact_readiness["stable"] == "insufficient_samples"
+    assert artifact_readiness["trend"] == "trained"
 
 
-def test_train_held_action_shadow_supervised_keeps_previous_metadata_on_failure(tmp_path, monkeypatch) -> None:
+def test_train_held_action_shadow_supervised_keeps_previous_metadata_on_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -334,7 +392,7 @@ def test_train_held_action_shadow_supervised_keeps_previous_metadata_on_failure(
 
     assert result["success"] is False
     assert result["status"] == "stale_previous_version_kept"
-    meta = result["resolved_shadow_metadata"]
+    meta = _require_mapping(result["resolved_shadow_metadata"])
     assert meta["held_action_shadow_version_id"] == "supervised_shadow::prev_held"
 
 
@@ -426,7 +484,8 @@ def test_trend_held_action_shadow_label_penalizes_frontloaded_drawdown_more_than
 
     assert frontloaded_score < 0.5
     assert smooth_score > frontloaded_score
-    assert frontloaded_meta["label_horizons"]["mode"] == "trend_hold_quality_frontloaded_risk_v2"
+    frontloaded_horizons = _require_mapping(frontloaded_meta["label_horizons"])
+    assert frontloaded_horizons["mode"] == "trend_hold_quality_frontloaded_risk_v2"
 
 
 def test_stable_held_action_shadow_label_prefers_mid_term_compounding_over_short_bounce() -> None:
@@ -516,10 +575,13 @@ def test_stable_held_action_shadow_label_prefers_mid_term_compounding_over_short
     compounding_score, _compounding_meta = compounding_label
 
     assert compounding_score > short_bounce_score
-    assert short_bounce_meta["label_horizons"]["mode"] == "stable_compounding_exit_protection_v1"
+    short_bounce_horizons = _require_mapping(short_bounce_meta["label_horizons"])
+    assert short_bounce_horizons["mode"] == "stable_compounding_exit_protection_v1"
 
 
-def test_train_held_action_shadow_supervised_uses_formal_plan_action_hint_for_trend_weights(tmp_path, monkeypatch) -> None:
+def test_train_held_action_shadow_supervised_uses_formal_plan_action_hint_for_trend_weights(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -528,13 +590,14 @@ def test_train_held_action_shadow_supervised_uses_formal_plan_action_hint_for_tr
     for day in range(1, 5):
         (reports_root / f"2026-03-0{day}").mkdir(parents=True, exist_ok=True)
 
-    def _fake_generate(**kwargs):  # noqa: ANN003
+    def _fake_generate(**kwargs: object) -> dict[str, object]:
+        as_of_date = _require_string(kwargs["as_of_date"])
         return {
             "per_trader": {
                 "trend": {
                     "actions": [
                         {
-                            "symbol": f"600{kwargs['as_of_date'][-2:]}.SH",
+                            "symbol": f"600{as_of_date[-2:]}.SH",
                             "action_hint": "keep",
                             "formal_plan_action_hint": "exit",
                             "confidence_0_1": 0.7,
@@ -565,7 +628,9 @@ def test_train_held_action_shadow_supervised_uses_formal_plan_action_hint_for_tr
             index=pd.date_range("2026-01-01", periods=80, freq="B"),
         ),
     )
-    def _fake_compute_held_action_sample_weight(*, trader_type, action_hint, label_score_0_1):  # noqa: ANN001, ANN202
+    def _fake_compute_held_action_sample_weight(
+        *, trader_type: str, action_hint: str, label_score_0_1: float | None
+    ) -> tuple[float, dict[str, object]]:
         del trader_type, label_score_0_1
         captured_action_hints.append(str(action_hint))
         return 1.0, {"policy": "test", "action_hint": action_hint}
@@ -591,13 +656,15 @@ def test_train_held_action_shadow_supervised_uses_formal_plan_action_hint_for_tr
     assert captured_action_hints.count("exit") >= 3
 
 
-def test_runtime_relative_preserves_nested_runtime_test_root(tmp_path) -> None:
+def test_runtime_relative_preserves_nested_runtime_test_root(tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime_data" / "test" / "demo_run"
     artifact_path = runtime_dir / "held_action_shadow_supervised" / "demo_manifest.json"
     assert runtime_relative(artifact_path, runtime_dir=runtime_dir) == "runtime_data/test/demo_run/held_action_shadow_supervised/demo_manifest.json"
 
 
-def test_train_held_action_shadow_supervised_uses_extended_forward_window_for_stable_labels(tmp_path, monkeypatch) -> None:
+def test_train_held_action_shadow_supervised_uses_extended_forward_window_for_stable_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -606,13 +673,14 @@ def test_train_held_action_shadow_supervised_uses_extended_forward_window_for_st
     for day in range(1, 5):
         (reports_root / f"2026-03-0{day}").mkdir(parents=True, exist_ok=True)
 
-    def _fake_generate(**kwargs):  # noqa: ANN003
+    def _fake_generate(**kwargs: object) -> dict[str, object]:
+        as_of_date = _require_string(kwargs["as_of_date"])
         return {
             "per_trader": {
                 "stable": {
                     "actions": [
                         {
-                            "symbol": f"600{kwargs['as_of_date'][-2:]}.SH",
+                            "symbol": f"600{as_of_date[-2:]}.SH",
                             "action_hint": "keep",
                             "formal_plan_action_hint": "exit",
                             "confidence_0_1": 0.55,
@@ -637,8 +705,8 @@ def test_train_held_action_shadow_supervised_uses_extended_forward_window_for_st
         _fake_generate,
     )
 
-    def _fake_load_ohlcv_df_for_shadow(**kwargs):  # noqa: ANN003
-        captured_forward_days.append(int(kwargs.get("forward_days") or 0))
+    def _fake_load_ohlcv_df_for_shadow(**kwargs: object) -> pd.DataFrame:
+        captured_forward_days.append(_require_int(kwargs.get("forward_days", 0)))
         return pd.DataFrame(
             {
                 "close": [10.0 + 0.01 * i for i in range(120)],
@@ -686,7 +754,7 @@ def test_apply_formal_action_hint_target_shaping_only_applies_to_trend_weak_exit
     assert shaped_score <= 0.22
     assert shaped_score < 0.74
     assert diag["applied"] is True
-    assert diag["weight_multiplier"] > 1.0
+    assert _require_float(diag["weight_multiplier"]) > 1.0
     assert diag["reason"] == "trend_formal_exit_conflict_targeted_v1"
 
 
@@ -706,7 +774,7 @@ def test_apply_formal_action_hint_target_shaping_applies_to_stable_medium_term_e
     assert shaped_score <= 0.30
     assert shaped_score < 0.72
     assert diag["applied"] is True
-    assert diag["weight_multiplier"] > 1.0
+    assert _require_float(diag["weight_multiplier"]) > 1.0
     assert diag["reason"] == "stable_exit_protection_semantics_v1"
     assert diag["weakness_mode"] == "mid_term_compounding_10d_20d"
 
@@ -843,7 +911,10 @@ def test_build_held_action_feature_row_exposes_stable_exit_protection_features()
     )
 
     assert features is not None
-    feature_cols = default_feature_cols_for_trader("stable", [features])
+    feature_row: dict[str, object] = {}
+    for key, value in features.items():
+        feature_row[key] = value
+    feature_cols = default_feature_cols_for_trader("stable", [feature_row])
     assert "close_vs_ma20" in feature_cols
     assert "return_60d" in feature_cols
     assert "pullback_from_60d_high" in feature_cols
@@ -854,7 +925,9 @@ def test_build_held_action_feature_row_exposes_stable_exit_protection_features()
     assert features["pullback_from_60d_high"] < 0.0
 
 
-def test_train_held_action_shadow_supervised_records_trend_formal_hint_target_shaping_summary(tmp_path, monkeypatch) -> None:
+def test_train_held_action_shadow_supervised_records_trend_formal_hint_target_shaping_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -863,13 +936,14 @@ def test_train_held_action_shadow_supervised_records_trend_formal_hint_target_sh
     for day in range(1, 5):
         (reports_root / f"2026-03-0{day}").mkdir(parents=True, exist_ok=True)
 
-    def _fake_generate(**kwargs):  # noqa: ANN003
+    def _fake_generate(**kwargs: object) -> dict[str, object]:
+        as_of_date = _require_string(kwargs["as_of_date"])
         return {
             "per_trader": {
                 "trend": {
                     "actions": [
                         {
-                            "symbol": f"600{kwargs['as_of_date'][-2:]}.SH",
+                            "symbol": f"600{as_of_date[-2:]}.SH",
                             "action_hint": "keep",
                             "formal_plan_action_hint": "exit",
                             "confidence_0_1": 0.7,
@@ -949,14 +1023,17 @@ def test_train_held_action_shadow_supervised_records_trend_formal_hint_target_sh
     )
 
     assert result["success"] is True
-    trend_model = next(item for item in result["models"] if item["trader_type"] == "trend")
-    summary = trend_model["formal_hint_target_shaping_summary"]
-    assert summary["applied_count"] >= 1
-    assert summary["exit_applied_count"] >= 1
-    assert summary["max_weight_multiplier"] > 1.0
+    models = _require_mapping_rows(result["models"])
+    trend_model = next(item for item in models if item["trader_type"] == "trend")
+    summary = _require_mapping(trend_model["formal_hint_target_shaping_summary"])
+    assert _require_int(summary["applied_count"]) >= 1
+    assert _require_int(summary["exit_applied_count"]) >= 1
+    assert _require_float(summary["max_weight_multiplier"]) > 1.0
 
 
-def test_train_held_action_shadow_supervised_records_stable_formal_hint_target_shaping_summary(tmp_path, monkeypatch) -> None:
+def test_train_held_action_shadow_supervised_records_stable_formal_hint_target_shaping_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -965,13 +1042,14 @@ def test_train_held_action_shadow_supervised_records_stable_formal_hint_target_s
     for day in range(1, 5):
         (reports_root / f"2026-03-0{day}").mkdir(parents=True, exist_ok=True)
 
-    def _fake_generate(**kwargs):  # noqa: ANN003
+    def _fake_generate(**kwargs: object) -> dict[str, object]:
+        as_of_date = _require_string(kwargs["as_of_date"])
         return {
             "per_trader": {
                 "stable": {
                     "actions": [
                         {
-                            "symbol": f"600{kwargs['as_of_date'][-2:]}.SH",
+                            "symbol": f"600{as_of_date[-2:]}.SH",
                             "action_hint": "keep",
                             "formal_plan_action_hint": "exit",
                             "confidence_0_1": 0.55,
@@ -1048,14 +1126,17 @@ def test_train_held_action_shadow_supervised_records_stable_formal_hint_target_s
     )
 
     assert result["success"] is True
-    stable_model = next(item for item in result["models"] if item["trader_type"] == "stable")
-    summary = stable_model["formal_hint_target_shaping_summary"]
-    assert summary["applied_count"] >= 1
-    assert summary["exit_applied_count"] >= 1
-    assert summary["max_weight_multiplier"] > 1.0
+    models = _require_mapping_rows(result["models"])
+    stable_model = next(item for item in models if item["trader_type"] == "stable")
+    summary = _require_mapping(stable_model["formal_hint_target_shaping_summary"])
+    assert _require_int(summary["applied_count"]) >= 1
+    assert _require_int(summary["exit_applied_count"]) >= 1
+    assert _require_float(summary["max_weight_multiplier"]) > 1.0
 
 
-def test_train_held_action_shadow_supervised_prune_keeps_previous_successful_artifact(tmp_path, monkeypatch) -> None:
+def test_train_held_action_shadow_supervised_prune_keeps_previous_successful_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     model_dir = tmp_path / "models"
     reports_root = tmp_path / "reports" / "trader_plans"
@@ -1103,13 +1184,14 @@ def test_train_held_action_shadow_supervised_prune_keeps_previous_successful_art
         encoding="utf-8",
     )
 
-    def _fake_generate(**kwargs):  # noqa: ANN003
+    def _fake_generate(**kwargs: object) -> dict[str, object]:
+        as_of_date = _require_string(kwargs["as_of_date"])
         return {
             "per_trader": {
                 "trend": {
                     "actions": [
                         {
-                            "symbol": f"600{kwargs['as_of_date'][-2:]}.SH",
+                            "symbol": f"600{as_of_date[-2:]}.SH",
                             "action_hint": "exit",
                             "formal_plan_action_hint": "exit",
                             "confidence_0_1": 0.7,
@@ -1164,7 +1246,7 @@ def test_train_held_action_shadow_supervised_prune_keeps_previous_successful_art
     assert previous_model_path.exists()
 
 
-def test_discover_default_reports_roots_includes_production_aligned_replay_plan_root(tmp_path) -> None:
+def test_discover_default_reports_roots_includes_production_aligned_replay_plan_root(tmp_path: Path) -> None:
     repo_root = tmp_path / "repo"
     runtime_dir = repo_root / "runtime_data"
     official = repo_root / "reports" / "trader_plans"

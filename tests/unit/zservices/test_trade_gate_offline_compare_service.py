@@ -9,13 +9,52 @@ Guarantees:
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 import pandas as pd
+import pytest
+
+from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
+
+
+class _EvaluationConfig(Protocol):
+    evaluator_type: EvaluatorType
+    evaluation_mode: EvaluationMode
+    symbol: str | None
+    start_date: str | None
+    end_date: str | None
+
+
+class _EvaluationRequest(Protocol):
+    config: _EvaluationConfig
+
+
+@dataclass(frozen=True)
+class _FakeCalendarResult:
+    trading_days: list[str]
+    source: str
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_mapping_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_mapping(item) for item in value]
+
+
+def _require_number(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
 
 
 class _FakeEngine:
-    def evaluate(self, req):  # noqa: ANN001
+    def evaluate(self, req: _EvaluationRequest) -> object:
         # Minimal EvaluationResponse payload for compute_basic_metrics() and raw facts extraction.
         from share.contracts.evaluation_contracts import EvaluationResponse, EvaluationResult
         from share.contracts.unified_evaluator_schema import PerformanceMetrics
@@ -56,7 +95,7 @@ class _FakeEngine:
 
 
 class _FakeCal:
-    def get_trading_days(self, *, start_date: str, end_date: str):  # noqa: ANN001
+    def get_trading_days(self, *, start_date: str, end_date: str) -> _FakeCalendarResult:
         _ = start_date
         # Deterministic "trading days" list ending at end_date.
         days = [
@@ -74,7 +113,7 @@ class _FakeCal:
         ]
         if end_date not in days:
             days.append(str(end_date))
-        return type("CalResult", (), {"trading_days": days, "source": "fake"})()
+        return _FakeCalendarResult(trading_days=days, source="fake")
 
 
 def _write_post_signal_history(tmp: Path, *, as_of: str, wid: str, csv_path: str) -> Path:
@@ -120,7 +159,10 @@ def _write_pre_exec_history(tmp: Path, *, as_of: str, wid: str) -> Path:
     return out
 
 
-def test_trade_gate_offline_compare_uses_exact_workflow_join_only(tmp_path, monkeypatch) -> None:
+def test_trade_gate_offline_compare_uses_exact_workflow_join_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import trade_gate_offline_compare_service as m
 
     # Patch output locations into tmp.
@@ -166,20 +208,23 @@ def test_trade_gate_offline_compare_uses_exact_workflow_join_only(tmp_path, monk
 
     assert Path(m.OUT_LAST).exists()
 
-    assert report.get("inputs", {}).get("joined_days")
-    joined = report["inputs"]["joined_days"][0]
+    inputs = _require_mapping(report["inputs"])
+    joined_days = _require_mapping_rows(inputs["joined_days"])
+    assert joined_days
+    joined = joined_days[0]
     assert joined.get("join_mode") == "exact"
     assert joined.get("post_workflow_id") is None
 
-    ew = report.get("evaluation_window") or {}
+    ew = _require_mapping(report["evaluation_window"])
     assert ew.get("end_date") == as_of
-    assert (ew.get("meta") or {}).get("adjusted") is True
+    assert _require_mapping(ew["meta"]).get("adjusted") is True
 
     # Convergence-2: evidence metrics must prefer PerformanceMetrics over portfolio re-derivation.
-    base_metrics = (report.get("baseline") or {}).get("metrics") or {}
-    assert abs(float(base_metrics.get("total_return") or 0.0) - 0.01) < 1e-12
-    assert (report.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
+    baseline = _require_mapping(report["baseline"])
+    base_metrics = _require_mapping(baseline["metrics"])
+    assert abs(_require_number(base_metrics["total_return"]) - 0.01) < 1e-12
+    usage_contract = _require_mapping(report["usage_contract"])
+    assert usage_contract.get("result_usage_scope") == "historical_attribution_only"
     assert (
-        (report.get("usage_contract") or {}).get("current_promote_guidance")
-        == "not_valid_for_current_promote_without_formal_current_pair"
+        usage_contract.get("current_promote_guidance") == "not_valid_for_current_promote_without_formal_current_pair"
     )

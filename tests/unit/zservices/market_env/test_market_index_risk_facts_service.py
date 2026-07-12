@@ -9,12 +9,24 @@ import time
 from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
+
 from zservices.market_env.market_index_risk_facts_service import (
     _clear_market_index_risk_facts_caches,
     _load_index_daily_rows,
     _load_index_minute_30m_rows,
     build_market_index_risk_facts,
 )
+
+
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
+def _require_json_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
 
 
 def _write_index_csv(
@@ -53,7 +65,10 @@ def _write_index_minute_30m_csv(
     (root / f"{symbol}_minute_30m.csv").write_text("\n".join(lines), encoding="utf-8")
 
 
-def test_load_index_daily_rows_reuses_cache_without_reopening_file(tmp_path: Path, monkeypatch) -> None:
+def test_load_index_daily_rows_reuses_cache_without_reopening_file(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root = tmp_path / "index" / "daily"
     _clear_market_index_risk_facts_caches()
     _write_index_csv(root, "399006.SZ", [2000.0 + idx * 10.0 for idx in range(80)])
@@ -63,10 +78,24 @@ def test_load_index_daily_rows_reuses_cache_without_reopening_file(tmp_path: Pat
     path_cls = type(target_path)
     original_open = path_cls.open
 
-    def _guard_open(self, *args, **kwargs):  # noqa: ANN001, ANN202
+    def _guard_open(
+        self: Path,
+        mode: str = "r",
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> object:
         if Path(self) == target_path:
             raise AssertionError("daily csv should have been served from cache")
-        return original_open(self, *args, **kwargs)
+        return original_open(
+            self,
+            mode=mode,
+            buffering=buffering,
+            encoding=encoding,
+            errors=errors,
+            newline=newline,
+        )
 
     monkeypatch.setattr(path_cls, "open", _guard_open)
     rows_second, diag_second = _load_index_daily_rows("399006.SZ", index_daily_dir=root)
@@ -97,16 +126,19 @@ def test_build_market_index_risk_facts_surfaces_strong_readonly_state(tmp_path: 
         _write_index_csv(root, symbol, closes)
 
     out = build_market_index_risk_facts(as_of_date="2026-04-15", index_daily_dir=root)
+    multi_index_read = _require_json_dict(out["multi_index_read"])
+    strong_confirmations = _require_json_dict(multi_index_read["strong_confirmations"])
+    risk_floor_read = _require_json_dict(out["risk_floor_read"])
 
     assert out["status"] == "ready"
     assert out["formal_consumers"] == []
     assert out["formal_latest_written"] is False
-    assert out["multi_index_read"]["bucket_4_state"] == "strong"
-    assert out["multi_index_read"]["risk_floor_state"] == "normal"
-    assert out["multi_index_read"]["cap_if_promoted"] == 0.30
-    assert out["multi_index_read"]["cap_policy"] == "strong_equals_normal_30pct_no_auto_boost"
-    assert out["multi_index_read"]["strong_confirmations"]["ret60_gt_5pct_count"] == 3
-    assert out["risk_floor_read"]["bucket"] == "normal"
+    assert multi_index_read["bucket_4_state"] == "strong"
+    assert multi_index_read["risk_floor_state"] == "normal"
+    assert multi_index_read["cap_if_promoted"] == 0.30
+    assert multi_index_read["cap_policy"] == "strong_equals_normal_30pct_no_auto_boost"
+    assert strong_confirmations["ret60_gt_5pct_count"] == 3
+    assert risk_floor_read["bucket"] == "normal"
     assert out["no_behavior_change"] is True
 
 
@@ -119,14 +151,16 @@ def test_build_market_index_risk_facts_keeps_position_sizing_compat_short_risk(t
 
     out = build_market_index_risk_facts(as_of_date="2026-03-30", index_daily_dir=root)
 
-    compat = out["risk_floor_read"]
+    compat = _require_json_dict(out["risk_floor_read"])
+    multi_index_read = _require_json_dict(out["multi_index_read"])
+    split_only_floor = _require_json_dict(multi_index_read["split_only_floor"])
     assert compat["bucket"] == "short_risk"
     assert compat["cap"] == 0.20
     assert compat["reason"] == "ret3_nonpositive_and_ret10_weak"
     assert compat["facts_only"] is True
-    assert out["multi_index_read"]["bucket_4_state"] == "short_risk"
-    assert out["multi_index_read"]["cap_if_promoted"] == 0.20
-    assert out["multi_index_read"]["split_only_floor"]["compat_bucket"] == "short_risk"
+    assert multi_index_read["bucket_4_state"] == "short_risk"
+    assert multi_index_read["cap_if_promoted"] == 0.20
+    assert split_only_floor["compat_bucket"] == "short_risk"
 
 
 def test_build_market_index_risk_facts_split_only_floor_prevents_risk_relax(tmp_path: Path) -> None:
@@ -139,12 +173,14 @@ def test_build_market_index_risk_facts_split_only_floor_prevents_risk_relax(tmp_
 
     out = build_market_index_risk_facts(as_of_date="2026-03-30", index_daily_dir=root)
 
-    assert out["risk_floor_read"]["bucket"] == "short_risk"
-    multi = out["multi_index_read"]
+    risk_floor_read = _require_json_dict(out["risk_floor_read"])
+    multi = _require_json_dict(out["multi_index_read"])
+    raw_multi = _require_json_dict(multi["raw_multi_index_read"])
+    assert risk_floor_read["bucket"] == "short_risk"
     assert multi["bucket_4_state"] == "short_risk"
     assert multi["cap_if_promoted"] == 0.20
     assert multi["reason"] == "position_sizing_compat_short_risk_preserved_split_only_floor"
-    assert (multi["raw_multi_index_read"] or {})["bucket_4_state"] != "short_risk"
+    assert raw_multi["bucket_4_state"] != "short_risk"
 
 
 def test_build_market_index_risk_facts_split_only_floor_does_not_tighten_compat_normal(tmp_path: Path) -> None:
@@ -157,9 +193,11 @@ def test_build_market_index_risk_facts_split_only_floor_does_not_tighten_compat_
 
     out = build_market_index_risk_facts(as_of_date="2026-04-15", index_daily_dir=root)
 
-    assert out["risk_floor_read"]["bucket"] == "normal"
-    multi = out["multi_index_read"]
-    assert (multi["raw_multi_index_read"] or {})["bucket_4_state"] == "short_risk"
+    risk_floor_read = _require_json_dict(out["risk_floor_read"])
+    multi = _require_json_dict(out["multi_index_read"])
+    raw_multi = _require_json_dict(multi["raw_multi_index_read"])
+    assert risk_floor_read["bucket"] == "normal"
+    assert raw_multi["bucket_4_state"] == "short_risk"
     assert multi["bucket_4_state"] == "normal"
     assert multi["cap_if_promoted"] == 0.30
     assert multi["reason"] == "compat_normal_preserved_multi_index_risk_readonly"
@@ -172,9 +210,13 @@ def test_build_market_index_risk_facts_degrades_without_required_indices(tmp_pat
     out = build_market_index_risk_facts(as_of_date="2026-03-30", index_daily_dir=root)
 
     assert out["status"] == "degraded"
-    assert out["multi_index_read"]["bucket_4_state"] == "unknown"
-    assert out["index_facts"]["000300.SH"]["status"] == "degraded"
-    assert out["risk_floor_read"]["bucket"] == "normal"
+    multi_index_read = _require_json_dict(out["multi_index_read"])
+    index_facts = _require_json_dict(out["index_facts"])
+    broad_index_facts = _require_json_dict(index_facts["000300.SH"])
+    risk_floor_read = _require_json_dict(out["risk_floor_read"])
+    assert multi_index_read["bucket_4_state"] == "unknown"
+    assert broad_index_facts["status"] == "degraded"
+    assert risk_floor_read["bucket"] == "normal"
 
 
 def test_build_market_index_risk_facts_adds_drawdown_volatility_and_amount_shadow_fields(tmp_path: Path) -> None:
@@ -186,19 +228,28 @@ def test_build_market_index_risk_facts_adds_drawdown_volatility_and_amount_shado
 
     out = build_market_index_risk_facts(as_of_date="2026-04-15", index_daily_dir=root)
 
-    facts = out["index_facts"]["399006.SZ"]
-    assert facts["drawdowns"]["drawdown_20d"] is not None
-    assert facts["drawdowns"]["drawdown_60d"] is not None
-    assert facts["volatility"]["volatility_20d"] is not None
-    assert facts["volatility"]["volatility_60d"] is not None
-    assert facts["amount"]["latest_amount"] == amounts[-1]
-    assert facts["amount"]["amount_percentile_20d"] == 1.0
-    assert facts["amount"]["amount_percentile_60d"] == 1.0
-    assert out["multi_index_read"]["avg_drawdowns"]["drawdown_20d"] is not None
-    assert out["multi_index_read"]["avg_volatility"]["volatility_20d"] is not None
-    assert out["multi_index_read"]["avg_amount_percentiles"]["amount_percentile_20d"] == 1.0
-    assert "amount.amount_percentile_60d" in out["shadow_fact_fields"]
-    assert out["multi_index_read"]["bucket_4_state"] in {"strong", "normal"}
+    index_facts = _require_json_dict(out["index_facts"])
+    facts = _require_json_dict(index_facts["399006.SZ"])
+    drawdowns = _require_json_dict(facts["drawdowns"])
+    volatility = _require_json_dict(facts["volatility"])
+    amount = _require_json_dict(facts["amount"])
+    multi_index_read = _require_json_dict(out["multi_index_read"])
+    avg_drawdowns = _require_json_dict(multi_index_read["avg_drawdowns"])
+    avg_volatility = _require_json_dict(multi_index_read["avg_volatility"])
+    avg_amount_percentiles = _require_json_dict(multi_index_read["avg_amount_percentiles"])
+    assert drawdowns["drawdown_20d"] is not None
+    assert drawdowns["drawdown_60d"] is not None
+    assert volatility["volatility_20d"] is not None
+    assert volatility["volatility_60d"] is not None
+    assert amount["latest_amount"] == amounts[-1]
+    assert amount["amount_percentile_20d"] == 1.0
+    assert amount["amount_percentile_60d"] == 1.0
+    assert avg_drawdowns["drawdown_20d"] is not None
+    assert avg_volatility["volatility_20d"] is not None
+    assert avg_amount_percentiles["amount_percentile_20d"] == 1.0
+    shadow_fact_fields = _require_json_list(out["shadow_fact_fields"])
+    assert "amount.amount_percentile_60d" in shadow_fact_fields
+    assert multi_index_read["bucket_4_state"] in {"strong", "normal"}
 
 
 def test_build_market_index_risk_facts_marks_index_minute_30m_retired_even_with_files(tmp_path: Path) -> None:
@@ -220,7 +271,7 @@ def test_build_market_index_risk_facts_marks_index_minute_30m_retired_even_with_
         index_minute_30m_dir=minute_root,
     )
 
-    minute_read = out["index_minute_30m_read"]
+    minute_read = _require_json_dict(out["index_minute_30m_read"])
     assert minute_read["status"] == "retired"
     assert minute_read["reason"] == "idx_mins_permission_unavailable_retired"
     assert minute_read["facts_only"] is True
@@ -229,9 +280,12 @@ def test_build_market_index_risk_facts_marks_index_minute_30m_retired_even_with_
     assert minute_read["ready_count"] == 0
     assert minute_read["required_count"] == 0
     assert minute_read["index_facts"] == {}
-    assert "index_minute_30m_read.session_facts.retired_continuous_fields" not in out["shadow_fact_fields"]
-    assert out["risk_floor_read"]["bucket"] == "normal"
-    assert out["multi_index_read"]["bucket_4_state"] == "strong"
+    shadow_fact_fields = _require_json_list(out["shadow_fact_fields"])
+    assert "index_minute_30m_read.session_facts.retired_continuous_fields" not in shadow_fact_fields
+    risk_floor_read = _require_json_dict(out["risk_floor_read"])
+    multi_index_read = _require_json_dict(out["multi_index_read"])
+    assert risk_floor_read["bucket"] == "normal"
+    assert multi_index_read["bucket_4_state"] == "strong"
 
 
 def test_build_market_index_risk_facts_keeps_index_minute_30m_retired_without_files(tmp_path: Path) -> None:
@@ -248,7 +302,7 @@ def test_build_market_index_risk_facts_keeps_index_minute_30m_retired_without_fi
     )
 
     assert out["status"] == "ready"
-    minute_read = out["index_minute_30m_read"]
+    minute_read = _require_json_dict(out["index_minute_30m_read"])
     assert minute_read["status"] == "retired"
     assert minute_read["reason"] == "idx_mins_permission_unavailable_retired"
     assert minute_read["ready_count"] == 0

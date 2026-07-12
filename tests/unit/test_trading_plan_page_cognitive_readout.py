@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -19,7 +18,18 @@ from zui.pages.trading_plan_page import (
 )
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -63,11 +73,15 @@ def test_build_view_plan_from_raw_plan_reads_cognitive_history_for_selected_date
         plan_path="reports/trader_plans/2026-03-03/trading_plan_final.json",
     )
 
-    assert out["active_experience_warnings"][0]["code"] == "low_conviction_or_no_valid_order"
-    assert out["strategy_quality"]["summary"]["primary_focus_code"] == "low_conviction_or_no_valid_order"
+    warnings = _require_object_rows(out["active_experience_warnings"])
+    assert warnings[0]["code"] == "low_conviction_or_no_valid_order"
+    strategy_quality = _require_object(out["strategy_quality"])
+    strategy_quality_summary = _require_object(strategy_quality["summary"])
+    assert strategy_quality_summary["primary_focus_code"] == "low_conviction_or_no_valid_order"
     assert out["review_memory_summary"] == {}
-    assert "review_memory_history" in str(out["_source"]["review_memory_path"])
-    assert "strategy_quality_history" in str(out["_source"]["strategy_quality_path"])
+    source = _require_object(out["_source"])
+    assert "review_memory_history" in str(source["review_memory_path"])
+    assert "strategy_quality_history" in str(source["strategy_quality_path"])
 
 
 def test_build_view_plan_from_raw_plan_uses_plan_metadata_generated_at(
@@ -208,10 +222,14 @@ def test_build_view_plan_from_raw_plan_falls_back_to_latest_snapshot_paths_when_
         plan_path="reports/trader_plans/2026-03-03/trading_plan_final.json",
     )
 
-    assert out["active_experience_warnings"][0]["code"] == "latest_only"
-    assert out["strategy_quality"]["summary"]["primary_focus_code"] == "latest_only"
-    assert str(out["_source"]["review_memory_path"]).endswith("review_memory_last.json")
-    assert str(out["_source"]["strategy_quality_path"]).endswith("strategy_quality_last.json")
+    warnings = _require_object_rows(out["active_experience_warnings"])
+    assert warnings[0]["code"] == "latest_only"
+    strategy_quality = _require_object(out["strategy_quality"])
+    strategy_quality_summary = _require_object(strategy_quality["summary"])
+    assert strategy_quality_summary["primary_focus_code"] == "latest_only"
+    source = _require_object(out["_source"])
+    assert str(source["review_memory_path"]).endswith("review_memory_last.json")
+    assert str(source["strategy_quality_path"]).endswith("strategy_quality_last.json")
 
 
 def test_build_opening_overview_readout_separates_assigned_signals_from_current_positions() -> None:

@@ -15,6 +15,12 @@ project_root = Path(__file__).parent.parent.parent
 sys.path.insert(0, str(project_root))
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
 class TestEvolutionEnhancementConfig:
     """进化增强配置测试类"""
 
@@ -40,7 +46,7 @@ class TestEvolutionEnhancementConfig:
         assert isinstance(viz_config["enabled"], bool)
 
         if "chart_config" in viz_config:
-            chart_config = viz_config["chart_config"]
+            chart_config = _require_object(viz_config["chart_config"])
             assert "default_height" in chart_config
             assert isinstance(chart_config["default_height"], int)
 
@@ -53,7 +59,7 @@ class TestEvolutionEnhancementConfig:
         assert isinstance(zoned_config["enabled"], bool)
 
         if "market_environment" in zoned_config:
-            market_env = zoned_config["market_environment"]
+            market_env = _require_object(zoned_config["market_environment"])
             assert "bull_market_threshold" in market_env
             assert "bear_market_threshold" in market_env
             assert isinstance(market_env["bull_market_threshold"], (int, float))
@@ -71,7 +77,7 @@ class TestEvolutionEnhancementConfig:
         assert param_config["enabled"] is False
 
         if "default_config" in param_config:
-            default_config = param_config["default_config"]
+            default_config = _require_object(param_config["default_config"])
             assert "population_size" in default_config
             assert "generations" in default_config
             assert isinstance(default_config["population_size"], int)
@@ -98,8 +104,9 @@ class TestEvolutionEnhancementConfig:
         # 验证每个节都有enabled字段
         for section_name, section_config in full_config.items():
             if isinstance(section_config, dict):
-                assert "enabled" in section_config, f"配置节{section_name} 缺少 enabled 字段"
-                assert isinstance(section_config["enabled"], bool), (
+                section = _require_object(section_config)
+                assert "enabled" in section, f"配置节{section_name} 缺少 enabled 字段"
+                assert isinstance(section["enabled"], bool), (
                     f"配置节{section_name} 的enabled 字段不是布尔类型"
                 )
 

@@ -14,6 +14,12 @@ from pathlib import Path
 import pytest
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
 def test_build_isolated_account_snapshots_from_portfolio_history_writes_history_and_last(tmp_path: Path) -> None:
     from zservices.trading.held_action_replay_sandbox_service import (
         build_isolated_account_snapshots_from_portfolio_history,
@@ -104,12 +110,15 @@ def test_build_isolated_account_snapshots_from_portfolio_history_rejects_default
         )
 
 
-def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, monkeypatch) -> None:
+def test_run_held_action_replay_sandbox_orchestrates_roundtrip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.trading.held_action_replay_sandbox_service as svc
 
-    calls: dict[str, list[dict]] = {"replay": [], "paper": [], "evidence": []}
+    calls: dict[str, list[dict[str, object]]] = {"replay": [], "paper": [], "evidence": []}
 
-    def _fake_replay(**kwargs):
+    def _fake_replay(**kwargs: object) -> dict[str, object]:
         calls["replay"].append(dict(kwargs))
         trace_id = str(kwargs.get("trace_id") or "")
         if trace_id.endswith("__round1"):
@@ -125,7 +134,7 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
             },
         }
 
-    def _fake_paper(**kwargs):
+    def _fake_paper(**kwargs: object) -> dict[str, object]:
         calls["paper"].append(dict(kwargs))
         return {
             "status": "ok",
@@ -183,7 +192,7 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
             },
         }
 
-    def _fake_evidence(**kwargs):
+    def _fake_evidence(**kwargs: object) -> dict[str, object]:
         calls["evidence"].append(dict(kwargs))
         output_root = Path(str(kwargs["output_root"]))
         return {
@@ -211,28 +220,35 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
 
     assert out["status"] == "ok"
     assert len(calls["replay"]) == 2
-    assert calls["replay"][0]["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
-    assert calls["replay"][1]["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
-    assert calls["replay"][0]["replay_mode"] == "historical_artifacts_only"
-    assert calls["replay"][0]["alignment_mode"] == "historical-baseline"
-    assert calls["replay"][1]["replay_mode"] == "rebuild_all_with_current_incumbents"
-    assert calls["replay"][1]["alignment_mode"] == "formal-current"
-    assert calls["replay"][1]["account_snapshot_root"].endswith("account_snapshot_history")
-    assert calls["replay"][1]["research_experiment_flags"] == {"opportunistic_research_candidate_a": False}
-    assert calls["paper"][0]["trader_type"] == "trend"
-    assert calls["paper"][0]["apply_epoch_reset"] is False
-    assert calls["evidence"][0]["reports_root_contexts"]
-    context = next(iter(calls["evidence"][0]["reports_root_contexts"].values()))
+    first_replay = _require_mapping(calls["replay"][0])
+    second_replay = _require_mapping(calls["replay"][1])
+    paper_call = _require_mapping(calls["paper"][0])
+    evidence_call = _require_mapping(calls["evidence"][0])
+    assert first_replay["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
+    assert second_replay["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
+    assert first_replay["replay_mode"] == "historical_artifacts_only"
+    assert first_replay["alignment_mode"] == "historical-baseline"
+    assert second_replay["replay_mode"] == "rebuild_all_with_current_incumbents"
+    assert second_replay["alignment_mode"] == "formal-current"
+    assert str(second_replay["account_snapshot_root"]).endswith("account_snapshot_history")
+    assert second_replay["research_experiment_flags"] == {"opportunistic_research_candidate_a": False}
+    assert paper_call["trader_type"] == "trend"
+    assert paper_call["apply_epoch_reset"] is False
+    reports_root_contexts = _require_mapping(evidence_call["reports_root_contexts"])
+    assert reports_root_contexts
+    context = _require_mapping(next(iter(reports_root_contexts.values())))
     assert context["source_lane"] == "replay"
     assert context["trace_id"] == "trace_demo"
-    assert out["paper_trading"]["trade_count"] == 1
-    assert out["paper_trading"]["paper_trader_type"] == "trend"
-    assert out["paper_trading"]["portfolio_nonzero_position_days"] == 2
-    assert out["paper_trading"]["signals_days_with_any_signal"] == 1
-    assert out["paper_trading"]["root_cause_tags"] == []
-    assert out["inputs"]["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
-    assert out["inputs"]["round1_replay_mode"] == "historical_artifacts_only"
-    assert out["inputs"]["round2_research_experiment_flags"] == {
+    paper_trading = _require_mapping(out["paper_trading"])
+    inputs = _require_mapping(out["inputs"])
+    assert paper_trading["trade_count"] == 1
+    assert paper_trading["paper_trader_type"] == "trend"
+    assert paper_trading["portfolio_nonzero_position_days"] == 2
+    assert paper_trading["signals_days_with_any_signal"] == 1
+    assert paper_trading["root_cause_tags"] == []
+    assert inputs["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
+    assert inputs["round1_replay_mode"] == "historical_artifacts_only"
+    assert inputs["round2_research_experiment_flags"] == {
         "opportunistic_research_candidate_a": False
     }
     assert (tmp_path / "sandbox" / "trace_demo" / "paper" / "paper_trading_last.json").exists()
@@ -240,12 +256,15 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(tmp_path: Path, m
     assert (tmp_path / "sandbox" / "trace_demo" / "accounting" / "seat_ledger_history" / "2026-01-06_seat_ledger.json").exists()
 
 
-def test_run_held_action_replay_sandbox_can_enable_candidate_a(tmp_path: Path, monkeypatch) -> None:
+def test_run_held_action_replay_sandbox_can_enable_candidate_a(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.trading.held_action_replay_sandbox_service as svc
 
-    calls: dict[str, list[dict]] = {"replay": []}
+    calls: dict[str, list[dict[str, object]]] = {"replay": []}
 
-    def _fake_replay(**kwargs):
+    def _fake_replay(**kwargs: object) -> dict[str, object]:
         calls["replay"].append(dict(kwargs))
         trace_id = str(kwargs.get("trace_id") or "")
         root = tmp_path / "sandbox" / "trace_demo" / ("round1" if trace_id.endswith("__round1") else "round2")
@@ -259,21 +278,20 @@ def test_run_held_action_replay_sandbox_can_enable_candidate_a(tmp_path: Path, m
         }
 
     monkeypatch.setattr(svc, "generate_production_aligned_replay_report", _fake_replay)
-    monkeypatch.setattr(
-        svc,
-        "generate_paper_trading_last_report",
-        lambda **kwargs: {
+
+    def _fake_paper(**kwargs: object) -> dict[str, object]:
+        return {
             "status": "ok",
             "window_end": "2026-01-06",
             "inputs": {"plan_root": str(kwargs.get("plan_root") or "")},
             "result": {"portfolio_history": [], "order_history": [], "trade_history": []},
-        },
-    )
-    monkeypatch.setattr(
-        svc,
-        "generate_held_action_formal_candidate_evidence",
-        lambda **kwargs: {"status": "ok", "summary": {}, "artifacts": {}},
-    )
+        }
+
+    def _fake_evidence(**_kwargs: object) -> dict[str, object]:
+        return {"status": "ok", "summary": {}, "artifacts": {}}
+
+    monkeypatch.setattr(svc, "generate_paper_trading_last_report", _fake_paper)
+    monkeypatch.setattr(svc, "generate_held_action_formal_candidate_evidence", _fake_evidence)
 
     out = svc.run_held_action_replay_sandbox(
         start_date="2026-01-05",
@@ -284,12 +302,15 @@ def test_run_held_action_replay_sandbox_can_enable_candidate_a(tmp_path: Path, m
         enable_opportunistic_research_candidate_a=True,
     )
 
-    assert calls["replay"][0]["alignment_mode"] == "formal-current"
-    assert calls["replay"][1]["alignment_mode"] == "formal-current"
-    assert calls["replay"][1]["research_experiment_flags"] == {
+    first_replay = _require_mapping(calls["replay"][0])
+    second_replay = _require_mapping(calls["replay"][1])
+    assert first_replay["alignment_mode"] == "formal-current"
+    assert second_replay["alignment_mode"] == "formal-current"
+    assert second_replay["research_experiment_flags"] == {
         "opportunistic_research_candidate_a": True
     }
-    assert out["inputs"]["round2_research_experiment_flags"] == {
+    inputs = _require_mapping(out["inputs"])
+    assert inputs["round2_research_experiment_flags"] == {
         "opportunistic_research_candidate_a": True
     }
 
@@ -305,11 +326,11 @@ def test_run_held_action_replay_sandbox_rejects_formal_sandbox_root(
     sandbox_root_base: str,
     trace_id: str,
     protected_root: str,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.held_action_replay_sandbox_service as svc
 
-    def _unexpected_replay(**kwargs):
+    def _unexpected_replay(**kwargs: object) -> object:
         raise AssertionError(f"replay should not be called: {kwargs}")
 
     monkeypatch.setattr(svc, "generate_production_aligned_replay_report", _unexpected_replay)

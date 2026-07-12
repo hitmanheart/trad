@@ -7,7 +7,8 @@
 from __future__ import annotations
 
 import importlib
-from typing import Protocol, cast
+from collections.abc import Mapping
+from typing import Protocol, SupportsFloat, SupportsIndex, cast
 
 import numpy as np
 import pandas as pd
@@ -41,7 +42,7 @@ class MarketDataLike(Protocol):
         lookback_days: int,
     ) -> pd.DataFrame | pd.Series | None: ...
 
-    def get_snapshot(self, date: pd.Timestamp) -> dict[str, dict[str, object]]: ...
+    def get_snapshot(self, date: pd.Timestamp) -> Mapping[str, Mapping[str, object]]: ...
 
 
 class PortfolioLike(Protocol):
@@ -324,10 +325,14 @@ class RiskParityPositionSizer(AbstractPositionSizer):
     ) -> float | None:
         snap = market_data.get_snapshot(date)
         info = snap.get(symbol)
-        if not isinstance(info, dict):
+        if not isinstance(info, Mapping):
             return None
         price = info.get(self.price_field, info.get("price"))
-        return float(price) if price is not None else None
+        if price is None:
+            return None
+        if isinstance(price, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+            return float(price)
+        raise TypeError("snapshot price must be float-compatible")
 
     # ---------- 对外接口 ----------
     def size_order(

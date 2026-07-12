@@ -10,8 +10,11 @@ from __future__ import annotations
 
 import json
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
+
+import pytest
 
 from tests.unit.zservices.trader_plan_export_test_helpers import (
     apply_basic_trader_plan_export_monkeypatches,
@@ -39,14 +42,23 @@ def _scheduler_like(scheduler: _Scheduler) -> _SchedulerLike:
     return cast("_SchedulerLike", scheduler)
 
 
-def _prepare_common_monkeypatches(monkeypatch) -> None:
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def _prepare_common_monkeypatches(monkeypatch: pytest.MonkeyPatch) -> None:
     apply_basic_trader_plan_export_monkeypatches(
         monkeypatch,
         summary_csv_path="reports/trader_plans/2026-03-31/summary.csv",
     )
 
 
-def test_execute_trader_plan_export_refreshes_held_action_score_shadow(tmp_path, monkeypatch) -> None:
+def test_execute_trader_plan_export_refreshes_held_action_score_shadow(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     _prepare_common_monkeypatches(monkeypatch)
 
@@ -119,13 +131,13 @@ def test_execute_trader_plan_export_refreshes_held_action_score_shadow(tmp_path,
     assert ok is True
     assert str(captured["reports_root"]) == "reports\\trader_plans" or str(captured["reports_root"]) == "reports/trader_plans"
     assert captured["as_of_date"] == "2026-03-31"
-    refresh = task.metadata.get("held_action_score_refresh") or {}
+    refresh = _require_mapping(task.metadata["held_action_score_refresh"])
     assert refresh["status"] == "ok"
     assert refresh["trigger_reason"] == "trader_plan_export_plan_files_persisted"
     assert refresh["plan_files"] == 1
     assert refresh["reports_root"] == "reports/trader_plans"
     assert refresh["formal_use_allowed"] is False
-    evidence_refresh = task.metadata.get("held_action_formal_candidate_evidence_refresh") or {}
+    evidence_refresh = _require_mapping(task.metadata["held_action_formal_candidate_evidence_refresh"])
     assert evidence_refresh["status"] == "ok"
     assert evidence_refresh["trigger_reason"] == "trader_plan_export_plan_files_persisted"
     assert evidence_refresh["held_action_count"] == 2
@@ -133,7 +145,10 @@ def test_execute_trader_plan_export_refreshes_held_action_score_shadow(tmp_path,
     assert evidence_refresh["formal_use_allowed"] is False
 
 
-def test_execute_trader_plan_export_held_action_refresh_failure_does_not_block_mainline(tmp_path, monkeypatch) -> None:
+def test_execute_trader_plan_export_held_action_refresh_failure_does_not_block_mainline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     _prepare_common_monkeypatches(monkeypatch)
 
@@ -175,13 +190,13 @@ def test_execute_trader_plan_export_held_action_refresh_failure_does_not_block_m
     ok = execute_trader_plan_export(_scheduler_like(_Scheduler()), task, "trace-held-2")
 
     assert ok is True
-    refresh = task.metadata.get("held_action_score_refresh") or {}
+    refresh = _require_mapping(task.metadata["held_action_score_refresh"])
     assert refresh["status"] == "held_action_score_refresh_failed"
     assert refresh["trigger_reason"] == "trader_plan_export_plan_files_persisted"
     assert refresh["producer_task_type"] == "trader_plan_export"
     assert refresh["formal_use_allowed"] is False
     assert "held shadow boom" in str(refresh.get("error") or "")
-    evidence_refresh = task.metadata.get("held_action_formal_candidate_evidence_refresh") or {}
+    evidence_refresh = _require_mapping(task.metadata["held_action_formal_candidate_evidence_refresh"])
     assert evidence_refresh["status"] == "held_action_formal_candidate_evidence_refresh_failed"
     assert evidence_refresh["trigger_reason"] == "trader_plan_export_plan_files_persisted"
     assert evidence_refresh["producer_task_type"] == "trader_plan_export"

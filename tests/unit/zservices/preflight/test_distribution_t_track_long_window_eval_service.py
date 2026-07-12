@@ -17,6 +17,22 @@ from zservices.preflight.distribution_t_track_long_window_eval_service import (
 )
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def _require_mapping_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_mapping(row) for row in value]
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, (int, float))
+    return float(value)
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -104,20 +120,28 @@ def test_generate_distribution_t_track_long_window_eval_summarizes_proxy_gain(tm
     assert out["schema_version"] == SCHEMA_VERSION
     assert out["producer_version"] == PRODUCER_VERSION
     assert out["status"] == "ready"
-    assert out["summary"]["replayed_window_count"] == 2
-    assert out["summary"]["evaluated_window_count"] == 2
-    assert out["summary"]["actionable_window_count"] == 2
-    assert int(out["summary"]["improved_window_count"] or 0) >= 1
-    assert float(out["summary"]["delta_plan_return_5d_proxy_mean"] or 0.0) > 0.0
-    assert float(out["summary"]["negative_return_improved_rate"] or 0.0) > 0.0
-    assert "10d" in out["summary"]["by_horizon"]
-    stable_view = out["summary"]["by_trader_style"]["stable"]
+    summary = _require_mapping(out["summary"])
+    assert summary["replayed_window_count"] == 2
+    assert summary["evaluated_window_count"] == 2
+    assert summary["actionable_window_count"] == 2
+    assert _require_float(summary["improved_window_count"]) >= 1
+    assert _require_float(summary["delta_plan_return_5d_proxy_mean"]) > 0.0
+    assert _require_float(summary["negative_return_improved_rate"]) > 0.0
+    by_horizon = _require_mapping(summary["by_horizon"])
+    assert "10d" in by_horizon
+    by_trader_style = _require_mapping(summary["by_trader_style"])
+    stable_view = _require_mapping(by_trader_style["stable"])
     assert stable_view["primary_horizon_days"] == 20
     assert stable_view["adjusted_symbol_count"] == 2
-    assert "20d" in stable_view["by_horizon"]
-    assert out["window_rows"][0]["symbol_rows"][0]["symbol"] == "AAA.SZ"
-    assert out["window_rows"][0]["symbol_rows"][0]["owner_trader"] == "stable"
-    assert out["window_rows"][0]["horizon_return_rows"]["5d"]["evaluated_symbol_count"] == 1
+    stable_by_horizon = _require_mapping(stable_view["by_horizon"])
+    assert "20d" in stable_by_horizon
+    window_row = _require_mapping_rows(out["window_rows"])[0]
+    symbol_row = _require_mapping_rows(window_row["symbol_rows"])[0]
+    assert symbol_row["symbol"] == "AAA.SZ"
+    assert symbol_row["owner_trader"] == "stable"
+    horizon_return_rows = _require_mapping(window_row["horizon_return_rows"])
+    five_day_row = _require_mapping(horizon_return_rows["5d"])
+    assert five_day_row["evaluated_symbol_count"] == 1
     assert (runtime_root / "research" / "distribution_t_track" / "distribution_t_track_long_window_eval_last.json").exists()
     assert any((runtime_root / "research" / "distribution_t_track" / "distribution_t_track_long_window_eval_history").glob("*.json"))
 
@@ -134,8 +158,9 @@ def test_generate_distribution_t_track_long_window_eval_handles_missing_history(
     )
 
     assert out["status"] == "insufficient_history"
-    assert out["summary"]["replayed_window_count"] == 0
-    assert out["summary"]["evaluated_window_count"] == 0
+    summary = _require_mapping(out["summary"])
+    assert summary["replayed_window_count"] == 0
+    assert summary["evaluated_window_count"] == 0
 
 
 def test_generate_distribution_t_track_long_window_eval_uses_latest_adjustment_per_day(tmp_path: Path) -> None:
@@ -192,9 +217,10 @@ def test_generate_distribution_t_track_long_window_eval_uses_latest_adjustment_p
         write=False,
     )
 
-    assert out["summary"]["replayed_window_count"] == 1
-    assert out["summary"]["actionable_window_count"] == 1
-    assert out["summary"]["evaluated_window_count"] == 1
+    summary = _require_mapping(out["summary"])
+    assert summary["replayed_window_count"] == 1
+    assert summary["actionable_window_count"] == 1
+    assert summary["evaluated_window_count"] == 1
 
 
 def test_generate_distribution_t_track_long_window_eval_records_missing_future_return_dates(tmp_path: Path) -> None:
@@ -228,8 +254,9 @@ def test_generate_distribution_t_track_long_window_eval_records_missing_future_r
         write=False,
     )
 
-    assert out["summary"]["replayed_window_count"] == 1
-    assert out["summary"]["actionable_window_count"] == 0
-    assert out["summary"]["missing_future_return_window_count"] == 1
-    assert out["summary"]["missing_future_return_dates"] == ["2026-05-22"]
-    assert out["summary"]["available_trade_day_end"] == "20260528"
+    summary = _require_mapping(out["summary"])
+    assert summary["replayed_window_count"] == 1
+    assert summary["actionable_window_count"] == 0
+    assert summary["missing_future_return_window_count"] == 1
+    assert summary["missing_future_return_dates"] == ["2026-05-22"]
+    assert summary["available_trade_day_end"] == "20260528"

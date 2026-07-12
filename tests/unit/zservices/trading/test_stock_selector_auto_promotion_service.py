@@ -7,9 +7,30 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
+
+
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
 
 
 def test_auto_promote_manifest_updates_registry_and_cleanup(
@@ -76,8 +97,8 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
             {"trader_type": "explorer", "success": True, "model_path": "/app/models/stock_selection_lgbm_ranker/explorer__new.pkl"},
         ],
     }
-    for item in cast(list[dict[str, Any]], manifest["models"]):
-        (model_subdir / Path(str(item["model_path"])).name).write_text("new", encoding="utf-8")
+    for item in _require_object_rows(manifest["models"]):
+        (model_subdir / Path(_require_text(item["model_path"])).name).write_text("new", encoding="utf-8")
 
     report = auto_promote_stock_selector_manifest(
         manifest=manifest,
@@ -89,15 +110,19 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
     )
 
     assert report["status"] == "success"
-    assert report["decision"]["auto_adopted"] is True
-    assert "label_family_version" in (report["version_change"]["changed_fields"] or [])
+    decision = _require_object(report["decision"])
+    assert decision["auto_adopted"] is True
+    version_change = _require_object(report["version_change"])
+    assert "label_family_version" in _require_texts(version_change["changed_fields"])
     assert OUT_LAST.exists()
 
-    current = reg.get_current("global") or {}
+    current = _require_object(reg.get_current("global"))
     assert current.get("version_id") == "lgbm_ranker__2026-03-27__job_new"
-    assert ((current.get("metadata") or {}).get("feature_scope_by_trader") or {}).get("stable") == "shared_scope_all_traders"
-    assert ((current.get("metadata") or {}).get("style_fit_source_mode") or "") == "supervised"
-    assert ((current.get("metadata") or {}).get("style_fit_shadow_version_id") or "") == "supervised_shadow::lgbm_ranker__2026-03-27__job_new"
+    metadata = _require_object(current.get("metadata"))
+    feature_scope_by_trader = _require_object(metadata.get("feature_scope_by_trader"))
+    assert feature_scope_by_trader.get("stable") == "shared_scope_all_traders"
+    assert metadata.get("style_fit_source_mode") == "supervised"
+    assert metadata.get("style_fit_shadow_version_id") == "supervised_shadow::lgbm_ranker__2026-03-27__job_new"
     assert (model_subdir / "stale_unused.pkl").exists() is False
     assert (model_subdir / "stable__old.pkl").exists() is True
     assert (model_subdir / "stable__new.pkl").exists() is True
@@ -141,7 +166,9 @@ def test_auto_promote_manifest_blocks_when_trader_missing(
     )
 
     assert report["status"] == "blocked"
-    assert report["decision"]["auto_adopted"] is False
-    assert "trend" in (report["gate"]["missing_traders"] or [])
-    current = reg.get_current("global") or {}
+    decision = _require_object(report["decision"])
+    assert decision["auto_adopted"] is False
+    gate = _require_object(report["gate"])
+    assert "trend" in _require_texts(gate["missing_traders"])
+    current = _require_object(reg.get_current("global"))
     assert current.get("version_id") == "lgbm_ranker__old"

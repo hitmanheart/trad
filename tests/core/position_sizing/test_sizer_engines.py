@@ -121,6 +121,32 @@ class TestPositionSizers(unittest.TestCase):
 
         self.assertAlmostEqual(np.sum(weights), 1.0, places=5)
 
+    def test_risk_parity_position_sizer_rejects_non_numeric_snapshot_price(self) -> None:
+        risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)
+        end_date = self.market_data.end_date
+        assert end_date is not None
+
+        class _InvalidPriceMarketData:
+            def __init__(self, base: MarketData) -> None:
+                self.data = base.data
+                self.assets = base.assets
+                self._base = base
+
+            def get_history_for_symbol(
+                self,
+                symbol: str,
+                end_date: pd.Timestamp,
+                lookback_days: int,
+            ) -> pd.DataFrame | pd.Series | None:
+                return self._base.get_history_for_symbol(symbol, end_date, lookback_days)
+
+            def get_snapshot(self, date: pd.Timestamp) -> dict[str, dict[str, object]]:
+                del date
+                return {"AAPL": {"price": object()}}
+
+        with self.assertRaisesRegex(TypeError, "snapshot price must be float-compatible"):
+            risk_parity_sizer._get_price(_InvalidPriceMarketData(self.market_data), "AAPL", end_date)
+
     def test_risk_parity_position_sizer_sizing(self) -> None:
         risk_parity_sizer = RiskParityPositionSizer(lookback_days=10)
 

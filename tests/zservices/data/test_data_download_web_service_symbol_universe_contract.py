@@ -4,16 +4,29 @@ import ast
 import pathlib
 import types
 from pathlib import Path
+from typing import cast
 from unittest.mock import Mock
 
 import pandas as pd
 
 import trad_data.stock_pool_factory as stock_pool_factory_mod
+from trad_data.stock_pool_manager import StockPoolManager
 import zservices.preflight.raw_snapshot_coverage_audit_service as raw_cov_service
 from config.data_download_config import INDEX_MINUTE_30M_SYMBOLS
 from share.types import DataType
 from zservices.data.core.metadata_manager import MetadataManager
 from zservices.data.data_download_web_service import DataDownloadWebService
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def _require_mapping_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_mapping(row) for row in value]
 
 
 def test_data_download_web_service_helpers_import_surface_stays_allowlisted() -> None:
@@ -439,7 +452,8 @@ def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(m
         ("moneyflow_ind_ths", "20260312"),
         ("moneyflow_cnt_ths", "20260312"),
     ]
-    assert all(item.get("status") == "success" for item in out["results"])
+    results = _require_mapping_rows(out["results"])
+    assert all(item.get("status") == "success" for item in results)
     assert out["unified_metadata_recent_consistency"] == {"generated": False, "skipped": True}
 
 
@@ -475,8 +489,9 @@ def test_download_single_day_metadata_consistency_is_soft_diagnostic(monkeypatch
 
     assert out["status"] == "completed"
     assert out["results"] == [{"data_type": "moneyflow_ind_ths", "status": "success"}]
-    assert out["unified_metadata_recent_consistency"]["status"] == "findings"
-    assert out["unified_metadata_recent_consistency"]["hard_gate"] is False
+    metadata_consistency = _require_mapping(out["unified_metadata_recent_consistency"])
+    assert metadata_consistency["status"] == "findings"
+    assert metadata_consistency["hard_gate"] is False
     assert asset_index_calls == ["2026-03-12"]
 
 
@@ -573,14 +588,15 @@ def test_download_single_day_continues_after_single_type_exception(monkeypatch) 
 
     assert out["status"] == "completed"
     assert status.completed == [{"update_id": "task-1", "status": "completed"}]
-    assert [row["data_type"] for row in out["results"]] == [
+    results = _require_mapping_rows(out["results"])
+    assert [row["data_type"] for row in results] == [
         "stock",
         "index_minute_30m",
         "stk_limit",
         "suspend",
     ]
-    assert out["results"][1]["status"] == "skipped"
-    assert out["results"][1]["reason"] == "idx_mins_permission_unavailable_retired"
+    assert results[1]["status"] == "skipped"
+    assert results[1]["reason"] == "idx_mins_permission_unavailable_retired"
     assert core.calls == [
         ("stock", "20260610"),
         ("stk_limit", "20260610"),
@@ -624,8 +640,9 @@ def test_download_single_day_marks_default_margin_empty_as_non_blocking(monkeypa
     assert status.completed == [{"update_id": "task-1", "status": "completed"}]
     assert out["non_blocking_failed_types"] == ["margin"]
     assert out["blocking_failed_types"] == []
-    assert out["results"][1]["data_type"] == "margin"
-    assert out["results"][1]["status"] == "failed"
+    results = _require_mapping_rows(out["results"])
+    assert results[1]["data_type"] == "margin"
+    assert results[1]["status"] == "failed"
     assert asset_index_calls == ["2026-06-15"]
 
 
@@ -757,15 +774,20 @@ def test_load_base_stock_pool_symbols_uses_injected_factory(monkeypatch) -> None
         def initialize(self) -> None:
             self.initialize_called = True
 
-        def get_stock_pool(self):
+        def get_stock_pool(self) -> pd.DataFrame:
             return pd.DataFrame({"symbol": ["000001.SZ", "600000.SH", "000001.SZ"]})
 
     class _DummyFactory:
         def __init__(self, spm: _DummySpm) -> None:
             self.spm = spm
 
-        def get_stock_pool_manager(self, config_manager=None):  # noqa: ARG002 - stub
-            return self.spm
+        def get_stock_pool_manager(
+            self,
+            config_manager: object | None = None,
+            force_recreate: bool = False,
+        ) -> StockPoolManager:
+            _ = config_manager, force_recreate
+            return cast(StockPoolManager, self.spm)
 
     spm = _DummySpm()
     factory = _DummyFactory(spm)
@@ -860,8 +882,10 @@ def test_download_single_day_bootstraps_cyq_history_for_new_base_pool_symbols(tm
     assert core.range_calls[0][2][1] == "2026-03-13"
     assert ("cyq_perf_daily_snapshot", "20260313") in core.calls
     assert ("cyq_perf_snapshot_to_symbol", "20260313") not in core.calls
-    assert out["results"][0]["history_bootstrap"]["planned_symbol_count"] == 1
-    assert out["results"][0]["history_bootstrap"]["status"] == "success"
+    result = _require_mapping_rows(out["results"])[0]
+    history_bootstrap = _require_mapping(result["history_bootstrap"])
+    assert history_bootstrap["planned_symbol_count"] == 1
+    assert history_bootstrap["status"] == "success"
 
 
 def test_download_single_day_cyq_perf_uses_trade_date_snapshot_for_daily_incremental(
@@ -955,8 +979,10 @@ def test_download_single_day_skips_cyq_history_bootstrap_when_raw_file_exists_bu
     assert core.range_calls[0][2] == ("2024-03-13", "2026-03-13")
     assert ("cyq_perf_daily_snapshot", "20260313") in core.calls
     assert ("cyq_perf_snapshot_to_symbol", "20260313") not in core.calls
-    assert out["results"][0]["history_bootstrap"]["planned_symbol_count"] == 1
-    assert out["results"][0]["history_bootstrap"]["status"] == "success"
+    result = _require_mapping_rows(out["results"])[0]
+    history_bootstrap = _require_mapping(result["history_bootstrap"])
+    assert history_bootstrap["planned_symbol_count"] == 1
+    assert history_bootstrap["status"] == "success"
 
 
 def test_get_active_data_download_runtime_status_reads_scheduler_activity(monkeypatch) -> None:
@@ -985,4 +1011,5 @@ def test_get_active_data_download_runtime_status_reads_scheduler_activity(monkey
     assert out["task_count"] == 1
     assert out["modes"] == ["initial_download"]
     assert out["data_types"] == ["cyq_perf", "moneyflow_cnt_ths"]
-    assert out["tasks"][0]["task_id"] == "task_1"
+    task = _require_mapping_rows(out["tasks"])[0]
+    assert task["task_id"] == "task_1"

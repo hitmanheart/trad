@@ -70,14 +70,14 @@
 
 | 当前章节 | 约行数 | 建议承接入口 | 当前处理 |
 | --- | ---: | --- | --- |
-| `2.0 认知层只读扩展产物` | 858 | `COGNITIVE_LAYER_ENTRY_ARCHIVE.md`、`docs/howto/evaluation_entrypoints.md` | 暂不删正文；测试仍锁认知资产、云端归因、Stage 3、review memory 等 marker |
-| `2.1 LGBM 周度自动晋级` | 379 | `MODEL_VERSION_REGISTRY.md`、`STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`、`MODEL_FEATURE_INTEGRATION_GUIDE.md` | 已完成一批 `style_fit shadow` 摘要化；主契约保留红线和 marker，版本/训练/回退细节转由模型版本总表承接 |
-| `12. Strategy monitoring facts` | 373 | `RL_MAINLINE_GUIDE.md`、`MODEL_VERSION_REGISTRY.md`、评估 howto | 暂不删正文；保留正式/只读边界 |
-| `13. 训练/优化/回测验证` | 285 | `RL_TRAINING_GOVERNANCE.md`、`RL_MAINLINE_GUIDE.md` | 暂不删正文；默认训练 pack、reward/observation 边界仍被测试和代码引用 |
-| `0.0E1 出货风险 research-only / formal-candidate 契约边界` | 38 | `DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md`、`evaluation_entrypoints.md` | 已完成主契约摘要化；主文件保留稳定 marker、正式红线和入口摘要，`S轨` 已退役归档 |
-| `2. 日常闭环的信号/计划统一入口` | 95 | `evaluation_entrypoints.md`、`repo_entrypoints.md`、`TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md` | 保留主文件摘要，current formal / workflow-visible / research-only 细节已迁矩阵文档 |
-| `0.0F1 INDEX_MINUTE_30M 退役契约` | 7 | `DATA_STORAGE_AND_METADATA_GOVERNANCE.md` | 已完成摘要化；主契约只保留退役 marker、专题链接和禁止恢复红线 |
-| `2.2 仲裁权重 SSOT` | 72 | `TEAM_DECISION_FUSION_GUIDE.md`、`evaluation_entrypoints.md` | 暂保留，涉及 Team 权重和 carry-forward 边界 |
+| `2.0 认知层只读扩展产物` | 916（第 969-1884 行） | `COGNITIVE_LAYER_ENTRY_ARCHIVE.md`、`docs/howto/evaluation_entrypoints.md` | 暂不删正文；测试仍锁认知资产、云端归因、Stage 3、review memory 等 marker |
+| `2.1 LGBM 周度自动晋级` | 380（第 589-968 行） | `MODEL_VERSION_REGISTRY.md`、`STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`、`MODEL_FEATURE_INTEGRATION_GUIDE.md` | 已完成一批 `style_fit shadow` 摘要化；主契约保留红线和 marker，版本/训练/回退细节转由模型版本总表承接 |
+| `12. Strategy monitoring facts` | 373（第 2091-2463 行） | `RL_MAINLINE_GUIDE.md`、`MODEL_VERSION_REGISTRY.md`、评估 howto | 暂不删正文；保留正式/只读边界 |
+| `13. 训练/优化/回测验证` | 328（第 2464-2791 行） | `RL_TRAINING_GOVERNANCE.md`、`RL_MAINLINE_GUIDE.md` | 暂不删正文；默认训练 pack、reward/observation 边界仍被测试和代码引用 |
+| `0.0E1 出货风险 research-only / formal-candidate 契约边界` | 72（第 159-230 行） | `DOWNSTREAM_LIGHT_FORMAL_GOVERNANCE.md`、`evaluation_entrypoints.md` | 已完成主契约摘要化；主文件保留稳定 marker、正式红线和入口摘要，`S轨` 已退役归档 |
+| `2. 日常闭环的信号/计划统一入口` | 当前无同名稳定章节 | `evaluation_entrypoints.md`、`repo_entrypoints.md`、`TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md` | 保留专题入口；后续迁移或新增同名锚点前，必须先更新本导引和文档治理测试 |
+| `0.0F1 INDEX_MINUTE_30M 退役契约` | 8（第 231-238 行） | `DATA_STORAGE_AND_METADATA_GOVERNANCE.md` | 已完成摘要化；主契约只保留退役 marker、专题链接和禁止恢复红线 |
+| `2.2 仲裁权重 SSOT` | 206（第 1885-2090 行） | `TEAM_DECISION_FUSION_GUIDE.md`、`evaluation_entrypoints.md` | 暂保留，涉及 Team 权重和 carry-forward 边界 |
 
 ## 拆分优先级
 

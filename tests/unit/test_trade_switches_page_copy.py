@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from zui.pages import trade_switches_page as trade_switches_page_module
 from zui.pages.trade_switches_page import (
     _build_default_plan_readable_snapshot,
@@ -18,6 +20,22 @@ from zui.pages.trade_switches_page import (
     _get_raw_config,
     _load_latest_default_plan,
 )
+
+
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
 
 
 def test_market_env_weight_policy_mode_is_not_shown_as_formal_switch() -> None:
@@ -74,24 +92,28 @@ def test_default_plan_readable_snapshot_uses_chinese_rows_and_order_preview() ->
         formal_plan_status={"today_formal_plan_status_kind": "recovered_after_failed_daily_workflow"},
     )
 
-    summary = out["summary_rows"]
+    summary = _require_object_rows(out["summary_rows"])
     assert {"项目", "当前事实", "人话说明"} <= set(summary[0])
-    assert "正式团队计划日期" in next(row for row in summary if row["项目"] == "计划日期")["人话说明"]
+    assert "正式团队计划日期" in _require_text(next(row for row in summary if row["项目"] == "计划日期")["人话说明"])
     assert next(row for row in summary if row["项目"] == "正式状态")["当前事实"] == "recovered_after_failed_daily_workflow"
     assert next(row for row in summary if row["项目"] == "计划状态")["当前事实"] == "没有新的交易信号"
     assert next(row for row in summary if row["项目"] == "Trader 权重")["当前事实"] == "stable=60.0%；trend=40.0%"
     assert next(row for row in summary if row["项目"] == "权重来源模式")["当前事实"] == "离线评估权重已接入"
-    assert "原始字段：offline_eval_applied" in next(row for row in summary if row["项目"] == "权重来源模式")["人话说明"]
+    assert "原始字段：offline_eval_applied" in _require_text(
+        next(row for row in summary if row["项目"] == "权重来源模式")["人话说明"]
+    )
     assert next(row for row in summary if row["项目"] == "Team Gate 作用范围")["当前事实"] == "默认团队计划"
     assert next(row for row in summary if row["项目"] == "Trade Gate")["当前事实"] == "通过"
     market_env_row = next(row for row in summary if row["项目"] == "MarketEnv 是否改权重")
     assert market_env_row["当前事实"] == "只记诊断，不改计划；已跳过"
-    assert "mode=shadow" in market_env_row["人话说明"]
-    assert "market_env_low_confidence_noop" in market_env_row["人话说明"]
-    assert out["order_rows"][0]["股票代码"] == "000001.SZ"
-    assert out["order_rows"][0]["股票名称"] == "平安银行"
-    assert out["order_rows"][0]["金额"] == "1,230.00"
-    assert out["raw_snapshot"]["plan_status"] == "no_signals"
+    assert "mode=shadow" in _require_text(market_env_row["人话说明"])
+    assert "market_env_low_confidence_noop" in _require_text(market_env_row["人话说明"])
+    order_rows = _require_object_rows(out["order_rows"])
+    assert order_rows[0]["股票代码"] == "000001.SZ"
+    assert order_rows[0]["股票名称"] == "平安银行"
+    assert order_rows[0]["金额"] == "1,230.00"
+    raw_snapshot = _require_object(out["raw_snapshot"])
+    assert raw_snapshot["plan_status"] == "no_signals"
 
 
 def test_runtime_fact_rows_are_chinese_and_include_ssot_paths() -> None:
@@ -123,7 +145,10 @@ def test_get_raw_config_logs_warning_and_falls_back_on_failure() -> None:
     mock_warning.assert_called_once_with("读取 raw config 失败: %s", error)
 
 
-def test_load_latest_default_plan_skips_baseline_only_day(tmp_path: Path, monkeypatch) -> None:
+def test_load_latest_default_plan_skips_baseline_only_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     reports_root = tmp_path / "reports" / "trader_plans"
     baseline_only = reports_root / "2026-06-28"
     baseline_only.mkdir(parents=True, exist_ok=True)

@@ -8,16 +8,26 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
 
 from zservices.training.stock_selection_factor_governance_service import (
     generate_stock_selection_factor_governance,
 )
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_mapping_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_mapping(item) for item in value]
 
 
 def test_generate_stock_selection_factor_governance_reads_feature_group_history(tmp_path: Path) -> None:
@@ -90,25 +100,29 @@ def test_generate_stock_selection_factor_governance_reads_feature_group_history(
     )
 
     payload = generate_stock_selection_factor_governance(runtime_dir=runtime_dir, write=True)
+    summary = _require_mapping(payload["summary"])
+    current_market_context = _require_mapping(payload["current_market_context"])
+    group_rollups = _require_mapping_rows(payload["group_rollups"])
+    detail_rows = _require_mapping_rows(payload["detail_rows"])
 
     assert payload["status"] == "ok"
-    assert payload["summary"]["deduped_snapshot_count"] == 1
-    assert payload["summary"]["feature_group_snapshot_count"] == 1
-    assert payload["current_market_context"]["probability_market_top1"] == "trend_up"
-    assert payload["current_market_context"]["probability_market_top1_probability"] == 0.72
-    assert payload["current_market_context"]["probability_direction_top1"] == "trend_up"
-    assert payload["current_market_context"]["probability_volatility_top1"] == "low_volatility"
-    assert payload["current_market_context"]["probability_combined_state"] == "trend_up+low_volatility"
-    groups = {row["group_name"]: row for row in payload["group_rollups"]}
+    assert summary["deduped_snapshot_count"] == 1
+    assert summary["feature_group_snapshot_count"] == 1
+    assert current_market_context["probability_market_top1"] == "trend_up"
+    assert current_market_context["probability_market_top1_probability"] == 0.72
+    assert current_market_context["probability_direction_top1"] == "trend_up"
+    assert current_market_context["probability_volatility_top1"] == "low_volatility"
+    assert current_market_context["probability_combined_state"] == "trend_up+low_volatility"
+    groups = {row["group_name"]: row for row in group_rollups}
     assert "stock_daily_state" in groups
     assert groups["stock_daily_state"]["readonly_governance_code"] in {
         "keep_observe",
         "mixed_observe",
         "non_default_group",
     }
-    detail_rows = {(row["group_name"], row["trader_type"], row["horizon"]): row for row in payload["detail_rows"]}
-    assert detail_rows[("stock_daily_state", "stable", "5d")]["avg_rank_ic_mean"] == 0.05
-    assert detail_rows[("fundamental_snapshot", "stable", "5d")]["readonly_governance_code"] in {
+    detail_rows_by_key = {(row["group_name"], row["trader_type"], row["horizon"]): row for row in detail_rows}
+    assert detail_rows_by_key[("stock_daily_state", "stable", "5d")]["avg_rank_ic_mean"] == 0.05
+    assert detail_rows_by_key[("fundamental_snapshot", "stable", "5d")]["readonly_governance_code"] in {
         "degrade_watch",
         "mixed_observe",
         "non_default_group",

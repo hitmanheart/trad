@@ -7,13 +7,13 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pandas as pd
+import pytest
 
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 from zservices.trading.trading_plan_offline_evaluation_service import (
@@ -21,8 +21,10 @@ from zservices.trading.trading_plan_offline_evaluation_service import (
 )
 
 
-def _as_dict(value: object) -> Mapping[object, object]:
-    return value if isinstance(value, dict) else {}
+def _as_dict(value: object) -> dict[str, object]:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
 
 
 def _as_float(value: object, default: float = 0.0) -> float:
@@ -107,7 +109,7 @@ def _prepare_stock_basic_snapshot(tmp_path: Path, *, as_of_yyyymmdd: str) -> Pat
     return out
 
 
-def test_build_and_persist_team_account_exposure_snapshot(tmp_path: Path, monkeypatch) -> None:
+def test_build_and_persist_team_account_exposure_snapshot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading.team_account_exposure_service import (
         TeamAccountExposurePaths,
         build_and_persist_team_account_exposure_snapshot,
@@ -172,17 +174,21 @@ def test_build_and_persist_team_account_exposure_snapshot(tmp_path: Path, monkey
     )
 
     assert out["exposure_version"] == "team_account_exposure_v1"
-    assert out["same_symbol"]["multi_seat_symbol_count"] == 1
-    assert out["same_symbol"]["shared_signal_symbol_count"] == 1
-    assert out["industry_exposure"]["status"] == "ok"
-    assert out["industry_exposure"]["crowded"] == ["银行"]
-    assert out["theme_exposure"]["status"] == "ok"
-    assert out["theme_exposure"]["crowded"] == ["THS_A"]
-    assert Path(out["artifacts"]["last_path"]).exists()
+    same_symbol = _as_dict(out["same_symbol"])
+    industry_exposure = _as_dict(out["industry_exposure"])
+    theme_exposure = _as_dict(out["theme_exposure"])
+    artifacts = _as_dict(out["artifacts"])
+    assert same_symbol["multi_seat_symbol_count"] == 1
+    assert same_symbol["shared_signal_symbol_count"] == 1
+    assert industry_exposure["status"] == "ok"
+    assert industry_exposure["crowded"] == ["银行"]
+    assert theme_exposure["status"] == "ok"
+    assert theme_exposure["crowded"] == ["THS_A"]
+    assert Path(str(artifacts["last_path"])).exists()
 
 
 def test_team_account_exposure_does_not_use_latest_theme_member_when_date_missing(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from zservices.trading.team_account_exposure_service import build_team_account_exposure_snapshot
 
@@ -203,15 +209,15 @@ def test_team_account_exposure_does_not_use_latest_theme_member_when_date_missin
         signals_list=[{"symbol": "000001.SZ", "owner_trader": "stable"}],
     )
 
-    theme = out.get("theme_exposure") or {}
-    source = theme.get("source") or {}
+    theme = _as_dict(out.get("theme_exposure"))
+    source = _as_dict(theme.get("source"))
     assert theme.get("status") == "missing"
     assert theme.get("symbol_index") == {}
     assert source.get("reason") == "sector_member_snapshot_missing_for_date"
 
 
 def test_team_account_exposure_defaults_to_sandbox_base_dir_for_research_ledger(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from zservices.trading.team_account_exposure_service import (
         build_and_persist_team_account_exposure_snapshot,
@@ -254,8 +260,9 @@ def test_team_account_exposure_defaults_to_sandbox_base_dir_for_research_ledger(
         signals_list=[],
     )
 
-    assert Path(out["artifacts"]["last_path"]) == sandbox_root / "team_account_exposure_last.json"
-    assert Path(out["artifacts"]["history_path"]) == sandbox_root / "team_account_exposure_history" / "2026-01-08_team_account_exposure.json"
+    artifacts = _as_dict(out["artifacts"])
+    assert Path(str(artifacts["last_path"])) == sandbox_root / "team_account_exposure_last.json"
+    assert Path(str(artifacts["history_path"])) == sandbox_root / "team_account_exposure_history" / "2026-01-08_team_account_exposure.json"
 
 
 def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(tmp_path: Path) -> None:
@@ -357,23 +364,28 @@ def test_build_and_persist_team_seat_budget_snapshot_consumes_account_exposure(t
         paths=TeamSeatBudgetPaths(base_dir=runtime_dir),
     )
 
-    constraints = out["seats"]["stable"]["constraints_applied"]
+    seats = _as_dict(out["seats"])
+    stable_seat = _as_dict(seats["stable"])
+    constraints = _as_list(stable_seat["constraints_applied"])
     assert "same_symbol_multi_seat_crowding" in constraints
     assert "industry_crowding" in constraints
     assert "theme_crowding" in constraints
-    perf = out.get("performance_evidence") or {}
-    stable_perf = (out.get("seats") or {}).get("stable", {}).get("performance_evidence") or {}
+    perf = _as_dict(out.get("performance_evidence"))
+    stable_perf = _as_dict(stable_seat.get("performance_evidence"))
     assert perf.get("status") == "ok"
     assert perf.get("window_end") == "2026-01-08"
     assert stable_perf.get("available_horizons") == [25]
-    assert ((stable_perf.get("horizons") or {}).get("25") or {}).get("delta_vs_equal_weight") == 0.04
-    evidence_src = out.get("evidence_source_summary") or {}
-    change_summary = out.get("change_reason_summary") or {}
-    assert ((evidence_src.get("seat_ledger") or {}).get("status")) == "ok"
-    assert ((evidence_src.get("performance_evidence") or {}).get("status")) == "ok"
+    stable_horizons = _as_dict(stable_perf.get("horizons"))
+    stable_h25 = _as_dict(stable_horizons.get("25"))
+    assert stable_h25.get("delta_vs_equal_weight") == 0.04
+    evidence_src = _as_dict(out.get("evidence_source_summary"))
+    change_summary = _as_dict(out.get("change_reason_summary"))
+    assert _as_dict(evidence_src.get("seat_ledger")).get("status") == "ok"
+    assert _as_dict(evidence_src.get("performance_evidence")).get("status") == "ok"
     assert change_summary.get("legacy_unassigned_present") is True
-    assert ((change_summary.get("status_reason_counts") or {}).get("legacy_unassigned_present")) == 2
-    assert Path(out["artifacts"]["last_path"]).exists()
+    status_reason_counts = _as_dict(change_summary.get("status_reason_counts"))
+    assert status_reason_counts.get("legacy_unassigned_present") == 2
+    assert Path(str(_as_dict(out["artifacts"])["last_path"])).exists()
 
 
 def test_team_seat_budget_defaults_to_sandbox_base_dir_for_research_ledger(tmp_path: Path) -> None:
@@ -433,8 +445,9 @@ def test_team_seat_budget_defaults_to_sandbox_base_dir_for_research_ledger(tmp_p
         offline_eval_report_path=str((sandbox_root / "missing_offline_eval.json").as_posix()),
     )
 
-    assert Path(out["artifacts"]["last_path"]) == sandbox_root / "team_seat_budget_last.json"
-    assert Path(out["artifacts"]["history_path"]) == sandbox_root / "team_seat_budget_history" / "2026-01-08_team_seat_budget.json"
+    artifacts = _as_dict(out["artifacts"])
+    assert Path(str(artifacts["last_path"])) == sandbox_root / "team_seat_budget_last.json"
+    assert Path(str(artifacts["history_path"])) == sandbox_root / "team_seat_budget_history" / "2026-01-08_team_seat_budget.json"
 
 
 def test_build_and_persist_team_seat_budget_snapshot_keeps_reentry_mode_active(tmp_path: Path) -> None:
@@ -472,8 +485,8 @@ def test_build_and_persist_team_seat_budget_snapshot_keeps_reentry_mode_active(t
         paths=TeamSeatBudgetPaths(base_dir=runtime_dir),
     )
 
-    evidence_src = out.get("evidence_source_summary") or {}
-    risk_summary = evidence_src.get("risk_hard_limits") or {}
+    evidence_src = _as_dict(out.get("evidence_source_summary"))
+    risk_summary = _as_dict(evidence_src.get("risk_hard_limits"))
     assert risk_summary.get("status") == "risk_capped"
     assert risk_summary.get("global_risk_blocked") is False
     assert risk_summary.get("allow_new_buy") is True
@@ -533,11 +546,13 @@ def test_build_and_persist_team_seat_budget_snapshot_marks_legacy_unassigned_fro
         paths=TeamSeatBudgetPaths(base_dir=runtime_dir),
     )
 
-    change_summary = out.get("change_reason_summary") or {}
+    change_summary = _as_dict(out.get("change_reason_summary"))
     assert change_summary.get("legacy_unassigned_present") is True
 
 
-def test_default_plan_diagnostics_include_team_account_exposure_and_budget(tmp_path: Path, monkeypatch) -> None:
+def test_default_plan_diagnostics_include_team_account_exposure_and_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
@@ -835,9 +850,11 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
         trader_types=["default"],
     )
 
-    diag = (((out.get("by_trader") or {}).get("default") or {}).get("diagnostics") or {})
-    exposure_summary = diag.get("team_account_exposure_summary") or {}
-    budget_summary = diag.get("team_seat_budget_summary") or {}
+    by_trader = _as_dict(out.get("by_trader"))
+    default_trader = _as_dict(by_trader.get("default"))
+    diag = _as_dict(default_trader.get("diagnostics"))
+    exposure_summary = _as_dict(diag.get("team_account_exposure_summary"))
+    budget_summary = _as_dict(diag.get("team_seat_budget_summary"))
 
     assert exposure_summary.get("same_symbol_multi_seat_count") == 2
     assert exposure_summary.get("crowded_industry_count") == 2
@@ -853,11 +870,12 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
     assert budget_summary.get("performance_horizons_covered") == [20, 60]
     assert budget_summary.get("positive_delta_20_seat_count") == 1
     assert budget_summary.get("positive_delta_60_seat_count") == 1
-    change_reason_summary = budget_summary.get("change_reason_summary") or {}
-    evidence_source_summary = budget_summary.get("evidence_source_summary") or {}
-    assert ((change_reason_summary.get("status_reason_counts") or {}).get("industry_crowding")) == 1
-    assert ((change_reason_summary.get("status_reason_counts") or {}).get("same_symbol_multi_seat_crowding")) == 1
-    assert ((change_reason_summary.get("status_reason_counts") or {}).get("no_owned_signals_today")) == 1
+    change_reason_summary = _as_dict(budget_summary.get("change_reason_summary"))
+    evidence_source_summary = _as_dict(budget_summary.get("evidence_source_summary"))
+    status_reason_counts = _as_dict(change_reason_summary.get("status_reason_counts"))
+    assert status_reason_counts.get("industry_crowding") == 1
+    assert status_reason_counts.get("same_symbol_multi_seat_crowding") == 1
+    assert status_reason_counts.get("no_owned_signals_today") == 1
     assert (evidence_source_summary.get("seat_ledger_status") or "") == "missing"
     assert (evidence_source_summary.get("account_exposure_status") or "") == "ok"
     assert (evidence_source_summary.get("performance_evidence_status") or "") == "ok"
@@ -867,19 +885,21 @@ def test_window_end_plan_diagnostics_snapshot_includes_team_budget_and_exposure_
         {"reason": "no_owned_signals_today", "seat_count": 1},
         {"reason": "same_symbol_multi_seat_crowding", "seat_count": 1},
     ]
-    explicit_sell_summary = diag.get("explicit_sell_summary") or {}
+    explicit_sell_summary = _as_dict(diag.get("explicit_sell_summary"))
     assert explicit_sell_summary.get("sell_signal_count") == 1
     assert explicit_sell_summary.get("sell_order_count") == 1
     assert explicit_sell_summary.get("missing_sell_order_count") == 0
     assert explicit_sell_summary.get("owner_traders_preview") == ["stable"]
-    reduce_summary = diag.get("reduce_summary") or {}
+    reduce_summary = _as_dict(diag.get("reduce_summary"))
     assert reduce_summary.get("reduce_signal_count") == 1
     assert reduce_summary.get("reduce_order_count") == 1
     assert reduce_summary.get("missing_reduce_order_count") == 0
     assert reduce_summary.get("owner_traders_preview") == ["trend"]
 
 
-def test_default_plan_preseeds_named_seat_snapshot_before_team_build(tmp_path: Path, monkeypatch) -> None:
+def test_default_plan_preseeds_named_seat_snapshot_before_team_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import zinfra.persistence.unified_data_manager as udm
     from zservices.trading import trading_plan_generation_service as m
 
@@ -928,10 +948,18 @@ def test_default_plan_preseeds_named_seat_snapshot_before_team_build(tmp_path: P
 
     captured: dict[str, Any] = {}
 
-    def _fake_build_team_signals(self, snapshot, *, as_of_date, market_env_trader_suggestions=None, plan_inputs=None, account_config=None):
+    def _fake_build_team_signals(
+        self: Any,
+        snapshot: Any,
+        *,
+        as_of_date: Any,
+        market_env_trader_suggestions: Any = None,
+        plan_inputs: Any = None,
+        account_config: Any = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         _ = (self, snapshot, as_of_date, market_env_trader_suggestions, account_config)
-        default_payload = plan_inputs.get("default") if isinstance(plan_inputs, dict) and isinstance(plan_inputs.get("default"), dict) else {}
-        portfolio_context = default_payload.get("portfolio_context") if isinstance(default_payload.get("portfolio_context"), dict) else {}
+        default_payload = _as_dict(_as_dict(plan_inputs).get("default"))
+        portfolio_context = _as_dict(default_payload.get("portfolio_context"))
         captured["seat_state_snapshot"] = portfolio_context.get("seat_state_snapshot")
         return {}, {"reason": "captured_no_team_signals"}
 
@@ -981,7 +1009,9 @@ def test_default_plan_preseeds_named_seat_snapshot_before_team_build(tmp_path: P
     assert _as_float(_as_dict(seats.get("explorer")).get("approved_buying_power")) > 0.0
 
 
-def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, monkeypatch) -> None:
+def test_default_order_builder_uses_live_team_budget_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.chdir(tmp_path)
@@ -1026,14 +1056,14 @@ def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, mo
     captured: dict[str, Any] = {}
 
     def _fake_build_team_signals(
-        self,
-        snapshot,
+        self: Any,
+        snapshot: Any,
         *,
-        as_of_date,
-        market_env_trader_suggestions=None,
-        plan_inputs=None,
-        account_config=None,
-    ):
+        as_of_date: Any,
+        market_env_trader_suggestions: Any = None,
+        plan_inputs: Any = None,
+        account_config: Any = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         _ = (self, snapshot, as_of_date, market_env_trader_suggestions, plan_inputs, account_config)
         return (
             {
@@ -1053,15 +1083,15 @@ def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, mo
 
     def _fake_build_executable_orders_from_signals(
         *,
-        as_of_date,
-        cfg,
-        portfolio,
-        shares_by_symbol,
-        signals,
-        seat_state_snapshot=None,
-        risk_hard_limits=None,
-        enable_rebalance=False,
-    ):
+        as_of_date: Any,
+        cfg: Any,
+        portfolio: Any,
+        shares_by_symbol: Any,
+        signals: Any,
+        seat_state_snapshot: Any = None,
+        risk_hard_limits: Any = None,
+        enable_rebalance: bool = False,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         _ = (as_of_date, cfg, portfolio, shares_by_symbol, signals, risk_hard_limits, enable_rebalance)
         captured["seat_state_snapshot"] = seat_state_snapshot
         return [], {"status": "captured", "summary": {"status": "success", "reason_code": "no_orders"}}
@@ -1118,7 +1148,7 @@ def test_default_order_builder_uses_live_team_budget_snapshot(tmp_path: Path, mo
 
 def test_default_order_builder_live_team_budget_can_apply_arbitration_weights(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.trading import trading_plan_generation_service as m
 
@@ -1190,14 +1220,14 @@ def test_default_order_builder_live_team_budget_can_apply_arbitration_weights(
     captured: dict[str, Any] = {}
 
     def _fake_build_team_signals(
-        self,
-        snapshot,
+        self: Any,
+        snapshot: Any,
         *,
-        as_of_date,
-        market_env_trader_suggestions=None,
-        plan_inputs=None,
-        account_config=None,
-    ):
+        as_of_date: Any,
+        market_env_trader_suggestions: Any = None,
+        plan_inputs: Any = None,
+        account_config: Any = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         _ = (self, snapshot, as_of_date, market_env_trader_suggestions, plan_inputs, account_config)
         return (
             {
@@ -1215,15 +1245,15 @@ def test_default_order_builder_live_team_budget_can_apply_arbitration_weights(
 
     def _fake_build_executable_orders_from_signals(
         *,
-        as_of_date,
-        cfg,
-        portfolio,
-        shares_by_symbol,
-        signals,
-        seat_state_snapshot=None,
-        risk_hard_limits=None,
-        enable_rebalance=False,
-    ):
+        as_of_date: Any,
+        cfg: Any,
+        portfolio: Any,
+        shares_by_symbol: Any,
+        signals: Any,
+        seat_state_snapshot: Any = None,
+        risk_hard_limits: Any = None,
+        enable_rebalance: bool = False,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
         _ = (as_of_date, cfg, portfolio, shares_by_symbol, signals, risk_hard_limits, enable_rebalance)
         captured["seat_state_snapshot"] = seat_state_snapshot
         return [], {"status": "captured", "summary": {"status": "success", "reason_code": "no_orders"}}
@@ -1465,7 +1495,9 @@ def test_team_seat_budget_performance_evidence_follows_research_arbitration_sour
     assert stable_perf.get("status") == "ok"
     stable_h25 = _as_dict(_as_dict(stable_perf.get("horizons")).get("25"))
     assert stable_h25.get("effective_25d_evidence_status") == "legacy_research_coverage_ok"
-    assert _as_dict(out.get("evidence_source_summary")).get("performance_evidence", {}).get("report_path") == str(
+    evidence_source_summary = _as_dict(out.get("evidence_source_summary"))
+    performance_evidence = _as_dict(evidence_source_summary.get("performance_evidence"))
+    assert performance_evidence.get("report_path") == str(
         research_report.as_posix()
     )
 

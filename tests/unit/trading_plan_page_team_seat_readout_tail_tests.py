@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from zui.pages.trading_plan_page import (
     _build_explicit_sell_readout,
@@ -33,6 +33,14 @@ def _required_mapping_rows(value: object, key: str = "rows") -> list[Mapping[str
         assert isinstance(row, Mapping)
         typed_rows.append(row)
     return typed_rows
+
+
+def _as_json_dict(value: Mapping[str, object]) -> dict[str, object]:
+    return dict(value)
+
+
+def _as_json_rows(value: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    return [dict(row) for row in value]
 
 
 def test_build_explicit_sell_readout_summarizes_owner_reason_and_execution() -> None:
@@ -68,7 +76,11 @@ def test_build_explicit_sell_readout_summarizes_owner_reason_and_execution() -> 
         {"symbol": "000001.SZ", "action": "sell", "owner_trader": "stable"},
     ]
 
-    out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=orders)
+    out = _build_explicit_sell_readout(
+        signals=signals,
+        diagnostics=_as_json_dict(diagnostics),
+        orders=_as_json_rows(orders),
+    )
     assert isinstance(out, dict)
     assert out.get("summary_line") == (
         "显式卖出 1 条；已落卖单 1 条；直通清仓 1 条；原因=显式卖出已真正落成卖单；"
@@ -116,7 +128,7 @@ def test_build_explicit_sell_readout_marks_missing_order_with_human_reason() -> 
         }
     }
 
-    out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    out = _build_explicit_sell_readout(signals=signals, diagnostics=_as_json_dict(diagnostics), orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == "显式卖出 1 条；已落卖单 0 条；未落卖单 1 条；原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落单"
     rows = _required_mapping_rows(out)
@@ -154,7 +166,7 @@ def test_build_explicit_sell_readout_marks_missing_price_with_human_reason() -> 
         }
     }
 
-    out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    out = _build_explicit_sell_readout(signals=signals, diagnostics=_as_json_dict(diagnostics), orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == "显式卖出 1 条；已落卖单 0 条；未落卖单 1 条；直通清仓 1 条；原因=缺少价格，今天无法生成卖单"
     rows = _required_mapping_rows(out)
@@ -190,7 +202,7 @@ def test_build_explicit_sell_readout_marks_locked_position_with_human_reason() -
         }
     }
 
-    out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    out = _build_explicit_sell_readout(signals=signals, diagnostics=_as_json_dict(diagnostics), orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == "显式卖出 1 条；已落卖单 0 条；未落卖单 1 条；直通清仓 1 条；原因=执行层今天没有形成卖单，请继续检查订单转换摘要"
     rows = _required_mapping_rows(out)
@@ -236,7 +248,11 @@ def test_build_reduce_readout_summarizes_owner_reason_and_execution() -> None:
         {"symbol": "000005.SZ", "action": "sell", "owner_trader": "stable"},
     ]
 
-    out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=orders)
+    out = _build_reduce_readout(
+        signals=signals,
+        diagnostics=_as_json_dict(diagnostics),
+        orders=_as_json_rows(orders),
+    )
     assert isinstance(out, dict)
     assert out.get("summary_line") == (
         "减仓信号 1 条；已落减仓卖单 1 条；学习意图=000005.SZ->3.0%；原因=减仓信号已真正落成卖单；"
@@ -293,7 +309,7 @@ def test_build_reduce_readout_marks_missing_order_with_human_reason() -> None:
         }
     }
 
-    out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    out = _build_reduce_readout(signals=signals, diagnostics=_as_json_dict(diagnostics), orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == (
         "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000006.SZ->3.0%；"
@@ -652,7 +668,7 @@ def test_build_reduce_readout_prefers_local_intended_target_position_over_legacy
         }
     }
 
-    out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    out = _build_reduce_readout(signals=signals, diagnostics=_as_json_dict(diagnostics), orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000007.SZ->3.0%；原因=存在显式卖出信号，但今天只有部分真正落成卖单"
     rows = _required_mapping_rows(out)
@@ -678,7 +694,7 @@ def test_build_reduce_readout_does_not_fallback_to_legacy_learning_intent() -> N
         }
     }
 
-    out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    out = _build_reduce_readout(signals=signals, diagnostics=_as_json_dict(diagnostics), orders=[])
     assert isinstance(out, dict)
     assert "学习意图=000007.SZ" not in str(out.get("summary_line") or "")
     rows = _required_mapping_rows(out)
@@ -919,7 +935,11 @@ def test_build_explicit_sell_readout_supports_explorer_owner_and_execution_reado
         {"symbol": "000009.SZ", "action": "sell", "owner_trader": "explorer"},
     ]
 
-    out = _build_explicit_sell_readout(signals=signals, diagnostics=diagnostics, orders=orders)
+    out = _build_explicit_sell_readout(
+        signals=signals,
+        diagnostics=_as_json_dict(diagnostics),
+        orders=_as_json_rows(orders),
+    )
     assert isinstance(out, dict)
     assert out.get("summary_line") == "显式卖出 1 条；已落卖单 1 条；直通清仓 1 条；原因=显式卖出已真正落成卖单"
     rows = _required_mapping_rows(out)
@@ -964,7 +984,7 @@ def test_build_reduce_readout_supports_explorer_owner_and_missing_execution_read
         }
     }
 
-    out = _build_reduce_readout(signals=signals, diagnostics=diagnostics, orders=[])
+    out = _build_reduce_readout(signals=signals, diagnostics=_as_json_dict(diagnostics), orders=[])
     assert isinstance(out, dict)
     assert out.get("summary_line") == "减仓信号 1 条；已落减仓卖单 0 条；未落减仓卖单 1 条；学习意图=000010.SZ->2.0%；原因=当前仍按日内分批推进，今天可能因 A 股一手凑整未落减仓卖单"
     rows = _required_mapping_rows(out)
@@ -1008,7 +1028,7 @@ def test_build_phase25_verify_readout_surfaces_explorer_defer_row() -> None:
         }
     }
 
-    out = _build_phase25_verify_readout(diagnostics)
+    out = _build_phase25_verify_readout(_as_json_dict(diagnostics))
     assert isinstance(out, dict)
     assert "跑赢基准=0/4" in str(out.get("summary_line") or "")
     rows = _required_mapping_rows(out)
@@ -1044,7 +1064,7 @@ def test_build_phase25_verify_readout_surfaces_explorer_c2_defer_note() -> None:
         }
     }
 
-    out = _build_phase25_verify_readout(diagnostics)
+    out = _build_phase25_verify_readout(_as_json_dict(diagnostics))
     rows = _required_mapping_rows(out)
     assert rows[0]["trader"] == "探索席位"
     assert "C2对照=实验对照未齐：缺收益/回撤/换手完整对照" in str(rows[0]["note"] or "")
@@ -1078,7 +1098,7 @@ def test_build_phase25_verify_readout_surfaces_explorer_fail_row() -> None:
         }
     }
 
-    out = _build_phase25_verify_readout(diagnostics)
+    out = _build_phase25_verify_readout(_as_json_dict(diagnostics))
     rows = _required_mapping_rows(out)
     assert rows[0]["trader"] == "探索席位"
     assert rows[0]["headline"] == "探索席位 当前先卡在本地数据覆盖，当前不建议补 held_add"
@@ -1114,7 +1134,7 @@ def test_build_phase25_verify_readout_fail_closed_when_business_fields_missing()
         }
     }
 
-    out = _build_phase25_verify_readout(diagnostics)
+    out = _build_phase25_verify_readout(_as_json_dict(diagnostics))
     assert isinstance(out, dict)
     assert out.get("headline") == "P2.5 证据不足，当前仅供人工复核"
     assert out.get("claim_boundary") == "当前缺少完整业务结论字段，不能宣称已证明更赚钱"

@@ -2471,6 +2471,7 @@ def generate_trading_plan_offline_evaluation_report(
     evidence_mode: str | None = None,
     pandera_enabled: bool | None = None,
     pandera_strictness: str = "warning-only",
+    trajectory_output_dir: str | None = None,
 ) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_offline_evaluation_service_modules/ (avoid drift)."""
     from .trading_plan_offline_evaluation_service_modules.trading_plan_offline_evaluation_service_report_generators import (
@@ -2495,6 +2496,7 @@ def generate_trading_plan_offline_evaluation_report(
         evidence_mode=evidence_mode,
         pandera_enabled=pandera_enabled,
         pandera_strictness=pandera_strictness,
+        trajectory_output_dir=trajectory_output_dir,
     )
 
 

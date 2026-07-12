@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import pytest
@@ -20,9 +19,26 @@ from zservices.training.stock_selection_quality_regime_slice_service import (
 )
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_mapping_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_mapping(item) for item in value]
+
+
+def _require_string_rows(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
 
 
 def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedupes(tmp_path: Path) -> None:
@@ -106,26 +122,29 @@ def test_generate_stock_selection_quality_regime_slice_reads_market_env_and_dedu
     )
 
     payload = generate_stock_selection_quality_regime_slice(runtime_dir=runtime_dir, write=True)
+    summary = _require_mapping(payload["summary"])
+    slice_rows = _require_mapping_rows(payload["slice_rows"])
+    slice_kind_order = _require_string_rows(payload["slice_kind_order"])
 
     assert payload["status"] == "ok"
-    assert payload["summary"]["history_file_count"] == 3
-    assert payload["summary"]["deduped_snapshot_count"] == 2
-    assert payload["summary"]["included_snapshot_count"] == 2
-    env_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_env_probability_top1"]
+    assert summary["history_file_count"] == 3
+    assert summary["deduped_snapshot_count"] == 2
+    assert summary["included_snapshot_count"] == 2
+    env_rows = [row for row in slice_rows if row["slice_kind"] == "market_env_probability_top1"]
     assert any(row["slice_value"] == "trend_up" and row["rank_ic_mean"] == 0.2 for row in env_rows)
     assert any(row["slice_value"] == "trend_down" and row["rank_ic_mean"] == -0.1 for row in env_rows)
-    direction_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_env_direction_axis_top1"]
-    volatility_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_env_volatility_axis_top1"]
-    combined_rows = [row for row in payload["slice_rows"] if row["slice_kind"] == "market_env_axis_combined_state"]
+    direction_rows = [row for row in slice_rows if row["slice_kind"] == "market_env_direction_axis_top1"]
+    volatility_rows = [row for row in slice_rows if row["slice_kind"] == "market_env_volatility_axis_top1"]
+    combined_rows = [row for row in slice_rows if row["slice_kind"] == "market_env_axis_combined_state"]
     assert any(row["slice_value"] == "trend_up" and row["rank_ic_mean"] == 0.2 for row in direction_rows)
     assert any(row["slice_value"] == "trend_down" and row["rank_ic_mean"] == -0.1 for row in direction_rows)
     assert any(row["slice_value"] == "low_volatility" for row in volatility_rows)
     assert any(row["slice_value"] == "trend_up+low_volatility" for row in combined_rows)
-    assert "market_env_axis_combined_state" in payload["slice_kind_order"]
-    assert "legacy_market_environment" not in payload["slice_kind_order"]
-    assert all(not str(row.get("slice_kind") or "").startswith("legacy_market_") for row in payload["slice_rows"])
-    assert str(payload["summary"]["pandera_readonly_alerts_path"]).replace("\\", "/").endswith("tmp/pandera_readonly_alerts.jsonl")
-    assert payload["summary"]["pandera_validation_strictness"] == "warning-only"
+    assert "market_env_axis_combined_state" in slice_kind_order
+    assert "legacy_market_environment" not in slice_kind_order
+    assert all(not str(row.get("slice_kind") or "").startswith("legacy_market_") for row in slice_rows)
+    assert str(summary["pandera_readonly_alerts_path"]).replace("\\", "/").endswith("tmp/pandera_readonly_alerts.jsonl")
+    assert summary["pandera_validation_strictness"] == "warning-only"
     assert (runtime_dir / "stock_selection_quality_regime_slice_last.json").exists()
     assert list((runtime_dir / "stock_selection_quality_regime_slice_history").glob("*.json"))
 

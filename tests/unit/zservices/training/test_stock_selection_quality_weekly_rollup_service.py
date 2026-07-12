@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
 import pytest
@@ -20,7 +19,7 @@ from zservices.training.stock_selection_quality_weekly_rollup_service import (
 )
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -32,7 +31,7 @@ def _snapshot(
     execution_mode: str,
     rank_ic: float,
     trader: str = "stable",
-) -> dict[str, Any]:
+) -> dict[str, object]:
     return {
         "as_of_date": as_of_date,
         "source": source,
@@ -56,6 +55,17 @@ def _snapshot(
     }
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_mapping_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_mapping(item) for item in value]
+
+
 def test_generate_stock_selection_quality_weekly_rollup_writes_real_and_replay_views(tmp_path: Path) -> None:
     runtime_dir = tmp_path / "runtime_data"
     history_dir = runtime_dir / "stock_selection_quality_history"
@@ -77,17 +87,21 @@ def test_generate_stock_selection_quality_weekly_rollup_writes_real_and_replay_v
     )
 
     payload = generate_stock_selection_quality_weekly_rollup(runtime_dir=runtime_dir, write=True)
+    summary = _require_mapping(payload["summary"])
+    lane_snapshot_counts = _require_mapping(summary["lane_snapshot_counts"])
+    weekly_rows = _require_mapping_rows(payload["weekly_rows"])
+    window_summaries = _require_mapping_rows(payload["window_summaries"])
 
     assert payload["status"] == "ok"
-    assert payload["summary"]["included_snapshot_count"] == 4
-    assert payload["summary"]["lane_snapshot_counts"]["real_weekly"] == 2
-    assert payload["summary"]["lane_snapshot_counts"]["replay_weekly"] == 2
-    assert any(row["lane"] == "real_weekly" for row in payload["weekly_rows"])
-    assert any(row["lane"] == "replay_weekly" for row in payload["weekly_rows"])
-    assert any(item["lane"] == "real_weekly" and item["weeks_requested"] == 4 for item in payload["window_summaries"])
-    assert any(item["lane"] == "replay_weekly" and item["weeks_requested"] == 4 for item in payload["window_summaries"])
-    assert str(payload["summary"]["pandera_readonly_alerts_path"]).replace("\\", "/").endswith("tmp/pandera_readonly_alerts.jsonl")
-    assert payload["summary"]["pandera_validation_strictness"] == "warning-only"
+    assert summary["included_snapshot_count"] == 4
+    assert lane_snapshot_counts["real_weekly"] == 2
+    assert lane_snapshot_counts["replay_weekly"] == 2
+    assert any(row["lane"] == "real_weekly" for row in weekly_rows)
+    assert any(row["lane"] == "replay_weekly" for row in weekly_rows)
+    assert any(item["lane"] == "real_weekly" and item["weeks_requested"] == 4 for item in window_summaries)
+    assert any(item["lane"] == "replay_weekly" and item["weeks_requested"] == 4 for item in window_summaries)
+    assert str(summary["pandera_readonly_alerts_path"]).replace("\\", "/").endswith("tmp/pandera_readonly_alerts.jsonl")
+    assert summary["pandera_validation_strictness"] == "warning-only"
     assert (runtime_dir / "stock_selection_quality_weekly_rollup_last.json").exists()
     assert list((runtime_dir / "stock_selection_quality_weekly_rollup_history").glob("*.json"))
 

@@ -15,6 +15,17 @@ from zservices.accounting.account_snapshot_service import (
 from zservices.trading.trading_plan_offline_evaluation_service import _append_paper_trade_fills_to_account_ledger
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_number(value: object) -> int | float:
+    assert isinstance(value, (int, float))
+    return value
+
+
 def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     base_dir = tmp_path / "accounting"
     ledger = AccountLedger(paths=AccountLedgerPaths(base_dir=base_dir))
@@ -67,8 +78,11 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
     assert isinstance(account_config, dict)
     assert account_config["timezone"] == "Asia/Shanghai"
     assert account_config["positions_schema_version"] == "account_positions_v1"
-    assert account_config["positions"]["AAA"]["shares"] == 100.0
-    assert account_config["risk_inputs"]["current_portfolio_value"] > 0.0
+    positions = _require_object(account_config["positions"])
+    aaa_position = _require_object(positions["AAA"])
+    assert aaa_position["shares"] == 100.0
+    risk_inputs = _require_object(account_config["risk_inputs"])
+    assert _require_number(risk_inputs["current_portfolio_value"]) > 0.0
     seat_ledger_raw = account_config.get("seat_ledger")
     seat_ledger = seat_ledger_raw if isinstance(seat_ledger_raw, dict) else {}
     seat_summary_raw = seat_ledger.get("summary")
@@ -77,8 +91,8 @@ def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: py
     assert seat_summary.get("legacy_unassigned_symbols") == ["AAA"]
     assert seat_summary.get("shared_symbols") == []
     assert (
-        account_config["risk_inputs"]["intraday_peak_portfolio_value"]
-        >= account_config["risk_inputs"]["current_portfolio_value"]
+        _require_number(risk_inputs["intraday_peak_portfolio_value"])
+        >= _require_number(risk_inputs["current_portfolio_value"])
     )
 
     snap_last = json.loads(snapshot_paths.snapshot_last_path.read_text(encoding="utf-8"))
@@ -1220,7 +1234,9 @@ def test_account_config_can_carry_forward_latest_non_empty_snapshot_without_new_
 
     assert isinstance(account_config, dict)
     assert account_config["as_of_date"] == "2026-04-21"
-    assert account_config["positions"]["600000.SH"]["shares"] == 1000.0
+    positions = _require_object(account_config["positions"])
+    position = _require_object(positions["600000.SH"])
+    assert position["shares"] == 1000.0
     snap_last = json.loads((accounting_dir / "account_snapshot_last.json").read_text(encoding="utf-8"))
     carry = snap_last["evidence"]["carry_forward_from_latest_account_snapshot"]
     assert carry["source_as_of_date"] == "2026-04-18"

@@ -8,10 +8,25 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import NoReturn
+
+import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def _require_strings(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return value
 
 
 def _scheduler() -> DataUpdateSchedulerTrainingMixin:
@@ -28,7 +43,9 @@ def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok")
     return results
 
 
-def test_resolve_offline_eval_horizons_includes_formal_weight_horizon(monkeypatch) -> None:
+def test_resolve_offline_eval_horizons_includes_formal_weight_horizon(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         "config.unified_config_v2.get_config_value",
         lambda path, default=None: 25
@@ -39,7 +56,9 @@ def test_resolve_offline_eval_horizons_includes_formal_weight_horizon(monkeypatc
     assert _scheduler()._resolve_offline_eval_horizons(task_metadata={}) == [25]
 
 
-def test_resolve_offline_eval_horizons_keeps_explicit_request_windows(monkeypatch) -> None:
+def test_resolve_offline_eval_horizons_keeps_explicit_request_windows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         "config.unified_config_v2.get_config_value",
         lambda path, default=None: 25
@@ -64,7 +83,7 @@ def test_offline_eval_scheduler_no_longer_auto_refreshes_trading_policy_tuning()
 
 
 def test_precheck_forces_regenerate_when_latest_lacks_fair25d_weight_evidence(
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     """Same window_end is not enough: latest must contain the formal fair25d weight keys."""
     runtime_dir = tmp_path / "runtime_data"
@@ -100,12 +119,12 @@ def test_precheck_forces_regenerate_when_latest_lacks_fair25d_weight_evidence(
     assert precheck["should_generate"] is True
     assert precheck["reason"] == "offline_eval_last_missing_required_weight_evidence"
     assert required["ok"] is False
-    assert "stable__25" in required["missing_keys"]
+    assert "stable__25" in _require_strings(required["missing_keys"])
 
 
 def test_refresh_arbitration_weights_skips_when_latest_already_current(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Do not rewrite arbitration weight history when the latest SSOT is already current."""
     monkeypatch.chdir(tmp_path)
@@ -138,7 +157,7 @@ def test_refresh_arbitration_weights_skips_when_latest_already_current(
         lambda: Cfg(),
     )
 
-    def _unexpected_load(**kwargs):
+    def _unexpected_load(**kwargs: object) -> NoReturn:
         raise AssertionError("current arbitration weights should not be rewritten")
 
     monkeypatch.setattr(
@@ -165,14 +184,15 @@ def test_refresh_arbitration_weights_skips_when_latest_already_current(
 
     assert out["generated"] is False
     assert out["reason"] == "arbitration_weights_already_current"
-    assert task.metadata["trading_plan_arbitration_weights_refresh"]["reason"] == (
+    refresh = _require_mapping(task.metadata["trading_plan_arbitration_weights_refresh"])
+    assert refresh["reason"] == (
         "arbitration_weights_already_current"
     )
 
 
 def test_refresh_arbitration_weights_does_not_skip_current_but_invalid_25d_evidence(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Same-date old weights must not survive when the new 25d evidence is insufficient."""
     monkeypatch.chdir(tmp_path)
@@ -197,7 +217,7 @@ def test_refresh_arbitration_weights_does_not_skip_current_but_invalid_25d_evide
 
     calls: dict[str, object] = {}
 
-    def _fake_load(**kwargs):
+    def _fake_load(**kwargs: object) -> tuple[dict[str, float], dict[str, object]]:
         calls["kwargs"] = dict(kwargs)
         return (
             {
@@ -238,12 +258,13 @@ def test_refresh_arbitration_weights_does_not_skip_current_but_invalid_25d_evide
     assert out["generated"] is False
     assert out["mode"] == "equal_weight_fallback"
     assert out["reason"] == "offline_eval_quality_insufficient"
-    assert calls["kwargs"]["as_of_date"] == "2026-07-03"
+    kwargs = _require_mapping(calls["kwargs"])
+    assert kwargs["as_of_date"] == "2026-07-03"
 
 
 def test_refresh_arbitration_weights_loads_when_latest_is_stale(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Stale arbitration weight latest must be refreshed from offline-eval evidence."""
     monkeypatch.chdir(tmp_path)
@@ -267,7 +288,7 @@ def test_refresh_arbitration_weights_loads_when_latest_is_stale(
 
     calls: dict[str, object] = {}
 
-    def _fake_load(**kwargs):
+    def _fake_load(**kwargs: object) -> tuple[dict[str, float], dict[str, object]]:
         calls["kwargs"] = dict(kwargs)
         return (
             {
@@ -309,20 +330,23 @@ def test_refresh_arbitration_weights_loads_when_latest_is_stale(
 
     assert out["generated"] is True
     assert out["mode"] == "offline_eval_applied"
-    assert out["weights"]["explorer"] == 0.4
-    assert calls["kwargs"]["as_of_date"] == "2026-07-06"
-    assert calls["kwargs"]["trader_types"] == [
+    weights = _require_mapping(out["weights"])
+    kwargs = _require_mapping(calls["kwargs"])
+    assert weights["explorer"] == 0.4
+    assert kwargs["as_of_date"] == "2026-07-06"
+    assert kwargs["trader_types"] == [
         "stable",
         "trend",
         "opportunistic",
         "explorer",
     ]
-    assert task.metadata["trading_plan_arbitration_weights_refresh"]["generated"] is True
+    refresh = _require_mapping(task.metadata["trading_plan_arbitration_weights_refresh"])
+    assert refresh["generated"] is True
 
 
 def test_fair25d_baseline_refresh_skips_when_production_fair25d_is_current(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
@@ -364,8 +388,8 @@ def test_fair25d_baseline_refresh_skips_when_production_fair25d_is_current(
 
 
 def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprint_is_stale(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
@@ -467,8 +491,8 @@ def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprin
 
 
 def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_stale(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
 
@@ -486,7 +510,7 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
 
     account_calls: dict[str, object] = {}
 
-    def _fake_build_research_account_snapshots(**kwargs):
+    def _fake_build_research_account_snapshots(**kwargs: object) -> dict[str, object]:
         account_calls["kwargs"] = dict(kwargs)
         return {
             "account_snapshot_root": "runtime_data/research_accounts/cash_200000_f25d20260706",
@@ -495,7 +519,7 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
 
     replay_calls: dict[str, object] = {}
 
-    def _fake_replay(**kwargs):
+    def _fake_replay(**kwargs: object) -> dict[str, object]:
         replay_calls["kwargs"] = dict(kwargs)
         return {
             "status": "ok",
@@ -529,13 +553,15 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
 
     assert out["generated"] is True
     assert out["window_end"] == "2026-07-06"
-    assert account_calls["kwargs"]["initial_cash"] == 200000.0
-    assert len(account_calls["kwargs"]["days"]) == 25
-    replay_kwargs = replay_calls["kwargs"]
+    account_kwargs = _require_mapping(account_calls["kwargs"])
+    assert account_kwargs["initial_cash"] == 200000.0
+    assert len(_require_strings(account_kwargs["days"])) == 25
+    replay_kwargs = _require_mapping(replay_calls["kwargs"])
     assert replay_kwargs["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert replay_kwargs["alignment_mode"] == "formal-current"
     assert replay_kwargs["window_sampling"] == "latest_only"
     assert replay_kwargs["horizons"] == [25]
     assert replay_kwargs["write_last"] is False
     assert replay_kwargs["runtime_channel"] == "research_current_incumbents_fair25d_20260706_200kacct"
-    assert task.metadata["trading_plan_fair25d_baseline_refresh"]["generated"] is True
+    refresh = _require_mapping(task.metadata["trading_plan_fair25d_baseline_refresh"])
+    assert refresh["generated"] is True

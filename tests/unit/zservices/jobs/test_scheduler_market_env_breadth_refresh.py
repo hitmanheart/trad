@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
@@ -18,6 +16,12 @@ class _Host(DataUpdateSchedulerTrainingMixin):
     pass
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
 def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pytest.MonkeyPatch) -> None:
     import zservices.market_env.daily_facts_runtime as daily_facts_runtime
     import zservices.market_env.market_breadth_service as market_breadth_service
@@ -25,12 +29,12 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pyt
 
     calls: dict[str, object] = {}
 
-    def _fake_ensure_active_market_env_daily_facts_ready(**kwargs: Any) -> dict[str, Any]:
-        calls["daily_facts_kwargs"] = kwargs
+    def _fake_ensure_active_market_env_daily_facts_ready(**kwargs: object) -> dict[str, object]:
+        calls["daily_facts_kwargs"] = dict(kwargs)
         return {"success": True, "model_version_id": "daily_facts_test", "source": "unit_test"}
 
-    def _fake_generate_market_breadth_daily_report(**kwargs: Any) -> dict[str, Any]:
-        calls["breadth_kwargs"] = kwargs
+    def _fake_generate_market_breadth_daily_report(**kwargs: object) -> dict[str, object]:
+        calls["breadth_kwargs"] = dict(kwargs)
         return {
             "status": "ready",
             "reason": "",
@@ -44,8 +48,8 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pyt
             "no_behavior_change": True,
         }
 
-    def _fake_generate_sector_resonance_daily_report(**kwargs: Any) -> dict[str, Any]:
-        calls["sector_kwargs"] = kwargs
+    def _fake_generate_sector_resonance_daily_report(**kwargs: object) -> dict[str, object]:
+        calls["sector_kwargs"] = dict(kwargs)
         return {
             "status": "ready",
             "reason": "",
@@ -92,10 +96,13 @@ def test_market_env_facts_refresh_also_refreshes_market_breadth(monkeypatch: pyt
     assert ok is True
     assert calls["breadth_kwargs"] == {"as_of_date": "2026-05-14", "write": True}
     assert calls["sector_kwargs"] == {"as_of_date": "2026-05-14", "write": True}
-    assert task.metadata["market_env_training_handling"]["decision"] == "completed"
-    assert task.metadata["market_breadth_daily_refresh"]["generated"] is True
-    assert task.metadata["market_breadth_daily_refresh"]["source_trade_date"] == "2026-05-13"
-    assert task.metadata["market_breadth_daily_refresh"]["no_behavior_change"] is True
-    assert task.metadata["sector_resonance_daily_refresh"]["generated"] is True
-    assert task.metadata["sector_resonance_daily_refresh"]["source_trade_date"] == "2026-05-13"
-    assert task.metadata["sector_resonance_daily_refresh"]["no_behavior_change"] is True
+    training_handling = _require_mapping(task.metadata["market_env_training_handling"])
+    breadth_refresh = _require_mapping(task.metadata["market_breadth_daily_refresh"])
+    sector_refresh = _require_mapping(task.metadata["sector_resonance_daily_refresh"])
+    assert training_handling["decision"] == "completed"
+    assert breadth_refresh["generated"] is True
+    assert breadth_refresh["source_trade_date"] == "2026-05-13"
+    assert breadth_refresh["no_behavior_change"] is True
+    assert sector_refresh["generated"] is True
+    assert sector_refresh["source_trade_date"] == "2026-05-13"
+    assert sector_refresh["no_behavior_change"] is True

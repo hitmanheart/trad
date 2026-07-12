@@ -8,27 +8,42 @@ from __future__ import annotations
 
 import json
 from argparse import Namespace
+from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
+
+import pytest
 
 from zservices.trading.calendar_service import TradingCalendarService
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
 class _Calendar:
-    def get_trading_days(self, start_date: str, end_date: str):
+    def get_trading_days(self, start_date: str, end_date: str) -> SimpleNamespace:
         _ = start_date, end_date
-        return type("R", (), {"trading_days": ["2026-03-30", "2026-03-31"]})()
+        return SimpleNamespace(trading_days=["2026-03-30", "2026-03-31"])
 
 
 def _calendar_service() -> TradingCalendarService:
     return cast(TradingCalendarService, _Calendar())
 
 
-def test_max_position_size_single_window_summary_writes_stdout(tmp_path, monkeypatch, capsys) -> None:
+def test_max_position_size_single_window_summary_writes_stdout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     class _Calendar:
-        def get_trading_days(self, start_date, end_date):  # noqa: ANN001
-            return type("R", (), {"trading_days": ["2026-03-31"]})()
+        def get_trading_days(self, start_date: str, end_date: str) -> SimpleNamespace:
+            _ = start_date, end_date
+            return SimpleNamespace(trading_days=["2026-03-31"])
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _Calendar())
@@ -85,7 +100,10 @@ def test_max_position_size_single_window_summary_writes_stdout(tmp_path, monkeyp
     assert "window_end=2026-03-31" in stdout
 
 
-def test_max_position_size_offline_compare_rejects_formal_trading_plan_root(tmp_path, monkeypatch) -> None:
+def test_max_position_size_offline_compare_rejects_formal_trading_plan_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -103,13 +121,16 @@ def test_max_position_size_offline_compare_rejects_formal_trading_plan_root(tmp_
 
     assert out.get("status") == "error"
     assert out.get("reason") == "max_position_size_compare_plan_root_prefix_points_to_formal_root"
-    error = out.get("error") or {}
+    error = _require_mapping(out["error"])
     assert error.get("parameter") == "plan_root_prefix"
     assert error.get("protected_root") == "formal_trading_plan_root"
     assert not (tmp_path / "reports" / "trader_plans").exists()
 
 
-def test_max_position_size_offline_compare_rejects_formal_accounting_root_child(tmp_path, monkeypatch) -> None:
+def test_max_position_size_offline_compare_rejects_formal_accounting_root_child(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -127,13 +148,16 @@ def test_max_position_size_offline_compare_rejects_formal_accounting_root_child(
 
     assert out.get("status") == "error"
     assert out.get("reason") == "max_position_size_compare_plan_root_prefix_points_to_formal_root"
-    error = out.get("error") or {}
+    error = _require_mapping(out["error"])
     assert error.get("parameter") == "plan_root_prefix"
     assert error.get("protected_root") == "formal_accounting_root"
     assert not (tmp_path / "runtime_data" / "accounting").exists()
 
 
-def test_max_position_size_offline_compare_marks_null_metrics_invalid(tmp_path, monkeypatch) -> None:
+def test_max_position_size_offline_compare_marks_null_metrics_invalid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -186,11 +210,12 @@ def test_max_position_size_offline_compare_marks_null_metrics_invalid(tmp_path, 
     )
 
     assert out.get("status") == "invalid_no_effective_trades"
-    reason_metrics = out.get("reason_metrics") or {}
+    reason_metrics = _require_mapping(out["reason_metrics"])
     assert reason_metrics.get("effective_position_size_count") == 0
     assert reason_metrics.get("required_position_size_count") == 2
     assert reason_metrics.get("all_position_sizes_effective") is False
-    summary = ((out.get("metrics") or {}).get("effective_sample_summary") or {})
+    metrics = _require_mapping(out["metrics"])
+    summary = _require_mapping(metrics["effective_sample_summary"])
     assert summary.get("all_position_sizes_effective") is False
 
 
@@ -239,13 +264,21 @@ def test_max_position_size_batch_summary_excludes_invalid_windows_from_rankings(
     assert out.get("n_reports") == 2
     assert out.get("effective_report_count") == 1
     assert out.get("invalid_report_count") == 1
-    assert out["effective_sample_gate"]["can_rank_position_sizes"] is True
-    assert out["by_position_size"]["0.1"]["n_windows"] == 1
-    assert out["by_position_size"]["0.15"]["avg_total_return"] == 0.02
+    effective_sample_gate = _require_mapping(out["effective_sample_gate"])
+    by_position_size = _require_mapping(out["by_position_size"])
+    size_010 = _require_mapping(by_position_size["0.1"])
+    size_015 = _require_mapping(by_position_size["0.15"])
+    assert effective_sample_gate["can_rank_position_sizes"] is True
+    assert size_010["n_windows"] == 1
+    assert size_015["avg_total_return"] == 0.02
 
 
-def test_max_position_size_plan_generation_uses_account_snapshot(tmp_path, monkeypatch) -> None:
+def test_max_position_size_plan_generation_uses_account_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
+    from zservices.trading.trading_plan_generation_service import build_trading_plan_generation_config_with_overrides
 
     snapshot_root = tmp_path / "stock_selection_history"
     snapshot_root.mkdir()
@@ -263,12 +296,12 @@ def test_max_position_size_plan_generation_uses_account_snapshot(tmp_path, monke
 
     seen: dict[str, object] = {}
 
-    def _fake_generate(**kwargs):
+    def _fake_generate(**kwargs: object) -> None:
         seen["account_config"] = kwargs.get("account_config")
 
     monkeypatch.setattr(svc, "generate_trading_plan_for_date", _fake_generate)
 
-    cfg = svc.build_trading_plan_generation_config_with_overrides(max_position_size=0.1)
+    cfg = build_trading_plan_generation_config_with_overrides(max_position_size=0.1)
     svc.generate_plan_root_for_days(
         snapshot_root=snapshot_root,
         plan_root=tmp_path / "plans",
@@ -289,7 +322,7 @@ def test_max_position_size_plan_generation_uses_account_snapshot(tmp_path, monke
     assert account_config.get("source") == f"isolated_account_snapshot_root({hist.as_posix()})"
 
 
-def test_max_position_size_rejects_empty_isolated_account_snapshot(tmp_path) -> None:
+def test_max_position_size_rejects_empty_isolated_account_snapshot(tmp_path: Path) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     account_root = tmp_path / "accounting"
@@ -308,7 +341,10 @@ def test_max_position_size_rejects_empty_isolated_account_snapshot(tmp_path) -> 
     assert out == {}
 
 
-def test_max_position_size_research_initial_cash_builds_isolated_snapshots(tmp_path, monkeypatch) -> None:
+def test_max_position_size_research_initial_cash_builds_isolated_snapshots(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -335,7 +371,8 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(tmp_p
     assert cfg.get("available_cash") == 100000.0
     assert cfg.get("positions") == {}
     assert "isolated_account_snapshot_root" in str(cfg.get("source") or "")
-    assert (cfg.get("seat_ledger") or {}).get("path")
+    seat_ledger = _require_mapping(cfg["seat_ledger"])
+    assert seat_ledger["path"]
     snapshot_path = (
         tmp_path
         / str(out.get("account_snapshot_root") or "")
@@ -364,7 +401,10 @@ def test_max_position_size_research_initial_cash_builds_isolated_snapshots(tmp_p
     }
 
 
-def test_max_position_size_research_initial_cash_requires_formal_named_seats(tmp_path, monkeypatch) -> None:
+def test_max_position_size_research_initial_cash_requires_formal_named_seats(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -382,7 +422,10 @@ def test_max_position_size_research_initial_cash_requires_formal_named_seats(tmp
         raise AssertionError("expected missing formal named seats to fail")
 
 
-def test_max_position_size_research_initial_cash_requires_formal_seat_cash_seed(tmp_path, monkeypatch) -> None:
+def test_max_position_size_research_initial_cash_requires_formal_seat_cash_seed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.accounting import account_snapshot_service
     from zservices.trading import max_position_size_offline_compare_service as svc
 
@@ -405,7 +448,10 @@ def test_max_position_size_research_initial_cash_requires_formal_seat_cash_seed(
         raise AssertionError("expected missing formal seat cash seed to fail")
 
 
-def test_max_position_size_research_initial_cash_supports_custom_base_dir(tmp_path, monkeypatch) -> None:
+def test_max_position_size_research_initial_cash_supports_custom_base_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -423,7 +469,10 @@ def test_max_position_size_research_initial_cash_supports_custom_base_dir(tmp_pa
     )
 
 
-def test_max_position_size_research_initial_cash_rejects_existing_account_root(tmp_path, monkeypatch) -> None:
+def test_max_position_size_research_initial_cash_rejects_existing_account_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -441,7 +490,10 @@ def test_max_position_size_research_initial_cash_rejects_existing_account_root(t
         raise AssertionError("expected mutually exclusive account inputs to fail")
 
 
-def test_max_position_size_skip_plan_generation_rejects_overwrite(tmp_path, monkeypatch) -> None:
+def test_max_position_size_skip_plan_generation_rejects_overwrite(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -468,13 +520,16 @@ def test_max_position_size_plan_generation_workers_clamped() -> None:
     assert svc.normalize_plan_generation_workers(99) == 8
 
 
-def test_max_position_size_plan_generation_workers_passthrough(tmp_path, monkeypatch) -> None:
+def test_max_position_size_plan_generation_workers_passthrough(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import max_position_size_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
     seen: dict[str, object] = {}
 
-    def _fake_generate_root_for_days(**kwargs):
+    def _fake_generate_root_for_days(**kwargs: object) -> None:
         seen["plan_generation_workers"] = kwargs.get("plan_generation_workers")
 
     monkeypatch.setattr(svc, "generate_plan_root_for_days", _fake_generate_root_for_days)
@@ -530,14 +585,12 @@ def test_max_position_size_plan_generation_workers_passthrough(tmp_path, monkeyp
 
     assert out.get("status") == "ok"
     assert seen.get("plan_generation_workers") == 3
-    assert (out.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
-    assert (
-        (out.get("usage_contract") or {}).get("current_promote_guidance")
-        == "not_valid_for_current_promote_without_formal_current_pair"
-    )
+    usage_contract = _require_mapping(out["usage_contract"])
+    assert usage_contract["result_usage_scope"] == "historical_attribution_only"
+    assert usage_contract["current_promote_guidance"] == "not_valid_for_current_promote_without_formal_current_pair"
 
 
-def test_plan_generation_reuses_risk_manager_for_hard_limits(monkeypatch) -> None:
+def test_plan_generation_reuses_risk_manager_for_hard_limits(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate as mod,
     )
@@ -548,7 +601,7 @@ def test_plan_generation_reuses_risk_manager_for_hard_limits(monkeypatch) -> Non
         def __init__(self) -> None:
             type(self).created += 1
 
-        def get_hard_risk_limits(self, market_data):  # noqa: ANN001
+        def get_hard_risk_limits(self, market_data: dict[str, object]) -> dict[str, object]:
             return {"status": "ok", "seen_value": market_data.get("current_portfolio_value")}
 
     mod._get_shared_risk_manager.cache_clear()  # noqa: SLF001
@@ -576,7 +629,7 @@ def test_plan_generation_reuses_risk_manager_for_hard_limits(monkeypatch) -> Non
     assert first == second == {"status": "ok", "seen_value": 100000.0}
 
 
-def test_volatility_evidence_reuses_calendar_service(monkeypatch) -> None:
+def test_volatility_evidence_reuses_calendar_service(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_volatility_evidence as mod,
     )
@@ -590,14 +643,14 @@ def test_volatility_evidence_reuses_calendar_service(monkeypatch) -> None:
         def __init__(self) -> None:
             self.calls = 0
 
-        def get_trading_days(self, **_kwargs):  # noqa: ANN001
+        def get_trading_days(self, **_kwargs: object) -> _Result:
             self.calls += 1
             return _Result()
 
     calendar = _Calendar()
     get_calls = {"n": 0}
 
-    def _get_calendar_service():
+    def _get_calendar_service() -> _Calendar:
         get_calls["n"] += 1
         return calendar
 
@@ -612,7 +665,7 @@ def test_volatility_evidence_reuses_calendar_service(monkeypatch) -> None:
     assert first_diag["status"] == second_diag["status"] == "success"
 
 
-def test_volatility_evidence_blocks_when_annualization_missing(monkeypatch) -> None:
+def test_volatility_evidence_blocks_when_annualization_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import trading_plan_generation_service as svc
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_volatility_evidence as mod,
@@ -636,5 +689,6 @@ def test_volatility_evidence_blocks_when_annualization_missing(monkeypatch) -> N
 
     assert out.get("status") == "blocked"
     assert out.get("reason") == "annualization_trading_days_missing"
-    assert (out.get("annualization") or {}).get("status") == "blocked_missing_annualization"
+    annualization = _require_mapping(out["annualization"])
+    assert annualization["status"] == "blocked_missing_annualization"
     assert "annualized_volatility_by_symbol" not in out

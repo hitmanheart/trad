@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
 
 import pandas as pd
+import pytest
 
 from zservices.data.trad_data_asset_index.index_service import (
     build_trad_data_asset_document_for_path,
@@ -27,22 +28,42 @@ from zservices.data.trad_data_asset_index.index_service import (
 import zservices.data.trad_data_asset_index.index_service as canonical_index
 
 
+JsonDict = dict[str, object]
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
 class _FakeCollection:
     def __init__(self) -> None:
-        self.indexes: list[Any] = []
-        self.docs: dict[str, dict[str, Any]] = {}
+        self.indexes: list[tuple[object, dict[str, object]]] = []
+        self.docs: dict[str, JsonDict] = {}
 
-    def create_index(self, keys: Any, **kwargs: Any) -> None:
-        self.indexes.append((keys, kwargs))
+    def create_index(self, keys: object, **kwargs: object) -> object:
+        self.indexes.append((keys, dict(kwargs)))
+        return None
 
-    def replace_one(self, filter: dict[str, Any], replacement: dict[str, Any], *, upsert: bool = False) -> None:
+    def replace_one(
+        self,
+        filter: Mapping[str, object],
+        replacement: Mapping[str, object],
+        *,
+        upsert: bool = False,
+    ) -> object:
         assert upsert is True
-        self.docs[str(filter["_id"])] = replacement
+        self.docs[str(filter["_id"])] = dict(replacement)
+        return None
 
-    def count_documents(self, filter: dict[str, Any]) -> int:
+    def count_documents(self, filter: Mapping[str, object]) -> int:
         return len([doc for doc in self.docs.values() if all(doc.get(k) == v for k, v in filter.items())])
 
-    def find(self, filter: dict[str, Any], projection: dict[str, Any] | None = None):
+    def find(
+        self,
+        filter: Mapping[str, object],
+        projection: Mapping[str, object] | None = None,
+    ) -> Iterable[object]:
         for doc in self.docs.values():
             if all(doc.get(k) == v for k, v in filter.items()):
                 if projection:
@@ -50,10 +71,11 @@ class _FakeCollection:
                 else:
                     yield dict(doc)
 
-    def delete_many(self, filter: dict[str, Any]) -> None:
+    def delete_many(self, filter: Mapping[str, object]) -> object:
         for key, doc in list(self.docs.items()):
             if all(doc.get(k) == v for k, v in filter.items()):
                 self.docs.pop(key, None)
+        return None
 
 
 def test_diagnostics_cli_consumes_canonical_trad_data_asset_index_entry() -> None:
@@ -127,10 +149,13 @@ def test_scheduler_runtime_consumes_canonical_trad_data_asset_index_entry() -> N
         assert "zservices.data.trad_data_asset_index_service" not in imported_modules
 
 
-def test_stock_behavior_asset_index_refresh_uses_canonical_runtime(monkeypatch, tmp_path) -> None:
+def test_stock_behavior_asset_index_refresh_uses_canonical_runtime(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     import zservices.data.stock_behavior_runtime as runtime
 
-    calls: dict[str, Any] = {}
+    calls: dict[str, object] = {}
 
     class _FakeClient:
         def close(self) -> None:
@@ -143,11 +168,11 @@ def test_stock_behavior_asset_index_refresh_uses_canonical_runtime(monkeypatch, 
     daily_path = tmp_path / "derived" / "stock_behavior" / "daily" / "20260519_stock_behavior.csv"
     manifest_path = tmp_path / "derived" / "stock_behavior" / "manifest" / "20260519_stock_behavior_manifest.json"
 
-    def _fake_get_collection():
+    def _fake_get_collection() -> tuple[_FakeClient, _FakeCollection]:
         calls["get_collection"] = True
         return _FakeClient(), collection
 
-    def _fake_upsert(*, collection: object, paths: list[Path], unified_root: Path) -> dict[str, Any]:
+    def _fake_upsert(*, collection: object, paths: list[Path], unified_root: Path) -> JsonDict:
         calls["collection"] = collection
         calls["paths"] = paths
         calls["unified_root"] = unified_root
@@ -219,12 +244,12 @@ def test_legacy_trad_data_asset_index_import_surface_has_no_runtime_consumers() 
     )
 
 
-def _write_csv(path, rows: list[dict[str, Any]]) -> None:
+def _write_csv(path: Path, rows: list[JsonDict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     pd.DataFrame(rows).to_csv(path, index=False)
 
 
-def test_build_trad_data_asset_documents_classifies_raw_and_derived(tmp_path) -> None:
+def test_build_trad_data_asset_documents_classifies_raw_and_derived(tmp_path: Path) -> None:
     root = tmp_path / "trad_data" / "unified"
     _write_csv(
         root / "raw" / "stock" / "stock_daily" / "daily" / "20260519_stock_daily.csv",
@@ -242,9 +267,9 @@ def test_build_trad_data_asset_documents_classifies_raw_and_derived(tmp_path) ->
     docs = build_trad_data_asset_documents(unified_root=root)
 
     assert len(docs) == 3
-    daily = next(doc for doc in docs if doc["relative_path"].endswith("20260519_stock_daily.csv"))
-    symbol = next(doc for doc in docs if doc["relative_path"].endswith("000001.SZ_stock_daily.csv"))
-    behavior = next(doc for doc in docs if doc["relative_path"].endswith("20260519_stock_behavior.csv"))
+    daily = next(doc for doc in docs if _require_text(doc["relative_path"]).endswith("20260519_stock_daily.csv"))
+    symbol = next(doc for doc in docs if _require_text(doc["relative_path"]).endswith("000001.SZ_stock_daily.csv"))
+    behavior = next(doc for doc in docs if _require_text(doc["relative_path"]).endswith("20260519_stock_behavior.csv"))
     assert daily["dataset"] == "stock_daily"
     assert daily["trade_date"] == "20260519"
     assert symbol["symbol"] == "000001.SZ"
@@ -254,7 +279,7 @@ def test_build_trad_data_asset_documents_classifies_raw_and_derived(tmp_path) ->
     assert "close" not in behavior
 
 
-def test_build_trad_data_asset_document_for_path_classifies_manifest(tmp_path) -> None:
+def test_build_trad_data_asset_document_for_path_classifies_manifest(tmp_path: Path) -> None:
     root = tmp_path / "trad_data" / "unified"
     manifest_path = root / "derived" / "stock_behavior" / "manifest" / "20260519_stock_behavior_manifest.json"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
@@ -269,7 +294,7 @@ def test_build_trad_data_asset_document_for_path_classifies_manifest(tmp_path) -
     assert doc["source_of_truth"] == "trad_data_unified_files"
 
 
-def test_upsert_trad_data_asset_index_for_paths_only_touches_requested_files(tmp_path) -> None:
+def test_upsert_trad_data_asset_index_for_paths_only_touches_requested_files(tmp_path: Path) -> None:
     root = tmp_path / "trad_data" / "unified"
     daily_path = root / "derived" / "stock_behavior" / "daily" / "20260519_stock_behavior.csv"
     manifest_path = root / "derived" / "stock_behavior" / "manifest" / "20260519_stock_behavior_manifest.json"
@@ -292,7 +317,7 @@ def test_upsert_trad_data_asset_index_for_paths_only_touches_requested_files(tmp
     assert "derived/stock_behavior/manifest/20260519_stock_behavior_manifest.json" in collection.docs
 
 
-def test_upsert_trad_data_asset_index_for_trade_date_indexes_daily_assets(tmp_path) -> None:
+def test_upsert_trad_data_asset_index_for_trade_date_indexes_daily_assets(tmp_path: Path) -> None:
     root = tmp_path / "trad_data" / "unified"
     _write_csv(
         root / "raw" / "stock" / "stock_daily" / "daily" / "20260519_stock_daily.csv",
@@ -321,7 +346,7 @@ def test_upsert_trad_data_asset_index_for_trade_date_indexes_daily_assets(tmp_pa
     assert all("20260518" not in key for key in collection.docs)
 
 
-def test_query_trad_data_asset_index_filters_and_summarizes(tmp_path) -> None:
+def test_query_trad_data_asset_index_filters_and_summarizes(tmp_path: Path) -> None:
     root = tmp_path / "trad_data" / "unified"
     _write_csv(root / "derived" / "stock_behavior" / "daily" / "20260519_stock_behavior.csv", [{"symbol": "S1"}])
     _write_csv(root / "derived" / "stock_behavior" / "daily" / "20260518_stock_behavior.csv", [{"symbol": "S1"}])
@@ -352,7 +377,7 @@ def test_query_trad_data_asset_index_filters_and_summarizes(tmp_path) -> None:
     assert summary["latest_trade_date"] == "20260519"
 
 
-def test_query_trad_data_asset_index_from_files_filters_without_mongo(tmp_path) -> None:
+def test_query_trad_data_asset_index_from_files_filters_without_mongo(tmp_path: Path) -> None:
     root = tmp_path / "trad_data" / "unified"
     _write_csv(root / "raw" / "stock" / "stock_daily" / "daily" / "20260519_stock_daily.csv", [{"symbol": "S1"}])
     _write_csv(root / "derived" / "stock_behavior" / "daily" / "20260519_stock_behavior.csv", [{"symbol": "S1"}])
@@ -367,7 +392,7 @@ def test_query_trad_data_asset_index_from_files_filters_without_mongo(tmp_path) 
     assert rows[0]["relative_path"] == "derived/stock_behavior/daily/20260519_stock_behavior.csv"
 
 
-def test_rebuild_trad_data_asset_index_dry_run_does_not_write(tmp_path) -> None:
+def test_rebuild_trad_data_asset_index_dry_run_does_not_write(tmp_path: Path) -> None:
     root = tmp_path / "trad_data" / "unified"
     _write_csv(root / "derived" / "stock_behavior" / "daily" / "20260519_stock_behavior.csv", [{"symbol": "S1"}])
     collection = _FakeCollection()
@@ -384,7 +409,7 @@ def test_rebuild_trad_data_asset_index_dry_run_does_not_write(tmp_path) -> None:
     assert collection.docs == {}
 
 
-def test_rebuild_and_reconcile_trad_data_asset_index(tmp_path) -> None:
+def test_rebuild_and_reconcile_trad_data_asset_index(tmp_path: Path) -> None:
     root = tmp_path / "trad_data" / "unified"
     _write_csv(root / "derived" / "stock_behavior" / "daily" / "20260519_stock_behavior.csv", [{"symbol": "S1"}])
     collection = _FakeCollection()

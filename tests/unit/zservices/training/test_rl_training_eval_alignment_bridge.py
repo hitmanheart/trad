@@ -11,6 +11,8 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import get_type_hints
 
+import pytest
+
 from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_post_eval_gate_and_compare_payloads,
 )
@@ -35,6 +37,17 @@ from zservices.training.rl_training_runtime_promotion import (
 def _fair25_days(window_end: str) -> list[str]:
     end_day = date.fromisoformat(str(window_end))
     return [(end_day - timedelta(days=offset)).isoformat() for offset in range(24, -1, -1)]
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
 
 
 def test_post_eval_compare_summary_marks_engine_family_and_formal_reference_pending() -> None:
@@ -75,20 +88,22 @@ def test_post_eval_compare_summary_marks_engine_family_and_formal_reference_pend
         curriculum_plan={},
     )
 
-    challenger_compare_summary = result[6]
+    challenger_compare_summary = _require_mapping(result[6])
+    formal_reference_eval = _require_mapping(challenger_compare_summary["formal_reference_eval"])
+    evaluation_alignment_review = _require_mapping(challenger_compare_summary["evaluation_alignment_review"])
     assert challenger_compare_summary["evaluation_engine_family"] == "sb3_rollout_env"
     assert (
         challenger_compare_summary["production_reference_engine_family"]
         == "unified_training_evaluator_real_daily_backtest"
     )
-    assert challenger_compare_summary["formal_reference_eval"]["status"] == "pending_contract_generation"
+    assert formal_reference_eval["status"] == "pending_contract_generation"
     assert (
-        challenger_compare_summary["formal_reference_eval"]["reason"]
+        formal_reference_eval["reason"]
         == "research_only_formal_reference_sidecar_contract_pending"
     )
-    assert challenger_compare_summary["evaluation_alignment_review"]["status"] == "production_reference_pending"
+    assert evaluation_alignment_review["status"] == "production_reference_pending"
     assert (
-        challenger_compare_summary["evaluation_alignment_review"]["sorting_guidance"]
+        evaluation_alignment_review["sorting_guidance"]
         == "do_not_read_sb3_rollout_compare_score_as_formal_money_equivalent"
     )
 
@@ -260,6 +275,12 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
     assert request_payload["selected_trading_days"] == _fair25_days("2026-06-22")
     assert request_payload["research_initial_cash"] == 200000.0
     assert request_payload["account_snapshot_source"] == "run_isolated_research_200k_generated"
+    assert request_payload["trajectory_output_dir"] == str(
+        (request_path.parent / "trajectories" / "challenger").as_posix()
+    )
+    assert request_payload["incumbent_trajectory_output_dir"] == str(
+        (request_path.parent / "trajectories" / "incumbent").as_posix()
+    )
     assert result["requested_horizons"] == [25]
     assert request_payload["trader_rl_serving_registry_override_path"] == str(
         registry_override_path.as_posix()
@@ -272,7 +293,7 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
 
 
 def test_formal_reference_sidecar_contract_reuses_current_fair_account_snapshot_root(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
@@ -368,7 +389,7 @@ def test_formal_reference_sidecar_contract_blocks_selection_date_mismatch(tmp_pa
 
 
 def test_formal_reference_sidecar_contract_skips_stale_account_snapshot_root(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
     runtime_dir = tmp_path / "runtime_data"
@@ -428,7 +449,7 @@ def test_formal_reference_sidecar_contract_skips_stale_account_snapshot_root(
 
 
 def test_formal_reference_sidecar_contract_reuses_global_fair_account_snapshot_root_for_isolated_trial(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
     global_runtime_dir = tmp_path / "runtime_data"
@@ -553,7 +574,9 @@ def test_formal_reference_sidecar_contract_runtime_channel_is_unique_per_run_id(
     assert result_a["runtime_channel"] != result_b["runtime_channel"]
 
 
-def test_execute_formal_reference_eval_sidecar_returns_compare_summary(monkeypatch, tmp_path: Path) -> None:
+def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -624,7 +647,10 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(monkeypat
         encoding="utf-8",
     )
 
-    def _fake_replay(**_: object) -> dict[str, object]:
+    replay_calls: list[dict[str, object]] = []
+
+    def _fake_replay(**kwargs: object) -> dict[str, object]:
+        replay_calls.append(dict(kwargs))
         return {
             "results": {
                 "effective_plan_root": "runtime_data/generated/demo/abc",
@@ -658,15 +684,18 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(monkeypat
     )
 
     assert result["status"] == "executed"
-    compare_summary = result["compare_summary"]
+    compare_summary = _require_mapping(result["compare_summary"])
     assert compare_summary["status"] == "ready"
     assert compare_summary["profitability_after_fee"] == 0.12
     assert compare_summary["rolling_20d_profitability_after_fee_p50"] == 0.10
     assert compare_summary["quality_gate_passed"] is True
+    assert replay_calls[0]["trajectory_output_dir"] == str(
+        (request_path.parent / "trajectories" / "challenger").as_posix()
+    )
 
 
 def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidate(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
@@ -751,7 +780,10 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
         encoding="utf-8",
     )
 
+    replay_calls: list[dict[str, object]] = []
+
     def _fake_replay(**kwargs: object) -> dict[str, object]:
+        replay_calls.append(dict(kwargs))
         registry_path = str(kwargs.get("trader_rl_serving_registry_override_path") or "")
         eval_path = incumbent_eval_path if registry_path == str(incumbent_registry_path.as_posix()) else challenger_eval_path
         return {
@@ -783,14 +815,20 @@ def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidat
 
     assert result["status"] == "executed"
     assert result["evidence_source"] == "research_paired_fair25d_fallback"
-    assert result["compare_summary"]["profitability_after_fee"] == 0.12
-    incumbent_candidate = result["incumbent_compare_candidate"]
+    compare_summary = _require_mapping(result["compare_summary"])
+    incumbent_candidate = _require_mapping(result["incumbent_compare_candidate"])
+    incumbent_summary = _require_mapping(incumbent_candidate["summary"])
+    assert compare_summary["profitability_after_fee"] == 0.12
     assert incumbent_candidate["artifact_id"] == "incumbent_artifact"
-    assert incumbent_candidate["summary"]["profitability_after_fee"] == 0.05
+    assert incumbent_summary["profitability_after_fee"] == 0.05
+    assert {str(call["trajectory_output_dir"]) for call in replay_calls} == {
+        str((sidecar_dir / "trajectories" / "challenger").as_posix()),
+        str((sidecar_dir / "trajectories" / "incumbent").as_posix()),
+    }
 
 
 def test_execute_formal_reference_eval_sidecar_rejects_window_mismatch(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
@@ -905,7 +943,7 @@ def test_execute_formal_reference_eval_sidecar_rejects_window_mismatch(
 
 
 def test_execute_formal_reference_eval_sidecar_surfaces_replay_failure_reason(
-    monkeypatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     runtime_dir = tmp_path / "runtime_data"
     run_dir = runtime_dir / "training_runs" / "demo_run"
@@ -1062,9 +1100,10 @@ def test_build_formal_reference_compare_candidate_loads_current_fair_incumbent(t
     )
 
     assert candidate is not None
+    candidate_summary = _require_mapping(candidate["summary"])
     assert candidate["artifact_id"] == "explorer_incumbent_artifact"
-    assert candidate["summary"]["profitability_after_fee"] == 0.09
-    assert candidate["summary"]["rolling_20d_profitability_after_fee_p50"] == 0.08
+    assert candidate_summary["profitability_after_fee"] == 0.09
+    assert candidate_summary["rolling_20d_profitability_after_fee_p50"] == 0.08
 
 
 def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(tmp_path: Path) -> None:
@@ -1206,9 +1245,10 @@ def test_build_formal_reference_compare_candidate_prefers_weights_ssot_200kacct(
     )
 
     assert candidate is not None
+    candidate_summary = _require_mapping(candidate["summary"])
     assert candidate["artifact_id"] == "trend_incumbent_artifact"
-    assert candidate["summary"]["profitability_after_fee"] == 0.0518
-    assert candidate["summary"]["rolling_20d_profitability_after_fee_p50"] == 0.0562
+    assert candidate_summary["profitability_after_fee"] == 0.0518
+    assert candidate_summary["rolling_20d_profitability_after_fee_p50"] == 0.0562
 
 
 def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() -> None:
@@ -1430,7 +1470,9 @@ def test_formal_current_compare_summary_can_drive_promote_decision() -> None:
     assert bool(decision.get("promoted")) is True
     assert str(decision.get("reason") or "") == "model_gate_passed"
     assert str(decision.get("training_release_lane") or "") == "periodic_scratch_challenger"
-    assert float(decision.get("model_gate_score") or 0.0) > float(decision.get("model_gate_incumbent_score") or 0.0)
+    assert _require_float(decision.get("model_gate_score")) > _require_float(
+        decision.get("model_gate_incumbent_score")
+    )
 
 
 def test_registry_write_gate_allows_formal_current_fair_winner() -> None:

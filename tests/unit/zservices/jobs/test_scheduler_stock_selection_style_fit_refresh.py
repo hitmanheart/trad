@@ -11,7 +11,9 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Mapping, cast
+
+import pytest
 
 from share.utils.structure_intent_runtime_resolver import FULLSCOPE_RELATIVE_PATH
 from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
@@ -35,6 +37,19 @@ def _write_json(path: Path, payload: dict[Any, Any]) -> None:
 
 def _as_dict(value: object) -> dict[Any, Any]:
     return value if isinstance(value, dict) else {}
+
+
+def _as_json_mapping(value: Mapping[str, object]) -> dict[str, object]:
+    return dict(value)
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    result: dict[str, object] = {}
+    for key, item in value.items():
+        assert isinstance(key, str)
+        result[key] = item
+    return result
 
 
 @dataclass
@@ -70,7 +85,7 @@ class _DummyScheduler:
 
 
 class _DummySelector:
-    def get_performance_report(self) -> dict:
+    def get_performance_report(self) -> dict[str, object]:
         return {
             "performance_stats": {"win_rate": 0.6},
             "selector_runtime_path_summary": {
@@ -82,9 +97,9 @@ class _DummySelector:
 
 class _DummyLogger:
     def __init__(self) -> None:
-        self.infos: list[tuple] = []
-        self.errors: list[tuple] = []
-        self.warnings: list[tuple] = []
+        self.infos: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        self.errors: list[tuple[tuple[object, ...], dict[str, object]]] = []
+        self.warnings: list[tuple[tuple[object, ...], dict[str, object]]] = []
 
     def info(self, msg: str, *args: object, **kwargs: object) -> None:
         self.infos.append(((msg, *args), kwargs))
@@ -100,7 +115,7 @@ def _dummy_scheduler() -> _SchedulerLike:
     return cast(_SchedulerLike, _DummyScheduler())
 
 
-def _build_full_by_trader() -> dict[str, dict]:
+def _build_full_by_trader() -> dict[str, dict[str, object]]:
     return {
         "stable": {
             "selected_symbols": ["600001.SH"],
@@ -134,15 +149,17 @@ def _write_stock_daily_symbol(root: Path, symbol: str, closes: list[float]) -> N
     path.write_text("\n".join(rows) + "\n", encoding="utf-8")
 
 
-def _stub_score_return_blend_applied(monkeypatch) -> None:
-    def _apply_stub(by_trader: dict, *args, **kwargs) -> dict:
-        for payload in by_trader.values():
-            if not isinstance(payload, dict):
-                continue
+def _stub_score_return_blend_applied(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _apply_stub(
+        by_trader: dict[str, object], *args: object, **kwargs: object
+    ) -> dict[str, object]:
+        for trader_type, raw_payload in by_trader.items():
+            payload = _require_mapping(raw_payload)
             payload["score_schema_version"] = SCORE_RETURN_BLEND_VERSION
-            diagnostics = dict(_as_dict(payload.get("diagnostics")))
+            diagnostics = dict(_require_mapping(payload.get("diagnostics")))
             diagnostics["score_return_blend"] = {"status": "applied", "version": SCORE_RETURN_BLEND_VERSION}
             payload["diagnostics"] = diagnostics
+            by_trader[trader_type] = payload
         return {"status": "applied", "version": SCORE_RETURN_BLEND_VERSION}
 
     monkeypatch.setattr(
@@ -176,7 +193,7 @@ def test_score_return_blend_applies_to_complete_snapshot_with_history(tmp_path: 
     _write_stock_daily_symbol(stock_root, "BBB.SZ", [10, 9, 8, 7, 6, 5, 4, 3])
 
     summary = _apply_score_return_blend_to_by_trader(
-        by_trader,
+        _as_json_mapping(by_trader),
         runtime_dir=runtime_dir,
         as_of_date="2026-01-03",
         requested_trader_types=["stable", "trend", "opportunistic", "explorer"],
@@ -204,7 +221,7 @@ def test_score_return_blend_skips_partial_snapshot_without_mutating_scores(tmp_p
     }
 
     summary = _apply_score_return_blend_to_by_trader(
-        by_trader,
+        _as_json_mapping(by_trader),
         runtime_dir=tmp_path / "runtime_data",
         as_of_date="2026-01-03",
         requested_trader_types=["stable"],
@@ -243,7 +260,7 @@ def test_score_return_blend_fails_complete_snapshot_when_calibration_is_insuffic
 
     try:
         _apply_score_return_blend_to_by_trader(
-            by_trader,
+            _as_json_mapping(by_trader),
             runtime_dir=runtime_dir,
             as_of_date="2026-01-03",
             requested_trader_types=["stable", "trend", "opportunistic", "explorer"],
@@ -284,7 +301,7 @@ def test_score_return_blend_fail_fast_persist_error_is_not_swallowed() -> None:
     else:
         raise AssertionError("score-return blend fail-fast errors must not be swallowed")
 
-    blend = task.metadata["stock_selection_score_return_blend"]
+    blend = _require_mapping(task.metadata["stock_selection_score_return_blend"])
     assert blend["status"] == "failed"
     assert blend["fail_fast"] is True
     assert blend["formal_snapshot_write_blocked"] is True
@@ -293,7 +310,9 @@ def test_score_return_blend_fail_fast_persist_error_is_not_swallowed() -> None:
     assert not logger.warnings
 
 
-def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canonical_snapshot(tmp_path: Path, monkeypatch) -> None:
+def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canonical_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     _stub_score_return_blend_applied(monkeypatch)
     runtime_dir = tmp_path / "runtime_data"
@@ -396,8 +415,8 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
         requested_trader_types=["stable", "trend", "opportunistic", "explorer"],
     )
 
-    refresh = task.metadata.get("style_fit_shadow_refresh") or {}
-    structure_refresh = task.metadata.get("structure_intent_refresh") or {}
+    refresh = _require_mapping(task.metadata.get("style_fit_shadow_refresh"))
+    structure_refresh = _require_mapping(task.metadata.get("structure_intent_refresh"))
     assert refresh.get("status") == "ok"
     assert refresh.get("producer_task_type") == "stock_selection"
     assert refresh.get("producer_trace_id") == "trace-stock-selection-1"
@@ -431,7 +450,9 @@ def test_persist_stock_selection_snapshots_refreshes_style_fit_shadow_for_canoni
     assert "legacy_fallback_reason_counts" not in runtime_summary
 
 
-def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_partial_snapshot(tmp_path: Path, monkeypatch) -> None:
+def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_partial_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
 
     task = DataUpdateTask(
@@ -456,8 +477,8 @@ def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_pa
         requested_trader_types=["stable"],
     )
 
-    refresh = task.metadata.get("style_fit_shadow_refresh") or {}
-    structure_refresh = task.metadata.get("structure_intent_refresh") or {}
+    refresh = _require_mapping(task.metadata.get("style_fit_shadow_refresh"))
+    structure_refresh = _require_mapping(task.metadata.get("structure_intent_refresh"))
     assert refresh.get("status") == "skipped_partial_stock_selection_snapshot"
     assert refresh.get("latest_update_allowed") is False
     assert structure_refresh.get("status") == "skipped_partial_stock_selection_snapshot"
@@ -465,7 +486,9 @@ def test_persist_stock_selection_snapshots_skips_style_fit_shadow_refresh_for_pa
     assert not (tmp_path / "runtime_data" / STYLE_FIT_OUT_LAST_RELATIVE_PATH).exists()
 
 
-def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow_metadata(tmp_path: Path, monkeypatch) -> None:
+def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     _stub_score_return_blend_applied(monkeypatch)
     runtime_dir = tmp_path / "runtime_data"
@@ -542,7 +565,7 @@ def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow
         requested_trader_types=["stable", "trend", "opportunistic", "explorer"],
     )
 
-    refresh = task.metadata.get("style_fit_shadow_refresh") or {}
+    refresh = _require_mapping(task.metadata.get("style_fit_shadow_refresh"))
     assert refresh.get("status") == "ok"
     assert refresh.get("style_fit_source_mode") == "supervised"
     assert refresh.get("style_fit_shadow_version_id") == "supervised_shadow::selector_v20260417_supervised"
@@ -552,7 +575,9 @@ def test_persist_stock_selection_snapshots_refreshes_supervised_style_fit_shadow
     assert (runtime_dir / STYLE_FIT_OUT_LAST_RELATIVE_PATH).exists()
 
 
-def test_persist_stock_selection_snapshots_backfills_missing_selection_kind_for_explorer(tmp_path: Path, monkeypatch) -> None:
+def test_persist_stock_selection_snapshots_backfills_missing_selection_kind_for_explorer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.chdir(tmp_path)
     _stub_score_return_blend_applied(monkeypatch)
 
@@ -604,7 +629,7 @@ def test_persist_stock_selection_snapshots_backfills_missing_selection_kind_for_
 
 def test_persist_stock_selection_snapshots_backfills_missing_selection_kind_for_traditional_trader(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     _stub_score_return_blend_applied(monkeypatch)

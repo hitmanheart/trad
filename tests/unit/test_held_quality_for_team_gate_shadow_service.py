@@ -17,6 +17,23 @@ from zservices.preflight.held_quality_for_team_gate_shadow_service import (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -71,7 +88,12 @@ def test_generate_held_quality_shadow_aggregates_trader_level_only(tmp_path: Pat
     assert out["default_rl_feedback_allowed"] is False
     assert out["formal_rl_feedback_allowed"] is False
     assert out["allowed_rl_research_mode"] == "auxiliary_context_experiment"
-    assert set(out["forbidden_rl_feedback_surfaces"]) == {"reward", "observation", "training_label", "serving"}
+    assert set(_require_texts(out["forbidden_rl_feedback_surfaces"])) == {
+        "reward",
+        "observation",
+        "training_label",
+        "serving",
+    }
     assert out["team_gate_shadow_allowed"] is True
     assert out["team_gate_formal_weight_allowed"] is False
     assert out["behavior_changed"] is False
@@ -81,12 +103,13 @@ def test_generate_held_quality_shadow_aggregates_trader_level_only(tmp_path: Pat
     assert out["by_trader"]["stable"]["conflict_rate"] == 0.4
     assert out["by_trader"]["trend"]["conflict_count"] == 3
     assert out["by_trader"]["opportunistic"]["stability_bucket"] == "no_held_actions"
+    metric_semantics = _require_object(out["metric_semantics"])
     assert (
-        out["metric_semantics"]["same_direction_rate"]
+        metric_semantics["same_direction_rate"]
         == "compatibility_with_current_formal_plan_direction_only_not_correctness_or_profitability"
     )
-    assert "wrong_baseline" in out["metric_semantics"]["baseline_warning"]
-    assert "team_gate_formal_weight_change_forbidden" in out["global_blockers"]
+    assert "wrong_baseline" in _require_text(metric_semantics["baseline_warning"])
+    assert "team_gate_formal_weight_change_forbidden" in _require_texts(out["global_blockers"])
     saved = json.loads((runtime / "tmp" / "held_quality_for_team_gate_shadow_last.json").read_text(encoding="utf-8"))
     assert saved["consumer_boundaries"]["forbidden"][0] == "Team Gate formal weight"
     assert saved["rl_feedback_policy"] == "forbid_direct_feedback_except_auxiliary_context_experiment"

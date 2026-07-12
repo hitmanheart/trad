@@ -12,6 +12,17 @@ from zservices.training.rl_training_runtime_schedule import (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(row) for row in value]
+
+
 def test_build_repeat_candidate_report_from_training_result_reads_compare_fields() -> None:
     result = {
         "artifact_id": "artifact_1",
@@ -39,7 +50,7 @@ def test_build_repeat_candidate_report_from_training_result_reads_compare_fields
     assert out["quality_gate_passed"] is True
     assert out["evidence_gate_passed"] is True
     assert out["compare_score"] == 0.42
-    assert out["metrics"]["profitability_after_fee"] == 0.09
+    assert _require_object(out["metrics"])["profitability_after_fee"] == 0.09
 
 
 def test_build_repeat_candidate_report_uses_top_level_evidence_gate() -> None:
@@ -109,7 +120,7 @@ def test_build_repeat_candidate_report_from_training_result_rehydrates_manifest_
     assert out["quality_gate_passed"] is True
     assert out["evidence_gate_passed"] is True
     assert out["compare_score"] == 0.51
-    assert out["metrics"]["profitability_after_fee"] == 0.11
+    assert _require_object(out["metrics"])["profitability_after_fee"] == 0.11
 
 
 def test_merge_best_repeat_candidate_reports_prefers_higher_score() -> None:
@@ -236,8 +247,9 @@ def test_build_repeat_search_reuse_diagnostics_flags_duplicate_signature() -> No
 
     assert out["status"] == "warning"
     assert out["duplicate_signature_count"] == 1
-    assert out["duplicate_signatures"][0]["first_seen_repeat_index"] == 1
-    assert out["duplicate_signatures"][0]["repeated_repeat_index"] == 2
+    duplicate_signatures = _require_object_rows(out["duplicate_signatures"])
+    assert duplicate_signatures[0]["first_seen_repeat_index"] == 1
+    assert duplicate_signatures[0]["repeated_repeat_index"] == 2
 
 
 def test_build_repeat_search_signature_tracks_selection_mode_and_reuse_run_id() -> None:
@@ -350,5 +362,5 @@ def test_resolve_canonical_repeat_result_rehydrates_best_repeat_from_manifest(tm
 
     assert out["run_id"] == "run_best"
     assert out["artifact_id"] == "artifact_best"
-    assert out["promotion_decision"]["decision"] == "promote"
-    assert out["evidence_gate"]["passed"] is True
+    assert _require_object(out["promotion_decision"])["decision"] == "promote"
+    assert _require_object(out["evidence_gate"])["passed"] is True

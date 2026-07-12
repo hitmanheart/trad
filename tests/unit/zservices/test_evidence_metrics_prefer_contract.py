@@ -13,6 +13,16 @@
 from __future__ import annotations
 
 
+def _require_number(value: object) -> int | float:
+    assert isinstance(value, (int, float))
+    return value
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
 def test_compute_basic_metrics_prefers_performance_metrics_total_return() -> None:
     from share.contracts.evaluation_contracts import EvaluationResult
     from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
@@ -45,8 +55,8 @@ def test_compute_basic_metrics_prefers_performance_metrics_total_return() -> Non
 
     out = compute_basic_metrics(res)
     assert out.get("success") is True
-    assert abs(float(out.get("total_return") or 0.0) - 0.123) < 1e-12
-    assert abs(float(out.get("sharpe_ratio") or 0.0) - 9.9) < 1e-12
-    assert abs(float(out.get("win_rate") or 0.0) - 0.66) < 1e-12
-    assert abs(float(out.get("profit_factor") or 0.0) - 1.8) < 1e-12
-    assert int(out.get("trade_count") or 0) == 7
+    assert abs(float(_require_number(out.get("total_return"))) - 0.123) < 1e-12
+    assert abs(float(_require_number(out.get("sharpe_ratio"))) - 9.9) < 1e-12
+    assert abs(float(_require_number(out.get("win_rate"))) - 0.66) < 1e-12
+    assert abs(float(_require_number(out.get("profit_factor"))) - 1.8) < 1e-12
+    assert _require_int(out.get("trade_count")) == 7

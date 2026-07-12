@@ -21,6 +21,12 @@ from share.exceptions import (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
 class TestExceptionTypesContract:
     """异常类型契约测试"""
 
@@ -70,7 +76,8 @@ class TestExceptionTypesContract:
 
         # 上下文信息
         error_dict = error.to_dict()
-        assert error_dict["context"]["service_name"] == "test_service"
+        context = _require_object(error_dict["context"])
+        assert context["service_name"] == "test_service"
 
     def test_exception_with_context(self) -> None:
         """测试异常上下文信息"""
@@ -78,8 +85,9 @@ class TestExceptionTypesContract:
         error = BaseError("测试错误", context=context)
 
         error_dict = error.to_dict()
-        assert error_dict["context"]["key"] == "value"
-        assert error_dict["context"]["number"] == 123
+        context = _require_object(error_dict["context"])
+        assert context["key"] == "value"
+        assert context["number"] == 123
 
     def test_strategy_error_hierarchy(self) -> None:
         """测试策略异常层次结构"""
@@ -142,7 +150,7 @@ class TestErrorResponseContract:
         assert "error" in response_dict
 
         # 验证错误信息结构
-        error_info = response_dict["error"]
+        error_info = _require_object(response_dict["error"])
         assert "code" in error_info
         assert "message" in error_info
         assert "category" in error_info

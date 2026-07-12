@@ -18,10 +18,10 @@ from tests.zservices.rl_training_runtime_test_support import (
     _acquire_runtime_process_lock_with_retry,
     _build_action_space_identity,
     _build_bootstrap_incumbent_registry_lock_path,
+    _build_incumbent_registry_lock_path,
     _build_bootstrap_incumbent_registry_row,
     _build_fallback_incumbent_candidate,
     _build_formal_fallback_continue_blocked_metadata,
-    _build_incumbent_registry_lock_path,
     _build_research_only_fallback_compare_metadata,
     _build_smoke_continue_disabled_metadata,
     _build_stable_shadow_reset_metadata,
@@ -69,6 +69,21 @@ RL_TRAINING_RUNTIME_RUNS_CALLBACK_EXCEPTIONS = (
 
 def _dict_payload(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, dict) else {}
+
+
+def _require_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return list(value)
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
 
 
 def _fake_model_store() -> ModelArtifactStore:
@@ -1218,10 +1233,11 @@ def test_resolve_shadow_reset_policy_triggers_on_streak_and_drift(tmp_path: Path
         },
     )
     assert bool(policy.get("triggered")) is True
-    assert "no_promotion_streak_exceeded" in list(policy.get("reasons") or [])
-    assert "regression_streak_exceeded" in list(policy.get("reasons") or [])
-    assert "quality_fail_streak_exceeded" in list(policy.get("reasons") or [])
-    assert "fine_symbol_pool_overlap_below_min" in list(policy.get("reasons") or [])
+    reasons = _require_list(policy.get("reasons"))
+    assert "no_promotion_streak_exceeded" in reasons
+    assert "regression_streak_exceeded" in reasons
+    assert "quality_fail_streak_exceeded" in reasons
+    assert "fine_symbol_pool_overlap_below_min" in reasons
 
 
 def test_resolve_shadow_reset_policy_can_be_forced_for_explicit_diagnostic(tmp_path: Path) -> None:
@@ -1243,7 +1259,7 @@ def test_resolve_shadow_reset_policy_can_be_forced_for_explicit_diagnostic(tmp_p
 
     assert policy["forced"] is True
     assert policy["triggered"] is True
-    assert "forced_shadow_reset_candidate" in list(policy.get("reasons") or [])
+    assert "forced_shadow_reset_candidate" in _require_list(policy.get("reasons"))
 
 
 def test_rl_training_runtime_uses_shadow_reset_candidate_without_overwriting_registry(
@@ -2181,7 +2197,7 @@ def test_resolve_forced_continue_candidate_reads_manifest_signature(tmp_path: Pa
     assert source == "forced_continue_artifact"
     assert isinstance(candidate, dict)
     assert str(candidate.get("artifact_id") or "") == "artifact_x"
-    assert float(candidate.get("compare_score") or 0.0) == pytest.approx(1.23)
+    assert _require_float(candidate.get("compare_score")) == pytest.approx(1.23)
 
 
 def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_path: Path) -> None:
@@ -2202,7 +2218,7 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert candidate is None
     assert source == "forced_continue_incompatible"
 
-    meta2 = {
+    meta2: dict[str, object] = {
         'algo_overrides': {
             'gamma': 0.995,
             'ent_coef': 0.01,
@@ -2220,16 +2236,16 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
         'stable',
         meta=meta2,
     )
-    assert abs(float(algo_cfg2['gamma']) - 0.995) < 1e-9
-    assert abs(float(algo_cfg2['ent_coef']) - 0.01) < 1e-9
-    assert abs(float(algo_cfg2['learning_rate']) - 0.0002) < 1e-12
-    assert abs(float(algo_cfg2['gae_lambda']) - 0.92) < 1e-9
-    assert abs(float(algo_cfg2['vf_coef']) - 0.7) < 1e-9
-    assert abs(float(algo_cfg2['max_grad_norm']) - 0.8) < 1e-9
-    assert abs(float(algo_cfg2['clip_range']) - 0.15) < 1e-9
-    assert int(algo_cfg2['n_epochs']) == 8
-    assert int(algo_cfg2['n_steps']) == 1024
-    assert int(algo_cfg2['batch_size']) == 128
+    assert abs(_require_float(algo_cfg2['gamma']) - 0.995) < 1e-9
+    assert abs(_require_float(algo_cfg2['ent_coef']) - 0.01) < 1e-9
+    assert abs(_require_float(algo_cfg2['learning_rate']) - 0.0002) < 1e-12
+    assert abs(_require_float(algo_cfg2['gae_lambda']) - 0.92) < 1e-9
+    assert abs(_require_float(algo_cfg2['vf_coef']) - 0.7) < 1e-9
+    assert abs(_require_float(algo_cfg2['max_grad_norm']) - 0.8) < 1e-9
+    assert abs(_require_float(algo_cfg2['clip_range']) - 0.15) < 1e-9
+    assert _require_int(algo_cfg2['n_epochs']) == 8
+    assert _require_int(algo_cfg2['n_steps']) == 1024
+    assert _require_int(algo_cfg2['batch_size']) == 128
     contract2 = _dict_payload(meta2.get("algo_override_contract"))
     assert str(contract2.get("status") or "") == "all_accepted"
     accepted_keys2 = contract2.get("accepted_keys")
@@ -2237,7 +2253,7 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert "clip_range" in accepted_keys2
     assert "n_epochs" in accepted_keys2
 
-    meta3 = {
+    meta3: dict[str, object] = {
         'algo_overrides': {
             'gamma': 1.2,
             'ent_coef': -0.1,
@@ -2256,8 +2272,8 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
         'stable',
         meta=meta3,
     )
-    assert abs(float(algo_cfg3['gamma']) - 0.99) < 1e-9
-    assert abs(float(algo_cfg3['ent_coef']) - 0.005) < 1e-9
+    assert abs(_require_float(algo_cfg3['gamma']) - 0.99) < 1e-9
+    assert abs(_require_float(algo_cfg3['ent_coef']) - 0.005) < 1e-9
     assert 'learning_rate' not in algo_cfg3
     assert 'gae_lambda' not in algo_cfg3
     assert 'vf_coef' not in algo_cfg3
@@ -2273,29 +2289,29 @@ def test_resolve_forced_continue_candidate_rejects_incompatible_signature(tmp_pa
     assert "policy_kwargs" in rejected_overrides3
     assert str(policy_kwargs_rejection.get("reason") or "") == "not_in_formal_allowlist"
 
-    meta4 = {'algo_overrides': {'clip_range': 0.1, 'n_steps': 64, 'learning_rate': 0.0003}}
+    meta4: dict[str, object] = {'algo_overrides': {'clip_range': 0.1, 'n_steps': 64, 'learning_rate': 0.0003}}
     algo_cls4, algo_cfg4 = _select_algo(
         'opportunistic',
         meta=meta4,
     )
     assert algo_cls4.__name__ == 'PPO'
-    assert abs(float(algo_cfg4['clip_range']) - 0.1) < 1e-9
-    assert int(algo_cfg4['n_steps']) == 64
-    assert abs(float(algo_cfg4['learning_rate']) - 0.0003) < 1e-12
+    assert abs(_require_float(algo_cfg4['clip_range']) - 0.1) < 1e-9
+    assert _require_int(algo_cfg4['n_steps']) == 64
+    assert abs(_require_float(algo_cfg4['learning_rate']) - 0.0003) < 1e-12
     contract4 = _dict_payload(meta4.get("algo_override_contract"))
     assert str(contract4.get("status") or "") == "all_accepted"
     accepted_keys4 = contract4.get("accepted_keys")
     assert isinstance(accepted_keys4, list)
     assert "clip_range" in accepted_keys4
 
-    meta5 = {"algo_family_override": "ppo"}
+    meta5: dict[str, object] = {"algo_family_override": "ppo"}
     algo_cls5, algo_cfg5 = _select_algo(
         'opportunistic',
         meta=meta5,
     )
     assert algo_cls5.__name__ == 'PPO'
-    assert abs(float(algo_cfg5['gamma']) - 0.99) < 1e-9
-    assert abs(float(algo_cfg5['ent_coef']) - 0.02) < 1e-9
+    assert abs(_require_float(algo_cfg5['gamma']) - 0.99) < 1e-9
+    assert abs(_require_float(algo_cfg5['ent_coef']) - 0.02) < 1e-9
     assert str(meta5.get("algo_family_effective") or "") == "ppo"
 
 

@@ -7,12 +7,22 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import NoReturn
+
+import pytest
 
 from zservices.trading.trading_plan_offline_evaluation_service import generate_paper_trading_last_report
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
 
 
 class _DummyCalendarResult:
@@ -33,7 +43,7 @@ class _DummyCalendarService:
 
 
 @contextmanager
-def _noop_offline_env(reason: str, enabled: bool = True):
+def _noop_offline_env(reason: str, enabled: bool = True) -> Iterator[None]:
     _ = (reason, enabled)
     yield
 
@@ -72,7 +82,7 @@ def _official_orders_payload(
 
 def test_generate_paper_trading_last_report_forwards_initial_account_snapshot(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -117,7 +127,7 @@ def test_generate_paper_trading_last_report_forwards_initial_account_snapshot(
         },
     )
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -153,8 +163,8 @@ def test_generate_paper_trading_last_report_forwards_initial_account_snapshot(
         trade_history: list[dict[str, object]] = []
         metadata = {"engine_facts": {"order_history": [], "daily_returns": [0.0, 0.001]}}
 
-    def _fake_run_backtest_via_unified(*_args, config, **_kwargs):
-        esc = config.evaluator_specific_config if isinstance(config.evaluator_specific_config, dict) else {}
+    def _fake_run_backtest_via_unified(*_args: object, config: object, **_kwargs: object) -> _DummyResult:
+        esc = _require_mapping(getattr(config, "evaluator_specific_config", {}))
         captured["initial_account_snapshot"] = esc.get("initial_account_snapshot")
         captured["universe"] = esc.get("universe")
         return _DummyResult()
@@ -177,13 +187,14 @@ def test_generate_paper_trading_last_report_forwards_initial_account_snapshot(
     universe = captured.get("universe")
     assert isinstance(universe, list)
     assert "AAA" in universe
-    assert out["inputs"]["initial_account_snapshot_loaded"] is True
-    assert out["inputs"]["initial_account_snapshot_position_symbols"] == ["AAA"]
+    inputs = _require_mapping(out["inputs"])
+    assert inputs["initial_account_snapshot_loaded"] is True
+    assert inputs["initial_account_snapshot_position_symbols"] == ["AAA"]
 
 
 def test_generate_paper_trading_last_report_does_not_forward_empty_initial_account_snapshot(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -201,7 +212,7 @@ def test_generate_paper_trading_last_report_does_not_forward_empty_initial_accou
         {"trading_plan": {"orders": []}, "signals": [{"symbol": "AAA", "target_position": 0.0}]},
     )
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -236,8 +247,8 @@ def test_generate_paper_trading_last_report_does_not_forward_empty_initial_accou
         trade_history: list[dict[str, object]] = []
         metadata = {"engine_facts": {"order_history": [], "daily_returns": [0.0, 0.0]}}
 
-    def _fake_run_backtest_via_unified(*_args, config, **_kwargs):
-        esc = config.evaluator_specific_config if isinstance(config.evaluator_specific_config, dict) else {}
+    def _fake_run_backtest_via_unified(*_args: object, config: object, **_kwargs: object) -> _DummyResult:
+        esc = _require_mapping(getattr(config, "evaluator_specific_config", {}))
         captured["initial_account_snapshot"] = esc.get("initial_account_snapshot")
         return _DummyResult()
 
@@ -254,12 +265,13 @@ def test_generate_paper_trading_last_report_does_not_forward_empty_initial_accou
 
     assert out["status"] == "ok"
     assert captured.get("initial_account_snapshot") is None
-    assert out["inputs"].get("initial_account_snapshot_loaded") is None
+    inputs = _require_mapping(out["inputs"])
+    assert inputs.get("initial_account_snapshot_loaded") is None
 
 
 def test_generate_paper_trading_last_report_ignores_suspicious_zero_initial_account_snapshot(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -277,7 +289,7 @@ def test_generate_paper_trading_last_report_ignores_suspicious_zero_initial_acco
         {"trading_plan": {"orders": []}, "signals": [{"symbol": "AAA", "target_position": 0.0}]},
     )
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -313,8 +325,8 @@ def test_generate_paper_trading_last_report_ignores_suspicious_zero_initial_acco
         trade_history: list[dict[str, object]] = []
         metadata = {"engine_facts": {"order_history": [], "daily_returns": [0.0, 0.0]}}
 
-    def _fake_run_backtest_via_unified(*_args, config, **_kwargs):
-        esc = config.evaluator_specific_config if isinstance(config.evaluator_specific_config, dict) else {}
+    def _fake_run_backtest_via_unified(*_args: object, config: object, **_kwargs: object) -> _DummyResult:
+        esc = _require_mapping(getattr(config, "evaluator_specific_config", {}))
         captured["initial_account_snapshot"] = esc.get("initial_account_snapshot")
         return _DummyResult()
 
@@ -339,15 +351,16 @@ def test_generate_paper_trading_last_report_ignores_suspicious_zero_initial_acco
 
     assert out["status"] == "ok"
     assert captured.get("initial_account_snapshot") is None
-    assert out["inputs"].get("initial_account_snapshot_ignored") is True
-    assert out["inputs"].get("initial_account_snapshot_ignored_reason") == (
+    inputs = _require_mapping(out["inputs"])
+    assert inputs.get("initial_account_snapshot_ignored") is True
+    assert inputs.get("initial_account_snapshot_ignored_reason") == (
         "zero_seed_conflicts_with_seat_holdings_evidence"
     )
 
 
 def test_generate_paper_trading_last_report_official_team_replay_forbids_external_initial_snapshot(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -365,7 +378,7 @@ def test_generate_paper_trading_last_report_official_team_replay_forbids_externa
         {"trading_plan": {"orders": []}, "signals": [{"symbol": "AAA", "target_position": 0.0}]},
     )
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -407,16 +420,18 @@ def test_generate_paper_trading_last_report_official_team_replay_forbids_externa
         write=False,
     )
 
-    assert out["result"]["replay_mode"] == "official_order_based_v1"
-    assert out["inputs"].get("initial_account_snapshot_ignored") is True
-    assert out["inputs"].get("initial_account_snapshot_ignored_reason") == (
+    result = _require_mapping(out["result"])
+    inputs = _require_mapping(out["inputs"])
+    assert result["replay_mode"] == "official_order_based_v1"
+    assert inputs.get("initial_account_snapshot_ignored") is True
+    assert inputs.get("initial_account_snapshot_ignored_reason") == (
         "official_team_paper_replay_forbids_external_initial_snapshot"
     )
 
 
 def test_generate_paper_trading_last_report_forwards_market_data_min_bars(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -434,7 +449,7 @@ def test_generate_paper_trading_last_report_forwards_market_data_min_bars(
         {"signals": [{"symbol": "AAA", "target_position": 0.0}, {"symbol": "BBB", "target_position": 0.0}]},
     )
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -470,8 +485,8 @@ def test_generate_paper_trading_last_report_forwards_market_data_min_bars(
         trade_history: list[dict[str, object]] = []
         metadata = {"engine_facts": {"order_history": [], "daily_returns": [0.0, 0.005]}}
 
-    def _fake_run_backtest_via_unified(*_args, config, **_kwargs):
-        esc = config.evaluator_specific_config if isinstance(config.evaluator_specific_config, dict) else {}
+    def _fake_run_backtest_via_unified(*_args: object, config: object, **_kwargs: object) -> _DummyResult:
+        esc = _require_mapping(getattr(config, "evaluator_specific_config", {}))
         captured["market_data_min_bars"] = esc.get("market_data_min_bars")
         return _DummyResult()
 
@@ -488,12 +503,13 @@ def test_generate_paper_trading_last_report_forwards_market_data_min_bars(
     )
 
     assert captured.get("market_data_min_bars") == 2
-    assert out["inputs"]["market_data_min_bars"] == 2
+    inputs = _require_mapping(out["inputs"])
+    assert inputs["market_data_min_bars"] == 2
 
 
 def test_generate_paper_trading_last_report_uses_available_plan_days_without_rescanning(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -511,7 +527,7 @@ def test_generate_paper_trading_last_report_uses_available_plan_days_without_res
         {"signals": [{"symbol": "AAA", "target_position": 0.0}]},
     )
 
-    def _fail_list_plan_days(_root):
+    def _fail_list_plan_days(_root: object) -> NoReturn:
         raise AssertionError("should_not_rescan_plan_root_when_available_plan_days_is_provided")
 
     monkeypatch.setattr(svc, "_list_plan_days", _fail_list_plan_days)
@@ -561,12 +577,13 @@ def test_generate_paper_trading_last_report_uses_available_plan_days_without_res
     )
 
     assert out["status"] == "ok"
-    assert out["inputs"]["plan_root"].endswith("sandbox/paper_replay_plans")
+    inputs = _require_mapping(out["inputs"])
+    assert str(inputs["plan_root"]).endswith("sandbox/paper_replay_plans")
 
 
 def test_generate_paper_trading_last_report_long_horizon_uses_plan_window_for_calendar_start(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -574,9 +591,9 @@ def test_generate_paper_trading_last_report_long_horizon_uses_plan_window_for_ca
 
     monkeypatch.chdir(tmp_path)
 
-    first_day = svc.date(2024, 6, 3)
+    first_day = date(2024, 6, 3)
     trading_days = [(first_day + timedelta(days=i)).isoformat() for i in range(484)]
-    plan_days = [svc.date.fromisoformat(day) for day in trading_days]
+    plan_days = [date.fromisoformat(day) for day in trading_days]
     plan_day_set = set(trading_days)
 
     class _CapturingCalendarService(_DummyCalendarService):
@@ -629,15 +646,17 @@ def test_generate_paper_trading_last_report_long_horizon_uses_plan_window_for_ca
     )
 
     assert cal.calls == [(trading_days[0], trading_days[-1])]
-    assert out["inputs"]["calendar_start_guess_source"] == "plan_window_start"
+    inputs = _require_mapping(out["inputs"])
+    result = _require_mapping(out["result"])
+    assert inputs["calendar_start_guess_source"] == "plan_window_start"
     assert out["window_start"] == trading_days[0]
-    assert out["inputs"]["window_mode"] == "calendar_trading_days"
-    assert out["result"]["replay_mode"] == "official_order_based_v1"
+    assert inputs["window_mode"] == "calendar_trading_days"
+    assert result["replay_mode"] == "official_order_based_v1"
 
 
 def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import zservices.trading.trading_plan_offline_evaluation_service as svc
     from config import unified_config_v2 as cfg_mod
@@ -655,7 +674,7 @@ def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
         {"trading_plan": {"orders": []}, "signals": [{"symbol": "AAA", "target_position": 0.0}]},
     )
 
-    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [svc.date(2025, 1, 2), svc.date(2025, 1, 3)])
+    monkeypatch.setattr(svc, "_list_plan_days", lambda _root: [date(2025, 1, 2), date(2025, 1, 3)])
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _DummyCalendarService(["2025-01-02", "2025-01-03"]))
     monkeypatch.setattr(
         svc,
@@ -705,7 +724,10 @@ def test_generate_paper_trading_last_report_lightweight_skips_heavy_diagnostics(
     )
 
     assert out["status"] == "ok"
-    assert out["result"]["replay_mode"] == "official_order_based_v1"
-    assert out["result"]["execution_diagnostics"]["cash_utilization"]["avg_invested_ratio"] == 0.5
-    assert "metrics_periodic" not in out["result"]
+    result = _require_mapping(out["result"])
+    execution_diagnostics = _require_mapping(result["execution_diagnostics"])
+    cash_utilization = _require_mapping(execution_diagnostics["cash_utilization"])
+    assert result["replay_mode"] == "official_order_based_v1"
+    assert cash_utilization["avg_invested_ratio"] == 0.5
+    assert "metrics_periodic" not in result
     assert out.get("accounting") is None

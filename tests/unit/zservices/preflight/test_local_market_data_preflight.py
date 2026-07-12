@@ -12,7 +12,17 @@ from pathlib import Path
 import pytest
 
 
-def _write_json(path: Path, obj: dict) -> None:
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
+def _write_json(path: Path, obj: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -79,7 +89,7 @@ def test_resolve_effective_as_of_date_from_snapshot_paths_mismatch(tmp_path: Pat
     assert diag["reason"] == "snapshot_as_of_date_mismatch"
 
 
-def test_ensure_local_stock_daily_covers_as_of_date_success(monkeypatch, tmp_path: Path) -> None:
+def test_ensure_local_stock_daily_covers_as_of_date_success(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
     from config.path_manager import PathManager
@@ -98,7 +108,7 @@ def test_ensure_local_stock_daily_covers_as_of_date_success(monkeypatch, tmp_pat
     assert diag["status"] == "success"
 
 
-def test_ensure_local_stock_daily_covers_as_of_date_behind(monkeypatch, tmp_path: Path) -> None:
+def test_ensure_local_stock_daily_covers_as_of_date_behind(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
     from config.path_manager import PathManager
@@ -121,7 +131,10 @@ def test_ensure_local_stock_daily_covers_as_of_date_behind(monkeypatch, tmp_path
     assert exc.value.diag["status"] == "error"
 
 
-def test_ensure_local_stock_daily_covers_as_of_date_fails_on_empty_symbols(monkeypatch, tmp_path: Path) -> None:
+def test_ensure_local_stock_daily_covers_as_of_date_fails_on_empty_symbols(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
     from zservices.preflight.local_data_coverage_service import (
@@ -140,7 +153,10 @@ def test_ensure_local_stock_daily_covers_as_of_date_fails_on_empty_symbols(monke
     assert exc.value.diag["reason"] == "empty_symbols"
 
 
-def test_ensure_local_stock_daily_covers_trading_day_window_success(monkeypatch, tmp_path: Path) -> None:
+def test_ensure_local_stock_daily_covers_trading_day_window_success(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
     from config.path_manager import PathManager
@@ -165,7 +181,7 @@ def test_ensure_local_stock_daily_covers_trading_day_window_success(monkeypatch,
 
 
 def test_ensure_local_stock_daily_covers_trading_day_window_fails_on_empty_symbols(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
@@ -192,7 +208,10 @@ def test_ensure_local_stock_daily_covers_trading_day_window_fails_on_empty_symbo
     assert exc.value.diag["reason"] == "empty_symbols"
 
 
-def test_ensure_local_stock_daily_covers_trading_day_window_insufficient_history(monkeypatch, tmp_path: Path) -> None:
+def test_ensure_local_stock_daily_covers_trading_day_window_insufficient_history(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
     from config.path_manager import PathManager
@@ -217,10 +236,11 @@ def test_ensure_local_stock_daily_covers_trading_day_window_insufficient_history
 
     assert "local_market_data_insufficient_history_over_threshold" in str(exc.value)
     assert exc.value.diag["status"] == "error"
-    assert int(exc.value.diag["insufficient_history"]) == 1
+    error_diag = _require_json_dict(exc.value.diag)
+    assert _require_int(error_diag["insufficient_history"]) == 1
 
 
-def test_trading_day_window_fails_when_calendar_missing(monkeypatch, tmp_path: Path) -> None:
+def test_trading_day_window_fails_when_calendar_missing(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """If trading_calendar.csv is missing, preflight must fail instead of deriving days from index_daily."""
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
@@ -244,7 +264,10 @@ def test_trading_day_window_fails_when_calendar_missing(monkeypatch, tmp_path: P
         )
 
 
-def test_trading_day_window_calendar_lookback_can_extend_start(monkeypatch, tmp_path: Path) -> None:
+def test_trading_day_window_calendar_lookback_can_extend_start(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     """calendar_lookback_days should require coverage from an earlier open day when available."""
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
@@ -275,13 +298,16 @@ def test_trading_day_window_calendar_lookback_can_extend_start(monkeypatch, tmp_
             calendar_lookback_days=40,
         )
 
-    diag = exc.value.diag
+    diag = _require_json_dict(exc.value.diag)
     assert diag["status"] == "error"
     assert diag["need_start_yyyymmdd"] == "20251225"
-    assert int(diag["insufficient_history"]) == 1
+    assert _require_int(diag["insufficient_history"]) == 1
 
 
-def test_trading_day_window_allows_excluding_a_few_insufficient_history_symbols(monkeypatch, tmp_path: Path) -> None:
+def test_trading_day_window_allows_excluding_a_few_insufficient_history_symbols(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     """Up to N insufficient-history symbols should be excluded (degraded) instead of fail-fast."""
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
@@ -314,7 +340,10 @@ def test_trading_day_window_allows_excluding_a_few_insufficient_history_symbols(
     assert "000002.SZ" in (diag.get("excluded_symbols") or [])
 
 
-def test_trading_day_window_fails_fast_when_too_many_insufficient_history_symbols(monkeypatch, tmp_path: Path) -> None:
+def test_trading_day_window_fails_fast_when_too_many_insufficient_history_symbols(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     """When insufficient_history exceeds threshold, preflight must fail-fast with a precise reason."""
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
@@ -342,10 +371,14 @@ def test_trading_day_window_fails_fast_when_too_many_insufficient_history_symbol
             write_report=False,
         )
     assert "local_market_data_insufficient_history_over_threshold" in str(exc.value)
-    assert int(exc.value.diag.get("insufficient_history") or 0) == 3
+    error_diag = _require_json_dict(exc.value.diag)
+    assert _require_int(error_diag.get("insufficient_history") or 0) == 3
 
 
-def test_trading_day_window_allows_excluding_a_few_behind_symbols(monkeypatch, tmp_path: Path) -> None:
+def test_trading_day_window_allows_excluding_a_few_behind_symbols(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     """Up to N behind symbols (max_date < need_end) should be excluded (degraded) instead of fail-fast."""
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 
@@ -380,7 +413,10 @@ def test_trading_day_window_allows_excluding_a_few_behind_symbols(monkeypatch, t
     assert int(diag.get("excluded_symbols_insufficient_history_count") or 0) == 0
 
 
-def test_trading_day_window_fails_fast_when_too_many_behind_symbols(monkeypatch, tmp_path: Path) -> None:
+def test_trading_day_window_fails_fast_when_too_many_behind_symbols(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     """When behind exceeds threshold, preflight must fail-fast with a precise reason."""
     monkeypatch.setenv("TRAD_DATA_DIR", str(tmp_path / "trad_data_root"))
 

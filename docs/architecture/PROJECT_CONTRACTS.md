@@ -692,6 +692,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 现有 `production_aligned_replay(rebuild_all_with_current_incumbents)` 只能读取 `runtime_data/accounting/account_snapshot_history` 中已有历史快照；如果该目录没有对应日期持仓，它不会凭空知道"那天手里拿着什么票"。
       - 历史账户快照必须包含有效账户上下文：`cash/current_portfolio_value/positions` 至少一项为正。`status=ok` 但现金、总资产、持仓全为 0 的空快照只能视为缺失/无效上下文；回放和离线 compare 必须跳过该日或显式计入缺失，禁止继续生成 `rl_serving_no_actionable_signals` 伪空仓计划。
       - 现有 `paper_trading_last` 能从计划序列生成 `portfolio_history / trade_history`，但非 official plan root 只能做 evidence-only，禁止写官方账户账本。
+      - RL paired formal sidecar 若需要解释 challenger 与 incumbent 的收益分叉，允许复用同一条 `production_aligned_replay -> trading_plan_offline_eval` 引擎，在各自训练 run 的 `formal_reference_eval/trajectories/{challenger|incumbent}/<trader>__<horizon>__candidate.json` 留存逐日组合、成交、订单与费用轨迹。该文件必须带 `run_id / trader_type / horizon / window / plan_root`，是 research-only 归因附件，不是 model gate 输入，不得刷新正式 `latest`、写入 `runtime_data/accounting/*` 或接入资金、订单、仓位。
       - 推荐新增或扩展一条隔离研究链：`replay plan root -> paper trading portfolio_history -> isolated account_snapshot_history -> replay rebuild with account_snapshot_root`；所有产物必须落在独立 trace 目录，不得覆盖 `runtime_data/accounting/*` 或 `reports/trader_plans/*`。
       - 边界：回放模拟历史持仓必须使用独立沙盒账户快照，禁止污染正式账户和正式交易历史。
     - 当前代码已落地的最小实现（2026-04-20，北京时间）：

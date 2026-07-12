@@ -17,6 +17,12 @@ from zservices.preflight.cognitive_asset_manifest_service import (
 )
 
 
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -58,7 +64,7 @@ def test_generate_cognitive_asset_manifest_reads_formal_assets_and_writes_test_r
     assert manifest["status"] == "ok"
     assert manifest["read_only"] is True
     assert manifest["as_of_date"] == "2026-03-29"
-    assert manifest["recommended_read_order"][:3] == [
+    assert _require_texts(manifest["recommended_read_order"])[:3] == [
         "review_case_pack",
         "review_memory",
         "strategy_quality",

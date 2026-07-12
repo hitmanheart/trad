@@ -42,7 +42,7 @@ def _readout_rows(source: Mapping[str, object], key: str) -> list[dict[str, obje
 
 
 def test_extract_team_seat_readout_from_offline_eval() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "generated_at": "2026-03-08T15:00:00Z",
         "window_end": "2026-03-07",
         "inputs": {
@@ -314,7 +314,7 @@ def test_extract_team_seat_readout_from_offline_eval_missing_returns_none() -> N
 
 
 def test_extract_team_seat_readout_from_offline_eval_keeps_prefilled_override_summary_line() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "inputs": {
             "trader_evidence_window_end": {
                 "default": {
@@ -367,7 +367,7 @@ def test_extract_team_seat_readout_from_offline_eval_keeps_shared_reduce_rows_fo
     trader_key: str,
     expected_label: str,
 ) -> None:
-    payload = {
+    payload: dict[str, object] = {
         "window_end": "2026-03-07",
         "inputs": {
             "plan_diagnostics_window_end": {
@@ -406,7 +406,7 @@ def test_extract_team_seat_readout_from_offline_eval_keeps_shared_reduce_rows_fo
 
 
 def test_extract_team_seat_readout_from_offline_eval_surfaces_limited_buy_row() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "window_end": "2026-03-07",
         "inputs": {
             "plan_diagnostics_window_end": {
@@ -443,7 +443,7 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_limited_buy_row() 
 def test_extract_team_seat_readout_from_offline_eval_surfaces_held_add_row(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from zui.pages.system_overview_page import _extract_team_seat_readout_from_offline_eval
 
-    payload = {
+    payload: dict[str, object] = {
         "window_end": "2026-03-07",
         "inputs": {
             "plan_diagnostics_window_end": {
@@ -522,7 +522,7 @@ def test_system_overview_action_summary_line_keeps_headline_and_details() -> Non
 
 
 def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_exit_row() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "window_end": "2026-03-07",
         "inputs": {
             "plan_diagnostics_window_end": {
@@ -558,7 +558,7 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_exit_row(
     assert "已有持仓触发最小卖出判断=1" in str(rows[0].get("note") or "")
 
 def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_c2_pass_phase25_row() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "window_end": "2026-03-07",
         "inputs": {
             "plan_diagnostics_window_end": {
@@ -620,7 +620,7 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_c2_pass_p
 
 
 def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_fail_phase25_row() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "window_end": "2026-03-07",
         "inputs": {
             "plan_diagnostics_window_end": {
@@ -681,7 +681,7 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_fail_phas
 
 
 def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_c2_defer_phase25_row() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "window_end": "2026-03-07",
         "inputs": {
             "plan_diagnostics_window_end": {
@@ -740,7 +740,7 @@ def test_extract_team_seat_readout_from_offline_eval_surfaces_explorer_c2_defer_
 
 
 def test_extract_team_seat_readout_from_offline_eval_fail_closes_missing_phase25_business_fields() -> None:
-    payload = {
+    payload: dict[str, object] = {
         "window_end": "2026-03-07",
         "inputs": {
             "plan_diagnostics_window_end": {

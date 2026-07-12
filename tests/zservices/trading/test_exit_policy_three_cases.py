@@ -7,13 +7,25 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 
-def _write_json(path, obj) -> None:  # noqa: ANN001
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_number(value: object) -> int | float:
+    assert isinstance(value, (int, float))
+    return value
+
+
+def _write_json(path: Path, obj: object) -> None:
     path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def test_exit_policy_three_actions_enforce_when_ready(tmp_path) -> None:
+def test_exit_policy_three_actions_enforce_when_ready(tmp_path: Path) -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_exit_policy import (
         apply_exit_policy_to_signals,
     )
@@ -86,16 +98,22 @@ def test_exit_policy_three_actions_enforce_when_ready(tmp_path) -> None:
     )
 
     assert diag["apply_mode_effective"] == "enforce"
-    assert out["AAA"]["target_position"] == 0.0  # exit
-    assert abs(out["BBB"]["target_position"] - 0.10) < 1e-12  # reduce to 50%
-    assert abs(out["CCC"]["target_position"] - 0.30) < 1e-12  # keep
-    assert diag["summary"]["action_counts"]["exit"] == 1
-    assert diag["summary"]["action_counts"]["reduce"] == 1
-    assert diag["summary"]["action_counts"]["keep"] == 1
-    assert diag["effects"]["changed_symbols_count"] == 2
+    aaa = _require_object(out["AAA"])
+    bbb = _require_object(out["BBB"])
+    ccc = _require_object(out["CCC"])
+    assert aaa["target_position"] == 0.0  # exit
+    assert abs(_require_number(bbb["target_position"]) - 0.10) < 1e-12  # reduce to 50%
+    assert abs(_require_number(ccc["target_position"]) - 0.30) < 1e-12  # keep
+    summary = _require_object(diag["summary"])
+    action_counts = _require_object(summary["action_counts"])
+    assert action_counts["exit"] == 1
+    assert action_counts["reduce"] == 1
+    assert action_counts["keep"] == 1
+    effects = _require_object(diag["effects"])
+    assert effects["changed_symbols_count"] == 2
 
 
-def test_exit_policy_fail_closed_shadow_when_not_ready(tmp_path) -> None:
+def test_exit_policy_fail_closed_shadow_when_not_ready(tmp_path: Path) -> None:
     from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_exit_policy import (
         apply_exit_policy_to_signals,
     )
@@ -129,5 +147,7 @@ def test_exit_policy_fail_closed_shadow_when_not_ready(tmp_path) -> None:
 
     # Must not silently "enforce" when not ready.
     assert diag["apply_mode_effective"] == "shadow"
-    assert out["AAA"]["target_position"] == 0.10
-    assert diag["effects"]["changed_symbols_count"] == 0
+    aaa = _require_object(out["AAA"])
+    assert aaa["target_position"] == 0.10
+    effects = _require_object(diag["effects"])
+    assert effects["changed_symbols_count"] == 0

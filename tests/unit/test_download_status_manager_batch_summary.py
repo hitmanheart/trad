@@ -4,8 +4,21 @@ import ast
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 from share.types import DataType
 from zservices.data.download_status_manager import DownloadStatusManager
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
 
 
 def test_download_status_manager_import_surface_stays_allowlisted() -> None:
@@ -66,16 +79,16 @@ def test_download_status_manager_batch_summary(tmp_path: Path) -> None:
     assert len(rows) >= 3
 
     summary = manager.get_download_batch_summary(start_timestamp=start_ts, end_timestamp=end_ts)
-    assert summary["total_rows"] >= 3
-    assert summary["failed_rows"] >= 1
-    assert summary["date_count"] >= 2
-    assert "stock" in (summary.get("data_types") or [])
+    assert _require_int(summary["total_rows"]) >= 3
+    assert _require_int(summary["failed_rows"]) >= 1
+    assert _require_int(summary["date_count"]) >= 2
+    assert "stock" in _require_texts(summary.get("data_types"))
 
     latest = manager.get_latest_download_timestamp()
     assert latest is not None
 
     recent = manager.get_recent_batch_summary(window_minutes=10)
-    assert recent["total_rows"] >= 3
+    assert _require_int(recent["total_rows"]) >= 3
 
 
 def test_download_status_manager_get_today_status_contains_failed_types(tmp_path: Path) -> None:
@@ -99,7 +112,7 @@ def test_download_status_manager_get_today_status_contains_failed_types(tmp_path
 
 def test_download_status_manager_effective_status_keeps_db_failed_with_raw_complete(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db_path = tmp_path / "download_status.db"
     manager = DownloadStatusManager(db_path=str(db_path), retention_days=None)
@@ -113,7 +126,7 @@ def test_download_status_manager_effective_status_keeps_db_failed_with_raw_compl
     manager.update_daily_progress(update_id, DataType.FUND_DATA, status="failed", error="date_index")
     manager.complete_daily_update(update_id, status="completed")
 
-    def _fake_audit(**_kwargs):
+    def _fake_audit(**_kwargs: object) -> dict[str, object]:
         return {
             "status": "success",
             "summary": {

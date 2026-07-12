@@ -6,28 +6,67 @@
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import pandas as pd
+import pytest
+
+
+class _StubMarketEnvService:
+    config: object = object()
+    _is_model_loaded = False
+
+    def load_model(self, model_path: str, *, version: str) -> None:
+        _ = model_path, version
+
+    def extract_market_features(self, *, index_data: pd.DataFrame, timestamp: datetime) -> object:
+        _ = index_data, timestamp
+        return {"ok": 1.0}
+
+    def is_model_trained(self) -> bool:
+        return False
+
+    def _predict_with_model(self, features: object) -> object:
+        _ = features
+        return {}
+
+    def _normalize_probability_distribution(self, value: object, *, preferred_env: object = None) -> object:
+        _ = preferred_env
+        return value
+
+    def _fallback_prediction(self, features: object) -> object:
+        _ = features
+        raise AssertionError("rule fallback prediction must not be used for training features")
+
+
+class _NoLoadDataManager:
+    def __init__(self, load_calls: dict[str, int]) -> None:
+        self._load_calls = load_calls
+
+    def load_index_data(
+        self,
+        symbol: str,
+        *,
+        start_date: str,
+        end_date: str,
+        with_indicators: bool,
+    ) -> pd.DataFrame | None:
+        _ = symbol, start_date, end_date, with_indicators
+        self._load_calls["count"] += 1
+        raise AssertionError("should not hit runtime recompute when cache is ready")
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
 
 
 def test_predict_market_env_feature_row_does_not_call_rule_fallback_when_model_missing() -> None:
     from share.contracts.market_env_contracts import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
     from zservices.training import rl_training_runtime_market_env as mod
 
-    class _Service:
-        _is_model_loaded = False
-
-        def is_model_trained(self) -> bool:
-            return False
-
-        def extract_market_features(self, *, index_data, timestamp):  # noqa: ANN001
-            _ = index_data, timestamp
-            return {"ok": 1.0}
-
-        def _fallback_prediction(self, _features):  # noqa: ANN001
-            raise AssertionError("rule fallback prediction must not be used for training features")
-
     row = mod._predict_market_env_feature_row(
-        market_env_service=_Service(),
+        market_env_service=_StubMarketEnvService(),
         index_window=pd.DataFrame({"close": [100.0 + float(i) for i in range(20)]}),
         timestamp=pd.Timestamp("2026-01-20").to_pydatetime(),
     )
@@ -35,7 +74,9 @@ def test_predict_market_env_feature_row_does_not_call_rule_fallback_when_model_m
     assert sorted(row) == sorted(str(name) for name in D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES)
 
 
-def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_facts(monkeypatch) -> None:
+def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.training import rl_training_runtime_market_env as mod
 
     sym_map = {
@@ -61,11 +102,6 @@ def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_fact
     )
     load_calls = {"count": 0}
 
-    class _DataManager:
-        def load_index_data(self, *args, **kwargs):  # noqa: ANN002, ANN003
-            load_calls["count"] += 1
-            raise AssertionError("should not hit runtime recompute when cache is ready")
-
     monkeypatch.setattr(mod, "_resolve_active_market_env_version_id", lambda: "market_env_v_active_01")
     monkeypatch.setattr(
         mod,
@@ -75,8 +111,8 @@ def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_fact
 
     frame, diag = mod._build_market_env_feature_frame_for_symbol_map(
         symbol_map=sym_map,
-        data_manager=_DataManager(),
-        market_env_service=object(),
+        data_manager=_NoLoadDataManager(load_calls),
+        market_env_service=_StubMarketEnvService(),
         index_symbol="000001.SH",
         lookback_days=120,
     )
@@ -88,7 +124,9 @@ def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_fact
     assert str(diag.get("model_version_id") or "") == "market_env_v_active_01"
 
 
-def test_build_market_env_feature_frame_uses_single_active_model_and_records_fallback(monkeypatch) -> None:
+def test_build_market_env_feature_frame_uses_single_active_model_and_records_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from strategies.ai_traders.trader_stable import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
     from zservices.training import rl_training_runtime_market_env as mod
 
@@ -106,7 +144,12 @@ def test_build_market_env_feature_frame_uses_single_active_model_and_records_fal
     )
     monkeypatch.setattr(mod, "_load_market_env_service_for_version", lambda *, version_id, cache: {"version_id": version_id})
 
-    def _fake_predict_market_env_feature_row(*, market_env_service, index_window, timestamp):  # noqa: ANN001
+    def _fake_predict_market_env_feature_row(
+        *,
+        market_env_service: _StubMarketEnvService,
+        index_window: pd.DataFrame,
+        timestamp: datetime,
+    ) -> dict[str, float]:
         _ = market_env_service, index_window, timestamp
         return {
             str(name): float(idx + 1)
@@ -117,13 +160,13 @@ def test_build_market_env_feature_frame_uses_single_active_model_and_records_fal
 
     out, diag = mod._build_market_env_feature_frame(
         index_df=index_df,
-        market_env_service=object(),
+        market_env_service=_StubMarketEnvService(),
         lookback_days=20,
     )
 
-    assert int(diag["rows_total"]) == 25
-    assert int(diag["active_model_rows"]) == 6
-    assert int(diag["fallback_rows"]) == 19
+    assert _require_int(diag["rows_total"]) == 25
+    assert _require_int(diag["active_model_rows"]) == 6
+    assert _require_int(diag["fallback_rows"]) == 19
     assert str(diag["active_model_rows_semantics"]) == "rows_using_active_market_env_model_features"
     assert str(diag["fallback_rows_semantics"]) == "rows_using_default_readback_features_only"
     assert bool(diag["active_model_loaded"]) is True
@@ -134,7 +177,9 @@ def test_build_market_env_feature_frame_uses_single_active_model_and_records_fal
     assert str(out.loc[pd.Timestamp("2026-01-25"), "market_env_model_version_id"]) == "market_env_v_active_01"
 
 
-def test_resolve_active_market_env_version_id_returns_registry_current_version(monkeypatch) -> None:
+def test_resolve_active_market_env_version_id_returns_registry_current_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.training import rl_training_runtime_market_env as mod
 
     class _CurrentVersion:
@@ -142,10 +187,10 @@ def test_resolve_active_market_env_version_id_returns_registry_current_version(m
         tags = ["market_env", "index_only"]
 
     class _Registry:
-        def __init__(self, *_args, **_kwargs):
-            pass
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            return None
 
-        def get_current_version(self, _model_type):  # noqa: ANN001
+        def get_current_version(self, _model_type: str) -> _CurrentVersion:
             return _CurrentVersion()
 
     monkeypatch.setattr("zservices.market_env.model_management.ModelRegistry", _Registry)
@@ -154,7 +199,9 @@ def test_resolve_active_market_env_version_id_returns_registry_current_version(m
     assert version_id == "market_env_v_active_02"
 
 
-def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts(monkeypatch) -> None:
+def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
     from zservices.training import rl_training_runtime_market_env as mod
 
@@ -182,11 +229,13 @@ def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts(mo
     out = out_map["000001"]
     for name in D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES:
         assert name in out.columns
-    assert int(diag["injected_feature_count"]) == len(D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES)
+    assert _require_int(diag["injected_feature_count"]) == len(D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES)
     assert str(diag["market_env_feature_mode"]) == "raw_env_facts"
 
 
-def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts_with_breadth(monkeypatch) -> None:
+def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts_with_breadth(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES
     from zservices.training import rl_training_runtime_market_env as mod
 
@@ -237,7 +286,7 @@ def test_attach_market_env_feature_frame_to_symbol_map_supports_raw_env_facts_wi
     out = out_map["000001"]
     for name in D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES:
         assert name in out.columns
-    assert int(diag["injected_feature_count"]) == len(D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES)
+    assert _require_int(diag["injected_feature_count"]) == len(D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES)
     assert str(diag["market_env_feature_mode"]) == "raw_env_facts_with_breadth"
     assert str(diag["raw_breadth_history_status"]) == "ready"
     assert float(out["market_breadth_ratio"].iloc[-1]) == 0.58

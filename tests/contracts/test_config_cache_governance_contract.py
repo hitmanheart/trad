@@ -64,12 +64,16 @@ def test_unified_config_reload_rebuilds_typed_config_snapshot() -> None:
 
 def test_get_raw_config_data_returns_defensive_copy() -> None:
     raw_one = m.get_raw_config_data()
-    expected_log_level = raw_one.get("system", {}).get("log_level")
+    system_one = raw_one.get("system")
+    assert isinstance(system_one, dict)
+    expected_log_level = system_one.get("log_level")
 
-    raw_one.setdefault("system", {})["log_level"] = "__mutated_for_test__"
+    system_one["log_level"] = "__mutated_for_test__"
     raw_two = m.get_raw_config_data()
+    system_two = raw_two.get("system")
+    assert isinstance(system_two, dict)
 
-    assert raw_two.get("system", {}).get("log_level") == expected_log_level
+    assert system_two.get("log_level") == expected_log_level
 
 
 def test_private_config_cache_files_are_allowlisted_only() -> None:

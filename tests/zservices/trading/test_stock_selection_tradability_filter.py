@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import pandas as pd
+import pytest
 
 from zservices.trading.stock_selection_service import (
     build_stock_selection_request,
@@ -8,6 +9,17 @@ from zservices.trading.stock_selection_service import (
     filter_universe_tradable_as_of_snapshot,
     run_stock_selection,
 )
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
 
 
 class _DummySelector:
@@ -55,14 +67,14 @@ def test_filter_universe_tradable_as_of_snapshot_excludes_missing_and_non_tradab
 
     assert kept == ["AAA"]
     assert diag["status"] == "success"
-    assert int(diag["excluded_total"]) == 3
-    by_reason = diag.get("excluded_by_reason") or {}
-    assert int(by_reason.get("missing_bar_as_of") or 0) == 1
-    assert int(by_reason.get("non_positive_volume") or 0) == 1
-    assert int(by_reason.get("non_positive_price") or 0) == 1
+    assert _require_int(diag["excluded_total"]) == 3
+    by_reason = _require_mapping(diag["excluded_by_reason"])
+    assert _require_int(by_reason["missing_bar_as_of"]) == 1
+    assert _require_int(by_reason["non_positive_volume"]) == 1
+    assert _require_int(by_reason["non_positive_price"]) == 1
 
 
-def test_run_stock_selection_installs_lgbm_ranker_runtime_adapters(monkeypatch) -> None:
+def test_run_stock_selection_installs_lgbm_ranker_runtime_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import lgbm_ranker_runtime_adapters
 
     installed = object()
@@ -90,7 +102,7 @@ def test_run_stock_selection_installs_lgbm_ranker_runtime_adapters(monkeypatch) 
     assert result.scores == [0.7]
 
 
-def test_run_stock_selection_keeps_existing_lgbm_ranker_runtime_adapters(monkeypatch) -> None:
+def test_run_stock_selection_keeps_existing_lgbm_ranker_runtime_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
     from zservices.trading import lgbm_ranker_runtime_adapters
 
     existing = object()
@@ -140,8 +152,8 @@ def test_filter_universe_tradable_as_of_snapshot_excludes_limit_up_for_buy() -> 
 
     assert kept == ["BBB"]
     assert diag["status"] == "success"
-    by_reason = diag.get("excluded_by_reason") or {}
-    assert int(by_reason.get("limit_up_block_buy") or 0) == 1
+    by_reason = _require_mapping(diag["excluded_by_reason"])
+    assert _require_int(by_reason["limit_up_block_buy"]) == 1
 
 
 def test_filter_universe_tradable_as_of_snapshot_skips_on_missing_columns() -> None:
@@ -179,5 +191,5 @@ def test_filter_universe_tradable_as_of_snapshot_excludes_stale_bar_date() -> No
 
     assert kept == ["AAA"]
     assert diag["status"] == "success"
-    by_reason = diag.get("excluded_by_reason") or {}
-    assert int(by_reason.get("stale_bar_date") or 0) == 1
+    by_reason = _require_mapping(diag["excluded_by_reason"])
+    assert _require_int(by_reason["stale_bar_date"]) == 1

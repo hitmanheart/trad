@@ -9,7 +9,6 @@ from __future__ import annotations
 import importlib
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
-from typing import Any, cast
 
 import pytest
 
@@ -18,8 +17,30 @@ import zui.pages.trading_plan_page as page
 from tests.fixtures.common import write_json_test_file
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _require_text_values(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
 def test_build_h2_soft_gate_ui_readout_marks_profitability_advisory_as_soft_prompt() -> None:
-    out = page._build_h2_soft_gate_ui_readout(
+    raw_out = page._build_h2_soft_gate_ui_readout(
         {
             "held_action_same_direction_assist_gate": {
                 "soft_gate_readout": {
@@ -49,15 +70,18 @@ def test_build_h2_soft_gate_ui_readout_marks_profitability_advisory_as_soft_prom
         }
     )
 
-    assert out is not None
-    assert "软提醒" in out["headline"]
-    assert "不等于 H2 只读辅助失败" in out["headline"]
-    assert out["rows"][0]["阻断只读证据"] == "否"
-    assert out["rows"][0]["阻断当前阶段完成"] == "否"
-    assert out["rows"][1]["阻断自动接线"] == "否"
-    assert out["rows"][1]["阻断当前阶段完成"] == "否"
-    assert "promotion_recommendation_blocked" in out["must_not_read_as"]
-    assert "h2_readonly_completion_failed" in out["must_not_read_as"]
+    assert raw_out is not None
+    out = _require_object(raw_out)
+    assert "软提醒" in _require_text(out["headline"])
+    assert "不等于 H2 只读辅助失败" in _require_text(out["headline"])
+    rows = _require_object_rows(out["rows"])
+    assert rows[0]["阻断只读证据"] == "否"
+    assert rows[0]["阻断当前阶段完成"] == "否"
+    assert rows[1]["阻断自动接线"] == "否"
+    assert rows[1]["阻断当前阶段完成"] == "否"
+    must_not_read_as = _require_text_values(out["must_not_read_as"])
+    assert "promotion_recommendation_blocked" in must_not_read_as
+    assert "h2_readonly_completion_failed" in must_not_read_as
 
 
 class _FakeStreamlit:
@@ -234,10 +258,7 @@ def test_position_sizing_reason_sheet_includes_v32_continuation_summary() -> Non
         }
     )
 
-    downstream_rows = cast(
-        list[dict[str, Any]],
-        out.get("downstream_rows") if isinstance(out.get("downstream_rows"), list) else [],
-    )
+    downstream_rows = _require_object_rows(out.get("downstream_rows"))
     trading_policy_row = next((row for row in downstream_rows if row.get("层") == "交易政策"), {})
     assert "v3.2续航摘要" in str(trading_policy_row.get("说明") or "")
     assert "slowdown_applied=1" in str(trading_policy_row.get("说明") or "")
@@ -269,11 +290,8 @@ def test_position_sizing_reason_sheet_reads_light_formal_boundary() -> None:
         }
     )
 
-    rows = cast(
-        list[dict[str, Any]],
-        out.get("decision_rows") if isinstance(out.get("decision_rows"), list) else [],
-    )
-    row_map = {str(row.get("字段") or ""): str(row.get("值") or "") for row in rows if isinstance(row, dict)}
+    rows = _require_object_rows(out.get("decision_rows"))
+    row_map = {str(row.get("字段") or ""): str(row.get("值") or "") for row in rows}
     assert row_map["请求模式"] == "Bayes/Kelly 候选缩仓模式"
     assert row_map["实际模式"] == "基础仓位上限"
     assert row_map["正式目标拥有者"] == "上游安全目标仓位（不是 PositionSizing 自己改出来的目标）"

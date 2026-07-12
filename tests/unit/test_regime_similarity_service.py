@@ -20,6 +20,17 @@ from zservices.market_env.model_feature_contract import (
 from zservices.market_env.regime_similarity_service import generate_market_env_regime_similarity_report
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
 class _IdentityScaler:
     def transform(self, values: Any) -> Any:
         return values
@@ -85,11 +96,12 @@ def test_regime_similarity_report_reads_model_feature_columns_and_writes_test_ro
     assert out["status"] == "ok"
     assert out["model_feature_count"] == len(feature_names)
     assert out["feature_names"] == feature_names
-    assert out["similar_days"][0]["trade_date"] == "2026-03-02"
-    assert out["similar_days"][0]["probability_market_top1"] == "trend_up"
-    assert out["similar_days"][0]["probability_market_top1_probability"] == 0.7
-    assert "market_environment" not in out["similar_days"][0]
-    assert out["target_regime"]["probability_market_top1"] == "trend_up"
+    similar_days = _require_object_rows(out["similar_days"])
+    assert similar_days[0]["trade_date"] == "2026-03-02"
+    assert similar_days[0]["probability_market_top1"] == "trend_up"
+    assert similar_days[0]["probability_market_top1_probability"] == 0.7
+    assert "market_environment" not in similar_days[0]
+    assert _require_object(out["target_regime"])["probability_market_top1"] == "trend_up"
     assert (tmp_path / "runtime_data" / "test" / "market_env_regime_similarity_last.json").exists()
     assert not (tmp_path / "runtime_data" / "market_env_regime_similarity_last.json").exists()
 

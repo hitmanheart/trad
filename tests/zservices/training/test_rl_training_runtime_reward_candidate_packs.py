@@ -10,7 +10,7 @@ from zservices.training.rl_training_runtime_metadata import _apply_reward_candid
 
 
 def test_apply_reward_candidate_pack_overrides_for_opportunistic_v2a() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "opportunistic_reward_regression_v2a",
     }
@@ -38,7 +38,7 @@ def test_apply_reward_candidate_pack_overrides_for_opportunistic_v2a() -> None:
 
 
 def test_apply_reward_candidate_pack_overrides_v2a_respects_target_trader() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "opportunistic_reward_regression_v2a",
     }
@@ -51,7 +51,7 @@ def test_apply_reward_candidate_pack_overrides_v2a_respects_target_trader() -> N
 
 
 def test_apply_reward_candidate_pack_overrides_for_opportunistic_v2a1() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "opportunistic_reward_regression_v2a1",
     }
@@ -88,7 +88,7 @@ def test_apply_reward_candidate_pack_overrides_for_opportunistic_v2a1() -> None:
 
 
 def test_apply_reward_candidate_pack_overrides_for_stable_v1() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "stable_reward_regression_v1",
     }
@@ -119,7 +119,7 @@ def test_apply_reward_candidate_pack_overrides_for_stable_v1() -> None:
 
 
 def test_apply_reward_candidate_pack_overrides_for_stable_v2() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "stable_reward_regression_v2",
         "algo_overrides": {
@@ -161,7 +161,7 @@ def test_apply_reward_candidate_pack_overrides_for_stable_v2() -> None:
 
 
 def test_apply_reward_candidate_pack_overrides_for_explorer_v1() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "explorer_reward_regression_v1",
     }
@@ -199,7 +199,7 @@ def test_apply_reward_candidate_pack_overrides_for_explorer_v1() -> None:
 
 
 def test_apply_reward_candidate_pack_overrides_explorer_v1_respects_target_trader() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "explorer_reward_regression_v1",
     }
@@ -212,7 +212,7 @@ def test_apply_reward_candidate_pack_overrides_explorer_v1_respects_target_trade
 
 
 def test_apply_reward_candidate_pack_overrides_for_explorer_v1_1() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "explorer_reward_regression_v1_1",
     }
@@ -250,7 +250,7 @@ def test_apply_reward_candidate_pack_overrides_for_explorer_v1_1() -> None:
 
 
 def test_apply_reward_candidate_pack_overrides_for_explorer_v1_2() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "explorer_reward_regression_v1_2",
     }
@@ -290,7 +290,7 @@ def test_apply_reward_candidate_pack_overrides_for_explorer_v1_2() -> None:
 
 
 def test_apply_reward_candidate_pack_overrides_explorer_v1_1_respects_target_trader() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "explorer_reward_regression_v1_1",
     }
@@ -303,7 +303,7 @@ def test_apply_reward_candidate_pack_overrides_explorer_v1_1_respects_target_tra
 
 
 def test_apply_reward_candidate_pack_overrides_for_trend_v1() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "trend_reward_regression_v1",
     }
@@ -341,7 +341,7 @@ def test_apply_reward_candidate_pack_overrides_for_trend_v1() -> None:
 
 
 def test_apply_reward_candidate_pack_overrides_trend_v1_respects_target_trader() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "trend_reward_regression_v1",
     }
@@ -354,7 +354,7 @@ def test_apply_reward_candidate_pack_overrides_trend_v1_respects_target_trader()
 
 
 def test_apply_reward_candidate_pack_overrides_for_trend_v1_1() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "trend_reward_regression_v1_1",
     }
@@ -392,7 +392,7 @@ def test_apply_reward_candidate_pack_overrides_for_trend_v1_1() -> None:
 
 
 def test_apply_reward_candidate_pack_overrides_trend_v1_1_respects_target_trader() -> None:
-    meta = {
+    meta: dict[str, object] = {
         "optimization_lane": "reward_candidate",
         "optimization_pack_id": "trend_reward_regression_v1_1",
     }

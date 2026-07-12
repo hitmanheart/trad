@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import get_type_hints
 
 from zservices.preflight.evaluation_asset_manifest_service import (
     _ASSET_SPECS,
@@ -22,7 +22,24 @@ from zservices.preflight.held_action_score_report_service import (
 from zservices.preflight.style_fit_shadow_report_service import OUT_LAST_RELATIVE_PATH as STYLE_FIT_OUT_LAST_RELATIVE_PATH
 
 
-def _write_json(path: Path, payload: dict[str, Any]) -> None:
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
+def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
@@ -122,27 +139,32 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
     assert manifest["status"] == "ok"
     assert manifest["read_only"] is True
     assert manifest["as_of_date"] == "2026-03-29"
-    assert manifest["recommended_read_order"][:2] == ["trading_plan_offline_eval", "promotion_evidence"]
+    assert _require_texts(manifest["recommended_read_order"])[:2] == ["trading_plan_offline_eval", "promotion_evidence"]
     assert manifest["missing_required_assets"] == []
-    assert manifest["question_guides"][0]["read_first"] == ["trading_plan_offline_eval", "promotion_evidence"]
-    assert manifest["question_guides"][0]["rootcause_layers"] == ["formal_evaluation", "cognitive_review"]
-    assert manifest["question_guides"][0]["why_this_order"]
-    assert manifest["question_guides"][0]["explain_order"][0]["asset_keys"] == [
+    question_guides = _require_object_rows(manifest["question_guides"])
+    formal_guide = question_guides[0]
+    assert _require_texts(formal_guide["read_first"]) == ["trading_plan_offline_eval", "promotion_evidence"]
+    assert _require_texts(formal_guide["rootcause_layers"]) == ["formal_evaluation", "cognitive_review"]
+    assert formal_guide["why_this_order"]
+    formal_explain_order = _require_object_rows(formal_guide["explain_order"])
+    assert _require_texts(formal_explain_order[0]["asset_keys"]) == [
         "trading_plan_offline_eval",
         "promotion_evidence",
     ]
-    training_guide = manifest["question_guides"][1]
-    assert training_guide["then_read"] == ["review_case_pack", "paper_trading_feedback"]
-    assert training_guide["explain_order"][0]["label"] == "先看训练侧直接信号"
-    assert training_guide["read_first"][:4] == ["rl_attribution", "stock_selection_quality", "style_fit_shadow_report", "held_action_score_report"]
-    assert training_guide["resolved_assets"][0]["key"] == "rl_attribution"
-    assert training_guide["explain_order"][0]["asset_keys"][:4] == [
+    training_guide = question_guides[1]
+    assert _require_texts(training_guide["then_read"]) == ["review_case_pack", "paper_trading_feedback"]
+    training_explain_order = _require_object_rows(training_guide["explain_order"])
+    assert training_explain_order[0]["label"] == "先看训练侧直接信号"
+    assert _require_texts(training_guide["read_first"])[:4] == ["rl_attribution", "stock_selection_quality", "style_fit_shadow_report", "held_action_score_report"]
+    training_assets = _require_object_rows(training_guide["resolved_assets"])
+    assert training_assets[0]["key"] == "rl_attribution"
+    assert _require_texts(training_explain_order[0]["asset_keys"])[:4] == [
         "rl_attribution",
         "stock_selection_quality",
         "style_fit_shadow_report",
         "held_action_score_report",
     ]
-    assert training_guide["explain_order"][2]["asset_keys"][:6] == [
+    assert _require_texts(training_explain_order[2]["asset_keys"])[:6] == [
         "rl_attribution",
         "stock_selection_quality",
         "style_fit_shadow_report",
@@ -150,11 +172,12 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
         "stock_selection_quality_weekly_rollup",
         "stock_selection_quality_regime_slice",
     ]
-    assert training_guide["explain_order"][0]["asset_keys"][0] == "rl_attribution"
-    assert training_guide["case_pack_appendix_references"][0]["key"] == "rl_training_homogeneity"
-    profit_guide = manifest["question_guides"][2]
-    assert profit_guide["read_first"] == ["trading_plan_offline_eval", "promotion_evidence", "profit_path_diagnostics"]
-    assert profit_guide["rootcause_layers"] == [
+    assert _require_texts(training_explain_order[0]["asset_keys"])[0] == "rl_attribution"
+    appendix_references = _require_object_rows(training_guide["case_pack_appendix_references"])
+    assert appendix_references[0]["key"] == "rl_training_homogeneity"
+    profit_guide = question_guides[2]
+    assert _require_texts(profit_guide["read_first"]) == ["trading_plan_offline_eval", "promotion_evidence", "profit_path_diagnostics"]
+    assert _require_texts(profit_guide["rootcause_layers"]) == [
         "formal_evaluation",
         "upstream_selection",
         "posterior_sizing",
@@ -162,7 +185,8 @@ def test_generate_evaluation_asset_manifest_reads_formal_assets_and_writes_test_
         "execution_constraints",
         "cognitive_review",
     ]
-    assert profit_guide["explain_order"][1]["asset_keys"] == ["profit_path_diagnostics"]
+    profit_explain_order = _require_object_rows(profit_guide["explain_order"])
+    assert _require_texts(profit_explain_order[1]["asset_keys"]) == ["profit_path_diagnostics"]
     assert (output_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()
     assert not (input_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()
 
@@ -189,7 +213,9 @@ def test_generate_evaluation_asset_manifest_marks_missing_required_assets(tmp_pa
         "review_memory",
         "strategy_quality",
     ]
-    assert manifest["question_guides"][1]["read_first"][:4] == ["rl_attribution", "stock_selection_quality", "style_fit_shadow_report", "held_action_score_report"]
-    assert manifest["question_guides"][1]["case_pack_appendix_references"] == []
-    assert manifest["question_guides"][1]["explain_order"] == []
+    question_guides = _require_object_rows(manifest["question_guides"])
+    training_guide = question_guides[1]
+    assert _require_texts(training_guide["read_first"])[:4] == ["rl_attribution", "stock_selection_quality", "style_fit_shadow_report", "held_action_score_report"]
+    assert training_guide["case_pack_appendix_references"] == []
+    assert training_guide["explain_order"] == []
     assert (output_root / "evaluation" / "evaluation_asset_manifest_last.json").exists()

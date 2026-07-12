@@ -11,11 +11,23 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from zservices.market_env.market_env_rootcause_report_service import (
     RootcauseConfig,
     _build_feature_ablation_comparison,
 )
+
+
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_number(value: object) -> int | float:
+    assert isinstance(value, (int, float))
+    return value
 
 
 def _write_validation_report(
@@ -81,7 +93,10 @@ def _write_validation_report(
     return out
 
 
-def test_generate_market_env_rootcause_report_writes_artifacts(tmp_path: Path, monkeypatch) -> None:
+def test_generate_market_env_rootcause_report_writes_artifacts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.market_env.market_env_rootcause_report_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -148,32 +163,40 @@ def test_generate_market_env_rootcause_report_writes_artifacts(tmp_path: Path, m
     versions_path.parent.mkdir(parents=True, exist_ok=True)
     versions_path.write_text(json.dumps(versions_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    monkeypatch.setattr(
-        svc,
-        "_build_feature_ablation_comparison",
-        lambda payload, config: {
+    def _fake_feature_ablation(payload: object, config: RootcauseConfig) -> dict[str, object]:
+        _ = (payload, config)
+        return {
             "status": "ok",
             "top_suspects": [{"feature_name": "rally_from_60d_low"}],
             "items": [],
             "facts_only": True,
-        },
-    )
+        }
+
+    monkeypatch.setattr(svc, "_build_feature_ablation_comparison", _fake_feature_ablation)
 
     out = svc.generate_market_env_rootcause_report(write=True)
 
     assert out.get("status") == "ok"
-    assert (out.get("compare_profiles") or {}).get("left_profile") == "index_core_v2"
-    assert (out.get("compare_profiles") or {}).get("right_profile") == "index_core_v4"
-    assert (out.get("per_index_comparison") or {}).get("shared_symbols") == ["000300.SH"]
-    cluster = out.get("cluster_quality_comparison") or {}
-    assert (cluster.get("left_profile") or {}).get("version_id") == "v2_model"
-    assert (cluster.get("right_profile") or {}).get("version_id") == "v4_model"
-    assert (out.get("feature_ablation_comparison") or {}).get("top_suspects")
+    compare_profiles = _require_object(out.get("compare_profiles"))
+    assert compare_profiles.get("left_profile") == "index_core_v2"
+    assert compare_profiles.get("right_profile") == "index_core_v4"
+    per_index_comparison = _require_object(out.get("per_index_comparison"))
+    assert per_index_comparison.get("shared_symbols") == ["000300.SH"]
+    cluster = _require_object(out.get("cluster_quality_comparison"))
+    left_profile = _require_object(cluster.get("left_profile"))
+    right_profile = _require_object(cluster.get("right_profile"))
+    assert left_profile.get("version_id") == "v2_model"
+    assert right_profile.get("version_id") == "v4_model"
+    feature_ablation = _require_object(out.get("feature_ablation_comparison"))
+    assert feature_ablation.get("top_suspects")
     assert (tmp_path / "runtime_data" / "market_env_rootcause_last.json").exists()
     assert any((tmp_path / "runtime_data" / "market_env_rootcause_history").glob("*_market_env_rootcause.json"))
 
 
-def test_build_feature_ablation_comparison_sanitizes_nonfinite_rows(tmp_path: Path, monkeypatch) -> None:
+def test_build_feature_ablation_comparison_sanitizes_nonfinite_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import zservices.market_env.market_env_rootcause_report_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -283,8 +306,8 @@ def test_build_feature_ablation_comparison_sanitizes_nonfinite_rows(tmp_path: Pa
     )
 
     assert out.get("status") == "ok"
-    sanitization = out.get("sanitization") or {}
-    assert sanitization.get("nonfinite_total_before", 0) > 0
+    sanitization = _require_object(out.get("sanitization"))
+    assert _require_number(sanitization.get("nonfinite_total_before")) > 0
     assert sanitization.get("nonfinite_total_after") == 0
     assert seen_vectors
     assert all(np.isfinite(vector).all() for vector in seen_vectors)

@@ -13,6 +13,17 @@ from zservices.training.sector_moneyflow_feature_research_service import (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_number(value: object) -> int | float:
+    assert isinstance(value, (int, float))
+    return value
+
+
 def _build_research_parts() -> tuple[list[str], dict[str, list[np.ndarray]], dict[str, dict[str, list[np.ndarray]]], dict[str, list[str]]]:
     feature_cols = [
         "industry_flow_balance_ratio",
@@ -71,21 +82,26 @@ def test_build_sector_moneyflow_feature_research_snapshot_from_parts_marks_candi
         topk=3,
     )
 
-    features = snapshot["features"]
-    candidate_screening = features["industry_flow_balance_ratio"]["screening"]
+    features = _require_object(snapshot["features"])
+    candidate = _require_object(features["industry_flow_balance_ratio"])
+    candidate_screening = _require_object(candidate["screening"])
     assert candidate_screening["status"] == "promising"
     assert candidate_screening["data_ready"] is True
     assert candidate_screening["signal_ready"] is True
-    assert candidate_screening["best_abs_rank_ic_mean"] > 0.9
-    assert candidate_screening["best_abs_ic_ir"] > 0.1
+    assert _require_number(candidate_screening["best_abs_rank_ic_mean"]) > 0.9
+    assert _require_number(candidate_screening["best_abs_ic_ir"]) > 0.1
     assert candidate_screening["tail_risk_warning"] is False
 
-    deprecated_screening = features["industry_net_amount_rate"]["screening"]
+    deprecated = _require_object(features["industry_net_amount_rate"])
+    deprecated_screening = _require_object(deprecated["screening"])
     assert deprecated_screening["status"] == "invalid_data"
     assert deprecated_screening["data_ready"] is False
 
-    strength_screening = features["industry_moneyflow_strength"]["screening"]
+    strength = _require_object(features["industry_moneyflow_strength"])
+    strength_screening = _require_object(strength["screening"])
     assert strength_screening["status"] == "invalid_data"
 
-    assert snapshot["window_summary"]["group_days_total"] == 24
-    assert "industry_flow_balance_ratio" in snapshot["redundancy_spearman"]
+    window_summary = _require_object(snapshot["window_summary"])
+    assert window_summary["group_days_total"] == 24
+    redundancy_spearman = _require_object(snapshot["redundancy_spearman"])
+    assert "industry_flow_balance_ratio" in redundancy_spearman

@@ -11,11 +11,36 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+
+import pytest
+
+JsonDict = dict[str, object]
 
 
-def _dict_or_empty(value: object) -> dict[str, Any]:
-    return value if isinstance(value, dict) else {}
+def _dict_or_empty(value: object) -> JsonDict:
+    if not isinstance(value, dict):
+        return {}
+    return {str(key): item for key, item in value.items()}
+
+
+def _require_json_dict(value: object) -> JsonDict:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
+def _require_json_list(value: object) -> list[object]:
+    assert isinstance(value, list)
+    return value
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, (int, float))
+    return float(value)
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
 
 
 def _recent_window_days(count: int) -> list[str]:
@@ -30,7 +55,7 @@ class _Cfg:
     position_sizing_candidate_behavior_allowed_override = True
 
 
-def _vol_evidence() -> dict[str, Any]:
+def _vol_evidence() -> JsonDict:
     return {
         "status": "success",
         "lookback_days": 60,
@@ -112,11 +137,13 @@ def test_bayes_kelly_degrades_when_posterior_stale_vs_as_of_date() -> None:
     assert str(diag.get("mode_effective")) == "kelly_cap_only"
     assert "stale_posterior_by_as_of_date" in str(diag.get("reason") or "")
 
-    ps = (diag.get("per_symbol") or {}).get("AAA.SZ") or {}
+    per_symbol = _dict_or_empty(diag.get("per_symbol"))
+    ps = _dict_or_empty(per_symbol.get("AAA.SZ"))
     assert ps.get("posterior_shrink") is None
 
     # Still deterministic cap behavior (kelly_cap_only path): should not amplify.
-    assert float(out["AAA.SZ"]["target_position"]) <= 0.3 + 1e-12
+    signal = _require_json_dict(out["AAA.SZ"])
+    assert _require_float(signal["target_position"]) <= 0.3 + 1e-12
 
 
 def test_bayes_kelly_bucket_p10_can_shrink_without_claiming_low_posterior() -> None:
@@ -195,19 +222,23 @@ def test_bayes_kelly_bucket_p10_can_shrink_without_claiming_low_posterior() -> N
     assert str(diag.get("status")) == "success"
     assert str(diag.get("mode_effective")) == "bayes_kelly"
 
-    ps = (diag.get("per_symbol") or {}).get("AAA.SZ") or {}
-    assert abs(float(ps.get("posterior_shrink") or 0.0) - 1.0) < 1e-9
-    assert abs(float(ps.get("bucket_shrink") or 0.0) - 0.70) < 1e-9
-    contract = ps["strength_explanation_contract"]
+    per_symbol = _dict_or_empty(diag.get("per_symbol"))
+    ps = _dict_or_empty(per_symbol.get("AAA.SZ"))
+    assert abs(_require_float(ps.get("posterior_shrink") or 0) - 1.0) < 1e-9
+    assert abs(_require_float(ps.get("bucket_shrink") or 0) - 0.70) < 1e-9
+    contract = _require_json_dict(ps["strength_explanation_contract"])
+    bayes_edge = _require_json_dict(ps["bayes_edge"])
+    reasons = _require_json_list(ps.get("reasons"))
     assert contract["consumer"] == "position_sizing_confidence_fallback"
     assert contract["status"] == "owner_source_contract_read_ready"
-    assert ps["bayes_edge"]["score_source"] == "confidence"
-    assert ps["bayes_edge"]["score_source_strength_contract_status"] == "owner_source_contract_read_ready"
-    assert "shrink_by_low_bucket_p10" in (ps.get("reasons") or [])
-    assert "shrink_by_low_posterior" not in (ps.get("reasons") or [])
+    assert bayes_edge["score_source"] == "confidence"
+    assert bayes_edge["score_source_strength_contract_status"] == "owner_source_contract_read_ready"
+    assert "shrink_by_low_bucket_p10" in reasons
+    assert "shrink_by_low_posterior" not in reasons
 
     # bucket_shrink=0.70 should apply to base target.
-    assert abs(float(out["AAA.SZ"]["target_position"]) - 0.21) < 1e-9
+    signal = _require_json_dict(out["AAA.SZ"])
+    assert abs(_require_float(signal["target_position"]) - 0.21) < 1e-9
 
 
 def test_bayes_kelly_strong_positive_posterior_stays_diagnostic_only_for_boost() -> None:
@@ -283,16 +314,22 @@ def test_bayes_kelly_strong_positive_posterior_stays_diagnostic_only_for_boost()
 
     assert str(diag.get("status")) == "success"
     assert str(diag.get("mode_effective")) == "bayes_kelly"
-    ps = (diag.get("per_symbol") or {}).get("AAA.SZ") or {}
-    assert abs(float(ps.get("posterior_scale") or 0.0) - 1.05) < 1e-9
-    assert abs(float(ps.get("posterior_shrink") or 0.0) - 1.0) < 1e-9
-    assert "boost_by_high_posterior_candidate_retired" in (ps.get("reasons") or [])
+    per_symbol = _dict_or_empty(diag.get("per_symbol"))
+    ps = _dict_or_empty(per_symbol.get("AAA.SZ"))
+    reasons = _require_json_list(ps.get("reasons"))
+    assert abs(_require_float(ps.get("posterior_scale") or 0) - 1.05) < 1e-9
+    assert abs(_require_float(ps.get("posterior_shrink") or 0) - 1.0) < 1e-9
+    assert "boost_by_high_posterior_candidate_retired" in reasons
 
     # 正式层不再上调 baseline target。
-    assert abs(float(out["AAA.SZ"]["target_position"]) - 0.10) < 1e-9
+    signal = _require_json_dict(out["AAA.SZ"])
+    assert abs(_require_float(signal["target_position"]) - 0.10) < 1e-9
 
 
-def test_bayes_kelly_sizing_overlay_caps_overheated_boost(tmp_path: Path, monkeypatch) -> None:
+def test_bayes_kelly_sizing_overlay_caps_overheated_boost(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """
     人话：sizing overlay 不能变成新交易员；当 Bayes/Kelly 想小幅加仓但个股短期过热时，
     它只能把仓位缩回基线，并在 diagnostics 里解释原因。
@@ -367,17 +404,20 @@ def test_bayes_kelly_sizing_overlay_caps_overheated_boost(tmp_path: Path, monkey
     )
 
     assert str(diag.get("mode_effective")) == "bayes_kelly_sizing_overlay_v0"
-    assert abs(float(out["AAA.SZ"]["target_position"]) - 0.10) < 1e-9
-    ps = (diag.get("per_symbol") or {}).get("AAA.SZ") or {}
-    overlay = ps.get("sizing_overlay_v0") or {}
+    signal = _require_json_dict(out["AAA.SZ"])
+    assert abs(_require_float(signal["target_position"]) - 0.10) < 1e-9
+    per_symbol = _dict_or_empty(diag.get("per_symbol"))
+    ps = _dict_or_empty(per_symbol.get("AAA.SZ"))
+    overlay = _dict_or_empty(ps.get("sizing_overlay_v0"))
+    price_flags = _require_json_list(overlay.get("price_flags"))
     assert overlay.get("decision") == "watch_only"
     assert overlay.get("not_trader_action_source") is True
-    assert "short_term_overheat" in (overlay.get("price_flags") or [])
+    assert "short_term_overheat" in price_flags
 
 
 def test_position_sizing_posterior_adds_readonly_trader_regime_and_rebalance_evidence(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
     人话：posterior 扩展只能多给 AI/人看"该信谁、哪个市场状态下更可信、换仓证据够不够"，
@@ -443,24 +483,30 @@ def test_position_sizing_posterior_adds_readonly_trader_regime_and_rebalance_evi
         write=False,
     )
 
-    governed = out["governed"]
-    diagnostics = out["diagnostics"]
-    assert governed["trader_credibility_summary"]["status"] == "ready"
-    assert governed["trader_credibility_summary"]["by_trader"]["stable"]["ready_horizons"] == 1
-    assert governed["regime_conditional_credibility"]["status"] == "ready"
-    assert "trend_up" in governed["regime_conditional_credibility"]["by_regime"]
+    governed = _require_json_dict(out["governed"])
+    diagnostics = _require_json_dict(out["diagnostics"])
+    trader_credibility_summary = _require_json_dict(governed["trader_credibility_summary"])
+    by_trader = _require_json_dict(trader_credibility_summary["by_trader"])
+    stable_credibility = _require_json_dict(by_trader["stable"])
+    regime_conditional_credibility = _require_json_dict(governed["regime_conditional_credibility"])
+    by_regime = _require_json_dict(regime_conditional_credibility["by_regime"])
+    rebalance_evidence_thresholds = _require_json_dict(governed["rebalance_evidence_thresholds"])
+    assert trader_credibility_summary["status"] == "ready"
+    assert stable_credibility["ready_horizons"] == 1
+    assert regime_conditional_credibility["status"] == "ready"
+    assert "trend_up" in by_regime
     assert diagnostics["windows_used"] == 2
     assert diagnostics["traders_ready_count"] == 1
     assert diagnostics["min_windows_per_trader"] == 2
     assert (
-        governed["rebalance_evidence_thresholds"]["policy"]
+        rebalance_evidence_thresholds["policy"]
         == "只读诊断，不直接触发换仓、不替代 reentry/seat_budget/promotion_evidence"
     )
 
 
 def test_position_sizing_posterior_ignores_research_replay_for_governed_samples(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.trading.position_sizing_posterior_service import (
         PositionSizingPosteriorInputs,
@@ -471,7 +517,7 @@ def test_position_sizing_posterior_ignores_research_replay_for_governed_samples(
     hist = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
     hist.mkdir(parents=True, exist_ok=True)
 
-    def _payload(day: str, edge: float, plan_root: str, generated_hour: int) -> dict:
+    def _payload(day: str, edge: float, plan_root: str, generated_hour: int) -> JsonDict:
         return {
             "generated_at": f"{day}T{generated_hour:02d}:00:00+00:00",
             "window_end": day,
@@ -532,15 +578,16 @@ def test_position_sizing_posterior_ignores_research_replay_for_governed_samples(
     edge_stats = _dict_or_empty(horizon_posterior.get("edge"))
 
     assert source_policy.get("official_like_only_for_governed") is True
-    assert int(source_policy.get("research_only_reports_total") or 0) == 2
-    assert "held_action_replay_sandbox" in (source_policy.get("source_lane_counts") or {})
-    assert int(edge_stats.get("n") or 0) == 2
-    assert float(edge_stats.get("mean_shrunk") or 0.0) > 0.0
+    assert _require_int(source_policy.get("research_only_reports_total") or 0) == 2
+    source_lane_counts = _dict_or_empty(source_policy.get("source_lane_counts"))
+    assert "held_action_replay_sandbox" in source_lane_counts
+    assert _require_int(edge_stats.get("n") or 0) == 2
+    assert _require_float(edge_stats.get("mean_shrunk") or 0) > 0.0
 
 
 def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_without_thinning(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
     人话：同一个 window_end 可能先有四个单 trader 的厚样本，后补 default/team 样本。
@@ -555,7 +602,7 @@ def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_with
     hist = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
     hist.mkdir(parents=True, exist_ok=True)
 
-    def _entry(trader: str, horizon: int, edge: float) -> dict[str, Any]:
+    def _entry(trader: str, horizon: int, edge: float) -> JsonDict:
         return {
             "trader_type": trader,
             "horizon": horizon,
@@ -610,19 +657,27 @@ def test_position_sizing_posterior_merges_formal_like_samples_by_result_key_with
         write=False,
     )
 
-    governed = out["governed"]
-    default_n = governed["posteriors"]["default"]["20"]["edge"]["n"]
-    stable_n = governed["posteriors"]["stable"]["20"]["edge"]["n"]
+    governed = _require_json_dict(out["governed"])
+    posteriors = _require_json_dict(governed["posteriors"])
+    default_posterior = _require_json_dict(posteriors["default"])
+    stable_posterior = _require_json_dict(posteriors["stable"])
+    default_horizon = _require_json_dict(default_posterior["20"])
+    stable_horizon = _require_json_dict(stable_posterior["20"])
+    default_edge_stats = _require_json_dict(default_horizon["edge"])
+    stable_edge_stats = _require_json_dict(stable_horizon["edge"])
+    default_n = default_edge_stats["n"]
+    stable_n = stable_edge_stats["n"]
+    diagnostics = _require_json_dict(out["diagnostics"])
 
-    assert int(default_n) == 2
-    assert int(stable_n) == 2
-    assert out["diagnostics"]["ready_for_governed_enforce"] is True
-    assert out["diagnostics"]["traders_ready_count"] == 2
+    assert _require_int(default_n) == 2
+    assert _require_int(stable_n) == 2
+    assert diagnostics["ready_for_governed_enforce"] is True
+    assert diagnostics["traders_ready_count"] == 2
 
 
 def test_position_sizing_posterior_prefers_valid_result_over_newer_empty_result(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """
     人话：同一个 window_end 的新 replay 可能只有周度薄样本，导致 candidate/equal_weight 为空。
@@ -637,7 +692,7 @@ def test_position_sizing_posterior_prefers_valid_result_over_newer_empty_result(
     hist = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
     hist.mkdir(parents=True, exist_ok=True)
 
-    def _entry(trader: str, horizon: int, edge: float) -> dict[str, Any]:
+    def _entry(trader: str, horizon: int, edge: float) -> JsonDict:
         return {
             "trader_type": trader,
             "horizon": horizon,
@@ -687,14 +742,19 @@ def test_position_sizing_posterior_prefers_valid_result_over_newer_empty_result(
         write=False,
     )
 
-    edge = out["governed"]["posteriors"]["stable"]["20"]["edge"]
-    assert int(edge["n"]) == 1
-    assert out["diagnostics"]["ready_for_governed_enforce"] is True
+    governed = _require_json_dict(out["governed"])
+    posteriors = _require_json_dict(governed["posteriors"])
+    stable_posterior = _require_json_dict(posteriors["stable"])
+    horizon_posterior = _require_json_dict(stable_posterior["20"])
+    edge = _require_json_dict(horizon_posterior["edge"])
+    diagnostics = _require_json_dict(out["diagnostics"])
+    assert _require_int(edge["n"]) == 1
+    assert diagnostics["ready_for_governed_enforce"] is True
 
 
 def test_position_sizing_posterior_ready_when_any_mature_horizon_ready(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.trading.position_sizing_posterior_service import (
         PositionSizingPosteriorInputs,
@@ -705,7 +765,7 @@ def test_position_sizing_posterior_ready_when_any_mature_horizon_ready(
     hist = tmp_path / "runtime_data" / "trading_plan_offline_eval_history"
     hist.mkdir(parents=True, exist_ok=True)
 
-    def _entry(trader: str, horizon: int, edge: float) -> dict[str, Any]:
+    def _entry(trader: str, horizon: int, edge: float) -> JsonDict:
         return {
             "trader_type": trader,
             "horizon": horizon,
@@ -738,8 +798,10 @@ def test_position_sizing_posterior_ready_when_any_mature_horizon_ready(
         write=False,
     )
 
-    diagnostics = out["diagnostics"]
-    governed_diag = out["governed"]["diagnostics"]
+    diagnostics = _require_json_dict(out["diagnostics"])
+    governed = _require_json_dict(out["governed"])
+    governed_diag = _require_json_dict(governed["diagnostics"])
+    insufficient_windows = _require_json_list(governed_diag["insufficient_windows"])
     assert diagnostics["ready_for_governed_enforce"] is True
     assert governed_diag["ready_horizons"] == [20]
-    assert "stable__60:0<2" in governed_diag["insufficient_windows"]
+    assert "stable__60:0<2" in insufficient_windows

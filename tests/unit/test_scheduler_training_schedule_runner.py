@@ -9,6 +9,9 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
 
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -19,7 +22,16 @@ class _Scheduler(DataUpdateSchedulerTrainingMixin):
     pass
 
 
-def test_execute_training_schedule_runner_task_runs_unified_batch(tmp_path, monkeypatch) -> None:
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def test_execute_training_schedule_runner_task_runs_unified_batch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     result_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch" / "batch123.json"
     result_path.parent.mkdir(parents=True, exist_ok=True)
@@ -87,13 +99,15 @@ def test_execute_training_schedule_runner_task_runs_unified_batch(tmp_path, monk
         "--max-parallel-traders",
         "4",
     ]
-    meta = task.metadata["training_schedule_runner"]
+    meta = _require_mapping(task.metadata["training_schedule_runner"])
     assert meta["ok"] is True
     assert meta["batch_id"] == "batch123"
     assert meta["completed_traders"] == ["stable", "trend"]
 
 
-def test_execute_training_schedule_runner_task_blocks_when_sector_not_ready(monkeypatch) -> None:
+def test_execute_training_schedule_runner_task_blocks_when_sector_not_ready(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(
         "zservices.sector.sector_feature_provider.load_sector_env_calibration_snapshot",
         lambda: {"ready": False, "reason": "sector_missing"},
@@ -110,7 +124,10 @@ def test_execute_training_schedule_runner_task_blocks_when_sector_not_ready(monk
     assert task.error_message == "training_schedule_runner_blocked:sector_missing"
 
 
-def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud_review(tmp_path, monkeypatch) -> None:
+def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud_review(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     result_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch" / "batch456.json"
     result_path.parent.mkdir(parents=True, exist_ok=True)
@@ -190,7 +207,10 @@ def test_execute_training_schedule_runner_task_triggers_training_post_eval_cloud
     }
 
 
-def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_challenger(tmp_path, monkeypatch) -> None:
+def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_challenger(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.chdir(tmp_path)
     report_path = tmp_path / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger" / "psc.json"
     report_path.parent.mkdir(parents=True, exist_ok=True)
@@ -299,13 +319,14 @@ def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_chall
         "--trader-types",
         "stable,trend,opportunistic,explorer",
     ]
-    meta = task.metadata["training_schedule_runner"]
+    meta = _require_mapping(task.metadata["training_schedule_runner"])
     assert meta["ok"] is True
     assert meta["schedule_variant"] == "periodic_scratch_challenger"
     assert meta["batch_id"] == "batch789"
     assert meta["completed_traders"] == ["explorer", "opportunistic", "stable", "trend"]
     assert meta["training_release_lane"] == "periodic_scratch_challenger"
-    assert task.metadata["periodic_scratch_challenger_schedule"]["due"] is True
+    periodic_schedule = _require_mapping(task.metadata["periodic_scratch_challenger_schedule"])
+    assert periodic_schedule["due"] is True
     assert task.metadata["cloud_review_training_post_eval"] == {
         "generated": True,
         "status": "ok",
@@ -313,7 +334,9 @@ def test_execute_training_schedule_runner_task_dispatches_periodic_scratch_chall
     }
 
 
-def test_execute_training_schedule_runner_task_skips_periodic_scratch_challenger_when_not_due(monkeypatch) -> None:
+def test_execute_training_schedule_runner_task_skips_periodic_scratch_challenger_when_not_due(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     captured: dict[str, object] = {}
 
     def _fake_run(
@@ -347,7 +370,7 @@ def test_execute_training_schedule_runner_task_skips_periodic_scratch_challenger
 
     assert ok is True
     assert captured == {}
-    meta = task.metadata["training_schedule_runner"]
+    meta = _require_mapping(task.metadata["training_schedule_runner"])
     assert meta["ok"] is True
     assert meta["status"] == "skipped"
     assert meta["reason"] == "cadence_gate"

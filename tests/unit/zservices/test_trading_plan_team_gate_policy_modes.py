@@ -15,15 +15,24 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
 
-def _write_json(path: Path, payload: dict) -> None:
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def _write_json(path: Path, payload: Mapping[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _make_offline_eval_payload(*, window_end: str, results: dict) -> dict:
+def _make_offline_eval_payload(*, window_end: str, results: Mapping[str, object]) -> dict[str, object]:
     return {
         "schema_id": "unit_test_offline_eval_fixture_not_research_or_production",
         "run_id": "offline_eval_unit_test",
@@ -45,11 +54,16 @@ def _make_offline_eval_payload(*, window_end: str, results: dict) -> dict:
     }
 
 
-def _make_ok_metrics(*, total_return: float, max_drawdown: float) -> dict:
+def _make_ok_metrics(*, total_return: float, max_drawdown: float) -> dict[str, object]:
     return {"success": True, "total_return": float(total_return), "max_drawdown": float(max_drawdown)}
 
 
-def _make_policy_payload(*, env_key: str, multipliers: dict[str, float], sample_count: int = 999) -> dict:
+def _make_policy_payload(
+    *,
+    env_key: str,
+    multipliers: dict[str, float],
+    sample_count: int = 999,
+) -> dict[str, object]:
     # Historical MarketEnv policy payload kept for retired no-op compatibility tests.
     traders_meta = {str(k): {"sample_count": int(sample_count)} for k in multipliers.keys()}
     return {
@@ -84,7 +98,10 @@ def test_unit_offline_eval_fixture_is_marked_not_research_or_production(tmp_path
     assert str(offline_path).startswith(str(tmp_path))
 
 
-def test_offline_eval_reward_prefers_higher_return_and_lower_drawdown(tmp_path, monkeypatch) -> None:
+def test_offline_eval_reward_prefers_higher_return_and_lower_drawdown(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Reward composition sanity: delta_return up, delta_drawdown down => higher weight."""
     from zservices.trading import trading_plan_generation_service as m
 
@@ -135,11 +152,15 @@ def test_offline_eval_reward_prefers_higher_return_and_lower_drawdown(tmp_path, 
 
     assert abs(sum(weights.values()) - 1.0) < 1e-12
     assert float(weights["stable"]) > float(weights["trend"])
-    me = (diag or {}).get("market_env_bias") or {}
+    diag_mapping = _require_mapping(diag)
+    me = _require_mapping(diag_mapping["market_env_bias"])
     assert str(me.get("mode") or "") == "off"
 
 
-def test_offline_eval_team_gate_weights_use_fair25d_only(tmp_path, monkeypatch) -> None:
+def test_offline_eval_team_gate_weights_use_fair25d_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Money-impacting Team Gate weights must ignore non-preferred diagnostic horizons."""
     from zservices.trading import trading_plan_generation_service as m
 
@@ -204,17 +225,23 @@ def test_offline_eval_team_gate_weights_use_fair25d_only(tmp_path, monkeypatch) 
 
     assert abs(sum(weights.values()) - 1.0) < 1e-12
     assert float(weights["stable"]) > float(weights["trend"])
-    assert (diag or {}).get("horizons_to_try") == [25]
-    assert (diag or {}).get("horizon_weights") == {25: 1.0}
-    assert str((diag or {}).get("weight_horizon_mode") or "") == "preferred_horizon_only"
-    raw = (diag or {}).get("raw") or {}
-    stable_per_horizon = (raw.get("stable") or {}).get("per_horizon") or {}
-    trend_per_horizon = (raw.get("trend") or {}).get("per_horizon") or {}
+    diag_mapping = _require_mapping(diag)
+    assert diag_mapping["horizons_to_try"] == [25]
+    assert diag_mapping["horizon_weights"] == {25: 1.0}
+    assert str(diag_mapping["weight_horizon_mode"]) == "preferred_horizon_only"
+    raw = _require_mapping(diag_mapping["raw"])
+    stable = _require_mapping(raw["stable"])
+    trend = _require_mapping(raw["trend"])
+    stable_per_horizon = _require_mapping(stable["per_horizon"])
+    trend_per_horizon = _require_mapping(trend["per_horizon"])
     assert list(stable_per_horizon.keys()) == ["25"]
     assert list(trend_per_horizon.keys()) == ["25"]
 
 
-def test_offline_eval_weights_all_equal_when_metrics_identical(tmp_path, monkeypatch) -> None:
+def test_offline_eval_weights_all_equal_when_metrics_identical(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Boundary: all traders identical => equal weights (within tolerance)."""
     from zservices.trading import trading_plan_generation_service as m
 
@@ -267,7 +294,10 @@ def test_offline_eval_weights_all_equal_when_metrics_identical(tmp_path, monkeyp
     assert abs(float(weights["trend"]) - 0.5) < 1e-9
 
 
-def test_offline_eval_single_trader_data_is_handled(tmp_path, monkeypatch) -> None:
+def test_offline_eval_single_trader_data_is_handled(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Boundary: only one trader has evidence => still normalized + deterministic (no crash)."""
     from zservices.trading import trading_plan_generation_service as m
 
@@ -319,8 +349,8 @@ def test_offline_eval_single_trader_data_is_handled(tmp_path, monkeypatch) -> No
 
 
 def test_low_quality_offline_eval_uses_equal_weight_fallback(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Low coverage should use simple equal-weight fallback, not stale carry-forward weights."""
     from zservices.trading import trading_plan_generation_service as m
@@ -390,23 +420,24 @@ def test_low_quality_offline_eval_uses_equal_weight_fallback(
         market_env_trader_suggestions=None,
     )
 
-    assert str((diag or {}).get("reason") or "") == "offline_eval_quality_insufficient"
-    assert str((diag or {}).get("mode") or "") == "equal_weight_fallback"
+    diag_mapping = _require_mapping(diag)
+    assert str(diag_mapping["reason"]) == "offline_eval_quality_insufficient"
+    assert str(diag_mapping["mode"]) == "equal_weight_fallback"
     assert weights == {
         "stable": 0.25,
         "trend": 0.25,
         "opportunistic": 0.25,
         "explorer": 0.25,
     }
-    fallback = (diag or {}).get("fallback") or {}
+    fallback = _require_mapping(diag_mapping["fallback"])
     assert fallback.get("applied") is True
     assert fallback.get("type") == "equal_weight"
-    assert "carry_forward" not in (diag or {})
+    assert "carry_forward" not in diag_mapping
 
 
 def test_fair25d_missing_effective_evidence_blocks_applied_weights(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """25d reports without effective evidence must not become money-facing weights."""
     from zservices.trading import trading_plan_generation_service as m
@@ -474,8 +505,8 @@ def test_fair25d_missing_effective_evidence_blocks_applied_weights(
 
 
 def test_fair25d_production_insufficient_uses_research_current_incumbents_fallback(
-    tmp_path,
-    monkeypatch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Production fair25d is preferred, but insufficient evidence can use research fair25d."""
     from zservices.trading import trading_plan_generation_service as m
@@ -615,9 +646,11 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
         market_env_trader_suggestions=None,
     )
 
-    assert str((diag or {}).get("mode") or "") == "offline_eval_applied"
-    assert str((diag or {}).get("evidence_source") or "") == "research_current_incumbents_fair25d"
-    assert str(((diag or {}).get("primary_production_fair25d") or {}).get("status") or "") == "insufficient"
+    diag_mapping = _require_mapping(diag)
+    assert str(diag_mapping["mode"]) == "offline_eval_applied"
+    assert str(diag_mapping["evidence_source"]) == "research_current_incumbents_fair25d"
+    primary_production_fair25d = _require_mapping(diag_mapping["primary_production_fair25d"])
+    assert str(primary_production_fair25d["status"]) == "insufficient"
     assert float(weights["opportunistic"]) > float(weights["explorer"]) > float(weights["stable"]) > float(weights["trend"])
     persisted = json.loads(weights_last_path.read_text(encoding="utf-8"))
     assert persisted["mode"] == "offline_eval_applied"
@@ -625,7 +658,10 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
     assert persisted["meta"]["source_meta"]["offline_eval_report_path"] == str(research_offline_path.as_posix())
 
 
-def test_market_env_weight_policy_shadow_does_not_change_generated_signals(tmp_path, monkeypatch) -> None:
+def test_market_env_weight_policy_shadow_does_not_change_generated_signals(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Integration-ish: shadow mode must not change fused signals vs off (only diagnostics differ)."""
     from zservices.trading import trading_plan_generation_service as m
 
@@ -676,9 +712,14 @@ def test_market_env_weight_policy_shadow_does_not_change_generated_signals(tmp_p
     )
 
     # Deterministic per-trader signals; avoid UDM/OHLCV dependencies.
-    def _fake_trader_signals(snapshot, *, trader_type, **_kwargs):  # noqa: ANN001
+    def _fake_trader_signals(
+        snapshot: object,
+        *,
+        trader_type: object,
+        **_kwargs: object,
+    ) -> tuple[dict[str, dict[str, float]], dict[str, object]]:
         syms = m.extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
-            snapshot,
+            _require_mapping(snapshot),
             trader_type=str(trader_type),
         )
         out = {s: {"raw_strength": 1.0, "confidence": 0.9} for s in syms}
@@ -756,7 +797,10 @@ def test_market_env_weight_policy_shadow_does_not_change_generated_signals(tmp_p
     assert str(shadow_bias.get("status") or "") == "retired"
 
 
-def test_market_env_weight_policy_defaults_to_noop_even_when_policy_exists(tmp_path, monkeypatch) -> None:
+def test_market_env_weight_policy_defaults_to_noop_even_when_policy_exists(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Formal default must stay fair25d/offline-eval only unless research explicitly opts in."""
     from zservices.trading import trading_plan_generation_service as m
 
@@ -826,12 +870,16 @@ def test_market_env_weight_policy_defaults_to_noop_even_when_policy_exists(tmp_p
     )
 
     assert weights_default == weights_apply
-    assert "market_env_policy" not in str((diag_default or {}).get("mode") or "")
-    me = (diag_default or {}).get("market_env_bias") or {}
+    diag_mapping = _require_mapping(diag_default)
+    assert "market_env_policy" not in str(diag_mapping["mode"])
+    me = _require_mapping(diag_mapping["market_env_bias"])
     assert str(me.get("mode") or "") == "off"
 
 
-def test_market_env_weight_policy_apply_is_retired_noop(tmp_path, monkeypatch) -> None:
+def test_market_env_weight_policy_apply_is_retired_noop(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Explicit research apply is retired; Team Gate weights remain fair25d-only."""
     from zservices.trading import trading_plan_generation_service as m
 
@@ -903,14 +951,18 @@ def test_market_env_weight_policy_apply_is_retired_noop(tmp_path, monkeypatch) -
 
     assert abs(sum(weights_apply.values()) - 1.0) < 1e-12
     assert weights_apply == weights_off
-    me = (diag_apply or {}).get("market_env_bias") or {}
+    diag_mapping = _require_mapping(diag_apply)
+    me = _require_mapping(diag_mapping["market_env_bias"])
     assert str(me.get("mode") or "") == "off"
     assert str(me.get("requested_mode") or "") == "apply"
     assert str(me.get("status") or "") == "retired"
     assert str(me.get("reason") or "") == "market_env_trader_weight_policy_retired_fair25d_only"
 
 
-def test_market_env_weight_policy_apply_noops_when_market_env_low_confidence(tmp_path, monkeypatch) -> None:
+def test_market_env_weight_policy_apply_noops_when_market_env_low_confidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Low-confidence MarketEnv must not alter Team Gate weights even when apply is configured."""
     from zservices.trading import trading_plan_generation_service as m
 
@@ -981,13 +1033,17 @@ def test_market_env_weight_policy_apply_noops_when_market_env_low_confidence(tmp
     )
 
     assert weights_apply == weights_off
-    me = (diag_apply or {}).get("market_env_bias") or {}
+    diag_mapping = _require_mapping(diag_apply)
+    me = _require_mapping(diag_mapping["market_env_bias"])
     assert str(me.get("mode") or "") == "off"
     assert str(me.get("requested_mode") or "") == "apply"
     assert str(me.get("status") or "") == "retired"
 
 
-def test_market_env_weight_policy_apply_noops_when_policy_is_stale(tmp_path, monkeypatch) -> None:
+def test_market_env_weight_policy_apply_noops_when_policy_is_stale(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """B1-3: apply mode must not apply stale evidence; it should behave like off (fail-safe)."""
     from zservices.trading import trading_plan_generation_service as m
 
@@ -1030,9 +1086,14 @@ def test_market_env_weight_policy_apply_noops_when_policy_is_stale(tmp_path, mon
         lambda **_kwargs: {"status": "success", "environment": "TREND_UP", "confidence": 0.9, "mapping_version": "ut"},
     )
 
-    def _fake_trader_signals(snapshot, *, trader_type, **_kwargs):  # noqa: ANN001
+    def _fake_trader_signals(
+        snapshot: object,
+        *,
+        trader_type: object,
+        **_kwargs: object,
+    ) -> tuple[dict[str, dict[str, float]], dict[str, object]]:
         syms = m.extract_candidate_symbols_from_stock_selection_snapshot(  # noqa: SLF001
-            snapshot,
+            _require_mapping(snapshot),
             trader_type=str(trader_type),
         )
         out = {s: {"raw_strength": 1.0, "confidence": 0.9} for s in syms}

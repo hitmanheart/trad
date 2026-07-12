@@ -6,16 +6,17 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import cast
 
 import pandas as pd
+import pytest
 
 from share.interfaces import IMarketEnvJudge
 from strategies.stock_selector import StockSelector
 
 
 class _StubMarketJudge:
-    def judge_market_state(self, market_data: pd.DataFrame):  # noqa: ANN201
+    def judge_market_state(self, market_data: pd.DataFrame) -> object:
         _ = market_data
 
         class _Value:
@@ -46,7 +47,13 @@ def _make_market_data() -> pd.DataFrame:
     ).set_index("symbol")
 
 
-def test_trend_lane_zero_behavior_comprehensive_mode(monkeypatch) -> None:
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def test_trend_lane_zero_behavior_comprehensive_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     selector = StockSelector({}, market_judge=_market_judge())
     selector.set_stock_pool(["AAA", "BBB", "CCC"])
     selector.set_as_of_date("2026-05-20")
@@ -65,7 +72,7 @@ def test_trend_lane_zero_behavior_comprehensive_mode(monkeypatch) -> None:
         ),
     )
 
-    payloads: dict[str, dict[str, Any] | None] = {
+    payloads: dict[str, dict[str, object] | None] = {
         "AAA": {
             "comprehensive_score": 80.0,
             "rating": "A",
@@ -108,17 +115,17 @@ def test_trend_lane_zero_behavior_comprehensive_mode(monkeypatch) -> None:
     out = selector.select_stocks(_make_market_data(), trader_type="trend")
 
     assert out == ["AAA", "BBB"]
-    last = selector.get_last_selection_payload() or {}
+    last = _require_mapping(selector.get_last_selection_payload())
     assert last.get("selections") == ["AAA", "BBB"]
     assert last.get("scores") == [98.0, 79.0]
-    diag = last.get("diagnostics") or {}
+    diag = _require_mapping(last["diagnostics"])
     assert diag.get("selection_kind") == "trend"
     assert diag.get("fundamental_data_mode") == "comprehensive"
     assert diag.get("candidate_count") == 3
     assert diag.get("scored_count") == 2
 
 
-def test_trend_lane_zero_behavior_daily_basic_mode(monkeypatch) -> None:
+def test_trend_lane_zero_behavior_daily_basic_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     selector = StockSelector({}, market_judge=_market_judge())
     selector.set_stock_pool(["AAA", "BBB", "CCC"])
     selector.set_as_of_date("2026-05-20")
@@ -137,7 +144,7 @@ def test_trend_lane_zero_behavior_daily_basic_mode(monkeypatch) -> None:
         ),
     )
 
-    payloads: dict[str, dict[str, Any] | None] = {
+    payloads: dict[str, dict[str, object] | None] = {
         "AAA": {
             "comprehensive_score": 70.0,
             "rating": "B",
@@ -180,17 +187,17 @@ def test_trend_lane_zero_behavior_daily_basic_mode(monkeypatch) -> None:
     out = selector.select_stocks(_make_market_data(), trader_type="trend")
 
     assert out == ["AAA", "BBB"]
-    last = selector.get_last_selection_payload() or {}
+    last = _require_mapping(selector.get_last_selection_payload())
     assert last.get("selections") == ["AAA", "BBB"]
     assert last.get("scores") == [78.0, 68.0]
-    diag = last.get("diagnostics") or {}
+    diag = _require_mapping(last["diagnostics"])
     assert diag.get("selection_kind") == "trend"
     assert diag.get("fundamental_data_mode") == "daily_basic"
     assert diag.get("candidate_count") == 3
     assert diag.get("scored_count") == 2
 
 
-def test_trend_lane_zero_behavior_skips_symbol_when_technical_check_fails(monkeypatch) -> None:
+def test_trend_lane_zero_behavior_skips_symbol_when_technical_check_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     selector = StockSelector({}, market_judge=_market_judge())
     selector.set_stock_pool(["AAA", "BBB", "CCC"])
     selector.set_as_of_date("2026-05-20")
@@ -209,7 +216,7 @@ def test_trend_lane_zero_behavior_skips_symbol_when_technical_check_fails(monkey
         ),
     )
 
-    payloads: dict[str, dict[str, Any] | None] = {
+    payloads: dict[str, dict[str, object] | None] = {
         "AAA": {
             "comprehensive_score": 80.0,
             "rating": "A",
@@ -252,10 +259,10 @@ def test_trend_lane_zero_behavior_skips_symbol_when_technical_check_fails(monkey
     out = selector.select_stocks(_make_market_data(), trader_type="trend")
 
     assert out == ["AAA", "CCC"]
-    last = selector.get_last_selection_payload() or {}
+    last = _require_mapping(selector.get_last_selection_payload())
     assert last.get("selections") == ["AAA", "CCC"]
     assert last.get("scores") == [98.0, 82.5]
-    diag = last.get("diagnostics") or {}
+    diag = _require_mapping(last["diagnostics"])
     assert diag.get("selection_kind") == "trend"
     assert diag.get("fundamental_data_mode") == "comprehensive"
     assert diag.get("candidate_count") == 3

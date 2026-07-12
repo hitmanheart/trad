@@ -17,6 +17,12 @@ from zservices.trading.trading_plan_offline_evaluation_service import (
 )
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
 def test_execution_diagnostics_includes_orders_summary_and_cost() -> None:
     result = {
         "portfolio_history": [{"date": "2020-01-01"}, {"date": "2020-01-02"}],
@@ -67,19 +73,23 @@ def test_execution_diagnostics_includes_orders_summary_and_cost() -> None:
     )
 
     assert diag["facts_only"] is True
-    assert diag["orders"]["total"] == 2
-    assert diag["orders"]["filled"] == 1
-    assert diag["orders"]["rejected"] == 1
-    assert diag["orders"]["rejection_reasons"]["Insufficient cash"] == 1
-    assert diag["cost"]["fees_total"] == 1.0
-    assert diag["cost"]["turnover"] == 100.0 * 10.0
+    orders = _require_mapping(diag["orders"])
+    assert orders["total"] == 2
+    assert orders["filled"] == 1
+    assert orders["rejected"] == 1
+    rejection_reasons = _require_mapping(orders["rejection_reasons"])
+    assert rejection_reasons["Insufficient cash"] == 1
+    cost = _require_mapping(diag["cost"])
+    assert cost["fees_total"] == 1.0
+    assert cost["turnover"] == 100.0 * 10.0
 
     # Plan-derived exposure summary (helps explain profitability gate outcomes).
-    assert diag["signals_window"]["facts_only"] is True
-    assert diag["signals_window"]["days_total"] == 1
-    assert diag["signals_window"]["days_with_any_signal"] == 1
-    assert diag["signals_window"]["avg_nonzero_count"] == 1.0
-    assert diag["signals_window"]["avg_sum_target_position"] == 0.1
+    signals_window = _require_mapping(diag["signals_window"])
+    assert signals_window["facts_only"] is True
+    assert signals_window["days_total"] == 1
+    assert signals_window["days_with_any_signal"] == 1
+    assert signals_window["avg_nonzero_count"] == 1.0
+    assert signals_window["avg_sum_target_position"] == 0.1
 
 
 def test_append_paper_trade_fills_to_account_ledger_preserves_owner_seat_and_is_idempotent(tmp_path: Path) -> None:
@@ -135,7 +145,7 @@ def test_append_paper_trade_fills_to_account_ledger_preserves_owner_seat_and_is_
     assert second["appended"] == 0
     assert second["skipped_existing"] == 1
     assert len(events) == 1
-    payload = events[0]["payload"]
+    payload = _require_mapping(events[0]["payload"])
     assert payload["symbol"] == "000001.SZ"
     assert payload["side"] == "buy"
     assert payload["owner_trader"] == "stable"
@@ -242,9 +252,9 @@ def test_append_official_team_plan_fills_dedupes_same_physical_fill_across_windo
     assert second["appended"] == 0
     assert second["skipped_existing"] == 1
     assert len(events) == 1
-    payload = events[0]["payload"]
+    payload = _require_mapping(events[0]["payload"])
     assert payload["source_scope"] == "official_team_plan"
-    assert payload["source_plan_identity"].endswith("|default|2026-01-02")
+    assert str(payload["source_plan_identity"]).endswith("|default|2026-01-02")
     assert payload["source"] == "official_order_based_replay"
 
 
@@ -284,5 +294,7 @@ def test_build_execution_day_trade_fills_and_owner_snapshots_use_next_day_execut
     assert fills[0]["asset_id"] == "AAA"
     assert fills[0]["executed_quantity"] == 100.0
     assert fills[0]["fees"] == 0.12
-    assert owners["2026-01-03"]["AAA"]["owner_trader"] == "stable"
-    assert owners["2026-01-03"]["AAA"]["seat_id"] == "stable"
+    owners_by_day = _require_mapping(owners["2026-01-03"])
+    owner = _require_mapping(owners_by_day["AAA"])
+    assert owner["owner_trader"] == "stable"
+    assert owner["seat_id"] == "stable"

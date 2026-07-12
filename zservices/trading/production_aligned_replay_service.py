@@ -1192,6 +1192,7 @@ class ProductionAlignedReplayRequest:
     offline_eval_horizon_override: int | None = None
     current_incumbents_snapshot_override_path: str | None = None
     trader_rl_serving_registry_override_path: str | None = None
+    trajectory_output_dir: str | None = None
     trace_id: str = ""
     parent_trace_id: str = ""
 
@@ -1214,7 +1215,10 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     out_hist_dir = runtime_paths["history_dir"]
     base_plan_root = Path(str(request.plan_root))
     snapshot_root = Path(str(request.snapshot_root))
+    trajectory_output_dir = str(request.trajectory_output_dir or "").strip()
     try:
+        if trajectory_output_dir and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
+            raise ValueError("official_runtime_channel_cannot_write_research_trajectory")
         trading_policy_override, trading_policy_override_diag = _load_research_trading_policy_override(
             override_path=request.trading_policy_override_path,
             runtime_channel=runtime_channel,
@@ -1691,6 +1695,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         write_history=bool(request.write_history),
                         cleanup_history=bool(request.cleanup_history),
                         evidence_mode="production_aligned_replay",
+                        trajectory_output_dir=trajectory_output_dir or None,
                     )
                     replay_items.append(
                         {
@@ -1882,6 +1887,7 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         "offline_eval_horizon_override",
         "current_incumbents_snapshot_override_path",
         "trader_rl_serving_registry_override_path",
+        "trajectory_output_dir",
         "trace_id",
         "parent_trace_id",
     }
@@ -1934,6 +1940,7 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
             kwargs,
             "trader_rl_serving_registry_override_path",
         ),
+        trajectory_output_dir=_kwargs_optional_str(kwargs, "trajectory_output_dir"),
         trace_id=_kwargs_str(kwargs, "trace_id"),
         parent_trace_id=_kwargs_str(kwargs, "parent_trace_id"),
     )

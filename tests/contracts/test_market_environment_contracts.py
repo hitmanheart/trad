@@ -19,6 +19,11 @@ from tests.base import BaseTestCase
 from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 
+def _require_number(value: object) -> int | float:
+    assert isinstance(value, (int, float))
+    return value
+
+
 class TestMarketEnvironmentEnumContract:
     """MarketEnvironment enum contract tests"""
 
@@ -73,13 +78,19 @@ class TestMarketEnvironmentEnumContract:
         assert read["probability_volatility_top1"] == "high_volatility"
         assert read["probability_combined_state"] == "trend_down+high_volatility"
         assert read["probability_confidence_semantics"] == "direction_volatility_axis_combined"
-        assert float(read["probability_combined_confidence"]) == pytest.approx(
-            min(float(read["probability_direction_confidence"]), float(read["probability_volatility_confidence"]))
+        assert float(_require_number(read["probability_combined_confidence"])) == pytest.approx(
+            min(
+                float(_require_number(read["probability_direction_confidence"])),
+                float(_require_number(read["probability_volatility_confidence"])),
+            )
         )
-        assert float(read["probability_combined_margin"]) == pytest.approx(
-            min(float(read["probability_direction_top2_margin"]), float(read["probability_volatility_top2_margin"]))
+        assert float(_require_number(read["probability_combined_margin"])) == pytest.approx(
+            min(
+                float(_require_number(read["probability_direction_top2_margin"])),
+                float(_require_number(read["probability_volatility_top2_margin"])),
+            )
         )
-        assert float(read["probability_volatility_top2_margin"]) > 0.0
+        assert float(_require_number(read["probability_volatility_top2_margin"])) > 0.0
 
     def test_axis_probability_read_accepts_market_environment_keys(self) -> None:
         read = build_market_env_axis_probability_read(

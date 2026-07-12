@@ -17,6 +17,23 @@ from zservices.preflight.distribution_t_track_plan_adjustment_service import (
 )
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
+def _require_strings(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return value
+
+
+def _require_int(value: object) -> int:
+    assert isinstance(value, int)
+    return value
+
+
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
@@ -212,9 +229,10 @@ def test_generate_distribution_t_track_plan_adjustment_fail_closed_when_dragon_t
     assert out["schema_version"] == SCHEMA_VERSION
     assert out["producer_version"] == PRODUCER_VERSION
     assert out["status"] == "failed_closed_to_baseline"
-    assert out["distribution_plan_adjustment"]["adjustment_status"] == "failed_closed_to_baseline"
-    assert out["distribution_plan_adjustment"]["final_plan_path"] == ""
-    assert out["distribution_plan_adjustment"]["adopted_formal_plan_path"].endswith("trading_plan_baseline.json")
+    adjustment = _require_mapping(out["distribution_plan_adjustment"])
+    assert adjustment["adjustment_status"] == "failed_closed_to_baseline"
+    assert adjustment["final_plan_path"] == ""
+    assert str(adjustment["adopted_formal_plan_path"]).endswith("trading_plan_baseline.json")
     assert not (plan_root / "2026-05-30" / "trading_plan_final.json").exists()
     assert (runtime_root / "distribution_plan_adjustment_last.json").exists()
 
@@ -240,19 +258,21 @@ def test_generate_distribution_t_track_plan_adjustment_generates_research_final_
     )
 
     assert out["status"] == "ready"
-    adjustment = out["distribution_plan_adjustment"]
+    adjustment = _require_mapping(out["distribution_plan_adjustment"])
     assert adjustment["adjustment_status"] == "final_generated_research_only"
-    assert adjustment["adopted_formal_plan_path"].endswith("trading_plan_baseline.json")
-    assert adjustment["final_plan_path"].endswith("trading_plan_final.json")
-    fact_snapshot_path = str(((out.get("input_artifacts") or {}) if isinstance(out.get("input_artifacts"), dict) else {}).get("distribution_risk_fact_snapshot") or "")
+    assert str(adjustment["adopted_formal_plan_path"]).endswith("trading_plan_baseline.json")
+    assert str(adjustment["final_plan_path"]).endswith("trading_plan_final.json")
+    input_artifacts = _require_mapping(out["input_artifacts"])
+    fact_snapshot_path = str(input_artifacts.get("distribution_risk_fact_snapshot") or "")
     assert "distribution_plan_adjustment_input_snapshots/distribution_risk_fact/2026-05-30__" in fact_snapshot_path
-    assert "002407.SZ" in adjustment["blocked_symbols"]
-    assert "688347.SH" in adjustment["adjusted_symbols"]
+    assert "002407.SZ" in _require_strings(adjustment["blocked_symbols"])
+    assert "688347.SH" in _require_strings(adjustment["adjusted_symbols"])
     assert (plan_root / "2026-05-30" / "trading_plan_baseline.json").exists()
     assert Path(fact_snapshot_path).exists()
     frozen_fact = json.loads(Path(fact_snapshot_path).read_text(encoding="utf-8"))
     assert frozen_fact["fact_map"]["002407.SZ"]["risk_level"] == "critical"
-    assert adjustment["metadata"]["distribution_risk_fact_snapshot_path"] == fact_snapshot_path
+    metadata = _require_mapping(adjustment["metadata"])
+    assert metadata["distribution_risk_fact_snapshot_path"] == fact_snapshot_path
     final_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_final.json").read_text(encoding="utf-8"))
     final_signals = {row["symbol"]: row for row in final_payload["signals"]}
     assert final_signals["688347.SH"]["target_position"] == 0.425
@@ -279,7 +299,7 @@ def test_generate_distribution_t_track_plan_adjustment_prefers_explicit_watch_li
         write=True,
     )
 
-    adjustment = out["distribution_plan_adjustment"]
+    adjustment = _require_mapping(out["distribution_plan_adjustment"])
     assert adjustment["blocked_symbols"] == ["002407.SZ"]
     assert adjustment["adjusted_symbols"] == ["002407.SZ"]
     final_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_final.json").read_text(encoding="utf-8"))
@@ -305,8 +325,9 @@ def test_generate_distribution_t_track_plan_adjustment_no_signals_day_stays_base
     )
 
     assert out["status"] == "baseline_only"
-    assert out["distribution_plan_adjustment"]["adjustment_status"] == "baseline_only"
-    assert out["distribution_plan_adjustment"]["final_plan_path"] == ""
+    adjustment = _require_mapping(out["distribution_plan_adjustment"])
+    assert adjustment["adjustment_status"] == "baseline_only"
+    assert adjustment["final_plan_path"] == ""
 
 
 def test_generate_distribution_t_track_plan_adjustment_emits_no_adjustment_diagnostics(tmp_path: Path) -> None:
@@ -334,13 +355,16 @@ def test_generate_distribution_t_track_plan_adjustment_emits_no_adjustment_diagn
         write=False,
     )
 
-    diag = (((out["distribution_plan_adjustment"]).get("diff_summary") or {}).get("no_adjustment_diagnostics") or {})
+    adjustment = _require_mapping(out["distribution_plan_adjustment"])
+    diff_summary = _require_mapping(adjustment["diff_summary"])
+    diag = _require_mapping(diff_summary["no_adjustment_diagnostics"])
     assert out["status"] == "baseline_only"
-    assert int(diag.get("positive_target_signal_count") or 0) == 1
-    assert int(diag.get("positive_target_medium_count") or 0) == 0
-    assert int(diag.get("zero_target_medium_or_higher_count") or 0) == 1
-    assert "no_positive_target_with_medium_or_higher_risk" in list(diag.get("reason_codes") or [])
-    assert "medium_or_higher_risk_only_on_zero_target_signals" in list(diag.get("reason_codes") or [])
+    assert _require_int(diag["positive_target_signal_count"]) == 1
+    assert _require_int(diag["positive_target_medium_count"]) == 0
+    assert _require_int(diag["zero_target_medium_or_higher_count"]) == 1
+    reason_codes = _require_strings(diag["reason_codes"])
+    assert "no_positive_target_with_medium_or_higher_risk" in reason_codes
+    assert "medium_or_higher_risk_only_on_zero_target_signals" in reason_codes
 
 
 def test_generate_distribution_t_track_plan_adjustment_accepts_compact_dragon_tiger_trade_date(tmp_path: Path) -> None:
@@ -364,8 +388,9 @@ def test_generate_distribution_t_track_plan_adjustment_accepts_compact_dragon_ti
     )
 
     assert out["status"] == "ready"
-    assert out["dragon_tiger_readiness"]["ready"] is True
-    assert out["dragon_tiger_readiness"]["file_max_trade_date"] == "2026-05-29"
+    dragon_tiger_readiness = _require_mapping(out["dragon_tiger_readiness"])
+    assert dragon_tiger_readiness["ready"] is True
+    assert dragon_tiger_readiness["file_max_trade_date"] == "2026-05-29"
 
 
 def test_generate_distribution_t_track_plan_adjustment_supports_formal_candidate_boundary(tmp_path: Path) -> None:
@@ -392,10 +417,10 @@ def test_generate_distribution_t_track_plan_adjustment_supports_formal_candidate
     assert out["research_only"] is False
     assert out["formal_use_allowed"] is False
     assert out["usage_boundary"] == "formal_candidate"
-    adjustment = out["distribution_plan_adjustment"]
+    adjustment = _require_mapping(out["distribution_plan_adjustment"])
     assert adjustment["usage_boundary"] == "formal_candidate"
     assert adjustment["adjustment_status"] == "final_generated_research_only"
-    assert adjustment["adopted_formal_plan_path"].endswith("trading_plan_baseline.json")
+    assert str(adjustment["adopted_formal_plan_path"]).endswith("trading_plan_baseline.json")
     baseline_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_baseline.json").read_text(encoding="utf-8"))
     assert baseline_payload["signals"][1]["target_position"] == 0.3
 
@@ -426,11 +451,13 @@ def test_generate_distribution_t_track_plan_adjustment_prefers_explicit_fact_his
         write=False,
     )
 
-    adjustment = out["distribution_plan_adjustment"]
+    adjustment = _require_mapping(out["distribution_plan_adjustment"])
     assert out["status"] == "ready"
-    assert out["input_sources"]["distribution_risk_fact"] == explicit_fact_path.as_posix()
-    assert adjustment["metadata"]["distribution_risk_fact_path"] == explicit_fact_path.as_posix()
-    assert "002407.SZ" in adjustment["blocked_symbols"]
+    input_sources = _require_mapping(out["input_sources"])
+    metadata = _require_mapping(adjustment["metadata"])
+    assert input_sources["distribution_risk_fact"] == explicit_fact_path.as_posix()
+    assert metadata["distribution_risk_fact_path"] == explicit_fact_path.as_posix()
+    assert "002407.SZ" in _require_strings(adjustment["blocked_symbols"])
 
 
 def test_generate_distribution_t_track_plan_adjustment_formal_active_keeps_final_as_adopted_formal_plan(tmp_path: Path) -> None:
@@ -457,10 +484,10 @@ def test_generate_distribution_t_track_plan_adjustment_formal_active_keeps_final
     assert out["research_only"] is False
     assert out["formal_use_allowed"] is True
     assert out["usage_boundary"] == "formal_active"
-    adjustment = out["distribution_plan_adjustment"]
+    adjustment = _require_mapping(out["distribution_plan_adjustment"])
     assert adjustment["usage_boundary"] == "formal_active"
     assert adjustment["adjustment_status"] == "final_applied_formal"
-    assert adjustment["adopted_formal_plan_path"].endswith("trading_plan_final.json")
+    assert str(adjustment["adopted_formal_plan_path"]).endswith("trading_plan_final.json")
     final_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_final.json").read_text(encoding="utf-8"))
     baseline_payload = json.loads((plan_root / "2026-05-30" / "trading_plan_baseline.json").read_text(encoding="utf-8"))
     assert final_payload != baseline_payload

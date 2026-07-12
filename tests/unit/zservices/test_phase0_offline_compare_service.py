@@ -6,6 +6,28 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
+
+import pytest
+
+
+@dataclass(frozen=True)
+class _CalendarResult:
+    trading_days: list[str]
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_text_values(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
 
 def test_phase0_compare_resolves_legacy_side_defaults() -> None:
     from zservices.trading import phase0_offline_compare_service as svc
@@ -119,7 +141,10 @@ def test_phase0_compare_account_snapshot_requires_effective_context() -> None:
     ) is True
 
 
-def test_phase0_compare_builds_account_config_from_isolated_snapshot(tmp_path, monkeypatch) -> None:
+def test_phase0_compare_builds_account_config_from_isolated_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -147,11 +172,15 @@ def test_phase0_compare_builds_account_config_from_isolated_snapshot(tmp_path, m
     assert cfg["cash"] == 12345.0
     assert cfg["available_cash"] == 12345.0
     assert cfg["total_value"] == 23456.0
-    assert cfg["positions"]["AAA.SZ"]["shares"] == 100
+    positions = _require_mapping(cfg["positions"])
+    assert _require_mapping(positions["AAA.SZ"])["shares"] == 100
     assert cfg["source"] == "isolated_account_snapshot_root(runtime_data/research_accounts/account_snapshot_history)"
 
 
-def test_phase0_compare_rejects_empty_isolated_account_snapshot(tmp_path, monkeypatch) -> None:
+def test_phase0_compare_rejects_empty_isolated_account_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -170,7 +199,10 @@ def test_phase0_compare_rejects_empty_isolated_account_snapshot(tmp_path, monkey
     assert cfg == {}
 
 
-def test_phase0_offline_compare_rejects_formal_trading_plan_root(tmp_path, monkeypatch) -> None:
+def test_phase0_offline_compare_rejects_formal_trading_plan_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -189,13 +221,16 @@ def test_phase0_offline_compare_rejects_formal_trading_plan_root(tmp_path, monke
 
     assert out.get("status") == "error"
     assert out.get("reason") == "phase0_compare_plan_root_points_to_formal_root"
-    error = out.get("error") or {}
+    error = _require_mapping(out["error"])
     assert error.get("parameter") == "plan_root_off"
     assert error.get("protected_root") == "formal_trading_plan_root"
     assert not (tmp_path / "reports" / "trader_plans").exists()
 
 
-def test_phase0_offline_compare_rejects_formal_accounting_root_child(tmp_path, monkeypatch) -> None:
+def test_phase0_offline_compare_rejects_formal_accounting_root_child(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
     monkeypatch.chdir(tmp_path)
@@ -214,30 +249,23 @@ def test_phase0_offline_compare_rejects_formal_accounting_root_child(tmp_path, m
 
     assert out.get("status") == "error"
     assert out.get("reason") == "phase0_compare_plan_root_points_to_formal_root"
-    error = out.get("error") or {}
+    error = _require_mapping(out["error"])
     assert error.get("parameter") == "plan_root_on"
     assert error.get("protected_root") == "formal_accounting_root"
     assert not (tmp_path / "runtime_data" / "accounting").exists()
 
 
-def test_phase0_compare_blocks_large_plan_rebuild(tmp_path, monkeypatch) -> None:
+def test_phase0_compare_blocks_large_plan_rebuild(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
     class _Cal:
-        def get_trading_days(self, *, start_date, end_date):  # noqa: ANN001
-            return type(
-                "R",
-                (),
-                {
-                    "trading_days": [
-                        "2026-05-04",
-                        "2026-05-05",
-                        "2026-05-06",
-                        "2026-05-07",
-                        "2026-05-08",
-                    ]
-                },
-            )()
+        def get_trading_days(self, *, start_date: str, end_date: str) -> _CalendarResult:
+            return _CalendarResult(
+                trading_days=["2026-05-04", "2026-05-05", "2026-05-06", "2026-05-07", "2026-05-08"]
+            )
 
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(svc, "get_calendar_service", lambda: _Cal())
@@ -262,14 +290,17 @@ def test_phase0_compare_blocks_large_plan_rebuild(tmp_path, monkeypatch) -> None
         raise AssertionError("expected rebuild guard to block")
 
 
-def test_phase0_compare_skip_plan_generation_does_not_generate_plans(tmp_path, monkeypatch) -> None:
+def test_phase0_compare_skip_plan_generation_does_not_generate_plans(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
     class _Cal:
-        def get_trading_days(self, *, start_date, end_date):  # noqa: ANN001
-            return type("R", (), {"trading_days": ["2026-05-08"]})()
+        def get_trading_days(self, *, start_date: str, end_date: str) -> _CalendarResult:
+            return _CalendarResult(trading_days=["2026-05-08"])
 
-    def _fake_eval(**_kwargs):  # noqa: ANN001
+    def _fake_eval(**_kwargs: object) -> dict[str, object]:
         return {
             "results": {
                 "default__1": {
@@ -293,23 +324,28 @@ def test_phase0_compare_skip_plan_generation_does_not_generate_plans(tmp_path, m
         print_json=False,
     )
 
-    assert out["inputs"]["skip_plan_generation"] is True
-    assert out["inputs"]["plan_generation_cost"]["guard_status"] == "skipped_plan_generation"
-    assert (out.get("usage_contract") or {}).get("result_usage_scope") == "historical_attribution_only"
+    inputs = _require_mapping(out["inputs"])
+    assert inputs["skip_plan_generation"] is True
+    assert _require_mapping(inputs["plan_generation_cost"])["guard_status"] == "skipped_plan_generation"
+    usage_contract = _require_mapping(out["usage_contract"])
+    assert usage_contract.get("result_usage_scope") == "historical_attribution_only"
     assert (
-        (out.get("usage_contract") or {}).get("current_promote_guidance")
-        == "not_valid_for_current_promote_without_formal_current_pair"
+        usage_contract.get("current_promote_guidance") == "not_valid_for_current_promote_without_formal_current_pair"
     )
 
 
-def test_phase0_compare_print_json_writes_stdout(tmp_path, monkeypatch, capsys) -> None:
+def test_phase0_compare_print_json_writes_stdout(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
     class _Cal:
-        def get_trading_days(self, *, start_date, end_date):  # noqa: ANN001
-            return type("R", (), {"trading_days": ["2026-05-08"]})()
+        def get_trading_days(self, *, start_date: str, end_date: str) -> _CalendarResult:
+            return _CalendarResult(trading_days=["2026-05-08"])
 
-    def _fake_eval(**_kwargs):  # noqa: ANN001
+    def _fake_eval(**_kwargs: object) -> dict[str, object]:
         return {
             "results": {
                 "default__1": {
@@ -353,8 +389,9 @@ def test_phase0_compare_quality_rejects_missing_metrics() -> None:
 
     assert out["metrics_valid"] is False
     assert out["scheduler_ab_useful"] is False
-    assert "off_metrics_not_success" in out["reasons"]
-    assert "on_total_return_missing" in out["reasons"]
+    reasons = _require_text_values(out["reasons"])
+    assert "off_metrics_not_success" in reasons
+    assert "on_total_return_missing" in reasons
     assert out["recommendation"] == "do_not_expand_until_window_or_chain_is_valid"
 
 
@@ -387,7 +424,7 @@ def test_phase0_compare_quality_rejects_scheduler_fallback() -> None:
 
     assert out["metrics_valid"] is True
     assert out["scheduler_ab_useful"] is False
-    assert "rebalance_scheduler_on_not_effective_requested_mode" in out["reasons"]
+    assert "rebalance_scheduler_on_not_effective_requested_mode" in _require_text_values(out["reasons"])
 
 
 def test_phase0_compare_quality_accepts_effective_scheduler_without_order_diff() -> None:
@@ -461,4 +498,4 @@ def test_phase0_compare_quality_rejects_scheduler_no_module_output_diff() -> Non
 
     assert out["metrics_valid"] is True
     assert out["scheduler_ab_useful"] is False
-    assert "rebalance_scheduler_window_end_schedule_no_diff" in out["reasons"]
+    assert "rebalance_scheduler_window_end_schedule_no_diff" in _require_text_values(out["reasons"])

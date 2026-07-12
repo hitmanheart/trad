@@ -17,6 +17,30 @@ from zservices.preflight.held_action_formal_candidate_evidence_service import (
     generate_held_action_formal_candidate_evidence,
 )
 
+JsonObject = dict[str, object]
+
+
+def _require_object(value: object) -> JsonObject:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[JsonObject]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
 
 def _score_report_loader(payload: dict[str, object]) -> Callable[..., dict[str, object]]:
     def _loader(**_kwargs: object) -> dict[str, object]:
@@ -96,25 +120,33 @@ def test_generate_held_action_formal_candidate_evidence_summarises_existing_repo
 
     assert out["status"] == "ok"
     assert out["formal_use_allowed"] is False
-    assert out["totals"]["dates_scanned"] == 2
-    assert out["totals"]["held_action_count"] == 2
-    assert out["totals"]["supervised_action_count"] == 2
-    assert out["totals"]["same_direction_count"] == 1
-    assert out["totals"]["formal_candidate_allowed_count"] == 1
-    assert out["by_trader"]["explorer"]["formal_candidate_allowed_count"] == 1
+    totals = _require_object(out["totals"])
+    by_trader = _require_object(out["by_trader"])
+    h2_candidate_by_trader = _require_object(out["h2_candidate_by_trader"])
+    formal_disabled_with_reason_by_trader = _require_object(out["formal_disabled_with_reason_by_trader"])
+    same_direction_assist_readiness_by_trader = _require_object(out["same_direction_assist_readiness_by_trader"])
+    examples = _require_object_rows(out["examples"])
+    assert totals["dates_scanned"] == 2
+    assert totals["held_action_count"] == 2
+    assert totals["supervised_action_count"] == 2
+    assert totals["same_direction_count"] == 1
+    assert totals["formal_candidate_allowed_count"] == 1
+    assert _require_object(by_trader["explorer"])["formal_candidate_allowed_count"] == 1
     assert out["same_direction_assist_stage"] == "h1_formal_candidate"
-    assert out["h2_candidate_by_trader"]["explorer"] is True
-    assert out["h2_candidate_by_trader"]["trend"] is False
-    assert out["formal_disabled_with_reason_by_trader"]["explorer"] == "system_level_apply_not_requested"
-    assert out["formal_disabled_with_reason_by_trader"]["trend"] == "same_direction_evidence_missing"
-    assert out["same_direction_assist_readiness_by_trader"]["explorer"]["same_direction_assist_stage"] == "h2_candidate"
-    assert out["same_direction_assist_readiness_by_trader"]["trend"]["same_direction_assist_stage"] == "h1_formal_candidate"
-    assert out["examples"][0]["score_source_semantics"] == "supervised_shadow_model"
-    assert "shadow 模型读板" in str(out["examples"][0]["score_source_human_read"] or "")
+    assert h2_candidate_by_trader["explorer"] is True
+    assert h2_candidate_by_trader["trend"] is False
+    assert formal_disabled_with_reason_by_trader["explorer"] == "system_level_apply_not_requested"
+    assert formal_disabled_with_reason_by_trader["trend"] == "same_direction_evidence_missing"
+    assert _require_object(same_direction_assist_readiness_by_trader["explorer"])["same_direction_assist_stage"] == "h2_candidate"
+    assert _require_object(same_direction_assist_readiness_by_trader["trend"])["same_direction_assist_stage"] == "h1_formal_candidate"
+    assert examples[0]["score_source_semantics"] == "supervised_shadow_model"
+    assert "shadow 模型读板" in str(examples[0]["score_source_human_read"] or "")
     assert calls and all(call["evidence_mode"] == "formal_candidate" and call["write"] is False for call in calls)
-    saved = json.loads((output_root / "tmp" / "held_action_formal_candidate_evidence_last.json").read_text(encoding="utf-8"))
-    assert saved["consumer_boundaries"]["forbidden"][0] == "formal holding decision"
-    assert saved["h2_readiness_summary"]["uniform_contract_required"] is True
+    saved = _require_object(
+        json.loads((output_root / "tmp" / "held_action_formal_candidate_evidence_last.json").read_text(encoding="utf-8"))
+    )
+    assert _require_texts(_require_object(saved["consumer_boundaries"])["forbidden"])[0] == "formal holding decision"
+    assert _require_object(saved["h2_readiness_summary"])["uniform_contract_required"] is True
 
 
 def test_generate_held_action_formal_candidate_evidence_handles_no_actions(
@@ -136,9 +168,9 @@ def test_generate_held_action_formal_candidate_evidence_handles_no_actions(
 
     assert out["status"] == "no_held_actions_found"
     assert out["formal_use_allowed"] is False
-    assert out["summary"]["formal_candidate_allowed_rate"] is None
-    assert out["h2_candidate_by_trader"]["explorer"] is False
-    assert out["formal_disabled_with_reason_by_trader"]["explorer"] == "no_held_actions_in_window"
+    assert _require_object(out["summary"])["formal_candidate_allowed_rate"] is None
+    assert _require_object(out["h2_candidate_by_trader"])["explorer"] is False
+    assert _require_object(out["formal_disabled_with_reason_by_trader"])["explorer"] == "no_held_actions_in_window"
 
 
 def test_generate_held_action_formal_candidate_evidence_supports_contexts_and_custom_output_root(
@@ -186,12 +218,14 @@ def test_generate_held_action_formal_candidate_evidence_supports_contexts_and_cu
         write=True,
     )
 
-    assert out["by_root"][0]["source_lane"] == "replay"
-    assert out["by_root"][0]["trace_id"] == "demo_trace"
-    assert out["examples"][0]["source_lane"] == "replay"
-    assert out["examples"][0]["trace_id"] == "demo_trace"
-    assert out["h2_readiness_summary"]["eligible_traders"] == ["explorer"]
-    assert out["artifacts"]["last_path"].endswith(
+    by_root = _require_object_rows(out["by_root"])
+    examples = _require_object_rows(out["examples"])
+    assert by_root[0]["source_lane"] == "replay"
+    assert by_root[0]["trace_id"] == "demo_trace"
+    assert examples[0]["source_lane"] == "replay"
+    assert examples[0]["trace_id"] == "demo_trace"
+    assert _require_texts(_require_object(out["h2_readiness_summary"])["eligible_traders"]) == ["explorer"]
+    assert _require_text(_require_object(out["artifacts"])["last_path"]).endswith(
         "runtime_data/held_action_replay_sandboxes/demo_trace/round2/evidence/tmp/held_action_formal_candidate_evidence_last.json"
     )
 

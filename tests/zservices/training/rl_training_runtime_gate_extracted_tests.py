@@ -18,6 +18,18 @@ _apply_training_release_gate = main_tests._apply_training_release_gate
 _build_model_gate_metric_breakdown = main_tests._build_model_gate_metric_breakdown
 _evaluate_promotion_decision = main_tests._evaluate_promotion_decision
 
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, int | float)
+    return float(value)
+
+
 def test_apply_training_release_gate_keeps_normal_formal_training_unchanged() -> None:
     decision = _apply_training_release_gate(
         promotion_decision={"decision": "promote", "promoted": True, "reason": "challenger_outperforms_incumbent"},
@@ -230,25 +242,27 @@ def test_resolve_model_gate_profile_defaults_to_v2_for_formal_lane_versions() ->
     }
 
     for trader_type, (profile_id, score_delta_min, primary_key, secondary_key, tertiary_key) in expected.items():
-        profile = _resolve_model_gate_profile(
-            challenger_summary={"trader_type": trader_type},
-            release_gate_version="unified_champion_replace_gate_v1",
+        profile = _require_mapping(
+            _resolve_model_gate_profile(
+                challenger_summary={"trader_type": trader_type},
+                release_gate_version="unified_champion_replace_gate_v1",
+            )
         )
         assert str(profile.get("profile_id") or "") == profile_id
         assert str(profile.get("trader_type") or "") == trader_type
         assert str(profile.get("version") or "") == "rl_model_gate_v2"
-        window_keys = profile.get("window_metric_keys") or {}
+        window_keys = _require_mapping(profile["window_metric_keys"])
         assert window_keys.get("primary") == primary_key
         assert window_keys.get("secondary") == secondary_key
         assert window_keys.get("tertiary") == tertiary_key
-        score_weights = profile.get("score_weights") or {}
+        score_weights = _require_mapping(profile["score_weights"])
         assert score_weights["primary_window_profitability_after_fee"] == pytest.approx(0.0)
         assert score_weights["secondary_window_profitability_after_fee"] == pytest.approx(0.0)
         assert score_weights["tertiary_window_profitability_after_fee"] == pytest.approx(0.0)
-        assert score_weights["long_horizon_profitability_after_fee"] > 0.0
-        assert score_weights["recent_horizon_profitability_after_fee"] > 0.0
+        assert _require_float(score_weights["long_horizon_profitability_after_fee"]) > 0.0
+        assert _require_float(score_weights["recent_horizon_profitability_after_fee"]) > 0.0
         assert bool(profile.get("style_windows_advisory_only")) is True
-        thresholds = profile.get("thresholds") or {}
+        thresholds = _require_mapping(profile["thresholds"])
         assert thresholds["score_delta_min"] == pytest.approx(score_delta_min)
 
 

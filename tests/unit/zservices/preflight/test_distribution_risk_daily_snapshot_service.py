@@ -27,6 +27,23 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
+def _report_window(*, trade_date: str, score: float) -> dict[str, object]:
+    report = _report_payload(trade_date=trade_date, score=score)
+    results = _require_object(report["results"])
+    return _require_object_rows(results["windows"])[0]
+
+
 def _fullscope_last_under(runtime_root: Path) -> Path:
     return runtime_root / FULLSCOPE_RELATIVE_PATH
 
@@ -86,8 +103,10 @@ def test_generate_distribution_risk_daily_snapshot_prefers_fullscope_source(tmp_
     assert out["producer_version"] == PRODUCER_VERSION
     assert out["status"] == "ready"
     assert out["as_of_date"] == "2026-05-29"
-    assert out["source_report"]["source_mode"] == FULLSCOPE_SOURCE_MODE
-    row = out["symbol_snapshot_map"]["000001.SZ"]
+    source_report = _require_object(out["source_report"])
+    assert source_report["source_mode"] == FULLSCOPE_SOURCE_MODE
+    symbol_snapshot_map = _require_object(out["symbol_snapshot_map"])
+    row = _require_object(symbol_snapshot_map["000001.SZ"])
     assert row["structure_distribution_risk_score"] == 69.0
     assert row["structure_distribution_risk_level"] == "high"
     assert row["producer_version"] == PRODUCER_VERSION
@@ -161,8 +180,11 @@ def test_generate_distribution_risk_daily_snapshot_uses_history_for_requested_as
     )
 
     assert out["as_of_date"] == "2026-05-29"
-    assert out["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 77.0
-    assert out["symbol_snapshot_map"]["000001.SZ"]["diagnostics"]["raw_structure_distribution_risk_score"] == 0.77
+    symbol_snapshot_map = _require_object(out["symbol_snapshot_map"])
+    row = _require_object(symbol_snapshot_map["000001.SZ"])
+    assert row["structure_distribution_risk_score"] == 77.0
+    diagnostics = _require_object(row["diagnostics"])
+    assert diagnostics["raw_structure_distribution_risk_score"] == 0.77
 
 
 def test_generate_distribution_risk_daily_snapshot_batch_builds_multiple_dates_from_one_scan(tmp_path: Path) -> None:
@@ -177,8 +199,8 @@ def test_generate_distribution_risk_daily_snapshot_batch_builds_multiple_dates_f
             "formal_use_allowed": False,
             "results": {
                 "windows": [
-                    _report_payload(trade_date="2026-05-28", score=0.77)["results"]["windows"][0],
-                    _report_payload(trade_date="2026-05-29", score=0.21)["results"]["windows"][0],
+                    _report_window(trade_date="2026-05-28", score=0.77),
+                    _report_window(trade_date="2026-05-29", score=0.21),
                 ]
             },
         },
@@ -193,8 +215,15 @@ def test_generate_distribution_risk_daily_snapshot_batch_builds_multiple_dates_f
 
     assert out["status"] == "ready"
     assert out["generated_dates"] == ["2026-05-28", "2026-05-29"]
-    assert out["payloads_by_date"]["2026-05-28"]["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 77.0
-    assert out["payloads_by_date"]["2026-05-29"]["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 21.0
+    payloads_by_date = _require_object(out["payloads_by_date"])
+    first_payload = _require_object(payloads_by_date["2026-05-28"])
+    first_snapshot_map = _require_object(first_payload["symbol_snapshot_map"])
+    first_row = _require_object(first_snapshot_map["000001.SZ"])
+    assert first_row["structure_distribution_risk_score"] == 77.0
+    second_payload = _require_object(payloads_by_date["2026-05-29"])
+    second_snapshot_map = _require_object(second_payload["symbol_snapshot_map"])
+    second_row = _require_object(second_snapshot_map["000001.SZ"])
+    assert second_row["structure_distribution_risk_score"] == 21.0
     assert (runtime_root / OUT_LAST_NAME).exists()
 
 
@@ -226,4 +255,8 @@ def test_generate_distribution_risk_daily_snapshot_batch_reuses_existing_ready_h
     assert out["status"] == "ready"
     assert out["generated_dates"] == ["2026-05-28"]
     assert out["missing_dates"] == []
-    assert out["payloads_by_date"]["2026-05-28"]["symbol_snapshot_map"]["000001.SZ"]["structure_distribution_risk_score"] == 88.0
+    payloads_by_date = _require_object(out["payloads_by_date"])
+    payload = _require_object(payloads_by_date["2026-05-28"])
+    symbol_snapshot_map = _require_object(payload["symbol_snapshot_map"])
+    row = _require_object(symbol_snapshot_map["000001.SZ"])
+    assert row["structure_distribution_risk_score"] == 88.0

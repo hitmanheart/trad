@@ -6,16 +6,17 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import cast
 
 import pandas as pd
+import pytest
 
 from share.interfaces import IMarketEnvJudge
 from strategies.stock_selector import StockSelector
 
 
 class _StubMarketJudge:
-    def judge_market_state(self, market_data: pd.DataFrame):  # noqa: ANN201
+    def judge_market_state(self, market_data: pd.DataFrame) -> object:
         _ = market_data
 
         class _Value:
@@ -46,7 +47,13 @@ def _make_market_data() -> pd.DataFrame:
     ).set_index("symbol")
 
 
-def test_stable_lane_zero_behavior_comprehensive_mode(monkeypatch) -> None:
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def test_stable_lane_zero_behavior_comprehensive_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     selector = StockSelector({}, market_judge=_market_judge())
     selector.set_stock_pool(["AAA", "BBB", "CCC"])
     selector.set_as_of_date("2026-05-20")
@@ -59,7 +66,7 @@ def test_stable_lane_zero_behavior_comprehensive_mode(monkeypatch) -> None:
         lambda self, symbols, as_of_yyyymmdd: pd.DataFrame(),
     )
 
-    payloads: dict[str, dict[str, Any] | None] = {
+    payloads: dict[str, dict[str, object] | None] = {
         "AAA": {
             "comprehensive_score": 91.0,
             "rating": "A",
@@ -95,7 +102,7 @@ def test_stable_lane_zero_behavior_comprehensive_mode(monkeypatch) -> None:
         min_score: float,
         min_rating: str,
         trace_id: str | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         _ = self, min_score, min_rating, trace_id
         return payloads[str(symbol)]
 
@@ -104,18 +111,18 @@ def test_stable_lane_zero_behavior_comprehensive_mode(monkeypatch) -> None:
     out = selector.select_stocks(_make_market_data(), trader_type="stable")
 
     assert out == ["AAA", "BBB"]
-    last = selector.get_last_selection_payload() or {}
+    last = _require_mapping(selector.get_last_selection_payload())
     assert last.get("selections") == ["AAA", "BBB"]
     assert last.get("scores") == [101.0, 96.0]
     assert last.get("used_moe") is False
-    diag = last.get("diagnostics") or {}
+    diag = _require_mapping(last["diagnostics"])
     assert diag.get("selection_kind") == "stable"
     assert diag.get("fundamental_data_mode") == "comprehensive"
     assert diag.get("candidate_count") == 3
     assert diag.get("scored_count") == 2
 
 
-def test_stable_lane_zero_behavior_daily_basic_mode(monkeypatch) -> None:
+def test_stable_lane_zero_behavior_daily_basic_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     selector = StockSelector({}, market_judge=_market_judge())
     selector.set_stock_pool(["AAA", "BBB", "CCC"])
     selector.set_as_of_date("2026-05-20")
@@ -152,7 +159,7 @@ def test_stable_lane_zero_behavior_daily_basic_mode(monkeypatch) -> None:
         ),
     )
 
-    payloads: dict[str, dict[str, Any] | None] = {
+    payloads: dict[str, dict[str, object] | None] = {
         "AAA": {
             "comprehensive_score": 70.0,
             "rating": "B",
@@ -179,7 +186,7 @@ def test_stable_lane_zero_behavior_daily_basic_mode(monkeypatch) -> None:
         min_score: float,
         min_rating: str,
         trace_id: str | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         _ = self, min_score, min_rating, trace_id
         return payloads[str(symbol)]
 
@@ -188,17 +195,17 @@ def test_stable_lane_zero_behavior_daily_basic_mode(monkeypatch) -> None:
     out = selector.select_stocks(_make_market_data(), trader_type="stable")
 
     assert out == ["AAA", "BBB"]
-    last = selector.get_last_selection_payload() or {}
+    last = _require_mapping(selector.get_last_selection_payload())
     assert last.get("selections") == ["AAA", "BBB"]
     assert last.get("scores") == [79.33333333333333, 71.33333333333333]
-    diag = last.get("diagnostics") or {}
+    diag = _require_mapping(last["diagnostics"])
     assert diag.get("selection_kind") == "stable"
     assert diag.get("fundamental_data_mode") == "daily_basic"
     assert diag.get("candidate_count") == 3
     assert diag.get("scored_count") == 2
 
 
-def test_stable_lane_zero_behavior_skips_bad_symbol_and_keeps_order(monkeypatch) -> None:
+def test_stable_lane_zero_behavior_skips_bad_symbol_and_keeps_order(monkeypatch: pytest.MonkeyPatch) -> None:
     selector = StockSelector({}, market_judge=_market_judge())
     selector.set_stock_pool(["AAA", "BBB", "CCC"])
     selector.set_as_of_date("2026-05-20")
@@ -211,7 +218,7 @@ def test_stable_lane_zero_behavior_skips_bad_symbol_and_keeps_order(monkeypatch)
         lambda self, symbols, as_of_yyyymmdd: pd.DataFrame(),
     )
 
-    payloads: dict[str, dict[str, Any] | Exception | None] = {
+    payloads: dict[str, dict[str, object] | Exception | None] = {
         "AAA": {
             "comprehensive_score": 91.0,
             "rating": "A",
@@ -239,7 +246,7 @@ def test_stable_lane_zero_behavior_skips_bad_symbol_and_keeps_order(monkeypatch)
         min_score: float,
         min_rating: str,
         trace_id: str | None = None,
-    ) -> dict[str, Any] | None:
+    ) -> dict[str, object] | None:
         _ = self, min_score, min_rating, trace_id
         payload = payloads[str(symbol)]
         if isinstance(payload, Exception):
@@ -251,10 +258,10 @@ def test_stable_lane_zero_behavior_skips_bad_symbol_and_keeps_order(monkeypatch)
     out = selector.select_stocks(_make_market_data(), trader_type="stable")
 
     assert out == ["AAA", "CCC"]
-    last = selector.get_last_selection_payload() or {}
+    last = _require_mapping(selector.get_last_selection_payload())
     assert last.get("selections") == ["AAA", "CCC"]
     assert last.get("scores") == [101.0, 96.0]
-    diag = last.get("diagnostics") or {}
+    diag = _require_mapping(last["diagnostics"])
     assert diag.get("selection_kind") == "stable"
     assert diag.get("fundamental_data_mode") == "comprehensive"
     assert diag.get("candidate_count") == 3

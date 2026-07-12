@@ -12,6 +12,12 @@ import pytest
 from strategies.stock_selector import StockSelector
 
 
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return value
+
+
 def test_stock_selector_removes_retired_use_moe_config_and_status_surface() -> None:
     selector = StockSelector({"use_moe": True, "moe_rollout_percentage": 100})
 
@@ -37,7 +43,7 @@ def test_stock_selector_no_longer_exposes_moe_selection_methods() -> None:
         assert not hasattr(StockSelector, name)
 
 
-def test_select_stocks_records_used_moe_false_even_if_requested(monkeypatch) -> None:
+def test_select_stocks_records_used_moe_false_even_if_requested(monkeypatch: pytest.MonkeyPatch) -> None:
     selector = StockSelector({"use_moe": True})
     selector.set_stock_pool(["000001.SZ"])
 
@@ -68,7 +74,7 @@ def test_select_stocks_records_used_moe_false_even_if_requested(monkeypatch) -> 
 
 
 def test_select_stocks_fail_fast_when_formal_lgbm_unavailable_by_default(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     selector = StockSelector({"lgbm_ranker_enabled": True})
     selector.set_stock_pool(["000001.SZ"])
@@ -104,7 +110,7 @@ def test_select_stocks_fail_fast_when_formal_stock_pool_missing() -> None:
 
 
 def test_select_stocks_rejects_legacy_degraded_runtime_path_even_when_old_flag_is_present(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     selector = StockSelector(
         {"lgbm_ranker_enabled": True, "allow_legacy_traditional_fallback": True}
@@ -132,7 +138,7 @@ def test_select_stocks_rejects_legacy_degraded_runtime_path_even_when_old_flag_i
 
 
 def test_select_stocks_marks_formal_runtime_path_when_lgbm_primary_succeeds(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     selector = StockSelector({"lgbm_ranker_enabled": True})
     selector.set_stock_pool(["000001.SZ"])
@@ -159,8 +165,8 @@ def test_select_stocks_marks_formal_runtime_path_when_lgbm_primary_succeeds(
     selected = selector.select_stocks(market_data, trader_type="stable")
 
     assert selected == ["000001.SZ"]
-    last = selector.get_last_selection_payload() or {}
-    diag = last.get("diagnostics") or {}
+    last = _require_mapping(selector.get_last_selection_payload())
+    diag = _require_mapping(last["diagnostics"])
     assert diag.get("selector_runtime_path") == "formal_lgbm_ranker_primary"
     assert diag.get("selector_runtime_path_status") == "formal_primary_path"
     assert "legacy_fallback_reason" not in diag
@@ -168,8 +174,8 @@ def test_select_stocks_marks_formal_runtime_path_when_lgbm_primary_succeeds(
 
     report = selector.get_performance_report()
     status = selector.get_status()
-    summary = report.get("selector_runtime_path_summary") or {}
-    status_summary = status.get("selector_runtime_path_summary") or {}
+    summary = _require_mapping(report["selector_runtime_path_summary"])
+    status_summary = _require_mapping(status["selector_runtime_path_summary"])
     assert summary.get("last_runtime_path") == "formal_lgbm_ranker_primary"
     assert summary.get("formal_lgbm_primary_count") == 1
     assert "legacy_fallback_count" not in summary
@@ -177,7 +183,9 @@ def test_select_stocks_marks_formal_runtime_path_when_lgbm_primary_succeeds(
     assert status_summary == summary
 
 
-def test_select_stocks_does_not_accumulate_legacy_fallback_runtime_stats(monkeypatch) -> None:
+def test_select_stocks_does_not_accumulate_legacy_fallback_runtime_stats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     selector = StockSelector(
         {"lgbm_ranker_enabled": True, "allow_legacy_traditional_fallback": True}
     )
@@ -199,8 +207,8 @@ def test_select_stocks_does_not_accumulate_legacy_fallback_runtime_stats(monkeyp
         selector.select_stocks(market_data, trader_type="stable")
 
     report = selector.get_performance_report()
-    summary = report.get("selector_runtime_path_summary") or {}
-    perf = report.get("performance_stats") or {}
+    summary = _require_mapping(report["selector_runtime_path_summary"])
+    perf = _require_mapping(report["performance_stats"])
     assert summary.get("last_runtime_path") == ""
     assert summary.get("formal_lgbm_primary_count") == 0
     assert "legacy_fallback_count" not in summary

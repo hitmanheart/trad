@@ -2,13 +2,37 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from tests.fixtures.common import write_json_test_file as _write_json
 from zui.services.rl_research_data_service import build_rl_research_view_model
+
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _require_json_dict(value: object) -> JsonDict:
+    assert isinstance(value, dict)
+    result: JsonDict = {}
+    for key, item in value.items():
+        assert isinstance(key, str)
+        result[key] = item
+    return result
+
+
+def _require_json_rows(value: object) -> JsonRows:
+    assert isinstance(value, list)
+    return [_require_json_dict(item) for item in value]
+
+
+def _require_str(value: object) -> str:
+    assert isinstance(value, str)
+    return value
 
 
 def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     tmp_path: Path,
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
     _write_json(
@@ -460,15 +484,19 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     )
 
     out = build_rl_research_view_model()
+    case_meta = _require_json_dict(out["case_meta"])
+    stable_env_shadow = _require_json_dict(out["stable_env_shadow"])
+    step_c_next_apply_candidate = _require_json_dict(out["step_c_next_apply_candidate"])
+    rl_input_boundary = _require_json_dict(out["rl_input_boundary"])
 
     assert out["status"] == "ok"
-    assert out["case_meta"]["as_of_date"] == "2026-05-30"
-    assert out["stable_env_shadow"]["hint"] == "neutral_or_transition"
-    assert out["step_c_next_apply_candidate"]["field"] == "effective_scores"
-    assert out["rl_input_boundary"]["removed_now"] == ["trader_intended_target_position"]
-    assert out["rl_input_boundary"]["retained_now"] == ["held_keep", "held_reduce"]
+    assert case_meta["as_of_date"] == "2026-05-30"
+    assert stable_env_shadow["hint"] == "neutral_or_transition"
+    assert step_c_next_apply_candidate["field"] == "effective_scores"
+    assert rl_input_boundary["removed_now"] == ["trader_intended_target_position"]
+    assert rl_input_boundary["retained_now"] == ["held_keep", "held_reduce"]
 
-    whitelist_rows = out["whitelist_rows"]
+    whitelist_rows = _require_json_rows(out["whitelist_rows"])
     assert len(whitelist_rows) == 7
     assert whitelist_rows[0]["来源"] == "review_case_pack"
     assert whitelist_rows[0]["边界"] == "research_only"
@@ -480,10 +508,10 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert whitelist_rows[5]["Owner"] == "zservices/preflight/distribution_phase5_gate_review_service.py"
     assert whitelist_rows[6]["来源"] == "distribution T-track formal pre-review"
     assert whitelist_rows[6]["边界"] == "research_only/pre_review"
-    assert all("R-track" not in row["来源"] for row in whitelist_rows)
-    assert all("D-track" not in row["来源"] for row in whitelist_rows)
+    assert all("R-track" not in _require_str(row["来源"]) for row in whitelist_rows)
+    assert all("D-track" not in _require_str(row["来源"]) for row in whitelist_rows)
 
-    review_rows = out["step_c_review_rows"]
+    review_rows = _require_json_rows(out["step_c_review_rows"])
     assert [row["字段"] for row in review_rows] == [
         "selection_scores_raw",
         "effective_scores",
@@ -492,21 +520,21 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert review_rows[0]["ready_for_formal_deletion"] == "是"
     assert review_rows[1]["局部shadow摘要"] == "effective_scores replacement shadow 已跑完"
 
-    formal_only_rows = out["formal_only_rows"]
+    formal_only_rows = _require_json_rows(out["formal_only_rows"])
     assert [row["source"] for row in formal_only_rows] == [
         "runtime_data/trading_plan_offline_eval_last.json",
         "runtime_data/promotion_evidence_last.json",
         "reports/trader_plans/YYYY-MM-DD/trading_plan_final.json",
     ]
 
-    offline_compare_cards = out["offline_compare_cards"]
+    offline_compare_cards = _require_json_rows(out["offline_compare_cards"])
     assert len(offline_compare_cards) == 1
     assert offline_compare_cards[0]["scope"] == "same_direction_assist_apply_candidate"
     assert offline_compare_cards[0]["formal_apply_candidate_allowed"] is True
     assert offline_compare_cards[0]["allowed_consumers"] == "review_case_pack、cloud_review"
     assert offline_compare_cards[0]["forbidden_consumers"] == "formal_holding_decision_override、rl_training_label"
 
-    phase5_cards = out["distribution_phase5_cards"]
+    phase5_cards = _require_json_rows(out["distribution_phase5_cards"])
     assert len(phase5_cards) == 1
     assert phase5_cards[0]["positive_tracks"] == "-"
     assert phase5_cards[0]["insufficient_tracks"] == "t_track"
@@ -516,10 +544,11 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert phase5_cards[0]["optional_retired_candidate_tracks"] == "s_track、r_track、d_track"
     assert phase5_cards[0]["formal_promotion_allowed"] is False
     assert phase5_cards[0]["decision_hint"] == "still_research_only_blockers_present"
-    assert phase5_cards[0]["track_cards"][0]["track_id"] == "t_track"
-    assert len(phase5_cards[0]["track_cards"]) == 1
+    track_cards = _require_json_rows(phase5_cards[0]["track_cards"])
+    assert track_cards[0]["track_id"] == "t_track"
+    assert len(track_cards) == 1
 
-    pre_review_cards = out["distribution_t_track_pre_review_cards"]
+    pre_review_cards = _require_json_rows(out["distribution_t_track_pre_review_cards"])
     assert len(pre_review_cards) == 1
     assert pre_review_cards[0]["review_status"] == "ready_for_manual_formal_candidate_review"
     assert pre_review_cards[0]["recommended_usage_boundary"] == "formal_candidate"
@@ -527,8 +556,10 @@ def test_build_rl_research_view_model_reads_only_whitelisted_sources(
     assert pre_review_cards[0]["candidate_preview_baseline_boundary"] == "是"
     assert pre_review_cards[0]["candidate_preview_fact_path"] == "runtime_data/distribution_risk_fact_history/2026-05-29__demo.json"
     assert pre_review_cards[0]["formal_active_scheduler_status"] == "wired_scheduler_only_formal_active"
-    assert "scheduler-only formal_active 入口" in pre_review_cards[0]["formal_active_scheduler_human_read"]
-    assert pre_review_cards[0]["candidate_preview_fact_snapshot_path"].endswith(
+    assert "scheduler-only formal_active 入口" in _require_str(
+        pre_review_cards[0]["formal_active_scheduler_human_read"]
+    )
+    assert _require_str(pre_review_cards[0]["candidate_preview_fact_snapshot_path"]).endswith(
         "distribution_plan_adjustment_input_snapshots/distribution_risk_fact/2026-05-30__demo.json"
     )
 

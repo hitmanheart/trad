@@ -14,6 +14,11 @@ from pathlib import Path
 import pytest
 
 
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
 def test_mode_policy_defaults_follow_unified_governance_contract() -> None:
     import zservices.trading.position_sizing_mode_policy_service as svc
 
@@ -58,15 +63,15 @@ def test_mode_policy_selects_mode_a_when_mode_b_loses_return(
     )
     assert out.get("status") in {"ok", "partial_error"}
     assert (tmp_path / "position_sizing_mode_policy_last.json").exists()
-    obj = json.loads((tmp_path / "position_sizing_mode_policy_last.json").read_text(encoding="utf-8"))
+    obj = _require_json_dict(json.loads((tmp_path / "position_sizing_mode_policy_last.json").read_text(encoding="utf-8")))
+    usage_contract = _require_json_dict(obj.get("usage_contract"))
+    source_compare_usage_contract = _require_json_dict(usage_contract.get("source_compare_usage_contract"))
+    decision = _require_json_dict(obj.get("decision"))
     assert obj.get("schema_id") == "position_sizing_mode_policy_v1"
     assert obj.get("facts_only") is True
-    assert obj.get("usage_contract", {}).get("result_usage_scope") == "position_sizing_mode_auto_policy_only"
-    assert (
-        ((obj.get("usage_contract") or {}).get("source_compare_usage_contract") or {}).get("result_usage_scope")
-        == "historical_attribution_only"
-    )
-    assert obj.get("decision", {}).get("mode_selected") == "kelly_cap_only"
+    assert usage_contract.get("result_usage_scope") == "position_sizing_mode_auto_policy_only"
+    assert source_compare_usage_contract.get("result_usage_scope") == "historical_attribution_only"
+    assert decision.get("mode_selected") == "kelly_cap_only"
 
 
 def test_mode_policy_rejects_compare_batch_mode_mismatch(
@@ -101,10 +106,12 @@ def test_mode_policy_rejects_compare_batch_mode_mismatch(
         write=True,
     )
 
+    diagnostics = _require_json_dict(out["diagnostics"])
+    decision = _require_json_dict(out["decision"])
     assert out["status"] == "partial_error"
-    assert out["diagnostics"]["reason"] == "compare_batch_mode_mismatch"
-    assert out["diagnostics"]["ready_for_governed_enforce"] is False
-    assert out["decision"]["mode_selected"] == "kelly_cap_only"
+    assert diagnostics["reason"] == "compare_batch_mode_mismatch"
+    assert diagnostics["ready_for_governed_enforce"] is False
+    assert decision["mode_selected"] == "kelly_cap_only"
 
 
 def test_mode_policy_can_select_mode_b_when_it_beats_return_and_drawdown_ok(
@@ -143,4 +150,5 @@ def test_mode_policy_can_select_mode_b_when_it_beats_return_and_drawdown_ok(
         min_valid_windows=8,
         write=False,
     )
-    assert out.get("decision", {}).get("mode_selected") == "bayes_kelly"
+    decision = _require_json_dict(out.get("decision"))
+    assert decision.get("mode_selected") == "bayes_kelly"

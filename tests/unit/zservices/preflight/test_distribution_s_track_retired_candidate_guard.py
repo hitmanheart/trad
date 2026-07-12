@@ -27,6 +27,18 @@ _RETIRED_S_TRACK_FILES = (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
 def _iter_python_files() -> list[Path]:
     files: list[Path] = []
     for root in _FORMAL_SURFACE_ROOTS:
@@ -75,8 +87,10 @@ def test_phase5_keeps_s_track_as_retired_marker_only(tmp_path: Path) -> None:
         write=False,
     )
 
-    assert out["summary"]["optional_retired_candidate_tracks"] == ["s_track", "r_track", "d_track"]
-    assert "s_track" not in out["track_reviews"]
-    assert "s_track" not in out["summary"]["positive_tracks"]
-    assert "s_track" not in out["summary"]["ready_for_manual_review_tracks"]
-    assert out["summary"]["blocker_tracks"] == ["t_track"]
+    summary = _require_object(out["summary"])
+    assert _require_texts(summary["optional_retired_candidate_tracks"]) == ["s_track", "r_track", "d_track"]
+    track_reviews = _require_object(out["track_reviews"])
+    assert "s_track" not in track_reviews
+    assert "s_track" not in _require_texts(summary["positive_tracks"])
+    assert "s_track" not in _require_texts(summary["ready_for_manual_review_tracks"])
+    assert _require_texts(summary["blocker_tracks"]) == ["t_track"]

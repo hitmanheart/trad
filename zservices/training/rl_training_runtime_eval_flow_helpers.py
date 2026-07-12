@@ -411,6 +411,8 @@ def _build_formal_reference_eval_sidecar_contract(
     registry_override_path = sidecar_dir / "trader_rl_serving_registry_override.json"
     incumbent_generated_plan_root_base = sidecar_dir / "generated_plans" / "incumbent"
     generated_plan_root_base = sidecar_dir / "generated_plans" / "challenger"
+    incumbent_trajectory_output_dir = sidecar_dir / "trajectories" / "incumbent"
+    trajectory_output_dir = sidecar_dir / "trajectories" / "challenger"
     # Research-side formal reference is now intentionally a single recent fair-confirm
     # window built from the latest continuous trading-day span, rather than a mixed
     # multi-window bundle. Formal main gate still reads its own anchor elsewhere; this
@@ -551,6 +553,7 @@ def _build_formal_reference_eval_sidecar_contract(
         "incumbent_runtime_channel": f"{str(runtime_channel)}_incumbent",
         "generated_plan_root_base": str(generated_plan_root_base.as_posix()),
         "incumbent_generated_plan_root_base": str(incumbent_generated_plan_root_base.as_posix()),
+        "incumbent_trajectory_output_dir": str(incumbent_trajectory_output_dir.as_posix()),
         "account_snapshot_root": str(account_snapshot_root),
         "account_snapshot_source": str(account_snapshot_source),
         "research_initial_cash": 200000.0,
@@ -558,6 +561,7 @@ def _build_formal_reference_eval_sidecar_contract(
             incumbent_registry_override_path.as_posix()
         ),
         "trader_rl_serving_registry_override_path": str(registry_override_path.as_posix()),
+        "trajectory_output_dir": str(trajectory_output_dir.as_posix()),
         "current_incumbents_snapshot_override_path": "",
         "write_reports": True,
         "write_last": False,
@@ -980,13 +984,25 @@ def _execute_formal_reference_eval_sidecar(
             "reason": "formal_reference_request_missing_or_invalid",
             "request_path": str(request_path.as_posix()),
         }
+    sidecar_dir = request_path.parent
+    trajectory_output_dir = str(
+        request_payload.get("trajectory_output_dir")
+        or (sidecar_dir / "trajectories" / "challenger").as_posix()
+    )
+    incumbent_trajectory_output_dir = str(
+        request_payload.get("incumbent_trajectory_output_dir")
+        or (sidecar_dir / "trajectories" / "incumbent").as_posix()
+    )
 
     def _run_replay(
         *,
         registry_override_path: str,
         runtime_channel: str,
         generated_plan_root_base: str,
+        trajectory_output_dir: str,
     ) -> JsonDict:
+        trajectory_path = Path(trajectory_output_dir) / f"{str(trader_type)}__25__candidate.json"
+        use_resume = bool(request_payload.get("use_resume", True)) and trajectory_path.exists()
         return generate_production_aligned_replay_report(
             start_date=str(request_payload.get("start_date") or ""),
             end_date=str(request_payload.get("end_date") or ""),
@@ -1006,7 +1022,7 @@ def _execute_formal_reference_eval_sidecar(
             refresh_derived=bool(request_payload.get("refresh_derived", False)),
             dry_run=bool(request_payload.get("dry_run", False)),
             prepare_only=bool(request_payload.get("prepare_only", False)),
-            use_resume=bool(request_payload.get("use_resume", True)),
+            use_resume=bool(use_resume),
             request_source=str(request_payload.get("request_source") or "rl_training_post_eval_sidecar_contract"),
             runtime_channel=str(runtime_channel),
             alignment_mode=str(request_payload.get("alignment_mode") or "formal-current"),
@@ -1016,6 +1032,7 @@ def _execute_formal_reference_eval_sidecar(
                 request_payload.get("current_incumbents_snapshot_override_path") or ""
             ),
             trader_rl_serving_registry_override_path=str(registry_override_path),
+            trajectory_output_dir=str(trajectory_output_dir),
             trace_id=str(request_payload.get("trace_id") or ""),
             parent_trace_id=str(request_payload.get("parent_trace_id") or ""),
         )
@@ -1030,11 +1047,13 @@ def _execute_formal_reference_eval_sidecar(
                 registry_override_path=str(incumbent_registry_override_path),
                 runtime_channel=str(request_payload.get("incumbent_runtime_channel") or ""),
                 generated_plan_root_base=str(request_payload.get("incumbent_generated_plan_root_base") or ""),
+                trajectory_output_dir=str(incumbent_trajectory_output_dir),
             )
         replay_report = _run_replay(
             registry_override_path=str(request_payload.get("trader_rl_serving_registry_override_path") or ""),
             runtime_channel=str(request_payload.get("runtime_channel") or ""),
             generated_plan_root_base=str(request_payload.get("generated_plan_root_base") or ""),
+            trajectory_output_dir=str(trajectory_output_dir),
         )
     except (TypeError, ValueError, OSError, RuntimeError) as exc:
         return {
@@ -1089,6 +1108,10 @@ def _execute_formal_reference_eval_sidecar(
             "replay_report_status": str(replay_report.get("status") or ""),
             "replay_report_reason": str(replay_reason),
         }
+    candidate_trajectory_raw = _dict_value(result_payload, "candidate").get("trajectory_artifact")
+    candidate_trajectory = (
+        dict(candidate_trajectory_raw) if isinstance(candidate_trajectory_raw, dict) else {}
+    )
     formal_reference_eval: JsonDict = {
         "status": "executed",
         "reason": "formal_reference_replay_completed",
@@ -1101,6 +1124,7 @@ def _execute_formal_reference_eval_sidecar(
         "fairness_window_qualification": dict(fairness_window_qualification or {}),
         "account_snapshot_root": str(request_payload.get("account_snapshot_root") or ""),
         "runtime_channel": str(request_payload.get("runtime_channel") or ""),
+        "trajectory_artifact": dict(candidate_trajectory),
     }
     compare_summary = _build_formal_reference_compare_summary(
         offline_eval_payload=offline_eval_payload,
@@ -1167,6 +1191,10 @@ def _execute_formal_reference_eval_sidecar(
     incumbent_entry_raw = _dict_value(incumbent_registry_payload, "incumbents").get(str(trader_type))
     incumbent_entry = incumbent_entry_raw if isinstance(incumbent_entry_raw, dict) else {}
     incumbent_artifact_id = str(incumbent_entry.get("artifact_id") or "")
+    incumbent_trajectory_raw = _dict_value(incumbent_result, "candidate").get("trajectory_artifact")
+    incumbent_trajectory = (
+        dict(incumbent_trajectory_raw) if isinstance(incumbent_trajectory_raw, dict) else {}
+    )
     incumbent_formal_reference_eval: JsonDict = {
         "status": "executed",
         "reason": "formal_reference_incumbent_replay_completed",
@@ -1181,6 +1209,7 @@ def _execute_formal_reference_eval_sidecar(
         "fairness_window_qualification": dict(incumbent_fairness_window_qualification or {}),
         "account_snapshot_root": str(request_payload.get("account_snapshot_root") or ""),
         "runtime_channel": str(request_payload.get("incumbent_runtime_channel") or ""),
+        "trajectory_artifact": dict(incumbent_trajectory),
         "compare_window_end": str(incumbent_window_end),
     }
     incumbent_compare_summary = _build_formal_reference_compare_summary(

@@ -16,6 +16,30 @@ import pytest
 from zservices.preflight import style_fit_shadow_report_service
 from zservices.preflight.style_fit_shadow_report_service import generate_style_fit_shadow_report
 
+JsonObject = dict[str, object]
+
+
+def _require_object(value: object) -> JsonObject:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[JsonObject]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -303,47 +327,62 @@ def test_generate_style_fit_shadow_report_reads_latest_snapshot_and_writes_histo
     assert out["source_manifest_path"] == "runtime_data/stock_selection_lgbm_ranker/2026-04-16_lgbm_ranker_manifest__job_shadow.json"
     assert out["producer_task_type"] == "style_fit_shadow_report_refresh"
     assert out["producer_trace_id"] == "style_fit_shadow_report_refresh::2026-04-16::selector_v20260416"
-    assert out["summary"]["fit_trader_count"] == 2
-    assert out["summary"]["mismatch_trader_count"] == 1
-    assert out["summary"]["selector_version_id"] == "selector_v20260416"
-    assert out["summary"]["style_fit_source_mode"] == "supervised"
-    assert out["summary"]["style_fit_shadow_version_id"] == "supervised_shadow::selector_v20260416"
-    assert out["source_refs"]["selector_manifest"] == "runtime_data/stock_selection_lgbm_ranker/2026-04-16_lgbm_ranker_manifest__job_shadow.json"
-    stable = out["per_trader"]["stable"]
+    summary = _require_object(out["summary"])
+    source_refs = _require_object(out["source_refs"])
+    per_trader = _require_object(out["per_trader"])
+    assert summary["fit_trader_count"] == 2
+    assert summary["mismatch_trader_count"] == 1
+    assert summary["selector_version_id"] == "selector_v20260416"
+    assert summary["style_fit_source_mode"] == "supervised"
+    assert summary["style_fit_shadow_version_id"] == "supervised_shadow::selector_v20260416"
+    assert source_refs["selector_manifest"] == "runtime_data/stock_selection_lgbm_ranker/2026-04-16_lgbm_ranker_manifest__job_shadow.json"
+    stable = _require_object(per_trader["stable"])
+    stable_top_candidates = _require_object_rows(stable["top_candidates"])
+    stable_first_candidate = stable_top_candidates[0]
+    stable_second_candidate = stable_top_candidates[1]
     assert stable["status"] == "ok"
     assert stable["feature_scope_by_trader_ref"] == "shared_scope_all_traders"
     assert stable["feature_scope_signature_by_trader_ref"] == "shared_scope_all_traders"
     assert stable["effective_feature_cols"] == ["feat_stable", "feat_shared"]
     assert stable["style_fit_bucket"] == "fit"
     assert stable["formal_use_allowed"] is False
-    assert stable["top_candidates"][0]["style_fit_bucket"] == "fit"
-    assert stable["top_candidates"][0]["source_refs"]["feature_scope_signature_by_trader_ref"] == "shared_scope_all_traders"
-    assert "structure_intent_label" not in stable["top_candidates"][0]
-    assert stable["top_candidates"][1]["structure_intent_label"] == "pullback_continuation"
-    assert stable["top_candidates"][1]["structure_intent_pullback_quality"] == 0.66
-    assert stable["top_candidates"][0]["structure_intent_candidate_readout"] == "insufficient_structure_evidence"
-    assert stable["top_candidates"][1]["structure_intent_candidate_readout"] == "pullback_confirmed"
-    assert stable["top_candidates"][1]["structure_intent_research_only"] is True
-    assert stable["top_candidates"][1]["structure_intent_formal_use_allowed"] is False
-    assert "structure_intent_available" in stable["top_candidates"][1]["reason_codes"]
-    assert "structure_pullback_quality_high" in stable["top_candidates"][1]["reason_codes"]
-    assert "structure_candidate_readout_pullback_confirmed" in stable["top_candidates"][1]["reason_codes"]
-    assert stable["top_candidates"][0]["source_refs"]["stock_selection_snapshot"].endswith("2026-04-16_stock_selection_by_trader.json")
-    assert stable["top_candidates"][0]["formal_use_allowed"] is False
-    assert stable["structure_candidate_readout_counts"]["pullback_confirmed"] == 1
-    assert stable["structure_candidate_readout_counts"]["insufficient_structure_evidence"] == 1
-    trend = out["per_trader"]["trend"]
+    assert stable_first_candidate["style_fit_bucket"] == "fit"
+    assert _require_object(stable_first_candidate["source_refs"])["feature_scope_signature_by_trader_ref"] == "shared_scope_all_traders"
+    assert "structure_intent_label" not in stable_first_candidate
+    assert stable_second_candidate["structure_intent_label"] == "pullback_continuation"
+    assert stable_second_candidate["structure_intent_pullback_quality"] == 0.66
+    assert stable_first_candidate["structure_intent_candidate_readout"] == "insufficient_structure_evidence"
+    assert stable_second_candidate["structure_intent_candidate_readout"] == "pullback_confirmed"
+    assert stable_second_candidate["structure_intent_research_only"] is True
+    assert stable_second_candidate["structure_intent_formal_use_allowed"] is False
+    stable_second_reason_codes = _require_texts(stable_second_candidate["reason_codes"])
+    assert "structure_intent_available" in stable_second_reason_codes
+    assert "structure_pullback_quality_high" in stable_second_reason_codes
+    assert "structure_candidate_readout_pullback_confirmed" in stable_second_reason_codes
+    assert _require_text(_require_object(stable_first_candidate["source_refs"])["stock_selection_snapshot"]).endswith(
+        "2026-04-16_stock_selection_by_trader.json"
+    )
+    assert stable_first_candidate["formal_use_allowed"] is False
+    stable_structure_candidate_readout_counts = _require_object(stable["structure_candidate_readout_counts"])
+    assert stable_structure_candidate_readout_counts["pullback_confirmed"] == 1
+    assert stable_structure_candidate_readout_counts["insufficient_structure_evidence"] == 1
+    trend = _require_object(per_trader["trend"])
     assert trend["feature_scope_by_trader_ref"] == "trend_scope_v2"
     assert trend["feature_scope_signature_by_trader_ref"] == "trend_scope_v2_sig"
     assert trend["effective_feature_cols"] == ["feat_trend", "feat_shared"]
     assert trend["style_fit_bucket"] == "fit"
-    assert out["per_trader"]["opportunistic"]["style_fit_bucket"] == "mismatch"
-    assert out["per_trader"]["opportunistic"]["top_candidates"][0]["structure_intent_distribution_risk_score"] == 0.69
-    assert out["per_trader"]["opportunistic"]["top_candidates"][0]["structure_intent_candidate_readout"] == "mixed_structure"
-    assert "structure_distribution_risk_high" in out["per_trader"]["opportunistic"]["top_candidates"][0]["reason_codes"]
-    assert "structure_candidate_readout_mixed_structure" in out["per_trader"]["opportunistic"]["top_candidates"][0]["reason_codes"]
-    assert out["per_trader"]["explorer"]["style_fit_bucket"] == "neutral"
-    assert out["recent_history_summary"]["per_trader"]["stable"]["sample_count"] == 2
+    opportunistic = _require_object(per_trader["opportunistic"])
+    opportunistic_candidate = _require_object_rows(opportunistic["top_candidates"])[0]
+    assert opportunistic["style_fit_bucket"] == "mismatch"
+    assert opportunistic_candidate["structure_intent_distribution_risk_score"] == 0.69
+    assert opportunistic_candidate["structure_intent_candidate_readout"] == "mixed_structure"
+    opportunistic_reason_codes = _require_texts(opportunistic_candidate["reason_codes"])
+    assert "structure_distribution_risk_high" in opportunistic_reason_codes
+    assert "structure_candidate_readout_mixed_structure" in opportunistic_reason_codes
+    assert _require_object(per_trader["explorer"])["style_fit_bucket"] == "neutral"
+    recent_history_summary = _require_object(out["recent_history_summary"])
+    recent_history_per_trader = _require_object(recent_history_summary["per_trader"])
+    assert _require_object(recent_history_per_trader["stable"])["sample_count"] == 2
     assert (output_root / "tmp" / "style_fit_shadow_report_last.json").exists()
     history_files = list((output_root / "tmp" / "style_fit_shadow_report_history").glob("2026-04-16_*.json"))
     assert history_files
@@ -358,8 +397,8 @@ def test_generate_style_fit_shadow_report_marks_missing_inputs(tmp_path: Path) -
     assert out["formal_use_allowed"] is False
     assert out["style_fit_source_mode"] == "supervised"
     assert out["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker_formal_default"
-    assert out["summary"]["available_trader_count"] == 0
-    assert out["per_trader"]["stable"]["status"] == "missing_style_fit_diag"
+    assert _require_object(out["summary"])["available_trader_count"] == 0
+    assert _require_object(_require_object(out["per_trader"])["stable"])["status"] == "missing_style_fit_diag"
 
 
 def test_generate_style_fit_shadow_report_auto_binds_matching_supervised_shadow_metadata(tmp_path: Path) -> None:
@@ -431,7 +470,7 @@ def test_generate_style_fit_shadow_report_auto_binds_matching_supervised_shadow_
     assert out["style_fit_shadow_label_version"] == "style_fit_shadow_label_trader_aligned_v1"
     assert out["style_fit_shadow_artifact_path"] == "runtime_data/style_fit_shadow_supervised/2026-04-18_style_fit_shadow_manifest__job123.json"
     assert out["style_fit_shadow_status"] == "supervised_shadow_trained"
-    assert out["summary"]["style_fit_source_mode"] == "supervised"
+    assert _require_object(out["summary"])["style_fit_source_mode"] == "supervised"
 
 
 def test_generate_style_fit_shadow_report_prefers_supervised_model_scores(
@@ -502,18 +541,20 @@ def test_generate_style_fit_shadow_report_prefers_supervised_model_scores(
 
     out = generate_style_fit_shadow_report(input_root=input_root, output_root=output_root, write=False)
 
-    candidate = out["per_trader"]["opportunistic"]["top_candidates"][0]
+    opportunistic = _require_object(_require_object(out["per_trader"])["opportunistic"])
+    candidate = _require_object_rows(opportunistic["top_candidates"])[0]
     assert out["style_fit_source_mode"] == "supervised"
-    assert out["summary"]["style_fit_shadow_model_load_status"] == "ok"
-    assert out["summary"]["style_fit_shadow_loaded_trader_count"] == 1
+    summary = _require_object(out["summary"])
+    assert summary["style_fit_shadow_model_load_status"] == "ok"
+    assert summary["style_fit_shadow_loaded_trader_count"] == 1
     assert candidate["style_fit_score_0_1"] == 0.81
     assert candidate["style_fit_raw_model_score"] == 0.07
     assert candidate["style_fit_raw_percentile"] == 0.81
     assert candidate["style_fit_bucket"] == "fit"
     assert candidate["style_fit_score_source"] == "supervised_shadow_model"
     assert candidate["style_fit_score_calibration_mode"] == "empirical_quantile_v1"
-    assert "style_fit_supervised_inference" in candidate["reason_codes"]
-    assert out["per_trader"]["opportunistic"]["style_fit_score_calibration_modes"]["empirical_quantile_v1"] == 1
+    assert "style_fit_supervised_inference" in _require_texts(candidate["reason_codes"])
+    assert _require_object(opportunistic["style_fit_score_calibration_modes"])["empirical_quantile_v1"] == 1
 
 
 def test_normalise_supervised_prediction_uses_trader_quantile_calibration() -> None:

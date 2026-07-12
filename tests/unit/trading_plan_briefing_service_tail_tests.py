@@ -22,6 +22,23 @@ from zservices.preflight.distribution_t_track_plan_adjustment_service import (
 )
 from zservices.preflight.trading_plan_briefing_service import generate_trading_plan_briefing_report
 
+JsonDict = dict[str, object]
+JsonRows = list[JsonDict]
+
+
+def _require_json_dict(value: object) -> JsonDict:
+    assert isinstance(value, dict)
+    result: JsonDict = {}
+    for key, item in value.items():
+        assert isinstance(key, str)
+        result[key] = item
+    return result
+
+
+def _require_json_rows(value: object) -> JsonRows:
+    assert isinstance(value, list)
+    return [_require_json_dict(item) for item in value]
+
 
 def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date(
     tmp_path: Path,
@@ -127,18 +144,26 @@ def test_trading_plan_briefing_prefers_matching_history_artifacts_for_as_of_date
     )
 
     out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
+    regime_similarity_hint = _require_json_dict(out["regime_similarity_hint"])
+    top_similar_days = _require_json_rows(regime_similarity_hint["top_similar_days"])
+    market_breadth_crosscheck = _require_json_dict(out["market_breadth_crosscheck"])
+    stable_env_shadow_summary = _require_json_dict(out["stable_env_shadow_summary"])
+    active_experience_warnings = _require_json_rows(out["active_experience_warnings"])
+    input_sources = _require_json_dict(out["input_sources"])
+    structure_intent_research_summary = _require_json_dict(out["structure_intent_research_summary"])
+    theme_structure_brief = _require_json_dict(out["theme_structure_brief"])
 
-    assert out["regime_similarity_hint"]["top_similar_days"][0]["probability_market_top1"] == "history_match"
-    assert out["market_breadth_crosscheck"]["crosscheck_signal"] == "RED"
-    assert out["market_breadth_crosscheck"]["health_state"] == "weak"
-    assert out["stable_env_shadow_summary"]["stable_env_shadow_hint"] == "risk_off_confirmed"
-    assert out["active_experience_warnings"][0]["code"] == "history_match"
-    assert out["active_experience_warnings"][0]["responsibility_layer"] == "cognitive_review"
-    assert "market_env_regime_similarity_history" in str(out["input_sources"]["market_env_regime_similarity"])
-    assert "market_breadth_daily_history" in str(out["input_sources"]["market_breadth_daily"])
-    assert "review_memory_history" in str(out["input_sources"]["review_memory_last"])
-    assert out["structure_intent_research_summary"]["status"] == "missing"
-    assert out["theme_structure_brief"]["status"] == "missing"
+    assert top_similar_days[0]["probability_market_top1"] == "history_match"
+    assert market_breadth_crosscheck["crosscheck_signal"] == "RED"
+    assert market_breadth_crosscheck["health_state"] == "weak"
+    assert stable_env_shadow_summary["stable_env_shadow_hint"] == "risk_off_confirmed"
+    assert active_experience_warnings[0]["code"] == "history_match"
+    assert active_experience_warnings[0]["responsibility_layer"] == "cognitive_review"
+    assert "market_env_regime_similarity_history" in str(input_sources["market_env_regime_similarity"])
+    assert "market_breadth_daily_history" in str(input_sources["market_breadth_daily"])
+    assert "review_memory_history" in str(input_sources["review_memory_last"])
+    assert structure_intent_research_summary["status"] == "missing"
+    assert theme_structure_brief["status"] == "missing"
 
 
 def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missing(
@@ -188,14 +213,20 @@ def test_trading_plan_briefing_falls_back_to_latest_artifacts_when_history_missi
     )
 
     out = generate_trading_plan_briefing_report(as_of_date=as_of, write=False)
+    regime_similarity_hint = _require_json_dict(out["regime_similarity_hint"])
+    top_similar_days = _require_json_rows(regime_similarity_hint["top_similar_days"])
+    active_experience_warnings = _require_json_rows(out["active_experience_warnings"])
+    input_sources = _require_json_dict(out["input_sources"])
+    structure_intent_research_summary = _require_json_dict(out["structure_intent_research_summary"])
+    theme_structure_brief = _require_json_dict(out["theme_structure_brief"])
 
-    assert out["regime_similarity_hint"]["top_similar_days"][0]["probability_market_top1"] == "latest_only"
-    assert out["active_experience_warnings"][0]["code"] == "latest_only"
-    assert out["active_experience_warnings"][0]["evidence_mode"] == "formal_candidate"
-    assert str(out["input_sources"]["market_env_regime_similarity"]).endswith("market_env_regime_similarity_last.json")
-    assert str(out["input_sources"]["review_memory_last"]).endswith("review_memory_last.json")
-    assert out["structure_intent_research_summary"]["status"] == "missing"
-    assert out["theme_structure_brief"]["status"] == "missing"
+    assert top_similar_days[0]["probability_market_top1"] == "latest_only"
+    assert active_experience_warnings[0]["code"] == "latest_only"
+    assert active_experience_warnings[0]["evidence_mode"] == "formal_candidate"
+    assert str(input_sources["market_env_regime_similarity"]).endswith("market_env_regime_similarity_last.json")
+    assert str(input_sources["review_memory_last"]).endswith("review_memory_last.json")
+    assert structure_intent_research_summary["status"] == "missing"
+    assert theme_structure_brief["status"] == "missing"
 
 
 def test_trading_plan_briefing_reads_formal_active_default_after_t_track_adjustment(
@@ -220,7 +251,8 @@ def test_trading_plan_briefing_reads_formal_active_default_after_t_track_adjustm
         usage_boundary="formal_active",
         write=True,
     )
-    assert adjusted["distribution_plan_adjustment"]["adjustment_status"] == "final_applied_formal"
+    distribution_plan_adjustment = _require_json_dict(adjusted["distribution_plan_adjustment"])
+    assert distribution_plan_adjustment["adjustment_status"] == "final_applied_formal"
 
     out = generate_trading_plan_briefing_report(
         as_of_date=as_of,
@@ -230,8 +262,10 @@ def test_trading_plan_briefing_reads_formal_active_default_after_t_track_adjustm
     )
 
     assert out["status"] == "ok"
-    assert str(out["input_sources"]["formal_team_plan"]).endswith(
+    input_sources = _require_json_dict(out["input_sources"])
+    orders_summary = _require_json_dict(out["orders_summary"])
+    assert str(input_sources["formal_team_plan"]).endswith(
         "reports/trader_plans/2026-05-30/trading_plan_final.json"
     )
-    assert out["orders_summary"]["order_count"] == 1
-    assert out["orders_summary"]["symbols_preview"] == ["300001.SZ"]
+    assert orders_summary["order_count"] == 1
+    assert orders_summary["symbols_preview"] == ["300001.SZ"]

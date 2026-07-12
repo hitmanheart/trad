@@ -16,6 +16,17 @@ from zservices.accounting.seat_ledger_service import (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_number(value: object) -> int | float:
+    assert isinstance(value, (int, float))
+    return value
+
+
 def test_build_seat_ledger_from_plain_snapshot_defaults_to_legacy_unassigned(tmp_path: Path) -> None:
     paths = SeatLedgerPaths(base_dir=tmp_path / "accounting")
     svc = SeatLedgerService(paths=paths)
@@ -91,22 +102,28 @@ def test_build_seat_ledger_preserves_t1_and_multi_seat_symbol(tmp_path: Path) ->
         },
     )
 
-    seats = ledger.get("seats") or {}
-    stable = seats.get("stable") or {}
-    trend = seats.get("trend") or {}
-    summary = ledger.get("summary") or {}
-    symbol_ownership = ledger.get("symbol_ownership") or {}
+    seats = _require_object(ledger.get("seats"))
+    stable = _require_object(seats.get("stable"))
+    trend = _require_object(seats.get("trend"))
+    summary = _require_object(ledger.get("summary"))
+    symbol_ownership = _require_object(ledger.get("symbol_ownership"))
+    stable_positions = _require_object(stable.get("positions"))
+    trend_positions = _require_object(trend.get("positions"))
+    stable_aaa = _require_object(stable_positions.get("AAA"))
+    trend_aaa = _require_object(trend_positions.get("AAA"))
+    stable_bbb = _require_object(stable_positions.get("BBB"))
+    symbol_ownership_aaa = _require_object(symbol_ownership.get("AAA"))
 
-    assert float(stable.get("cash") or 0.0) == 12000.0
-    assert float(trend.get("cash") or 0.0) == 8000.0
-    assert float(((stable.get("positions") or {}).get("AAA") or {}).get("locked_shares_today") or 0.0) == 100.0
-    assert float(((trend.get("positions") or {}).get("AAA") or {}).get("sellable_shares") or 0.0) == 200.0
-    assert float(((stable.get("positions") or {}).get("BBB") or {}).get("sellable_shares") or 0.0) == 30.0
-    assert float(((stable.get("positions") or {}).get("BBB") or {}).get("locked_shares_today") or 0.0) == 20.0
+    assert float(_require_number(stable.get("cash"))) == 12000.0
+    assert float(_require_number(trend.get("cash"))) == 8000.0
+    assert float(_require_number(stable_aaa.get("locked_shares_today"))) == 100.0
+    assert float(_require_number(trend_aaa.get("sellable_shares"))) == 200.0
+    assert float(_require_number(stable_bbb.get("sellable_shares"))) == 30.0
+    assert float(_require_number(stable_bbb.get("locked_shares_today"))) == 20.0
     assert summary.get("shared_symbols") == ["AAA"]
     assert summary.get("owned_symbols") == ["BBB"]
     assert summary.get("legacy_unassigned_symbols") == []
-    assert set((symbol_ownership.get("AAA") or {}).keys()) == {"stable", "trend"}
+    assert set(symbol_ownership_aaa) == {"stable", "trend"}
 
 
 def test_build_and_persist_does_not_overwrite_newer_seat_ledger_last_with_older_day(tmp_path: Path) -> None:

@@ -17,6 +17,18 @@ from zservices.market_env.market_breadth_service import (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
 def _write_stock_daily(path: Path, rows: list[tuple[str, float | str]]) -> None:
     lines = ["trade_date,symbol,pct_chg,close"]
     for symbol, pct_chg in rows:
@@ -54,8 +66,9 @@ def test_generate_market_breadth_daily_report_writes_facts_only_artifacts(tmp_pa
     assert payload["down_breadth"] == 1 / 3
     assert payload["net_breadth"] == 0.0
     assert payload["no_behavior_change"] is True
-    assert "orders" in payload["consumers_forbidden"]
-    assert "rl_observation" in payload["consumers_forbidden"]
+    consumers_forbidden = _require_texts(payload["consumers_forbidden"])
+    assert "orders" in consumers_forbidden
+    assert "rl_observation" in consumers_forbidden
     assert set(CONSUMERS_FORBIDDEN_S1).issuperset({"stock_selector_registry", "positions"})
 
     last_path = output_root / "market_breadth_daily_last.json"
@@ -112,7 +125,7 @@ def test_generate_market_breadth_daily_report_builds_three_source_crosscheck(tmp
         config=MarketBreadthConfig(min_valid_symbols=1),
     )
 
-    crosscheck = payload["market_state_crosscheck"]
+    crosscheck = _require_object(payload["market_state_crosscheck"])
     assert crosscheck["status"] == "ready"
     assert crosscheck["signal"] == "RED"
     assert crosscheck["index_direction"] == "up"

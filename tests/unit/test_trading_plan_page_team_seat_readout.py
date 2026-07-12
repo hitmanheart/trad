@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, TypeGuard
+from typing import TypeGuard
 
 import pytest
 
@@ -59,10 +59,16 @@ def _required_row_list(value: object) -> list[dict[str, object]]:
 
 def _required_mapping(value: object) -> dict[str, object]:
     assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _required_int(value: object) -> int:
+    assert isinstance(value, int)
     return value
 
 
-def _rl_serving_trader_diag(summary: dict[str, Any]) -> dict[str, Any]:
+def _rl_serving_trader_diag(summary: dict[str, object]) -> dict[str, object]:
     return {
         "decision_source": RL_INCUMBENT_DECISION_SOURCE,
         "rl_serving_summary": {
@@ -74,9 +80,9 @@ def _rl_serving_trader_diag(summary: dict[str, Any]) -> dict[str, Any]:
 
 def _position_sizing_reason_plan(
     *,
-    per_trader: dict[str, Any],
-    root_fields: dict[str, Any] | None = None,
-) -> dict[str, Any]:
+    per_trader: dict[str, object],
+    root_fields: dict[str, object] | None = None,
+) -> dict[str, object]:
     return {
         **(root_fields or {}),
         "diagnostics": {
@@ -92,7 +98,7 @@ def _portfolio_context_guard(
     *,
     input_keys: list[str],
     dropped_terminal_like_keys: list[str],
-) -> dict[str, Any]:
+) -> dict[str, object]:
     return {
         "status": "ready",
         "policy": SEAT_STATE_SNAPSHOT_POLICY,
@@ -115,8 +121,8 @@ def _step_c_shadow_summary(
     unexpected_difference_symbol_count: int,
     attribution_hint: str,
     shadow_ranked_symbols_source: str | None = None,
-) -> dict[str, Any]:
-    out = {
+) -> dict[str, object]:
+    out: dict[str, object] = {
         "status": "ready" if local_shadow_passed else "attention",
         "field_under_test": field_under_test,
         "row_contract_stable": row_contract_stable,
@@ -165,7 +171,8 @@ def test_build_order_policy_scope_readout_distinguishes_seat_vs_global() -> None
     assert "seat=1" in str(out.get("summary_line") or "")
     assert "global=2" in str(out.get("summary_line") or "")
     assert "行业过于集中=2" in str(out.get("note") or "")
-    assert int((out.get("override_reason_counts_human") or {}).get("行业过于集中") or 0) == 2
+    reason_counts = _required_mapping(out.get("override_reason_counts_human"))
+    assert _required_int(reason_counts["行业过于集中"]) == 2
     assert str(out.get("override_reason_summary_line") or "") == "行业过于集中=2"
 
 
@@ -179,18 +186,15 @@ def test_build_order_policy_scope_readout_humanizes_new_trading_policy_override_
         {"symbol": "000006.SZ", "policy_scope": "global", "override_reason": "trading_policy_turnover_sell_budget_cap"},
     ])
     assert isinstance(out, dict)
-    human = out.get("override_reason_counts_human") or {}
-    assert int(human.get("止损规则触发后，账户层下调了目标仓位") or 0) == 1
-    assert int(human.get("单票仓位超过上限，账户层按上限裁剪了目标仓位") or 0) == 1
-    assert int(
-        human.get(
-            "历史兼容产物：旧计划里曾用它表示缺少退出信号时的续持留痕；当前 canonical 新计划不再生产这类正式语义"
-        )
-        or 0
+    human = _required_mapping(out.get("override_reason_counts_human"))
+    assert _required_int(human["止损规则触发后，账户层下调了目标仓位"]) == 1
+    assert _required_int(human["单票仓位超过上限，账户层按上限裁剪了目标仓位"]) == 1
+    assert _required_int(
+        human["历史兼容产物：旧计划里曾用它表示缺少退出信号时的续持留痕；当前 canonical 新计划不再生产这类正式语义"]
     ) == 1
-    assert int(human.get("账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位") or 0) == 1
-    assert int(human.get("今日买入预算不够，系统按买入换手上限下调了目标仓位") or 0) == 1
-    assert int(human.get("今日卖出预算不够，系统按卖出换手上限放缓了减仓节奏") or 0) == 1
+    assert _required_int(human["账户总仓位超过正式上限后，系统按总暴露硬上限裁剪了目标仓位"]) == 1
+    assert _required_int(human["今日买入预算不够，系统按买入换手上限下调了目标仓位"]) == 1
+    assert _required_int(human["今日卖出预算不够，系统按卖出换手上限放缓了减仓节奏"]) == 1
 
 
 def test_build_final_plan_summary_rows_keeps_explicit_hold_signal_visible() -> None:
@@ -291,7 +295,7 @@ def test_build_single_trader_seat_state_action_readout_surfaces_reduce_separatel
 
 
 def test_build_learned_fields_verify_readout_surfaces_snapshot_conservative_note() -> None:
-    diagnostics = {
+    diagnostics: dict[str, object] = {
         "learned_fields_team_summary": {
             "traders_total": 2,
             "traders_with_observation_contract": 2,
@@ -869,7 +873,7 @@ def test_build_d1_observation_contract_brief_surfaces_schema_and_mixed_feature_s
 
 
 def test_build_phase25_verify_readout_surfaces_explorer_profitability_row() -> None:
-    diagnostics = {
+    diagnostics: dict[str, object] = {
         "phase25_verify_summary": {
             "business_readout": {
                 "headline": "P2.5 当前已有学习证据，但赚钱性仍未证明不回退",
@@ -926,7 +930,7 @@ def test_build_phase25_verify_readout_surfaces_explorer_profitability_row() -> N
 
 
 def test_build_phase25_verify_readout_surfaces_explorer_c2_pass_note() -> None:
-    diagnostics = {
+    diagnostics: dict[str, object] = {
         "phase25_verify_summary": {
             "business_readout": {
                 "headline": "P2.5 当前已有学习证据，但赚钱性仍未证明不回退",
@@ -965,7 +969,7 @@ def test_build_phase25_verify_readout_surfaces_explorer_c2_pass_note() -> None:
 
 
 def test_build_team_seat_risk_readout_from_full_diagnostics() -> None:
-    diagnostics = {
+    diagnostics: dict[str, object] = {
         "team_account_exposure": {
             "status": "success",
             "same_symbol": {
@@ -1021,7 +1025,7 @@ def test_build_team_seat_risk_readout_from_full_diagnostics() -> None:
 
 
 def test_build_team_seat_risk_readout_supports_summary_only_payload() -> None:
-    diagnostics = {
+    diagnostics: dict[str, object] = {
         "team_account_exposure_summary": {
             "same_symbol_multi_seat_count": 1,
             "same_symbol_multi_seat_preview": ["000003.SZ"],
@@ -1067,7 +1071,7 @@ def test_build_team_seat_risk_readout_supports_summary_only_payload() -> None:
 
 
 def test_build_trader_team_seat_feedback_rows_from_per_trader_feedback() -> None:
-    diagnostics = {
+    diagnostics: dict[str, object] = {
         "team_seat_budget": {
             "evidence_source_summary": {
                 "seat_ledger": {"status": "ok"},

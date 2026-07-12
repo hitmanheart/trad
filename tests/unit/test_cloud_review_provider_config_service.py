@@ -21,6 +21,17 @@ from zservices.review.cloud_review_provider_config_service import (
 )
 
 
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_profiles(value: object) -> dict[str, dict[str, object]]:
+    profiles = _require_object(value)
+    return {profile_id: _require_object(profile) for profile_id, profile in profiles.items()}
+
+
 def test_cloud_review_provider_config_roundtrip_and_masking(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -44,18 +55,22 @@ def test_cloud_review_provider_config_roundtrip_and_masking(
         },
         path=cfg_path,
     )
+    saved_profiles = _require_profiles(saved["profiles"])
 
     assert saved["active_profile"] == "pengui_openai_response"
     assert saved["auto_send_enabled"] is True
     assert saved["history_keep_limit"] == 123
-    assert saved["profiles"]["pengui_openai_response"]["api_key_env"] == "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY"
-    assert saved["profiles"]["pengui_openai_response"]["api_key"] == ""
+    assert saved_profiles["pengui_openai_response"]["api_key_env"] == "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY"
+    assert saved_profiles["pengui_openai_response"]["api_key"] == ""
 
     loaded = load_cloud_review_provider_config(path=cfg_path)
     summary = build_cloud_review_provider_config_summary(config=loaded)
-    assert summary["profiles"]["pengui_openai_response"]["api_key_masked"].startswith("sk-t")
-    assert summary["profiles"]["pengui_openai_response"]["api_key_masked"].endswith("5678")
-    assert summary["profiles"]["pengui_openai_response"]["api_key_source"] == "env_ref"
+    summary_profiles = _require_profiles(summary["profiles"])
+    api_key_masked = summary_profiles["pengui_openai_response"]["api_key_masked"]
+    assert isinstance(api_key_masked, str)
+    assert api_key_masked.startswith("sk-t")
+    assert api_key_masked.endswith("5678")
+    assert summary_profiles["pengui_openai_response"]["api_key_source"] == "env_ref"
 
 
 def test_create_clone_and_set_active_profile(tmp_path: Path) -> None:
@@ -83,9 +98,10 @@ def test_create_clone_and_set_active_profile(tmp_path: Path) -> None:
         label="MiMo 正式",
         path=cfg_path,
     )
-    assert "mimo_prod" in created["profiles"]
-    assert created["profiles"]["mimo_prod"]["label"] == "MiMo 正式"
-    assert created["profiles"]["mimo_prod"]["api_key_env"] == default_cloud_review_api_key_env_name("mimo_prod")
+    created_profiles = _require_profiles(created["profiles"])
+    assert "mimo_prod" in created_profiles
+    assert created_profiles["mimo_prod"]["label"] == "MiMo 正式"
+    assert created_profiles["mimo_prod"]["api_key_env"] == default_cloud_review_api_key_env_name("mimo_prod")
     assert created["active_profile"] == "pengui_openai_response"
 
     cloned = create_cloud_review_provider_profile(
@@ -94,8 +110,9 @@ def test_create_clone_and_set_active_profile(tmp_path: Path) -> None:
         template_profile_id="pengui_openai_response",
         path=cfg_path,
     )
-    assert cloned["profiles"]["pengui_backup"]["base_url"] == "https://api.example.com"
-    assert cloned["profiles"]["pengui_backup"]["api_key_env"] == "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY"
+    cloned_profiles = _require_profiles(cloned["profiles"])
+    assert cloned_profiles["pengui_backup"]["base_url"] == "https://api.example.com"
+    assert cloned_profiles["pengui_backup"]["api_key_env"] == "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY"
 
     switched = set_active_cloud_review_provider_profile(
         profile_id="pengui_backup",
@@ -137,9 +154,10 @@ def test_delete_cloud_review_provider_profile_switches_active_and_keeps_one_rema
         profile_id="pengui_openai_response",
         path=cfg_path,
     )
+    deleted_profiles = _require_profiles(deleted["profiles"])
 
-    assert "pengui_openai_response" not in deleted["profiles"]
-    assert "mimo_anthropic_messages" in deleted["profiles"]
+    assert "pengui_openai_response" not in deleted_profiles
+    assert "mimo_anthropic_messages" in deleted_profiles
     assert deleted["active_profile"] == "mimo_anthropic_messages"
 
 
@@ -208,15 +226,19 @@ def test_cloud_review_provider_config_loads_legacy_inline_key_but_save_strips_it
 
     loaded = load_cloud_review_provider_config(path=cfg_path)
     summary = build_cloud_review_provider_config_summary(config=loaded)
-    assert loaded["profiles"]["pengui_openai_response"]["api_key"] == "sk-inline-legacy"
+    loaded_profiles = _require_profiles(loaded["profiles"])
+    summary_profiles = _require_profiles(summary["profiles"])
+    assert loaded_profiles["pengui_openai_response"]["api_key"] == "sk-inline-legacy"
     assert (
-        loaded["profiles"]["pengui_openai_response"]["api_key_env"]
+        loaded_profiles["pengui_openai_response"]["api_key_env"]
         == default_cloud_review_api_key_env_name("pengui_openai_response")
     )
-    assert summary["profiles"]["pengui_openai_response"]["api_key_source"] == "env_ref_missing"
-    assert summary["profiles"]["pengui_openai_response"]["api_key_masked"].startswith("sk-i")
-    assert summary["profiles"]["pengui_openai_response"]["api_key_masked"].endswith("gacy")
-    assert summary["profiles"]["pengui_openai_response"]["legacy_inline_secret_present"] is True
+    assert summary_profiles["pengui_openai_response"]["api_key_source"] == "env_ref_missing"
+    legacy_api_key_masked = summary_profiles["pengui_openai_response"]["api_key_masked"]
+    assert isinstance(legacy_api_key_masked, str)
+    assert legacy_api_key_masked.startswith("sk-i")
+    assert legacy_api_key_masked.endswith("gacy")
+    assert summary_profiles["pengui_openai_response"]["legacy_inline_secret_present"] is True
 
     saved = save_cloud_review_provider_config(
         active_profile="pengui_openai_response",
@@ -236,7 +258,7 @@ def test_cloud_review_provider_config_loads_legacy_inline_key_but_save_strips_it
         path=cfg_path,
     )
 
-    assert saved["profiles"]["pengui_openai_response"]["api_key"] == ""
+    assert _require_profiles(saved["profiles"])["pengui_openai_response"]["api_key"] == ""
     raw = cfg_path.read_text(encoding="utf-8")
     assert '"api_key":' not in raw
     assert '"api_key_env": "CLOUD_REVIEW_PENGUI_OPENAI_RESPONSE_API_KEY"' in raw

@@ -12,6 +12,25 @@ from __future__ import annotations
 from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
+
+
+def _require_mapping(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, str | int | float)
+    return float(value)
+
+
+def _require_text_values(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
 
 def _write_index_daily(path: Path, closes: list[float], *, start_day: str = "2026-01-01") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -75,13 +94,15 @@ def test_trading_policy_keeps_all_raw_buy_symbols_positive_under_normal_day_gros
         },
     )
 
-    strategy = ((diag.get("budgets") or {}).get("gross_exposure_cap_strategy") or {})
+    budgets = _require_mapping(diag["budgets"])
+    strategy = _require_mapping(budgets["gross_exposure_cap_strategy"])
     assert strategy.get("mode") == "proportional_buy_delta_compress"
     assert set(adjusted.keys()) == {"AAA", "BBB", "CCC"}
-    assert abs(sum(float((adjusted[sym] or {}).get("target_position") or 0.0) for sym in adjusted) - 0.5) < 1e-9
+    assert abs(sum(_require_float(_require_mapping(adjusted[sym])["target_position"]) for sym in adjusted) - 0.5) < 1e-9
     for sym in ("AAA", "BBB", "CCC"):
-        assert float((adjusted[sym] or {}).get("target_position") or 0.0) > 0.0
-        assert str((adjusted[sym] or {}).get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
+        adjusted_row = _require_mapping(adjusted[sym])
+        assert _require_float(adjusted_row["target_position"]) > 0.0
+        assert str(adjusted_row.get("override_reason") or "") == "trading_policy_target_gross_exposure_cap"
 
 
 def test_trading_policy_turnover_buy_budget_cap_is_diagnostics_only_and_keeps_raw_targets() -> None:
@@ -141,23 +162,26 @@ def test_trading_policy_turnover_buy_budget_cap_is_diagnostics_only_and_keeps_ra
         },
     )
 
-    turnover = ((diag.get("effects") or {}).get("turnover_estimated") or {})
-    capped_symbols = ((diag.get("effects") or {}).get("turnover_buy_budget_capped_symbols") or [])
+    effects = _require_mapping(diag["effects"])
+    turnover = _require_mapping(effects["turnover_estimated"])
+    capped_symbols = effects.get("turnover_buy_budget_capped_symbols") or []
 
     assert set(adjusted.keys()) == {"AAA", "BBB", "CCC"}
     assert capped_symbols == ["AAA", "BBB", "CCC"]
-    assert abs(float(turnover.get("buy_raw") or 0.0) - 0.60) < 1e-9
-    assert abs(float(turnover.get("buy") or 0.0) - 0.30) < 1e-9
-    boundary = ((diag.get("budgets") or {}).get("turnover_buy_budget_behavior_boundary") or {})
+    assert abs(_require_float(turnover["buy_raw"]) - 0.60) < 1e-9
+    assert abs(_require_float(turnover["buy"]) - 0.30) < 1e-9
+    boundary = _require_mapping(_require_mapping(diag["budgets"])["turnover_buy_budget_behavior_boundary"])
     assert boundary.get("status") == "diagnostic_only"
     assert boundary.get("used_for_behavior") is False
     for sym in ("AAA", "BBB", "CCC"):
-        assert abs(float((adjusted[sym] or {}).get("target_position") or 0.0) - 0.20) < 1e-9
-        assert str((adjusted[sym] or {}).get("override_reason") or "") == ""
+        adjusted_row = _require_mapping(adjusted[sym])
+        assert abs(_require_float(adjusted_row["target_position"]) - 0.20) < 1e-9
+        assert str(adjusted_row.get("override_reason") or "") == ""
 
 
 def test_position_sizing_formal_default_market_regime_mode_must_not_amplify_raw_target_from_shadow_candidate(
-    tmp_path, monkeypatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
     from zservices.trading.trading_plan_generation_service_modules import trading_plan_generation_service_position_sizing as m
@@ -188,15 +212,15 @@ def test_position_sizing_formal_default_market_regime_mode_must_not_amplify_raw_
         apply_mode_requested="enforce",
     )
 
-    formal_boundary = (diag.get("formal_boundary") or {})
-    row = ((diag.get("per_symbol") or {}).get("AAA") or {})
+    formal_boundary = _require_mapping(diag["formal_boundary"])
+    row = _require_mapping(_require_mapping(diag["per_symbol"])["AAA"])
     assert diag.get("mode_effective") == "market_regime_position_overlay_v1"
     assert formal_boundary.get("target_owner_effective") == "upstream_target_position"
     assert formal_boundary.get("behavior_scope_effective") == "cap_shrink_fail_closed_only"
     assert formal_boundary.get("no_amplify_above_baseline") is True
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.12) < 1e-9
-    assert abs(float(row.get("final_target_position") or 0.0) - 0.12) < 1e-9
-    assert "candidate_target_raise_retired_formal_behavior" not in (row.get("reasons") or [])
+    assert abs(_require_float(_require_mapping(out["AAA"])["target_position"]) - 0.12) < 1e-9
+    assert abs(_require_float(row["final_target_position"]) - 0.12) < 1e-9
+    assert "candidate_target_raise_retired_formal_behavior" not in _require_text_values(row["reasons"])
 
 
 def test_rebalance_scheduler_static_formal_path_only_changes_today_schedule_not_upstream_target_owner() -> None:
@@ -219,14 +243,14 @@ def test_rebalance_scheduler_static_formal_path_only_changes_today_schedule_not_
         max_trade_fraction_per_day=0.5,
     )
 
-    row = ((diag.get("per_symbol") or {}).get("AAA") or {})
+    row = _require_mapping(_require_mapping(diag["per_symbol"])["AAA"])
     assert diag.get("mode_effective") == "static_urgency_v1"
     assert diag.get("apply_mode_effective") == "enforce"
     assert row.get("target_position_source") == "upstream_final_target_position"
     assert row.get("local_urgency_source") == "static_urgency_v1_baseline"
-    assert abs(float(row.get("final_target_position") or 0.0) - 0.10) < 1e-9
-    assert abs(float(row.get("scheduled_target_today") or 0.0) - 0.04) < 1e-9
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.04) < 1e-9
+    assert abs(_require_float(row["final_target_position"]) - 0.10) < 1e-9
+    assert abs(_require_float(row["scheduled_target_today"]) - 0.04) < 1e-9
+    assert abs(_require_float(_require_mapping(out["AAA"])["target_position"]) - 0.04) < 1e-9
 
 
 def test_rebalance_scheduler_successor_enforce_must_only_change_today_schedule_not_final_target_owner() -> None:
@@ -264,12 +288,13 @@ def test_rebalance_scheduler_successor_enforce_must_only_change_today_schedule_n
         max_trade_fraction_per_day=0.5,
     )
 
-    row = ((diag.get("per_symbol") or {}).get("AAA") or {})
+    row = _require_mapping(_require_mapping(diag["per_symbol"])["AAA"])
     assert diag.get("status") == "success"
     assert diag.get("mode_effective") == "learning_intent_successor_v1"
     assert row.get("target_position_source") == "upstream_final_target_position"
-    assert abs(float(row.get("final_target_position") or 0.0) - 0.16) < 1e-9
-    assert abs(float(row.get("learning_intent_successor_target_position") or 0.0) - 0.28) < 1e-9
-    assert abs(float(row.get("scheduled_target_today") or 0.0) - 0.0512) < 1e-9
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - 0.0512) < 1e-9
-    assert abs(float((out.get("AAA") or {}).get("target_position") or 0.0) - float(row.get("final_target_position") or 0.0)) > 1e-9
+    assert abs(_require_float(row["final_target_position"]) - 0.16) < 1e-9
+    assert abs(_require_float(row["learning_intent_successor_target_position"]) - 0.28) < 1e-9
+    assert abs(_require_float(row["scheduled_target_today"]) - 0.0512) < 1e-9
+    adjusted_row = _require_mapping(out["AAA"])
+    assert abs(_require_float(adjusted_row["target_position"]) - 0.0512) < 1e-9
+    assert abs(_require_float(adjusted_row["target_position"]) - _require_float(row["final_target_position"])) > 1e-9

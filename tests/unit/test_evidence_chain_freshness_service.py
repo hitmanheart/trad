@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, get_type_hints
+from typing import get_type_hints
 
 import pytest
 
@@ -29,11 +29,31 @@ def _write_json(path: Path, payload: object) -> None:
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _asset_by_key(report: dict[str, Any], key: str) -> dict[str, Any]:
-    raw_assets = report.get("assets")
-    assets = raw_assets if isinstance(raw_assets, list) else []
-    for item in assets:
-        if isinstance(item, dict) and item.get("key") == key:
+def _require_object(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    assert all(isinstance(key, str) for key in value)
+    return {key: item for key, item in value.items() if isinstance(key, str)}
+
+
+def _require_object_rows(value: object) -> list[dict[str, object]]:
+    assert isinstance(value, list)
+    return [_require_object(item) for item in value]
+
+
+def _require_texts(value: object) -> list[str]:
+    assert isinstance(value, list)
+    assert all(isinstance(item, str) for item in value)
+    return [item for item in value if isinstance(item, str)]
+
+
+def _require_text(value: object) -> str:
+    assert isinstance(value, str)
+    return value
+
+
+def _asset_by_key(report: dict[str, object], key: str) -> dict[str, object]:
+    for item in _require_object_rows(report["assets"]):
+        if item.get("key") == key:
             return item
     raise AssertionError(f"asset missing: {key}")
 
@@ -119,8 +139,9 @@ def test_marks_required_evidence_stale_when_offline_eval_lags_latest_plan(tmp_pa
     assert report["status"] == "stale_required_evidence"
     assert report["latest_plan_window_end"] == "2026-04-23"
     assert _asset_by_key(report, "trading_plan_offline_eval")["status"] == "stale_vs_latest_plan"
-    assert report["summary"]["next_refresh_action"]["action"] == "refresh_trading_plan_offline_eval"
-    assert "trading_plan_offline_eval_stale_vs_latest_plan" in report["summary"]["required_blockers"]
+    summary = _require_object(report["summary"])
+    assert _require_object(summary["next_refresh_action"])["action"] == "refresh_trading_plan_offline_eval"
+    assert "trading_plan_offline_eval_stale_vs_latest_plan" in _require_texts(summary["required_blockers"])
 
 
 def test_reports_ok_when_required_evidence_matches_latest_plan(tmp_path: Path) -> None:
@@ -135,8 +156,9 @@ def test_reports_ok_when_required_evidence_matches_latest_plan(tmp_path: Path) -
     )
 
     assert report["status"] == "ok"
-    assert report["summary"]["required_blockers"] == []
-    assert report["summary"]["next_refresh_action"]["action"] == "no_action"
+    summary = _require_object(report["summary"])
+    assert _require_texts(summary["required_blockers"]) == []
+    assert _require_object(summary["next_refresh_action"])["action"] == "no_action"
 
 
 def test_latest_plan_date_accepts_final_only_current_formal_plan(tmp_path: Path) -> None:
@@ -153,7 +175,7 @@ def test_latest_plan_date_accepts_final_only_current_formal_plan(tmp_path: Path)
     assert report["status"] == "ok"
     assert report["latest_plan_window_end"] == "2026-04-23"
     latest_plan_asset = _asset_by_key(report, "latest_trading_plan")
-    assert latest_plan_asset["snapshot_path"].endswith("/trading_plan_final.json")
+    assert _require_text(latest_plan_asset["snapshot_path"]).endswith("/trading_plan_final.json")
 
 
 def test_default_write_goes_to_runtime_data_test_without_formal_latest(
@@ -168,7 +190,7 @@ def test_default_write_goes_to_runtime_data_test_without_formal_latest(
 
     test_last = Path("runtime_data/test/evaluation/evidence_chain_freshness_last.json")
     formal_last = Path("runtime_data/evidence_chain_freshness_last.json")
-    assert report["artifacts"]["last_path"] == test_last.as_posix()
+    assert _require_object(report["artifacts"])["last_path"] == test_last.as_posix()
     assert test_last.exists()
     assert not formal_last.exists()
 
@@ -205,9 +227,10 @@ def test_marks_latest_plan_stale_when_selector_registry_moved_after_plan(tmp_pat
     assert report["latest_stock_selector_registry_version_id"] == "selector_v2"
     assert _asset_by_key(report, "latest_trading_plan")["status"] == "stale_vs_registry"
     assert _asset_by_key(report, "latest_stock_selection")["status"] == "stale_vs_registry"
-    assert report["summary"]["next_refresh_action"]["action"] == "refresh_stock_selection_and_trading_plan"
-    assert report["summary"]["post_adopt_freshness_status"] == "post_adopt_refresh_required"
-    post_adopt = report["post_adopt_freshness"]
+    summary = _require_object(report["summary"])
+    assert _require_object(summary["next_refresh_action"])["action"] == "refresh_stock_selection_and_trading_plan"
+    assert summary["post_adopt_freshness_status"] == "post_adopt_refresh_required"
+    post_adopt = _require_object(report["post_adopt_freshness"])
     assert post_adopt["registry_current_version_id"] == "selector_v2"
     assert post_adopt["latest_plan_stock_selector_version_id"] == "selector_v1"
     assert post_adopt["latest_stock_selection_version_id"] == "selector_v1"
@@ -215,13 +238,16 @@ def test_marks_latest_plan_stale_when_selector_registry_moved_after_plan(tmp_pat
     assert post_adopt["stock_selection_matches_registry_current"] is False
     assert post_adopt["formal_refresh_performed"] is False
     assert post_adopt["formal_refresh_requires_confirmation"] is True
-    assert "refresh_stock_selection_history_with_registry_current_or_wait_next_trading_day" in post_adopt["required_actions"]
-    refresh_plan = post_adopt["refresh_plan"]
+    assert "refresh_stock_selection_history_with_registry_current_or_wait_next_trading_day" in _require_texts(
+        post_adopt["required_actions"]
+    )
+    refresh_plan = _require_object(post_adopt["refresh_plan"])
     assert refresh_plan["status"] == "not_executed"
-    assert "--dry-run" in refresh_plan["preflight_command"]
-    assert "--overwrite" in refresh_plan["formal_refresh_commands_require_confirmation"][0]
-    assert "--plan-mode force_regenerate" in refresh_plan["formal_refresh_commands_require_confirmation"][1]
-    assert "build_evidence_chain_freshness.py" in refresh_plan["validation_command"]
+    assert "--dry-run" in _require_text(refresh_plan["preflight_command"])
+    formal_refresh_commands = _require_texts(refresh_plan["formal_refresh_commands_require_confirmation"])
+    assert "--overwrite" in formal_refresh_commands[0]
+    assert "--plan-mode force_regenerate" in formal_refresh_commands[1]
+    assert "build_evidence_chain_freshness.py" in _require_text(refresh_plan["validation_command"])
 
 
 def test_post_adopt_freshness_aligned_when_plan_and_selection_match_registry(tmp_path: Path) -> None:
@@ -253,10 +279,10 @@ def test_post_adopt_freshness_aligned_when_plan_and_selection_match_registry(tmp
     )
 
     assert report["status"] == "ok"
-    post_adopt = report["post_adopt_freshness"]
+    post_adopt = _require_object(report["post_adopt_freshness"])
     assert post_adopt["status"] == "aligned_with_registry_current"
     assert post_adopt["plan_matches_registry_current"] is True
     assert post_adopt["stock_selection_matches_registry_current"] is True
-    assert post_adopt["required_actions"] == []
+    assert _require_texts(post_adopt["required_actions"]) == []
     assert post_adopt["formal_refresh_requires_confirmation"] is True
-    assert post_adopt["refresh_plan"]["status"] == "not_executed"
+    assert _require_object(post_adopt["refresh_plan"])["status"] == "not_executed"

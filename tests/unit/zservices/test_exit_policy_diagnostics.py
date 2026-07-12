@@ -8,7 +8,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import cast
+
+
+def _require_json_dict(value: object) -> dict[str, object]:
+    assert isinstance(value, dict)
+    return {str(key): item for key, item in value.items()}
+
+
+def _require_float(value: object) -> float:
+    assert isinstance(value, (int, float))
+    return float(value)
 
 
 def _write_calibration(path: Path) -> None:
@@ -96,7 +105,7 @@ def test_exit_policy_diagnostics_reads_calibration_and_bucketizes(tmp_path: Path
     assert isinstance(a, dict)
     assert a.get("bucket_id") == "[0.80,1.00]"
     assert a.get("n_samples_bucket") == 6
-    assert abs(float(cast(float, a.get("expected_net_return_mean"))) - 0.03) < 1e-12
+    assert abs(_require_float(a.get("expected_net_return_mean")) - 0.03) < 1e-12
     assert a.get("action_is_shadow_only") is True
 
     b = per.get("BBB.SZ")
@@ -147,5 +156,7 @@ def test_exit_policy_apply_enforce_when_ack_not_required(tmp_path: Path) -> None
     assert diag.get("status") == "success"
     assert isinstance(sig2, dict) and sig2
     # Cap-down only: must not increase.
-    assert float(sig2["AAA.SZ"]["target_position"]) <= 0.10
-    assert float(sig2["BBB.SZ"]["target_position"]) <= 0.08
+    aaa_signal = _require_json_dict(sig2["AAA.SZ"])
+    bbb_signal = _require_json_dict(sig2["BBB.SZ"])
+    assert _require_float(aaa_signal["target_position"]) <= 0.10
+    assert _require_float(bbb_signal["target_position"]) <= 0.08
