@@ -12,12 +12,16 @@ from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, resolve_mongo_uri
 
 RECOVERABLE_PERSISTENCE_EXCEPTIONS = (
-    PyMongoError,
     TypeError,
     ValueError,
     KeyError,
     AttributeError,
 )
+BACKEND_UNAVAILABLE_EXCEPTIONS = (PyMongoError, OSError)
+
+
+class EvolutionDatabaseUnavailableError(RuntimeError):
+    """MongoDB cannot currently serve Evolution API requests."""
 
 
 class MongoPersistenceAdapter:
@@ -33,6 +37,13 @@ class MongoPersistenceAdapter:
         self.client: MongoClient[dict[str, Any]] = MongoClient(mongo_uri)
         self.db = self.client[database_name]
         self.collection = self.db[collection_name]
+
+    def ping(self) -> None:
+        """Verify the MongoDB dependency without querying Evolution records."""
+        try:
+            self.client.admin.command("ping")
+        except BACKEND_UNAVAILABLE_EXCEPTIONS as exc:
+            raise EvolutionDatabaseUnavailableError("MongoDB unavailable") from exc
 
     def get_all_runs(self) -> list[EvolutionRun]:
         """获取进化运行记录,返回API格式数据"""
@@ -70,6 +81,8 @@ class MongoPersistenceAdapter:
                     )
                 )
             return api_runs
+        except BACKEND_UNAVAILABLE_EXCEPTIONS as exc:
+            raise EvolutionDatabaseUnavailableError("MongoDB unavailable") from exc
         except RECOVERABLE_PERSISTENCE_EXCEPTIONS:
             return []
 
@@ -91,6 +104,8 @@ class MongoPersistenceAdapter:
                     )
                 )
             return api_generations
+        except BACKEND_UNAVAILABLE_EXCEPTIONS as exc:
+            raise EvolutionDatabaseUnavailableError("MongoDB unavailable") from exc
         except RECOVERABLE_PERSISTENCE_EXCEPTIONS:
             return []
 
@@ -108,7 +123,11 @@ class MongoPersistenceAdapter:
                 fitness=float(strategy.get("fitness", 0.0)),
                 metrics=dict(strategy.get("metrics", {})),
             )
-        except (InvalidId, *RECOVERABLE_PERSISTENCE_EXCEPTIONS):
+        except InvalidId:
+            return None
+        except BACKEND_UNAVAILABLE_EXCEPTIONS as exc:
+            raise EvolutionDatabaseUnavailableError("MongoDB unavailable") from exc
+        except RECOVERABLE_PERSISTENCE_EXCEPTIONS:
             return None
 
     def close(self) -> None:
@@ -119,4 +138,4 @@ class MongoPersistenceAdapter:
 
 
 # 导出主要类和函数
-__all__ = ["MongoPersistenceAdapter"]
+__all__ = ["EvolutionDatabaseUnavailableError", "MongoPersistenceAdapter"]

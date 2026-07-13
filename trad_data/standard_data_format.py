@@ -10,7 +10,11 @@ logger = logging.getLogger(__name__)
 
 
 class StandardDataFormat:
-    """标准数据格式定义，字段来源于 StandardFieldsPool"""
+    """标准字段列表、数据标准化和 loader 最小 schema 校验的唯一实现。"""
+
+    # 尚无正式字段映射时，显式保持数据源字段不变。
+    DRAGON_TIGER_LIST: dict[str, str] = {}
+    ENHANCED_MONEY_FLOW: dict[str, str] = {}
 
     @staticmethod
     def get_stock_fields_mapping() -> list[str]:
@@ -39,21 +43,23 @@ class StandardDataFormat:
             标准化后的DataFrame，date作为普通列而非索引
 
         """
-        if df.empty:
+        if df is None or not isinstance(df, pd.DataFrame):
             return pd.DataFrame()
 
-        # 根据传入类型处理：映射 -> 重命名；列表 -> 仅筛列
-        if isinstance(field_spec, dict):
-            standardized_df = df.rename(columns=field_spec)
-        elif isinstance(field_spec, list):
-            standardized_df = df.copy()
-        else:
-            raise TypeError("field_spec must be a dict or a list.")
-
-        # 筛选出标准字段
-        all_standard_fields = StandardFieldsPool.get_all_fields().keys()
-        existing_fields = [col for col in all_standard_fields if col in standardized_df.columns]
-        standardized_df = standardized_df[existing_fields]
+        standardized_df = df.copy()
+        try:
+            if isinstance(field_spec, dict):
+                rename_map = {key: value for key, value in field_spec.items() if key in standardized_df.columns}
+                if rename_map:
+                    standardized_df = standardized_df.rename(columns=rename_map)
+            elif isinstance(field_spec, list):
+                cols_to_keep = [column for column in field_spec if column in standardized_df.columns]
+                if cols_to_keep:
+                    standardized_df = standardized_df.loc[:, cols_to_keep]
+            else:
+                raise TypeError("field_spec must be a dict or a list.")
+        except (TypeError, ValueError, KeyError) as error:
+            logger.warning("Standardize data failed: %s", error)
 
         # 转换日期列
         if "date" in standardized_df.columns:
@@ -79,7 +85,7 @@ class StandardDataFormat:
         return standardized_df
 
     @staticmethod
-    def validate_schema(df: pd.DataFrame, kind: str) -> bool:
+    def validate_standard_schema(df: pd.DataFrame, kind: str) -> bool:
         """轻量级的 schema 校验器
 
         Args:
@@ -90,43 +96,35 @@ class StandardDataFormat:
             是否通过校验
 
         """
-        if df.empty:
+        if df is None or not isinstance(df, pd.DataFrame) or df.empty:
             return False
 
-        # 检查字段集合是否是标准字段的子集
-        if kind == "stock":
-            expected_fields = set(StandardFieldsPool.get_stock_data_fields())
-        elif kind == "index":
-            expected_fields = set(StandardFieldsPool.get_index_data_fields())
-        elif kind == "financial":
-            expected_fields = set(StandardFieldsPool.get_financial_data_fields())
-        else:
-            return False
-
-        if not set(df.columns).issubset(expected_fields):
-            return False
-
-        # 检查关键列的数据类型
         if "date" in df.columns and not pd.api.types.is_datetime64_any_dtype(df["date"]):
             return False
-
-        if "symbol" in df.columns and df["symbol"].dtype != "object":
+        if "report_date" in df.columns and not pd.api.types.is_datetime64_any_dtype(df["report_date"]):
             return False
 
-        # 检查主键去重
-        if kind in ["stock", "index"]:
-            if "symbol" in df.columns and "date" in df.columns:
+        if "symbol" in df.columns and (
+            df["symbol"].dtype != object and not pd.api.types.is_string_dtype(df["symbol"])
+        ):
+            return False
+
+        try:
+            if kind in ("stock", "index") and {"symbol", "date"}.issubset(df.columns):
                 if df.duplicated(subset=["symbol", "date"]).any():
                     return False
-        elif kind == "financial":
-            if "symbol" in df.columns and "report_date" in df.columns:
+            if kind == "financial" and {"symbol", "report_date"}.issubset(df.columns):
                 if df.duplicated(subset=["symbol", "report_date"]).any():
                     return False
+        except (TypeError, ValueError, KeyError, AttributeError):
+            return False
 
-        # 检查排序（如果存在日期）
-        if "date" in df.columns:
-            if not df["date"].is_monotonic_increasing:
-                # allow for slight deviations or same-day data
+        date_col = "date" if "date" in df.columns else "report_date" if "report_date" in df.columns else None
+        if date_col is not None:
+            try:
+                if not df[date_col].is_monotonic_increasing:
+                    return False
+            except TypeError:
                 pass
 
         return True

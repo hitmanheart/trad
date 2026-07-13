@@ -9,17 +9,28 @@
 """
 
 import copy
-import json
 import logging
 import os
-import tempfile
 from collections.abc import Mapping
-from dataclasses import dataclass, field
 from os import PathLike
 from pathlib import Path
 from typing import IO
 
 from config.config_validator import validate_config_document
+from config.unified_env_override import apply_env_overrides, convert_env_value, set_nested_value
+from config.unified_loader import load_json_config, merge_additional_configs
+from config.unified_writeback import is_persistable_path, write_json_atomic
+from config.unified_schema import (
+    BacktestConfig,
+    DatabaseConfig,
+    DataSourceConfig,
+    RedisConfig,
+    RiskManagementConfig,
+    StrategyConfig,
+    SystemConfig,
+    TrainingConfig,
+    UnifiedConfig,
+)
 from share.exceptions.core_exceptions import ConfigurationError
 from share.utils.json_mapping import as_json_dict as _json_dict
 
@@ -78,190 +89,6 @@ def _str_list(value: object) -> list[str]:
     return [str(item) for item in value] if isinstance(value, list) else []
 
 
-@dataclass
-class DataSourceConfig:
-    """数据源配置"""
-
-    source_priority: dict[str, list[str]] = field(default_factory=dict)
-    tushare: JsonDict = field(default_factory=dict)
-    akshare: JsonDict = field(default_factory=dict)
-    baostock: JsonDict = field(default_factory=dict)
-
-
-@dataclass
-class DatabaseConfig:
-    """数据库配置"""
-
-    host: str = "localhost"
-    port: int = 27017
-    database: str = "trading_system"
-    enabled: bool = True
-    username: str | None = None
-    password: str | None = None
-
-
-@dataclass
-class RedisConfig:
-    """Redis配置"""
-
-    host: str = "localhost"
-    port: int = 6379
-    db: int = 0
-    enabled: bool = True
-    password: str | None = None
-
-
-@dataclass
-class StrategyConfig:
-    """策略配置"""
-
-    available: list[str] = field(default_factory=list)
-    default: str = "trader_opportunistic"
-    config_dir: str = "config/strategies"
-
-
-@dataclass
-class SystemConfig:
-    """系统配置"""
-
-    log_level: str = "INFO"
-    timezone: str = "Asia/Shanghai"
-    python_unbuffered: int = 1
-    random_seed: int = 42
-
-
-@dataclass
-class TrainingConfig:
-    """训练配置 - 支持统一参数结构"""
-
-    # 基础训练参数
-    epochs: int = 100
-    batch_size: int = 32
-    learning_rate: float = 0.001
-
-    # 评估参数
-    evaluation_episodes: int = 100
-    validation_split: float = 0.2
-
-    # 算法配置
-    algorithm: str = "ppo"
-
-    # 算法特定参数
-    algorithm_specific: JsonDict = field(
-        default_factory=lambda: {
-            "ppo": {
-                "rl_params": {
-                    "n_steps": 2048,
-                    "gamma": 0.99,
-                    "gae_lambda": 0.95,
-                    "clip_range": 0.2,
-                    "ent_coef": 0.01,
-                    "vf_coef": 0.5,
-                    "max_grad_norm": 0.5,
-                },
-            },
-            "supervised": {
-                "sl_params": {
-                    "optimizer": "adam",
-                    "loss_function": "mse",
-                    "weight_decay": 0.0001,
-                    "scheduler": "cosine",
-                },
-            },
-        }
-    )
-
-    # 参数转换配置
-    parameter_conversion: JsonDict = field(
-        default_factory=lambda: {
-            "enabled": True,
-            "validation": True,
-            "auto_mapping": True,
-            "strict_mode": False,
-        }
-    )
-
-    # 训练环境配置
-    environment: JsonDict = field(
-        default_factory=lambda: {
-            "parallel_envs": 1,
-            "seed": 42,
-            "deterministic": False,
-            "device": "auto",
-        }
-    )
-
-
-@dataclass
-class BacktestConfig:
-    """回测配置"""
-
-    default_duration: str = "3y"
-    max_workers: int = 4
-    initial_capital: float = 100000.0
-    # 成本口径（长期 SSOT）：
-    # - 佣金率由用户明确提供：万分之 1.2 = 0.00012
-    # - 滑点保留历史默认值（2bp = 0.0002），如需调整可在 config/config.json 覆盖
-    commission: float = 0.00012
-    slippage: float = 0.0002
-
-
-@dataclass
-class RiskManagementConfig:
-    """风险管理配置"""
-
-    # 说明（长期口径，避免 `名不副实` 与隐含默认值漂移）：
-    # - max_peak_drawdown: peak-to-current 最大回撤阈值（跨窗口/跨 episode 口径）
-    # - max_daily_drawdown: 日内最大回撤阈值（需要 intraday_peak_portfolio_value；缺失时不启用该硬线）
-    # - max_daily_loss: 日内亏损阈值（权益口径，含浮盈浮亏）
-    # - max_position_size: 单票最大目标仓位权重（0~1）
-    # - stop_loss_threshold: 单票止损阈值（亏损比例）
-    # - take_profit_threshold: 单票止盈阈值（盈利比例）
-    max_peak_drawdown: float = 0.1
-    max_daily_drawdown: float = 0.05
-    max_daily_loss: float = 0.05
-    # 集中风格基线（少票高权重）：0.4
-    # - 注意：该值是 SSOT 的 `默认基线`，不代表任何时刻都应该放满；
-    # - 运行时应由 MarketEnv/offline-eval 的 cap_factor（仅影响 exposure）做收缩/扩张；
-    # - drawdown 护栏不应随意缩放，避免在最需要刹车时失效。
-    max_position_size: float = 0.4
-    stop_loss_threshold: float = 0.06
-    take_profit_threshold: float = 0.15
-    max_consecutive_losses: int = 3
-
-
-@dataclass
-class UnifiedConfig:
-    """统一配置数据类"""
-
-    data_sources: DataSourceConfig = field(default_factory=DataSourceConfig)
-    mongodb: DatabaseConfig = field(default_factory=DatabaseConfig)
-    redis: RedisConfig = field(default_factory=RedisConfig)
-    strategies: StrategyConfig = field(default_factory=StrategyConfig)
-    system: SystemConfig = field(default_factory=SystemConfig)
-    training: TrainingConfig = field(default_factory=TrainingConfig)
-    backtest: BacktestConfig = field(default_factory=BacktestConfig)
-    risk_management: RiskManagementConfig = field(default_factory=RiskManagementConfig)
-
-    # 路径配置
-    model_save_path: str = "models"
-    data_cache_path: str = "cache"
-
-    # 其他配置
-    news_sources: JsonDict = field(default_factory=dict)
-    technical_indicators: JsonDict = field(default_factory=dict)
-    data_quality: JsonDict = field(default_factory=dict)
-    minute_data: JsonDict = field(default_factory=dict)
-    canary_config: JsonDict = field(default_factory=dict)
-    performance_db_config: JsonDict = field(default_factory=dict)
-    stock_pool: JsonDict = field(default_factory=dict)
-    fund_behavior: JsonDict = field(default_factory=dict)
-    data_download: JsonDict = field(default_factory=dict)
-    news_data_sources: JsonDict = field(default_factory=dict)
-    visualization: JsonDict = field(default_factory=dict)
-    evolution_enhancement: JsonDict = field(default_factory=dict)
-
-
 class UnifiedConfigManagerV2:
     """统一配置管理器 v2.0
 
@@ -302,41 +129,17 @@ class UnifiedConfigManagerV2:
             self._load_config()
         assert self._main_config_data is not None
 
-        for prefix in self._overlay_managed_prefixes:
-            if key_path == prefix or key_path.startswith(prefix + "."):
-                return False
-
-        root = key_path.split(".", 1)[0]
-        if root in self._main_config_data:
-            return True
-        # Allow writeback for keys that belong to the canonical default config shape,
-        # even if the current config.json is missing that subtree.
-        return root in self._get_default_config()
+        return is_persistable_path(
+            key_path,
+            main_config_data=self._main_config_data,
+            overlay_managed_prefixes=self._overlay_managed_prefixes,
+            default_config=self._get_default_config(),
+        )
 
     @staticmethod
     def _write_json_atomic(path: Path, data: Mapping[str, object]) -> None:
         """以原子方式写入 JSON（避免部分写入导致文件损坏）。"""
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_path: str | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                mode="w",
-                encoding="utf-8",
-                delete=False,
-                dir=str(path.parent),
-                prefix=f".{path.name}.tmp.",
-            ) as tmp:
-                tmp_path = tmp.name
-                json.dump(data, tmp, indent=2, ensure_ascii=False)
-                tmp.flush()
-                os.fsync(tmp.fileno())
-            os.replace(tmp_path, path)
-        finally:
-            if tmp_path and os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
+        write_json_atomic(path, data)
 
     def _load_config(self) -> None:
         """加载配置"""
@@ -374,175 +177,28 @@ class UnifiedConfigManagerV2:
         self._config = self._create_config_object(effective_config_data)
 
     def _load_json_config(self, config_path: Path) -> JsonDict:
-        """加载JSON配置文件"""
-        if not config_path.exists():
-            logger.warning("配置文件不存在，使用默认配置: %s", config_path)
-            return self._get_default_config()
-
-        try:
-            with open(config_path, encoding="utf-8") as f:
-                payload = json.load(f)
-            if isinstance(payload, dict):
-                return dict(payload)
-            logger.warning("配置文件根节点不是对象，使用默认配置: %s", config_path)
-            return self._get_default_config()
-        except (json.JSONDecodeError, OSError) as e:
-            logger.warning("读取配置文件失败，使用默认配置: %s (%s)", config_path, e)
-            return self._get_default_config()
+        """加载JSON配置文件。"""
+        return load_json_config(config_path, default_config=self._get_default_config, logger=logger)
 
     def _merge_additional_configs(self, config_data: JsonDict, config_dir: Path) -> None:
-        """合并其他配置文件"""
-        # 合并策略配置
-        strategies_yml = config_dir / "strategies.yml"
-        if strategies_yml.exists():
-            try:
-                import yaml
-
-                with open(strategies_yml, encoding="utf-8") as f:
-                    strategies_data = yaml.safe_load(f)
-                if strategies_data:
-                    strategies_config = _json_dict(config_data.get("strategies"))
-                    strategies_config["definitions"] = strategies_data
-                    config_data["strategies"] = strategies_config
-            except ImportError as e:
-                logger.warning("读取策略配置文件失败: %s", e)
-            except (OSError, yaml.YAMLError) as e:
-                logger.warning("读取策略配置文件失败: %s", e)
-
-        # 合并系统可视化配置
-        system_viz_config = config_dir / "system" / "visualization_config.yaml"
-        if system_viz_config.exists():
-            try:
-                import yaml
-
-                with open(system_viz_config, encoding="utf-8") as f:
-                    viz_data = yaml.safe_load(f)
-                if viz_data:
-                    config_data["visualization"] = viz_data
-            except ImportError as e:
-                logger.warning("读取可视化配置文件失败: %s", e)
-            except (OSError, yaml.YAMLError) as e:
-                logger.warning("读取可视化配置文件失败: %s", e)
-
-        # 合并进化增强配置
-        evolution_enhancement_config = config_dir / "system" / "evolution_enhancement_config.yaml"
-        if evolution_enhancement_config.exists():
-            try:
-                import yaml
-
-                with open(evolution_enhancement_config, encoding="utf-8") as f:
-                    evolution_data = yaml.safe_load(f)
-                if evolution_data:
-                    config_data["evolution_enhancement"] = evolution_data["evolution_enhancement"]
-            except ImportError as e:
-                logger.warning("读取进化增强配置文件失败: %s", e)
-            except (OSError, KeyError, yaml.YAMLError) as e:
-                logger.warning("读取进化增强配置文件失败: %s", e)
-
-        # 合并策略目录下的配置
-        strategies_dir = config_dir / "strategies"
-        if strategies_dir.exists():
-            strategy_configs = {}
-            for config_file in strategies_dir.glob("*.json"):
-                strategy_name = config_file.stem
-                strategy_data = self._load_json_config(config_file)
-                if strategy_data:
-                    strategy_configs[strategy_name] = strategy_data
-            if strategy_configs:
-                strategies_config = _json_dict(config_data.get("strategies"))
-                strategies_config["configs"] = strategy_configs
-                config_data["strategies"] = strategies_config
-
-        # NOTE (legacy cleanup): `config/strategies/moe_config.json` has been removed.
-
+        """合并其他配置文件。"""
+        merge_additional_configs(
+            config_data,
+            config_dir=config_dir,
+            load_json=self._load_json_config,
+            logger=logger,
+        )
     def _apply_env_overrides(self, config_data: JsonDict) -> None:
         """应用环境变量覆盖"""
-        legacy_env_keys = (
-            # Mongo (legacy host/port/db style; removed)
-            "MONGO_HOST",
-            "MONGO_PORT",
-            "MONGO_DATABASE",
-            "MONGO_DB",
-            "MONGO_USERNAME",
-            "MONGO_PASSWORD",
-            # Redis (legacy; removed)
-            "REDIS_HOST",
-            "REDIS_PORT",
-            "REDIS_DB",
-            "REDIS_PASSWORD",
-            # Historical intermediate key (removed)
-            "TRAD_DB_HOST",
-        )
-        legacy_present = [k for k in legacy_env_keys if os.getenv(k) is not None]
-        if legacy_present:
-            legacy_sorted = ", ".join(sorted(legacy_present))
-            raise ConfigurationError(
-                "Legacy env vars are no longer supported in this repo. "
-                f"Found: {legacy_sorted}. "
-                "Please migrate to: TRAD_MONGO_URI, TRAD_MONGO_DB_NAME, "
-                "TRAD_REDIS_HOST, TRAD_REDIS_PORT, TRAD_REDIS_DB."
-            )
-
-        env_mappings = {
-            # 数据源配置
-            "TUSHARE_RATE_LIMIT": "data_sources.tushare.rate_limit",
-            # 数据库配置
-            # 兼容：TRAD_* 为本项目约定环境变量；MONGO_*/REDIS_* 为历史键
-            # NOTE: Mongo connection settings SSOT is env-only (TRAD_MONGO_URI/TRAD_MONGO_DB_NAME)
-            # and resolved via zinfra.config.mongo_settings (not via unified_config_v2).
-            # NOTE: Legacy MONGO_* / REDIS_* env keys are removed in this repo (fail-fast).
-            # Redis配置
-            "TRAD_REDIS_HOST": "redis.host",
-            "TRAD_REDIS_PORT": "redis.port",
-            "TRAD_REDIS_DB": "redis.db",
-            # 系统配置
-            "LOG_LEVEL": "system.log_level",
-            "TZ": "system.timezone",
-            "PYTHONUNBUFFERED": "system.python_unbuffered",
-            # 训练配置
-            "TRAINING_EPOCHS": "training.epochs",
-            "BATCH_SIZE": "training.batch_size",
-            "LEARNING_RATE": "training.learning_rate",
-            # 路径配置
-            "MODEL_SAVE_PATH": "model_save_path",
-            "DATA_CACHE_PATH": "data_cache_path",
-        }
-
-        for env_key, config_path in env_mappings.items():
-            env_value = os.getenv(env_key)
-            if env_value is not None:
-                if env_key in {"TRAD_REDIS_HOST", "TRAD_REDIS_PORT", "TRAD_REDIS_DB"} and env_value.strip() == "":
-                    raise ValueError(f"{env_key} must not be empty")
-                self._set_nested_value(config_data, config_path, self._convert_env_value(env_value))
+        apply_env_overrides(config_data)
 
     def _set_nested_value(self, data: JsonDict, path: str, value: object) -> None:
         """设置嵌套字典值"""
-        keys = path.split(".")
-        current = data
-        for key in keys[:-1]:
-            child = current.get(key)
-            if not isinstance(child, dict):
-                child = {}
-                current[key] = child
-            current = child
-        current[keys[-1]] = value
+        set_nested_value(data, path, value)
 
     def _convert_env_value(self, value: str) -> str | int | float | bool:
         """转换环境变量值类型"""
-        # 尝试转换为数字
-        try:
-            if "." in value:
-                return float(value)
-            return int(value)
-        except ValueError:
-            pass
-
-        # 尝试转换为布尔值
-        if value.lower() in ("true", "false"):
-            return value.lower() == "true"
-
-        # 返回字符串
-        return value
+        return convert_env_value(value)
 
     def _create_config_object(self, config_data: Mapping[str, object]) -> UnifiedConfig:
         """创建配置对象"""

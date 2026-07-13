@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Protocol
 import pandas as pd
 import tushare as ts
 
-from trad_data.data_interface import StandardDataFormat
+from trad_data.standard_data_format import StandardDataFormat
 from zinfra.logging.log_config import get_logger
 
 try:

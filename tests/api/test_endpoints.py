@@ -7,8 +7,11 @@ import ast
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+import pytest
 from fastapi.testclient import TestClient
+from pymongo.errors import ServerSelectionTimeoutError
 
+from zapi.adapters.mongo_persistence import EvolutionDatabaseUnavailableError, MongoPersistenceAdapter
 from zapi.endpoints import evolution
 from zapi.main import app
 from zinfra.di.bootstrap import reset_container
@@ -38,6 +41,24 @@ def _reset_and_register_evolution_api_dependencies() -> None:
     """测试隔离：重置 DI 后恢复 evolution API 依赖注册。"""
     reset_container()
     evolution.register_evolution_api_dependencies(Container.get_instance())
+
+
+def test_mongo_adapter_maps_ping_failure_to_backend_unavailable() -> None:
+    adapter = MongoPersistenceAdapter.__new__(MongoPersistenceAdapter)
+    adapter.client = Mock()
+    adapter.client.admin.command.side_effect = ServerSelectionTimeoutError("MongoDB unavailable")
+
+    with pytest.raises(EvolutionDatabaseUnavailableError):
+        adapter.ping()
+
+
+def test_mongo_adapter_maps_query_failure_to_backend_unavailable() -> None:
+    adapter = MongoPersistenceAdapter.__new__(MongoPersistenceAdapter)
+    adapter.collection = Mock()
+    adapter.collection.aggregate.side_effect = ServerSelectionTimeoutError("MongoDB unavailable")
+
+    with pytest.raises(EvolutionDatabaseUnavailableError):
+        adapter.get_all_runs()
 
 
 class TestAPIEndpoints:
@@ -148,6 +169,29 @@ class TestAPIEndpoints:
         assert response.status_code == 200
         assert response.json() == {"message": "Welcome to the Trading System API"}
 
+    def test_liveness_health_does_not_require_database(self) -> None:
+        response = self.client.get("/health")
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "ok", "version": "1.0.0"}
+
+    @patch("zapi.endpoints.evolution.get_db_adapter")
+    def test_readiness_reports_mongodb_ready(self, mock_get_db: Mock) -> None:
+        response = self.client.get("/readyz")
+
+        assert response.status_code == 200
+        assert response.json() == {"status": "ready", "dependency": "mongodb"}
+        mock_get_db.return_value.ping.assert_called_once_with()
+
+    @patch("zapi.endpoints.evolution.get_db_adapter")
+    def test_readiness_reports_mongodb_unavailable(self, mock_get_db: Mock) -> None:
+        mock_get_db.return_value.ping.side_effect = EvolutionDatabaseUnavailableError("MongoDB unavailable")
+
+        response = self.client.get("/readyz")
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Evolution database unavailable"
+
     def test_db_adapter_singleton(self) -> None:
         """Test endpoint dependency resolves a stable adapter instance via DI."""
         from zapi.endpoints.evolution import get_db_adapter
@@ -183,6 +227,15 @@ class TestAPIErrorHandling:
 
         # 使用 global exception handler 返回 HTTP 500，而不是让 TestClient 直接抛异常。
         assert response.status_code == 500
+
+    @patch("zapi.endpoints.evolution.get_db_adapter")
+    def test_mongodb_unavailable_is_not_reported_as_not_found(self, mock_get_db: Mock) -> None:
+        mock_get_db.return_value.get_all_runs.side_effect = EvolutionDatabaseUnavailableError("MongoDB unavailable")
+
+        response = self.client.get("/api/v1/runs")
+
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Evolution database unavailable"
 
     @patch("zapi.endpoints.evolution.get_db_adapter")
     def test_invalid_run_id_format(self, mock_get_db: Mock) -> None:

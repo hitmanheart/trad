@@ -718,6 +718,12 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
 - 对外 JSON / 文件字段仍使用 UTC ISO8601；既有要求 `Z` 后缀的字段必须继续输出 `Z`，不得写成 `+00:00Z`。
 - 比较旧的 naive 时间戳时，兼容读取可显式按 UTC 解释一次；新写入、默认工厂和跨模块契约不得再产生 naive UTC。该规则不改变业务日期、交易日或本地市场时区口径。
 
+### 标准市场数据格式契约（2026-07-13）
+
+- `trad_data.standard_data_format.StandardDataFormat` 是标准字段列表、数据标准化与最小 schema 校验的唯一实现；`trad_data.data_interface` 只保留接口与重导出，不得再定义同名类。
+- `StandardFieldsPool` 是 stock/index/financial 标准字段列表的唯一来源。字段列表用于声明和显式筛选；数据源 loader 的标准化与最小校验不得因为该列表静默删除映射后仍可用的原始列。
+- `validate_standard_schema()` 只负责当前 loader 所需的非空、日期/符号类型、主键去重与日期排序检查。龙虎榜和增强资金流在未定义正式字段映射前保持显式空映射，即恒等标准化，不得猜测字段名。
+
 - 交易计划生成（Trading Plan）
   - canonical：`zservices/trading/trading_plan_generation_service.py`
   - 禁止：`zservices/*` 反向依赖 `scripts/*`（若存在，必须迁移为 canonical 入口）

@@ -250,3 +250,27 @@
 - 两条加载链必须使用同一校验：兼容 `config.config_utils.load_config()` 通过 `ConfigValidator.validate_all_configs()` 调用；正式 `UnifiedConfigManagerV2` 在 overlay 与环境变量覆盖完成后直接调用纯校验函数。
 - 本校验刻意允许最小生成配置，避免把配置重构升级为一次全局 schema 迁移；未来新增关键字段时，先在这里补局部契约和拒绝测试，再扩展消费者。
 - 验收：正式配置可通过，错误段类型或端口必须 fail-fast；测试入口为 `tests/unit/config/test_formal_config_validation.py`。
+
+## 14）内部拆责第一刀：环境变量覆盖
+
+- `config/unified_env_override.py` 只承接 legacy 环境变量拒绝、正式环境变量映射、嵌套赋值和标量转换；不读取文件、不持有缓存、不写回配置。
+- `UnifiedConfigManagerV2` 保留 `_apply_env_overrides`、`_set_nested_value`、`_convert_env_value` 作为兼容薄委托，所有公开 import 与正式配置语义保持不变。
+- 本阶段不拆 schema、overlay merge、writeback、默认值或专项配置访问，避免把内部整理扩大为正式配置迁移。
+
+## 15）内部拆责第二刀：schema
+
+- `config/unified_schema.py` 只承接 `UnifiedConfig` 及其子 dataclass 默认值；不得读取环境变量、文件或运行时状态。
+- `config.unified_config_v2` 继续重导出相同 schema 类，`config/__init__.py` 和既有调用方无需改 import。
+- schema 迁移必须验证类身份、默认值和正式加载后的类型，禁止借此调整风险、训练、回测或数据库默认值。
+
+## 16）内部拆责第三刀：loader 与 overlay
+
+- `config/unified_loader.py` 只承接 JSON 读取回退、策略 YAML、可视化 YAML、进化增强 YAML 和策略目录 JSON 的合并。
+- `UnifiedConfigManagerV2` 保留 `_load_json_config` 与 `_merge_additional_configs` 薄委托，并继续负责主配置、环境覆盖、校验和 typed config 的既有顺序。
+- overlay 所有权、异常回退与路径不变；不得让 loader 写回任何配置文件。
+
+## 17）内部拆责第四刀：writeback
+
+- `config/unified_writeback.py` 只承接主 SSOT 键可持久化判定和原子 JSON 写入；不得读取 overlay 或修改有效配置。
+- `UnifiedConfigManagerV2` 继续持有 dirty path、overlay fail-fast 与 `save_config` / `save_main_config` 的公开兼容语义。
+- writeback 只能写主 `config.json`，不得将 merged overlay、环境覆盖或运行时有效配置写回磁盘。

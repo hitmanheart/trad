@@ -4,7 +4,7 @@ import sys
 import baostock as bs
 import pandas as pd
 
-from trad_data.data_interface import StandardDataFormat
+from trad_data.standard_data_format import StandardDataFormat
 
 # 导入新的基础数据加载器
 from zinfra.base import BaseDataLoader

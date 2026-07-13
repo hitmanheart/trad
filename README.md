@@ -46,6 +46,7 @@
   - 文档口径（按用途分层）：
     - 工作规范（跨项目通用）：`DESIGN.md`
     - 项目级契约/SSOT 索引（项目特定）：`docs/architecture/PROJECT_CONTRACTS.md`
+    - 本机 Evolution API 访问、健康与后端故障语义：`docs/architecture/API_RUNTIME_GOVERNANCE.md`
     - 密钥治理契约与登记清单（项目特定）：`docs/architecture/SECRET_GOVERNANCE.md`
     - 配置治理、缓存治理与配置清单（项目特定）：`docs/architecture/CONFIG_GOVERNANCE.md`
     - 交易计划配置治理（项目特定）：`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`

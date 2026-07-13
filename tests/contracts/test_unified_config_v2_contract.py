@@ -14,6 +14,7 @@ current definitions.
 import importlib
 
 import config.unified_config_v2 as m
+import config.unified_schema as schema
 
 
 class TestUnifiedConfigManagerV2Contract:
@@ -24,6 +25,17 @@ class TestUnifiedConfigManagerV2Contract:
         mod = importlib.import_module("config.unified_config_v2")
         assert hasattr(mod, "UnifiedConfigManagerV2")
         assert hasattr(mod, "_unified_config_manager")
+
+    def test_public_schema_names_reexport_canonical_classes(self) -> None:
+        assert m.UnifiedConfig is schema.UnifiedConfig
+        assert m.DataSourceConfig is schema.DataSourceConfig
+        assert m.DatabaseConfig is schema.DatabaseConfig
+        assert m.RedisConfig is schema.RedisConfig
+        assert m.StrategyConfig is schema.StrategyConfig
+        assert m.SystemConfig is schema.SystemConfig
+        assert m.TrainingConfig is schema.TrainingConfig
+        assert m.BacktestConfig is schema.BacktestConfig
+        assert m.RiskManagementConfig is schema.RiskManagementConfig
 
     def test_singleton_pattern(self) -> None:
         """Test singleton pattern"""

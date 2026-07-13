@@ -5,7 +5,10 @@ from typing import Annotated, cast
 from fastapi import APIRouter, Depends, HTTPException
 from pymongo.errors import PyMongoError
 
-from zapi.adapters.mongo_persistence import MongoPersistenceAdapter as _MongoPersistenceAdapter
+from zapi.adapters.mongo_persistence import (
+    EvolutionDatabaseUnavailableError,
+    MongoPersistenceAdapter as _MongoPersistenceAdapter,
+)
 from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 from zinfra.di.bootstrap import get_container
 from zinfra.di.container import Container, DependencyResolutionError, LifecycleScope
@@ -69,6 +72,10 @@ def get_db() -> EvolutionDatabaseAdapter:
 DbDependency = Annotated["EvolutionDatabaseAdapter", Depends(get_db)]
 
 
+def _database_unavailable_response() -> HTTPException:
+    return HTTPException(status_code=503, detail="Evolution database unavailable")
+
+
 @router.get("/", response_model=dict)
 def root() -> dict[str, str]:
     """Root endpoint for API health check."""
@@ -78,7 +85,10 @@ def root() -> dict[str, str]:
 @router.get("/runs", response_model=list[EvolutionRun])
 def get_all_runs(db: DbDependency) -> list[EvolutionRun]:
     """Get list of all evolution runs."""
-    runs = db.get_all_runs()
+    try:
+        runs = db.get_all_runs()
+    except EvolutionDatabaseUnavailableError as exc:
+        raise _database_unavailable_response() from exc
     if not runs:
         raise HTTPException(status_code=404, detail="No evolution runs found")
     return [EvolutionRun.model_validate(run) for run in runs]
@@ -87,7 +97,10 @@ def get_all_runs(db: DbDependency) -> list[EvolutionRun]:
 @router.get("/runs/{run_id}/generations", response_model=list[Generation])
 def get_generations_for_run(run_id: str, db: DbDependency) -> list[Generation]:
     """Get all generations for a specific evolution run."""
-    generations = db.get_generations_by_run_id(run_id)
+    try:
+        generations = db.get_generations_by_run_id(run_id)
+    except EvolutionDatabaseUnavailableError as exc:
+        raise _database_unavailable_response() from exc
     if not generations:
         raise HTTPException(status_code=404, detail=f"No generations found for run_id {run_id}")
     return [Generation.model_validate(generation) for generation in generations]
@@ -96,7 +109,10 @@ def get_generations_for_run(run_id: str, db: DbDependency) -> list[Generation]:
 @router.get("/generations/{generation_id}/best_strategy", response_model=Strategy)
 def get_best_strategy_for_generation(generation_id: str, db: DbDependency) -> Strategy:
     """Get the best strategy for a specific generation."""
-    strategy = db.get_best_strategy_by_generation_id(generation_id)
+    try:
+        strategy = db.get_best_strategy_by_generation_id(generation_id)
+    except EvolutionDatabaseUnavailableError as exc:
+        raise _database_unavailable_response() from exc
     if not strategy:
         raise HTTPException(
             status_code=404,
