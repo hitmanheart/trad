@@ -7,6 +7,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS,
 )
+from tools.rl_training_schedule_audit_helpers import _latest_snapshot_trade_date_ymd_from_receipts
 from tools.run_rl_training_from_schedule import (
     _apply_style_divergence_manifest_metadata,
     _build_active_task_payload_from_parallel_event,
@@ -16,6 +17,7 @@ from tools.run_rl_training_from_schedule import (
     _build_curriculum_window_design_preflight,
     _build_parallel_child_command,
     _build_prewarm_trader_symbol_inputs,
+    _build_research_action_space_override_block,
     _build_reward_candidate_pack_summary,
     _build_stock_selection_quality_quickcheck,
     _build_style_divergence_report,
@@ -52,6 +54,7 @@ def _build_args(**overrides: object) -> Namespace:
         "force_disable_fundamental": False,
         "observation_profile": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
         "observation_schema_version": "",
+        "research_action_space_family": "",
         "allow_diagnostic_schedule": False,
         "smoke_eval_episodes": 1,
         "smoke_stage1_timesteps": 512,
@@ -124,6 +127,37 @@ def test_build_parallel_child_command_propagates_explicit_pool_limits() -> None:
     assert out[out.index("--max-fine-symbols") + 1] == "48"
 
 
+def test_build_parallel_child_command_propagates_research_action_space_family() -> None:
+    args = _build_args(research_action_space_family="bucketed_target_position")
+
+    out = _build_parallel_child_command(
+        args=args,
+        sched_path=Path("runtime_data/tmp/diagnostic_schedule.json"),
+        as_of_date="2026-07-10",
+        mode="smoke",
+    )
+
+    assert out[out.index("--research-action-space-family") + 1] == "bucketed_target_position"
+
+
+def test_research_action_space_override_allows_explicit_formal_research() -> None:
+    out = _build_research_action_space_override_block(
+        args=_build_args(mode="formal", research_action_space_family="bucketed_target_position"),
+        sched={"__schedule_meta__": {}},
+    )
+
+    assert out is None
+
+
+def test_research_action_space_override_allows_diagnostic_formal_schedule() -> None:
+    out = _build_research_action_space_override_block(
+        args=_build_args(mode="formal", research_action_space_family="bucketed_target_position"),
+        sched={"__schedule_meta__": {"diagnostic_only": True}},
+    )
+
+    assert out is None
+
+
 def test_build_trader_plan_context_smoke_clamps_to_small_budgets() -> None:
     args = _build_args()
     cfg = {
@@ -171,6 +205,29 @@ def test_build_trader_plan_context_records_explicit_formal_pool_limits() -> None
     assert meta["max_fine_symbols"] == 48
     assert meta["max_broad_symbols_source"] == "cli_explicit_override"
     assert planned["meta"]["max_fine_symbols_source"] == "cli_explicit_override"
+
+
+def test_build_trader_plan_context_records_research_action_space_override() -> None:
+    args = _build_args(research_action_space_family="bucketed_target_position")
+    cfg = {"action_space_family": "continuous_target_position"}
+
+    meta, planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch_bucketed_research",
+        as_of_date="2026-07-10",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["action_space_family"] == "bucketed_target_position"
+    assert meta["action_space_family_source"] == "cli_research_override"
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["registry_write_enabled"] is False
+    assert meta["disable_incumbent_continue"] is True
+    assert planned["meta"]["action_space_family_source"] == "cli_research_override"
 
 
 def test_build_reward_candidate_pack_summary_marks_formalized_pack_as_formal_default() -> None:
@@ -2196,6 +2253,31 @@ def test_resolve_batch_input_context_uses_latest_stock_selection_when_receipt_mi
     assert out["as_of_date"] == "2026-07-02"
     assert out["auto_stock_selection_as_of_date"] == "2026-07-02"
     assert captured["as_of_date"] == "2026-07-02"
+
+
+def test_latest_snapshot_trade_date_ignores_unit_test_receipt(tmp_path) -> None:
+    receipts_dir = tmp_path / "runtime_data" / "tmp" / "run_receipts"
+    receipts_dir.mkdir(parents=True)
+    actual_receipt = receipts_dir / "20260710T010000Z__trad_data_unified_snapshot_refresh__x__finish__actual.json"
+    actual_receipt.write_text(
+        json.dumps({"payload": {"latest_stock_daily_ymd": "20260710", "refresh_reason": "scheduled_refresh"}}),
+        encoding="utf-8",
+    )
+    test_receipt = receipts_dir / "20260712T010000Z__trad_data_unified_snapshot_refresh__x__finish__test.json"
+    test_receipt.write_text(
+        json.dumps(
+            {
+                "payload": {
+                    "latest_stock_daily_ymd": "20260323",
+                    "refresh_reason": "unit_test_refresh",
+                    "source": "/tmp/pytest-of-root/test_snapshot",
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert _latest_snapshot_trade_date_ymd_from_receipts(receipts_dir=receipts_dir) == "20260710"
 
 
 def test_main_serial_parent_publishes_repeat_level_active_task_updates(monkeypatch, tmp_path, capsys) -> None:

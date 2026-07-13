@@ -67,6 +67,25 @@ def test_task_state_service_initializes_compatibility_aliases(tmp_path: Path) ->
     assert host.pending_workflow_tasks == {}
 
 
+def test_task_state_service_reads_completed_task_from_task_map(tmp_path: Path) -> None:
+    host = _Host(tmp_path)
+    service = _service(host)
+    service.initialize_state()
+    task = DataUpdateTask(
+        task_id="completed-task",
+        task_type=DataUpdateTaskType.TRADER_PLAN_EXPORT,
+        priority=TaskPriority.LOW,
+        metadata={"workflow_id": "wf-1"},
+    )
+    host.completed_tasks[task.task_id] = task
+
+    result = service.get_task_status(task.task_id)
+
+    assert result is not None
+    assert result["task_id"] == task.task_id
+    assert result["metadata"] == {"workflow_id": "wf-1"}
+
+
 def test_task_state_service_create_task_enqueues_and_persists_history(tmp_path: Path) -> None:
     host = _Host(tmp_path)
     service = _service(host)

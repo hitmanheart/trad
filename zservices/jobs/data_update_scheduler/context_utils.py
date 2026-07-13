@@ -1,12 +1,15 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Protocol
 
 
 class CompletedTaskLike(Protocol):
-    task_type: object
-    metadata: dict[str, object]
+    @property
+    def task_type(self) -> object: ...
+
+    @property
+    def metadata(self) -> dict[str, object]: ...
 
 
 def dedup_keep_order(items: Iterable[str]) -> list[str]:
@@ -21,7 +24,7 @@ def dedup_keep_order(items: Iterable[str]) -> list[str]:
 
 
 def find_completed_task_metadata(
-    completed_tasks: dict[object, CompletedTaskLike],
+    completed_tasks: Mapping[str, CompletedTaskLike],
     *,
     workflow_id: str,
     task_type: object,

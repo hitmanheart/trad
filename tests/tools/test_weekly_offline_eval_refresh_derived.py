@@ -10,7 +10,11 @@
 from __future__ import annotations
 
 import sys
+from contextlib import nullcontext
+from pathlib import Path
 
+import zinfra.utils.offline_mode as offline_mode
+import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
 import zservices.preflight.readout.index_service as weekly_readout_service
 import zservices.trading.promotion_evidence_service as promotion_service
 import zservices.trading.score_return_calibration_service as score_calibration_service
@@ -69,8 +73,6 @@ def test_backfill_refresh_derived_excludes_retired_posterior_and_market_env_poli
 
 
 def test_replay_weekly_offline_eval_uses_formal_current_evidence_mode_by_default(monkeypatch) -> None:
-    from pathlib import Path
-
     calls: list[dict[str, object]] = []
 
     monkeypatch.setattr(replay_tool, "_list_plan_days", lambda **kwargs: [replay_tool.date(2026, 3, 6)])
@@ -106,3 +108,23 @@ def test_replay_weekly_offline_eval_uses_formal_current_evidence_mode_by_default
     assert rc == 0
     assert len(calls) == 1
     assert calls[0]["evidence_mode"] == "replay_weekly"
+
+
+def test_replay_weekly_offline_eval_calendar_contract_uses_string_dates(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(offline_mode, "enforce_offline_env", lambda **_kwargs: nullcontext())
+    monkeypatch.setattr(
+        coverage_readiness_service,
+        "ensure_coverage_readiness",
+        lambda **_kwargs: ["2026-03-06", "2026-03-09"],
+    )
+
+    weeks = replay_tool._iter_iso_weeks_with_trading_days(
+        replay_tool.date(2026, 3, 1),
+        replay_tool.date(2026, 3, 10),
+    )
+
+    assert weeks == [(2026, 10), (2026, 11)]

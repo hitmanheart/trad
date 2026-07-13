@@ -1654,6 +1654,17 @@ def _latest_snapshot_trade_date_ymd_from_receipts(*, receipts_dir: Path) -> str 
             payload = obj.get("payload") if isinstance(obj, dict) else None
             if not isinstance(payload, dict):
                 continue
+            receipt_source_values = (
+                payload.get("refresh_reason"),
+                payload.get("source"),
+                payload.get("dest"),
+            )
+            if any(
+                marker in str(value or "").strip().lower()
+                for value in receipt_source_values
+                for marker in ("unit_test", "pytest")
+            ):
+                continue
             ymd = payload.get("latest_stock_daily_ymd")
             if isinstance(ymd, int):
                 return f"{ymd:08d}"

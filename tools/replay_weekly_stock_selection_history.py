@@ -23,6 +23,12 @@ from pathlib import Path
 from typing import Any
 
 
+def _require_trading_days(value: object) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise TypeError("trading calendar must return list[str]")
+    return list(value)
+
+
 def _pick_weekly_window_ends_from_trading_days(trading_days: list[str]) -> list[str]:
     # Group by ISO week and pick the latest (last trading day) in each week.
     by_week: dict[tuple[int, int], list[str]] = {}
@@ -85,14 +91,15 @@ def main() -> int:
             context={"tool": "replay_weekly_stock_selection_history", "start_day": sd.isoformat(), "end_day": ed.isoformat()},
         )
 
-    weekly_window_ends = _pick_weekly_window_ends_from_trading_days(list(trading_days))
+    calendar_days = _require_trading_days(trading_days)
+    weekly_window_ends = _pick_weekly_window_ends_from_trading_days(calendar_days)
     if str(args.granularity) == "daily":
-        picked = list(trading_days)
+        picked = list(calendar_days)
     else:
         picked = list(weekly_window_ends)
 
     print(
-        f"calendar_days={len(trading_days)} picked_days={len(picked)} granularity={args.granularity} "
+        f"calendar_days={len(calendar_days)} picked_days={len(picked)} granularity={args.granularity} "
         f"range={sd.isoformat()}..{ed.isoformat()} overwrite={bool(args.overwrite)} alignment_mode={args.alignment_mode}"
     )
     for d in picked:

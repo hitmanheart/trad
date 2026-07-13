@@ -12,6 +12,8 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
+
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import DataUpdateSchedulerTrainingMixin
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
@@ -570,3 +572,122 @@ def test_execute_lgbm_weekly_training_keeps_previous_shadow_metadata_when_retrai
     captured_manifest = captured_auto_promote["manifest"]
     assert isinstance(captured_manifest, Mapping)
     assert captured_manifest["style_fit_shadow_version_id"] == "supervised_shadow::selector_prev"
+
+
+def test_execute_stock_behavior_weekly_prepare_uses_default_lookback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    for day in range(1, 16):
+        ymd = f"202603{day:02d}"
+        (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260315\n", encoding="utf-8")
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
+        lambda: _PathManagerStub(tmp_path),
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training._reconcile_trad_data_asset_index_best_effort",
+        lambda: {"status": "skipped"},
+    )
+    captured: dict[str, object] = {}
+
+    def _fake_ready(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {"success": True, "status": "ready", "missing_days": 0}
+
+    monkeypatch.setattr(
+        "zservices.data.stock_behavior_runtime.ensure_stock_behavior_range_ready",
+        _fake_ready,
+    )
+    task = DataUpdateTask(
+        task_id="task-default-prepare",
+        task_type=DataUpdateTaskType.STOCK_BEHAVIOR_WEEKLY_PREPARE,
+        priority=TaskPriority.NORMAL,
+    )
+
+    assert _Host()._execute_stock_behavior_weekly_prepare(task, "trace-default-prepare") is True
+    assert captured["start_date"] == "20260302"
+    assert captured["end_date"] == "20260315"
+    metadata = _require_json_dict(task.metadata["stock_behavior_weekly_prepare"])
+    assert metadata["lookback_trading_days"] == 14
+
+
+def test_execute_lgbm_weekly_training_returns_false_when_auto_promotion_rejects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module_path = (
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_lgbm_weekly_training"
+    )
+    monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
+    captured: dict[str, object] = {}
+
+    def _fake_resolve(*, lookback_trading_days: int) -> tuple[str, str, list[str]]:
+        captured["lookback_trading_days"] = lookback_trading_days
+        return "20260325", "20260325", ["20260325"]
+
+    monkeypatch.setattr(f"{module_path}._resolve_latest_snapshot_window", _fake_resolve)
+    monkeypatch.setattr("zservices.training.lgbm_training_runtime._new_lgbm_job_id", lambda: "job-default")
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(),
+    )
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        return {
+            "success": True,
+            "version_id": "lgbm_ranker__2026-03-25__job-default",
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/demo.json",
+            "models": [
+                {"trader_type": "stable", "success": True},
+                {"trader_type": "trend", "success": True},
+                {"trader_type": "opportunistic", "success": True},
+                {"trader_type": "explorer", "success": True},
+            ],
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
+        _fake_train,
+    )
+    monkeypatch.setattr(
+        "zservices.training.style_fit_shadow_training_service.train_style_fit_shadow_supervised",
+        lambda **kwargs: {"maintenance": {"status": "skipped"}},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_auto_promotion_service.auto_promote_stock_selector_manifest",
+        lambda **kwargs: {
+            "status": "rejected",
+            "decision": {"auto_adopted": False, "reason": "evidence_insufficient"},
+        },
+    )
+    task = DataUpdateTask(
+        task_id="task-promotion-rejected",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-promotion-rejected") is False
+    assert captured["lookback_trading_days"] == 1
+    assert task.error_message == "evidence_insufficient"
+
+
+def test_execute_lgbm_weekly_training_keeps_invalid_lookback_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
+        lambda: _PathManagerStub(tmp_path),
+    )
+    task = DataUpdateTask(
+        task_id="task-invalid-lookback",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        metadata={"lookback_trading_days": "not-a-number"},
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-invalid-lookback") is False
+    assert task.error_message is not None
+    assert "invalid literal" in task.error_message

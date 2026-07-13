@@ -25,12 +25,14 @@ def test_replay_weekly_stock_selection_history_no_longer_imports_moe_weekly_comp
 def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
     import zinfra.utils.offline_mode as offline_mode
-    import zservices.preflight.data_readiness_service as readiness_service
+    import zservices.preflight.coverage_readiness.index_service as coverage_readiness_service
     import zservices.trading.team_gate_long_window_compare_service as tg_service
 
     captured: dict[str, object] = {}
+    monkeypatch.chdir(tmp_path)
 
     def _fake_enforce_offline_env(**_: object) -> AbstractContextManager[None]:
         return nullcontext()
@@ -39,7 +41,11 @@ def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper
         return ["2026-03-03", "2026-03-04", "2026-03-06", "2026-03-10"]
 
     monkeypatch.setattr(offline_mode, "enforce_offline_env", _fake_enforce_offline_env)
-    monkeypatch.setattr(readiness_service, "ensure_trading_calendar_ready", _fake_ensure_trading_calendar_ready)
+    monkeypatch.setattr(
+        coverage_readiness_service,
+        "ensure_coverage_readiness",
+        _fake_ensure_trading_calendar_ready,
+    )
 
     def _fake_replay(**kwargs: object) -> dict[str, object]:
         captured.update(kwargs)
@@ -75,3 +81,8 @@ def test_replay_weekly_stock_selection_history_main_uses_team_gate_replay_helper
     assert "picked_days=2" in out
     assert '"alignment_mode": "formal-current"' in out
     assert '"success": true' in out
+
+
+def test_replay_weekly_stock_selection_history_rejects_non_string_calendar_rows() -> None:
+    with pytest.raises(TypeError, match="trading calendar must return list\[str\]"):
+        m._require_trading_days(["2026-03-06", 7])

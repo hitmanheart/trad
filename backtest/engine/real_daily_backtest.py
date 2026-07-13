@@ -180,7 +180,7 @@ class RealDailyBacktestEngine:
         request_or_config: EvaluationRequest | EvaluationConfig,
         *,
         strategy_instance: object | None = None,
-        market_data: pd.DataFrame | dict[str, pd.DataFrame] | None = None,
+        market_data: object | None = None,
     ) -> BacktestResultPayload:
         if isinstance(request_or_config, EvaluationRequest):
             config = request_or_config.config

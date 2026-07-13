@@ -24,7 +24,7 @@ from zservices.preflight.distribution_t_track_plan_adjustment_service import (
 
 class _Scheduler(DataUpdateSchedulerSelectionMixin):
     def __init__(self) -> None:
-        self.completed_tasks: dict[object, CompletedTaskLike] = {}
+        self.completed_tasks: dict[str, CompletedTaskLike] = {}
 
     def _json_safe(self, payload: object) -> object:
         return payload

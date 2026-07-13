@@ -81,6 +81,14 @@ def _as_list(value: object) -> JsonList:
     return list(value) if isinstance(value, list) else []
 
 
+def _int_metadata_or_default(value: object, default: int) -> int:
+    """保留 scheduler metadata 的既有数值转换和失败语义。"""
+    candidate = value or default
+    if isinstance(candidate, (int, float, str, bytes, bytearray)):
+        return int(candidate)
+    raise TypeError(f"metadata value cannot be converted to int: {type(candidate).__name__}")
+
+
 def _resolve_latest_snapshot_window(*, lookback_trading_days: int) -> tuple[str, str, list[str]]:
     pm = get_path_manager()
     daily_dir = pm.get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
@@ -131,7 +139,9 @@ def _execute_stock_behavior_weekly_prepare(
     try:
         from zservices.data.stock_behavior_runtime import ensure_stock_behavior_range_ready
 
-        lookback_trading_days = int(task.metadata.get("lookback_trading_days") or 14)
+        lookback_trading_days = _int_metadata_or_default(
+            task.metadata.get("lookback_trading_days"), 14
+        )
         start_ymd, end_ymd, selected_days = _resolve_latest_snapshot_window(
             lookback_trading_days=lookback_trading_days
         )
@@ -197,7 +207,9 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         runtime_dir = pm.get_runtime_dir()
         model_dir = pm.get_model_dir()
         _start_ymd, end_ymd, _selected_days = _resolve_latest_snapshot_window(
-            lookback_trading_days=int(task.metadata.get("lookback_trading_days") or 1)
+            lookback_trading_days=_int_metadata_or_default(
+                task.metadata.get("lookback_trading_days"), 1
+            )
         )
         requested_as_of_date = str(task.metadata.get("as_of_date") or "").strip()
         as_of_date = _to_iso_date(str(end_ymd))

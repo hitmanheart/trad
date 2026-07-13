@@ -72,7 +72,7 @@ class _SchedulerConfigLike(Protocol):
 class _SchedulerLike(Protocol):
     logger: _LoggerLike
     config: _SchedulerConfigLike
-    completed_tasks: dict[object, CompletedTaskLike]
+    completed_tasks: Mapping[str, CompletedTaskLike]
 
     def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> object: ...
 
@@ -1090,7 +1090,7 @@ def _write_summary_csv(
 
 
 def _extract_stock_selection_from_completed_tasks(
-    completed_tasks: dict[object, CompletedTaskLike],
+    completed_tasks: Mapping[str, CompletedTaskLike],
     workflow_id: str,
 ) -> tuple[list[str] | None, dict[str, list[str]] | None, dict[str, str] | None]:
     selected_symbols: list[str] | None = None
@@ -1128,7 +1128,7 @@ def _extract_stock_selection_from_completed_tasks(
 
 
 def _extract_signal_governance_from_completed_tasks(
-    completed_tasks: dict[object, CompletedTaskLike],
+    completed_tasks: Mapping[str, CompletedTaskLike],
     workflow_id: str,
 ) -> dict[str, JsonDict]:
     completed_meta = find_completed_task_metadata(
@@ -1170,7 +1170,7 @@ def _extract_signal_governance_from_completed_tasks(
 
 
 def _infer_unique_workflow_id_for_as_of_date(
-    completed_tasks: dict[object, CompletedTaskLike],
+    completed_tasks: Mapping[str, CompletedTaskLike],
     *,
     as_of_date: str,
     preferred_task_types: tuple[object, ...],

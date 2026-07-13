@@ -84,3 +84,41 @@ def test_scheduler_team_gate_long_window_compare_task_writes_metadata(monkeypatc
     assert meta.get("request_source") == "cli:team_gate_long_window_compare:opportunistic_held_add_c2"
     assert meta.get("request_purpose") == "opportunistic_held_add_c2"
     assert meta.get("request_preset") == "opportunistic_held_add_c2"
+
+
+def test_scheduler_team_gate_long_window_compare_uses_default_numbers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.team_gate_long_window_compare_service as svc
+
+    def _fake_report(**kwargs: Any) -> dict[str, Any]:
+        assert kwargs["months"] == 18
+        assert kwargs["update_every_trading_days"] == 5
+        assert kwargs["warmup_trading_days"] == 60
+        return {"artifacts": {}, "results": {}}
+
+    monkeypatch.setattr(svc, "generate_team_gate_long_window_compare_report", _fake_report)
+    task = DataUpdateTask(
+        task_id="tg-default",
+        task_type=DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
+        priority=TaskPriority.LOW,
+    )
+
+    assert _Host()._execute_team_gate_long_window_compare(task, trace_id="t1") is True
+    meta = cast(dict[str, Any], task.metadata.get("team_gate_long_window_compare") or {})
+    assert meta.get("generated") is True
+    assert meta.get("months") == 18
+
+
+def test_scheduler_team_gate_long_window_compare_keeps_invalid_number_failure() -> None:
+    task = DataUpdateTask(
+        task_id="tg-invalid",
+        task_type=DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
+        priority=TaskPriority.LOW,
+        metadata={"months": "not-a-number"},
+    )
+
+    assert _Host()._execute_team_gate_long_window_compare(task, trace_id="t1") is True
+    meta = cast(dict[str, Any], task.metadata.get("team_gate_long_window_compare") or {})
+    assert meta.get("generated") is False
+    assert "invalid literal" in str(meta.get("error"))

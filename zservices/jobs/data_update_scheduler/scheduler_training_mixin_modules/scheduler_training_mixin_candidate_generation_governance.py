@@ -42,6 +42,13 @@ class _CandidateGenerationGovernanceHost(Protocol):
     config: _CandidateGenerationGovernanceConfigLike
 
 
+def _metadata_int(value: object, default: int) -> int:
+    candidate = value or default
+    if not isinstance(candidate, (int, float, str)):
+        raise TypeError("candidate governance metadata integer value must be int, float, or str")
+    return int(candidate)
+
+
 def _execute_candidate_generation_governance(
     self: _CandidateGenerationGovernanceHost, task: DataUpdateTask, trace_id: str
 ) -> bool:
@@ -65,10 +72,10 @@ def _execute_candidate_generation_governance(
         as_of_date = task.metadata.get("as_of_date") or _dt.date.today().isoformat()
         env_tag = str(task.metadata.get("env_tag") or "global")
 
-        horizon_days = int(task.metadata.get("horizon_days", 5) or 5)
-        lookback_calendar_days = int(task.metadata.get("lookback_calendar_days", 45) or 45)
-        min_samples = int(task.metadata.get("min_samples", 15) or 15)
-        eval_top_k = int(task.metadata.get("eval_top_k", 50) or 50)
+        horizon_days = _metadata_int(task.metadata.get("horizon_days"), 5)
+        lookback_calendar_days = _metadata_int(task.metadata.get("lookback_calendar_days"), 45)
+        min_samples = _metadata_int(task.metadata.get("min_samples"), 15)
+        eval_top_k = _metadata_int(task.metadata.get("eval_top_k"), 50)
 
         # 默认仅做评估与落盘，不自动晋升（readiness gate 复杂度过高；需要人工决策）。
         dry_run = bool(task.metadata.get("dry_run", True))
@@ -88,12 +95,13 @@ def _execute_candidate_generation_governance(
             eval_top_k=eval_top_k,
         )
 
-        task.metadata["candidate_generation_governance"] = {
+        governance_metadata: dict[str, object] = {
             "as_of_date": as_of_date,
             "env_tag": env_tag,
             "dry_run": dry_run,
             "decision": decision.to_dict(),
         }
+        task.metadata["candidate_generation_governance"] = governance_metadata
 
         # 快照落盘：便于不看日志也能快速确认“上次治理结论与原因”。
         try:
@@ -119,8 +127,8 @@ def _execute_candidate_generation_governance(
             with open(dated_path, "w", encoding="utf-8") as f:
                 json.dump(snapshot, f, ensure_ascii=False, indent=2)
         except CANDIDATE_GENERATION_GOVERNANCE_SNAPSHOT_EXCEPTIONS as exc:  # pragma: no cover - 观测增强兜底
-            task.metadata["candidate_generation_governance"]["snapshot_written"] = False
-            task.metadata["candidate_generation_governance"]["snapshot_write_error"] = str(exc)
+            governance_metadata["snapshot_written"] = False
+            governance_metadata["snapshot_write_error"] = str(exc)
             logger.warning(
                 "[%s] 写入 CandidateGeneration 治理快照失败: %s",
                 trace_id,
@@ -128,7 +136,7 @@ def _execute_candidate_generation_governance(
                 exc_info=True,
             )
         else:
-            task.metadata["candidate_generation_governance"]["snapshot_written"] = True
+            governance_metadata["snapshot_written"] = True
 
         logger.info(
             "[%s] CandidateGeneration 治理评估完成: action=%s, reason=%s,",

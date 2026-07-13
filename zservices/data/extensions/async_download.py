@@ -3,16 +3,21 @@
 添加异步下载能力.
 """
 
-from zinfra.logging import get_logger
 import asyncio
+import threading
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import partial
 from typing import Protocol, TypedDict
 
 from share.types import DataType
+from zinfra.logging import get_logger
 from zservices.data.core.download_types import DownloadResult, DownloadStatus
 
 JsonDict = dict[str, object]
+
+_CORE_DATA_TYPE_LOCKS_GUARD = threading.Lock()
+_CORE_DATA_TYPE_LOCKS: dict[tuple[int, str], threading.Lock] = {}
 
 
 class _CoreDownloader(Protocol):
@@ -20,14 +25,38 @@ class _CoreDownloader(Protocol):
         self,
         data_type: DataType,
         symbols: list[str],
-        date_range: tuple[datetime, datetime] | None,
-        params: JsonDict,
+        date_range: tuple[datetime, datetime] | None = None,
+        **params: object,
     ) -> DownloadResult: ...
 
 
 class _BatchDownloadResult(TypedDict):
     completed: list[str]
     failed: list[str]
+
+
+def _core_data_type_lock(core_downloader: _CoreDownloader, data_type: DataType) -> threading.Lock:
+    """Return the process-local lock for one core instance and metadata type."""
+    lock_key = (id(core_downloader), data_type.value)
+    with _CORE_DATA_TYPE_LOCKS_GUARD:
+        return _CORE_DATA_TYPE_LOCKS.setdefault(lock_key, threading.Lock())
+
+
+def _download_with_data_type_lock(
+    core_downloader: _CoreDownloader,
+    data_type: DataType,
+    symbols: list[str],
+    date_range: tuple[datetime, datetime] | None,
+    params: JsonDict,
+) -> DownloadResult:
+    """Serialize same-type writes while preserving cross-type worker parallelism."""
+    with _core_data_type_lock(core_downloader, data_type):
+        return core_downloader.download_data(
+            data_type,
+            symbols,
+            date_range,
+            **params,
+        )
 
 
 def _int_param(params: JsonDict, key: str, default: int) -> int:
@@ -220,13 +249,17 @@ class AsyncDownloadExtension:
             loop = asyncio.get_event_loop()
 
             try:
+                params: JsonDict = {str(key): value for key, value in kwargs.items()}
                 result = await loop.run_in_executor(
                     None,
-                    self.core_downloader.download_data,
-                    data_type,
-                    batch,
-                    None,  # date_range
-                    {str(key): value for key, value in kwargs.items()}
+                    partial(
+                        _download_with_data_type_lock,
+                        self.core_downloader,
+                        data_type,
+                        batch,
+                        None,
+                        params,
+                    ),
                 )
 
                 failed_symbols = getattr(result, "failed_symbols", [])
@@ -323,11 +356,14 @@ class AsyncDownloadExtension:
             try:
                 result = await loop.run_in_executor(
                     None,
-                    self.core_downloader.download_data,
-                    request.data_type,
-                    request.symbols,
-                    request.date_range,
-                    request.params
+                    partial(
+                        _download_with_data_type_lock,
+                        self.core_downloader,
+                        request.data_type,
+                        request.symbols,
+                        request.date_range,
+                        request.params,
+                    ),
                 )
 
                 return result

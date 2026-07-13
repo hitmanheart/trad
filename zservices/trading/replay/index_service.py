@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import cast
+from typing import Literal, cast, overload
 
 from zservices.trading.held_action_replay_sandbox_service import (
     DEFAULT_RUNTIME_INPUT_ROOT,
@@ -22,8 +22,19 @@ from zservices.trading.production_aligned_replay_service import (
     generate_production_aligned_replay_report,
 )
 from zservices.trading.trading_plan_backfill_service import (
+    BackfillResult,
     backfill_missing_trader_plans,
 )
+
+
+@overload
+def run_replay_tool(
+    *, tool_kind: Literal["trading_plan_backfill"], **kwargs: object
+) -> BackfillResult: ...
+
+
+@overload
+def run_replay_tool(*, tool_kind: str, **kwargs: object) -> object: ...
 
 
 def run_replay_tool(*, tool_kind: str, **kwargs: object) -> object:

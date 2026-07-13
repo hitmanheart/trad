@@ -468,7 +468,6 @@ class DataUpdateSchedulerCoreMixin:
         return result
 
     def __init__(self, config: DataUpdateSchedulerConfig | None = None) -> None:
-        self.logger = logger
         from share.types import TaskStatus  # 延迟导入以保持原契约
 
         self.TaskStatus = TaskStatus

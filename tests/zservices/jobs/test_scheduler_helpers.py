@@ -6,8 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
-from zservices.jobs.data_update_scheduler.context_utils import dedup_keep_order
-from zservices.jobs.data_update_scheduler.context_utils import CompletedTaskLike
+from zservices.jobs.data_update_scheduler.context_utils import CompletedTaskLike, dedup_keep_order
 from zservices.jobs.data_update_scheduler.scheduler_core_mixin import DataUpdateSchedulerCoreMixin
 from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
     DataUpdateSchedulerSelectionMixin,
@@ -430,7 +429,7 @@ def test_aggregate_orders_groups_by_trader_and_action() -> None:
 
 
 def test_infer_unique_workflow_id_prefers_signal_generation() -> None:
-    completed: dict[object, CompletedTaskLike] = {
+    completed: dict[str, CompletedTaskLike] = {
         "t1": _CompletedTask(
             task_type=DataUpdateTaskType.SIGNAL_GENERATION,
             metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_1"},
@@ -450,7 +449,7 @@ def test_infer_unique_workflow_id_prefers_signal_generation() -> None:
 
 
 def test_infer_unique_workflow_id_returns_none_when_ambiguous() -> None:
-    completed: dict[object, CompletedTaskLike] = {
+    completed: dict[str, CompletedTaskLike] = {
         "t1": _CompletedTask(
             task_type=DataUpdateTaskType.SIGNAL_GENERATION,
             metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_1"},
@@ -474,7 +473,7 @@ def test_infer_unique_workflow_id_returns_none_when_ambiguous() -> None:
 
 
 def test_infer_unique_workflow_id_falls_back_to_any_task_types() -> None:
-    completed: dict[object, CompletedTaskLike] = {
+    completed: dict[str, CompletedTaskLike] = {
         "t1": _CompletedTask(
             task_type=DataUpdateTaskType.STOCK_POOL_UPDATE,
             metadata={"as_of_date": "2025-01-01", "workflow_id": "wf_1"},

@@ -52,8 +52,18 @@ def main() -> int:
         required_end_date=None,
         refresh_reason="manual_cli_refresh",
     )
-    latest_ymd = str((((out.get("snapshot") or {}).get("stock_daily") or {}).get("latest_trade_date")) or "")
-    print(f"ok: refreshed unified snapshot (latest_stock_daily_ymd={latest_ymd}) elapsed={float(out.get('elapsed_sec') or 0.0):.1f}s receipt_id={str(out.get('receipt_id') or '')}")
+    snapshot = out.get("snapshot")
+    snapshot_dict = snapshot if isinstance(snapshot, dict) else {}
+    stock_daily = snapshot_dict.get("stock_daily")
+    stock_daily_dict = stock_daily if isinstance(stock_daily, dict) else {}
+    latest_ymd = str(stock_daily_dict.get("latest_trade_date") or "")
+    elapsed_value = out.get("elapsed_sec")
+    elapsed_sec = (
+        float(elapsed_value)
+        if isinstance(elapsed_value, (int, float)) and not isinstance(elapsed_value, bool)
+        else 0.0
+    )
+    print(f"ok: refreshed unified snapshot (latest_stock_daily_ymd={latest_ymd}) elapsed={elapsed_sec:.1f}s receipt_id={str(out.get('receipt_id') or '')}")
     return 0
 
 

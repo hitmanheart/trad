@@ -29,6 +29,14 @@ def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
+def _int_metadata_or_default(value: object, default: int) -> int:
+    """保留 scheduler metadata 的既有数值转换和失败语义。"""
+    candidate = value or default
+    if isinstance(candidate, (int, float, str, bytes, bytearray)):
+        return int(candidate)
+    raise TypeError(f"metadata value cannot be converted to int: {type(candidate).__name__}")
+
+
 def _execute_team_gate_long_window_compare(
     self: object, task: DataUpdateTask, trace_id: str
 ) -> bool:
@@ -39,13 +47,17 @@ def _execute_team_gate_long_window_compare(
         )
 
         sandbox_root = str(task.metadata.get("sandbox_root") or "temp/team_gate_apply_18m")
-        months = int(task.metadata.get("months", 18) or 18)
+        months = _int_metadata_or_default(task.metadata.get("months"), 18)
         start_date_raw = task.metadata.get("start_date")
         start_date = str(start_date_raw).strip() if start_date_raw is not None and str(start_date_raw).strip() else None
         end_date_raw = task.metadata.get("end_date")
         end_date = str(end_date_raw).strip() if end_date_raw is not None and str(end_date_raw).strip() else None
-        update_every_trading_days = int(task.metadata.get("update_every_trading_days", 5) or 5)
-        warmup_trading_days = int(task.metadata.get("warmup_trading_days", 60) or 60)
+        update_every_trading_days = _int_metadata_or_default(
+            task.metadata.get("update_every_trading_days"), 5
+        )
+        warmup_trading_days = _int_metadata_or_default(
+            task.metadata.get("warmup_trading_days"), 60
+        )
         mode = str(task.metadata.get("mode") or "full_research").strip() or "full_research"
         resume = bool(task.metadata.get("resume", False))
         reuse_existing_artifacts = bool(task.metadata.get("reuse_existing_artifacts", False))

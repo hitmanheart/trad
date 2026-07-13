@@ -16,11 +16,11 @@ from zservices.data.core import (
     DownloadResult,
     DownloadStatus,
     GapAnalysisResult,
-    UnifiedDataDownloadCore,
     ValidationReport,
 )
 
 if TYPE_CHECKING:
+    from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
     from zservices.data.extensions import (
         AsyncDownloadExtension,
         AsyncDownloadResult,
@@ -42,6 +42,8 @@ if TYPE_CHECKING:
         | ProgressTrackingExtension
     )
 else:
+    from zservices.data.core import UnifiedDataDownloadCore
+
     _DataDownloadExtension: TypeAlias = object
 
 JsonDict = dict[str, object]
@@ -78,7 +80,7 @@ class UnifiedDataDownloadService:
 
     def __init__(
         self,
-        config_manager: object | None = None,
+        config_manager: str | None = None,
         enable_task_management: bool = False,
         enable_breakpoint_resume: bool = False,
         enable_async: bool = False,
@@ -88,7 +90,7 @@ class UnifiedDataDownloadService:
         """初始化服务
 
         Args:
-            config_manager: 配置管理器
+            config_manager: 兼容旧参数名；作为 UnifiedDataDownloadCore 的 name 透传。
             enable_task_management: 启用任务管理扩展
             enable_breakpoint_resume: 启用断点续传扩展
             enable_async: 启用异步下载扩展
@@ -98,7 +100,7 @@ class UnifiedDataDownloadService:
         self.logger = get_logger(__name__)
 
         # 1. 初始化核心 (始终启用)
-        self.core = UnifiedDataDownloadCore(config_manager)
+        self.core = UnifiedDataDownloadCore(name=config_manager)
         self.core.initialize()  # ⚠️ 关键修复：必须显式调用initialize()才能初始化核心组件
 
         # 2. 初始化扩展 (可选)

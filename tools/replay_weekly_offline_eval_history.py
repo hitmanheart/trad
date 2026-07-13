@@ -20,6 +20,14 @@ from pathlib import Path
 from typing import Any
 
 
+def _trading_days_or_empty(value: object) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise TypeError("trading calendar must return list[str]")
+    return list(value)
+
+
 def _refresh_derived_reports() -> None:
     """Refresh facts-only derived SSOTs after replay writes new history windows."""
 
@@ -112,7 +120,7 @@ def _iter_iso_weeks_with_trading_days(sd: date, ed: date) -> list[tuple[int, int
             )
         seen: set[tuple[int, int]] = set()
         out: list[tuple[int, int]] = []
-        for d in [str(x).strip() for x in (cal_days or []) if str(x).strip()]:
+        for d in [item.strip() for item in _trading_days_or_empty(cal_days) if item.strip()]:
             try:
                 dt = date.fromisoformat(d)
             except ValueError:
@@ -211,7 +219,9 @@ def main() -> int:
                 end_date=ed.isoformat(),
                 context={"tool": "replay_weekly_offline_eval_history", "start_day": sd.isoformat(), "end_day": ed.isoformat()},
             )
-        trading_day_set = set([str(x).strip() for x in (trading_days or []) if str(x).strip()])
+        trading_day_set = {
+            item.strip() for item in _trading_days_or_empty(trading_days) if item.strip()
+        }
     except (ImportError, RuntimeError, ValueError):
         trading_day_set = None
 

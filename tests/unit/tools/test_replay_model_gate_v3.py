@@ -10,6 +10,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from _pytest.monkeypatch import MonkeyPatch
+
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -210,6 +212,38 @@ def test_replay_tool_imports_model_gate_entrypoint() -> None:
     import tools.replay_model_gate_v3 as replay_tool
 
     assert replay_tool._apply_training_model_gate.__name__ == "_apply_training_model_gate"
+
+
+def test_replay_manifest_defaults_missing_replayed_gate_score_to_zero(
+    tmp_path: Path,
+    monkeypatch: MonkeyPatch,
+) -> None:
+    import tools.replay_model_gate_v3 as replay_tool
+
+    manifest_path = tmp_path / "runtime_data" / "training_runs" / "challenger" / "manifest.json"
+    _write_json(
+        manifest_path,
+        {
+            "run_id": "challenger_run",
+            "trader_type": "stable",
+            "metrics": {"compare": {"promotion_decision": {}}},
+        },
+    )
+    monkeypatch.setattr(
+        replay_tool,
+        "_apply_training_model_gate",
+        lambda **_kwargs: {
+            "decision": "keep_incumbent",
+            "promoted": False,
+            "reason": "missing_score",
+            "model_gate_passed": False,
+            "model_gate_metric_breakdown": {},
+        },
+    )
+
+    row = replay_tool.replay_manifest(manifest_path)
+
+    assert row["new"]["model_gate_score"] == 0.0
 
 
 def test_extract_base_promotion_decision_prefers_top_level_over_legacy_compare_decision() -> None:

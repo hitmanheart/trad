@@ -778,6 +778,14 @@ def _build_trader_plan_context(
         meta.setdefault("fundamental_config", {})
         meta.setdefault("fundamental_note", "forced_disable_fundamental_by_cli")
 
+    research_action_space_family = str(getattr(args, "research_action_space_family", "") or "").strip().lower()
+    if research_action_space_family:
+        meta["action_space_family"] = research_action_space_family
+        meta["action_space_family_source"] = "cli_research_override"
+        meta["training_release_lane"] = "research_only"
+        meta["registry_write_enabled"] = False
+        meta["disable_incumbent_continue"] = True
+
     # Keep narrow formal confirms on the main entry while preserving the
     # schedule as the default source of truth for every unprovided setting.
     for field in ("max_broad_symbols", "max_fine_symbols"):
@@ -868,6 +876,8 @@ def _build_parallel_child_command(
         command.extend(["--reuse-selection-from-run-id", str(args.reuse_selection_from_run_id).strip()])
     if str(args.compare_baseline_run_id or "").strip():
         command.extend(["--compare-baseline-run-id", str(args.compare_baseline_run_id).strip()])
+    if str(getattr(args, "research_action_space_family", "") or "").strip():
+        command.extend(["--research-action-space-family", str(args.research_action_space_family).strip()])
     if bool(args.force_disable_fundamental):
         command.append("--force-disable-fundamental")
     if str(args.observation_profile or "").strip():
@@ -1222,7 +1232,17 @@ def _add_training_schedule_runtime_args(ap: argparse.ArgumentParser) -> None:
             "训练计划配置文件路径（默认 config/training_schedule.json）。"
             "当前正式课程窗口、recent/current 切片、window_size 和最小样本都继承这份 schedule，"
             "本工具不再额外硬编码旧 365/120/730 课表。"
-            "人话：想做桶位实验时，直接换一份 schedule，不用改正式默认配置。"
+            "人话：桶位动作实验可用 research-only CLI 覆盖，不用改正式默认配置。"
+        ),
+    )
+    ap.add_argument(
+        "--research-action-space-family",
+        type=str,
+        default="",
+        help=(
+            "仅 research-only：覆盖本轮动作空间为 continuous_target_position 或 "
+            "bucketed_target_position。仅 smoke 或 diagnostic_only schedule 可用；"
+            "formal 默认入口会拒绝，且覆盖值会写入 manifest。"
         ),
     )
     ap.add_argument(
@@ -1283,6 +1303,25 @@ def _build_parser() -> argparse.ArgumentParser:
     for builder in _TRAINING_SCHEDULE_ARG_BUILDERS:
         builder(ap)
     return ap
+
+
+def _build_research_action_space_override_block(
+    *,
+    args: argparse.Namespace,
+    sched: dict[str, Any],
+) -> dict[str, Any] | None:
+    requested = str(getattr(args, "research_action_space_family", "") or "").strip().lower()
+    if not requested:
+        return None
+    allowed = {"continuous_target_position", "bucketed_target_position"}
+    if requested not in allowed:
+        return {
+            "status": "blocked",
+            "reason": "invalid_research_action_space_family",
+            "requested_action_space_family": requested,
+            "allowed_action_space_families": sorted(allowed),
+        }
+    return None
 
 
 def _build_training_preflight_or_blocked(
@@ -1588,6 +1627,10 @@ def main() -> int:
     sched_path, sched, traders, diagnostic_schedule_block = _load_schedule_and_selected_traders(args)
     if isinstance(diagnostic_schedule_block, dict):
         _print_json_payload(diagnostic_schedule_block)
+        return 2
+    research_action_space_override_block = _build_research_action_space_override_block(args=args, sched=sched)
+    if isinstance(research_action_space_override_block, dict):
+        _print_json_payload(research_action_space_override_block)
         return 2
     locks, lock_paths, busy_trader = _acquire_outer_trader_locks(args=args, traders=traders)
     if busy_trader:

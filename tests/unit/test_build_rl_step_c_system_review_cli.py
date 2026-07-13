@@ -38,6 +38,7 @@ def test_build_rl_step_c_system_review_cli_defaults_and_output(
     def _fake_generate(**kwargs: Any) -> dict[str, Any]:
         assert kwargs["artifact_kind"] == "rl_step_c_system_review"
         assert kwargs["field"] == "selection_scores_raw"
+        assert kwargs["write"] is True
         return {
             "field": "selection_scores_raw",
             "apply_path": "readonly_or_zero_behavior",
@@ -72,3 +73,31 @@ def test_build_rl_step_c_system_review_cli_defaults_and_output(
     assert "zero_behavior_apply_allowed" not in captured
     assert "formal_behavior_apply_allowed" not in captured
     assert "money_gate_status" not in captured
+
+
+def test_build_rl_step_c_system_review_cli_ignores_non_string_path_blockers(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: CaptureFixture[str],
+) -> None:
+    module = _load_module()
+
+    monkeypatch.setattr(
+        module,
+        "generate_review_readout_artifact",
+        lambda **_kwargs: {
+            "field": "selection_scores_raw",
+            "path_blockers": ["registry_stale", "", 7, None],
+            "artifacts": {},
+        },
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["build_rl_step_c_system_review.py", "--field", "selection_scores_raw"],
+    )
+
+    module.main()
+
+    captured = capsys.readouterr().out
+    assert "path_blockers registry_stale" in captured
+    assert "path_blockers registry_stale,7" not in captured

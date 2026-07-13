@@ -113,7 +113,7 @@ def _build_trade_gate_post_signal_paths(
 
 class DataUpdateSchedulerSelectionMixin:
     if TYPE_CHECKING:
-        completed_tasks: dict[object, CompletedTaskLike]
+        completed_tasks: Mapping[str, CompletedTaskLike]
 
         def _json_safe(self, payload: object) -> object: ...
 

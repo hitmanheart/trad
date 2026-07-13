@@ -20,6 +20,12 @@ def _dict_or_empty(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _as_nonempty_strings(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str) and item.strip()]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build RL Step C system review artifact.")
     parser.add_argument("--field", choices=sorted(RL_STEP_C_ALLOWED_FIELDS), required=True)
@@ -41,7 +47,8 @@ def main() -> None:
     print(f"apply_path_status {str(payload.get('apply_path_status') or '')}")
     print(f"system_review_status {str(payload.get('system_review_status') or '')}")
     print(f"blocking_reason {str(payload.get('blocking_reason') or '')}")
-    print(f"path_blockers {','.join(str(item or '') for item in (payload.get('path_blockers') or []))}")
+    path_blockers = _as_nonempty_strings(payload.get("path_blockers"))
+    print(f"path_blockers {','.join(path_blockers)}")
     artifacts = _dict_or_empty(payload.get("artifacts"))
     print(f"last_path {str(artifacts.get('last_path') or '')}")
 

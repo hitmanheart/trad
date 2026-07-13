@@ -101,6 +101,10 @@ def _normalize_csv_items(raw: str | None) -> list[str]:
     return out
 
 
+def _object_list(value: object) -> list[object]:
+    return list(value) if isinstance(value, list) else []
+
+
 def _apply_smoke_profile(
     *,
     smoke_profile: str,
@@ -462,7 +466,7 @@ def run_optuna_lgbm_research_once(
             "runtime_dir": _normalize_path(trial_runtime_root),
             "model_paths": {
                 str(item.get("trader_type") or ""): str(item.get("model_path") or "")
-                for item in list(result.get("models") or [])
+                for item in _object_list(result.get("models"))
                 if isinstance(item, dict) and str(item.get("trader_type") or "").strip()
             },
         }

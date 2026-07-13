@@ -61,6 +61,12 @@ class _FakeOptunaModule:
         return _FakeStudy()
 
 
+def test_object_list_keeps_only_runtime_model_lists() -> None:
+    assert m._object_list([{"trader_type": "stable"}]) == [{"trader_type": "stable"}]
+    assert m._object_list({"trader_type": "stable"}) == []
+    assert m._object_list("stable") == []
+
+
 def test_run_optuna_lgbm_research_once_writes_isolated_artifacts(tmp_path: Path, monkeypatch) -> None:
     repo_root = tmp_path / "repo"
     runtime_root = repo_root / "runtime_data"

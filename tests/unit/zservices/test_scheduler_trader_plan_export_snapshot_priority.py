@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,6 @@ from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
     _SchedulerConfigLike,
     execute_trader_plan_export,
 )
-from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
 
@@ -44,21 +44,26 @@ class _SchedulerConfig:
         self.history_dir = "runtime_data/history"
 
 
+class _CompletedTask:
+    task_type: object
+    metadata: dict[str, object]
+
+    def __init__(self) -> None:
+        self.task_type = DataUpdateTaskType.STOCK_SELECTION
+        self.metadata = {
+            "workflow_id": "wf-legacy",
+            "as_of_date_effective": "2026-04-30",
+        }
+
+
 class _Scheduler:
     logger: _LoggerLike
     config: _SchedulerConfigLike
 
     def __init__(self) -> None:
         self.logger = _Logger()
-        self.completed_tasks: dict[object, CompletedTaskLike] = {
-            "legacy_stock_selection": DataUpdateTask(
-                task_id="legacy_stock_selection",
-                task_type=DataUpdateTaskType.STOCK_SELECTION,
-                metadata={
-                    "workflow_id": "wf-legacy",
-                    "as_of_date_effective": "2026-04-30",
-                },
-            )
+        self.completed_tasks: Mapping[str, CompletedTaskLike] = {
+            "legacy_stock_selection": _CompletedTask()
         }
         self.config = _SchedulerConfig()
 

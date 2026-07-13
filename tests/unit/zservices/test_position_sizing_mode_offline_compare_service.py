@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+
 def _require_mapping(value: object) -> dict[str, object]:
     assert isinstance(value, dict)
     result: dict[str, object] = {}

@@ -23,6 +23,14 @@ SCHEDULER_EVIDENCE_TASK_EXCEPTIONS = (
 )
 
 
+def _int_metadata_or_default(value: object, default: int) -> int:
+    """保留 scheduler metadata 的既有数值转换和失败语义。"""
+    candidate = value or default
+    if isinstance(candidate, (int, float, str, bytes, bytearray)):
+        return int(candidate)
+    raise TypeError(f"metadata value cannot be converted to int: {type(candidate).__name__}")
+
+
 def _execute_trade_gate_offline_compare(
     self: object, task: DataUpdateTask, trace_id: str
 ) -> bool:
@@ -45,7 +53,7 @@ def _execute_trade_gate_offline_compare(
         )
 
         window_mode = str(task.metadata.get("window_mode") or "calendar_month_last_full")
-        window_days = int(task.metadata.get("window_days", 45) or 45)
+        window_days = _int_metadata_or_default(task.metadata.get("window_days"), 45)
 
         report = generate_trade_gate_offline_compare_report(
             window_mode=window_mode,

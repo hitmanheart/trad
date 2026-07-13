@@ -28,6 +28,14 @@ TRADING_POLICY_TUNING_BATCH_EXCEPTIONS = (
 )
 
 
+def _int_metadata_or_default(value: object, default: int) -> int:
+    """保留 scheduler metadata 的既有数值转换和失败语义。"""
+    candidate = value or default
+    if isinstance(candidate, (int, float, str, bytes, bytearray)):
+        return int(candidate)
+    raise TypeError(f"metadata value cannot be converted to int: {type(candidate).__name__}")
+
+
 def _execute_trading_policy_tuning_batch(
     self: object, task: DataUpdateTask, trace_id: str
 ) -> bool:
@@ -37,11 +45,13 @@ def _execute_trading_policy_tuning_batch(
         report = generate_trading_policy_tuning_batch_report(
             plan_root=str(task.metadata.get('plan_root') or 'reports/position_sizing_mode_compare/plans_b'),
             window_ends_file=str(task.metadata.get('window_ends_file') or ''),
-            horizon_trading_days=int(task.metadata.get('horizon_trading_days', 60) or 60),
+            horizon_trading_days=_int_metadata_or_default(
+                task.metadata.get('horizon_trading_days'), 60
+            ),
             cash_shift_options=str(task.metadata.get('cash_shift_options') or '-0.05,0.0,0.05'),
             turnover_scale_options=str(task.metadata.get('turnover_scale_options') or '0.8,1.0,1.2'),
             entry_delta_shift_options=str(task.metadata.get('entry_delta_shift_options') or '-0.03,0.0,0.03'),
-            max_candidates=int(task.metadata.get('max_candidates', 27) or 27),
+            max_candidates=_int_metadata_or_default(task.metadata.get('max_candidates'), 27),
             out_last=str(task.metadata.get('out_last') or str(OUT_LAST).replace('\\', '/')),
             out_hist_dir=str(task.metadata.get('out_hist_dir') or 'runtime_data/trading_policy_tuning_batch_history'),
             out_one_dir=str(task.metadata.get('out_one_dir') or 'runtime_data/trading_policy_tuning_one_history'),
@@ -49,14 +59,16 @@ def _execute_trading_policy_tuning_batch(
             continue_on_error=bool(task.metadata.get('continue_on_error', False)),
             print_json=False,
         )
-        task.metadata['trading_policy_tuning_batch'] = {
+        output_path = str(task.metadata.get('out_last') or str(OUT_LAST).replace('\\', '/'))
+        batch_metadata: dict[str, object] = {
             'generated': True,
-            'output_path': str(task.metadata.get('out_last') or str(OUT_LAST).replace('\\', '/')),
+            'output_path': output_path,
             'status': report.get('status') if isinstance(report, dict) else None,
             'batch_id': report.get('batch_id') if isinstance(report, dict) else None,
             'generated_at': report.get('generated_at') if isinstance(report, dict) else None,
         }
-        logger.info('[%s] TradingPolicy tuning batch 完成: output=%s', trace_id, task.metadata['trading_policy_tuning_batch']['output_path'])
+        task.metadata['trading_policy_tuning_batch'] = batch_metadata
+        logger.info('[%s] TradingPolicy tuning batch 完成: output=%s', trace_id, output_path)
         return True
     except TRADING_POLICY_TUNING_BATCH_EXCEPTIONS as exc:  # pragma: no cover
         task.metadata['trading_policy_tuning_batch'] = {'generated': False, 'error': str(exc)}

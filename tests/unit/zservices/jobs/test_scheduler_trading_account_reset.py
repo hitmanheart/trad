@@ -60,6 +60,42 @@ class _Scheduler:
         return self._execute_trader_plan_export(task, trace_id)
 
 
+def test_reset_rejects_invalid_initial_capital_before_reset_service(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.accounting.trading_account_reset_service as reset_service
+
+    monkeypatch.chdir(tmp_path)
+    calls: list[dict[str, object]] = []
+
+    def _unexpected_reset(**kwargs: object) -> dict[str, object]:
+        calls.append(kwargs)
+        raise AssertionError("invalid metadata must fail before account reset")
+
+    monkeypatch.setattr(reset_service, "execute_trading_account_reset", _unexpected_reset)
+    task = DataUpdateTask(
+        task_id="reset_invalid_initial_capital",
+        task_type=DataUpdateTaskType.TRADING_ACCOUNT_RESET,
+        metadata={
+            "reset_at": "2026-06-10",
+            "initial_capital": [200000.0],
+            "reason": "unit_test",
+            "request_id": "req-reset-invalid-capital",
+        },
+    )
+
+    ok = execute_trading_account_reset(
+        cast(_TradingAccountResetScheduler, _Scheduler(allow_export=False)),
+        task,
+        "trace-reset-invalid-capital",
+    )
+
+    assert ok is False
+    assert calls == []
+    assert "initial_capital must be int, float, or str" in str(task.error_message or "")
+
+
 def test_reset_waits_when_latest_stock_selection_snapshot_is_before_reset_at(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

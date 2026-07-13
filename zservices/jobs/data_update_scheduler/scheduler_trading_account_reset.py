@@ -56,6 +56,13 @@ def _json_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
+def _metadata_float(value: object, default: float) -> float:
+    candidate = value or default
+    if not isinstance(candidate, (int, float, str)):
+        raise TypeError("trading account reset initial_capital must be int, float, or str")
+    return float(candidate)
+
+
 def _resolve_initial_export_snapshot(*, reset_at: str) -> JsonDict:
     snapshot_dir = Path("runtime_data") / "stock_selection_history"
     if not snapshot_dir.exists():
@@ -129,7 +136,7 @@ def execute_trading_account_reset(
 
         metadata = task.metadata if isinstance(task.metadata, dict) else {}
         reset_at = str(metadata.get("reset_at") or "").strip()
-        initial_capital = float(metadata.get("initial_capital") or 200000.0)
+        initial_capital = _metadata_float(metadata.get("initial_capital"), 200000.0)
         reason = str(metadata.get("reason") or "").strip()
         request_id = str(metadata.get("request_id") or "").strip()
         logger.info("[%s] 开始纸面账户完整重置: reset_at=%s", trace_id, reset_at)
