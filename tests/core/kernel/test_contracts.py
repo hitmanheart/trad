@@ -7,9 +7,10 @@
 - 复杂校验规则与约束条件"""
 
 from collections.abc import Mapping
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import get_args, get_origin, get_type_hints
 
+from share.utils.utc_time import utc_now
 from zcore.kernel.contracts import (
     ContractStatus,
     DataContract,
@@ -370,14 +371,14 @@ class TestDataContractProperties:
     def test_is_expired_property(self) -> None:
         """测试契约是否过期"""
         # 未过期契约
-        future_time = datetime.utcnow() + timedelta(hours=1)
+        future_time = utc_now() + timedelta(hours=1)
         contract = DataContract(
             name="test_contract", version="1.0", required_fields=["field1"], expires_at=future_time
         )
         assert not contract.is_expired
 
         # 已过期契约
-        past_time = datetime.utcnow() - timedelta(hours=1)
+        past_time = utc_now() - timedelta(hours=1)
         contract = DataContract(
             name="test_contract", version="1.0", required_fields=["field1"], expires_at=past_time
         )
@@ -401,7 +402,7 @@ class TestDataContractProperties:
 
     def test_to_dict_method(self) -> None:
         """测试 to_dict 方法"""
-        expires_at = datetime.utcnow() + timedelta(hours=1)
+        expires_at = utc_now() + timedelta(hours=1)
         contract = DataContract(
             name="test_contract",
             version="1.0",

@@ -12,6 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 from share.contracts.trading_signal_contracts import MarketSnapshot
+from share.utils.utc_time import utc_now
 
 if TYPE_CHECKING:
     from zservices.trading.trading_plan_generation_service import TradingPlanGenerationConfig
@@ -432,7 +433,7 @@ def _build_executable_orders_from_signals(
         return [], cast(ExecutableOrdersDiagnostics, diag)
 
     try:
-        from datetime import date as _date, datetime as _dt, timedelta as _timedelta
+        from datetime import date as _date, datetime as _dt, timedelta as _timedelta, timezone as _timezone
 
         from share.contracts.trading_signal_contracts import Signal
         from zcore.execution.paper_trading import PaperTradingPortfolio
@@ -786,9 +787,9 @@ def _build_executable_orders_from_signals(
 
     # Deterministic execution timestamp for replayable planning diagnostics.
     try:
-        exec_time = _dt.fromisoformat(f"{as_of_date}T00:00:00")
+        exec_time = _dt.fromisoformat(f"{as_of_date}T00:00:00").replace(tzinfo=_timezone.utc)
     except ValueError:
-        exec_time = _dt.utcnow()
+        exec_time = utc_now()
 
     def _is_sell_target(signal: Signal) -> bool:
         sym = str(getattr(signal, "symbol", "") or "")

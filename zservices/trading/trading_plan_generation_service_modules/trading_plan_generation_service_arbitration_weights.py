@@ -11,11 +11,12 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Callable, Mapping
-from datetime import datetime
 from pathlib import Path
 from typing import Protocol, cast
 
 import pandas as pd
+
+from share.utils.utc_time import utc_now
 
 ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS = (
     ImportError,
@@ -166,7 +167,7 @@ def _load_trader_weights_from_offline_eval(
             path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     def _now_utc_iso() -> str:
-        return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+        return utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
     def _load_last_weights() -> JsonDict | None:
         return _safe_read_json_dict(WEIGHTS_LAST)
@@ -263,7 +264,7 @@ def _load_trader_weights_from_offline_eval(
         try:
             WEIGHTS_HIST_DIR.mkdir(parents=True, exist_ok=True)
             # Keep file name readable + low collision risk.
-            suffix = datetime.utcnow().strftime("%H%M%S%f")
+            suffix = utc_now().strftime("%H%M%S%f")
             hist = WEIGHTS_HIST_DIR / f"{str(as_of_date)}_{suffix}.json"
             _atomic_write_json(hist, payload)
             return {

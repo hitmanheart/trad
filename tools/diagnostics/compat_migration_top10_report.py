@@ -11,9 +11,10 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import asdict, dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from share.utils.utc_time import utc_now
 
 RUNTIME_DIR = Path("runtime_data")
 INVENTORY_LAST = RUNTIME_DIR / "compat_surface_inventory_last.json"
@@ -36,7 +37,7 @@ class TopCandidate:
 
 
 def _now_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _load_inventory() -> dict[str, Any]:
@@ -117,7 +118,7 @@ def main() -> int:
     OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
     OUT_LAST.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-    ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    ts = utc_now().strftime("%Y%m%d_%H%M%S")
     (OUT_HIST_DIR / f"compat_migration_top10_{ts}_{run_id}.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",

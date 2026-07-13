@@ -25,13 +25,14 @@ import argparse
 import json
 import shutil
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from share.utils.utc_time import utc_now
+
 
 def _utc_now_stamp() -> str:
-    return datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+    return utc_now().strftime("%Y%m%dT%H%M%SZ")
 
 
 def _is_iso_date_filename(name: str) -> bool:

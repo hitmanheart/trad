@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
 
+from share.utils.utc_time import utc_now
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_shared import (
     resolve_current_formal_team_plan_path,
@@ -66,7 +67,7 @@ class D1D2EvidenceChainIssueSummary(TypedDict):
 
 
 def _utc_now_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _try_read_json_dict(path: Path) -> JsonObject | None:
@@ -191,7 +192,7 @@ def _write_report(payload: D1D2EvidenceChainReport) -> None:
     RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
     OUT_HIST_DIR.mkdir(parents=True, exist_ok=True)
     OUT_LAST.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    ts = datetime.utcnow().strftime("%Y%m%d_%H%M%S")
+    ts = utc_now().strftime("%Y%m%d_%H%M%S")
     run_id = str(payload.get("run_id") or "noid")
     (OUT_HIST_DIR / f"d1d2_evidence_chain_{ts}_{run_id}.json").write_text(
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",

@@ -14,6 +14,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
+from share.utils.utc_time import utc_now
+
 JsonDict = dict[str, object]
 
 
@@ -79,7 +81,7 @@ def _write_training_run_manifest(*, manifest: _TrainingManifest, manifest_path: 
     )
 
 
-def _elapsed_seconds_since(started_at_dt: datetime, *, utcnow_fn: _UtcNowFn = datetime.utcnow) -> int | None:
+def _elapsed_seconds_since(started_at_dt: datetime, *, utcnow_fn: _UtcNowFn = utc_now) -> int | None:
     try:
         return int(max(0.0, (utcnow_fn() - started_at_dt).total_seconds()))
     except (TypeError, ValueError, OverflowError):

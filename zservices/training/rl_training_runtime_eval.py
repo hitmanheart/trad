@@ -23,6 +23,7 @@ from share.contracts.cost_assumptions_contract import (
     estimate_a_share_trade_fee_rate_only,
     estimate_a_share_trade_fee_reward,
 )
+from share.utils.utc_time import utc_now
 
 _ROLLING_20D_WINDOW_TRADING_DAYS = 20
 _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS = 40
@@ -526,13 +527,13 @@ def _record_executed_trade_fee_diagnostics(
         limit_price=float(price),
         order_type="market",
         side=str(side),
-        timestamp=dt_module.datetime.utcnow(),
+        timestamp=utc_now(),
     )
     trade = trade_cls(
         order=order,
         executed_quantity=float(shares),
         executed_price=float(price),
-        execution_time=dt_module.datetime.utcnow(),
+        execution_time=utc_now(),
     )
     fees0 = float(fee_model_rate_only.calculate_fee(trade))
     fees1 = float(fee_model_with_min.calculate_fee(trade))

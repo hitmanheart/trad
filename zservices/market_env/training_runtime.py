@@ -36,6 +36,7 @@ from share.contracts.model_version_contracts import (
     MARKET_ENV_MODEL_FAMILY_VERSION,
 )
 from share.types.market_environment_types import MarketEnvironment
+from share.utils.utc_time import utc_now
 from zcore.market_env.feature_engineering import FeatureConfig, MarketFeatureEngineer
 from zcore.market_env.ml_models import KMeansTransformerModel, ModelConfig
 from zinfra.logging import get_logger
@@ -629,7 +630,7 @@ def run_scheduled_market_env_training_job(
     meta.setdefault("manifest_schema_version", MARKET_ENV_MANIFEST_SCHEMA_VERSION)
     seed = _int_or_default(meta.get("seed"), 42)
 
-    job_id = f"market_env_{datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
+    job_id = f"market_env_{utc_now().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
     base_dir = Path("runtime_data") / "market_env_training_runs" / job_id
     _ensure_dir(base_dir)
 
@@ -890,7 +891,7 @@ def run_market_env_shadow_training_dry_run(
     meta.setdefault("active_pointer_updated", False)
     seed = _int_or_default(meta.get("seed"), 42)
 
-    job_id = f"market_env_shadow_{datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
+    job_id = f"market_env_shadow_{utc_now().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
     shadow_root = Path(output_root)
     run_dir = shadow_root / "runs" / job_id
     model_dir = shadow_root / "models" / job_id

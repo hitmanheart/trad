@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
+from share.utils.utc_time import utc_now
 from zservices.training.rl_training_runtime_observation import _normalize_env_family_id
 
 if TYPE_CHECKING:
@@ -143,9 +143,8 @@ def _int_or_default(value: object, default: int = 0) -> int:
 
 
 def _utc_now_iso() -> str:
-    from datetime import datetime
 
-    return datetime.utcnow().isoformat() + "Z"
+    return utc_now().isoformat().replace("+00:00", "Z")
 
 
 def _build_training_runtime_progress_helpers(
@@ -328,7 +327,7 @@ def _build_progress_callback_factory(
             self._stage_total = int(stage_total)
             self._overall_total = int(overall_total)
             self._base_offset = int(base_offset)
-            self._t0 = datetime.utcnow()
+            self._t0 = utc_now()
             self._step_counter = 0
             self._write_count = 0
             self._write_wall_time_sec = 0.0
@@ -361,7 +360,7 @@ def _build_progress_callback_factory(
                     float(done_overall) / float(self._overall_total) * 100.0 if self._overall_total > 0 else None
                 )
                 pct_stage = float(done_stage) / float(self._stage_total) * 100.0 if self._stage_total > 0 else None
-                elapsed = (datetime.utcnow() - self._t0).total_seconds()
+                elapsed = (utc_now() - self._t0).total_seconds()
                 eta_sec = None
                 if elapsed > 0 and done_stage > 0 and self._stage_total > 0:
                     avg = elapsed / float(done_stage)

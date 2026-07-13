@@ -1,6 +1,5 @@
 """MongoDB 持久化适配器，为zapi提供MongoDB持久化功能的适配器模块"""
 
-from datetime import datetime
 from typing import Any
 
 from bson.errors import InvalidId
@@ -8,6 +7,7 @@ from bson.objectid import ObjectId
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
+from share.utils.utc_time import utc_now
 from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
 from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, resolve_mongo_uri
 
@@ -63,7 +63,7 @@ class MongoPersistenceAdapter:
                 api_runs.append(
                     EvolutionRun(
                         run_id=str(run.get("run_id", "")),
-                        start_time=run.get("start_time", datetime.utcnow()),
+                        start_time=run.get("start_time", utc_now()),
                         end_time=None,
                         status="completed",
                         generations=[],

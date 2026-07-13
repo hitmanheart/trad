@@ -2,6 +2,8 @@ import uuid
 from datetime import datetime
 from typing import SupportsFloat, SupportsIndex, TypedDict, cast
 
+from share.utils.utc_time import utc_now
+
 from .i_order import JsonDict
 from .i_portfolio import IPortfolio
 from .i_reconciler import IReconciler
@@ -87,7 +89,7 @@ class SimpleReconciler(IReconciler):
         # 生成对账结果
         result: ReconciliationRecord = {
             "reconciliation_id": str(uuid.uuid4()),
-            "timestamp": datetime.utcnow(),
+            "timestamp": utc_now(),
             "has_discrepancies": has_discrepancies,
             "position_differences": differences,
             "cash_difference": cash_difference,

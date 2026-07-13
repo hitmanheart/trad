@@ -18,9 +18,10 @@ import ast
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from share.utils.utc_time import utc_now
 
 RUNTIME_DIR = Path("runtime_data")
 INVENTORY_LAST = RUNTIME_DIR / "compat_surface_inventory_last.json"
@@ -47,7 +48,7 @@ class ShimCandidate:
 
 
 def _utcnow_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat()
+    return utc_now().replace(microsecond=0).isoformat()
 
 
 def _ensure_dir(p: Path) -> None:

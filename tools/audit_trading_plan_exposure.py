@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import argparse
 import json
-from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from share.utils.utc_time import utc_now
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 
@@ -204,7 +204,7 @@ def audit_trading_plan_exposure(
 
     return {
         "facts_only": True,
-        "generated_at": datetime.utcnow().isoformat(timespec="seconds") + "Z",
+        "generated_at": utc_now().isoformat(timespec="seconds") + "Z",
         "inputs": {
             "plan_root": str(root).replace("\\", "/"),
             "days": int(len(day_dirs)),
@@ -259,7 +259,7 @@ def main() -> None:
     if args.write_ssot:
         rt = Path("runtime_data") / "audits"
         last = rt / "trading_plan_exposure_audit_last.json"
-        run_id = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+        run_id = utc_now().strftime("%Y%m%dT%H%M%SZ")
         hist = rt / "trading_plan_exposure_audit_history" / f"{run_id}.json"
         _safe_write_json(last, out)
         _safe_write_json(hist, out)

@@ -22,7 +22,7 @@
   - UI 页面依赖治理：`zui/pages` 不直接 import `zservices.*`；只读展示语义和 UI 操作入口统一走 `zui.services.*` 薄 facade（如 `trading_plan_read_model`、`cloud_review_operations`、`data_download_operations`、`data_management_operations`、`system_overview_operations`、`trading_plan_operations`）。facade 只收口依赖边界，不改变 scheduler request、下载、云端归因、正式计划、账本、订单、仓位或 latest/history/manifest 语义。
   - 红线：根因复核、赚钱诊断、云端归因、策略监控、数据管理和生产对齐回放都不得覆盖正式交易计划、账本、模型 registry/current/serving、订单、仓位或任何 latest/history/manifest。
 - 生产对齐回放入口：`tools/run_production_aligned_replay.py`；UI 从 Web `诊断 -> 生产对齐回放` 进入；模式、产物、账户快照、赚钱诊断刷新和隔离目录规则统一看 `docs/howto/evaluation_entrypoints.md` 的 `0.5B 回测 / 回放工具地图` 与 `docs/architecture/PROJECT_CONTRACTS.md`。
-  - 红线：回放/compare 产物只能做证据，不得覆盖正式 `reports/trader_plans/*`、官方账本、`runtime_data/accounting/*`、`paper_trading_last.json`、模型 registry/current/serving 或任何 latest/history/manifest。
+  - 红线：回放/compare 产物只能做证据，不得覆盖正式 `reports/trader_plans/*`、官方账本、`runtime_data/accounting/*`、`paper_trading_last.json`、模型 registry/current/serving 或任何 latest/history/manifest；训练输入审计发现正式 plan 过期时必须 fail-fast 并请求 scheduler 导出，禁止以缺失账户上下文的临时重建覆盖正式计划。
   - 正式训练、模型版本、共享层和接口治理入口分别看 `docs/architecture/RL_TRAINING_GOVERNANCE.md`、`docs/howto/rl_training_workspace.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`、`share/README-share-layer.md` 与 `docs/architecture/PROJECT_CONTRACTS.md`；README 不再重复维护动态命令和历史流水。
 - 轻量治理入口（2026-05-01 收口）：不新建第二套快速上手文档或平行治理入口；新人上手继续只认本段快速入口与 `2.0.1`，具体技术债、兼容层、依赖瘦身记录统一写入 `docs/tech_debt_governance.md`。人话：入口越多越容易看错，先把现有入口维护准。
 - 结论小结

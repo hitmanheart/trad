@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
 from pathlib import Path
 from typing import SupportsFloat, SupportsIndex
 
@@ -28,6 +27,7 @@ from share.contracts.sector_moneyflow_feature_contracts import (
     SECTOR_MONEYFLOW_TOP3_FORMAL_FEATURE_NAMES,
     SECTOR_WEAK_MONEYFLOW_LEGACY_FEATURE_NAMES,
 )
+from share.utils.utc_time import utc_now
 from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
     SharedTraderDatasetRequest,
     SSOTRankerDatasetConfig,
@@ -63,7 +63,7 @@ JsonDict = dict[str, object]
 
 
 def _utc_now_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _resolve_as_of_date(raw: str | None = None) -> str:
@@ -74,7 +74,7 @@ def _resolve_as_of_date(raw: str | None = None) -> str:
         if len(text) == 10 and text[4] == "-" and text[7] == "-":
             return text
         raise ValueError(f"invalid_as_of_date:{raw!r}")
-    return datetime.utcnow().strftime("%Y-%m-%d")
+    return utc_now().strftime("%Y-%m-%d")
 
 
 def _month_bounds_from_as_of(
@@ -366,7 +366,7 @@ def build_sector_moneyflow_feature_research_snapshot_from_parts(
         }
 
     return {
-        "research_run_id": f"{_QUALITY_RUN_PREFIX}_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}",
+        "research_run_id": f"{_QUALITY_RUN_PREFIX}_{utc_now().strftime('%Y%m%d_%H%M%S')}",
         "generated_at_utc": _utc_now_iso(),
         "as_of_date": str(as_of_date),
         "methodology": {
@@ -452,7 +452,7 @@ def persist_sector_moneyflow_feature_research_snapshot(
     base_dir.mkdir(parents=True, exist_ok=True)
     history_dir = base_dir / "sector_moneyflow_feature_research_history"
     history_dir.mkdir(parents=True, exist_ok=True)
-    run_id = str(snapshot.get("research_run_id") or f"{_QUALITY_RUN_PREFIX}_{datetime.utcnow().strftime('%Y%m%d_%H%M%S')}")
+    run_id = str(snapshot.get("research_run_id") or f"{_QUALITY_RUN_PREFIX}_{utc_now().strftime('%Y%m%d_%H%M%S')}")
     history_path = history_dir / f"{run_id}.json"
     history_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     last_path = base_dir / "sector_moneyflow_feature_research_last.json"

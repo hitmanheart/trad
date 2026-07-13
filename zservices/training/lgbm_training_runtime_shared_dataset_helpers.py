@@ -28,6 +28,7 @@ from share.utils.stock_selection_supervised_features import (
     is_multi_horizon_ranker_label_family,
     neutralize_labels_by_industry,
 )
+from share.utils.utc_time import utc_now
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -265,7 +266,7 @@ def _merge_quality_snapshot_by_trader(
     return {
         "schema_version": str(fresh_payload.get("schema_version") or baseline_payload.get("schema_version") or ""),
         "quality_run_id": str(job_id),
-        "generated_at": str(datetime.utcnow().replace(microsecond=0).isoformat() + "Z"),
+        "generated_at": str(utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")),
         "as_of_date": str(as_of_date),
         "window_start": str(fresh_payload.get("window_start") or baseline_payload.get("window_start") or ""),
         "window_end": str(fresh_payload.get("window_end") or baseline_payload.get("window_end") or ""),

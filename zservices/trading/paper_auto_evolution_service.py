@@ -39,7 +39,7 @@ JsonDict = dict[str, object]
 
 
 def _now_utc_iso() -> str:
-    # timezone-aware UTC (avoid datetime.utcnow() deprecation)
+    # timezone-aware UTC (avoid naive UTC timestamps)
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 

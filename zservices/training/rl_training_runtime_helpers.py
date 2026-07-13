@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime
 from pathlib import Path
 from typing import Protocol, TypedDict
 
@@ -21,6 +20,7 @@ from share.contracts.model_version_contracts import (
     RL_REWARD_MODE_NET_FEE,
 )
 from share.utils.runtime_parse_utils import safe_float, safe_int
+from share.utils.utc_time import utc_now
 from zinfra.utils.process_lock import ProcessLockBusy, try_acquire_process_lock
 from zservices.training.rl_training_runtime_metadata import _build_runtime_risk_metadata_view
 from zservices.training.rl_training_runtime_registry import (
@@ -209,7 +209,7 @@ def _extract_runtime_risk_meta_from_env(env: object) -> JsonDict:
 
 
 def _utc_now_iso() -> str:
-    return datetime.utcnow().isoformat() + "Z"
+    return utc_now().isoformat().replace("+00:00", "Z")
 
 
 def _init_cyq_feature_provider(

@@ -13,6 +13,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Protocol, SupportsFloat, SupportsIndex
 
+from share.utils.utc_time import utc_now
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 __all__ = [
@@ -582,6 +583,14 @@ def _training_plan_path_for(*, plan_root: Path, as_of_date: str, trader_type: st
     return day_dir / f"trading_plan_{str(trader_type).strip()}.json"
 
 
+def _is_formal_trading_plan_root(plan_root: Path) -> bool:
+    """Training audit must never regenerate the scheduler-owned plan SSOT."""
+    try:
+        return plan_root.resolve() == (Path("reports") / "trader_plans").resolve()
+    except OSError:
+        return str(plan_root).replace("\\", "/").rstrip("/") == "reports/trader_plans"
+
+
 def _clone_jsonable_dict(payload: dict[str, Any] | None) -> dict[str, Any]:
     node = payload if isinstance(payload, dict) else {}
     return json.loads(json.dumps(node, ensure_ascii=False)) if node else {}
@@ -642,6 +651,17 @@ def _refresh_training_plan_inputs_for_window_end(
 ) -> dict[str, Any]:
     from zservices.trading.replay.index_service import backfill_missing_trader_plans
     from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
+
+    if _is_formal_trading_plan_root(plan_root):
+        return {
+            "status": "blocked",
+            "reason": "formal_plan_refresh_requires_scheduler_export",
+            "refreshed_traders": [],
+            "failed_traders": [],
+            "skipped_trader_reasons": {},
+            "missing_traders_before_refresh": [],
+            "backfill": {},
+        }
 
     ordered_traders = _normalize_refresh_trader_order(stale_traders)
     if not ordered_traders:
@@ -794,6 +814,24 @@ def _ensure_latest_trading_plan_input_consistency(
         as_of_date=str(latest_window_end),
         stale_traders=stale_traders,
     )
+    if str(refresh_diag.get("status") or "") == "blocked":
+        diag.update(
+            {
+                "status": "blocked",
+                "reason": str(
+                    refresh_diag.get("reason") or "formal_plan_refresh_requires_scheduler_export"
+                ),
+                "refresh_attempted": True,
+                "refresh_status": "blocked_formal_plan_refresh",
+                "blocked": True,
+                "refresh": dict(refresh_diag),
+                "summary_line": (
+                    f"最新 trader plan({latest_window_end}) 输入已过期；训练审计不得覆盖正式计划，"
+                    "请先通过 scheduler 导出正式计划。"
+                ),
+            }
+        )
+        return diag
     after = _build_window_end_plan_input_consistency_snapshot(
         plan_root=resolved_plan_root,
         window_end_day=date.fromisoformat(latest_window_end),
@@ -2375,7 +2413,7 @@ def _build_style_divergence_report(
     except RECOVERABLE_TRAINING_SCHEDULE_RUNTIME_EXCEPTIONS:
         pass
     try:
-        report["computed_at_utc"] = datetime.utcnow().isoformat() + "Z"
+        report["computed_at_utc"] = utc_now().isoformat().replace("+00:00", "Z")
     except (ImportError, ModuleNotFoundError, AttributeError, TypeError, ValueError):
         pass
     return report

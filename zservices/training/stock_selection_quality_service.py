@@ -14,7 +14,6 @@ import math
 import pickle
 import re
 from collections.abc import Mapping
-from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, SupportsFloat, SupportsIndex, TypedDict
 
@@ -31,6 +30,7 @@ from share.contracts.stock_selection_quality_contracts import (
     TopKQualitySummary,
     TraderQualitySnapshot,
 )
+from share.utils.utc_time import utc_now
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -55,7 +55,7 @@ _CANONICAL_CANDIDATE_HISTORY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_candidate_symb
 
 
 def _utc_now_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def _normalize_yyyymmdd(value: str | None) -> str:

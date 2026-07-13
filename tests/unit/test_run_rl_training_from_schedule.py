@@ -1296,11 +1296,12 @@ def test_prewarm_ohlcv_cache_for_batch_skips_when_prepared_cache_on_slow_fs(monk
     assert "慢文件系统" in str(out.get("note") or "")
 
 
-def test_ensure_latest_trading_plan_input_consistency_refreshes_and_clears_stale(monkeypatch, tmp_path) -> None:
+def test_ensure_latest_trading_plan_input_consistency_refreshes_nonformal_plan_root(monkeypatch, tmp_path) -> None:
     from tools import run_rl_training_from_schedule as mod
 
     monkeypatch.chdir(tmp_path)
-    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-03-22"
+    plan_root = tmp_path / "training_plan_refresh"
+    plan_dir = plan_root / "2026-03-22"
     plan_dir.mkdir(parents=True, exist_ok=True)
     (plan_dir / "trading_plan_default.json").write_text(
         json.dumps(
@@ -1332,11 +1333,12 @@ def test_ensure_latest_trading_plan_input_consistency_refreshes_and_clears_stale
         encoding="utf-8",
     )
 
-    calls = {"count": 0}
+    snapshot_calls = {"count": 0}
+    generate_calls = {"count": 0}
 
     def _fake_snapshot(**kwargs):
-        calls["count"] += 1
-        if calls["count"] == 1:
+        snapshot_calls["count"] += 1
+        if snapshot_calls["count"] == 1:
             return {
                 "status": "stale",
                 "stale_plan_inputs": True,
@@ -1377,7 +1379,51 @@ def test_ensure_latest_trading_plan_input_consistency_refreshes_and_clears_stale
     )
     monkeypatch.setattr(
         "zservices.trading.trading_plan_generation_service.generate_trading_plan_for_date",
-        lambda **kwargs: None,
+        lambda **kwargs: generate_calls.__setitem__("count", generate_calls["count"] + 1),
+    )
+
+    out = mod._ensure_latest_trading_plan_input_consistency(
+        trader_types=["stable"],
+        allow_refresh=True,
+        plan_root=plan_root,
+    )
+
+    assert out["status"] == "ready"
+    assert out["refresh_attempted"] is True
+    assert out["refresh_status"] == "refreshed_ok"
+    assert out["stale_plan_inputs"] is False
+    assert generate_calls["count"] >= 1
+
+
+def test_ensure_latest_trading_plan_input_consistency_blocks_formal_plan_refresh(monkeypatch, tmp_path) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-03-22"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "trading_plan_default.json").write_text(
+        json.dumps({"plan_inputs": {"default": {"candidate_pool": {"count": 1}}}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    generate_calls = {"count": 0}
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.get_latest_plan_window_end",
+        lambda **kwargs: "2026-03-22",
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service._build_window_end_plan_input_consistency_snapshot",
+        lambda **kwargs: {
+            "status": "stale",
+            "stale_plan_inputs": True,
+            "stale_traders": ["default"],
+            "by_trader": {
+                "default": {"status": "stale", "missing_metadata_keys": [], "mismatch_fields": []},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.generate_trading_plan_for_date",
+        lambda **kwargs: generate_calls.__setitem__("count", generate_calls["count"] + 1),
     )
 
     out = mod._ensure_latest_trading_plan_input_consistency(
@@ -1385,10 +1431,12 @@ def test_ensure_latest_trading_plan_input_consistency_refreshes_and_clears_stale
         allow_refresh=True,
     )
 
-    assert out["status"] == "ready"
+    assert out["status"] == "blocked"
     assert out["refresh_attempted"] is True
-    assert out["refresh_status"] == "refreshed_ok"
-    assert out["stale_plan_inputs"] is False
+    assert out["refresh_status"] == "blocked_formal_plan_refresh"
+    assert out["reason"] == "formal_plan_refresh_requires_scheduler_export"
+    assert out["stale_plan_inputs"] is True
+    assert generate_calls["count"] == 0
 
 
 def test_ensure_latest_trading_plan_input_consistency_blocks_when_refresh_still_stale(monkeypatch, tmp_path) -> None:

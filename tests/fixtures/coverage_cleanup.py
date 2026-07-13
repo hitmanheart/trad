@@ -9,8 +9,9 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
-from datetime import datetime
 from pathlib import Path
+
+from share.utils.utc_time import utc_now
 
 _PYTEST_COVERAGE_FRAGMENT_KEEP = 80
 
@@ -39,7 +40,7 @@ def _quarantine_invalid_main_coverage_file(coverage_dir: Path) -> str | None:
         return None
     if _is_valid_coverage_sqlite(main_file, require_schema=True):
         return None
-    stamp = datetime.utcnow().strftime("%Y%m%dT%H%M%SZ")
+    stamp = utc_now().strftime("%Y%m%dT%H%M%SZ")
     quarantined = coverage_dir / f".coverage.corrupt.{stamp}"
     try:
         if quarantined.exists():

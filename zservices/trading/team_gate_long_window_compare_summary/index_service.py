@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 from typing import SupportsFloat, SupportsIndex
 
+from share.utils.utc_time import utc_now
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
 
 JsonDict = dict[str, object]
@@ -35,7 +35,7 @@ def compare_usage_contract(*, compare_name: str) -> JsonDict:
 
 
 def utc_now_iso() -> str:
-    return datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
+    return utc_now().replace(microsecond=0).isoformat().replace("+00:00", "Z")
 
 
 def extract_metric(report: JsonDict, *path_keys: str, default: float | None = None) -> float | None:

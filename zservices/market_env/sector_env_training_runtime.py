@@ -16,6 +16,7 @@ from share.contracts.model_version_contracts import (
     SECTOR_ENV_MANIFEST_SCHEMA_VERSION,
     SECTOR_ENV_SUMMARY_FEATURE_SET_VERSION,
 )
+from share.utils.utc_time import utc_now
 from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
 from zservices.sector.sector_feature_provider import SectorFeatureProvider
 
@@ -67,7 +68,7 @@ def run_scheduled_sector_env_training_job(
         "concentration_high": _quantile("sector_concentration_hhi", 0.7, 0.2),
     }
 
-    model_version_id = f"sector_env_calibration_{datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
+    model_version_id = f"sector_env_calibration_{utc_now().strftime('%Y%m%d_%H%M%S_%f')}_{os.getpid()}"
     created_at_utc = _utc_now_iso()
     data_start_date = str(frame.index.min().date()) if len(frame.index) else ""
     data_end_date = str(frame.index.max().date()) if len(frame.index) else ""

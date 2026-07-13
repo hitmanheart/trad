@@ -33,6 +33,7 @@ from typing import cast
 import numpy as np
 import pandas as pd
 
+from share.utils.utc_time import utc_now
 from zinfra.logging import get_logger
 
 RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS = (
@@ -1157,7 +1158,7 @@ def run_scheduled_trader_rl_training_job(
     run_dir.mkdir(parents=True, exist_ok=True)
 
     # Use a wall-clock timestamp for receipts/duration; keep ISO string for manifest/progress readability.
-    started_at_dt = datetime.utcnow()
+    started_at_dt = utc_now()
     started_at = _utc_now_iso()
     try:
         git_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=str(Path.cwd())).decode("utf-8").strip()

@@ -16,8 +16,8 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime
 
+from share.utils.utc_time import utc_now
 from zservices.trading.replay.index_service import run_replay_tool
 
 
@@ -47,7 +47,7 @@ def main() -> None:
     args = parser.parse_args()
 
     traders = [x.strip() for x in str(args.traders).split(",") if x.strip()]
-    started_at = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    started_at = utc_now().isoformat(timespec="seconds") + "Z"
     res = run_replay_tool(
         tool_kind="trading_plan_backfill",
         plan_root=str(args.plan_root),
@@ -62,7 +62,7 @@ def main() -> None:
         if args.rewrite_no_signals_reason
         else None,
     )
-    finished_at = datetime.utcnow().isoformat(timespec="seconds") + "Z"
+    finished_at = utc_now().isoformat(timespec="seconds") + "Z"
 
     mode = "dry_run" if args.dry_run else "write"
     print(
