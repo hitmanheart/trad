@@ -1,0 +1,1379 @@
+"""
+文件路径：tests/unit/tools/test_rl_training_schedule_commands_preflight.py
+文件名：test_rl_training_schedule_commands_preflight.py
+文件职责：验证正式 RL schedule CLI 的命令组装、输入上下文与 preflight。
+"""
+
+import json
+from argparse import Namespace
+from pathlib import Path
+from types import SimpleNamespace
+
+from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL, RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+from tools.run_rl_training_from_schedule import (
+    _build_curriculum_window_design_preflight,
+    _build_prewarm_trader_symbol_inputs,
+    _build_research_action_space_override_block,
+    _build_stock_selection_quality_quickcheck,
+    _build_trader_plan_context,
+    _build_training_preflight_summary,
+    _extract_child_batch_payload,
+    _parse_batch_stdout,
+    _prewarm_ohlcv_cache_for_batch,
+    _trigger_training_post_eval_cloud_review_for_batch,
+)
+
+
+def _build_args(**overrides: object) -> Namespace:
+    payload = {
+        "device": "cpu",
+        "seed": 42,
+        "reuse_selection_from_run_id": "",
+        "compare_baseline_run_id": "",
+        "force_disable_fundamental": False,
+        "observation_profile": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "observation_schema_version": "",
+        "research_action_space_family": "",
+        "allow_diagnostic_schedule": False,
+        "smoke_eval_episodes": 1,
+        "smoke_stage1_timesteps": 512,
+        "smoke_stage2_timesteps": 256,
+        "smoke_invalid_action_penalty": None,
+        "trader_types": "stable,trend",
+        "max_parallel_traders": 2,
+        "max_broad_symbols": None,
+        "max_fine_symbols": None,
+    }
+    payload.update(overrides)
+    return Namespace(**payload)
+
+
+def test_research_action_space_override_allows_explicit_formal_research() -> None:
+    out = _build_research_action_space_override_block(
+        args=_build_args(mode="formal", research_action_space_family="bucketed_target_position"),
+        sched={"__schedule_meta__": {}},
+    )
+
+    assert out is None
+
+
+def test_research_action_space_override_allows_diagnostic_formal_schedule() -> None:
+    out = _build_research_action_space_override_block(
+        args=_build_args(mode="formal", research_action_space_family="bucketed_target_position"),
+        sched={"__schedule_meta__": {"diagnostic_only": True}},
+    )
+
+    assert out is None
+
+
+def test_build_trader_plan_context_smoke_clamps_to_small_budgets() -> None:
+    args = _build_args()
+    cfg = {
+        "window_days": 730,
+        "stage1_timesteps": 1_000_000,
+        "stage2_timesteps": 400_000,
+        "cold_start_stage1_timesteps": 1_000_000,
+        "cold_start_stage2_timesteps": 400_000,
+        "disable_incumbent_continue": True,
+    }
+
+    meta, planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch123",
+        as_of_date="2026-05-27",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["stage1_timesteps"] == 512
+    assert meta["stage2_timesteps"] == 256
+    assert planned["meta"]["stage1_timesteps"] == 512
+    assert planned["meta"]["stage2_timesteps"] == 256
+
+
+def test_build_trader_plan_context_records_explicit_formal_pool_limits() -> None:
+    args = _build_args(max_broad_symbols=24, max_fine_symbols=48)
+    cfg = {"max_broad_symbols": 240, "max_fine_symbols": 360}
+
+    meta, planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="batch_pool_override",
+        as_of_date="2026-07-10",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["max_broad_symbols"] == 24
+    assert meta["max_fine_symbols"] == 48
+    assert meta["max_broad_symbols_source"] == "cli_explicit_override"
+    assert planned["meta"]["max_fine_symbols_source"] == "cli_explicit_override"
+
+
+def test_build_trader_plan_context_records_research_action_space_override() -> None:
+    args = _build_args(research_action_space_family="bucketed_target_position")
+    cfg = {"action_space_family": "continuous_target_position"}
+
+    meta, planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch_bucketed_research",
+        as_of_date="2026-07-10",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["action_space_family"] == "bucketed_target_position"
+    assert meta["action_space_family_source"] == "cli_research_override"
+    assert meta["training_release_lane"] == "research_only"
+    assert meta["registry_write_enabled"] is False
+    assert meta["disable_incumbent_continue"] is True
+    assert planned["meta"]["action_space_family_source"] == "cli_research_override"
+
+
+def test_parse_batch_stdout_ignores_leading_logs_and_extracts_result_json() -> None:
+    raw = "\n".join(
+        [
+            "2026-04-12 00:00:00 - trainer - INFO - start child",
+            '{"status": "success", "batch_id": "batch_x", "result_path": "runtime_data/tmp/rl_training_batch/batch_x.json"}',
+        ]
+    )
+
+    out = _parse_batch_stdout(raw)
+
+    assert out["status"] == "success"
+    assert out["batch_id"] == "batch_x"
+    assert out["result_path"] == "runtime_data/tmp/rl_training_batch/batch_x.json"
+
+
+def test_extract_child_batch_payload_prefers_result_path_when_stdout_has_logs(tmp_path, monkeypatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    result_path = tmp_path / "runtime_data" / "tmp" / "rl_training_batch" / "batch_x.json"
+    result_path.parent.mkdir(parents=True, exist_ok=True)
+    result_path.write_text(
+        json.dumps({"batch_id": "batch_x", "results_by_trader_type": {"stable": {"status": "done"}}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    raw = "\n".join(
+        [
+            "2026-04-12 00:00:00 - trainer - INFO - start child",
+            json.dumps({"status": "success", "batch_id": "batch_x", "result_path": result_path.as_posix()}, ensure_ascii=False),
+        ]
+    )
+
+    batch_obj, batch_result_path = _extract_child_batch_payload({"stdout": raw})
+
+    assert batch_result_path == result_path
+    assert batch_obj["batch_id"] == "batch_x"
+    assert batch_obj["results_by_trader_type"]["stable"]["status"] == "done"
+
+
+def test_build_trader_plan_context_builds_two_formal_repeats() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "window_days": 730,
+        "formal_repeat_runs": 2,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="batch123",
+        as_of_date="2026-03-22",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
+    assert planned["trader_type"] == "stable"
+    assert len(repeat_plan) == 2
+    assert repeat_plan[0]["seed"] == 42
+    assert repeat_plan[1]["seed"] == 43
+    assert repeat_plan[0]["repeat_selection_mode"] == "new_pool"
+    assert repeat_plan[1]["repeat_selection_mode"] == "same_pool"
+
+
+def test_build_trader_plan_context_single_repeat_with_explicit_reuse_marks_same_pool() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "window_days": 365,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="batch_samepool",
+        as_of_date="2026-06-16",
+        reuse_selection_map={"trend": "rl_trend_baseline_001"},
+        compare_baseline_map={"trend": "rl_trend_baseline_001"},
+    )
+
+    assert str(meta.get("selection_reuse_run_id") or "") == "rl_trend_baseline_001"
+    assert str(meta.get("compare_baseline_run_id") or "") == "rl_trend_baseline_001"
+    assert planned["repeat_plan"][0]["repeat_selection_mode"] == "same_pool"
+    assert repeat_plan[0]["repeat_selection_mode"] == "same_pool"
+
+
+def test_build_trader_plan_context_marks_selection_artifact_path_as_reuse() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    selection_path = (
+        "/app/runtime_data/experiments/optuna/study/trial_runtime/trial_000/"
+        "training_runs/rl_trend_trial/selection_symbols.json"
+    )
+    cfg = {
+        "window_days": 365,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+        "selection_artifact_path": selection_path,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="trend",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="batch_selection_artifact",
+        as_of_date="2026-07-03",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["selection_reuse_required"] is True
+    assert meta["selection_artifact_path"] == selection_path
+    assert "选股池=复用" in str(meta["selection_reuse_summary_line"])
+    assert selection_path in str(meta["selection_reuse_summary_line"])
+    assert planned["meta"]["selection_reuse_required"] is True
+    assert planned["repeat_plan"][0]["repeat_selection_mode"] == "same_pool"
+    assert repeat_plan[0]["repeat_selection_mode"] == "same_pool"
+
+
+def test_build_trader_plan_context_current_formal_baseline_align_forces_scratch_confirm_and_baseline_manifest(
+    tmp_path, monkeypatch
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    baseline_manifest = (
+        tmp_path
+        / "runtime_data"
+        / "training_runs"
+        / "rl_explorer_20260620_085646_8276"
+        / "manifest.json"
+    )
+    baseline_manifest.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_explorer_20260620_085646_8276",
+                "as_of_date": "2026-06-20",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "window_days": 365,
+        "formal_repeat_runs": 2,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+        "disable_incumbent_continue": False,
+        "request_source": "goal_current_formal_baseline_align",
+        "request_purpose": "explorer_same_day_current_formal_baseline_evidence",
+    }
+
+    meta, _planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="explorer",
+        cfg=cfg,
+        args=args,
+        mode="formal",
+        batch_id="batch_explorer_confirm",
+        as_of_date="2026-06-20",
+        reuse_selection_map={},
+        compare_baseline_map={"explorer": "rl_explorer_20260620_085646_8276"},
+    )
+
+    assert meta["disable_incumbent_continue"] is True
+    assert meta["compare_baseline_run_id"] == "rl_explorer_20260620_085646_8276"
+    assert (
+        meta["compare_baseline_manifest_path"]
+        == "/app/runtime_data/training_runs/rl_explorer_20260620_085646_8276/manifest.json"
+    )
+    assert meta["compare_baseline_as_of_date"] == "2026-06-20"
+
+
+def test_compare_baseline_current_window_preflight_blocks_stale_baseline(tmp_path, monkeypatch) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    baseline_manifest = tmp_path / "runtime_data" / "training_runs" / "rl_stable_old_001" / "manifest.json"
+    baseline_manifest.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_stable_old_001",
+                "as_of_date": "2026-06-20",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    out = mod._build_compare_baseline_current_window_preflight(
+        compare_baseline_map={"stable": "rl_stable_old_001"},
+        traders=["stable"],
+        as_of_date="2026-06-22",
+        diagnostic_only=False,
+    )
+
+    assert out is not None
+    assert out["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
+    assert out["current_as_of_date"] == "2026-06-22"
+    assert out["mismatches"][0]["compare_baseline_as_of_date"] == "2026-06-20"
+
+
+def test_resolve_compare_baseline_manifest_metadata_reads_optuna_trial_run_id(
+    tmp_path, monkeypatch
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    baseline_manifest = (
+        tmp_path
+        / "runtime_data"
+        / "experiments"
+        / "optuna"
+        / "study_a"
+        / "trial_runtime"
+        / "trial_000"
+        / "training_runs"
+        / "rl_trend_trial"
+        / "manifest.json"
+    )
+    baseline_manifest.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_trend_trial",
+                "as_of_date": "2026-07-03",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    manifest_path, as_of_date = mod._resolve_compare_baseline_manifest_metadata_from_run_id(
+        "rl_trend_trial"
+    )
+
+    assert (
+        manifest_path
+        == "/app/runtime_data/experiments/optuna/study_a/trial_runtime/trial_000/training_runs/rl_trend_trial/manifest.json"
+    )
+    assert as_of_date == "2026-07-03"
+
+
+def test_build_training_preflight_or_blocked_short_circuits_on_stale_compare_baseline(
+    tmp_path, monkeypatch
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    baseline_manifest = tmp_path / "runtime_data" / "training_runs" / "rl_stable_old_001" / "manifest.json"
+    baseline_manifest.parent.mkdir(parents=True, exist_ok=True)
+    baseline_manifest.write_text(
+        json.dumps(
+            {
+                "run_id": "rl_stable_old_001",
+                "as_of_date": "2026-06-20",
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+
+    training_preflight, blocked = mod._build_training_preflight_or_blocked(
+        args=_build_args(),
+        sched={},
+        sched_path=Path("config/training_schedule.json"),
+        traders=["stable"],
+        batch_id="batch_preflight_guard",
+        as_of_date="2026-06-22",
+        reuse_selection_map={},
+        compare_baseline_map={"stable": "rl_stable_old_001"},
+    )
+
+    assert blocked is not None
+    assert blocked["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
+    assert training_preflight["status"] == "blocked"
+    assert training_preflight["summary"]["market_env_status"] == "blocked_compare_baseline_preflight"
+
+
+def test_build_training_preflight_or_blocked_blocks_invalid_curriculum_window_design(
+    tmp_path, monkeypatch
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"status": "ready", "ready": True, "effective_source": "cache"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_ensure_latest_trading_plan_input_consistency",
+        lambda **kwargs: {
+            "status": "ready",
+            "latest_plan_window_end": "2026-06-22",
+            "stale_plan_inputs": False,
+            "stale_traders": [],
+            "refresh_status": "not_needed",
+            "blocked": False,
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_stock_selection_quality_quickcheck",
+        lambda trader_types: {
+            "status": "ready",
+            "recommended_action": "continue",
+            "stop_training_recommended": False,
+            "severe_traders": [],
+            "warning_traders": [],
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "skipped",
+            "requested_symbols": 0,
+            "loaded_symbols": 0,
+            "missing_symbols": 0,
+            "wall_seconds": 0.0,
+            "per_trader": {},
+        },
+    )
+
+    training_preflight, blocked = mod._build_training_preflight_or_blocked(
+        args=_build_args(dry_run=False, mode="formal", inner_child_run=False),
+        sched={
+            "stable": {
+                "window_days": 80,
+                "recent_adaptation_window_days": 30,
+                "current_market_window_days": 25,
+                "window_size": 30,
+            }
+        },
+        sched_path=Path("config/training_schedule.json"),
+        traders=["stable"],
+        batch_id="batch_curriculum_guard",
+        as_of_date="2026-06-22",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert blocked is not None
+    assert blocked["reason"] == "curriculum_window_design_invalid"
+    assert training_preflight["curriculum_window_design"]["status"] == "blocked"
+    assert training_preflight["summary"]["curriculum_window_design_status"] == "blocked"
+
+
+def test_build_trader_plan_context_cli_schema_overrides_schedule_profile() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS)
+    cfg = {
+        "window_days": 730,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "observation_schema_version": RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch123",
+        as_of_date="2026-05-07",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    assert meta["observation_profile"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    assert planned["meta"]["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+    assert repeat_plan[0]["extra_metadata"]["observation_schema_version"] == RL_OBSERVATION_SCHEMA_VERSION_RAW_ENV_FACTS
+
+
+def test_build_trader_plan_context_marks_new_standard_precheck() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    args.new_standard_precheck = True
+    cfg = {
+        "window_days": 730,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="explorer",
+        cfg=cfg,
+        args=args,
+        mode="smoke",
+        batch_id="batch_precheck_001",
+        as_of_date="2026-03-22",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["new_standard_precheck"] is True
+    assert "不作为正式赚钱结论" in str(meta.get("new_standard_precheck_summary_line") or "")
+    assert meta["new_standard_precheck_source"] == "docs/architecture/RL_TRAINING_GOVERNANCE.md#6-3-1-new-standard-precheck"
+    assert planned["meta"]["new_standard_precheck"] is True
+
+
+def test_build_trader_plan_context_keeps_reward_candidate_pack_metadata() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "window_days": 730,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "opportunistic_reward_regression_v1",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="opportunistic",
+        cfg=cfg,
+        args=args,
+        mode="regression",
+        batch_id="batch_reward_card_1",
+        as_of_date="2026-05-23",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["optimization_lane"] == "reward_candidate"
+    assert meta["optimization_pack_id"] == "opportunistic_reward_regression_v1"
+    assert planned["meta"]["optimization_pack_id"] == "opportunistic_reward_regression_v1"
+    assert repeat_plan[0]["extra_metadata"]["optimization_pack_id"] == "opportunistic_reward_regression_v1"
+
+
+def test_build_trader_plan_context_keeps_reward_candidate_pack_metadata_v2a() -> None:
+    args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
+    cfg = {
+        "window_days": 730,
+        "formal_repeat_runs": 1,
+        "repeat_seed_stride": 1,
+        "formal_repeat_selection_mode": "same_pool",
+        "optimization_lane": "reward_candidate",
+        "optimization_pack_id": "opportunistic_reward_regression_v2a",
+        "stage1_timesteps": 50000,
+        "stage2_timesteps": 20000,
+    }
+
+    meta, planned, repeat_plan = _build_trader_plan_context(
+        trader_type="opportunistic",
+        cfg=cfg,
+        args=args,
+        mode="regression",
+        batch_id="batch_reward_card_2a",
+        as_of_date="2026-05-23",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["optimization_lane"] == "reward_candidate"
+    assert meta["optimization_pack_id"] == "opportunistic_reward_regression_v2a"
+    assert planned["meta"]["optimization_pack_id"] == "opportunistic_reward_regression_v2a"
+    assert repeat_plan[0]["extra_metadata"]["optimization_pack_id"] == "opportunistic_reward_regression_v2a"
+
+
+def test_trigger_training_post_eval_cloud_review_for_batch_uses_batch_signature(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_cloud_review_auto_if_source_fresh(**kwargs):
+        captured.update(kwargs)
+        return {"status": "ok", "review_scene": "training_post_eval"}
+
+    monkeypatch.setattr(
+        "zservices.review.cloud_review_auto_service.run_cloud_review_auto_if_source_fresh",
+        _fake_cloud_review_auto_if_source_fresh,
+    )
+
+    out = _trigger_training_post_eval_cloud_review_for_batch(
+        as_of_date="2026-04-12",
+        batch_results={
+            "batch_id": "batch_xyz",
+            "result_path": "runtime_data/tmp/rl_training_batch/batch_xyz.json",
+            "results_by_trader_type": {
+                "stable": {"status": "done"},
+                "trend": {"status": "planned"},
+                "explorer": {"status": "done"},
+            },
+        },
+        trigger_source="unit_test",
+    )
+
+    assert out == {
+        "generated": True,
+        "status": "ok",
+        "review_scene": "training_post_eval",
+        "completed_traders": ["explorer", "stable"],
+    }
+    assert captured["review_scene"] == "training_post_eval"
+    assert captured["producer_task_type"] == "training_post_eval"
+    assert captured["source_signature"] == "2026-04-12|batch_xyz|explorer,stable"
+    assert captured["source_meta"] == {
+        "batch_id": "batch_xyz",
+        "result_path": "runtime_data/tmp/rl_training_batch/batch_xyz.json",
+        "completed_traders": ["explorer", "stable"],
+        "trigger_source": "unit_test",
+    }
+
+
+def test_build_training_preflight_summary_includes_ohlcv_prewarm_fields() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {"status": "ready", "calendar_gap_days_vs_as_of_date": 0},
+            "market_env_cache_targets": {"index_symbols": ["000001.SH"], "lookback_days": 120},
+            "market_env_daily_facts": {"status": "ready", "ready": True, "effective_source": "cache"},
+            "ohlcv_prewarm": {
+                "status": "ready",
+                "requested_symbols": 120,
+                "loaded_symbols": 118,
+                "wall_seconds": 3.25,
+            },
+        }
+    )
+
+    assert out["ohlcv_prewarm_status"] == "ready"
+    assert out["ohlcv_prewarm_requested_symbols"] == 120
+    assert out["ohlcv_prewarm_loaded_symbols"] == 118
+    assert out["ohlcv_prewarm_wall_seconds"] == 3.25
+
+
+def test_build_training_preflight_summary_includes_plan_input_consistency_fields() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {"status": "ready", "calendar_gap_days_vs_as_of_date": 0},
+            "market_env_cache_targets": {"index_symbols": ["000001.SH"], "lookback_days": 120},
+            "market_env_daily_facts": {"status": "ready", "ready": True, "effective_source": "cache"},
+            "plan_input_consistency": {
+                "status": "ready",
+                "latest_plan_window_end": "2026-03-22",
+                "stale_plan_inputs": False,
+                "refresh_status": "refreshed_ok",
+                "stale_traders": [],
+            },
+        }
+    )
+
+    assert out["plan_input_consistency_status"] == "ready"
+    assert out["plan_input_consistency_window_end"] == "2026-03-22"
+    assert out["plan_input_consistency_stale"] is False
+    assert out["plan_input_consistency_refresh_status"] == "refreshed_ok"
+    assert out["plan_input_consistency_stale_trader_count"] == 0
+
+
+def test_build_training_preflight_summary_includes_selector_quality_quickcheck_fields() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {"status": "ready", "calendar_gap_days_vs_as_of_date": 0},
+            "market_env_cache_targets": {"index_symbols": ["000001.SH"], "lookback_days": 120},
+            "market_env_daily_facts": {"status": "ready", "ready": True, "effective_source": "cache"},
+            "stock_selection_quality_quickcheck": {
+                "status": "warning",
+                "recommended_action": "manual_review_before_extra_budget",
+                "stop_training_recommended": False,
+                "severe_traders": ["stable"],
+                "warning_traders": ["opportunistic"],
+                "summary_line": "selector 快检提示 stable 持续偏弱",
+            },
+        }
+    )
+
+    assert out["selector_quality_quickcheck_status"] == "warning"
+    assert out["selector_quality_quickcheck_recommended_action"] == "manual_review_before_extra_budget"
+    assert out["selector_quality_quickcheck_stop_training_recommended"] is False
+    assert out["selector_quality_quickcheck_severe_trader_count"] == 1
+    assert out["selector_quality_quickcheck_warning_trader_count"] == 1
+    assert "stable" in out["selector_quality_quickcheck_summary_line"]
+
+
+def test_build_training_preflight_summary_includes_curriculum_window_design_fields() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {"status": "ready", "calendar_gap_days_vs_as_of_date": 0},
+            "market_env_cache_targets": {"index_symbols": ["000001.SH"], "lookback_days": 120},
+            "market_env_daily_facts": {"status": "ready", "ready": True, "effective_source": "cache"},
+            "curriculum_window_design": {
+                "status": "attention",
+                "blocked_traders": [],
+                "warning_traders": ["stable"],
+                "summary_line": "stable current window 被 min_rows_required 放大",
+            },
+        }
+    )
+
+    assert out["curriculum_window_design_status"] == "attention"
+    assert out["curriculum_window_design_blocked_trader_count"] == 0
+    assert out["curriculum_window_design_warning_trader_count"] == 1
+    assert "stable" in out["curriculum_window_design_summary_line"]
+
+
+def test_build_training_preflight_summary_includes_compare_baseline_advisory_fields() -> None:
+    out = _build_training_preflight_summary(
+        {
+            "index_daily": {"status": "ready", "calendar_gap_days_vs_as_of_date": 0},
+            "market_env_cache_targets": {"index_symbols": ["000001.SH"], "lookback_days": 120},
+            "market_env_daily_facts": {"status": "ready", "ready": True, "effective_source": "cache"},
+            "compare_baseline_advisory": {
+                "status": "warning",
+                "reason": "implicit_registry_compare_baseline_as_of_date_mismatch",
+                "traders": [{"trader_type": "explorer"}],
+                "summary_line": "旧 registry baseline 只算训练内对照，不算当前公平基线",
+            },
+        }
+    )
+
+    assert out["compare_baseline_advisory_status"] == "warning"
+    assert out["compare_baseline_advisory_reason"] == "implicit_registry_compare_baseline_as_of_date_mismatch"
+    assert out["compare_baseline_advisory_trader_count"] == 1
+    assert "当前公平基线" in out["compare_baseline_advisory_summary_line"]
+
+
+def test_build_training_preflight_or_blocked_warns_when_registry_baseline_is_stale_but_implicit(
+    tmp_path, monkeypatch
+) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    registry_path = tmp_path / "runtime_data" / "trader_rl_incumbent_registry.json"
+    registry_path.parent.mkdir(parents=True, exist_ok=True)
+    registry_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "updated_at_utc": "2026-06-24T00:00:00Z",
+                "incumbents": {
+                    "explorer": {
+                        "artifact_id": "trader_rl_explorer_old",
+                        "trader_type": "explorer",
+                        "as_of_date": "2026-06-17",
+                        "manifest_path": "/app/runtime_data/training_runs/rl_explorer_old/manifest.json",
+                    }
+                },
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        mod,
+        "ensure_active_market_env_daily_facts_ready",
+        lambda **kwargs: {"status": "ready", "ready": True, "effective_source": "cache"},
+    )
+    monkeypatch.setattr(
+        mod,
+        "_ensure_latest_trading_plan_input_consistency",
+        lambda **kwargs: {
+            "status": "ready",
+            "latest_plan_window_end": "2026-06-22",
+            "stale_plan_inputs": False,
+            "stale_traders": [],
+            "refresh_status": "not_needed",
+            "blocked": False,
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_build_stock_selection_quality_quickcheck",
+        lambda trader_types: {
+            "status": "ready",
+            "recommended_action": "continue",
+            "stop_training_recommended": False,
+            "severe_traders": [],
+            "warning_traders": [],
+            "summary_line": "",
+        },
+    )
+    monkeypatch.setattr(
+        mod,
+        "_prewarm_ohlcv_cache_for_batch",
+        lambda **kwargs: {
+            "status": "skipped",
+            "requested_symbols": 0,
+            "loaded_symbols": 0,
+            "missing_symbols": 0,
+            "wall_seconds": 0.0,
+            "per_trader": {},
+        },
+    )
+
+    training_preflight, blocked = mod._build_training_preflight_or_blocked(
+        args=_build_args(dry_run=False, mode="formal", inner_child_run=False, trader_types="explorer"),
+        sched={"explorer": {"window_days": 80, "recent_adaptation_window_days": 30, "current_market_window_days": 30}},
+        sched_path=Path("config/training_schedule.json"),
+        traders=["explorer"],
+        batch_id="batch_registry_advisory",
+        as_of_date="2026-06-22",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert blocked is None
+    advisory = dict(training_preflight.get("compare_baseline_advisory") or {})
+    assert advisory["status"] == "warning"
+    assert advisory["reason"] == "implicit_registry_compare_baseline_as_of_date_mismatch"
+    assert advisory["traders"][0]["compare_baseline_as_of_date"] == "2026-06-17"
+    assert "25d formal-current" in str(advisory["summary_line"])
+    summary = dict(training_preflight.get("summary") or {})
+    assert summary["compare_baseline_advisory_status"] == "warning"
+    assert summary["compare_baseline_advisory_trader_count"] == 1
+
+
+def test_build_curriculum_window_design_preflight_blocks_tiny_recent_window() -> None:
+    out = _build_curriculum_window_design_preflight(
+        sched={
+            "stable": {
+                "window_days": 80,
+                "recent_adaptation_window_days": 30,
+                "current_market_window_days": 25,
+                "window_size": 30,
+            }
+        },
+        traders=["stable"],
+    )
+
+    assert out["status"] == "blocked"
+    assert out["blocked"] is True
+    assert out["blocked_traders"] == ["stable"]
+    stable = out["by_trader"]["stable"]
+    assert stable["status"] == "blocked"
+    assert any("configured_recent_window_30d_not_larger_than_window_size_30d" == item for item in stable["blocking_reasons"])
+
+
+def test_build_curriculum_window_design_preflight_warns_when_reward_horizon_exceeds_effective_window() -> None:
+    out = _build_curriculum_window_design_preflight(
+        sched={
+            "explorer": {
+                "window_days": 80,
+                "recent_adaptation_window_days": 45,
+                "current_market_window_days": 45,
+                "window_size": 30,
+                "min_rows_required": 32,
+                "reward_shaping_config": {
+                    "multi_horizon_return_weights": {"h20": 0.5, "h60": 0.2},
+                },
+            }
+        },
+        traders=["explorer"],
+    )
+
+    assert out["status"] == "attention"
+    assert out["blocked"] is False
+    assert out["warning_traders"] == ["explorer"]
+    explorer = out["by_trader"]["explorer"]
+    assert explorer["effective_recent_steps"] == 15
+    assert any("reward_horizon_60d_exceeds_effective_recent_window_45d" == item for item in explorer["warning_reasons"])
+
+
+def test_build_curriculum_window_design_preflight_accepts_aligned_current_schedule_window() -> None:
+    out = _build_curriculum_window_design_preflight(
+        sched={
+            "stable": {
+                "window_days": 80,
+                "recent_adaptation_window_days": 30,
+                "current_market_window_days": 30,
+                "window_size": 20,
+                "min_rows_required": 30,
+                "reward_shaping_config": {
+                    "multi_horizon_return_weights": {"h5": 0.1, "h10": 0.25, "h20": 0.5, "h60": 0.0},
+                },
+            }
+        },
+        traders=["stable"],
+    )
+
+    assert out["status"] == "ready"
+    stable = out["by_trader"]["stable"]
+    assert stable["effective_current_market_window_days"] == 30
+    assert stable["effective_current_steps"] == 10
+    assert stable["blocking_reasons"] == []
+    assert stable["warning_reasons"] == []
+
+
+def test_build_stock_selection_quality_quickcheck_recommends_pause_when_two_traders_are_persistently_negative(tmp_path: Path) -> None:
+    weekly_rollup = tmp_path / "stock_selection_quality_weekly_rollup_last.json"
+    weekly_rollup.write_text(
+        json.dumps(
+            {
+                "lane_order": ["real_weekly", "replay_weekly"],
+                "window_summaries": [
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "stable",
+                        "horizon": "20d",
+                        "weeks_requested": 4,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": -0.03,
+                        "worst_topk_max_loss": -0.4,
+                        "total_sample_days": 100,
+                    },
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "stable",
+                        "horizon": "20d",
+                        "weeks_requested": 12,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": -0.02,
+                        "worst_topk_max_loss": -0.5,
+                        "total_sample_days": 160,
+                    },
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "opportunistic",
+                        "horizon": "20d",
+                        "weeks_requested": 4,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": -0.01,
+                        "worst_topk_max_loss": -0.35,
+                        "total_sample_days": 90,
+                    },
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "opportunistic",
+                        "horizon": "20d",
+                        "weeks_requested": 12,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": -0.015,
+                        "worst_topk_max_loss": -0.45,
+                        "total_sample_days": 140,
+                    },
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "trend",
+                        "horizon": "20d",
+                        "weeks_requested": 4,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": 0.02,
+                        "worst_topk_max_loss": -0.3,
+                        "total_sample_days": 100,
+                    },
+                    {
+                        "lane": "real_weekly",
+                        "trader_type": "trend",
+                        "horizon": "20d",
+                        "weeks_requested": 12,
+                        "weeks_used": 2,
+                        "avg_coverage": 1.0,
+                        "avg_topk_avg_return": 0.01,
+                        "worst_topk_max_loss": -0.28,
+                        "total_sample_days": 150,
+                    },
+                ],
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    out = _build_stock_selection_quality_quickcheck(
+        trader_types=["stable", "trend", "opportunistic"],
+        weekly_rollup_path=weekly_rollup,
+    )
+
+    assert out["status"] == "pause_recommended"
+    assert out["stop_training_recommended"] is True
+    assert out["recommended_action"] == "pause_high_budget_and_repair_selector"
+    assert out["severe_traders"] == ["stable", "opportunistic"]
+    assert out["by_trader"]["trend"]["status"] == "pass"
+
+
+def test_build_prewarm_trader_symbol_inputs_calls_candidate_pool_with_keywords(tmp_path: Path) -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_load_candidate_pool(*args, **kwargs):
+        captured["args"] = args
+        captured["kwargs"] = dict(kwargs)
+        return ["000001.SZ", "000002.SZ"]
+
+    out = _build_prewarm_trader_symbol_inputs(
+        meta={
+            "candidate_snapshot_path": "runtime_data/tmp/candidate_symbols_by_trader.json",
+            "runtime_dir": str(tmp_path / "runtime"),
+            "data_root": str(tmp_path / "raw"),
+            "window_days": 365,
+            "window_size": 30,
+            "max_broad_symbols": 20,
+            "max_fine_symbols": 48,
+        },
+        trader="stable",
+        args_seed=42,
+        default_symbol_dir=tmp_path / "raw",
+        raw_root=tmp_path / "raw",
+        stock_pool_symbols=[],
+        runtime_dir_default=tmp_path / "runtime_default",
+        resolve_observation_profile=lambda meta: {"requested_switches": {"enable_cyq_features": True}},
+        resolve_symbol_daily_dir=lambda raw_or_symbol_dir: raw_or_symbol_dir,
+        load_universe_symbols_from_local_daily_dir=lambda path: ["000001.SZ", "000002.SZ", "000003.SZ"],
+        load_candidate_pool=_fake_load_candidate_pool,
+        restrict_symbols_to_formal_universe=lambda *, symbols, allowed_symbols, label: (list(symbols), {}),
+        filter_symbols_for_local_d1_features=lambda *, symbols, raw_root, enable_cyq_features, label: (
+            list(symbols),
+            {},
+        ),
+    )
+
+    assert captured["args"] == ()
+    assert captured["kwargs"] == {
+        "runtime_dir": tmp_path / "runtime",
+        "trader_type": "stable",
+        "explicit_path": "runtime_data/tmp/candidate_symbols_by_trader.json",
+    }
+    assert out["candidate_symbols"] == ["000001.SZ", "000002.SZ"]
+
+
+def test_build_prewarm_trader_symbol_inputs_supports_keyword_only_pool_filters(tmp_path: Path) -> None:
+    def _keyword_only_restrict(*, symbols, allowed_symbols, label):
+        keep = [sym for sym in symbols if sym in set(allowed_symbols)]
+        return keep, {"label": label, "output_count": len(keep)}
+
+    def _keyword_only_filter(*, symbols, raw_root, enable_cyq_features, label):
+        return list(symbols), {
+            "label": label,
+            "raw_root": str(raw_root),
+            "enable_cyq_features": bool(enable_cyq_features),
+        }
+
+    out = _build_prewarm_trader_symbol_inputs(
+        meta={
+            "runtime_dir": str(tmp_path / "runtime"),
+            "data_root": str(tmp_path / "raw"),
+        },
+        trader="stable",
+        args_seed=42,
+        default_symbol_dir=tmp_path / "raw",
+        raw_root=tmp_path / "raw",
+        stock_pool_symbols=["000001.SZ", "000003.SZ"],
+        runtime_dir_default=tmp_path / "runtime_default",
+        resolve_observation_profile=lambda meta: {"requested_switches": {"enable_cyq_features": True}},
+        resolve_symbol_daily_dir=lambda raw_or_symbol_dir: raw_or_symbol_dir,
+        load_universe_symbols_from_local_daily_dir=lambda path: ["000001.SZ", "000002.SZ", "000003.SZ"],
+        load_candidate_pool=lambda **kwargs: ["000001.SZ", "000002.SZ"],
+        restrict_symbols_to_formal_universe=_keyword_only_restrict,
+        filter_symbols_for_local_d1_features=_keyword_only_filter,
+    )
+
+    assert out["universe_symbols"] == ["000001.SZ", "000003.SZ"]
+    assert out["candidate_symbols"] == ["000001.SZ"]
+
+
+def test_prewarm_ohlcv_cache_for_batch_skips_when_prepared_cache_on_slow_fs(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "tools.run_rl_training_from_schedule._is_rl_training_prepared_cache_on_slow_filesystem",
+        lambda: (True, "9p"),
+    )
+
+    out = _prewarm_ohlcv_cache_for_batch(
+        sched={},
+        traders=["stable"],
+        args=Namespace(seed=42),
+        batch_id="batch_slowfs",
+        as_of_date="2026-04-11",
+        mode="formal",
+        reuse_selection_map={},
+        compare_baseline_map={},
+        dry_run=False,
+        inner_child_run=False,
+    )
+
+    assert out["status"] == "skipped"
+    assert out["reason"] == "prepared_cache_on_slow_fs:9p"
+    assert out["requested_symbols"] == 0
+    assert out["loaded_symbols"] == 0
+    assert "慢文件系统" in str(out.get("note") or "")
+
+
+def test_ensure_latest_trading_plan_input_consistency_refreshes_nonformal_plan_root(monkeypatch, tmp_path) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    plan_root = tmp_path / "training_plan_refresh"
+    plan_dir = plan_root / "2026-03-22"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "trading_plan_default.json").write_text(
+        json.dumps(
+            {
+                "plan_inputs": {
+                    "default": {
+                        "candidate_pool": {
+                            "stock_selection_snapshot_paths": {
+                                "runtime_history": "runtime_data/stock_selection_history/2026-03-22_stock_selection_by_trader.json"
+                            }
+                        }
+                    }
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (plan_dir / "trading_plan_stable.json").write_text(
+        json.dumps(
+            {
+                "plan_inputs": {
+                    "default": {"candidate_pool": {"count": 1}},
+                    "stable": {"candidate_pool": {"count": 1}},
+                }
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    snapshot_calls = {"count": 0}
+    generate_calls = {"count": 0}
+
+    def _fake_snapshot(**kwargs):
+        snapshot_calls["count"] += 1
+        if snapshot_calls["count"] == 1:
+            return {
+                "status": "stale",
+                "stale_plan_inputs": True,
+                "stale_traders": ["default", "stable"],
+                "by_trader": {
+                    "default": {"status": "stale", "missing_metadata_keys": [], "mismatch_fields": []},
+                    "stable": {"status": "stale", "missing_metadata_keys": [], "mismatch_fields": []},
+                },
+            }
+        return {
+            "status": "ok",
+            "stale_plan_inputs": False,
+            "stale_traders": [],
+            "by_trader": {
+                "default": {"status": "ok", "missing_metadata_keys": [], "mismatch_fields": []},
+                "stable": {"status": "ok", "missing_metadata_keys": [], "mismatch_fields": []},
+            },
+        }
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.get_latest_plan_window_end",
+        lambda **kwargs: "2026-03-22",
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service._build_window_end_plan_input_consistency_snapshot",
+        _fake_snapshot,
+    )
+    monkeypatch.setattr(
+        "zservices.trading.replay.index_service.backfill_missing_trader_plans",
+        lambda **kwargs: SimpleNamespace(
+            considered_days=1,
+            days_with_missing_snapshot=0,
+            missing_files_total=0,
+            missing_files_by_trader={},
+            files_written=0,
+            errors=0,
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.generate_trading_plan_for_date",
+        lambda **kwargs: generate_calls.__setitem__("count", generate_calls["count"] + 1),
+    )
+
+    out = mod._ensure_latest_trading_plan_input_consistency(
+        trader_types=["stable"],
+        allow_refresh=True,
+        plan_root=plan_root,
+    )
+
+    assert out["status"] == "ready"
+    assert out["refresh_attempted"] is True
+    assert out["refresh_status"] == "refreshed_ok"
+    assert out["stale_plan_inputs"] is False
+    assert generate_calls["count"] >= 1
+
+
+def test_ensure_latest_trading_plan_input_consistency_blocks_formal_plan_refresh(monkeypatch, tmp_path) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-03-22"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "trading_plan_default.json").write_text(
+        json.dumps({"plan_inputs": {"default": {"candidate_pool": {"count": 1}}}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    generate_calls = {"count": 0}
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.get_latest_plan_window_end",
+        lambda **kwargs: "2026-03-22",
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service._build_window_end_plan_input_consistency_snapshot",
+        lambda **kwargs: {
+            "status": "stale",
+            "stale_plan_inputs": True,
+            "stale_traders": ["default"],
+            "by_trader": {
+                "default": {"status": "stale", "missing_metadata_keys": [], "mismatch_fields": []},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.generate_trading_plan_for_date",
+        lambda **kwargs: generate_calls.__setitem__("count", generate_calls["count"] + 1),
+    )
+
+    out = mod._ensure_latest_trading_plan_input_consistency(
+        trader_types=["stable"],
+        allow_refresh=True,
+    )
+
+    assert out["status"] == "blocked"
+    assert out["refresh_attempted"] is True
+    assert out["refresh_status"] == "blocked_formal_plan_refresh"
+    assert out["reason"] == "formal_plan_refresh_requires_scheduler_export"
+    assert out["stale_plan_inputs"] is True
+    assert generate_calls["count"] == 0
+
+
+def test_ensure_latest_trading_plan_input_consistency_blocks_when_refresh_still_stale(monkeypatch, tmp_path) -> None:
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    plan_dir = tmp_path / "reports" / "trader_plans" / "2026-03-22"
+    plan_dir.mkdir(parents=True, exist_ok=True)
+    (plan_dir / "trading_plan_default.json").write_text(
+        json.dumps({"plan_inputs": {"default": {"candidate_pool": {"count": 1}}}}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service.get_latest_plan_window_end",
+        lambda **kwargs: "2026-03-22",
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service._build_window_end_plan_input_consistency_snapshot",
+        lambda **kwargs: {
+            "status": "stale",
+            "stale_plan_inputs": True,
+            "stale_traders": ["default"],
+            "by_trader": {
+                "default": {"status": "stale", "missing_metadata_keys": [], "mismatch_fields": ["plan_metadata.market_env.model_version"]},
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.trading.replay.index_service.backfill_missing_trader_plans",
+        lambda **kwargs: SimpleNamespace(
+            considered_days=1,
+            days_with_missing_snapshot=0,
+            missing_files_total=0,
+            missing_files_by_trader={},
+            files_written=0,
+            errors=0,
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_generation_service.generate_trading_plan_for_date",
+        lambda **kwargs: None,
+    )
+
+    out = mod._ensure_latest_trading_plan_input_consistency(
+        trader_types=["stable"],
+        allow_refresh=True,
+    )
+
+    assert out["status"] == "blocked"
+    assert out["blocked"] is True
+    assert out["refresh_attempted"] is True
+    assert out["stale_plan_inputs"] is True
+
+
+def test_ensure_latest_trading_plan_input_consistency_uses_plan_not_newer_than_training_as_of_date(
+    monkeypatch, tmp_path
+) -> None:
+    from datetime import date
+
+    from tools import run_rl_training_from_schedule as mod
+
+    monkeypatch.chdir(tmp_path)
+    observed_window_days: list[date] = []
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service._list_plan_days",
+        lambda _plan_root: [date(2026, 3, 22), date(2026, 3, 23)],
+    )
+
+    def _build_snapshot(
+        *, window_end_day: date, **_kwargs: object
+    ) -> dict[str, object]:
+        observed_window_days.append(window_end_day)
+        return {
+            "status": "ok",
+            "stale_plan_inputs": False,
+            "stale_traders": [],
+            "by_trader": {},
+        }
+
+    monkeypatch.setattr(
+        "zservices.trading.trading_plan_offline_evaluation_service._build_window_end_plan_input_consistency_snapshot",
+        _build_snapshot,
+    )
+
+    out = mod._ensure_latest_trading_plan_input_consistency(
+        trader_types=["stable"],
+        allow_refresh=False,
+        as_of_date="2026-03-22",
+    )
+
+    assert out["status"] == "ready"
+    assert out["latest_plan_window_end"] == "2026-03-22"
+    assert observed_window_days == [date(2026, 3, 22)]

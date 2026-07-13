@@ -19,7 +19,6 @@ from typing import IO
 from config.config_validator import validate_config_document
 from config.unified_env_override import apply_env_overrides, convert_env_value, set_nested_value
 from config.unified_loader import load_json_config, merge_additional_configs
-from config.unified_writeback import is_persistable_path, write_json_atomic
 from config.unified_schema import (
     BacktestConfig,
     DatabaseConfig,
@@ -31,6 +30,7 @@ from config.unified_schema import (
     TrainingConfig,
     UnifiedConfig,
 )
+from config.unified_writeback import is_persistable_path, write_json_atomic
 from share.exceptions.core_exceptions import ConfigurationError
 from share.utils.json_mapping import as_json_dict as _json_dict
 

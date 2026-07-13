@@ -67,6 +67,14 @@ ignore = ["E402"]                   # 临时忽略导入位置风格问题；F82
 [tool.ruff.lint.per-file-ignores]
 # 测试文件：允许长行（mock路径、断言消息等）
 "tests/**/*.py" = ["E501"]
+# RL CLI 白盒测试：只覆盖已登记的单模块内部 helper，边界由
+# tests/unit/tools/test_rl_training_test_boundaries.py 防回流保护。
+"tests/unit/tools/test_rl_manual_compat_progress_lifecycle.py" = ["SLF001"]
+"tests/unit/tools/test_rl_manual_compat_registry_candidates.py" = ["SLF001"]
+"tests/unit/tools/test_rl_manual_compat_reports.py" = ["SLF001"]
+"tests/unit/tools/test_rl_manual_compat_screening_schedule.py" = ["SLF001"]
+"tests/unit/tools/test_rl_training_schedule_batch_execution.py" = ["SLF001"]
+"tests/unit/tools/test_rl_training_schedule_commands_preflight.py" = ["SLF001"]
 # 配置文件：允许长行（URL、路径、配置字符串等）
 "config/**/*.py" = ["E501"]
 # 数据处理：允许长行（SQL、数据源URL等）
