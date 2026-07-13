@@ -7,13 +7,65 @@ from pathlib import Path
 from zinfra.exception_handlers import ExceptionHandlingStrategy, exception_handler
 from zinfra.logging.log_config import get_logger
 
+VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
+
+def validate_config_document(config: Mapping[str, object]) -> tuple[bool, list[str]]:
+    """校验正式 JSON 配置的最小结构与关键标量边界。"""
+    errors: list[str] = []
+    if not isinstance(config, Mapping):
+        return False, ["配置根节点必须是对象"]
+
+    mapping_sections = {
+        "data_sources",
+        "news_sources",
+        "strategies",
+        "redis",
+        "mongodb",
+        "training",
+        "backtest",
+        "trading_plan_generation",
+        "stock_pool",
+        "stock_selector",
+        "risk_management",
+        "system",
+        "data_download",
+        "data_quality",
+        "market_env",
+    }
+    for section in sorted(mapping_sections):
+        if section in config and not isinstance(config.get(section), Mapping):
+            errors.append(f"配置段 {section} 必须是对象")
+
+    for key in ("model_save_path", "data_cache_path", "stock_pool_config_path", "mongodb_uri"):
+        if key in config and not isinstance(config.get(key), str):
+            errors.append(f"配置项 {key} 必须是字符串")
+
+    log_level = config.get("log_level")
+    if log_level is not None and (
+        not isinstance(log_level, str) or log_level.upper() not in VALID_LOG_LEVELS
+    ):
+        errors.append("配置项 log_level 必须是有效日志级别")
+
+    for section in ("redis", "mongodb"):
+        value = config.get(section)
+        if not isinstance(value, Mapping):
+            continue
+        port = value.get("port")
+        if port is not None and (
+            isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535
+        ):
+            errors.append(f"配置项 {section}.port 必须是 1 到 65535 的整数")
+
+    return len(errors) == 0, errors
+
 
 class ConfigValidator:
     """配置验证器与版本管理器"""
 
     def __init__(self) -> None:
         self.logger = get_logger("ConfigValidator")
-        self.valid_log_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+        self.valid_log_levels = set(VALID_LOG_LEVELS)
         self.mongo_uri_pattern = re.compile(
             r"^mongodb://(?:[a-zA-Z0-9]+:[a-zA-Z0-9]+@)?[a-zA-Z0-9.-]+:[0-9]+/[a-zA-Z0-9_]+$",
         )
@@ -71,8 +123,8 @@ class ConfigValidator:
         return True
 
     def validate_all_configs(self, config: Mapping[str, object]) -> tuple[bool, list[str]]:
-        # ... (other validation logic)
-        return True, []
+        """校验正式 JSON 配置的最小结构与关键标量边界。"""
+        return validate_config_document(config)
 
     def save_config_version(self, config: Mapping[str, object], author: str, message: str) -> None:
         # ... (version saving logic)

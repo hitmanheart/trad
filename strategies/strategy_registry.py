@@ -20,6 +20,7 @@ from datetime import datetime
 from functools import cache
 
 from share.types.business_types import StrategyStatus, StrategyType
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -38,8 +39,6 @@ STRATEGY_REGISTRY_WRITE_EXCEPTIONS = (
 )
 
 
-def _json_dict(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _json_dict_or_none(value: object) -> JsonDict | None:

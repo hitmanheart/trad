@@ -6,7 +6,7 @@
 import logging
 from collections.abc import Mapping, Sequence
 
-from ...exceptions import ValidationError
+from share.exceptions.core_exceptions import ValidationError
 
 JsonDict = dict[str, object]
 

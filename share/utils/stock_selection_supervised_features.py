@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from datetime import datetime
 from typing import SupportsFloat, SupportsIndex
 
@@ -15,12 +14,11 @@ import pandas as pd
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION
 from share.utils.asof_window_utils import slice_history_df_until_as_of
+from share.utils.json_mapping import as_json_dict as _json_dict
 
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: object) -> JsonDict:
-    return {str(key): item for key, item in value.items()} if isinstance(value, Mapping) else {}
 
 
 def normalise_ohlcv_df(df: pd.DataFrame) -> pd.DataFrame:

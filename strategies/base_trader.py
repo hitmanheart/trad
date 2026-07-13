@@ -10,7 +10,7 @@ import json
 from abc import ABC, abstractmethod
 from enum import Enum, auto
 
-from zinfra.exceptions import (
+from share.exceptions.core_exceptions import (
     DataValidationError,
     DecisionLogicError,
     TraderConfigError,

@@ -33,6 +33,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     get_rl_observation_schema_lifecycle,
 )
+from share.utils.json_mapping import as_json_dict as _json_dict
 from share.utils.runtime_parse_utils import normalize_trader_type, safe_float
 from zservices.training.rl_training_runtime_data import _resolve_symbol_daily_dir
 from zservices.training.rl_training_runtime_observation import (
@@ -528,10 +529,6 @@ def _safe_str(v: object) -> str:
         return ""
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _read_json_dict(path: Path | None) -> JsonDict | None:

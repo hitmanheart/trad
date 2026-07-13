@@ -10,6 +10,7 @@ from datetime import datetime
 from enum import Enum
 from pathlib import Path
 
+from share.exceptions.core_exceptions import AuditError
 from share.interfaces.i_audit_service import (
     AuditAction as ShareAuditAction,
     AuditLevel as ShareAuditLevel,
@@ -17,7 +18,6 @@ from share.interfaces.i_audit_service import (
 )
 from share.types import AuditLevel
 
-from ..exceptions import AuditError
 from ..logging.log_config import (
     get_audit_logger as get_formal_audit_logger,
     get_logger as get_formal_logger,

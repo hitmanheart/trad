@@ -3,13 +3,20 @@
 添加断点续传能力,支持多种存储后端.
 """
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.logging import get_logger
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 import json
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from abc import ABC, abstractmethod
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from dataclasses import dataclass
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from datetime import datetime
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from pathlib import Path
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zservices.data.core.download_types import DownloadStatus
 
 try:
@@ -22,10 +29,6 @@ else:
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _str_list(value: object) -> list[str]:

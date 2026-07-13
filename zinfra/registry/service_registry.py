@@ -4,7 +4,7 @@
 import logging
 from typing import Protocol
 
-from ..exceptions import ValidationError
+from share.exceptions.core_exceptions import ValidationError
 
 
 # 定义本地异常类，避免对zcore的直接依赖

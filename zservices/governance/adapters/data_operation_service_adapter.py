@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Protocol, TypedDict, TypeVar, cast, overload
 
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zinfra.base.audit import generate_trace_id
 from zservices.governance.service_base import (
     JsonDict,
@@ -69,8 +70,6 @@ class _DataOperationServiceLike(Protocol):
     ) -> JsonDict: ...
 
 
-def _json_dict(payload: Mapping[str, object]) -> JsonDict:
-    return {str(key): value for key, value in payload.items()}
 
 
 def _load_data_operation_service_class() -> type[_DataOperationServiceLike]:

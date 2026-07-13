@@ -18,7 +18,7 @@ import threading
 from collections.abc import Callable
 from datetime import datetime
 
-from zinfra.exceptions import ServiceRegistrationError
+from share.exceptions.core_exceptions import ServiceRegistrationError
 from zinfra.logging import get_logger
 
 from ..interfaces.i_unified_service_registry import (

@@ -27,6 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import SupportsFloat, SupportsIndex
 
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zinfra.logging import get_logger
 
 RUNTIME_DIR = Path("runtime_data")
@@ -42,8 +43,6 @@ def _utc_now_iso() -> str:
     return datetime.now(tz=timezone.utc).replace(microsecond=0).isoformat()
 
 
-def _json_dict(raw: Mapping[str, object]) -> JsonDict:
-    return {str(key): value for key, value in raw.items()}
 
 
 def _safe_write_json(path: Path, payload: Mapping[str, object]) -> None:

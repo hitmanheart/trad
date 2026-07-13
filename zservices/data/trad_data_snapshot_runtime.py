@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
+
 import csv
 import hashlib
 import json
@@ -35,10 +37,6 @@ def _utc_now_iso_z() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _write_json(path: Path, payload: JsonDict) -> None:

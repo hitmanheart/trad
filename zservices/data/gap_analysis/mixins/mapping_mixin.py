@@ -24,7 +24,7 @@ from share.exceptions import (
     GapAnalysisException,
     ValidationError as KernelValidationError,  # noqa: F401
 )
-from zinfra.exceptions import BusinessLogicError
+from share.exceptions.core_exceptions import BusinessLogicError
 from zinfra.base.audit import generate_trace_id
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 

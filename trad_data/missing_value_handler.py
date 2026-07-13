@@ -2,14 +2,12 @@ from collections.abc import Mapping
 
 import pandas as pd
 
+from share.utils.json_mapping import as_json_dict as _json_dict
+
 JsonDict = dict[str, object]
 FillValue = str | int | float | bool | None
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _fill_value(value: object | None) -> FillValue:

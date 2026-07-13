@@ -8,13 +8,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from share.utils.json_mapping import as_json_dict as _json_dict
+
 JsonDict = dict[str, object]
 
 
-def _json_dict(raw: object) -> JsonDict:
-    if not isinstance(raw, Mapping):
-        return {}
-    return {str(key): value for key, value in raw.items()}
 
 
 def _norm_path(value: object) -> str:

@@ -15,9 +15,12 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pandas as pd
+
+from share.utils.json_mapping import as_json_dict as _json_dict
+from share.utils.utc_time import utc_now
 
 from .evaluation_enums import EvaluationMode, EvaluatorType, MetricType
 from .unified_evaluator_schema import MetricValue, PerformanceMetrics
@@ -39,8 +42,6 @@ def _coerce_performance_metrics(value: object) -> PerformanceMetrics | None:
     raise TypeError("performance_metrics must be PerformanceMetrics, mapping, or None")
 
 
-def _json_dict(value: object) -> JsonDict:
-    return {str(k): v for k, v in value.items()} if isinstance(value, Mapping) else {}
 
 
 def _str_or_default(value: object, default: str) -> str:
@@ -193,8 +194,10 @@ class EvaluationResult:
                 self.timestamp = datetime.fromisoformat(self.timestamp)
             except (TypeError, ValueError):
                 self.timestamp = None
+        if isinstance(self.timestamp, datetime) and self.timestamp.tzinfo is None:
+            self.timestamp = self.timestamp.replace(tzinfo=timezone.utc)
         if self.timestamp is None:
-            self.timestamp = datetime.utcnow()
+            self.timestamp = utc_now()
 
         # 确保错误信息为字符串（契约期望空字符串表示无错误）
         if self.error_message is None:
@@ -289,7 +292,7 @@ class EvaluationRequest:
         if not self.population_phenotypes:
             self.population_phenotypes = []
         if self.timestamp is None:
-            self.timestamp = datetime.utcnow()
+            self.timestamp = utc_now()
 
 
 @dataclass
@@ -305,7 +308,7 @@ class EvaluationResponse:
 
     def __post_init__(self) -> None:
         if self.timestamp is None:
-            self.timestamp = datetime.utcnow()
+            self.timestamp = utc_now()
         if not self.metadata:
             self.metadata = {}
         # 当存在错误消息时自动标记为失败

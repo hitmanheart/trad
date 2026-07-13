@@ -14,8 +14,8 @@ from unittest.mock import Mock, patch
 import pandas as pd
 import pytest
 
+from share.exceptions.core_exceptions import BusinessLogicError, ValidationError
 from share.types import DataType as GapDataType
-from zinfra.exceptions import BusinessLogicError, ValidationError
 from zservices.data.gap_analysis.types import GapAnalysisResult, GapInfo
 from zservices.data.gap_analysis_service import GapAnalysisService, GateDecision
 

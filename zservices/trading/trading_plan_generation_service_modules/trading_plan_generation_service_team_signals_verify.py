@@ -54,7 +54,7 @@ def _float_value(value: object) -> float:
     return 0.0
 
 
-def _read_json_dict(path: Path) -> JsonDict | None:
+def read_json_dict(path: Path) -> JsonDict | None:
     try:
         if not path.exists():
             return None
@@ -68,7 +68,7 @@ def _read_json_dict(path: Path) -> JsonDict | None:
 
 
 
-def _build_verify_business_readout_from_counts(
+def build_verify_business_readout_from_counts(
     *,
     report_found: bool,
     traders_total: int,
@@ -119,7 +119,7 @@ def _build_verify_business_readout_from_counts(
 
 
 
-def _build_training_sufficiency_readout(*, report_found: bool, status: str, traders_total: int, repeat_ready_count: int, cross_seed_count: int, cross_seed_changed_count: int) -> JsonDict:
+def build_training_sufficiency_readout(*, report_found: bool, status: str, traders_total: int, repeat_ready_count: int, cross_seed_count: int, cross_seed_changed_count: int) -> JsonDict:
     if not report_found:
         return {
             "facts_only": True,
@@ -164,10 +164,10 @@ def _build_training_sufficiency_readout(*, report_found: bool, status: str, trad
 
 
 
-def _load_team_training_sufficiency_summary(per_trader_diag: Mapping[str, object]) -> JsonDict:
+def load_team_training_sufficiency_summary(per_trader_diag: Mapping[str, object]) -> JsonDict:
     trader_types = [str(k) for k in (per_trader_diag or {}).keys() if str(k) != "data_manager"]
     report_path = Path("runtime_data") / "tmp" / "rl_learning_fields_shadow_report_last.json"
-    payload = _read_json_dict(report_path)
+    payload = read_json_dict(report_path)
     if not isinstance(payload, dict):
         return {
             "facts_only": True,
@@ -180,7 +180,7 @@ def _load_team_training_sufficiency_summary(per_trader_diag: Mapping[str, object
             "traders_with_cross_seed_history": 0,
             "traders_with_cross_seed_changed_actions": 0,
             "by_trader": {},
-            "business_readout": _build_training_sufficiency_readout(
+            "business_readout": build_training_sufficiency_readout(
                 report_found=False,
                 status="report_missing",
                 traders_total=len(trader_types),
@@ -254,7 +254,7 @@ def _load_team_training_sufficiency_summary(per_trader_diag: Mapping[str, object
         "traders_with_cross_seed_changed_actions": int(cross_seed_changed_count),
         "traders_missing_from_report": list(missing),
         "by_trader": by_trader,
-        "business_readout": _build_training_sufficiency_readout(
+        "business_readout": build_training_sufficiency_readout(
             report_found=True,
             status=str(status),
             traders_total=len(trader_types),
@@ -266,7 +266,7 @@ def _load_team_training_sufficiency_summary(per_trader_diag: Mapping[str, object
 
 
 
-def _build_promotion_verify_readout(*, report_found: bool, decision: str, reason: str) -> JsonDict:
+def build_promotion_verify_readout(*, report_found: bool, decision: str, reason: str) -> JsonDict:
     if not report_found:
         return {
             "facts_only": True,
@@ -297,16 +297,16 @@ def _build_promotion_verify_readout(*, report_found: bool, decision: str, reason
 
 
 
-def _load_team_promotion_verify_summary() -> JsonDict:
+def load_team_promotion_verify_summary() -> JsonDict:
     report_path = Path("runtime_data") / "promotion_evidence_last.json"
-    payload = _read_json_dict(report_path)
+    payload = read_json_dict(report_path)
     if not isinstance(payload, dict):
         return {
             "facts_only": True,
             "status": "report_missing",
             "report_found": False,
             "report_path": str(report_path.as_posix()),
-            "business_readout": _build_promotion_verify_readout(report_found=False, decision="", reason="report_missing"),
+            "business_readout": build_promotion_verify_readout(report_found=False, decision="", reason="report_missing"),
         }
     rec = _dict_or_empty(payload.get("recommendation"))
     inputs = _dict_or_empty(payload.get("inputs"))
@@ -324,12 +324,12 @@ def _load_team_promotion_verify_summary() -> JsonDict:
         "blockers": _list_or_empty(rec.get("blockers")),
         "profitability_gate_status": rec.get("profitability_gate_status"),
         "execution_sanity_status": rec.get("execution_sanity_status"),
-        "business_readout": _build_promotion_verify_readout(report_found=True, decision=decision, reason=reason),
+        "business_readout": build_promotion_verify_readout(report_found=True, decision=decision, reason=reason),
     }
 
 
 
-def _build_phase25_verify_business_readout(
+def build_phase25_verify_business_readout(
     *,
     training_summary: Mapping[str, object],
     shadow_summary: Mapping[str, object],
@@ -390,12 +390,12 @@ def _build_phase25_verify_business_readout(
     }
 
 
-def _append_business_note(base_note: object, extra_note: object) -> str:
+def append_business_note(base_note: object, extra_note: object) -> str:
     parts = [str(x).strip() for x in [base_note, extra_note] if str(x).strip()]
     return "；".join(parts)
 
 
-def _extract_phase25_observation_note(*, shadow_summary: Mapping[str, object], trader_type: str | None = None) -> str:
+def extract_phase25_observation_note(*, shadow_summary: Mapping[str, object], trader_type: str | None = None) -> str:
     payload = _dict_or_empty(shadow_summary)
     if trader_type:
         by_trader = _dict_or_empty(payload.get("by_trader"))
@@ -412,17 +412,17 @@ def _extract_phase25_observation_note(*, shadow_summary: Mapping[str, object], t
     return ""
 
 
-def _attach_phase25_observation_context(
+def attach_phase25_observation_context(
     *,
     phase25_summary: Mapping[str, object],
     shadow_summary: Mapping[str, object],
 ) -> JsonDict:
     out = _dict_or_empty(phase25_summary)
     business_readout = _dict_or_empty(out.get("business_readout"))
-    overall_observation_note = _extract_phase25_observation_note(shadow_summary=shadow_summary)
+    overall_observation_note = extract_phase25_observation_note(shadow_summary=shadow_summary)
     if overall_observation_note:
         business_readout = dict(business_readout)
-        business_readout["note"] = _append_business_note(business_readout.get("note"), overall_observation_note)
+        business_readout["note"] = append_business_note(business_readout.get("note"), overall_observation_note)
         out["business_readout"] = business_readout
 
     offline_summary = _dict_or_empty(out.get("offline_eval_verify_summary"))
@@ -432,13 +432,13 @@ def _attach_phase25_observation_context(
         for trader_type, node in by_trader.items():
             item = _dict_or_empty(node)
             item_readout = _dict_or_empty(item.get("business_readout"))
-            trader_observation_note = _extract_phase25_observation_note(
+            trader_observation_note = extract_phase25_observation_note(
                 shadow_summary=shadow_summary,
                 trader_type=str(trader_type),
             )
             if trader_observation_note:
                 item_readout = dict(item_readout)
-                item_readout["note"] = _append_business_note(item_readout.get("note"), trader_observation_note)
+                item_readout["note"] = append_business_note(item_readout.get("note"), trader_observation_note)
                 item["business_readout"] = item_readout
             patched_by_trader[str(trader_type)] = item
         offline_summary = dict(offline_summary)
@@ -488,42 +488,42 @@ def _build_seat_ownership_summary(*, signals: Mapping[str, Mapping[str, object]]
 
 
 def _load_team_phase25_verify_summary(*, cfg: TradingPlanGenerationConfig, per_trader_diag: Mapping[str, object]) -> JsonDict:
-    training_summary = _load_team_training_sufficiency_summary(per_trader_diag)
-    shadow_summary = _load_team_learned_fields_verify_summary(per_trader_diag)
+    training_summary = load_team_training_sufficiency_summary(per_trader_diag)
+    shadow_summary = load_team_learned_fields_verify_summary(per_trader_diag)
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_team_signals as team_signals,
     )
 
-    offline_summary = team_signals._load_team_offline_eval_verify_summary(
+    offline_summary = team_signals.load_team_offline_eval_verify_summary(
         cfg=cfg,
         per_trader_diag=dict(per_trader_diag),
     )
-    promotion_summary = _load_team_promotion_verify_summary()
+    promotion_summary = load_team_promotion_verify_summary()
     out = {
         "facts_only": True,
         "training_sufficiency_summary": training_summary,
         "shadow_verify_summary": shadow_summary,
         "offline_eval_verify_summary": offline_summary,
         "promotion_verify_summary": promotion_summary,
-        "business_readout": _build_phase25_verify_business_readout(
+        "business_readout": build_phase25_verify_business_readout(
             training_summary=training_summary,
             shadow_summary=shadow_summary,
             offline_summary=offline_summary,
             promotion_summary=promotion_summary,
         ),
     }
-    return _attach_phase25_observation_context(
+    return attach_phase25_observation_context(
         phase25_summary=out,
         shadow_summary=shadow_summary,
     )
 
 
 
-def _load_team_learned_fields_verify_summary(per_trader_diag: Mapping[str, object]) -> JsonDict:
+def load_team_learned_fields_verify_summary(per_trader_diag: Mapping[str, object]) -> JsonDict:
     """只读接入最新 shadow 验收摘要（facts-only；不改变 team/default 语义）。"""
     trader_types = [str(k) for k in (per_trader_diag or {}).keys() if str(k) != "data_manager"]
     report_path = Path("runtime_data") / "tmp" / "rl_learning_fields_shadow_report_last.json"
-    payload = _read_json_dict(report_path)
+    payload = read_json_dict(report_path)
     if not isinstance(payload, dict):
         return {
             "facts_only": True,
@@ -533,7 +533,7 @@ def _load_team_learned_fields_verify_summary(per_trader_diag: Mapping[str, objec
             "trader_types_requested": list(trader_types),
             "traders_total": len(trader_types),
             "by_trader": {},
-            "business_readout": _build_verify_business_readout_from_counts(
+            "business_readout": build_verify_business_readout_from_counts(
                 report_found=False,
                 traders_total=len(trader_types),
                 ready_count=0,
@@ -620,7 +620,7 @@ def _load_team_learned_fields_verify_summary(per_trader_diag: Mapping[str, objec
         "by_trader": filtered_by_trader,
         "business_readout": _dict_or_empty(readout)
         if readout
-        else _build_verify_business_readout_from_counts(
+        else build_verify_business_readout_from_counts(
             report_found=True,
             traders_total=len(trader_types),
             ready_count=int(ready_count),

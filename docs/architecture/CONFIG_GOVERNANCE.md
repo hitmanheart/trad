@@ -242,3 +242,11 @@
   - `config/` 目录逐文件 A/B/C/D/E 分类
   - 非 `config/` 配置 / 注册入口只读清单
   统一只看本文。
+
+## 13）正式配置最小校验链（2026-07-13）
+
+- `config/config.json` 仍是正式主配置 SSOT；不按文件行数拆分，也不新增平行配置入口。
+- `config.config_validator.validate_config_document()` 是主配置的最小文档契约：校验 JSON 根节点、已出现的关键对象段、路径字符串、日志级别及 Redis/Mongo 端口范围。
+- 两条加载链必须使用同一校验：兼容 `config.config_utils.load_config()` 通过 `ConfigValidator.validate_all_configs()` 调用；正式 `UnifiedConfigManagerV2` 在 overlay 与环境变量覆盖完成后直接调用纯校验函数。
+- 本校验刻意允许最小生成配置，避免把配置重构升级为一次全局 schema 迁移；未来新增关键字段时，先在这里补局部契约和拒绝测试，再扩展消费者。
+- 验收：正式配置可通过，错误段类型或端口必须 fail-fast；测试入口为 `tests/unit/config/test_formal_config_validation.py`。

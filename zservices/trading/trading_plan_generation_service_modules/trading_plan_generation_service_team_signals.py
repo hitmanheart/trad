@@ -98,57 +98,57 @@ def _verify_module() -> ModuleType:
 
 
 def _load_team_learned_fields_verify_summary(*args: object, **kwargs: object) -> JsonDict:
-    helper = _verify_module()._load_team_learned_fields_verify_summary
+    helper = _verify_module().load_team_learned_fields_verify_summary
     return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _attach_phase25_observation_context(*args: object, **kwargs: object) -> JsonDict:
-    helper = _verify_module()._attach_phase25_observation_context
+    helper = _verify_module().attach_phase25_observation_context
     return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _extract_phase25_observation_note(*args: object, **kwargs: object) -> str:
-    helper = _verify_module()._extract_phase25_observation_note
+    helper = _verify_module().extract_phase25_observation_note
     return _string_or_empty(helper(*args, **kwargs))
 
 
 def _append_business_note(*args: object, **kwargs: object) -> str:
-    helper = _verify_module()._append_business_note
+    helper = _verify_module().append_business_note
     return _string_or_empty(helper(*args, **kwargs))
 
 
 def _build_phase25_verify_business_readout(*args: object, **kwargs: object) -> JsonDict:
-    helper = _verify_module()._build_phase25_verify_business_readout
+    helper = _verify_module().build_phase25_verify_business_readout
     return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _load_team_promotion_verify_summary(*args: object, **kwargs: object) -> JsonDict:
-    helper = _verify_module()._load_team_promotion_verify_summary
+    helper = _verify_module().load_team_promotion_verify_summary
     return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _build_promotion_verify_readout(*args: object, **kwargs: object) -> JsonDict:
-    helper = _verify_module()._build_promotion_verify_readout
+    helper = _verify_module().build_promotion_verify_readout
     return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _load_team_training_sufficiency_summary(*args: object, **kwargs: object) -> JsonDict:
-    helper = _verify_module()._load_team_training_sufficiency_summary
+    helper = _verify_module().load_team_training_sufficiency_summary
     return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _build_training_sufficiency_readout(*args: object, **kwargs: object) -> JsonDict:
-    helper = _verify_module()._build_training_sufficiency_readout
+    helper = _verify_module().build_training_sufficiency_readout
     return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _build_verify_business_readout_from_counts(*args: object, **kwargs: object) -> JsonDict:
-    helper = _verify_module()._build_verify_business_readout_from_counts
+    helper = _verify_module().build_verify_business_readout_from_counts
     return _dict_or_empty(helper(*args, **kwargs))
 
 
 def _read_json_dict(*args: object, **kwargs: object) -> JsonDict | None:
-    helper = _verify_module()._read_json_dict
+    helper = _verify_module().read_json_dict
     return _optional_dict(helper(*args, **kwargs))
 
 
@@ -1015,7 +1015,7 @@ def _build_d1_v2_gate_context(
     }
 
 
-def _load_team_offline_eval_verify_summary(
+def load_team_offline_eval_verify_summary(
     *,
     cfg: TradingPlanGenerationConfig,
     per_trader_diag: Mapping[str, object],
@@ -1237,7 +1237,7 @@ def _load_team_phase25_verify_summary(
 ) -> JsonDict:
     training_summary = _load_team_training_sufficiency_summary(per_trader_diag)
     shadow_summary = _load_team_learned_fields_verify_summary(per_trader_diag)
-    offline_summary = _load_team_offline_eval_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag)
+    offline_summary = load_team_offline_eval_verify_summary(cfg=cfg, per_trader_diag=per_trader_diag)
     promotion_summary = _load_team_promotion_verify_summary()
     out = {
         "facts_only": True,

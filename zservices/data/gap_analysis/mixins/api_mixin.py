@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from share.types import DataType as GapDataType
 from share.exceptions import GapAnalysisException
-from zinfra.exceptions import BusinessLogicError
+from share.exceptions.core_exceptions import BusinessLogicError
 from zinfra.base.audit import generate_trace_id
 from zservices.data.gap_analysis.types import GapAnalysisResult, GapInfo, JsonDict
 

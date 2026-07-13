@@ -227,7 +227,6 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zcore/execution/__init__.py",
     "zcore/interfaces/i_strategy_service.py",
     "zcore/introspection/__init__.py",
-    "zcore/kernel/exceptions.py",
     "zcore/kernel/contracts_validation/__init__.py",
     "zcore/kernel/interfaces/__init__.py",
     "zcore/kernel/interfaces/technical_indicators.py",

@@ -7,10 +7,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from datetime import date
 from pathlib import Path
 from typing import Protocol
+
+from share.utils.json_mapping import as_json_dict as _json_dict
 
 from .state_store import DataUpdateTask
 from .task_defs import DataUpdateTaskType, TaskPriority
@@ -52,8 +53,6 @@ def _parse_iso_date(value: str) -> date | None:
         return None
 
 
-def _json_dict(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _metadata_float(value: object, default: float) -> float:

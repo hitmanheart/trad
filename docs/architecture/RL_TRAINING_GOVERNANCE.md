@@ -818,3 +818,10 @@
     - 先作为显式治理配置进入；
     - 再验证是否真的减少 trader 风格打架；
     - 未验证前，不直接挂成默认正式行为。
+
+## 15）RL runtime 内部依赖边界（2026-07-13）
+
+- 正式入口仍固定为 `zservices/training/rl_training_runtime.py`、`lgbm_training_runtime.py` 与 `tools/run_rl_training_from_schedule.py`；不得为“减少文件数”新建平行 facade，也不得把领域模块合并回单体。
+- `rl_training_runtime_*` 是同一 runtime 的内部实现。scheduler、计划生成和少量 preflight 的既有直连消费者已被白名单登记；任何新增生产消费者必须先说明它为何不能通过正式入口或既有服务边界访问。
+- `tests/unit/zservices/test_training_jobs_direct_consumer_guard.py` 同时保护 tools/UI 和 `zservices` 外部消费者清单，防止内部 helper 再扩散到新的服务层。
+- 该治理不改变 reward、observation、训练调度、模型晋级、产物目录或 latest/history/manifest；它只冻结依赖方向。是否合并某个 helper，必须以重复联改和稳定领域边界为证据，单靠文件数量不得推进。

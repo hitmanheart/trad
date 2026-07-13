@@ -13,11 +13,12 @@
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 
 # 导入系统唯一权威的验证结果类型
 from share.types.validation_types import ValidationResult
+from share.utils.utc_time import utc_now
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -92,7 +93,7 @@ class DataContract:
     constraints: JsonDict = field(default_factory=dict)
 
     # 元数据
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=utc_now)
     created_by: str | None = None
     tags: list[str] = field(default_factory=list)
 
@@ -105,7 +106,10 @@ class DataContract:
         """是否已过期"""
         if self.expires_at is None:
             return False
-        return datetime.utcnow() > self.expires_at
+        expires_at = self.expires_at
+        if expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=timezone.utc)
+        return utc_now() > expires_at.astimezone(timezone.utc)
 
     @property
     def all_fields(self) -> list[str]:
@@ -296,7 +300,7 @@ class ServiceContract:
     retry_count: int = 0
 
     # 元数据
-    created_at: datetime = field(default_factory=datetime.utcnow)
+    created_at: datetime = field(default_factory=utc_now)
     tags: list[str] = field(default_factory=list)
 
     @property

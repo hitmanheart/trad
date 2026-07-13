@@ -8,8 +8,8 @@
 from collections.abc import Mapping
 from typing import SupportsFloat, cast
 
+from share.exceptions.core_exceptions import DecisionLogicError
 from strategies.base_trader import BaseTrader
-from zinfra.exceptions import DecisionLogicError
 
 
 class HookTrader(BaseTrader):

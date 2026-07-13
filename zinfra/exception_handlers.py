@@ -14,13 +14,13 @@ from dataclasses import dataclass, field
 from enum import Enum
 from functools import wraps
 
-from .exceptions import (
+from share.exceptions.core_exceptions import (
     AuthenticationError,
     AuthorizationError,
-    BaseException,
     CacheError,
     ConfigurationError,
     DataIntegrityError,
+    InfrastructureError,
     NetworkError,
     RateLimitError,
     ResourceNotFoundError,
@@ -28,6 +28,7 @@ from .exceptions import (
     TimeoutError,
     ValidationError,
 )
+
 from .utils.fallback_evidence import write_fallback_evidence
 
 _SILENT_FALLBACK_COUNTERS: dict[str, int] = {}
@@ -190,7 +191,7 @@ class ExceptionHandler:
     def _register_default_handlers(self) -> None:
         """注册默认异常处理器"""
         # 注册基础异常处理器
-        self.register_handler(BaseException, self._handle_base_exception)
+        self.register_handler(InfrastructureError, self._handle_base_exception)
 
         # 注册特定异常处理器
         for exc_type in self._error_code_mapping.keys():
@@ -256,7 +257,7 @@ class ExceptionHandler:
             return self._handle_unknown_exception(exception, context)
 
     def _handle_base_exception(
-        self, exception: BaseException, context: JsonDict
+        self, exception: InfrastructureError, context: JsonDict
     ) -> JsonDict:
         """处理基础异常
 

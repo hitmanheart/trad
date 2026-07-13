@@ -86,7 +86,7 @@ def _load_review_artifact_snapshot(
     return obj
 
 
-def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
+def load_review_memory_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     return _load_review_artifact_snapshot(
         file_name="review_memory_last.json",
         history_dir_name="review_memory_history",
@@ -94,7 +94,7 @@ def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> JsonDict |
     )
 
 
-def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
+def load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     return _load_review_artifact_snapshot(
         file_name="strategy_quality_last.json",
         history_dir_name="strategy_quality_history",

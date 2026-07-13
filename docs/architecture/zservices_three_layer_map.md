@@ -21,6 +21,12 @@
   - 不改消费者、调度、数据源、schema、latest/history/manifest；
   - 不把 research/diagnostics 入口接入正式交易、训练、订单、仓位或资金链路。
 
+### 包内 Helper 契约（2026-07-13）
+
+- `trading_plan_generation_service_modules` 内跨文件复用的 held-action、team diagnostics、team signals verify 与 market-env metadata helper，必须以无下划线的显式函数名提供给相邻模块；下划线只表示模块自身实现细节。
+- 该规则不新增 facade、服务入口或运行时对象。`generate` / `team_signals` 中既有下划线本地别名可继续作为本模块的测试 patch 面，但不得再作为跨模块导入或属性访问目标。
+- 本批只替换函数引用名，不改变交易计划、订单、诊断 payload、调度、数据来源、模型产物或落盘语义；回滚只需恢复函数名与调用引用。
+
 - 已完成 `preflight` 低风险 canonical 入口收口的契约保护：
   - `asset_manifest`：`zservices/preflight/asset_manifest/index_service.py`
   - `coverage_readiness`：`zservices/preflight/coverage_readiness/index_service.py`

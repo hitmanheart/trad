@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from zinfra.exceptions import FileSystemError
+from share.exceptions.core_exceptions import FileSystemError
 from zinfra.utils.file_utils import FileInfo, FileUtils, read_json, write_json
 
 

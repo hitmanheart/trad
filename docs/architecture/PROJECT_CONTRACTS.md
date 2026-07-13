@@ -711,6 +711,13 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - canonical：`zservices/trading/signal_generation_service.py`
   - 输出契约（最小稳定口径）：CSV/DF 至少包含 `symbol` 与 `position_size`（供治理与下游
     兼容使用），其余字段可扩展但不得破坏既有字段含义。
+
+### UTC 时间契约（2026-07-13）
+
+- 生产运行时新建的 UTC `datetime` 必须为 timezone-aware，统一复用 `share.utils.utc_now()`；禁止新增 `datetime.utcnow()` 或以去除 `tzinfo` 的方式回退为 naive 时间。
+- 对外 JSON / 文件字段仍使用 UTC ISO8601；既有要求 `Z` 后缀的字段必须继续输出 `Z`，不得写成 `+00:00Z`。
+- 比较旧的 naive 时间戳时，兼容读取可显式按 UTC 解释一次；新写入、默认工厂和跨模块契约不得再产生 naive UTC。该规则不改变业务日期、交易日或本地市场时区口径。
+
 - 交易计划生成（Trading Plan）
   - canonical：`zservices/trading/trading_plan_generation_service.py`
   - 禁止：`zservices/*` 反向依赖 `scripts/*`（若存在，必须迁移为 canonical 入口）

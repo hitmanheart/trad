@@ -98,11 +98,22 @@ share/
 - **用途**：定义系统级异常类型
 - **内容**：基础异常、业务异常、技术异常、集成异常
 - **原则**：异常层次清晰、信息完整
+- **当前正式治理口径（2026-07-13）**：
+  - 唯一实现 SSOT 是 `share.exceptions.core_exceptions`；新生产代码不得从 `zinfra.exceptions` 导入。
+  - `zinfra/exceptions.py` 已在确认仓内外消费者为零后退役；不得恢复该导入面。
+  - 新代码必须使用 `BaseError`、`InfrastructureError` 或具体语义异常，绝不定义或替代 Python 内置 `BaseException`。
+  - 验收：`tests/unit/share/test_exception_ssot.py` 必须证明异常只有 share 实现，且已退役路径不回流。
 
 ### utils/ - 通用工具函数
 - **用途**：提供跨模块的工具函数
 - **内容**：数据处理、字符串处理、时间处理、文件处理
 - **原则**：纯函数优先、单一职责
+- **当前 JSON 映射边界（2026-07-13）**：
+  - `share.utils.json_mapping.as_json_dict()` 是“接受 `Mapping`、复制并将键规范为字符串；其他输入返回空字典”的共享实现。
+  - `as_json_dict_from_dict()` 保留既有严格语义：只接受内建 `dict`，其他输入返回空字典；不得为减少文件数而静默放宽该边界。
+  - 已确认配置、JSON 产物和内部 metadata 的键契约为字符串；这些调用方统一使用 `as_json_dict()`，不得再以 `dict(value)` 保留不符合 `JsonDict` 的键类型。
+  - 需要领域 fail-fast 的逻辑继续留在本地，不能为减少文件数而改变边界语义。
+  - 验收：`tests/unit/share/test_json_mapping.py` 覆盖共享契约；防回流测试禁止新增等价本地 `_json_dict` 实现。
 
 ### contracts/ - 数据契约定义
 - **用途**：定义跨模块的数据契约

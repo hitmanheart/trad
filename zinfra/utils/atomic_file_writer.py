@@ -15,7 +15,7 @@ from typing import BinaryIO, Protocol, TextIO, TypedDict, cast
 
 import pandas as pd
 
-from ..exceptions import ValidationError
+from share.exceptions.core_exceptions import ValidationError
 
 ATOMIC_FILE_WRITER_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,

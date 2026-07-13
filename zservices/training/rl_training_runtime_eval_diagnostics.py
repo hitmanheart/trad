@@ -15,6 +15,7 @@ from typing import Protocol
 
 import numpy as np
 
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.training.rl_training_runtime_eval import (
     _ROLLING_20D_RECENT_HORIZON_TRADING_DAYS,
     _build_position_holding_days_payload,
@@ -59,10 +60,6 @@ def _int_or_default(value: object, default: int = 0) -> int:
         return int(default)
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _json_list(value: object) -> list[object]:

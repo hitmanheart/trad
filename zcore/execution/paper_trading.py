@@ -3,6 +3,8 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from typing import SupportsFloat, SupportsIndex, cast
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
+
 from .i_fee_model import IFeeModel
 from .i_order import IOrder, JsonDict, OrderStatus
 from .i_slippage_model import ISlippageModel
@@ -30,10 +32,6 @@ def _float_or_none(value: object) -> float | None:
     return float(cast(str | bytes | bytearray | SupportsFloat | SupportsIndex, value))
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _str_config(config: JsonDict, key: str, default: str) -> str:

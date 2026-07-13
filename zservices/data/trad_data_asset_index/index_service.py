@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
+
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -84,10 +86,6 @@ def _normalize_path(path: Path) -> str:
     return path.as_posix()
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _date_from_name(name: str) -> str:

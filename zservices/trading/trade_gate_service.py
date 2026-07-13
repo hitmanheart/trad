@@ -9,11 +9,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import SupportsInt
 
+from share.utils.json_mapping import as_json_dict as _json_dict
+
 JsonDict = dict[str, object]
 
 
-def _json_dict(raw: Mapping[str, object]) -> JsonDict:
-    return {str(key): value for key, value in raw.items()}
 
 
 def _int_value(raw: object) -> int:

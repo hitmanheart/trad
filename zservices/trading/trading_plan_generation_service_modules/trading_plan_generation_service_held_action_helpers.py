@@ -49,7 +49,7 @@ __all__ = [
     '_load_formal_capital_action_control',
     '_load_held_action_same_direction_assist_runtime_summary',
     '_is_held_action_signal',
-    '_attach_held_action_same_direction_assist_to_signals',
+    'attach_held_action_same_direction_assist_to_signals',
     '_load_held_action_h3_formal_owner_handoff_runtime_summary',
     '_infer_held_action_mode',
     '_infer_h3_candidate_held_action',
@@ -59,14 +59,14 @@ __all__ = [
     '_try_float01',
     '_ensure_h3_candidate_fields',
     '_action_hint_for_h3_candidate',
-    '_attach_held_action_h3_formal_owner_handoff_to_signals',
-    '_build_held_add_experiment_compare_preview',
-    '_resolve_held_add_experiment_context',
-    '_should_build_held_add_experiment',
-    '_build_held_add_experiment_plan_inputs',
-    '_build_held_add_experiment_diagnostics',
-    '_attach_held_add_experiment_runtime_diagnostics',
-    '_build_held_add_experiment_full_plan',
+    'attach_held_action_h3_formal_owner_handoff_to_signals',
+    'build_held_add_experiment_compare_preview',
+    'resolve_held_add_experiment_context',
+    'should_build_held_add_experiment',
+    'build_held_add_experiment_plan_inputs',
+    'build_held_add_experiment_diagnostics',
+    'attach_held_add_experiment_runtime_diagnostics',
+    'build_held_add_experiment_full_plan',
 ]
 
 
@@ -345,7 +345,7 @@ def _is_held_action_signal(signal_row: Mapping[str, object] | None) -> bool:
     return isinstance(row.get("held_reasoning_snapshot"), dict)
 
 
-def _attach_held_action_same_direction_assist_to_signals(
+def attach_held_action_same_direction_assist_to_signals(
     *,
     signals_list: JsonRows,
     trader_type: str,
@@ -444,7 +444,7 @@ def _attach_held_action_same_direction_assist_to_signals(
     return attached_rows, summary
 
 
-def _build_held_add_experiment_compare_preview(
+def build_held_add_experiment_compare_preview(
     *,
     baseline_signals_list: Sequence[Mapping[str, object]],
     experiment_signals_list: Sequence[Mapping[str, object]],
@@ -508,7 +508,7 @@ def _build_held_add_experiment_compare_preview(
     return compare_preview
 
 
-def _should_build_held_add_experiment(
+def should_build_held_add_experiment(
     *,
     trader_type_label: str,
     experiment_flags: Mapping[str, object],
@@ -523,7 +523,7 @@ def _should_build_held_add_experiment(
     )
 
 
-def _resolve_held_add_experiment_context(
+def resolve_held_add_experiment_context(
     *,
     plan_inputs: Mapping[str, object] | None,
     trader_type: object,
@@ -537,7 +537,7 @@ def _resolve_held_add_experiment_context(
         "trader_type_label": tr_type_label,
         "experiment_flags": dict(experiment_flags),
         "held_add_experiment_flag": held_add_experiment_flag,
-        "should_build": _should_build_held_add_experiment(
+        "should_build": should_build_held_add_experiment(
             trader_type_label=tr_type_label,
             experiment_flags=dict(experiment_flags),
             held_add_experiment_flag=held_add_experiment_flag,
@@ -545,7 +545,7 @@ def _resolve_held_add_experiment_context(
     }
 
 
-def _build_held_add_experiment_plan_inputs(
+def build_held_add_experiment_plan_inputs(
     *,
     canonical_plan_inputs: Mapping[str, object] | None,
     held_add_experiment_flag: str,
@@ -570,7 +570,7 @@ def _build_held_add_experiment_plan_inputs(
     return exp_plan_inputs
 
 
-def _build_held_add_experiment_diagnostics(
+def build_held_add_experiment_diagnostics(
     *,
     trader_type_label: str,
     exp_trader_diag: object,
@@ -594,14 +594,14 @@ def _build_held_add_experiment_diagnostics(
     return diagnostics
 
 
-def _attach_held_add_experiment_runtime_diagnostics(
+def attach_held_add_experiment_runtime_diagnostics(
     *,
     exp_plan_diagnostics: JsonDict,
     baseline_signals_list: Sequence[Mapping[str, object]],
     experiment_signals_list: Sequence[Mapping[str, object]],
     exp_exec_diag: Mapping[str, object] | None,
 ) -> JsonDict:
-    compare_preview = _build_held_add_experiment_compare_preview(
+    compare_preview = build_held_add_experiment_compare_preview(
         baseline_signals_list=list(baseline_signals_list),
         experiment_signals_list=list(experiment_signals_list),
     )
@@ -615,7 +615,7 @@ def _attach_held_add_experiment_runtime_diagnostics(
     return exp_plan_diagnostics
 
 
-def _build_held_add_experiment_full_plan(
+def build_held_add_experiment_full_plan(
     *,
     as_of_date: str,
     trader_type_label: str,
@@ -861,7 +861,7 @@ def _action_hint_for_h3_candidate(candidate_held_action: str) -> str:
     return ""
 
 
-def _attach_held_action_h3_formal_owner_handoff_to_signals(
+def attach_held_action_h3_formal_owner_handoff_to_signals(
     *,
     signals_list: JsonRows,
     h3_formal_apply_mode: str = "off",

@@ -20,6 +20,13 @@ Date: 2024-12-19
 # ç³»ç»å¸¸é
 # 从DI模块导入循环依赖异常
 # 从统一类型管理模块导入
+# 核心异常 SSOT
+from share.exceptions.core_exceptions import (
+    BaseError,
+    ConfigurationError,
+    ServiceError,
+    ValidationError,
+)
 from share.types import (
     DataStatus,
     HealthStatus,
@@ -40,14 +47,6 @@ from .contracts import (
     DataContract,
     ServiceContract,
     ValidationResult,
-)
-
-# 核心异常
-from .exceptions import (
-    BaseError,
-    ConfigurationError,
-    ServiceError,
-    ValidationError,
 )
 
 __all__ = [

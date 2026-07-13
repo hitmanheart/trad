@@ -10,11 +10,11 @@ from enum import Enum
 
 import pandas as pd
 
+from share.utils.json_mapping import as_json_dict as _json_dict
+
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _str_value(value: object, default: str) -> str:

@@ -5,16 +5,27 @@
 基于现有服务实现，不重复造轮子
 """
 
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zinfra.logging import get_logger
+from share.utils.json_mapping import as_json_dict as _json_dict
 import os
+from share.utils.json_mapping import as_json_dict as _json_dict
 import math
+from share.utils.json_mapping import as_json_dict as _json_dict
 import json
+from share.utils.json_mapping import as_json_dict as _json_dict
 from collections.abc import Callable, Mapping
+from share.utils.json_mapping import as_json_dict as _json_dict
 from dataclasses import dataclass
+from share.utils.json_mapping import as_json_dict as _json_dict
 from datetime import datetime, timedelta
+from share.utils.json_mapping import as_json_dict as _json_dict
 from functools import cache
+from share.utils.json_mapping import as_json_dict as _json_dict
 from json import JSONDecodeError
+from share.utils.json_mapping import as_json_dict as _json_dict
 from pathlib import Path
+from share.utils.json_mapping import as_json_dict as _json_dict
 from typing import Protocol, cast
 
 try:
@@ -24,6 +35,7 @@ except ImportError:  # pragma: no cover - pymongo is available in docker/app
 else:
     _PYMONGO_REFRESH_EXCEPTIONS = (_PyMongoError,)
 
+from share.utils.json_mapping import as_json_dict as _json_dict
 from config.data_download_config import (
     DAILY_UPDATE_DATA_TYPES,
     DAILY_UPDATE_NON_BLOCKING_DATA_TYPES,
@@ -33,15 +45,25 @@ from config.data_download_config import (
     QUARTERLY_UPDATE_DATA_TYPES,
     STORAGE_MODE_CONFIG,
 )
+from share.utils.json_mapping import as_json_dict as _json_dict
 from share.types import DataType
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.data.download_status_manager import DownloadStatusManager
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.trading.calendar_service import get_calendar_service
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.data.download_facade import DataDownloadFacade
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.data import data_download_web_service_helpers as _helpers
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zinfra.utils.offline_mode import is_offline_mode
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zinfra.utils.fallback_evidence import write_fallback_evidence
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.governance.alerting.alert_ssot import AlertLevel, write_alert_fact
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.data.core.metadata_manager import MetadataManager
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.data.unified_data_status_service import UnifiedDataStatusService
 
 logger = get_logger(__name__)
@@ -67,10 +89,6 @@ class _Closable(Protocol):
     def close(self) -> None: ...
 
 
-def _json_dict(raw: object) -> JsonDict:
-    if not isinstance(raw, Mapping):
-        return {}
-    return {str(key): value for key, value in raw.items()}
 
 
 def _json_rows(raw: object) -> JsonRows:

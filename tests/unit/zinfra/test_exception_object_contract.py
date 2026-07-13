@@ -7,8 +7,8 @@
 import inspect
 from collections.abc import Mapping
 
+from share.exceptions.core_exceptions import ConfigurationError, InfrastructureError, ValidationError
 from zinfra.exception_handlers import ExceptionHandler, exception_handler
-from zinfra.exceptions import BaseException, ConfigurationError, ValidationError
 
 
 def _mapping_value(payload: Mapping[str, object], key: str) -> Mapping[str, object]:
@@ -18,9 +18,9 @@ def _mapping_value(payload: Mapping[str, object], key: str) -> Mapping[str, obje
 
 
 def test_exception_details_use_object_contract() -> None:
-    assert inspect.signature(BaseException).parameters["details"].annotation == object | None
-    assert inspect.signature(ValidationError).parameters["value"].annotation == object | None
-    assert inspect.signature(ConfigurationError).parameters["config_value"].annotation == object | None
+    assert inspect.signature(InfrastructureError).parameters["details"].annotation == object | None
+    assert inspect.signature(ValidationError).parameters["field_value"].annotation is object
+    assert inspect.signature(ConfigurationError).parameters["config_value"].annotation is object
 
 
 def test_exception_handler_fallback_and_details_use_object_contract() -> None:
@@ -32,7 +32,7 @@ def test_exception_handler_fallback_and_details_use_object_contract() -> None:
 
 def test_exception_details_still_pass_through_response() -> None:
     details = {"symbols": ["SPY"], "threshold": 0.7}
-    error = BaseException("bad input", details=details)
+    error = InfrastructureError("bad input", details=details)
     response = ExceptionHandler(enable_traceback=False).create_error_response(
         error.error_code,
         str(error),

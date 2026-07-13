@@ -8,7 +8,8 @@ from types import TracebackType
 from typing import TypeVar
 from unittest.mock import MagicMock, Mock, patch
 
-from ..exceptions import FactoryError
+from share.exceptions.core_exceptions import FactoryError
+
 from .factory_base import BaseFactory, FactoryRegistration
 
 T = TypeVar("T")

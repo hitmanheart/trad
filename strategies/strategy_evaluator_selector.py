@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from share.interfaces import IMarketEnvJudge
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
@@ -46,8 +47,6 @@ def _normalize_market_probability_distribution(value: object) -> dict[str, float
     return out
 
 
-def _json_dict(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _json_rows(value: object) -> JsonRows:

@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
+
 from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
@@ -28,10 +30,6 @@ class _MarketDataManager(Protocol):
     ) -> "pd.DataFrame": ...
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def load_equity_market_snapshot(

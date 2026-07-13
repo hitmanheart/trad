@@ -19,6 +19,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 
+from share.utils.utc_time import utc_now
+
 
 @dataclass(frozen=True)
 class ValidationResult:
@@ -54,7 +56,7 @@ class ValidationResult:
     warnings: list[str] = field(default_factory=list)
 
     # 详细信息
-    validation_time: datetime = field(default_factory=datetime.utcnow)
+    validation_time: datetime = field(default_factory=utc_now)
     validator_name: str | None = None
     context: dict[str, object] = field(default_factory=dict)
 

@@ -12,6 +12,7 @@ from urllib.parse import quote_plus
 from pymongo import MongoClient
 from pymongo.errors import PyMongoError
 
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zinfra.config.mongo_settings import (
     DEFAULT_MONGO_URI,
     mongo_db_name_from_env,
@@ -101,10 +102,6 @@ class TaskQueueManagerLike(Protocol):
     def stop(self) -> None: ...
 
 
-def _json_dict(raw: object) -> JsonDict:
-    if not isinstance(raw, Mapping):
-        return {}
-    return {str(key): value for key, value in raw.items()}
 
 
 def _task_payload(raw: object) -> JsonDict | None:

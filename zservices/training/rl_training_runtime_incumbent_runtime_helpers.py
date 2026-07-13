@@ -13,6 +13,7 @@ from typing import Protocol, TypedDict, cast
 from stable_baselines3 import A2C
 from stable_baselines3.common.base_class import BaseAlgorithm
 
+from share.utils.json_mapping import as_json_dict as _json_dict
 from share.utils.runtime_parse_utils import read_json_dict, safe_str
 from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model
@@ -86,8 +87,6 @@ def _dict_value(payload: Mapping[str, object], key: str) -> JsonDict:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
-def _json_dict(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _optional_json_dict(value: object) -> JsonDict | None:

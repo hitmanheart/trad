@@ -10,16 +10,13 @@ import math
 from collections.abc import Mapping
 
 from share.contracts.market_env_contracts import build_market_env_axis_probability_read
+from share.utils.json_mapping import as_json_dict as _json_dict
 
 MIN_BEHAVIOR_CONFIDENCE = 0.65
 MIN_BEHAVIOR_TOP2_MARGIN = 0.10
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _safe_float(value: object) -> float | None:

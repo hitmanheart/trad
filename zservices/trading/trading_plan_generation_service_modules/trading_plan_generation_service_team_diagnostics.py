@@ -107,18 +107,18 @@ def _signals_summary_tuple_or_raise(value: object) -> tuple[JsonRows, object]:
     return signals, summary
 
 
-def _risk_trade_permissions(risk_hard_limits: Mapping[str, object] | None) -> JsonDict:
-    helper = effective_limits_module()._risk_trade_permissions
+def risk_trade_permissions(risk_hard_limits: Mapping[str, object] | None) -> JsonDict:
+    helper = effective_limits_module().risk_trade_permissions
     result = helper(dict(risk_hard_limits) if isinstance(risk_hard_limits, Mapping) else None)
     return _dict_or_empty(result)
 
 
-def _risk_blocks_all_order_building(risk_hard_limits: Mapping[str, object] | None) -> bool:
-    helper = effective_limits_module()._risk_blocks_all_order_building
+def risk_blocks_all_order_building(risk_hard_limits: Mapping[str, object] | None) -> bool:
+    helper = effective_limits_module().risk_blocks_all_order_building
     return bool(helper(dict(risk_hard_limits) if isinstance(risk_hard_limits, Mapping) else None))
 
 
-def _build_team_account_exposure_error_diagnostic(exc: object) -> JsonDict:
+def build_team_account_exposure_error_diagnostic(exc: object) -> JsonDict:
     return {
         "facts_only": True,
         "status": "error",
@@ -132,7 +132,7 @@ def _build_team_account_exposure_error_diagnostic(exc: object) -> JsonDict:
     }
 
 
-def _build_team_seat_budget_error_diagnostic(exc: object) -> JsonDict:
+def build_team_seat_budget_error_diagnostic(exc: object) -> JsonDict:
     return {
         "facts_only": True,
         "status": "error",
@@ -162,7 +162,7 @@ def _resolve_team_seat_budget_trader_types(
     return list(budget_trader_types)
 
 
-def _attach_team_account_exposure_and_seat_budget_diagnostics(
+def attach_team_account_exposure_and_seat_budget_diagnostics(
     *,
     plan_diagnostics: object,
     account_config: object,
@@ -194,7 +194,7 @@ def _attach_team_account_exposure_and_seat_budget_diagnostics(
         account_exposure_snapshot = _dict_or_empty(account_exposure_result)
         plan_diagnostics["team_account_exposure"] = dict(account_exposure_snapshot)
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-        plan_diagnostics["team_account_exposure"] = _build_team_account_exposure_error_diagnostic(exc)
+        plan_diagnostics["team_account_exposure"] = build_team_account_exposure_error_diagnostic(exc)
         account_exposure_snapshot = None
 
     try:
@@ -223,10 +223,10 @@ def _attach_team_account_exposure_and_seat_budget_diagnostics(
                 row = dict(trader_diag_row) if isinstance(trader_diag_row, dict) else {}
                 per_trader_node[trader_name] = row
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-        plan_diagnostics["team_seat_budget"] = _build_team_seat_budget_error_diagnostic(exc)
+        plan_diagnostics["team_seat_budget"] = build_team_seat_budget_error_diagnostic(exc)
 
 
-def _build_market_env_error_diagnostics(*, exc: object, as_of_date: str) -> dict[str, JsonDict]:
+def build_market_env_error_diagnostics(*, exc: object, as_of_date: str) -> dict[str, JsonDict]:
     return {
         "market_env": {
             "status": "skipped",
@@ -246,7 +246,7 @@ def _build_market_env_error_diagnostics(*, exc: object, as_of_date: str) -> dict
     }
 
 
-def _build_data_freshness_error_diagnostic(
+def build_data_freshness_error_diagnostic(
     *,
     exc: object,
     as_of_date: str,
@@ -260,7 +260,7 @@ def _build_data_freshness_error_diagnostic(
     }
 
 
-def _build_data_freshness_symbols_source(
+def build_data_freshness_symbols_source(
     *,
     order_symbols: list[str],
     signals: object,
@@ -277,7 +277,7 @@ def _build_data_freshness_symbols_source(
     }
 
 
-def _resolve_data_freshness_symbol_sets(
+def resolve_data_freshness_symbol_sets(
     *,
     trading_plan: object,
     signals: object,
@@ -306,7 +306,7 @@ def _resolve_data_freshness_symbol_sets(
     }
 
 
-def _attach_data_freshness_diagnostic(
+def attach_data_freshness_diagnostic(
     *,
     plan_diagnostics: Mapping[str, object] | None,
     trading_plan: object,
@@ -320,7 +320,7 @@ def _attach_data_freshness_diagnostic(
     compute_local_ohlcv_freshness: Callable[..., object],
 ) -> JsonDict:
     out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
-    freshness_symbol_sets = _resolve_data_freshness_symbol_sets(
+    freshness_symbol_sets = resolve_data_freshness_symbol_sets(
         trading_plan=trading_plan,
         signals=signals,
         shares_by_symbol=shares_by_symbol,
@@ -337,7 +337,7 @@ def _attach_data_freshness_diagnostic(
             lookback_days=int(lookback_days),
         )
         df = _dict_payload_or_raise(df)
-        df["symbols_source"] = _build_data_freshness_symbols_source(
+        df["symbols_source"] = build_data_freshness_symbols_source(
             order_symbols=list(order_symbols),
             signals=signals,
             shares_by_symbol=shares_by_symbol,
@@ -346,7 +346,7 @@ def _attach_data_freshness_diagnostic(
         )
         out["data_freshness"] = df
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-        out["data_freshness"] = _build_data_freshness_error_diagnostic(
+        out["data_freshness"] = build_data_freshness_error_diagnostic(
             exc=exc,
             as_of_date=str(as_of_date),
             symbol_count=int(len(fresh_symbols)),
@@ -354,7 +354,7 @@ def _attach_data_freshness_diagnostic(
     return out
 
 
-def _build_position_sizing_preview_error_diagnostic(*, exc: object, as_of_date: str) -> JsonDict:
+def build_position_sizing_preview_error_diagnostic(*, exc: object, as_of_date: str) -> JsonDict:
     return {
         "status": "skipped",
         "reason": f"position_sizing_preview_error: {exc}",
@@ -362,7 +362,7 @@ def _build_position_sizing_preview_error_diagnostic(*, exc: object, as_of_date: 
     }
 
 
-def _attach_position_sizing_preview_diagnostic(
+def attach_position_sizing_preview_diagnostic(
     *,
     plan_diagnostics: Mapping[str, object] | None,
     data_manager: object,
@@ -381,14 +381,14 @@ def _attach_position_sizing_preview_diagnostic(
                 lookback_days=int(lookback_days),
             )
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
-        out["position_sizing_preview"] = _build_position_sizing_preview_error_diagnostic(
+        out["position_sizing_preview"] = build_position_sizing_preview_error_diagnostic(
             exc=exc,
             as_of_date=str(as_of_date),
         )
     return out
 
 
-def _resolve_per_trader_no_signal_reason(
+def resolve_per_trader_no_signal_reason(
     *,
     symbols_for_orders: object,
     snapshot_path: str,
@@ -413,7 +413,7 @@ def _resolve_per_trader_no_signal_reason(
     return str(base_reason)
 
 
-def _build_per_trader_fail_fast_diagnostics(
+def build_per_trader_fail_fast_diagnostics(
     *,
     has_snapshot: bool,
     snapshot_path: str,
@@ -443,7 +443,7 @@ def _build_per_trader_fail_fast_diagnostics(
     return out
 
 
-def _attach_candidate_pool_exclusions_diagnostic(
+def attach_candidate_pool_exclusions_diagnostic(
     *,
     plan_diagnostics: object,
     excluded_info: object,
@@ -456,7 +456,7 @@ def _attach_candidate_pool_exclusions_diagnostic(
     return out
 
 
-def _attach_trade_gate_diagnostic(
+def attach_trade_gate_diagnostic(
     *,
     plan_diagnostics: object,
     trade_gate: object,
@@ -468,11 +468,11 @@ def _attach_trade_gate_diagnostic(
     return plan_diagnostics
 
 
-def _ensure_plan_diagnostics_dict(plan_diagnostics: JsonDict | None) -> JsonDict:
+def ensure_plan_diagnostics_dict(plan_diagnostics: JsonDict | None) -> JsonDict:
     return plan_diagnostics if isinstance(plan_diagnostics, dict) else {}
 
 
-def _attach_apply_mode_diagnostics(
+def attach_apply_mode_diagnostics(
     *,
     plan_diagnostics: JsonDict | None,
     bucket: str,
@@ -480,7 +480,7 @@ def _attach_apply_mode_diagnostics(
     degradation_prefix: str,
     active_source_path: str | None = None,
 ) -> JsonDict:
-    out = _ensure_plan_diagnostics_dict(plan_diagnostics)
+    out = ensure_plan_diagnostics_dict(plan_diagnostics)
     diag_payload = dict(diag or {})
     out[bucket] = diag_payload
     if active_source_path:
@@ -500,7 +500,7 @@ def _attach_apply_mode_diagnostics(
     return out
 
 
-def _attach_risk_context_to_plan_diagnostics(
+def attach_risk_context_to_plan_diagnostics(
     *,
     plan_diagnostics: JsonDict | None,
     risk_hard_limits: Mapping[str, object] | None,
@@ -508,13 +508,13 @@ def _attach_risk_context_to_plan_diagnostics(
     if not isinstance(plan_diagnostics, dict) or not isinstance(risk_hard_limits, Mapping):
         return plan_diagnostics
     plan_diagnostics["risk_hard_limits"] = dict(risk_hard_limits)
-    plan_diagnostics["risk_trade_permissions"] = _risk_trade_permissions(risk_hard_limits)
-    if _risk_blocks_all_order_building(risk_hard_limits):
+    plan_diagnostics["risk_trade_permissions"] = risk_trade_permissions(risk_hard_limits)
+    if risk_blocks_all_order_building(risk_hard_limits):
         plan_diagnostics["risk_hard_limits_blocked_all_orders"] = True
     return plan_diagnostics
 
 
-def _build_risk_recommendations_diagnostic(
+def build_risk_recommendations_diagnostic(
     *,
     risk_hard_limits: object,
     market_env_cap_factor: float,
@@ -544,7 +544,7 @@ def _build_risk_recommendations_diagnostic(
     }
 
 
-def _attach_generation_context_diagnostics(
+def attach_generation_context_diagnostics(
     *,
     plan_diagnostics: Mapping[str, object] | None,
     generation_limits_diag: object,
@@ -559,18 +559,18 @@ def _attach_generation_context_diagnostics(
         out["generation_limits"] = _dict_payload_or_raise(generation_limits_diag)
         out["market_env"] = _dict_payload_or_raise(market_env_evidence)
         out["market_env_trader_suggestion"] = _dict_payload_or_raise(market_env_trader_suggestions)
-        out["risk_recommendations"] = _build_risk_recommendations_diagnostic(
+        out["risk_recommendations"] = build_risk_recommendations_diagnostic(
             risk_hard_limits=risk_hard_limits,
             market_env_cap_factor=float(market_env_cap_factor),
         )
         return out
     except _RECOVERABLE_FACTS_ONLY_DIAGNOSTIC_EXCEPTIONS as exc:
         out = dict(plan_diagnostics or {}) if isinstance(plan_diagnostics, dict) else {}
-        out.update(_build_market_env_error_diagnostics(exc=exc, as_of_date=str(as_of_date)))
+        out.update(build_market_env_error_diagnostics(exc=exc, as_of_date=str(as_of_date)))
         return out
 
 
-def _build_executable_orders_diagnostic(
+def build_executable_orders_diagnostic(
     *,
     exec_diag: object,
     build_executable_orders_summary: Callable[..., object],
@@ -591,7 +591,7 @@ def _build_executable_orders_diagnostic(
         return {"status": "skipped", "reason": "exec_diag_error"}
 
 
-def _attach_base_plan_diagnostics(
+def attach_base_plan_diagnostics(
     *,
     plan_diagnostics: Mapping[str, object] | None,
     snapshot_universe_exclusions: object,
@@ -616,14 +616,14 @@ def _attach_base_plan_diagnostics(
         reentry_diag = _dict_or_empty(evidence.get("reentry_governance"))
         if isinstance(reentry_diag, dict):
             out["risk_reentry_governance"] = dict(reentry_diag)
-    out["executable_orders"] = _build_executable_orders_diagnostic(
+    out["executable_orders"] = build_executable_orders_diagnostic(
         exec_diag=exec_diag,
         build_executable_orders_summary=build_executable_orders_summary,
     )
     return out
 
 
-def _attach_held_action_summary_diagnostics(
+def attach_held_action_summary_diagnostics(
     *,
     plan_diagnostics: object,
     held_action_same_direction_assist_summary: object,
@@ -638,7 +638,7 @@ def _attach_held_action_summary_diagnostics(
         )
 
 
-def _attach_seat_ownership_summary_diagnostic(
+def attach_seat_ownership_summary_diagnostic(
     *,
     plan_diagnostics: object,
     signals_list: list[JsonDict],
@@ -650,7 +650,7 @@ def _attach_seat_ownership_summary_diagnostic(
             plan_diagnostics["seat_ownership_summary"] = dict(seat_summary)
 
 
-def _attach_post_plan_facts_only_diagnostics(
+def attach_post_plan_facts_only_diagnostics(
     *,
     plan_diagnostics: JsonDict | None,
     signals: Mapping[str, Mapping[str, object]],
@@ -692,18 +692,18 @@ def _attach_post_plan_facts_only_diagnostics(
             h3_formal_apply_mode=str(getattr(cfg, "h3_formal_apply_mode", "off") or "off"),
         )
     )
-    _attach_held_action_summary_diagnostics(
+    attach_held_action_summary_diagnostics(
         plan_diagnostics=plan_diagnostics,
         held_action_same_direction_assist_summary=held_action_same_direction_assist_summary,
         held_action_h3_formal_owner_handoff_summary=held_action_h3_formal_owner_handoff_summary,
     )
-    _attach_seat_ownership_summary_diagnostic(
+    attach_seat_ownership_summary_diagnostic(
         plan_diagnostics=plan_diagnostics,
         signals_list=list(signals_list),
         build_seat_ownership_summary_from_signals_list=build_seat_ownership_summary_from_signals_list,
     )
 
-    _attach_team_account_exposure_and_seat_budget_diagnostics(
+    attach_team_account_exposure_and_seat_budget_diagnostics(
         plan_diagnostics=plan_diagnostics,
         account_config=account_config,
         trader_type=trader_type,
@@ -721,12 +721,12 @@ def _attach_post_plan_facts_only_diagnostics(
         signals_summary=build_signals_summary(signals),
         plan_summary=build_plan_summary(trading_plan),
     )
-    out_diagnostics = _attach_trade_gate_diagnostic(
+    out_diagnostics = attach_trade_gate_diagnostic(
         plan_diagnostics=plan_diagnostics,
         trade_gate=trade_gate,
     )
 
-    out_diagnostics = _attach_generation_context_diagnostics(
+    out_diagnostics = attach_generation_context_diagnostics(
         plan_diagnostics=out_diagnostics if isinstance(out_diagnostics, dict) else None,
         generation_limits_diag=generation_limits_diag,
         market_env_evidence=market_env_evidence,
@@ -735,7 +735,7 @@ def _attach_post_plan_facts_only_diagnostics(
         market_env_cap_factor=float(market_env_cap_factor),
         as_of_date=str(as_of_date),
     )
-    out_diagnostics = _attach_data_freshness_diagnostic(
+    out_diagnostics = attach_data_freshness_diagnostic(
         plan_diagnostics=out_diagnostics,
         trading_plan=trading_plan,
         signals=signals,
@@ -747,7 +747,7 @@ def _attach_post_plan_facts_only_diagnostics(
         dedup_keep_order_func=dedup_keep_order_func,
         compute_local_ohlcv_freshness=compute_local_ohlcv_freshness,
     )
-    out_diagnostics = _attach_position_sizing_preview_diagnostic(
+    out_diagnostics = attach_position_sizing_preview_diagnostic(
         plan_diagnostics=out_diagnostics,
         data_manager=data_manager,
         signals=signals,
@@ -762,7 +762,7 @@ def _attach_post_plan_facts_only_diagnostics(
     }
 
 
-def _attach_governed_artifact_facts_only_diagnostics(
+def attach_governed_artifact_facts_only_diagnostics(
     *,
     plan_diagnostics: Mapping[str, object] | None,
     gov_signals: Mapping[str, Mapping[str, object]],
@@ -787,12 +787,12 @@ def _attach_governed_artifact_facts_only_diagnostics(
             h3_formal_apply_mode=str(getattr(cfg, "h3_formal_apply_mode", "off") or "off"),
         )
     )
-    _attach_held_action_summary_diagnostics(
+    attach_held_action_summary_diagnostics(
         plan_diagnostics=gov_plan_diagnostics,
         held_action_same_direction_assist_summary=gov_held_action_same_direction_assist_summary,
         held_action_h3_formal_owner_handoff_summary=gov_held_action_h3_formal_owner_handoff_summary,
     )
-    _attach_seat_ownership_summary_diagnostic(
+    attach_seat_ownership_summary_diagnostic(
         plan_diagnostics=gov_plan_diagnostics,
         signals_list=list(gov_signals_list),
         build_seat_ownership_summary_from_signals_list=build_seat_ownership_summary_from_signals_list,
@@ -808,7 +808,7 @@ def _attach_governed_artifact_facts_only_diagnostics(
     }
 
 
-def _surface_rebalance_scheduler_diagnostics(
+def surface_rebalance_scheduler_diagnostics(
     *,
     plan_diagnostics: Mapping[str, object] | None,
     exec_diag: Mapping[str, object] | None,
@@ -829,7 +829,7 @@ def _surface_rebalance_scheduler_diagnostics(
     return out
 
 
-def _attach_mainline_execution_diagnostics(
+def attach_mainline_execution_diagnostics(
     *,
     plan_diagnostics: Mapping[str, object] | None,
     seat_state_snapshot: Mapping[str, object] | None,

@@ -13,7 +13,7 @@ from typing import TypedDict, cast
 
 import yaml
 
-from ..exceptions import FileSystemError as FileOperationError, ValidationError
+from share.exceptions.core_exceptions import FileSystemError as FileOperationError, ValidationError
 
 JsonDict = dict[str, object]
 

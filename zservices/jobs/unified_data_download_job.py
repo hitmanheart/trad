@@ -14,6 +14,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Protocol, TypeGuard
 
 from share.types import AuditLevel
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zinfra.base.audit import AuditAction, audit_logger, generate_trace_id
 from zinfra.logging import get_logger
 
@@ -34,10 +35,6 @@ class _GapResultLike(Protocol):
     total_symbols: int
 
 
-def _json_dict(raw: object) -> JsonDict:
-    if not isinstance(raw, Mapping):
-        return {}
-    return {str(key): value for key, value in raw.items()}
 
 
 def _int_value(raw: object, default: int = 0) -> int:

@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+from share.utils.json_mapping import as_json_dict as _json_dict
+
 import logging
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
@@ -43,10 +45,6 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 
-def _json_dict(raw: object) -> JsonDict:
-    if not isinstance(raw, Mapping):
-        return {}
-    return {str(key): value for key, value in raw.items()}
 
 
 class _GapInfoLike(Protocol):

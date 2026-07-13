@@ -15,6 +15,7 @@ from uuid import uuid4
 
 # Migrated to share.types.training_types - 2024-12-19
 from share.types.training_types import TrainingStatus
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 
 TRAINING_COORDINATOR_RECOVERABLE_EXCEPTIONS = (
@@ -36,10 +37,6 @@ class TaskMetadataRecord(TypedDict):
     trace_id: str
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _int_config(config: Mapping[str, object], key: str, default: int) -> int:

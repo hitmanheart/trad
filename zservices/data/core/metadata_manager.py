@@ -5,13 +5,19 @@
 设计文档: docs/METADATA_DESIGN.md
 """
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 import json
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 import os
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from datetime import datetime
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from pathlib import Path
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.logging import get_logger
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from share.types.business.data_types import DataType
 
 logger = get_logger(__name__)
@@ -22,10 +28,6 @@ MetadataPayload = JsonDict
 MetadataIndex = dict[str, MetadataEntry]
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _int_value(value: object, default: int = 0) -> int:

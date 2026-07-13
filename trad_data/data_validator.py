@@ -7,6 +7,8 @@ from collections.abc import Mapping
 
 import pandas as pd
 
+from share.utils.json_mapping import as_json_dict as _json_dict
+
 from .missing_value_handler import MissingValueHandler
 from .outlier_detector import OutlierDetector
 from .quality_report import DataQualityReport
@@ -16,10 +18,6 @@ logger = logging.getLogger(__name__)
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _float_or_default(value: object, default: float = 0.0) -> float:

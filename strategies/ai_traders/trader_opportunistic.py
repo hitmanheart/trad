@@ -143,8 +143,8 @@ class OpportunisticTrader(TraderRuntimeBase):
             return -1
         return 0
 
-    # Production-facing signals (used by trading_plan_generation_service).
-    # Keep it deterministic and long-only.
+    # Historical compatibility, local diagnostics, and test signals.
+    # The formal TradingPlan path receives opportunistic signals from RL incumbent serving.
     def generate_signals(self, ohlcv: pd.DataFrame, **kwargs: object) -> TraderSignalPayload:
         raw_portfolio_context = kwargs.get("portfolio_context")
         portfolio_context = _opportunistic_dict(raw_portfolio_context)

@@ -8,11 +8,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
 
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.trading.calendar_service import get_calendar_service
 from zservices.trading.trading_plan_generation_service import generate_trading_plan_for_date
 from zservices.trading.trading_plan_generation_shared import resolve_current_formal_team_plan_path
@@ -28,8 +28,6 @@ DEFAULT_BACKFILL_TRADER_TYPES: tuple[str, ...] = (
 )
 
 
-def _json_dict(raw: Mapping[str, object]) -> JsonDict:
-    return {str(key): value for key, value in raw.items()}
 
 
 def _parse_iso_date(value: str) -> date:

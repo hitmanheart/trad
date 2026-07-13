@@ -15,14 +15,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
 
+from share.utils.json_mapping import as_json_dict as _json_dict
+
 DEFAULT_CANDIDATE_GENERATION_VERSION_ID = "cg_fix_fengge1_v1"
 JsonDict = dict[str, object]
 
 
-def _json_dict(raw: object) -> JsonDict:
-    if not isinstance(raw, Mapping):
-        return {}
-    return {str(key): value for key, value in raw.items()}
 
 
 @dataclass(frozen=True)

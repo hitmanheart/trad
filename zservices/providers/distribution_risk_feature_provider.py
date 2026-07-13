@@ -18,6 +18,7 @@ import pandas as pd
 from share.contracts.distribution_risk_contracts import (
     DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
 )
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 
 READONLY_DISTRIBUTION_RISK_ATTACH_EXCEPTIONS = (
     OSError,
@@ -36,10 +37,6 @@ _OPTIONAL_FACT_COLUMNS: tuple[str, ...] = (
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _normalize_yyyymmdd(value: str | None) -> str | None:

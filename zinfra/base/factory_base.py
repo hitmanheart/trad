@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
-from ..exceptions import FactoryError
+from share.exceptions.core_exceptions import FactoryError
 
 T = TypeVar("T")
 JsonDict = dict[str, object]

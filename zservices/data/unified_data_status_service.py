@@ -6,19 +6,30 @@
 3. 性能优化: 实现缓存以提高查询效率
 4. 向后兼容: 与现有架构保持兼容"""
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.logging import get_logger
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from collections.abc import Iterable
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from dataclasses import dataclass
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from datetime import date, datetime
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from typing import Protocol, cast
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from config.data_validation_config import get_validation_config
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zservices.data.core.metadata_manager import MetadataManager
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.base.audit import generate_trace_id
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zservices.data.gap_analysis_service import get_gap_analysis_service
 
 # 向后兼容导入
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from share.types import DataStatusLevel
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from share.types import DataType
 
 
@@ -46,10 +57,6 @@ class DataStatusCacheLike(Protocol):
         ...
 
 
-def _json_dict(raw: object) -> JsonDict:
-    if not isinstance(raw, dict):
-        return {}
-    return {str(key): value for key, value in raw.items()}
 
 
 def _str_value(value: object, default: str = "") -> str:

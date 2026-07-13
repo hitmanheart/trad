@@ -13,30 +13,40 @@
 - 可扩展的数据类型支持
 - 高性能的批量计算
 """
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.logging import get_logger
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 import hashlib
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 import json
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from dataclasses import dataclass, fields
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from datetime import datetime, timedelta
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from enum import Enum
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from typing import Protocol, cast
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zservices.trading.calendar_service import get_calendar_service
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.persistence.baseline_result_cache import BaselineResultCache
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.persistence.stock_pool_cache import StockPoolCache
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from share.types import DataType
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from trad_data.loader.data_loader import DataLoader
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from trad_data.stock_pool_manager import StockPoolManager
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.base.audit import audit_logger
 
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 class StockStatus(Enum):
     """股票状态枚举"""

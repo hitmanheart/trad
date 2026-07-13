@@ -11,10 +11,6 @@ logger = logging.getLogger(__name__)
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _dict_field(payload: JsonDict, key: str) -> JsonDict:

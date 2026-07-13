@@ -9,16 +9,14 @@ from pathlib import Path
 
 import pandas as pd
 
+from share.utils.json_mapping import as_json_dict as _json_dict
+
 logger = logging.getLogger(__name__)
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _float_or_default(value: object, default: float = 0.0) -> float:

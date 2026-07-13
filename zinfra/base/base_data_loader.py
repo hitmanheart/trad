@@ -9,7 +9,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..exceptions import DataLoaderError
+from share.exceptions.core_exceptions import DataLoaderError
 
 JsonDict = dict[str, object]
 

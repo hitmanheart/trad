@@ -13,13 +13,12 @@ from datetime import datetime
 from enum import Enum
 from typing import ClassVar
 
+from share.utils.json_mapping import as_json_dict as _json_dict
 from zcore.utils.trace_utils import generate_trace_id
 
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: object) -> JsonDict:
-    return {str(key): item for key, item in value.items()} if isinstance(value, Mapping) else {}
 
 
 def _int_or_default(value: object, default: int) -> int:

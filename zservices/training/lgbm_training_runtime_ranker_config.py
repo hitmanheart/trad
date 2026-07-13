@@ -32,6 +32,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID,
     STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
 )
+from share.utils.json_mapping import as_json_dict as _json_dict
 from share.utils.stock_selection_feature_builders import (
     ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,
     LARGE_ORDER_FLOW_CANDIDATE_FEATURE_NAMES,
@@ -130,8 +131,6 @@ def _mapping_or_empty(value: object) -> Mapping[str, object]:
     return value if isinstance(value, Mapping) else {}
 
 
-def _json_dict(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _list_or_empty(value: object) -> list[object]:

@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 # Migrated to share.types.training_types - 2024-12-19
 from share.types.training_types import TrainingMode
 from share.utils.trace_utils import generate_trace_id
+from share.utils.utc_time import utc_now
 
 # Backward compatibility imports
 
@@ -83,7 +84,7 @@ class TrainingConfig(BaseModel):
 
     # 审计字段
     trace_id: str = Field(default_factory=generate_trace_id, description="追踪ID")
-    created_at: datetime = Field(default_factory=datetime.utcnow, description="创建时间")
+    created_at: datetime = Field(default_factory=utc_now, description="创建时间")
     created_by: str | None = Field(default=None, description="创建者")
 
     @model_validator(mode="after")
@@ -150,7 +151,7 @@ class EvaluationMetrics(BaseModel):
     validation_score: float | None = Field(default=None, description="验证分数")
 
     # 审计字段
-    evaluated_at: datetime = Field(default_factory=datetime.utcnow, description="评估时间")
+    evaluated_at: datetime = Field(default_factory=utc_now, description="评估时间")
     evaluator_version: str = Field(default="1.0.0", description="评估器版本")
 
 
@@ -191,7 +192,7 @@ class TrainingResult(BaseModel):
     # 审计字段
     training_time: float = Field(default=0.0, ge=0.0, description="训练耗时(秒)")
     trace_id: str = Field(default_factory=generate_trace_id, description="追踪ID")
-    completed_at: datetime = Field(default_factory=datetime.utcnow, description="完成时间")
+    completed_at: datetime = Field(default_factory=utc_now, description="完成时间")
 
 
 class ParameterMigrationInfo(BaseModel):
@@ -214,7 +215,7 @@ class ParameterMigrationInfo(BaseModel):
 
     # 审计字段
     migration_id: str = Field(default_factory=generate_trace_id, description="迁移ID")
-    migrated_at: datetime = Field(default_factory=datetime.utcnow, description="迁移时间")
+    migrated_at: datetime = Field(default_factory=utc_now, description="迁移时间")
     migrated_by: str = Field(default="parameter_converter", description="迁移工具")
 
 

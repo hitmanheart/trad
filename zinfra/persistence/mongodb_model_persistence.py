@@ -16,6 +16,7 @@ from pymongo.collection import Collection
 from pymongo.database import Database
 from pymongo.errors import DuplicateKeyError, PyMongoError
 
+from share.utils.json_mapping import as_json_dict
 from zinfra.config.mongo_settings import DEFAULT_MONGO_URI, mongo_uri_from_env
 from zinfra.logging.log_config import get_logger
 
@@ -92,15 +93,9 @@ class MongoDBModelPersistence(IModelPersistence):
             raise ModelPersistenceError("MongoDB collection 未初始化（连接未建立或已关闭）")
         return collection
 
-    @staticmethod
-    def _json_dict(raw: object) -> JsonDict:
-        if not isinstance(raw, Mapping):
-            return {}
-        return {str(key): value for key, value in raw.items()}
-
     @classmethod
     def _metadata_document(cls, raw: object) -> JsonDict:
-        document = cls._json_dict(raw)
+        document = as_json_dict(raw)
         if "_id" in document:
             document["_id"] = str(document["_id"])
         for field in ["saved_at", "updated_at"]:
@@ -273,7 +268,7 @@ class MongoDBModelPersistence(IModelPersistence):
                 existing_doc = collection.find_one({"model_id": model_id})
                 if existing_doc:
                     # 清理旧的GridFS文件
-                    old_storage = self._json_dict(existing_doc.get("storage_info", {}))
+                    old_storage = as_json_dict(existing_doc.get("storage_info", {}))
                     if old_storage.get("storage_type") == "gridfs":
                         try:
                             self._gridfs_or_raise().delete(ObjectId(str(old_storage["gridfs_id"])))
@@ -305,7 +300,7 @@ class MongoDBModelPersistence(IModelPersistence):
                 raise ModelNotFoundError(f"模型 {model_id} 不存在")
 
             # 检索模型数据
-            storage_info = self._json_dict(document["storage_info"])
+            storage_info = as_json_dict(document["storage_info"])
             model_data = self._retrieve_model_data(storage_info)
 
             # 反序列化模型
@@ -376,7 +371,7 @@ class MongoDBModelPersistence(IModelPersistence):
 
             # 清理GridFS文件
             if document:
-                storage_info = self._json_dict(document.get("storage_info", {}))
+                storage_info = as_json_dict(document.get("storage_info", {}))
                 if storage_info.get("storage_type") == "gridfs":
                     try:
                         self._gridfs_or_raise().delete(ObjectId(str(storage_info["gridfs_id"])))

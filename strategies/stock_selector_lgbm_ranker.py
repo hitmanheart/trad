@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 
 from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
+from share.utils.json_mapping import as_json_dict as _json_dict
 from share.utils.stock_basic_snapshot import load_latest_stock_basic_snapshot, normalize_industry_name
 from share.utils.stock_selection_feature_builders import (
     build_stock_selection_features_v11_1_energy_profile_trader_specific,
@@ -396,8 +397,6 @@ def _safe_float_or_none(value: object) -> float | None:
     return float(v)
 
 
-def _json_dict(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _str_list(value: object) -> list[str]:

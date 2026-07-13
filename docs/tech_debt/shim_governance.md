@@ -32,6 +32,8 @@
 
 ### 已删除 shim
 
+- `zinfra/exceptions.py`：Git 跟踪、仓内生产/测试消费者及用户确认的外部消费者均为零；唯一替代入口为 `share.exceptions.core_exceptions`。由 `tests/unit/share/test_exception_ssot.py` 禁止文件与旧导入回流；回滚只需恢复该文件、该测试和本记录。
+- `zcore/kernel/exceptions.py`：Git 跟踪、仓内生产/测试消费者及用户确认的外部消费者均为零；唯一替代入口为 `share.exceptions.core_exceptions`。由 `tests/unit/share/test_exception_ssot.py` 禁止文件与旧导入回流；回滚只需恢复该文件、该测试和本记录。
 - `zservices/preflight/*_index_service.py` 相关顶层兼容 shim。
 - `zservices/preflight/data_update_scheduler_preflight.py`。
 - `zservices/trading/replay_tool_index_service.py`。

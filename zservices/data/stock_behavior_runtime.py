@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
+
 import json
 import numbers
 from datetime import datetime, timezone
@@ -59,10 +61,6 @@ def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _int_value(value: object, default: int = 0) -> int:

@@ -182,7 +182,7 @@ def _iter_workflow_plan_date_dirs(plan_root: Path) -> list[tuple[str, Path]]:
     return out
 
 
-def _resolve_next_trading_day_for_display(as_of_date: str) -> str:
+def resolve_next_trading_day_for_display(as_of_date: str) -> str:
     day = str(as_of_date or "").strip()
     if not day:
         return ""
@@ -223,7 +223,7 @@ def _resolve_today_workflow_plan_source_dir(
             continue
         if resolve_workflow_visible_formal_team_plan_path(source_dir) is None:
             continue
-        if _resolve_next_trading_day_for_display(source_as_of_date) == today_str:
+        if resolve_next_trading_day_for_display(source_as_of_date) == today_str:
             return source_as_of_date, source_dir
     return None, None
 

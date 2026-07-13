@@ -5,6 +5,8 @@
 """
 
 from __future__ import annotations
+
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.logging import get_logger
 
 import logging
@@ -25,10 +27,6 @@ class _CacheManagerLike(Protocol):
     def set(self, key: str, value: object, ttl: int | timedelta | None = None) -> bool: ...
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 class GapAnalysisCacheMixin:

@@ -1,6 +1,6 @@
 """Share层核心异常定义
 
-从zcore.kernel.exceptions迁移的核心异常类型，避免循环依赖。
+作为系统核心异常的唯一实现入口，避免循环依赖。
 遵循新五层架构设计，Share层提供零依赖的共享异常类型。
 
 设计原则:
@@ -11,7 +11,7 @@
 5. 零依赖: 不依赖其他层的模块
 """
 
-from datetime import datetime
+from share.utils.utc_time import utc_now
 
 JsonDict = dict[str, object]
 
@@ -51,7 +51,7 @@ class BaseError(Exception):
             # without forcing every subclass to model every possible field explicitly.
             self.context.update(metadata)
         self.cause = cause
-        self.timestamp = datetime.utcnow()
+        self.timestamp = utc_now()
 
     def __str__(self) -> str:
         """字符串表示"""
@@ -724,3 +724,115 @@ def convert_exception(
         error_code=error_code or "SYSTEM_ERROR",
         context=context,
     )
+
+
+class DataValidationError(ValidationError):
+    """交易数据验证失败。"""
+
+
+class InfrastructureError(BaseError):
+    """基础设施兼容异常的共享基类。
+
+    该类只保留旧 ``details`` / ``log_level`` 读取面；所有异常仍统一
+    继承 ``BaseError``，避免重新形成第二棵异常树。
+    """
+
+    def __init__(
+        self,
+        message: str,
+        error_code: str | None = None,
+        details: object | None = None,
+        log_level: str | None = None,
+        **metadata: object,
+    ) -> None:
+        context = dict(metadata)
+        if isinstance(details, dict):
+            context.update(details)
+        elif details is not None:
+            context["details"] = details
+        super().__init__(message, error_code=error_code, context=context)
+        self.details = details if details is not None else dict(metadata)
+        self.log_level = log_level or "ERROR"
+
+
+class DecisionLogicError(InfrastructureError):
+    """交易决策逻辑失败。"""
+
+    def __init__(self, message: str, trader_name: str | None = None) -> None:
+        super().__init__(
+            message,
+            error_code="DECISION_LOGIC_ERROR",
+            details={"trader_name": trader_name},
+        )
+
+
+class TraderConfigError(InfrastructureError):
+    """交易员配置失败。"""
+
+
+class TraderInitializationError(InfrastructureError):
+    """交易员初始化失败。"""
+
+
+class TraderStatusError(InfrastructureError):
+    """交易员状态不符合预期。"""
+
+
+class ServiceUnavailableError(InfrastructureError):
+    """依赖服务不可用。"""
+
+
+class DataIntegrityError(InfrastructureError):
+    """数据完整性失败。"""
+
+
+class ExternalServiceError(InfrastructureError):
+    """外部服务调用失败。"""
+
+
+class FileSystemError(InfrastructureError):
+    """文件系统操作失败。"""
+
+
+class SerializationError(InfrastructureError):
+    """序列化或反序列化失败。"""
+
+
+class SecurityError(InfrastructureError):
+    """安全操作失败。"""
+
+
+class AuditError(InfrastructureError):
+    """审计操作失败。"""
+
+
+class DataLoaderError(InfrastructureError):
+    """数据加载失败。"""
+
+
+class FactoryError(InfrastructureError):
+    """工厂创建失败。"""
+
+
+class ServiceCreationError(FactoryError):
+    """服务创建失败。"""
+
+
+class ConcurrencyError(InfrastructureError):
+    """并发冲突。"""
+
+
+class ResourceExhaustedError(InfrastructureError):
+    """资源耗尽。"""
+
+
+class CompatibilityError(InfrastructureError):
+    """兼容性失败。"""
+
+
+class DeprecationError(InfrastructureError):
+    """已弃用能力被调用。"""
+
+
+class ManagerError(InfrastructureError):
+    """管理器操作失败。"""

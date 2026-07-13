@@ -184,7 +184,7 @@ def _compute_effective_generation_config_for_day(
     return cfg_out, out
 
 
-def _risk_trade_permissions(risk_hard_limits: Mapping[str, object] | None) -> JsonDict:
+def risk_trade_permissions(risk_hard_limits: Mapping[str, object] | None) -> JsonDict:
     if not isinstance(risk_hard_limits, Mapping) or not risk_hard_limits:
         return {
             "allow_new_buy": True,
@@ -224,6 +224,6 @@ def _risk_trade_permissions(risk_hard_limits: Mapping[str, object] | None) -> Js
     }
 
 
-def _risk_blocks_all_order_building(risk_hard_limits: Mapping[str, object] | None) -> bool:
-    permissions = _risk_trade_permissions(risk_hard_limits)
+def risk_blocks_all_order_building(risk_hard_limits: Mapping[str, object] | None) -> bool:
+    permissions = risk_trade_permissions(risk_hard_limits)
     return not bool(permissions.get("allow_new_buy") or permissions.get("allow_reduce_sell"))

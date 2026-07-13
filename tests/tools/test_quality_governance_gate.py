@@ -54,7 +54,7 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert mypy["production_strict_island_count"] >= 66
     assert mypy["production_strict_island_minimum"] == 66
     assert mypy["production_strict_island_no_regression"] is True
-    assert mypy["production_true_strict_count"] == 624
+    assert mypy["production_true_strict_count"] == 623
     assert mypy["ci_production_true_strict_mode"] == "hard_gate"
     assert mypy["local_default_strict_module_count"] >= 3
     assert "share.contracts.*" in mypy["local_default_strict_modules"]
@@ -123,7 +123,6 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert "tools/diagnostics/build_selection_score_saturation_diagnostics.py" in mypy[
         "production_true_strict_files"
     ]
-    assert "zcore/kernel/exceptions.py" in mypy["production_true_strict_files"]
     assert "zcore/utils/random_utils.py" in mypy["production_true_strict_files"]
     assert "zui/utils/router.py" in mypy["production_true_strict_files"]
     assert "zcore/evaluation/reward_factory.py" in mypy["production_true_strict_files"]
@@ -446,7 +445,7 @@ def test_quality_governance_cli_summary_is_machine_readable(capsys) -> None:
     assert payload["mypy_ci_semantics"] == "strict_island_gate"
     assert payload["mypy_production_strict_island_count"] >= 66
     assert payload["mypy_production_strict_no_regression"] is True
-    assert payload["mypy_production_true_strict_count"] == 624
+    assert payload["mypy_production_true_strict_count"] == 623
     assert payload["mypy_production_true_strict_in_ci"] is True
     assert payload["mypy_production_true_strict_mode"] == "hard_gate"
     assert payload["mutation_profile_count"] >= 4
@@ -506,7 +505,6 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert "share/utils/runtime_parse_utils.py" in out
     assert "share/utils/stock_basic_snapshot.py" in out
     assert "share/utils/stock_selection_feature_builders.py" in out
-    assert "zcore/kernel/exceptions.py" in out
     assert "share/utils/stock_selection_feature_builders_archive.py" in out
     assert "share/utils/stock_selection_supervised_features.py" in out
     assert "share/utils/tradability_snapshot_loaders.py" in out

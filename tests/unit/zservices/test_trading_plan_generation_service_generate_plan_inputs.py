@@ -338,7 +338,7 @@ def test_attach_risk_context_to_plan_diagnostics_adds_permissions_and_block_flag
         trading_plan_generation_service_team_diagnostics as diag,
     )
 
-    assert gen._attach_risk_context_to_plan_diagnostics is diag._attach_risk_context_to_plan_diagnostics
+    assert gen._attach_risk_context_to_plan_diagnostics is diag.attach_risk_context_to_plan_diagnostics
 
     out = gen._attach_risk_context_to_plan_diagnostics(
         plan_diagnostics={"status": "ok"},
@@ -388,8 +388,8 @@ def test_attach_apply_mode_diagnostics_adds_bucket_source_and_degradation() -> N
     assert position_sizing["reason"] == "not_ready"
     assert position_sizing_active_source["path"] == "runtime_data/tmp/example.json"
     assert out["degradation_events"] == ["position_sizing:not_ready"]
-    assert gen._ensure_plan_diagnostics_dict is diag._ensure_plan_diagnostics_dict
-    assert gen._attach_apply_mode_diagnostics is diag._attach_apply_mode_diagnostics
+    assert gen._ensure_plan_diagnostics_dict is diag.ensure_plan_diagnostics_dict
+    assert gen._attach_apply_mode_diagnostics is diag.attach_apply_mode_diagnostics
 
 
 def test_attach_mainline_execution_diagnostics_keeps_facts_only_contract() -> None:
@@ -404,7 +404,7 @@ def test_attach_mainline_execution_diagnostics_keeps_facts_only_contract() -> No
         enable_rebalance=True,
     )
 
-    assert gen._attach_mainline_execution_diagnostics is diag._attach_mainline_execution_diagnostics
+    assert gen._attach_mainline_execution_diagnostics is diag.attach_mainline_execution_diagnostics
     assert out["mainline_behavior_pipeline"] == {
         "status": "active",
         "formal_plan_context": "default_team_canonical",
@@ -442,7 +442,7 @@ def test_surface_rebalance_scheduler_diagnostics_keeps_degradation_contract() ->
         },
     )
 
-    assert gen._surface_rebalance_scheduler_diagnostics is diag._surface_rebalance_scheduler_diagnostics
+    assert gen._surface_rebalance_scheduler_diagnostics is diag.surface_rebalance_scheduler_diagnostics
     assert out["rebalance_scheduler"]["reason"] == "rebalance_guard_not_ready"
     assert out["degradation_events"] == ["rebalance_scheduler:rebalance_guard_not_ready"]
 
@@ -523,7 +523,7 @@ def test_build_executable_orders_diagnostic_keeps_summary_contract() -> None:
 
     assert existing == {"status": "ok", "summary": {"order_count": 1}}
     assert len(summary_calls) == 1
-    assert gen._build_executable_orders_diagnostic is diag._build_executable_orders_diagnostic
+    assert gen._build_executable_orders_diagnostic is diag.build_executable_orders_diagnostic
 
 
 def test_build_executable_orders_diagnostic_falls_back_on_bad_exec_diag() -> None:
@@ -651,7 +651,7 @@ def test_attach_base_plan_diagnostics_keeps_facts_only_contract() -> None:
     assert out["portfolio"] == {"total_value": 1000.0}
     assert out["risk_reentry_governance"] == {"status": "watch"}
     assert out["executable_orders"]["summary"] == {"order_count": 1}
-    assert gen._attach_base_plan_diagnostics is diag._attach_base_plan_diagnostics
+    assert gen._attach_base_plan_diagnostics is diag.attach_base_plan_diagnostics
 
 
 def test_attach_held_action_summary_diagnostics_mutates_dict_only() -> None:
@@ -676,7 +676,7 @@ def test_attach_held_action_summary_diagnostics_mutates_dict_only() -> None:
         held_action_same_direction_assist_summary={"enabled": True},
         held_action_h3_formal_owner_handoff_summary={"mode": "off"},
     )
-    assert gen._attach_held_action_summary_diagnostics is diag._attach_held_action_summary_diagnostics
+    assert gen._attach_held_action_summary_diagnostics is diag.attach_held_action_summary_diagnostics
 
 
 def test_attach_seat_ownership_summary_diagnostic_keeps_existing_summary() -> None:
@@ -711,7 +711,7 @@ def test_attach_seat_ownership_summary_diagnostic_keeps_existing_summary() -> No
 
     assert diagnostics_with_existing["seat_ownership_summary"] == {"seat_count": 9}
     assert len(calls) == 1
-    assert gen._attach_seat_ownership_summary_diagnostic is diag._attach_seat_ownership_summary_diagnostic
+    assert gen._attach_seat_ownership_summary_diagnostic is diag.attach_seat_ownership_summary_diagnostic
 
 
 def test_attach_governed_artifact_facts_only_diagnostics_keeps_shell_contract() -> None:
@@ -751,7 +751,7 @@ def test_attach_governed_artifact_facts_only_diagnostics_keeps_shell_contract() 
     )
 
     assert gen._attach_governed_artifact_facts_only_diagnostics is (
-        diag._attach_governed_artifact_facts_only_diagnostics
+        diag.attach_governed_artifact_facts_only_diagnostics
     )
     assert [row["symbol"] for row in out["signals_list"]] == ["000001.SZ", "000002.SZ"]
     assert out["signals_list"][0]["same_direction"] is True
@@ -899,7 +899,7 @@ def test_attach_team_account_exposure_and_seat_budget_diagnostics_keeps_contract
     )
 
     assert gen._attach_team_account_exposure_and_seat_budget_diagnostics is (
-        diag._attach_team_account_exposure_and_seat_budget_diagnostics
+        diag.attach_team_account_exposure_and_seat_budget_diagnostics
     )
     assert diagnostics["team_account_exposure"]["exposure_version"] == "team_account_exposure_v1"
     assert diagnostics["team_seat_budget"]["budget_version"] == "team_seat_budget_v1"
@@ -959,7 +959,7 @@ def test_build_risk_recommendations_diagnostic_prefers_risk_hard_limits_threshol
     assert out["effective_max_position_size_after_cap"] == 0.1
     assert out["suggested_thresholds_after_cap"] == {"max_position_size": 0.1}
     assert out["note"] == "facts_only; canonical orders unchanged"
-    assert gen._build_risk_recommendations_diagnostic is diag._build_risk_recommendations_diagnostic
+    assert gen._build_risk_recommendations_diagnostic is diag.build_risk_recommendations_diagnostic
 
 
 def test_build_risk_recommendations_diagnostic_marks_missing_without_thresholds() -> None:
@@ -995,7 +995,7 @@ def test_attach_generation_context_diagnostics_keeps_facts_only_contract() -> No
         as_of_date="2026-01-02",
     )
 
-    assert gen._attach_generation_context_diagnostics is diag._attach_generation_context_diagnostics
+    assert gen._attach_generation_context_diagnostics is diag.attach_generation_context_diagnostics
     assert out["status"] == "ready"
     assert out["generation_limits"] == {"limit": 3}
     assert out["market_env"] == {"regime": "normal"}
@@ -1083,7 +1083,7 @@ def test_resolve_data_freshness_symbol_sets_uses_diagnostics_helper_and_preserve
         trading_plan_generation_service_team_diagnostics as diag,
     )
 
-    assert gen._resolve_data_freshness_symbol_sets is diag._resolve_data_freshness_symbol_sets
+    assert gen._resolve_data_freshness_symbol_sets is diag.resolve_data_freshness_symbol_sets
 
     out = gen._resolve_data_freshness_symbol_sets(
         trading_plan={
@@ -1132,7 +1132,7 @@ def test_attach_data_freshness_diagnostic_keeps_facts_only_contract() -> None:
         compute_local_ohlcv_freshness=fake_compute,
     )
 
-    assert gen._attach_data_freshness_diagnostic is diag._attach_data_freshness_diagnostic
+    assert gen._attach_data_freshness_diagnostic is diag.attach_data_freshness_diagnostic
     assert out["status"] == "ready"
     assert calls[0]["symbols"] == [
         "000001.SZ",
@@ -1223,7 +1223,7 @@ def test_attach_position_sizing_preview_diagnostic_keeps_facts_only_contract() -
         compute_local_volatility_evidence=fake_compute,
     )
 
-    assert gen._attach_position_sizing_preview_diagnostic is diag._attach_position_sizing_preview_diagnostic
+    assert gen._attach_position_sizing_preview_diagnostic is diag.attach_position_sizing_preview_diagnostic
     assert out["status"] == "ready"
     assert calls[0]["symbols"] == ["000001.SZ", "000002.SZ"]
     assert calls[0]["as_of_date"] == "2026-01-02"
@@ -1282,7 +1282,7 @@ def test_resolve_per_trader_no_signal_reason_keeps_fallback_contract() -> None:
         trading_plan_generation_service_team_diagnostics as diag,
     )
 
-    assert gen._resolve_per_trader_no_signal_reason is diag._resolve_per_trader_no_signal_reason
+    assert gen._resolve_per_trader_no_signal_reason is diag.resolve_per_trader_no_signal_reason
     assert (
         gen._resolve_per_trader_no_signal_reason(
             symbols_for_orders=[],
@@ -1315,7 +1315,7 @@ def test_build_per_trader_fail_fast_diagnostics_keeps_shell_contract() -> None:
         trading_plan_generation_service_team_diagnostics as diag,
     )
 
-    assert gen._build_per_trader_fail_fast_diagnostics is diag._build_per_trader_fail_fast_diagnostics
+    assert gen._build_per_trader_fail_fast_diagnostics is diag.build_per_trader_fail_fast_diagnostics
 
     with_snapshot = gen._build_per_trader_fail_fast_diagnostics(
         has_snapshot=True,
@@ -1365,7 +1365,7 @@ def test_attach_candidate_pool_exclusions_diagnostic_keeps_shell_contract() -> N
 
     assert (
         gen._attach_candidate_pool_exclusions_diagnostic
-        is diag._attach_candidate_pool_exclusions_diagnostic
+        is diag.attach_candidate_pool_exclusions_diagnostic
     )
 
     created = gen._attach_candidate_pool_exclusions_diagnostic(
@@ -1554,7 +1554,7 @@ def test_attach_post_plan_facts_only_diagnostics_keeps_shell_contract() -> None:
         },
     )
 
-    assert gen._attach_post_plan_facts_only_diagnostics is diag._attach_post_plan_facts_only_diagnostics
+    assert gen._attach_post_plan_facts_only_diagnostics is diag.attach_post_plan_facts_only_diagnostics
     assert out["signals_list"] == [
         {"symbol": "000001.SZ", "target_position": 0.1},
         {"symbol": "000002.SZ", "held_action": "assist"},
@@ -1957,7 +1957,7 @@ def test_build_held_add_experiment_compare_preview_keeps_order_and_limit() -> No
     assert out[2]["baseline_action"] == "hold"
     assert out[2]["experiment_action"] == "hold"
     assert len(out) == 5
-    assert gen._build_held_add_experiment_compare_preview is held_helpers._build_held_add_experiment_compare_preview
+    assert gen._build_held_add_experiment_compare_preview is held_helpers.build_held_add_experiment_compare_preview
 
 
 def test_should_build_held_add_experiment_keeps_trigger_contract() -> None:
@@ -1986,7 +1986,7 @@ def test_should_build_held_add_experiment_keeps_trigger_contract() -> None:
         experiment_flags={"_held_add": True},
         held_add_experiment_flag="",
     ) is False
-    assert gen._should_build_held_add_experiment is held_helpers._should_build_held_add_experiment
+    assert gen._should_build_held_add_experiment is held_helpers.should_build_held_add_experiment
 
 
 def test_resolve_held_add_experiment_context_uses_helper_and_preserves_trigger_contract() -> None:
@@ -1995,7 +1995,7 @@ def test_resolve_held_add_experiment_context_uses_helper_and_preserves_trigger_c
         trading_plan_generation_service_held_action_helpers as held_helpers,
     )
 
-    assert gen._resolve_held_add_experiment_context is held_helpers._resolve_held_add_experiment_context
+    assert gen._resolve_held_add_experiment_context is held_helpers.resolve_held_add_experiment_context
 
     explorer = gen._resolve_held_add_experiment_context(
         plan_inputs={},
@@ -2081,7 +2081,7 @@ def test_build_held_add_experiment_plan_inputs_sets_flag_without_mutating_source
     assert isinstance(source_default_reference, dict)
     assert default_inputs is not source_default_reference
     assert default_portfolio_context is not source_portfolio_context
-    assert gen._build_held_add_experiment_plan_inputs is held_helpers._build_held_add_experiment_plan_inputs
+    assert gen._build_held_add_experiment_plan_inputs is held_helpers.build_held_add_experiment_plan_inputs
 
 
 def test_build_held_add_experiment_diagnostics_keeps_shell_contract() -> None:
@@ -2111,7 +2111,7 @@ def test_build_held_add_experiment_diagnostics_keeps_shell_contract() -> None:
         "purpose": "offline_eval_and_promotion_evidence_only",
         "production_execution_allowed": False,
     }
-    assert gen._build_held_add_experiment_diagnostics is held_helpers._build_held_add_experiment_diagnostics
+    assert gen._build_held_add_experiment_diagnostics is held_helpers.build_held_add_experiment_diagnostics
 
 
 def test_attach_held_add_experiment_runtime_diagnostics_keeps_facts_only_fields() -> None:
@@ -2139,7 +2139,7 @@ def test_attach_held_add_experiment_runtime_diagnostics_keeps_facts_only_fields(
     )
 
     assert gen._attach_held_add_experiment_runtime_diagnostics is (
-        held_helpers._attach_held_add_experiment_runtime_diagnostics
+        held_helpers.attach_held_add_experiment_runtime_diagnostics
     )
     assert out is diagnostics
     assert out["held_add_experiment"]["target_position_compare_preview"] == [
@@ -2237,7 +2237,7 @@ def test_build_held_add_experiment_full_plan_keeps_shell_contract() -> None:
     assert trade_gate_kwargs["selected_symbols"] == ["000001.SZ"]
     assert trader_evidence["status"] == "ok"
     assert validation_calls == [out]
-    assert gen._build_held_add_experiment_full_plan is held_helpers._build_held_add_experiment_full_plan
+    assert gen._build_held_add_experiment_full_plan is held_helpers.build_held_add_experiment_full_plan
 
 
 def test_build_governed_full_plan_keeps_shell_contract() -> None:
@@ -2426,7 +2426,7 @@ def test_load_market_env_plan_metadata_prefers_pointer_values(tmp_path: Path, mo
         },
     )
 
-    out = mod._load_market_env_plan_metadata(
+    out = mod.load_market_env_plan_metadata(
         market_env_evidence={
             "as_of_date": "2026-01-08",
             "model_version": "stale_v1",
@@ -2472,7 +2472,7 @@ def test_risk_trade_permissions_fills_defaults_from_status() -> None:
         trading_plan_generation_service_effective_limits as mod,
     )
 
-    out = mod._risk_trade_permissions({"status": "risk_blocked", "trade_permissions": {}})
+    out = mod.risk_trade_permissions({"status": "risk_blocked", "trade_permissions": {}})
 
     assert out["allow_new_buy"] is False
     assert out["allow_reduce_sell"] is True
@@ -2486,8 +2486,8 @@ def test_generate_risk_permission_helpers_use_team_diagnostics_surface() -> None
         trading_plan_generation_service_team_diagnostics as diag,
     )
 
-    assert gen._risk_trade_permissions is diag._risk_trade_permissions
-    assert gen._risk_blocks_all_order_building is diag._risk_blocks_all_order_building
+    assert gen._risk_trade_permissions is diag.risk_trade_permissions
+    assert gen._risk_blocks_all_order_building is diag.risk_blocks_all_order_building
 
 
 def test_risk_blocks_all_order_building_uses_permissions() -> None:
@@ -2495,7 +2495,7 @@ def test_risk_blocks_all_order_building_uses_permissions() -> None:
         trading_plan_generation_service_effective_limits as mod,
     )
 
-    assert mod._risk_blocks_all_order_building(
+    assert mod.risk_blocks_all_order_building(
         {
             "status": "risk_blocked",
             "trade_permissions": {

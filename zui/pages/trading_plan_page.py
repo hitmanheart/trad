@@ -241,7 +241,7 @@ def _load_trade_gate_pre_execution_snapshot() -> JsonDict | None:
 def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     """读取长期记忆快照（优先同日 history，其次 latest；只读）。"""
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
-        _load_review_memory_snapshot as _impl,
+        load_review_memory_snapshot as _impl,
     )
 
     return _impl(as_of_date=as_of_date)
@@ -250,7 +250,7 @@ def _load_review_memory_snapshot(*, as_of_date: str | None = None) -> JsonDict |
 def _load_strategy_quality_snapshot(*, as_of_date: str | None = None) -> JsonDict | None:
     """读取策略质量摘要（优先同日 history，其次 latest；只读）。"""
     from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
-        _load_strategy_quality_snapshot as _impl,
+        load_strategy_quality_snapshot as _impl,
     )
 
     return _impl(as_of_date=as_of_date)
@@ -344,7 +344,7 @@ def _market_env_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDi
     - 缺数据/未接入/异常：用 status!=success + reason 表达，并展示为"未知"
     """
     from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
-        _market_env_display_from_diagnostics as _impl,
+        market_env_display_from_diagnostics as _impl,
     )
 
     return _impl(diagnostics)
@@ -1155,7 +1155,7 @@ def _build_sector_env_status_readout(sector_env_validation: JsonDict | None) -> 
 
 def _trading_policy_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
-        _trading_policy_display_from_diagnostics as _impl,
+        trading_policy_display_from_diagnostics as _impl,
     )
 
     return _impl(diagnostics)
@@ -1163,7 +1163,7 @@ def _trading_policy_display_from_diagnostics(diagnostics: JsonDict | None) -> Js
 
 def _local_market_data_preflight_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
-        _local_market_data_preflight_display_from_diagnostics as _impl,
+        local_market_data_preflight_display_from_diagnostics as _impl,
     )
 
     return _impl(diagnostics)
@@ -1199,7 +1199,7 @@ def _build_view_plan_from_raw_plan(
 
 def _resolve_next_trading_day_for_display(as_of_date: str) -> str:
     from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
-        _resolve_next_trading_day_for_display as _impl,
+        resolve_next_trading_day_for_display as _impl,
     )
 
     return _impl(as_of_date)
@@ -1475,7 +1475,7 @@ def _humanize_reduce_execution_reason(
 def _humanize_override_reason_counts(
     reason_counts: JsonDict | None,
 ) -> tuple[dict[str, int], str]:
-    result = _call_trading_plan_evidence_renderer("_humanize_override_reason_counts", reason_counts)
+    result = _call_trading_plan_evidence_renderer("humanize_override_reason_counts", reason_counts)
     if not isinstance(result, tuple) or len(result) != 2:
         return {}, ""
     counts_raw, label_raw = result

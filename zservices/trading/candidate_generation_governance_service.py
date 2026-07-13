@@ -10,12 +10,13 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import TYPE_CHECKING
 
 import pandas as pd
+
+from share.utils.json_mapping import as_json_dict as _json_dict
 
 if TYPE_CHECKING:
     from zservices.trading.candidate_generation_config.index_service import CandidateGenerationConfigRegistry
@@ -56,10 +57,6 @@ def _parse_iso_date(value: str) -> date:
         raise ValueError(f"invalid as_of_date: {value!r}") from exc
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _float_or_none(value: object) -> float | None:

@@ -11,14 +11,22 @@
 - 性能决策（缓存）增强数据状态检查、Dry-run 模式
 """
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from datetime import datetime, timedelta
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from typing import TYPE_CHECKING, Protocol
 
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from trad_data.stock_pool_manager import StockPoolManager
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.base.unified_base_manager import UnifiedManager
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.logging import get_logger
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.interfaces.i_data_operation_service import (
     IDataOperationService,
     OperationType,
@@ -27,11 +35,15 @@ from zinfra.interfaces.i_data_operation_service import (
 
 # DataSourceManager已废弃，使用统一数据管理器
 # from trad_data.loader.data_source_manager import DataSourceManager
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.persistence.unified_data_manager import (
     get_unified_data_manager,
 )
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zservices.data.data_operation_service_orchestration_mixin import DataOperationServiceOrchestrationMixin
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zservices.jobs.task_queue_manager import TaskQueueManagerLike, resolve_task_queue_manager
+from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zservices.monitoring.data_status_checker import DataStatusChecker
 
 if TYPE_CHECKING:
@@ -50,10 +62,6 @@ logger = get_logger(__name__)
 JsonDict = dict[str, object]
 
 
-def _json_dict(raw: object) -> JsonDict:
-    if not isinstance(raw, dict):
-        return {}
-    return {str(key): value for key, value in raw.items()}
 
 
 def _int_value(value: object, default: int = 0) -> int:

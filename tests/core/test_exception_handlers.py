@@ -8,6 +8,7 @@ from collections.abc import Mapping
 
 import pytest
 
+from share.exceptions.core_exceptions import TimeoutError as ZinfraTimeoutError, ValidationError
 from zinfra.exception_handlers import (
     ExceptionClassifier,
     ExceptionContext,
@@ -15,7 +16,6 @@ from zinfra.exception_handlers import (
     ExceptionHandlingStrategy,
     ExceptionRecoveryManager,
 )
-from zinfra.exceptions import TimeoutError as ZinfraTimeoutError, ValidationError
 
 
 def _mapping_value(payload: Mapping[str, object], key: str) -> Mapping[str, object]:

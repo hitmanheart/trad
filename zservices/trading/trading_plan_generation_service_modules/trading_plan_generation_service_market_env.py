@@ -103,7 +103,7 @@ def _norm_path(value: object) -> str | None:
     return s.replace("\\", "/") if s else None
 
 
-def _load_market_env_plan_metadata(*, market_env_evidence: Mapping[str, object] | None) -> JsonDict:
+def load_market_env_plan_metadata(*, market_env_evidence: Mapping[str, object] | None) -> JsonDict:
     pointer_path = Path("runtime_data") / "market_env_daily_facts_last.json"
     pointer = _try_read_json_dict(pointer_path) or {}
     evidence = _dict_or_empty(market_env_evidence)

@@ -59,7 +59,7 @@ def _to_float_or_none(value: object) -> float | None:
     return None
 
 
-def _market_env_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
+def market_env_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     """将 diagnostics.market_env（SSOT证据）转换为交易计划页的展示口径。
 
     关键语义：
@@ -174,7 +174,7 @@ def _get_trading_policy_continuation_diagnostic(pol: JsonDict) -> JsonDict:
     return _dict_or_empty(continuation)
 
 
-def _trading_policy_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
+def trading_policy_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     """将 diagnostics.trading_policy（facts-only）转换为交易计划页的展示口径。"""
     d = diagnostics or {}
     raw = d.get("trading_policy")
@@ -277,7 +277,7 @@ def _trading_policy_display_from_diagnostics(diagnostics: JsonDict | None) -> Js
     }
 
 
-def _local_market_data_preflight_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
+def local_market_data_preflight_display_from_diagnostics(diagnostics: JsonDict | None) -> JsonDict:
     """将 diagnostics.local_market_data_preflight（facts-only）转换为交易计划页展示口径。
 
     关键语义（赚钱语义的底座）：

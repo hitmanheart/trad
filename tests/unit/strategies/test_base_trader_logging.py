@@ -12,8 +12,8 @@ from typing import Any, cast
 
 import pytest
 
+from share.exceptions.core_exceptions import TraderStatusError
 from strategies.base_trader import BaseTrader, TraderStatus
-from zinfra.exceptions import TraderStatusError
 
 
 class _DummyTrader(BaseTrader):

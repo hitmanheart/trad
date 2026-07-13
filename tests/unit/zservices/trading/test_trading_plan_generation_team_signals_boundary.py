@@ -47,7 +47,7 @@ _TEAM_SIGNALS_TOP_LEVEL_FUNCTIONS = [
     "_extract_trader_action_space_context",
     "_extract_trader_optimization_context",
     "_build_d1_v2_gate_context",
-    "_load_team_offline_eval_verify_summary",
+    "load_team_offline_eval_verify_summary",
     "_load_team_phase25_verify_summary",
     "_pick_owner_and_supporting_traders",
     "_build_seat_ownership_summary",

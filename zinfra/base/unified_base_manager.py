@@ -9,7 +9,8 @@ from abc import ABC, abstractmethod
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..exceptions import ManagerError
+from share.exceptions.core_exceptions import ManagerError
+
 from ..utils.fallback_evidence import write_fallback_evidence
 from .lifecycle_hooks_mixin import LifecycleHooksMixin
 

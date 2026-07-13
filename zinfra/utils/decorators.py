@@ -10,7 +10,7 @@ import time
 from collections.abc import Callable
 from typing import ParamSpec, TypeVar, cast, overload
 
-from ..exceptions import TimeoutError as RetryError
+from share.exceptions.core_exceptions import TimeoutError as RetryError
 
 _P = ParamSpec("_P")
 _R = TypeVar("_R")

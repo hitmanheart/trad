@@ -20,9 +20,8 @@ from pathlib import Path
 
 import yaml
 
+from share.exceptions.core_exceptions import ConfigurationError
 from share.interfaces.i_logger import ILogger
-
-from ..exceptions import ConfigurationError
 
 LOGGER = logging.getLogger(__name__)
 

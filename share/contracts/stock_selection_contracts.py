@@ -11,11 +11,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TypedDict
 
+from share.utils.json_mapping import as_json_dict as _json_dict
+
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: Mapping[str, object]) -> JsonDict:
-    return {str(key): item for key, item in value.items()}
 
 
 class StockSelectionRequestDict(TypedDict, total=False):

@@ -8,7 +8,7 @@ import pickle
 import shutil
 import tempfile
 import zipfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import datetime
 from importlib import import_module
 from json import JSONDecodeError
@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Protocol, cast
 
 from config.path_manager import get_path_manager
+from share.utils.json_mapping import as_json_dict
 from zinfra.logging.log_config import get_logger
 
 from .i_model_persistence import IModelPersistence, JsonDict, ModelListing, ModelNotFoundError, ModelPersistenceError
@@ -101,12 +102,6 @@ class FileSystemModelPersistence(IModelPersistence):
         """获取备份路径"""
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         return self.base_dir / "backups" / f"{model_id}_{timestamp}"
-
-    @staticmethod
-    def _json_dict(raw: object) -> JsonDict:
-        if not isinstance(raw, Mapping):
-            return {}
-        return {str(key): value for key, value in raw.items()}
 
     def _create_backup(self, model_id: str) -> None:
         """创建模型备份"""
@@ -395,7 +390,7 @@ class FileSystemModelPersistence(IModelPersistence):
         for metadata_file in metadata_dir.glob("*.json"):
             try:
                 with open(metadata_file, encoding="utf-8") as f:
-                    metadata = self._json_dict(json.load(f))
+                    metadata = as_json_dict(json.load(f))
 
                 model_id = metadata_file.stem
                 model_path = self._get_model_path(model_id)
@@ -430,7 +425,7 @@ class FileSystemModelPersistence(IModelPersistence):
 
         try:
             with open(metadata_path, encoding="utf-8") as f:
-                return self._json_dict(json.load(f))
+                return as_json_dict(json.load(f))
         except (OSError, JSONDecodeError, RuntimeError, TypeError, ValueError) as e:
             logger.error("读取模型元数据失败 %s: %s", model_id, e)
             raise ModelPersistenceError(f"读取模型元数据失败: {e}") from e

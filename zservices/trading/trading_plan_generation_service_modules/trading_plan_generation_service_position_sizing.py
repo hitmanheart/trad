@@ -772,7 +772,7 @@ def _apply_position_sizing_to_signals(
     Modes:
     - off: no behavior change, diagnostics record disabled
     - kelly_cap_only: volatility-based cap only (no Bayes/calibration dependency)
-    - bayes_kelly: reserved for Phase 0.5+ (not implemented here; will degrade)
+    - bayes_kelly: candidate mode; only explicit research/compare authorization may alter signals
     """
     mode_req = str(mode_requested or "off").strip().lower()
     mode_req0 = str(mode_req)  # keep original request for diagnostics (e.g., "auto")

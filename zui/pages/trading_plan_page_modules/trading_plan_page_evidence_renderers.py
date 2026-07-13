@@ -320,7 +320,7 @@ def _build_market_regime_position_overlay_rows(ps: Mapping[str, object] | None) 
     ]
 
 
-def _humanize_override_reason_counts(reason_counts: Mapping[str, object] | None) -> tuple[dict[str, int], str]:
+def humanize_override_reason_counts(reason_counts: Mapping[str, object] | None) -> tuple[dict[str, int], str]:
     raw = reason_counts if isinstance(reason_counts, dict) else {}
     human_counts: dict[str, int] = {}
     for key, value in raw.items():
@@ -1961,7 +1961,7 @@ def _build_order_policy_scope_readout(orders: Sequence[Mapping[str, object]] | N
     bits = [f"seat={seat_count}", f"global={global_count}"]
     if missing_count > 0:
         bits.append(f"未标作用域={missing_count}")
-    human_reason_counts, human_reason_summary_line = _humanize_override_reason_counts(reason_counts)
+    human_reason_counts, human_reason_summary_line = humanize_override_reason_counts(reason_counts)
     note = human_reason_summary_line
     return {
         "headline": headline,

@@ -22,6 +22,7 @@ import pandas as pd
 
 from share.contracts.sector_moneyflow_feature_contracts import SECTOR_MONEYFLOW_HISTORY_ONLY_FEATURE_NAMES
 from share.utils.asof_window_utils import slice_history_df_until_as_of
+from share.utils.json_mapping import as_json_dict as _json_dict
 from share.utils.stock_selection_supervised_features import normalise_ohlcv_df
 
 JsonDict = dict[str, object]
@@ -135,8 +136,6 @@ def build_stock_selection_features_v2(
     return feats
 
 
-def _json_dict(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _safe_get(d: Mapping[str, object], k: str, default: float = 0.0) -> float:

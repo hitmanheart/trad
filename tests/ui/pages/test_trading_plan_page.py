@@ -1267,7 +1267,7 @@ def test_build_today_workflow_plan_status_does_not_treat_previous_default_only_a
     )
 
     with patch(
-        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._resolve_next_trading_day_for_display",
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts.resolve_next_trading_day_for_display",
         return_value="2026-06-02",
     ):
         status = _build_today_workflow_plan_status(
@@ -1295,7 +1295,7 @@ def test_build_today_workflow_plan_status_treats_previous_final_only_as_t1_today
     )
 
     with patch(
-        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._resolve_next_trading_day_for_display",
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts.resolve_next_trading_day_for_display",
         return_value="2026-06-02",
     ):
         status = _build_today_workflow_plan_status(
@@ -1326,7 +1326,7 @@ def test_build_today_workflow_plan_status_does_not_treat_stale_previous_as_of_da
     )
 
     with patch(
-        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts._resolve_next_trading_day_for_display",
+        "zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts.resolve_next_trading_day_for_display",
         return_value="2026-06-02",
     ):
         status = _build_today_workflow_plan_status(

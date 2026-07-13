@@ -15,7 +15,7 @@ from zservices.trading.universe_resolver import UniverseResolver
 from zservices.trading.calendar_service import CalendarSource, get_calendar_service
 
 from share.types import DataType as GapDataType
-from zinfra.exceptions import BusinessLogicError
+from share.exceptions.core_exceptions import BusinessLogicError
 from zinfra.persistence.data_consistency_manager import resolve_data_consistency_manager
 from zinfra.persistence.cache_strategy_manager import resolve_cache_strategy_manager
 

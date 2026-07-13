@@ -13,8 +13,8 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
+from share.exceptions.core_exceptions import DataLoaderError
 from zinfra.base.enhanced_data_loader import EnhancedDataLoader
-from zinfra.exceptions import DataLoaderError
 
 
 class ConcreteEnhancedDataLoader(EnhancedDataLoader):

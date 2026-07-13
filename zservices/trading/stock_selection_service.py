@@ -8,6 +8,7 @@ from typing import Protocol, cast
 import pandas as pd
 
 from share.contracts.stock_selection_contracts import StockSelectionRequest, StockSelectionResult
+from share.utils.json_mapping import as_json_dict as _json_dict
 from share.utils.tradability_checks import check_tradability_from_snapshot
 
 RECOVERABLE_STOCK_SELECTION_EXCEPTIONS = (
@@ -21,8 +22,6 @@ RECOVERABLE_STOCK_SELECTION_EXCEPTIONS = (
 JsonDict = dict[str, object]
 
 
-def _json_dict(raw: Mapping[str, object]) -> JsonDict:
-    return {str(key): value for key, value in raw.items()}
 
 
 class _StockSelectorLike(Protocol):

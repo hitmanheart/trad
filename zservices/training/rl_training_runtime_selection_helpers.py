@@ -12,6 +12,8 @@ from typing import TypedDict
 
 import pandas as pd
 
+from share.utils.json_mapping import as_json_dict as _json_dict
+
 JsonDict = dict[str, object]
 SymbolWindowLoader = Callable[[str], pd.DataFrame | None]
 FineSelectionPolicyResolver = Callable[..., Mapping[str, object]]
@@ -37,10 +39,6 @@ class SelectionAndBroadLoadResult(TypedDict):
     pool_filters: JsonDict
 
 
-def _json_dict(value: object) -> JsonDict:
-    if not isinstance(value, Mapping):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 def _list_value(value: object) -> list[object]:

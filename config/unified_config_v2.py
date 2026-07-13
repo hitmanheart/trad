@@ -19,7 +19,9 @@ from os import PathLike
 from pathlib import Path
 from typing import IO
 
+from config.config_validator import validate_config_document
 from share.exceptions.core_exceptions import ConfigurationError
+from share.utils.json_mapping import as_json_dict as _json_dict
 
 try:
     # Optional dependency: absence should not break import-time usage (e.g. pre-commit hooks).
@@ -40,8 +42,6 @@ logger = logging.getLogger(__name__)
 JsonDict = dict[str, object]
 
 
-def _json_dict(value: object) -> JsonDict:
-    return dict(value) if isinstance(value, Mapping) else {}
 
 
 def _str_value(value: object, default: str) -> str:
@@ -357,6 +357,15 @@ class UnifiedConfigManagerV2:
 
         # 5. 应用环境变量覆盖
         self._apply_env_overrides(effective_config_data)
+
+        # The legacy config-utils loader and the formal unified loader must enforce
+        # the same minimum document contract.
+        valid, errors = validate_config_document(effective_config_data)
+        if not valid:
+            raise ConfigurationError(
+                "统一配置校验失败",
+                context={"errors": errors, "path": str(main_config_path)},
+            )
 
         # 6. 创建配置对象
         self._main_config_path = main_config_path
