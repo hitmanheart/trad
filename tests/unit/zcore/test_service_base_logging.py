@@ -6,8 +6,10 @@
 
 from __future__ import annotations
 
+import ast
 import logging
 from collections.abc import Mapping
+from pathlib import Path
 from typing import get_args, get_origin, get_type_hints
 
 import pytest
@@ -28,6 +30,22 @@ class _DummyGovernanceService(ServiceGovernanceBase):
 
     def _perform_shutdown(self) -> None:
         self.closed = True
+
+
+def test_service_governance_base_has_a_single_production_definition() -> None:
+    root = Path(__file__).resolve().parents[3]
+    definitions: list[str] = []
+
+    for package in ("share", "zcore", "zinfra", "zservices", "trad_data", "strategies", "zui"):
+        for path in (root / package).rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            if any(
+                isinstance(node, ast.ClassDef) and node.name == "ServiceGovernanceBase"
+                for node in ast.walk(tree)
+            ):
+                definitions.append(path.relative_to(root).as_posix())
+
+    assert definitions == ["zcore/rules/governance/service_base.py"]
 
 
 def test_zcore_service_base_config_failure_logging(caplog: pytest.LogCaptureFixture) -> None:

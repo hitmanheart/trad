@@ -10,6 +10,7 @@ import ast
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from tests.unit.zservices.market_env.validation_report_test_helpers import (
@@ -65,12 +66,18 @@ from zservices.market_env.validation_report_probability_confidence import (
     _build_axis_probability_combination_review,
     _build_axis_probability_formal_migration_precheck,
     _build_confidence_traceability_review,
+    _build_low_confidence_high_position_detail,
+    _build_low_confidence_neutral_boundary_detail,
     _build_probability_distribution_shape_review,
 )
 from zservices.market_env.validation_report_probability_confidence_migration_helpers import (
     _build_rl_observation_probability_schema_precheck,
     _build_rl_observation_probability_vs_legacy_offline_ablation_design_review,
     _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review,
+)
+from zservices.market_env.validation_report_probability_confidence_review_helpers import (
+    build_low_confidence_high_position_detail,
+    build_low_confidence_neutral_boundary_detail,
 )
 from zservices.market_env.validation_report_semantic import _build_semantic_mismatch_fact_profile
 from zservices.market_env.validation_report_service import ValidationConfig
@@ -1109,3 +1116,52 @@ def test_low_volatility_downtrend_annual_reversal_rootcause_review_flags_instabi
     stability = _required_dict(review.get("stability_read"))
     assert stability.get("stable_for_legacy_label") is False
     assert "new_training_label_contract" in _required_list(review.get("must_not_read_as"))
+
+
+def test_low_confidence_detail_legacy_wrappers_preserve_readout_payloads() -> None:
+    group = pd.DataFrame(
+        {
+            "market_env_confidence": [0.21, 0.31, 0.82],
+            "rsi_5d_change": [1.5, -0.5, 0.1],
+            "drawdown_from_60d_high": [-0.02, -0.08, -0.30],
+        }
+    )
+    low_confidence_high_position = pd.Series([True, True, False], index=group.index)
+    turn_context = pd.Series([True, False, False], index=group.index)
+    short_run_context = pd.Series([False, True, False], index=group.index)
+    rsi_move = pd.Series([False, True, False], index=group.index)
+    volatility_state = pd.Series(["medium", "low", "low"], index=group.index)
+
+    legacy_high_position = _build_low_confidence_high_position_detail(
+        group=group,
+        low_confidence_high_position=low_confidence_high_position,
+        turn_context=turn_context,
+        short_run_context=short_run_context,
+        rsi_move=rsi_move,
+    )
+    helper_high_position = build_low_confidence_high_position_detail(
+        group=group,
+        low_confidence_high_position=low_confidence_high_position,
+        turn_context=turn_context,
+        short_run_context=short_run_context,
+        rsi_move=rsi_move,
+    )
+    legacy_neutral = _build_low_confidence_neutral_boundary_detail(
+        group=group,
+        volatility_state=volatility_state,
+        low_confidence=low_confidence_high_position,
+        turn_context=turn_context,
+        short_run_context=short_run_context,
+    )
+    helper_neutral = build_low_confidence_neutral_boundary_detail(
+        group=group,
+        volatility_state=volatility_state,
+        low_confidence=low_confidence_high_position,
+        turn_context=turn_context,
+        short_run_context=short_run_context,
+    )
+
+    assert legacy_high_position == helper_high_position
+    assert legacy_neutral == helper_neutral
+    assert legacy_high_position["low_confidence_high_position_count"] == 2
+    assert legacy_neutral["low_confidence_count"] == 2

@@ -442,6 +442,7 @@
 - 边界
   - `zcore/interfaces` 正式保留策略接口；指标标准入口收口到 `zcore.kernel.interfaces`。
   - `zcore/interfaces/i_indicator_calculator.py` 迁移 shim 已退役删除；历史路径不得恢复，测试与消费者必须改读 `zcore.kernel.interfaces.indicator_calculator` 或 `share.interfaces.IIndicatorCalculator`。
+  - `zcore/interfaces/i_data_download_service.py` 与 `i_data_integrity_service.py` 为零生产消费者的重复接口，已退役；下载与完整性底层接口统一保留在 `zinfra/interfaces/`。
 0.6 重 I/O 默认落盘纪律（2026-04-16，强约束）
 - 当前正式语义
   - 重 I/O 临时产物默认不得写慢盘或 `/app/runtime_data/tmp`。

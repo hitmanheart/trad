@@ -22,6 +22,63 @@ _ALLOWLISTED_LARGE_TOOLS = {
     "tools/run_rl_training_from_schedule.py",
     "tools/stock_selector_quality_repair_flow_helpers.py",
 }
+_LARGE_ZSERVICES_LINE_THRESHOLD = 1500
+_ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
+    "zservices/data/core/unified_download_core.py": {"max_lines": 2794, "category": "canonical_data_core", "state": "frozen"},
+    "zservices/data/data_download_web_service.py": {"max_lines": 2339, "category": "web_adapter", "state": "candidate"},
+    "zservices/jobs/data_update_scheduler/scheduler_stock_selection.py": {"max_lines": 2153, "category": "scheduler_adapter", "state": "frozen"},
+    "zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py": {"max_lines": 2223, "category": "scheduler_adapter", "state": "frozen"},
+    "zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py": {"max_lines": 1735, "category": "scheduler_adapter", "state": "frozen"},
+    "zservices/market_env/training_runtime.py": {"max_lines": 2009, "category": "model_runtime", "state": "frozen"},
+    "zservices/market_env/validation_report_low_volatility.py": {"max_lines": 2452, "category": "readout_diagnostics", "state": "candidate"},
+    "zservices/market_env/validation_report_multi_index_axis.py": {"max_lines": 2625, "category": "report_artifact", "state": "candidate"},
+    "zservices/market_env/validation_report_probability_confidence.py": {"max_lines": 1977, "category": "readout_diagnostics", "state": "candidate"},
+    "zservices/market_env/validation_report_probability_confidence_migration_helpers.py": {"max_lines": 2106, "category": "readout_diagnostics", "state": "candidate"},
+    "zservices/market_env/validation_report_semantic.py": {"max_lines": 2019, "category": "readout_diagnostics", "state": "candidate"},
+    "zservices/market_env/validation_report_service.py": {"max_lines": 3012, "category": "report_artifact", "state": "candidate"},
+    "zservices/preflight/formal_evidence_summary_layers.py": {"max_lines": 2411, "category": "formal_evidence", "state": "candidate"},
+    "zservices/preflight/formal_evidence_summary_rl_migration.py": {"max_lines": 2844, "category": "formal_evidence", "state": "candidate"},
+    "zservices/preflight/held_action_h3_independent_override_readiness_service.py": {"max_lines": 2222, "category": "formal_candidate", "state": "frozen"},
+    "zservices/preflight/rl_step_c_system_review_service.py": {"max_lines": 1623, "category": "research_probe", "state": "candidate"},
+    "zservices/preflight/structure_intent_phase1a_probe_service.py": {"max_lines": 1653, "category": "research_probe", "state": "candidate"},
+    "zservices/trading/max_position_size_offline_compare_service.py": {"max_lines": 1610, "category": "offline_compare", "state": "candidate"},
+    "zservices/trading/position_sizing_mode_offline_compare_service.py": {"max_lines": 1740, "category": "offline_compare", "state": "candidate"},
+    "zservices/trading/production_aligned_replay_service.py": {"max_lines": 1959, "category": "formal_trading", "state": "frozen"},
+    "zservices/trading/promotion_evidence_service.py": {"max_lines": 2604, "category": "formal_trading", "state": "frozen"},
+    "zservices/trading/team_gate_long_window_compare_service.py": {"max_lines": 2822, "category": "offline_compare", "state": "candidate"},
+    "zservices/trading/trading_plan_generation_service.py": {"max_lines": 1888, "category": "formal_trading", "state": "frozen"},
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate.py": {"max_lines": 1676, "category": "formal_trading", "state": "frozen"},
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_position_sizing.py": {"max_lines": 1799, "category": "formal_trading", "state": "frozen"},
+    "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_team_signals.py": {"max_lines": 1914, "category": "formal_trading", "state": "frozen"},
+    "zservices/trading/trading_plan_generation_shared.py": {"max_lines": 2187, "category": "formal_trading", "state": "frozen"},
+    "zservices/trading/trading_plan_offline_evaluation_service.py": {"max_lines": 2710, "category": "formal_trading", "state": "frozen"},
+    "zservices/trading/trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py": {"max_lines": 2486, "category": "formal_trading", "state": "frozen"},
+    "zservices/trading/trading_policy_service.py": {"max_lines": 2447, "category": "formal_trading", "state": "frozen"},
+    "zservices/training/lgbm_training_runtime.py": {"max_lines": 2145, "category": "training_runtime", "state": "frozen"},
+    "zservices/training/lgbm_training_runtime_ranker_config.py": {"max_lines": 1668, "category": "model_runtime", "state": "frozen"},
+    "zservices/training/rl_training_runtime.py": {"max_lines": 1828, "category": "training_runtime", "state": "frozen"},
+    "zservices/training/rl_training_runtime_eval.py": {"max_lines": 2029, "category": "training_runtime", "state": "frozen"},
+    "zservices/training/rl_training_runtime_eval_flow_helpers.py": {"max_lines": 2097, "category": "training_runtime", "state": "frozen"},
+    "zservices/training/rl_training_runtime_metadata.py": {"max_lines": 2428, "category": "training_runtime", "state": "frozen"},
+    "zservices/training/rl_training_runtime_promotion.py": {"max_lines": 2294, "category": "training_runtime", "state": "frozen"},
+    "zservices/training/rl_training_runtime_seat_env.py": {"max_lines": 1881, "category": "training_runtime", "state": "frozen"},
+    "zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service.py": {"max_lines": 3157, "category": "training_runtime", "state": "frozen"},
+}
+_ALLOWED_ZSERVICES_LARGE_FILE_CATEGORIES = {
+    "canonical_data_core",
+    "formal_candidate",
+    "formal_evidence",
+    "formal_trading",
+    "model_runtime",
+    "offline_compare",
+    "readout_diagnostics",
+    "report_artifact",
+    "research_probe",
+    "scheduler_adapter",
+    "training_runtime",
+    "web_adapter",
+}
+_ALLOWED_ZSERVICES_LARGE_FILE_STATES = {"candidate", "frozen"}
 _RETIRED_UTILITY_TOOL_PATHS = (
     Path("tools/checks/check_dependencies.py"),
     Path("tools/checks/check_file_encoding.py"),
@@ -49,6 +106,26 @@ def test_large_tools_stay_explicitly_classified() -> None:
         found.add(path.relative_to(root).as_posix())
 
     assert found == _ALLOWLISTED_LARGE_TOOLS
+
+
+def test_large_zservices_files_stay_classified_and_within_reviewed_baselines() -> None:
+    root = Path(__file__).resolve().parents[2]
+    found: dict[str, int] = {}
+    for path in sorted((root / "zservices").rglob("*.py")):
+        line_count = len(path.read_text(encoding="utf-8", errors="ignore").splitlines())
+        if line_count <= _LARGE_ZSERVICES_LINE_THRESHOLD:
+            continue
+        found[path.relative_to(root).as_posix()] = line_count
+
+    assert set(found) == set(_ZSERVICES_LARGE_FILE_REGISTRY)
+
+    for path, line_count in found.items():
+        metadata = _ZSERVICES_LARGE_FILE_REGISTRY[path]
+        assert line_count <= int(metadata["max_lines"]), path
+        assert metadata["category"] in _ALLOWED_ZSERVICES_LARGE_FILE_CATEGORIES, path
+        assert metadata["state"] in _ALLOWED_ZSERVICES_LARGE_FILE_STATES, path
+        if line_count > 2000:
+            assert metadata["state"] in {"candidate", "frozen"}, path
 
 
 def test_retired_utility_tool_scripts_stay_deleted() -> None:

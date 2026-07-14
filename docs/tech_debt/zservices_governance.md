@@ -67,6 +67,40 @@
 - 只迁 import surface 或薄壳时，必须保持参数、返回值、输出路径、schema、写盘语义不变。
 - 迁移后补消费者 guard 或 AST 防回流测试。
 
+## 大文件规模护栏（2026-07-14）
+
+- 目的：让大文件成为可复现、可分类的治理输入；不以缩短文件或低于固定行数作为业务门禁，更不得据此自动拆分正式链路。
+- 统一口径：以 UTF-8 文本的物理行数（包括空行）计数；非空行数仅用于兼容历史盘点。当前 `zcore` 为 `0` 个超过 2,000 物理行，`zservices` 为 `25` 个，最大为 `3,157` 行；按非空行计则为 `18` 个，最大为 `2,915` 行。
+- 阈值：超过 `1,500` 物理行必须在 `tests/tools/test_tools_large_file_governance.py` 的 registry 中登记分类；超过 `2,000` 行必须显式标记为 `candidate` 或 `frozen`。registry 同时保存本轮上限基线，未更新文档中的理由和 registry 不得无审计增长。
+- 分类只表示治理路径：`candidate` 先完成边界复核；仅确认属于已有无写盘读板/报告边界后才可进入实施。`frozen` 属于本专题暂停区。它们不改变 scheduler、数据、模型或交易行为，也不新增 CI 流程。
+- 可复现读板：`python tools/architecture/architecture_report.py --governance-only` 只输出 `large_file_governance` JSON（跳过全仓复杂度等重分析）；其中同时输出物理行、非空行、`>1,500` 与 `>2,000` 的候选清单。该字段不参与 health score 或 fail-threshold。
+
+### 当前超过 2,000 物理行的分类
+
+| 域 | 路径 | 状态 | 理由 |
+| --- | --- | --- | --- |
+| market_env | `validation_report_low_volatility.py` | candidate | 无写盘的低波动报告构建器。 |
+| market_env | `validation_report_probability_confidence_migration_helpers.py` | candidate | 无写盘的候选迁移审计构建器。 |
+| market_env | `validation_report_semantic.py` | candidate | 无写盘的语义读板构建器。 |
+| market_env | `validation_report_service.py`、`validation_report_multi_index_axis.py` | candidate | 会写验证产物或临时指针，实施前先做完整影响面分析。 |
+| preflight | `formal_evidence_summary_layers.py`、`formal_evidence_summary_rl_migration.py` | candidate | 正式 evidence payload 的汇总与迁移语义。 |
+| data | `data_download_web_service.py` | candidate | Web adapter 连接下载行为与运行诊断。 |
+| trading | `team_gate_long_window_compare_service.py` | candidate | offline compare 被 scheduler/evidence 链消费。 |
+| data | `core/unified_download_core.py` | frozen | 下载 SSOT、schema 与写盘核心。 |
+| jobs | `data_update_scheduler/scheduler_stock_selection.py`、`data_update_scheduler/scheduler_trader_plan_export.py` | frozen | 正式 scheduler adapter。 |
+| market_env | `training_runtime.py` | frozen | 模型产物与 latest/history/manifest 相邻。 |
+| preflight | `held_action_h3_independent_override_readiness_service.py` | frozen | formal candidate 相邻且写 last/history。 |
+| trading | `promotion_evidence_service.py`、`trading_plan_generation_shared.py`、`trading_plan_offline_evaluation_service.py`、`trading_plan_offline_evaluation_service_modules/trading_plan_offline_evaluation_service_report_generators.py`、`trading_policy_service.py` | frozen | 正式计划、晋升、策略或离线评估链。 |
+| training | `stock_selection_lgbm_ranker_ssot_dataset_service.py`、`lgbm_training_runtime.py`、`rl_training_runtime_eval_flow_helpers.py`、`rl_training_runtime_eval.py`、`rl_training_runtime_metadata.py`、`rl_training_runtime_promotion.py` | frozen | 训练、评估、模型版本与产物治理链。 |
+
+超过 1,500 但不超过 2,000 行的登记项同样由同一 registry 管理：`market_env/validation_report_probability_confidence.py`、`preflight/rl_step_c_system_review_service.py`、`preflight/structure_intent_phase1a_probe_service.py`、`trading/max_position_size_offline_compare_service.py`、`trading/position_sizing_mode_offline_compare_service.py` 为 `candidate`；`jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py`、`trading/production_aligned_replay_service.py`、`trading/trading_plan_generation_service.py`、`trading/trading_plan_generation_service_modules/*`、`training/lgbm_training_runtime_ranker_config.py`、`training/rl_training_runtime.py`、`training/rl_training_runtime_seat_env.py` 为 `frozen`。具体基线行数、类别和状态以测试 registry 为准，更新时必须同步本节的治理理由。
+
+### 当前低风险批次：probability/confidence 低置信明细 helper
+
+- 只扩展既有 `validation_report_probability_confidence_review_helpers.py`，迁入两个按指数构建低置信样本明细的 builder；它们只接收 DataFrame/Series 并返回 JSON-like readout，不读写路径、配置、模型或运行产物。跨指数合并函数留在原模块，避免同批改变两层调用组织。
+- `validation_report_probability_confidence.py` 保留同名薄包装和 `SERVICE_EXPORT_NAMES`，所以 `validation_report_service.py` 与 `validation_report_multi_index_axis_consensus_helpers.py` 的现有导入路径、参数、返回值与 payload 字段不变。
+- 本批不迁入概率校准、formal migration precheck、主汇总或任何写盘逻辑；若目标测试显示输出差异，立即恢复为原模块实现，不推进到消费者改线。
+
 ## 高风险暂停区
 
 - 订单、资金、仓位、risk hard limits。

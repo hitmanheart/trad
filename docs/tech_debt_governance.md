@@ -14737,6 +14737,11 @@
 - 统一基类通过 DI 解析 `IAuditService` 并保留既有测试降级行为；不改 adapter 的业务委托、数据下载、调度、模型或交易语义。
 - `tests/unit/test_imports.py` 锁定重复文件不回流；Docker/app 覆盖 service factory、adapter、health monitor 与 zcore 基类测试。
 
+### zcore 重复数据接口退役（2026-07-14，北京时间）
+
+- `zcore/interfaces/i_data_download_service.py` 与 `i_data_integrity_service.py` 同 zinfra 接口重名，但无生产消费者；zcore 正式接口层只保留策略接口。
+- 两个文件及其仅验证重复表面的测试已删除；下载与完整性基础设施接口继续以 `zinfra/interfaces/` 为唯一入口，不改下载、完整性检查、数据源或调度行为。
+
 ## 历史归档索引
 
 - 完整快照：`docs/tech_debt/archive/tech_debt_governance_full_2026_06_21.md`

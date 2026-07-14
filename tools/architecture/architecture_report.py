@@ -39,6 +39,7 @@ class ArchitectureReporter:
         )
 
     def generate_report(self, *, quick: bool = False) -> dict[str, Any]:
+        duplicates = {"available": False, "skipped": True} if quick else self._detect_duplicates()
         report: dict[str, Any] = {
             "timestamp": datetime.now().isoformat(),
             "project_root": str(self.project_root),
@@ -46,9 +47,10 @@ class ArchitectureReporter:
             "complexity": {"available": False, "skipped": True}
             if quick
             else self._analyze_complexity(),
-            "duplicates": {"available": False, "skipped": True}
+            "duplicates": duplicates,
+            "large_file_governance": {"available": False, "skipped": True}
             if quick
-            else self._detect_duplicates(),
+            else self._build_large_file_governance(duplicates),
             "summary": {},
         }
 
@@ -256,6 +258,8 @@ class ArchitectureReporter:
                         {
                             "path": str(file_path.relative_to(self.project_root)),
                             "lines": len(lines),
+                            "physical_lines": len(lines),
+                            "nonblank_lines": sum(1 for line in lines if line.strip()),
                             "size": file_path.stat().st_size,
                         },
                     )
@@ -270,6 +274,77 @@ class ArchitectureReporter:
             }
         except (OSError, RuntimeError) as exc:
             return {"available": False, "error": str(exc)}
+
+    def _build_large_file_governance(self, duplicates: dict[str, Any]) -> dict[str, Any]:
+        """Report zcore/zservices large-file baselines without changing health scoring."""
+        try:
+            if not duplicates.get("available"):
+                return {"available": False, "error": "duplicate scan unavailable"}
+            scoped_file_stats = {
+                scope: [
+                    item
+                    for item in duplicates.get("files", [])
+                    if Path(str(item.get("path", ""))).parts[:1] == (scope,)
+                ]
+                for scope in ("zcore", "zservices")
+            }
+            return self._format_large_file_governance(scoped_file_stats)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {"available": False, "error": str(exc)}
+
+    def _detect_scoped_large_file_governance(self) -> dict[str, Any]:
+        """Scan only governed packages for the lightweight CLI mode."""
+        try:
+            scoped_file_stats: dict[str, list[dict[str, Any]]] = {}
+            for scope in ("zcore", "zservices"):
+                file_stats: list[dict[str, Any]] = []
+                scope_root = self.project_root / scope
+                if scope_root.is_dir():
+                    for file_path in scope_root.rglob("*.py"):
+                        try:
+                            lines = file_path.read_text(encoding="utf-8", errors="ignore").splitlines()
+                            file_stats.append(
+                                {
+                                    "path": str(file_path.relative_to(self.project_root)),
+                                    "physical_lines": len(lines),
+                                    "nonblank_lines": sum(1 for line in lines if line.strip()),
+                                },
+                            )
+                        except (OSError, RuntimeError, ValueError):
+                            continue
+                scoped_file_stats[scope] = file_stats
+            return self._format_large_file_governance(scoped_file_stats)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {"available": False, "error": str(exc)}
+
+    def _format_large_file_governance(
+        self,
+        scoped_file_stats: dict[str, list[dict[str, Any]]],
+    ) -> dict[str, Any]:
+        thresholds = (1500, 2000)
+        scopes: dict[str, dict[str, Any]] = {}
+        for scope, file_stats in scoped_file_stats.items():
+
+            scopes[scope] = {
+                "python_file_count": len(file_stats),
+                "max_physical_lines": max(
+                    (item["physical_lines"] for item in file_stats),
+                    default=0,
+                ),
+                "candidates_over_1500": [
+                    item for item in file_stats if item["physical_lines"] > thresholds[0]
+                ],
+                "oversized_over_2000": [
+                    item for item in file_stats if item["physical_lines"] > thresholds[1]
+                ],
+            }
+
+        return {
+            "available": True,
+            "line_count_basis": "utf-8 splitlines; physical_lines includes blank lines",
+            "thresholds": {"classification": thresholds[0], "governance_candidate": thresholds[1]},
+            "scopes": scopes,
+        }
 
     def _generate_summary(self, report: dict[str, Any]) -> dict[str, Any]:
         summary: dict[str, Any] = {
@@ -336,6 +411,11 @@ def main() -> None:
     )
     parser.add_argument("--quick", action="store_true", help="快速模式：只运行 import-linter")
     parser.add_argument(
+        "--governance-only",
+        action="store_true",
+        help="只输出大文件治理基线，跳过 import-linter、复杂度与重复分析",
+    )
+    parser.add_argument(
         "--no-write",
         action="store_true",
         help="不落盘报告文件；仅输出 JSON 到 stdout（用于被治理运行器汇总）",
@@ -344,7 +424,14 @@ def main() -> None:
 
     reporter = ArchitectureReporter(args.project_root, output_dir=args.output_dir)
 
-    if args.no_write:
+    if args.governance_only:
+        report = {
+            "timestamp": datetime.now().isoformat(),
+            "project_root": str(reporter.project_root),
+            "large_file_governance": reporter._detect_scoped_large_file_governance(),
+        }
+        print(json.dumps(report, ensure_ascii=False))
+    elif args.no_write:
         # stdout 只输出纯 JSON；其余信息转到 stderr。
         with redirect_stdout(sys.stderr):
             report = reporter.generate_report(quick=bool(args.quick))
@@ -353,6 +440,9 @@ def main() -> None:
     else:
         report = reporter.generate_report(quick=bool(args.quick))
         reporter.write_report(report)
+
+    if args.governance_only:
+        return
 
     health_score = report.get("summary", {}).get("health_score", 0)
     if args.fail_on_import_violations and report.get("import_linter", {}).get("exit_code", 0) != 0:

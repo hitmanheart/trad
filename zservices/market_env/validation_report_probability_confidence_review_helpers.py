@@ -1,7 +1,7 @@
 """
 文件路径：zservices/market_env/validation_report_probability_confidence_review_helpers.py
 文件名：validation_report_probability_confidence_review_helpers.py
-文件职责：承接 validation_report_probability_confidence 中置信稳定轴后段只读评审函数簇，保持 legacy 命名空间与行为契约不变。
+文件职责：承接 validation_report_probability_confidence 中低置信明细与置信稳定轴后段只读函数簇，保持 legacy 命名空间与行为契约不变。
 """
 
 from __future__ import annotations
@@ -9,11 +9,193 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 import numpy as np
+import pandas as pd
 
-from zservices.market_env.validation_report_utils import _safe_float
+from zservices.market_env.validation_report_utils import _mean_if_present, _safe_float
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+
+def build_low_confidence_high_position_detail(
+    *,
+    group: pd.DataFrame,
+    low_confidence_high_position: pd.Series,
+    turn_context: pd.Series,
+    short_run_context: pd.Series,
+    rsi_move: pd.Series,
+) -> JsonDict:
+    sample_count = int(len(group))
+    low_confidence_high_position_count = int(low_confidence_high_position.sum())
+    if low_confidence_high_position_count <= 0:
+        return {
+            "status": "not_enough_low_confidence_high_position_samples",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "sample_count": sample_count,
+            "low_confidence_high_position_count": 0,
+            "breakdown_counts": {},
+            "breakdown_rates_within_low_confidence_high_position": {},
+            "candidate_read_counts": {},
+            "dominant_low_confidence_high_position_read": None,
+            "must_not_read_as": [
+                "rl_observation_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+            ],
+        }
+    transition_risk = low_confidence_high_position & (turn_context | rsi_move)
+    consolidation_like = (
+        low_confidence_high_position
+        & ~turn_context
+        & ~short_run_context
+        & ~rsi_move
+    )
+    breakdown_counts = {
+        "low_confidence_high_position_with_turn_context": int(
+            (low_confidence_high_position & turn_context).sum()
+        ),
+        "low_confidence_high_position_with_rsi_move": int(
+            (low_confidence_high_position & rsi_move).sum()
+        ),
+        "low_confidence_high_position_with_turn_context_and_rsi_move": int(
+            (low_confidence_high_position & turn_context & rsi_move).sum()
+        ),
+        "low_confidence_high_position_with_short_run_context": int(
+            (low_confidence_high_position & short_run_context).sum()
+        ),
+        "low_confidence_high_position_transition_risk_like": int(transition_risk.sum()),
+        "low_confidence_high_position_consolidation_like": int(consolidation_like.sum()),
+    }
+    candidate_read_counts = {
+        "low_confidence_high_position_transition_risk_neutral": int(transition_risk.sum()),
+        "low_confidence_high_position_turn_risk_neutral": int(
+            (low_confidence_high_position & turn_context).sum()
+        ),
+        "low_confidence_high_position_momentum_shift_neutral": int(
+            (low_confidence_high_position & rsi_move).sum()
+        ),
+        "low_confidence_high_position_consolidation_neutral": int(consolidation_like.sum()),
+    }
+    dominant_read = max(
+        candidate_read_counts.items(),
+        key=lambda item: (int(item[1]), str(item[0])),
+    )[0]
+    detail_group = group.loc[low_confidence_high_position]
+    return {
+        "status": "candidate_observing",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "sample_count": sample_count,
+        "low_confidence_high_position_count": low_confidence_high_position_count,
+        "market_env_confidence_mean_within_low_confidence_high_position": _mean_if_present(
+            detail_group,
+            "market_env_confidence",
+        ),
+        "rsi_5d_change_mean_within_low_confidence_high_position": _mean_if_present(
+            detail_group,
+            "rsi_5d_change",
+        ),
+        "drawdown_from_60d_high_mean_within_low_confidence_high_position": _mean_if_present(
+            detail_group,
+            "drawdown_from_60d_high",
+        ),
+        "breakdown_counts": breakdown_counts,
+        "breakdown_rates_within_low_confidence_high_position": {
+            key: float(value / low_confidence_high_position_count)
+            for key, value in breakdown_counts.items()
+        },
+        "candidate_read_counts": candidate_read_counts,
+        "candidate_read_rates_within_low_confidence_high_position": {
+            key: float(value / low_confidence_high_position_count)
+            for key, value in candidate_read_counts.items()
+        },
+        "dominant_low_confidence_high_position_read": dominant_read,
+        "business_question": "低置信高位 medium neutral 更像高位盘整，还是变盘前震荡。",
+        "human_read": (
+            "低置信高位子画像：若 transition_risk_like 高，更像变盘前震荡；"
+            "若 consolidation_like 高，才更像高位盘整。"
+        ),
+        "must_not_read_as": [
+            "rl_observation_change",
+            "trading_decision_change",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
+
+
+def build_low_confidence_neutral_boundary_detail(
+    *,
+    group: pd.DataFrame,
+    volatility_state: pd.Series,
+    low_confidence: pd.Series,
+    turn_context: pd.Series,
+    short_run_context: pd.Series,
+) -> JsonDict:
+    sample_count = int(len(group))
+    low_confidence_count = int(low_confidence.sum())
+    if low_confidence_count <= 0:
+        return {
+            "status": "not_enough_low_confidence_samples",
+            "apply_path": "readonly_or_zero_behavior",
+            "facts_only": True,
+            "sample_count": sample_count,
+            "low_confidence_count": 0,
+            "breakdown_counts": {},
+            "breakdown_rates_within_low_confidence": {},
+            "dominant_low_confidence_subreason": None,
+            "must_not_read_as": [
+                "rl_observation_change",
+                "trading_decision_change",
+                "team_gate_or_position_sizing_signal",
+            ],
+        }
+    medium_volatility = volatility_state.eq("medium")
+    low_volatility = volatility_state.eq("low")
+    isolated_low_confidence = low_confidence & ~medium_volatility & ~turn_context & ~short_run_context
+    breakdown_counts = {
+        "low_confidence_with_medium_volatility": int((low_confidence & medium_volatility).sum()),
+        "low_confidence_with_low_volatility_state": int((low_confidence & low_volatility).sum()),
+        "low_confidence_with_turn_context": int((low_confidence & turn_context).sum()),
+        "low_confidence_with_short_run_context": int((low_confidence & short_run_context).sum()),
+        "low_confidence_with_medium_volatility_and_turn_context": int(
+            (low_confidence & medium_volatility & turn_context).sum()
+        ),
+        "isolated_low_confidence_without_medium_turn_or_short_run": int(isolated_low_confidence.sum()),
+    }
+    dominant_low_confidence_subreason = max(
+        breakdown_counts.items(),
+        key=lambda item: (int(item[1]), str(item[0])),
+    )[0]
+    confidence = (
+        pd.to_numeric(group.loc[low_confidence, "market_env_confidence"], errors="coerce").dropna()
+        if "market_env_confidence" in group.columns
+        else pd.Series(dtype=float)
+    )
+    return {
+        "status": "candidate_observing",
+        "apply_path": "readonly_or_zero_behavior",
+        "facts_only": True,
+        "sample_count": sample_count,
+        "low_confidence_count": low_confidence_count,
+        "market_env_confidence_mean_within_low_confidence": (
+            float(confidence.mean()) if not confidence.empty else None
+        ),
+        "market_env_confidence_median_within_low_confidence": (
+            float(confidence.median()) if not confidence.empty else None
+        ),
+        "breakdown_counts": breakdown_counts,
+        "breakdown_rates_within_low_confidence": {
+            key: float(value / low_confidence_count) for key, value in breakdown_counts.items()
+        },
+        "dominant_low_confidence_subreason": dominant_low_confidence_subreason,
+        "human_read": "低置信样本内部拆解：看它是不是主要叠加 medium 波动、转折上下文或短状态段。",
+        "must_not_read_as": [
+            "rl_observation_change",
+            "trading_decision_change",
+            "team_gate_or_position_sizing_signal",
+        ],
+    }
 
 
 def _as_dict(value: object) -> JsonDict:
