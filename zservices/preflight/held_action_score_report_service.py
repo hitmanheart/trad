@@ -43,6 +43,8 @@ DEFAULT_REPORTS_ROOT = Path("reports") / "trader_plans"
 DEFAULT_HISTORY_KEEP = 10
 DEFAULT_PRODUCER_TASK_TYPE = "held_action_score_report_refresh"
 DEFAULT_HELD_ACTION_SHADOW_LABEL_VERSION = HELD_ACTION_SHADOW_SUPERVISED_LABEL_VERSION
+RETIRED_HELD_ACTION_SOURCE_MODE = "retired"
+RETIRED_HELD_ACTION_SHADOW_STATUS = "retired_incompatible_sklearn_1_8_artifact"
 OUT_LAST_RELATIVE_PATH = Path("tmp") / "held_action_score_report_last.json"
 OUT_HISTORY_DIR_RELATIVE_PATH = Path("tmp") / "held_action_score_report_history"
 _TRADERS = ("stable", "trend", "opportunistic", "explorer")
@@ -617,7 +619,11 @@ def _load_held_action_shadow_training_metadata(input_root: Path) -> HeldActionSh
     if raw_status is not None:
         out["held_action_shadow_status"] = str(raw_status)
     source_mode = str(raw_source_mode or DEFAULT_HELD_ACTION_SOURCE_MODE_RULE).strip().lower()
-    if source_mode not in {DEFAULT_HELD_ACTION_SOURCE_MODE_RULE, DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED}:
+    if source_mode not in {
+        DEFAULT_HELD_ACTION_SOURCE_MODE_RULE,
+        DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED,
+        RETIRED_HELD_ACTION_SOURCE_MODE,
+    }:
         source_mode = DEFAULT_HELD_ACTION_SOURCE_MODE_RULE
     out["held_action_source_mode"] = source_mode
     out["held_action_shadow_label_version"] = str(
@@ -631,6 +637,13 @@ def _load_supervised_shadow_models(
     input_root: Path,
     training_meta: Mapping[str, object],
 ) -> SupervisedShadowModelsLoadResult:
+    if str(training_meta.get("held_action_source_mode") or "") == RETIRED_HELD_ACTION_SOURCE_MODE:
+        return {
+            "status": "retired",
+            "models": {},
+            "model_readiness_by_trader": {},
+            "fallback_reason_by_trader": {},
+        }
     if str(training_meta.get("held_action_source_mode") or "") != DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED:
         return {
             "status": "rule_shadow_only",
@@ -1010,6 +1023,37 @@ def _build_trader_report(
 ) -> HeldActionScoreTraderReport:
     payload = plan_payload if isinstance(plan_payload, dict) else {}
     plan_display_path = _display_report_path(plan_path, reports_root=reports_root) if plan_path is not None else ""
+    if str(shadow_models.get("status") or "") == "retired":
+        return {
+            "status": "retired",
+            "trader_type": trader_type,
+            "model_readiness": "retired",
+            "fallback_reason": RETIRED_HELD_ACTION_SHADOW_STATUS,
+            "plan_path": plan_display_path,
+            "held_action_count": 0,
+            "score_0_1_mean": None,
+            "action_hint_counts": {
+                "keep": 0,
+                "reduce": 0,
+                "exit": 0,
+                "add_candidate": 0,
+                "unknown": 0,
+            },
+            "seat_state_action_summary": {
+                "seat_action_mode_counts": {},
+                "held_reasoning_snapshot_reason_counts": {},
+                "held_add_count": 0,
+            },
+            "formal_action_semantics_summary": {
+                "strong_semantics_count": 0,
+                "strong_conflict_count": 0,
+                "bridge_applied_count": 0,
+                "sell_family_mismatch_count": 0,
+            },
+            "actions": [],
+            "formal_use_allowed": False,
+            "formal_candidate_allowed": False,
+        }
     signals = _safe_list(payload.get("signals"))
     action_rows: list[HeldActionScoreActionRow] = []
     supervised_mode_active = str(shadow_models.get("status") or "").strip().lower() != "rule_shadow_only"
@@ -1287,7 +1331,8 @@ def generate_held_action_score_report(
         for row in per_trader.values()
         if isinstance(row, dict)
     )
-    status = "ok" if available_trader_count > 0 else "missing_held_action_score_inputs"
+    is_retired = str(shadow_models.get("status") or "") == "retired"
+    status = "retired" if is_retired else ("ok" if available_trader_count > 0 else "missing_held_action_score_inputs")
     resolved_producer_task_type = str(producer_task_type or DEFAULT_PRODUCER_TASK_TYPE).strip() or DEFAULT_PRODUCER_TASK_TYPE
     resolved_producer_trace_id = str(producer_trace_id or "").strip() or (
         f"{resolved_producer_task_type}::{resolved_as_of_date or 'unknown'}"
@@ -1307,7 +1352,7 @@ def generate_held_action_score_report(
         "as_of_date": resolved_as_of_date,
         "evidence_mode": resolved_evidence_mode,
         "formal_use_allowed": False,
-        "rl_visibility": "readonly_candidate",
+        "rl_visibility": "retired" if is_retired else "readonly_candidate",
         "held_action_source_mode": str(
             training_meta.get("held_action_source_mode")
             or (DEFAULT_HELD_ACTION_SOURCE_MODE_SUPERVISED if shadow_model_payloads else DEFAULT_HELD_ACTION_SOURCE_MODE_RULE)
@@ -1326,9 +1371,13 @@ def generate_held_action_score_report(
         "producer_trace_id": resolved_producer_trace_id,
         "summary": {
             "headline": (
-                f"latest {available_trader_count}/4 个 trader 已有 held_action_score 影子读板；held_action_count={held_action_count}"
-                if status == "ok"
-                else "缺少正式交易计划或 held 结构化证据，暂时无法生成已持仓动作影子读板"
+                "held_action 监督影子模型已退役；不加载模型、不输出评分或同向候选证据。"
+                if is_retired
+                else (
+                    f"latest {available_trader_count}/4 个 trader 已有 held_action_score 影子读板；held_action_count={held_action_count}"
+                    if status == "ok"
+                    else "缺少正式交易计划或 held 结构化证据，暂时无法生成已持仓动作影子读板"
+                )
             ),
             "available_trader_count": int(available_trader_count),
             "held_action_count": int(held_action_count),

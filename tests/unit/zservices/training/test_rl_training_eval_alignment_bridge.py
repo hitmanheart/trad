@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from datetime import date, timedelta
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing import get_type_hints
 
 import pytest
 
+from tools.show_rl_training_batch_summary import _load_formal_current_compare_summary
 from zservices.training.rl_training_runtime_eval_diagnostics import (
     _build_post_eval_gate_and_compare_payloads,
 )
@@ -48,6 +50,65 @@ def _require_mapping(value: object) -> dict[str, object]:
 def _require_float(value: object) -> float:
     assert isinstance(value, int | float)
     return float(value)
+
+
+def test_batch_summary_prefers_matching_sidecar_result(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run_dir = tmp_path / "runtime_data" / "training_runs" / "demo_run"
+    sidecar_dir = run_dir / "formal_reference_eval"
+    sidecar_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = run_dir / "manifest.json"
+    manifest_path.write_text("{}\n", encoding="utf-8")
+    request_payload = {"trader_type": "trend", "as_of_date": "2026-06-26", "runtime_channel": "demo"}
+    request_path = sidecar_dir / "formal_reference_eval_request.json"
+    request_path.write_text(json.dumps(request_payload), encoding="utf-8")
+    request_sha256 = hashlib.sha256(
+        json.dumps(request_payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+    (sidecar_dir / "formal_reference_eval_result.json").write_text(
+        json.dumps(
+            {
+                "request_sha256": request_sha256,
+                "status": "executed",
+                "compare_summary": {
+                    "recent_profitability_after_fee": 0.12,
+                    "rolling_20d_profitability_after_fee_p50": 0.10,
+                    "diagnostics_state": {
+                        "window_start": "2026-05-22",
+                        "window_end": "2026-06-26",
+                        "plan_coverage_ratio": 1.0,
+                        "trade_count": 7,
+                    },
+                },
+                "incumbent_compare_candidate": {
+                    "summary": {
+                        "recent_profitability_after_fee": 0.05,
+                        "rolling_20d_profitability_after_fee_p50": 0.04,
+                        "diagnostics_state": {
+                            "window_start": "2026-05-22",
+                            "window_end": "2026-06-26",
+                            "plan_coverage_ratio": 1.0,
+                            "trade_count": 8,
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    monkeypatch.chdir(tmp_path)
+    out = _load_formal_current_compare_summary(
+        result_node={
+            "manifest_path": str(manifest_path),
+            "promotion_decision": {"decision": "keep_incumbent", "reason": "research_only"},
+        }
+    )
+
+    assert out["source"] == "formal_reference_sidecar_result"
+    assert _require_float(_require_mapping(out["challenger"])["total_return"]) == 0.12
+    assert _require_float(_require_mapping(out["incumbent"])["total_return"]) == 0.05
 
 
 def test_post_eval_compare_summary_marks_engine_family_and_formal_reference_pending() -> None:
@@ -692,6 +753,11 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
     assert replay_calls[0]["trajectory_output_dir"] == str(
         (request_path.parent / "trajectories" / "challenger").as_posix()
     )
+    result_path = request_path.parent / "formal_reference_eval_result.json"
+    result_payload = json.loads(result_path.read_text(encoding="utf-8"))
+    assert result_payload["status"] == "executed"
+    assert result_payload["request_sha256"]
+    assert result_payload["compare_summary"]["profitability_after_fee"] == 0.12
 
 
 def test_execute_formal_reference_eval_sidecar_returns_paired_incumbent_candidate(

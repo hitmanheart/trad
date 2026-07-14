@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -12,6 +14,7 @@ from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSche
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
 from zservices.jobs.data_update_scheduler.task_request_inbox import (
     TaskRequestPaths,
+    get_task_request_execution_status,
     list_active_data_download_tasks,
     process_task_request_inbox,
     submit_task_request,
@@ -285,6 +288,151 @@ def test_task_request_inbox_defers_not_before_data_download(tmp_path: Path, monk
     assert len(scheduler.created) == 0
     assert (paths.inbox_dir / f"{req['request_id']}.json").exists()
     assert try_read_task_request_receipt(request_id=str(req.get('request_id') or ''), paths=paths) is None
+
+
+def test_task_request_inbox_does_not_consume_an_active_claim(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="weekly_governance_review",
+        payload={},
+        source="test",
+        paths=paths,
+    )
+    request_path = paths.inbox_dir / f"{req['request_id']}.json"
+    claimed_path = paths.processing_dir / request_path.name
+    claimed_path.parent.mkdir(parents=True, exist_ok=True)
+    request_path.replace(claimed_path)
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+        claim_ttl_seconds=3600,
+    )
+
+    assert summary["accepted"] == 0
+    assert summary["recovered_claims"] == 0
+    assert scheduler.created == []
+    assert claimed_path.exists()
+
+
+def test_task_request_inbox_recovers_stale_claim_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="weekly_governance_review",
+        payload={},
+        source="test",
+        paths=paths,
+    )
+    request_path = paths.inbox_dir / f"{req['request_id']}.json"
+    claimed_path = paths.processing_dir / request_path.name
+    claimed_path.parent.mkdir(parents=True, exist_ok=True)
+    request_path.replace(claimed_path)
+    stale_at = time.time() - 121
+    os.utime(claimed_path, (stale_at, stale_at))
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+        claim_ttl_seconds=120,
+    )
+
+    assert summary["recovered_claims"] == 1
+    assert summary["accepted"] == 1
+    assert len(scheduler.created) == 1
+    assert not claimed_path.exists()
+
+
+def test_task_request_inbox_settles_stale_claim_with_existing_receipt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="weekly_governance_review",
+        payload={},
+        source="test",
+        paths=paths,
+    )
+    request_path = paths.inbox_dir / f"{req['request_id']}.json"
+    claimed_path = paths.processing_dir / request_path.name
+    claimed_path.parent.mkdir(parents=True, exist_ok=True)
+    request_path.replace(claimed_path)
+    receipt_path = paths.receipts_dir / f"{req['request_id']}.json"
+    receipt_path.parent.mkdir(parents=True, exist_ok=True)
+    receipt_path.write_text(json.dumps({"request_id": req["request_id"], "status": "accepted"}), encoding="utf-8")
+    stale_at = time.time() - 121
+    os.utime(claimed_path, (stale_at, stale_at))
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+        claim_ttl_seconds=120,
+    )
+
+    assert summary["settled_claims"] == 1
+    assert scheduler.created == []
+    assert (paths.processed_dir / request_path.name).exists()
+
+
+def test_task_request_execution_status_joins_receipt_task_and_artifact_paths(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="weekly_governance_review",
+        payload={},
+        source="test",
+        paths=paths,
+    )
+    scheduler = _FakeScheduler()
+    _ = process_task_request_inbox(scheduler=scheduler, paths=paths, dedupe_ttl_seconds=0)
+    history_dir = tmp_path / "history"
+    history_dir.mkdir()
+    (history_dir / "task_1.json").write_text(
+        json.dumps(
+            {
+                "task_id": "task_1",
+                "status": "completed",
+                "metadata": {"output_path": "reports/governance/review.json"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.task_request_inbox._resolve_task_history_dir",
+        lambda: history_dir,
+    )
+
+    status = get_task_request_execution_status(
+        request_id=str(req["request_id"]),
+        paths=paths,
+    )
+
+    assert status is not None
+    assert status["receipt_status"] == "accepted"
+    assert status["terminal"] is True
+    assert status["tasks"] == [{"task_id": "task_1", "status": "completed", "error_message": ""}]
+    assert status["artifact_paths"] == ["reports/governance/review.json"]
 
 
 def test_task_request_inbox_merges_extra_metadata_into_data_download_task(

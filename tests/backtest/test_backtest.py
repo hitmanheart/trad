@@ -6,13 +6,6 @@ This path previously contained diagnostic-style tests (prints, filesystem probes
 imports/assertions). Those were removed to avoid "fake tests" that always pass.
 """
 
-
-def test_backtest_engine_importable() -> None:
-    from backtest.engine.backtest_engine import BacktestEngine
-
-    assert BacktestEngine is not None
-
-
 def test_real_daily_backtest_engine_importable() -> None:
     from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
 

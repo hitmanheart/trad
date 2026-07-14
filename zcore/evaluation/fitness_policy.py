@@ -39,6 +39,18 @@ def _clamp(x: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, float(x)))
 
 
+def _required_mapping_fields(cfg: FitnessPolicyConfig) -> tuple[str, ...]:
+    weighted_fields = (
+        ("total_return", cfg.w_total_return),
+        ("sharpe_ratio", cfg.w_sharpe_ratio),
+        ("max_drawdown", cfg.w_max_drawdown_abs),
+        ("win_rate", cfg.w_win_rate),
+        ("profit_factor", cfg.w_log_profit_factor),
+        ("volatility", cfg.w_volatility),
+    )
+    return tuple(field_name for field_name, weight in weighted_fields if float(weight) != 0.0)
+
+
 @dataclass(frozen=True)
 class FitnessPolicyConfig:
     """Versioned scoring config (rollback-friendly)."""
@@ -102,9 +114,24 @@ def compute_trading_fitness(
         profit_factor = _safe_float(metrics.profit_factor)
         vol = _safe_float(metrics.volatility)
     else:
+        required_fields = _required_mapping_fields(cfg)
+        missing_required_fields = [
+            field_name
+            for field_name in required_fields
+            if field_name not in metrics or _safe_float(metrics.get(field_name)) is None
+        ]
+        if missing_required_fields:
+            return FitnessScoreResult(
+                status="no_data",
+                score=0.0,
+                raw_score=0.0,
+                policy_version_id=cfg.policy_version_id,
+                breakdown={"missing_fields": missing_required_fields},
+                reason="missing_required_metrics",
+            )
         total_return = _safe_float(metrics.get("total_return"))
         sharpe = _safe_float(metrics.get("sharpe_ratio"))
-        max_dd_value = cast(str | bytes | bytearray | int | float, metrics.get("max_drawdown") or 0.0)
+        max_dd_value = cast(str | bytes | bytearray | int | float, metrics.get("max_drawdown"))
         max_dd_abs = _safe_float(abs(float(max_dd_value)))
         win_rate = _safe_float(metrics.get("win_rate"))
         profit_factor = _safe_float(metrics.get("profit_factor"))

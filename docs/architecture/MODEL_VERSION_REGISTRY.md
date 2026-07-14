@@ -93,24 +93,12 @@
 
 ### 2.3 `held_action_shadow_supervised`
 
-- 状态：`shadow_candidate`
-- 当前设计版本：`held_action_shadow_supervised_v1`
-- 当前特征版本：`held_action_shadow_features_v2`
-- 当前代码研究标签版本：`held_action_shadow_label_hold_quality_v3`
-- 当前正式 latest 标签版本：`held_action_shadow_label_hold_quality_v1`
-- 当前结构：4 个 trader 统一进入同一套监督学习 shadow 外壳，使用共享基础 held 特征主干、per-trader 个性特征列和 per-trader 分数标定。
-- 当前产物入口：
-  - latest：`runtime_data/tmp/held_action_shadow_training_last.json`
-  - history：`runtime_data/tmp/held_action_shadow_training_history/`
-  - manifest：`runtime_data/held_action_shadow_supervised/*_held_action_shadow_manifest__*.json`
-  - model：`models/held_action_shadow_supervised/*.pkl`
-- 当前消费者边界：
-  - 可读：held 读板、review case pack、AI 解释、只读诊断。
-  - 不可读：正式持仓裁决、最终下单、Team Gate 正式权重、RL 训练 label。
-- 运行与读板边界：`runtime_data/tmp/held_action_score_report_last.json` 只在正式计划成功落盘后 best-effort 刷新；冲突诊断与同向语义桥接只服务 shadow/formal_candidate/H2 只读辅助，失败不得阻断计划导出或升级为独立交易裁决。
-- 失败回退纪律：
-  - 某次训练失败时保留上一版成功 artifact，并显式写 `stale_previous_version_kept`。
-  - 成功训练后的裁剪必须保护上一版成功 manifest，避免研究负向版本覆盖可回滚版本。
+- 状态：`retired`（2026-07-14）。
+- 退役原因：现存 2026-04-24 sklearn `1.8.0` 产物在当前 sklearn `1.9.0` 运行环境出现兼容性告警，且四个 trader 的历史验证相关性未提供继续使用的证据。
+- 当前运行边界：`held_action_score_report` 可保留“已退役、无评分”的只读状态，但不得加载监督模型、不得回退成规则评分、不得生成 `formal_candidate` 同向证据。
+- 当前产物入口：仅保留 `runtime_data/tmp/held_action_shadow_training_last.json` 的退役标记；旧模型、manifest、history 与派生读板不再作为运行时资产。
+- 审计留痕：已退役版本为 `held_shadow_all4_trend_exit_pressure_feature_bridge_v1`，训练时间 `2026-04-24T13:53:50.064207`；物理产物删除前的路径为 `models/held_action_shadow_supervised/{stable,trend,opportunistic,explorer}__held_shadow_all4_trend_exit_pressure_feature_bridge_v1.pkl`。
+- 新模型准入：没有自动训练入口。只有用户再次明确授权，并证明训练数据、标签、版本契约和独立质量验证足以支持该只读职责时，才能新建模型；新产物不得自动进入正式持仓裁决、下单、Team Gate 或 RL label。
 
 ### 2.4 `rl_trader_training`
 

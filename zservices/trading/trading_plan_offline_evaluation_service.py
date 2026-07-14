@@ -123,7 +123,7 @@ def _run_backtest_via_unified(
     """Run a backtest through UnifiedTrainingEvaluator (single evaluation entrypoint).
 
     This helper exists to keep report generator modules free from direct engine imports,
-    while preserving the same execution semantics (RealDailyBacktestEngine via BacktestEngine).
+    while preserving the same execution semantics (RealDailyBacktestEngine).
     """
     req = EvaluationRequest(
         config=config,
@@ -2546,7 +2546,7 @@ def _build_policy_override_from_base(
 
 
 class ReplaySignalsWithTradingPolicyStrategy:
-    """BacktestEngine adapter: replay recorded pre-policy signals, then apply TradingPolicy per day."""
+    """RealDailyBacktestEngine adapter: replay recorded pre-policy signals, then apply TradingPolicy per day."""
 
     def __init__(
         self,

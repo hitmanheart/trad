@@ -16,6 +16,7 @@ def test_run_production_aligned_replay_forwards_research_override_paths(monkeypa
         return {"status": "ok", "facts_only": True}
 
     monkeypatch.setattr(mod, "generate_production_aligned_replay_report", _fake_generate)
+    monkeypatch.setattr(mod, "_bootstrap_cli_services", lambda: captured.__setitem__("bootstrapped", True))
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -40,6 +41,7 @@ def test_run_production_aligned_replay_forwards_research_override_paths(monkeypa
     rc = mod.main()
 
     assert rc == 0
+    assert captured["bootstrapped"] is True
     assert captured["runtime_channel"] == "research_demo"
     assert captured["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert captured["account_snapshot_root"] == "runtime_data/research_accounts/demo/accounting"
@@ -56,6 +58,7 @@ def test_run_production_aligned_replay_defaults_account_snapshot_root_to_empty(m
         return {"status": "ok", "facts_only": True}
 
     monkeypatch.setattr(mod, "generate_production_aligned_replay_report", _fake_generate)
+    monkeypatch.setattr(mod, "_bootstrap_cli_services", lambda: captured.__setitem__("bootstrapped", True))
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -70,4 +73,5 @@ def test_run_production_aligned_replay_defaults_account_snapshot_root_to_empty(m
     rc = mod.main()
 
     assert rc == 0
+    assert captured["bootstrapped"] is True
     assert captured["account_snapshot_root"] == ""

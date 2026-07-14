@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -361,6 +362,53 @@ def _load_formal_current_compare_summary(*, result_node: JsonDict) -> JsonDict:
         request_payload = _read_json(request_path)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
         return {}
+    try:
+        request_sha256 = hashlib.sha256(
+            json.dumps(request_payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+    except (TypeError, ValueError):
+        request_sha256 = ""
+
+    result_path = request_path.parent / "formal_reference_eval_result.json"
+    if result_path.exists():
+        try:
+            result_payload = _read_json(result_path)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+            result_payload = {}
+        if (
+            str(result_payload.get("request_sha256") or "") == request_sha256
+            and str(result_payload.get("status") or "") == "executed"
+        ):
+            challenger = _as_dict(result_payload.get("compare_summary"))
+            incumbent = _as_dict(_as_dict(result_payload.get("incumbent_compare_candidate")).get("summary"))
+            challenger_diag = _as_dict(challenger.get("diagnostics_state"))
+            incumbent_diag = _as_dict(incumbent.get("diagnostics_state"))
+            if challenger and incumbent:
+                return {
+                    "source": "formal_reference_sidecar_result",
+                    "decision": str(promotion.get("decision") or "").strip(),
+                    "reason": str(promotion.get("reason") or "").strip(),
+                    "challenger": {
+                        "window_start": str(challenger_diag.get("window_start") or "").strip(),
+                        "window_end": str(challenger_diag.get("window_end") or "").strip(),
+                        "plan_coverage_ratio": _coerce_float(challenger_diag.get("plan_coverage_ratio")),
+                        "total_return": _coerce_float(challenger.get("recent_profitability_after_fee")),
+                        "rolling_20d_profitability_after_fee_p50": _coerce_float(
+                            challenger.get("rolling_20d_profitability_after_fee_p50")
+                        ),
+                        "trade_count": _coerce_float(challenger_diag.get("trade_count")),
+                    },
+                    "incumbent": {
+                        "window_start": str(incumbent_diag.get("window_start") or "").strip(),
+                        "window_end": str(incumbent_diag.get("window_end") or "").strip(),
+                        "plan_coverage_ratio": _coerce_float(incumbent_diag.get("plan_coverage_ratio")),
+                        "total_return": _coerce_float(incumbent.get("recent_profitability_after_fee")),
+                        "rolling_20d_profitability_after_fee_p50": _coerce_float(
+                            incumbent.get("rolling_20d_profitability_after_fee_p50")
+                        ),
+                        "trade_count": _coerce_float(incumbent_diag.get("trade_count")),
+                    },
+                }
     trader = str(request_payload.get("trader_type") or result_node.get("trader_type") or "").strip()
     as_of_date = str(request_payload.get("as_of_date") or "").strip()
     runtime_channel = str(request_payload.get("runtime_channel") or "").strip()

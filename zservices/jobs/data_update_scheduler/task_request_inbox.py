@@ -2,11 +2,11 @@
 文件路径：zservices/jobs/data_update_scheduler/task_request_inbox.py
 文件名：task_request_inbox.py
 主要功能/职责：
-- 提供跨进程“任务请求 SSOT inbox/outbox”机制：Web/UI 写入请求事实（inbox），scheduler 容器消费后创建 DataUpdateTask 并写回执事实（receipts）。
+- 提供跨进程“任务请求 SSOT inbox/outbox”机制：Web/UI 写入请求事实（inbox），scheduler 原子取得 processing claim 后创建 DataUpdateTask 并写回执事实（receipts）。
 - 设计目标：保持单调度器（scheduler 容器）为唯一执行者，避免 UI 内嵌启动调度器或直接落盘生成计划/下载数据导致的 SSOT 污染。
 
 重要约束：
-- 本模块只做“请求解析/验证/幂等/回执落盘”，不得发明新的业务规则。
+- 本模块只做“请求解析/验证/claim 恢复/幂等/回执落盘”，不得发明新的业务规则。
 - 所有执行逻辑仍复用 DataUpdateScheduler 的 canonical handlers（DataUpdateTaskType）。
 """
 
@@ -42,6 +42,10 @@ class TaskRequestPaths:
     @property
     def inbox_dir(self) -> Path:
         return self.base_dir / "inbox"
+
+    @property
+    def processing_dir(self) -> Path:
+        return self.base_dir / "processing"
 
     @property
     def receipts_dir(self) -> Path:
@@ -230,7 +234,7 @@ def submit_task_request(
     req["payload_hash"] = _compute_payload_hash({"request_type": rtype, "payload": dict(body)})
 
     out = p.inbox_dir / f"{rid}.json"
-    if out.exists():
+    if out.exists() or (p.processing_dir / out.name).exists():
         raise FileExistsError(f"request already exists: {out}")
 
     AtomicFileWriter.write_text(
@@ -252,6 +256,99 @@ def try_read_task_request_receipt(
     if not rid:
         return None
     return _safe_read_json_dict(_receipt_path(p, rid))
+
+
+def _collect_path_references(value: object) -> list[str]:
+    """Collect recorded local artifact paths without interpreting their business meaning."""
+
+    refs: list[str] = []
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            key_text = str(key).lower()
+            if key_text.endswith(("path", "paths", "root", "roots")):
+                refs.extend(_collect_path_references(item))
+    elif isinstance(value, list):
+        for item in value:
+            refs.extend(_collect_path_references(item))
+    elif isinstance(value, str):
+        text = value.strip()
+        if text:
+            refs.append(text.replace("\\", "/"))
+    return sorted(set(refs))
+
+
+def _resolve_task_history_dir() -> Path:
+    from .defaults import resolve_history_dir
+
+    return Path(resolve_history_dir())
+
+
+def get_task_request_execution_status(
+    *,
+    request_id: str,
+    paths: TaskRequestPaths | None = None,
+) -> JsonDict | None:
+    """Return the read-only request, receipt, task-state, and artifact reference view."""
+
+    p = paths or TaskRequestPaths.default()
+    rid = str(request_id or "").strip()
+    if not rid:
+        return None
+
+    request_locations = (
+        ("inbox", p.inbox_dir / f"{rid}.json"),
+        ("processing", p.processing_dir / f"{rid}.json"),
+        ("failed", _failed_marker_path(p, rid)),
+        ("processed", _processed_marker_path(p, rid)),
+    )
+    request_payload: JsonDict | None = None
+    location = "missing"
+    for candidate_location, candidate_path in request_locations:
+        payload = _safe_read_json_dict(candidate_path)
+        if payload is not None:
+            request_payload = payload
+            location = candidate_location
+            break
+
+    receipt = try_read_task_request_receipt(request_id=rid, paths=p)
+    if request_payload is None and receipt is None:
+        return None
+
+    created_task_ids_raw = receipt.get("created_task_ids") if receipt else []
+    created_task_ids = [str(item).strip() for item in created_task_ids_raw if str(item).strip()] if isinstance(created_task_ids_raw, list) else []
+    task_rows: JsonRows = []
+    artifact_paths = _collect_path_references(request_payload or {}) + _collect_path_references(receipt or {})
+    history_dir = _resolve_task_history_dir()
+    for task_id in created_task_ids:
+        task_payload = _safe_read_json_dict(history_dir / f"{task_id}.json")
+        if task_payload is None:
+            task_rows.append({"task_id": task_id, "status": "not_found"})
+            continue
+        task_rows.append(
+            {
+                "task_id": task_id,
+                "status": str(task_payload.get("status") or "unknown"),
+                "error_message": str(task_payload.get("error_message") or ""),
+            }
+        )
+        artifact_paths.extend(_collect_path_references(task_payload.get("metadata")))
+
+    receipt_status = str((receipt or {}).get("status") or "").strip()
+    task_statuses = {str(row.get("status") or "") for row in task_rows}
+    terminal = receipt_status in {"rejected", "skipped"} or (
+        bool(task_statuses) and task_statuses.issubset({"completed", "failed", "cancelled"})
+    )
+    return {
+        "request_id": rid,
+        "request_location": location,
+        "request_type": str((request_payload or receipt or {}).get("request_type") or ""),
+        "receipt_status": receipt_status or None,
+        "created_task_ids": created_task_ids,
+        "tasks": task_rows,
+        "terminal": terminal,
+        "artifact_paths": sorted(set(artifact_paths)),
+        "facts_only": True,
+    }
 
 
 def _parse_iso_datetime(value: object) -> datetime | None:
@@ -415,6 +512,7 @@ def _ensure_dirs(paths: TaskRequestPaths) -> None:
     for d in [
         paths.base_dir,
         paths.inbox_dir,
+        paths.processing_dir,
         paths.receipts_dir,
         paths.processed_dir,
         paths.failed_dir,
@@ -444,12 +542,64 @@ def _write_receipt(paths: TaskRequestPaths, request_id: str, receipt: Mapping[st
     )
 
 
-def _move_file_best_effort(src: Path, dst: Path) -> None:
+def _move_file_best_effort(src: Path, dst: Path) -> bool:
     try:
         dst.parent.mkdir(parents=True, exist_ok=True)
         src.replace(dst)
+        return True
     except OSError:
-        pass
+        return False
+
+
+def _try_claim_inbox_request(*, paths: TaskRequestPaths, inbox_path: Path) -> Path | None:
+    """Atomically move one request into the single-consumer processing area."""
+
+    claim_path = paths.processing_dir / inbox_path.name
+    try:
+        if claim_path.exists():
+            return None
+        inbox_path.replace(claim_path)
+    except OSError:
+        return None
+    return claim_path
+
+
+def _recover_stale_task_request_claims(
+    *,
+    paths: TaskRequestPaths,
+    now_ts: float,
+    claim_ttl_seconds: int,
+) -> tuple[int, int]:
+    """Return stale claims to inbox, unless a receipt proves they were already handled."""
+
+    recovered = 0
+    settled = 0
+    ttl_seconds = max(int(claim_ttl_seconds), 0)
+    for claim_path in sorted(paths.processing_dir.glob("*.json")):
+        try:
+            age_seconds = now_ts - float(claim_path.stat().st_mtime)
+        except OSError:
+            continue
+        if age_seconds < float(ttl_seconds):
+            continue
+
+        raw = _safe_read_json_dict(claim_path)
+        request_id = str(raw.get("request_id") or "").strip() if raw else ""
+        request_id = request_id or claim_path.stem
+        terminal_path = _failed_marker_path(paths, request_id)
+        if not terminal_path.exists():
+            terminal_path = _processed_marker_path(paths, request_id)
+        if _receipt_path(paths, request_id).exists() or terminal_path.exists():
+            if _move_file_best_effort(claim_path, terminal_path):
+                settled += 1
+            continue
+
+        inbox_path = paths.inbox_dir / claim_path.name
+        if inbox_path.exists():
+            continue
+        if _move_file_best_effort(claim_path, inbox_path):
+            recovered += 1
+    return recovered, settled
 
 
 def _resolve_latest_stock_selection_snapshot(*, snapshot_dir: Path) -> tuple[str | None, str | None]:
@@ -515,6 +665,7 @@ def process_task_request_inbox(
     paths: TaskRequestPaths | None = None,
     max_per_tick: int = 20,
     dedupe_ttl_seconds: int = 600,
+    claim_ttl_seconds: int = 120,
 ) -> JsonDict:
     """Consume inbox requests and create DataUpdateScheduler tasks.
 
@@ -530,7 +681,6 @@ def process_task_request_inbox(
     p = paths or TaskRequestPaths.default()
     _ensure_dirs(p)
 
-    inbox = sorted(p.inbox_dir.glob("*.json"))
     processed = 0
     accepted = 0
     rejected = 0
@@ -538,6 +688,12 @@ def process_task_request_inbox(
     deferred = 0
 
     now_ts = time.time()
+    recovered_claims, settled_claims = _recover_stale_task_request_claims(
+        paths=p,
+        now_ts=now_ts,
+        claim_ttl_seconds=claim_ttl_seconds,
+    )
+    inbox = sorted(p.inbox_dir.glob("*.json"))
 
     recent_hashes: dict[str, float] = {}
     try:
@@ -556,7 +712,10 @@ def process_task_request_inbox(
     except OSError:
         recent_hashes = {}
 
-    for req_path in inbox[: max(0, int(max_per_tick))]:
+    for inbox_path in inbox[: max(0, int(max_per_tick))]:
+        req_path = _try_claim_inbox_request(paths=p, inbox_path=inbox_path)
+        if req_path is None:
+            continue
         processed += 1
         raw = _safe_read_json_dict(req_path)
         if raw is None:
@@ -586,6 +745,7 @@ def process_task_request_inbox(
 
         if not_before_dt is not None and not_before_dt > datetime.now(timezone.utc):
             deferred += 1
+            _move_file_best_effort(req_path, p.inbox_dir / req_path.name)
             continue
 
         if _receipt_path(p, rid).exists() or _processed_marker_path(p, rid).exists():
@@ -1292,6 +1452,8 @@ def process_task_request_inbox(
         "rejected": int(rejected),
         "skipped": int(skipped),
         "deferred": int(deferred),
+        "recovered_claims": int(recovered_claims),
+        "settled_claims": int(settled_claims),
         "paths": {
             "base_dir": str(p.base_dir).replace("\\", "/"),
             "inbox_dir": str(p.inbox_dir).replace("\\", "/"),

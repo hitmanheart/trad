@@ -20,11 +20,23 @@ from tests.unit.zservices.trader_plan_export_test_helpers import (
     apply_basic_trader_plan_export_monkeypatches,
     build_trader_plan_export_task,
 )
+from zservices.accounting.account_snapshot_service import (
+    AccountSnapshotService,
+    clear_configured_account_snapshot_service_for_tests,
+    configure_account_snapshot_service,
+)
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 
 if TYPE_CHECKING:
     from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import _SchedulerLike
+
+
+@pytest.fixture(autouse=True)
+def _configure_account_snapshot_provider() -> object:
+    configure_account_snapshot_service(AccountSnapshotService)
+    yield
+    clear_configured_account_snapshot_service_for_tests()
 
 
 class _Scheduler:
@@ -52,6 +64,10 @@ def _prepare_common_monkeypatches(monkeypatch: pytest.MonkeyPatch) -> None:
     apply_basic_trader_plan_export_monkeypatches(
         monkeypatch,
         summary_csv_path="reports/trader_plans/2026-03-31/summary.csv",
+    )
+    monkeypatch.setattr(
+        "zservices.accounting.account_snapshot_service.AccountSnapshotService.try_build_account_config",
+        lambda self, **kwargs: {"total_value": 100000.0, "cash": 100000.0, "positions": {}},
     )
 
 

@@ -24,9 +24,10 @@
     - 重要说明（facts-only）：legacy_ssot_adapter 仅用于兼容旧调用 `evaluate(performance_dict, EvaluationConfig)`，
       只读取输入 dict 里的 `fitness/overall_fitness` 作为 overall_fitness；未提供则为 0.0（避免隐藏评分规则导致脑裂）
   - `backtest/engine/real_daily_backtest.py`：真实回测执行口径（T+1 open）
-  - `backtest/engine/backtest_engine.py`：历史 `BacktestEngine` 类名兼容门面，只允许薄委托 `RealDailyBacktestEngine`；不得在这里新增指标计算、数据读取、调度、评估口径或交易语义。
+  - `backtest/engine/real_daily_backtest.py`：唯一回测执行内核；`UnifiedTrainingEvaluator` 在其 Backtest 分支中直接委托该内核，不保留历史兼容门面。
   - AutoGen 专用评估器链路：已退出当前正式入口；如历史文档仍提到 `zservices/autogen/evaluator.py`，应视为旧链留痕；当前正式边界以 `README.md + docs/architecture/PROJECT_CONTRACTS.md` 为准
   - `zcore/evaluation/ssot_evaluator.py`：因果/反馈分析（与"回测执行"不同职责；不要混用为 backtest）
+- **B-line fitness 口径**：`zcore/evaluation/fitness_policy.py::compute_trading_fitness` 仅用于已有证据的排序/对照，不替代 RL `model_gate`。当输入为指标 dict 时，所有当前启用权重所需字段必须显式存在；字段缺失返回 `no_data`，字段显式为 `0` 仍是有效事实。该规则不改变训练、晋级、registry 写入或正式交易语义。
 - 目标（Target）
   - **对外只有一个评估入口语义**：调用方只面向 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)` + 契约字段
   - **内部可多实现，但不允许多口径**：Backtest/SSOT/增强评估都必须回填到同一份 EvaluationResult 指标结构
@@ -36,7 +37,7 @@
 - 常见混淆（必须避免）
   - `share/contracts/unified_evaluator_schema.py::EvaluationConfig` **不是**对外业务契约（历史/示例 schema），不要在业务/证据模块中使用。
   - 业务/证据模块的唯一配置契约：`share/contracts/evaluation_contracts.py::EvaluationConfig`（含 commission/slippage/metadata 等，且与 UnifiedTrainingEvaluator 对齐）。
-  - `BacktestEngine` **不是**新的正式入口；它只是兼容旧类名的薄壳。正式调用方仍应面向 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)`，真实执行事实仍以 `RealDailyBacktestEngine` 为准。
+  - 正式调用方仍应面向 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)`；真实执行事实仍以 `RealDailyBacktestEngine` 为准。
 
 ## 0.3 常见误区（脑裂高发点）
 
@@ -67,7 +68,7 @@
 
 - 原则（强约束）
   - **允许 direct backtest 的目的**只能是"生成 SSOT 评估证据产物"（reports/runtime_data），而不是在业务流程里偷偷走另一套口径。
-  - 除以下白名单外，新增任何 `RealDailyBacktestEngine/BacktestEngine` 的 direct 调用，视为脑裂风险：必须改走 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)` 或先更新本文档再实施。
+  - 除以下白名单外，新增任何 `RealDailyBacktestEngine` 的 direct 调用，视为脑裂风险：必须改走 `UnifiedTrainingEvaluator.evaluate(EvaluationRequest)` 或先更新本文档再实施。
 
 - 白名单列表（当前代码事实）
   - 运行时代码白名单：
@@ -79,14 +80,14 @@
   - Phase B（后做）：逐步把白名单中的 direct backtest 调用，统一收敛到 `UnifiedTrainingEvaluator(BACKTEST)` 作为对外入口；engine 仅作为执行事实实现。
 
 - 已迁移（不再属于 direct backtest 白名单）
-  - Autogen 评估器/冠军刷新/门禁校准：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `BacktestEngine`）。
+  - Autogen 评估器/冠军刷新/门禁校准：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测。
   - TradeGate 离线对照报告：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `RealDailyBacktestEngine`）。
   - TradingPlan 离线评估/纸面交易/策略调参报告：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `RealDailyBacktestEngine`）。
   - 选股周对比（deep backtest 证据）：已统一通过 `UnifiedTrainingEvaluator(BACKTEST)` 路由回测（不再 direct import `RealDailyBacktestEngine`）。
 
 - 静态门禁（必须记住）
   - 测试：`tests/unit/test_no_new_direct_backtest_entrypoints.py`
-  - 人话：以后谁再偷偷在业务代码里 direct import `RealDailyBacktestEngine/BacktestEngine`，测试会直接拦下。
+  - 人话：以后谁再偷偷在业务代码里 direct import `RealDailyBacktestEngine`，测试会直接拦下。
 
 ## 0.5B 回测 / 回放工具地图（防拿错工具）
 
@@ -230,6 +231,7 @@
   - 关键边界：不直接代表最终真实赚钱结论
   - 固定读法：训练后 `compare_summary` 当前必须显式带上 `evaluation_engine_family=sb3_rollout_env`、`production_reference_engine_family=unified_training_evaluator_real_daily_backtest`；若 `formal_reference_eval.status=not_run`，只能读成“训练尺与正式参考尺尚未桥接完成”，不得把训练 compare score 直接当正式真钱等价分数。
   - Sidecar 契约：当训练 run 已完成 artifact 保存后，研究链会在对应 `run_dir/formal_reference_eval/` 下生成 `formal_reference_eval_request.json` 与 `trader_rl_serving_registry_override.json`；它们只表示“后续如何用 production_aligned_replay 跑一份 research-only formal reference”，不是已经跑完的正式证据。
+  - Sidecar 结果：执行器完成或失败后，会在同目录写入 `formal_reference_eval_result.json`，其中带请求摘要、状态、原因、指标摘要和轨迹路径。批次汇总只在该结果与当前请求匹配且状态为 `executed` 时读取它；训练 manifest 保持训练完成时的记录，不被后续研究回放覆盖。
   - 当前默认收口：该 sidecar request 现在固定走 `alignment_mode=formal-current + horizons=[25]`，用于“单一近期公平窗”的 research formal reference；不要再把它读成 `5/20/60` 多窗 bundle。
 
 - **选股弱组修复 / 对照重训**

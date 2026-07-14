@@ -116,10 +116,10 @@ def test_tradability_snapshot_loaders_cache_key_includes_raw_root(
 
 
 def test_unified_training_evaluator_reuses_backtest_engine(monkeypatch: pytest.MonkeyPatch) -> None:
-    # Patch BacktestEngine to count instantiations without doing any real IO.
-    import backtest.engine.backtest_engine as be
+    # Patch the real engine to count instantiations without doing any real IO.
+    import backtest.engine.real_daily_backtest as real_daily
 
-    class _CountingBacktestEngine:
+    class _CountingRealDailyBacktestEngine:
         created = 0
 
         def __init__(self) -> None:
@@ -128,7 +128,7 @@ def test_unified_training_evaluator_reuses_backtest_engine(monkeypatch: pytest.M
         def run_backtest(self, *args: object, **kwargs: object) -> dict[str, object]:
             return {"engine": "real_daily_backtest", "config_snapshot": {}}
 
-    monkeypatch.setattr(be, "BacktestEngine", _CountingBacktestEngine)
+    monkeypatch.setattr(real_daily, "RealDailyBacktestEngine", _CountingRealDailyBacktestEngine)
 
     from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest
     from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
@@ -152,4 +152,4 @@ def test_unified_training_evaluator_reuses_backtest_engine(monkeypatch: pytest.M
     ue.evaluate(req)
     ue.evaluate(req)
 
-    assert _CountingBacktestEngine.created == 1
+    assert _CountingRealDailyBacktestEngine.created == 1

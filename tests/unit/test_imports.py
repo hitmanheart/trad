@@ -1,42 +1,35 @@
 #!/usr/bin/env python3
-"""Import functionality tests."""
+"""Runtime import-surface and retired-architecture regression tests."""
+
+import importlib
 
 import pytest
 
-
-def test_core_exceptions_import() -> None:
-    """Test core.exceptions import."""
-    from zinfra.di.exceptions import DependencyResolutionError
-
-    assert DependencyResolutionError is not None
-
-
-def test_stock_basic_info_service_import() -> None:
-    """Test StockBasicInfoService import."""
-    from zservices.services.stock_basic_info_service import StockBasicInfoService
-
-    assert StockBasicInfoService is not None
-
-
-def test_unified_mapper_import() -> None:
-    """Test UnifiedMapper import."""
-    from zcore.mapping.unified_mapper import UnifiedMapper
-
-    assert UnifiedMapper is not None
+PUBLIC_IMPORT_SURFACE = (
+    ("zinfra.di.exceptions", "DependencyResolutionError"),
+    ("zservices.services.stock_basic_info_service", "StockBasicInfoService"),
+    ("zcore.mapping.unified_mapper", "UnifiedMapper"),
+    ("zcore.mapping", "DataFieldMapper"),
+    ("trad_data.sources.tushare.unified_mapper", "TushareUnifiedMapper"),
+    ("share.exceptions", "InsufficientPositionError"),
+    ("zinfra.base", "BaseDataLoader"),
+    ("zinfra.base.audit", "audit_logger"),
+    ("zinfra.base.audit", "generate_trace_id"),
+    ("zinfra.persistence.catalog_refresh_service", "RefreshMode"),
+    ("zinfra.persistence.catalog_service", "CatalogService"),
+    ("zservices.services.background_service_manager", "BackgroundServiceManager"),
+    ("zinfra.persistence.data_loader_impl", "DataLoaderImpl"),
+    ("zcore.signal_to_order", "SignalConverter"),
+)
 
 
-def test_data_field_mapper_import_without_threshold_side_effects() -> None:
-    """轻量字段映射导入不应因为阈值缩放可选依赖而失败。"""
-    from zcore.mapping import DataFieldMapper
-
-    assert DataFieldMapper is not None
-
-
-def test_tushare_unified_mapper_import() -> None:
-    """Tushare 最小字段映射器应有单一共享入口。"""
-    from trad_data.sources.tushare.unified_mapper import TushareUnifiedMapper
-
-    assert TushareUnifiedMapper is not None
+@pytest.mark.parametrize(("module_name", "attribute_name"), PUBLIC_IMPORT_SURFACE)
+def test_public_import_surface_is_loadable(
+    module_name: str, attribute_name: str
+) -> None:
+    """Supported import paths must load without optional dependency side effects."""
+    module = importlib.import_module(module_name)
+    getattr(module, attribute_name)
 
 
 def test_retired_duplicate_mapping_and_di_surfaces_stay_deleted() -> None:
@@ -86,64 +79,3 @@ def test_share_and_zcore_governance_packages_stay_flat() -> None:
     assert not hasattr(zcore_governance, "ServiceGovernanceFactory")
     assert not hasattr(zcore_governance, "ServiceGovernanceBase")
     assert not hasattr(zcore_governance, "ServiceHealthStatus")
-
-
-def test_zinfra_base_import() -> None:
-    """Test zinfra.base module import."""
-    try:
-        from share.exceptions import InsufficientPositionError
-        from zinfra.base import BaseDataLoader
-
-        assert BaseDataLoader is not None
-        assert InsufficientPositionError is not None
-    except ImportError as e:
-        pytest.fail(f"Failed to import zinfra.base module: {e}")
-
-
-def test_audit_import() -> None:
-    """Test audit module import."""
-    from zinfra.base.audit import audit_logger, generate_trace_id
-
-    assert audit_logger is not None
-    assert generate_trace_id is not None
-
-
-def test_catalog_refresh_service_import() -> None:
-    """Test catalog refresh service import - migrated to infra.persistence."""
-    try:
-        from zinfra.persistence.catalog_refresh_service import RefreshMode
-
-        assert RefreshMode is not None
-    except ImportError as e:
-        pytest.fail(f"Failed to import RefreshMode: {e}")
-
-
-def test_catalog_service_import() -> None:
-    """Test CatalogService import."""
-    from zinfra.persistence.catalog_service import CatalogService
-
-    assert CatalogService is not None
-
-
-def test_background_service_manager_import() -> None:
-    """Test BackgroundServiceManager import."""
-    from zservices.services.background_service_manager import BackgroundServiceManager
-
-    assert BackgroundServiceManager is not None
-
-
-def test_data_loader_import() -> None:
-    """DataLoaderImpl remains the concrete compatibility loader."""
-    try:
-        from zinfra.persistence.data_loader_impl import DataLoaderImpl
-
-        assert DataLoaderImpl is not None
-    except ImportError as e:
-        pytest.fail(f"Failed to import data loader: {e}")
-
-
-def test_signal_converter_import() -> None:
-    """Test SignalConverter import."""
-    from zcore.signal_to_order import SignalConverter
-
-    assert SignalConverter is not None

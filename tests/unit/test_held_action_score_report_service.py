@@ -129,6 +129,35 @@ def test_supervised_shadow_model_payload_contracts_are_typed(tmp_path: Path) -> 
     assert loaded["models"] == {}
 
 
+def test_retired_supervised_shadow_never_loads_or_falls_back_to_rules(tmp_path: Path) -> None:
+    _write_json(
+        tmp_path / "tmp" / "held_action_shadow_training_last.json",
+        {
+            "held_action_source_mode": "retired",
+            "held_action_shadow_status": "retired_incompatible_sklearn_1_8_artifact",
+        },
+    )
+
+    metadata = _load_held_action_shadow_training_metadata(tmp_path)
+    loaded = _load_supervised_shadow_models(input_root=tmp_path, training_meta=metadata)
+
+    assert metadata["held_action_source_mode"] == "retired"
+    assert loaded["status"] == "retired"
+    assert loaded["models"] == {}
+
+    report = generate_held_action_score_report(
+        input_root=tmp_path,
+        output_root=tmp_path,
+        reports_root=tmp_path / "reports" / "trader_plans",
+        as_of_date="2026-07-14",
+        write=False,
+    )
+
+    assert report["status"] == "retired"
+    assert report["held_action_shadow_loaded_trader_count"] == 0
+    assert all(row["status"] == "retired" and row["actions"] == [] for row in report["per_trader"].values())
+
+
 def test_action_row_snapshot_contracts_are_typed() -> None:
     snapshot_hints = get_type_hints(_extract_snapshot_metrics)
     action_row_hints = get_type_hints(_build_action_row)
@@ -302,6 +331,7 @@ def test_generate_held_action_score_report_reads_held_snapshots_and_writes_histo
     )
 
     out = generate_held_action_score_report(
+        input_root=output_root,
         output_root=output_root,
         reports_root=reports_root,
         as_of_date="2026-04-18",
@@ -349,8 +379,10 @@ def test_generate_held_action_score_report_reads_held_snapshots_and_writes_histo
 
 
 def test_generate_held_action_score_report_marks_missing_inputs(tmp_path: Path) -> None:
+    output_root = tmp_path / "runtime_data"
     out = generate_held_action_score_report(
-        output_root=tmp_path / "runtime_data",
+        input_root=output_root,
+        output_root=output_root,
         reports_root=tmp_path / "reports" / "trader_plans",
         write=False,
     )
@@ -492,6 +524,7 @@ def test_generate_held_action_score_report_falls_back_to_signal_level_held_metri
     )
 
     out = generate_held_action_score_report(
+        input_root=output_root,
         output_root=output_root,
         reports_root=reports_root,
         as_of_date="2026-04-18",

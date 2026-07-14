@@ -157,7 +157,7 @@ class JoinedDay:
 
 
 class ReplaySignalsStrategy:
-    """BacktestEngine adapter: return recorded target positions for each day."""
+    """RealDailyBacktestEngine adapter: return recorded target positions for each day."""
 
     def __init__(self, *, signals_by_date: Mapping[str, SignalRows], name: str) -> None:
         self._signals_by_date = dict(signals_by_date)

@@ -113,6 +113,8 @@
 - Web/UI（Streamlit）
   - http://localhost:8501
   - 说明：Web/UI 不内嵌启动调度器；避免双调度器导致重复任务/重复落盘（SSOT 污染）。
+  - UI/CLI 向 scheduler 提交正式异步任务时，只能经 `runtime_data/task_requests/` 的单消费者请求协议；`accepted` 仅表示 scheduler 已受理，最终结果仍以 task history 与正式业务产物为准。该协议的 claim/recovery 读法见 `runtime_data/readme-runtime.md`。
+  - 请求状态查询统一复用该协议的只读 `request_id` 查询：聚合请求位置、receipt、关联 task 终态与已记录的路径型产物引用；不得由 UI 或工具自行拼接第二套任务状态。
 ## 2) 赚钱闭环（最小可验证链路）
 - 核心链路：本地数据（SSOT）-> 选股快照（SSOT）-> 交易计划落盘（SSOT）-> 离线评估/对照报告（SSOT）-> 晋升证据（SSOT）-> 人工审核确认（ack：强流程闸门；对 paper 可触发写入 paper_active，但不触发生产自动切换）
 - 交易计划赚钱语义基线（发布级，确定性）

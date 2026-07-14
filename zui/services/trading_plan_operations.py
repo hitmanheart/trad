@@ -64,6 +64,16 @@ def try_read_task_request_receipt(*args: object, **kwargs: object) -> JsonDict |
     receipt = reader(*args, **kwargs)
     return _dict_or_empty(receipt) if isinstance(receipt, dict) else None
 
+
+def get_task_request_execution_status(*args: object, **kwargs: object) -> JsonDict | None:
+    from zservices.jobs.data_update_scheduler.task_request_inbox import (
+        get_task_request_execution_status as _get_task_request_execution_status,
+    )
+
+    reader = cast(Callable[..., object], _get_task_request_execution_status)
+    status = reader(*args, **kwargs)
+    return _dict_or_empty(status) if isinstance(status, dict) else None
+
 __all__ = [
     "AccountLedger",
     "derive_policy_params",
@@ -71,4 +81,5 @@ __all__ = [
     "resolve_history_dir",
     "submit_task_request",
     "try_read_task_request_receipt",
+    "get_task_request_execution_status",
 ]

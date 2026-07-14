@@ -618,6 +618,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     - 仅完整 4-trader canonical 快照可刷新 `runtime_data/tmp/style_fit_shadow_report_last.json`；partial 快照必须跳过，未刷新时写 `supervised_shadow_pending_refresh_wait_daily_stock_selection`。
     - 正式混分只允许 `supervised_shadow_model`，默认 `style_fit_formal_blend_weight=0.10`；缺证据必须 fail-fast，重训失败保留上一版并写 `style_fit_shadow_status=stale_previous_version_kept`。
   - `held_action_score shadow` 只允许作为已持仓动作解释证据，不得输出最终下单或目标仓位、进入 RL label/Team Gate 权重或覆盖 `held_reasoning_snapshot`；其产物、刷新、冲突诊断和同向辅助边界统一看 `docs/architecture/MODEL_VERSION_REGISTRY.md`。
+  - 自 `2026-07-14` 起，现有 `held_action_shadow_supervised` 监督模型已退役：自动读板只允许输出 `retired` 状态，不得加载旧模型、不得回退为规则评分、不得刷新 `formal_candidate` 同向证据。后续若重新启用，必须经用户明确授权，并重新完成数据、版本、独立质量与消费者边界验证；不得自动重训或自动恢复。
   - 自 `2026-04-20` 起，`held_action_score` 若继续升级为监督学习 shadow，必须遵守以下生产化治理：
     - 训练频率默认只允许 `weekly shadow retrain`；禁止挂到每日计划导出后做日更重训。
     - 训练前必须先刷新 `runtime_data/tmp/held_action_label_learnability_last.json`，并显式判断本周是否有足够新增有效样本；样本不足时允许跳过重训，只刷新读板。

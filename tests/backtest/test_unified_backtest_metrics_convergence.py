@@ -94,3 +94,29 @@ def test_unified_backtest_metrics_derived_from_engine_facts() -> None:
     assert float(mets.sharpe_ratio) != 0.0 or float(mets.volatility) == 0.0
     # Trade count should come from engine facts.
     assert int(mets.total_trades) == len(raw.get("trade_history") or [])
+
+
+def test_unified_backtest_uses_real_daily_engine_by_default() -> None:
+    symbol = "000001.SZ"
+    cfg = EvaluationConfig(
+        evaluator_type=EvaluatorType.BACKTEST,
+        evaluation_mode=EvaluationMode.BACKTEST,
+        symbol=symbol,
+        initial_capital=100000.0,
+        commission=0.00012,
+        slippage=0.0002,
+    )
+    request = EvaluationRequest(
+        config=cfg,
+        strategy_instance=_BuyAndHoldStrategy(symbol=symbol),
+        market_data=_make_market_data(),
+    )
+
+    ue = UnifiedTrainingEvaluator()
+    health = ue.health_check()
+    assert health["components"]["backtest"] is True
+
+    response = ue.evaluate(request)
+    assert isinstance(response, EvaluationResponse)
+    assert response.is_success(), f"unified backtest failed: {response.result.error_message}"
+    assert response.result.metadata["engine"] == "real_daily_backtest"

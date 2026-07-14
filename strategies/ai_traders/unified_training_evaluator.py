@@ -172,14 +172,14 @@ class UnifiedTrainingEvaluator:
             self._ssot_evaluator is not None and callable(getattr(self._ssot_evaluator, "evaluate", None))
         )
 
-        # Backtest: prefer injected engine/evaluator; otherwise check if BacktestEngine is importable.
+        # Backtest: prefer injected engine/evaluator; otherwise check the real execution engine.
         backtest_ok = False
         injected = self._backtest_evaluator or self._backtest_engine
         if injected is not None and callable(getattr(injected, "run_backtest", None)):
             backtest_ok = True
         else:
             try:
-                from backtest.engine.backtest_engine import BacktestEngine  # noqa: F401
+                from backtest.engine.real_daily_backtest import RealDailyBacktestEngine  # noqa: F401
 
                 backtest_ok = True
             except OPTIONAL_BACKTEST_IMPORT_EXCEPTIONS as exc:  # pragma: no cover
@@ -717,7 +717,7 @@ class UnifiedTrainingEvaluator:
         # 路由优先级（最小入侵 + 可验证闭环）：
         # 1) 调用方显式传入的 model_or_engine（若提供 run_backtest）
         # 2) 兼容注入字段：_backtest_evaluator / _backtest_engine
-        # 3) 默认回退：BacktestEngine wrapper（委托逐日回测引擎；缺数据 fail-fast）
+        # 3) 默认回退：真实逐日回测引擎（缺数据 fail-fast）
         evaluator = kwargs.get("model_or_engine")
         if evaluator is None or not callable(getattr(evaluator, "run_backtest", None)):
             evaluator = getattr(self, "_backtest_evaluator", None) or getattr(
@@ -726,7 +726,7 @@ class UnifiedTrainingEvaluator:
 
         if evaluator is None or not callable(getattr(evaluator, "run_backtest", None)):
             try:
-                from backtest.engine.backtest_engine import BacktestEngine
+                from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
 
                 # Perf: reuse the same backtest engine instance within this evaluator instance.
                 # - runtime-only optimization (no business semantic changes)
@@ -734,7 +734,7 @@ class UnifiedTrainingEvaluator:
                 if getattr(self, "_backtest_engine", None) is None or not callable(
                     getattr(getattr(self, "_backtest_engine", None), "run_backtest", None)
                 ):
-                    self._backtest_engine = cast(_BacktestProtocol, BacktestEngine())
+                    self._backtest_engine = cast(_BacktestProtocol, RealDailyBacktestEngine())
                 evaluator = self._backtest_engine
             except TRAINING_EVALUATOR_RUNTIME_EXCEPTIONS as exc:
                 return self._build_failure_result(
@@ -745,7 +745,7 @@ class UnifiedTrainingEvaluator:
 
         if evaluator is not None and callable(getattr(evaluator, "run_backtest", None)):
             backtest_evaluator = cast(_BacktestProtocol, evaluator)
-            # 仅透传 BacktestEngine 支持的 kwargs，避免把 evaluate() 的通用入参（例如
+            # 仅透传回测引擎支持的 kwargs，避免把 evaluate() 的通用入参（例如
             # model_or_engine/test_data）误传给引擎导致 TypeError。
             strategy_instance = kwargs.get("strategy_instance") or getattr(
                 request, "strategy_instance", None

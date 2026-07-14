@@ -970,7 +970,7 @@ def _extract_replay_offline_eval(
     )
 
 
-def _execute_formal_reference_eval_sidecar(
+def _execute_formal_reference_eval_sidecar_impl(
     *,
     runtime_dir: Path,
     request_path: Path,
@@ -1234,6 +1234,57 @@ def _execute_formal_reference_eval_sidecar(
         }
     )
     return result
+
+
+def _persist_formal_reference_eval_result(
+    *,
+    request_path: Path,
+    outcome: Mapping[str, object],
+) -> JsonDict:
+    request_payload = _read_json_dict(request_path)
+    try:
+        request_sha256 = hashlib.sha256(
+            json.dumps(request_payload, ensure_ascii=True, sort_keys=True).encode("utf-8")
+        ).hexdigest()
+    except (TypeError, ValueError):
+        request_sha256 = ""
+
+    outcome_payload: JsonDict = dict(outcome)
+    result_payload: JsonDict = {
+        "schema_version": 1,
+        "record_type": "research_only_formal_reference_sidecar_result",
+        "request_path": str(request_path.as_posix()),
+        "request_sha256": request_sha256,
+        "facts_only": True,
+        **outcome_payload,
+    }
+    result_path = request_path.parent / "formal_reference_eval_result.json"
+    try:
+        _write_json(result_path, result_payload)
+    except (OSError, TypeError, ValueError):
+        return outcome_payload
+
+    outcome_payload["result_path"] = str(result_path.as_posix())
+    return outcome_payload
+
+
+def _execute_formal_reference_eval_sidecar(
+    *,
+    runtime_dir: Path,
+    request_path: Path,
+    trader_type: str,
+    artifact_id: str,
+) -> JsonDict:
+    outcome = _execute_formal_reference_eval_sidecar_impl(
+        runtime_dir=runtime_dir,
+        request_path=request_path,
+        trader_type=trader_type,
+        artifact_id=artifact_id,
+    )
+    return _persist_formal_reference_eval_result(
+        request_path=request_path,
+        outcome=outcome,
+    )
 
 
 def run_eval_once(

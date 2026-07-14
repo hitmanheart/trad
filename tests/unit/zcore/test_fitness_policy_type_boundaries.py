@@ -13,6 +13,7 @@ import pytest
 
 from share.contracts.unified_evaluator_schema import PerformanceMetrics
 from zcore.evaluation.fitness_policy import (
+    FitnessPolicyConfig,
     FitnessScoreResult,
     JsonDict,
     compute_trading_fitness,
@@ -45,3 +46,47 @@ def test_fitness_policy_mapping_input_keeps_score_components() -> None:
     assert result.raw_score > 0.0
     assert result.score == pytest.approx(result.raw_score * 0.6)
     assert result.breakdown["missing_fields"] == []
+
+
+def test_fitness_policy_mapping_missing_weighted_metric_is_no_data() -> None:
+    result = compute_trading_fitness(
+        {
+            "total_return": 0.10,
+            "sharpe_ratio": 1.0,
+            "max_drawdown": -0.05,
+        }
+    )
+
+    assert result.status == "no_data"
+    assert result.reason == "missing_required_metrics"
+    assert result.breakdown["missing_fields"] == ["win_rate", "profit_factor"]
+
+
+def test_fitness_policy_mapping_explicit_zero_metrics_remain_valid() -> None:
+    result = compute_trading_fitness(
+        {
+            "total_return": 0.0,
+            "sharpe_ratio": 0.0,
+            "max_drawdown": 0.0,
+            "win_rate": 0.0,
+            "profit_factor": 0.0,
+        }
+    )
+
+    assert result.status == "ok"
+    assert result.score == 0.0
+
+
+def test_fitness_policy_mapping_does_not_require_zero_weight_metric() -> None:
+    result = compute_trading_fitness(
+        {
+            "total_return": 0.10,
+            "sharpe_ratio": 1.0,
+            "max_drawdown": -0.05,
+            "win_rate": 0.60,
+            "profit_factor": 1.5,
+        },
+        policy=FitnessPolicyConfig(w_volatility=0.0),
+    )
+
+    assert result.status == "ok"
