@@ -107,6 +107,7 @@
 - 当前消费者边界：
   - 可读：held 读板、review case pack、AI 解释、只读诊断。
   - 不可读：正式持仓裁决、最终下单、Team Gate 正式权重、RL 训练 label。
+- 运行与读板边界：`runtime_data/tmp/held_action_score_report_last.json` 只在正式计划成功落盘后 best-effort 刷新；冲突诊断与同向语义桥接只服务 shadow/formal_candidate/H2 只读辅助，失败不得阻断计划导出或升级为独立交易裁决。
 - 失败回退纪律：
   - 某次训练失败时保留上一版成功 artifact，并显式写 `stale_previous_version_kept`。
   - 成功训练后的裁剪必须保护上一版成功 manifest，避免研究负向版本覆盖可回滚版本。

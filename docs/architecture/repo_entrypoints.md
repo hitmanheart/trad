@@ -48,6 +48,7 @@
   - `docs/quality/testing_workflow.md`
 - 当前设计候选/补强设计（非默认正式入口，但需要时可读）：
   - `docs/architecture/PANDERA_ROLLOUT_DESIGN.md`
+- 文档入口健康约束：以上“当前”入口必须存在，且不得指向 `docs/archive/`、`docs/research/` 或 `docs/tech_debt/`；历史材料只能由 Archive 读法进入。回归测试为 `tests/unit/test_documentation_governance.py`。
 
 ## Archive 读法补充
 

@@ -1,6 +1,8 @@
-"""配置验证器
+"""遗留通用规则配置验证器。
 
-提供配置验证功能，确保配置数据的完整性和正确性。
+仅保留给基础设施规则校验和 DI 兼容面。正式主配置必须使用
+``config.config_validator.validate_config_document()``，不得将本模块的
+无规则基础结构检查解释为正式配置验收。
 """
 
 import json
@@ -10,6 +12,7 @@ from collections.abc import Callable
 from threading import RLock
 
 logger = logging.getLogger(__name__)
+# Legacy compatibility surface: production configuration loading must not import this module.
 REQUIRED_SECTIONS = ["cache", "data", "services"]
 VALID_CACHE_TYPES = {"memory", "redis", "file"}
 ConfigValue = object

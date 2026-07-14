@@ -1,8 +1,5 @@
-import json
-import os
 import re
 from collections.abc import Mapping
-from pathlib import Path
 
 from zinfra.exception_handlers import ExceptionHandlingStrategy, exception_handler
 from zinfra.logging.log_config import get_logger
@@ -61,7 +58,7 @@ def validate_config_document(config: Mapping[str, object]) -> tuple[bool, list[s
 
 
 class ConfigValidator:
-    """配置验证器与版本管理器"""
+    """配置验证器。"""
 
     def __init__(self) -> None:
         self.logger = get_logger("ConfigValidator")
@@ -69,17 +66,6 @@ class ConfigValidator:
         self.mongo_uri_pattern = re.compile(
             r"^mongodb://(?:[a-zA-Z0-9]+:[a-zA-Z0-9]+@)?[a-zA-Z0-9.-]+:[0-9]+/[a-zA-Z0-9_]+$",
         )
-
-        # 配置版本信息
-        self.current_version = "1.0.0"
-        project_root = Path(__file__).resolve().parent.parent
-        self.version_history_file = str(project_root / "data_cache" / "config_version_history.json")
-
-        # 确保版本历史文件存在
-        if not os.path.exists(self.version_history_file):
-            os.makedirs(os.path.dirname(self.version_history_file), exist_ok=True)
-            with open(self.version_history_file, "w", encoding="utf-8") as f:
-                json.dump([], f, ensure_ascii=False, indent=2)
 
     @exception_handler(
         operation="validate_backtest_config",
@@ -125,7 +111,3 @@ class ConfigValidator:
     def validate_all_configs(self, config: Mapping[str, object]) -> tuple[bool, list[str]]:
         """校验正式 JSON 配置的最小结构与关键标量边界。"""
         return validate_config_document(config)
-
-    def save_config_version(self, config: Mapping[str, object], author: str, message: str) -> None:
-        # ... (version saving logic)
-        pass

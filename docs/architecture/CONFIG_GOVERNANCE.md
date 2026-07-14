@@ -248,8 +248,10 @@
 - `config/config.json` 仍是正式主配置 SSOT；不按文件行数拆分，也不新增平行配置入口。
 - `config.config_validator.validate_config_document()` 是主配置的最小文档契约：校验 JSON 根节点、已出现的关键对象段、路径字符串、日志级别及 Redis/Mongo 端口范围。
 - 两条加载链必须使用同一校验：兼容 `config.config_utils.load_config()` 通过 `ConfigValidator.validate_all_configs()` 调用；正式 `UnifiedConfigManagerV2` 在 overlay 与环境变量覆盖完成后直接调用纯校验函数。
+- 唯一正式边界是 `config.config_validator`。`zinfra.config.config_validator` 仅保留为通用规则校验和 DI 兼容面；未传入 `rules` 时它只做基础结构检查，不得被解释为主配置验收，也不得被生产配置加载链新增导入。
+- 无消费者的 `ConfigValidator` 版本保存占位与 `data_cache/config_version_history.json` 已删除；正式验证器只负责校验，不得创建版本历史文件。未来若要引入配置版本治理，必须先定义产物路径、消费者、回退语义和拒绝测试。
 - 本校验刻意允许最小生成配置，避免把配置重构升级为一次全局 schema 迁移；未来新增关键字段时，先在这里补局部契约和拒绝测试，再扩展消费者。
-- 验收：正式配置可通过，错误段类型或端口必须 fail-fast；测试入口为 `tests/unit/config/test_formal_config_validation.py`。
+- 验收：正式配置可通过，错误段类型或端口必须 fail-fast，且生产代码不得导入遗留同名验证器；测试入口为 `tests/unit/config/test_formal_config_validation.py`。
 
 ## 14）内部拆责第一刀：环境变量覆盖
 

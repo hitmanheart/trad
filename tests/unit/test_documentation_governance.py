@@ -6,13 +6,36 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
+ACTIVE_DOCUMENT_ENTRYPOINTS = (
+    "docs/architecture/PROJECT_CONTRACTS.md",
+    "docs/architecture/RL_MAINLINE_GUIDE.md",
+    "docs/architecture/TEAM_DECISION_FUSION_GUIDE.md",
+    "docs/architecture/MODEL_VERSION_REGISTRY.md",
+    "docs/architecture/MODEL_FEATURE_INTEGRATION_GUIDE.md",
+    "docs/architecture/RL_TRAINING_GOVERNANCE.md",
+    "docs/architecture/RL_CHALLENGER_TRAINING_PLAYBOOK.md",
+    "docs/architecture/TRAINING_CONTAINER_ROUTING.md",
+    "docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md",
+    "docs/architecture/LOGGING_GOVERNANCE.md",
+    "docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md",
+    "docs/architecture/TRADE_GATE_GOVERNANCE.md",
+    "docs/howto/add_new_data_type_checklist.md",
+    "docs/quality/testing_workflow.md",
+)
+DOCUMENT_PATH_PATTERN = re.compile(r"(?<![A-Za-z0-9_./-])(docs/[A-Za-z0-9_./-]+\.md)")
+
 
 def _read(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
+
+
+def _document_paths(text: str) -> set[str]:
+    return set(DOCUMENT_PATH_PATTERN.findall(text))
 
 
 def test_project_contracts_lgbm_style_fit_section_stays_summary_with_topic_links() -> None:
@@ -54,6 +77,29 @@ def test_project_contracts_reading_guide_topic_links_exist() -> None:
         assert (ROOT / path).exists()
 
     assert "已完成一批 `style_fit shadow` 摘要化" in guide
+
+
+def test_active_document_entrypoints_exist_and_are_not_historical_artifacts() -> None:
+    readme = _read("README.md")
+    entrypoints = _read("docs/architecture/repo_entrypoints.md")
+    readme_current_entry = readme[: readme.index("- 当前正式结构特征口径")]
+    entrypoints_current = entrypoints[
+        entrypoints.index("## 文档入口补充") : entrypoints.index("## Archive 读法补充")
+    ]
+
+    assert "docs/architecture/repo_entrypoints.md" in readme
+    assert "文档入口健康约束" in entrypoints
+    assert "当前正式总契约" in entrypoints_current
+    assert "默认视为历史归档" in entrypoints
+    for path in ACTIVE_DOCUMENT_ENTRYPOINTS:
+        assert f"`{path}`" in entrypoints
+        assert (ROOT / path).is_file()
+        assert not path.startswith(("docs/archive/", "docs/research/", "docs/tech_debt/"))
+
+    referenced_paths = _document_paths(readme_current_entry) | _document_paths(entrypoints_current)
+    assert referenced_paths
+    for path in referenced_paths:
+        assert (ROOT / path).is_file(), path
 
 
 def test_index_minute_30m_retirement_details_live_in_data_governance() -> None:

@@ -595,25 +595,11 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 只要是覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的正式 LGBM 周训，并且四个 trader 都成功产出模型，就允许自动晋级；RL 自动周训默认已暂停，RL 候选仍必须走统一冠军替换门。
   - 跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须在 UI 给出"已知悉"通知。
   - UI 的 ack 仅表示"人已看到"，不阻塞已生效版本，也不回退已生效版本。
-  - `style_fit shadow` 当前只保留监督式路线；当前版本、训练、metadata、失败回退和读板纪律的人读总表统一看 `docs/architecture/MODEL_VERSION_REGISTRY.md`，动态实验结论统一看 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。
-    - 最小追踪字段仍必须存在：manifest 写 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`，registry `current.metadata` 追加 `style_fit_shadow_refreshed_at`。
-    - 当前 `style_fit_source_mode` 只允许写 `supervised`；历史旧值或缺字段必须在 registry bootstrap / adopt 时规范化到监督式 shadow 元数据，旧人工规则不得作为正式技术选项。
-    - 正式 `stock_selection` 成功写出完整 4-trader canonical 快照后，才允许刷新 `runtime_data/tmp/style_fit_shadow_report_last.json`；partial trader 快照必须显式跳过，周训后未刷新时写 `supervised_shadow_pending_refresh_wait_daily_stock_selection`，不得硬拼"旧选股快照 + 新 selector registry"。
-    - formal `style_fit shadow` retrain 必须按 formal selector current 的 4-trader mixed context 一次性产出 `stable / trend / opportunistic / explorer` 四个监督式 shadow，禁止降级成单 trader targeted manifest retrain。
-    - 若监督式 `style_fit shadow` 重训失败，必须保留上一版成功 shadow 元数据并写 `style_fit_shadow_status=stale_previous_version_kept`，禁止清空 registry / manifest 追踪字段。
-    - 监督式 `style_fit` 正式排序混分只允许消费 `supervised_shadow_model` 来源，默认 `style_fit_formal_blend_weight=0.10`；若模型、逐票预测、单票特征、标定或来源缺失，必须 fail-fast，禁止回退纯 LGBM 分位排序或旧人工启发式 `_style_fit`。
-    - `stock_basic` 行业快照属于按时间点读取的事实源；正式链默认只能使用 `snapshot_yyyymmdd <= as_of_yyyymmdd` 的最新快照，禁止用未来快照补缺。
-    - `supervised_source_guard` 为硬前置：registry current metadata 与 `runtime_data/tmp/style_fit_shadow_report_last.json` 必须同时指向 `supervised`；任一缺失、非监督式或矛盾，都只允许视为研究线索。
-    - `style_fit_shadow_report(supervised_bound)` 只回答候选是否符合对应 trader 风格；必须写 `style_fit_score_source=supervised_shadow_model`，缺模型/加载失败/单票特征不可用时只能写 `missing_supervised_shadow_model`。
-    - 监督式训练标签固定为 `style_fit_shadow_label_trader_aligned_v1`，并留痕 `sample_weight_policy_by_trader / sample_weight_summary_by_trader`、`feature_cols_by_trader`、`label_spec_by_trader`；缺 trader 级标定时只能写 `missing_supervised_calibration` 并降低证据等级。
-    - `selector_money_first_v2_aux_read` 只做辅助真钱读板，不得替代风格主证据；旧 `style_fit` 专用 compare 总分服务、计划层专项复核入口和旧人工规则均已退役。
-  - 自 `2026-04-18` 起，`held_action_score shadow` 只允许作为已持仓动作解释资产存在：
-    - 固定输出：`runtime_data/tmp/held_action_score_report_last.json` 与 `runtime_data/tmp/held_action_score_report_history/*.json`；固定输入为正式计划的 held reasoning / seat action / owner trader / seat-state summary；固定字段为 `schema_version=held_action_score_v0 / evidence_mode=shadow / formal_use_allowed=false / rl_visibility=readonly_candidate`。
-    - 允许追加只读冲突诊断：`formal_action_semantics / same_sell_family_with_formal_plan / strong_formal_action_semantics_conflict` 只用于提示"正式 plan 已明确减仓/清仓，但监督式 shadow 仍唱反调"的样本；不得据此直接改正式持仓裁决或下单。
-    - 允许在 `shadow / formal_candidate / H2 same_direction_assist` 范围内追加有界语义桥接：若正式 plan 已给出强 `exit/reduce` 语义，而监督式 shadow 仍输出 `keep`，可以只读方式补 `raw_model_action_hint / action_bridge_applied / action_bridge_version / action_bridge_reason`，并把最终 `action_hint` 有界收口到正式卖方家族；该桥接只能服务同向辅助证据，不得直接改正式订单或把 shadow 升级成主裁决。
-    - 固定刷新入口：`zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py::execute_trader_plan_export`；正式计划文件成功落盘后，必须 best-effort 调用 `generate_held_action_score_report(...)` 刷新 `held_action_score_refresh` metadata，失败只允许记日志与 metadata，不得阻断计划导出主链
-    - 禁止事项：不得输出最终下单指令；不得输出最终目标仓位作为裁决；不得作为 RL 训练 label；不得进入 Team Gate 正式权重；不得覆盖 `held_reasoning_snapshot` 原始事实
-    - 边界：`held_action_score shadow` 只能整理已持仓动作解释证据，不能升级成新的买卖决策中心。
+  - `style_fit shadow` 当前只保留监督式路线；版本、训练、metadata、失败回退和读板细节统一看 `docs/architecture/MODEL_VERSION_REGISTRY.md`，动态实验结论统一看 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。
+    - manifest 必须写 `style_fit_source_mode / style_fit_shadow_version_id / style_fit_shadow_label_version / style_fit_shadow_artifact_path / style_fit_shadow_trained_at / style_fit_shadow_status`，registry `current.metadata` 必须写 `style_fit_shadow_refreshed_at`；当前来源只允许 `supervised`。
+    - 仅完整 4-trader canonical 快照可刷新 `runtime_data/tmp/style_fit_shadow_report_last.json`；partial 快照必须跳过，未刷新时写 `supervised_shadow_pending_refresh_wait_daily_stock_selection`。
+    - 正式混分只允许 `supervised_shadow_model`，默认 `style_fit_formal_blend_weight=0.10`；缺证据必须 fail-fast，重训失败保留上一版并写 `style_fit_shadow_status=stale_previous_version_kept`。
+  - `held_action_score shadow` 只允许作为已持仓动作解释证据，不得输出最终下单或目标仓位、进入 RL label/Team Gate 权重或覆盖 `held_reasoning_snapshot`；其产物、刷新、冲突诊断和同向辅助边界统一看 `docs/architecture/MODEL_VERSION_REGISTRY.md`。
   - 自 `2026-04-20` 起，`held_action_score` 若继续升级为监督学习 shadow，必须遵守以下生产化治理：
     - 训练频率默认只允许 `weekly shadow retrain`；禁止挂到每日计划导出后做日更重训。
     - 训练前必须先刷新 `runtime_data/tmp/held_action_label_learnability_last.json`，并显式判断本周是否有足够新增有效样本；样本不足时允许跳过重训，只刷新读板。
