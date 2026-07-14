@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from share.interfaces import IUnifiedServiceFactory
 from share.types import ServiceHealthStatus
-from zservices.governance.service_base import ServiceGovernanceBase
+from zcore.rules.governance.service_base import ServiceGovernanceBase
 from zservices.governance.service_factory import ServiceGovernanceFactory
 
 

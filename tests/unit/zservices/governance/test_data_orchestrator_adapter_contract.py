@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from typing import get_type_hints
 
+from zcore.rules.governance.service_base import _ConfigManagerLike
 from zservices.governance.adapters.data_orchestrator_adapter import (
     DataOrchestratorAdapter,
     _DataOrchestratorLike,
 )
-from zservices.governance.service_base import _ConfigManagerLike
 
 
 class _ConfigManager:

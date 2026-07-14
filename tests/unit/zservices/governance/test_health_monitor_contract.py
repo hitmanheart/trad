@@ -11,8 +11,8 @@ from datetime import datetime
 
 import pytest
 
+from share.types import ServiceHealthStatus
 from zservices.governance.health_monitor import HealthMonitorConfig, ServiceHealthMonitor
-from zservices.governance.service_base import ServiceHealthStatus
 from zservices.governance.service_factory import ServiceGovernanceFactory
 
 

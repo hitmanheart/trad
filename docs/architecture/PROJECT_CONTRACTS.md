@@ -320,6 +320,9 @@
   - 删除旧契约前必须确认正式消费者和 Docker 定向测试，避免训练、回放、计划生成、UI 读板各自读取不同字段口径。
 - 当前正式事实
   - `share/contracts/` 只保留正式共享契约文件；文件数量与目录清单以当前仓库事实为准，不在本文件固化易过期数字。
+  - 消费者必须直接从具体契约模块导入；`share.contracts` 包顶层不再重导出契约符号，避免单个导入触发无关模块的 eager import 链。
+  - 契约模块的公共序列化、反序列化与校验方法必须在类或方法级说明输入、默认值/兼容语义及输出；私有 coercion helper 不设机械 docstring 覆盖门槛。
+  - `grammar_types.py` 已退役且无消费者，不得恢复为空壳兼容模块。
   - 业务子目录不得作为第二套共享契约入口；`__pycache__/` 等运行缓存不属于正式源码，也不应入 Git。
   - 若未来增删正式共享契约文件，必须先更新 `README.md` / 本文件或对应专题契约，再改代码。
 - 当前单一正式入口
@@ -411,6 +414,7 @@
 - 当前正式语义
   - `zservices/interfaces` 只承载服务层当前仍在消费的最小接口面。
   - 历史数据编排壳不得继续冒充正式标准；零正式消费者文件退役后，Docker 相关测试必须继续通过。
+  - 服务治理基类唯一使用 `zcore/rules/governance/service_base.py::ServiceGovernanceBase`；`zservices.governance` 的 factory、adapter 与监控消费者必须直接导入该基类，不得维护同名第二实现。
 - 当前正式保留
   - `zservices/interfaces/i_unified_service_registry.py`
     - 这是当前正式运行态统一服务注册表接口

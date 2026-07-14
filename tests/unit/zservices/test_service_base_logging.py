@@ -12,7 +12,7 @@ from typing import get_type_hints
 import pytest
 
 from share.types import ServiceHealthStatus
-from zservices.governance.service_base import ServiceGovernanceBase, _ConfigManagerLike
+from zcore.rules.governance.service_base import ServiceGovernanceBase, _ConfigManagerLike
 
 
 class _BrokenConfigManager:
@@ -36,7 +36,8 @@ def test_service_base_config_failure_logging(caplog: pytest.LogCaptureFixture) -
     out = service.get_config_value("demo.key", "fallback")
 
     assert out == "fallback"
-    assert "获取配置失败 demo.key: config boom, 使用默认值: fallback" in caplog.text
+    assert "获取配置失败 demo.key: config boom" in caplog.text
+    assert "使用默认值 fallback" in caplog.text
 
 
 def test_service_base_lifecycle_methods_use_typed_contracts() -> None:

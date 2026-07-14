@@ -58,6 +58,8 @@ def test_retired_duplicate_mapping_and_di_surfaces_stay_deleted() -> None:
     assert not Path("zinfra/persistence/unified_data_validation_service_impl.py").exists()
     assert not Path("zinfra/interfaces/i_data_manager.py").exists()
     assert not Path("zinfra/persistence/enhanced_data_manager_impl.py").exists()
+    assert not Path("share/contracts/grammar_types.py").exists()
+    assert not Path("zservices/governance/service_base.py").exists()
 
     import trad_data
 

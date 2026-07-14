@@ -14,14 +14,14 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Protocol, TypedDict, TypeVar, cast, overload
 
+from share.types import ServiceHealthStatus
 from share.utils.json_mapping import as_json_dict as _json_dict
-from zinfra.base.audit import generate_trace_id
-from zservices.governance.service_base import (
+from zcore.rules.governance.service_base import (
     JsonDict,
     ServiceGovernanceBase,
-    ServiceHealthStatus,
     _ConfigManagerLike,
 )
+from zinfra.base.audit import generate_trace_id
 
 DATA_OPERATION_SERVICE_ADAPTER_EXCEPTIONS = (
     RuntimeError,

@@ -18,11 +18,11 @@ from threading import Event, Lock, Thread
 from typing import TypeAlias
 
 from config.unified_config_v2 import config_manager as unified_config_manager
+from share.types import ServiceHealthStatus
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.logging import get_logger
 from zservices.governance.health_monitor import HealthMonitorConfig, ServiceHealthMonitor
 from zservices.governance.interfaces import IServiceOrchestrator, ServiceState as IServiceState
-from zservices.governance.service_base import ServiceHealthStatus
 from zservices.governance.service_factory import ServiceGovernanceFactory
 from zservices.governance.service_orchestrator_heavy_mixin import ServiceOrchestratorHeavyMixin
 from zservices.governance.service_orchestrator_types import (

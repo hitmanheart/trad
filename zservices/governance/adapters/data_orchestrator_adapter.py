@@ -16,14 +16,13 @@ from typing import Protocol
 
 # from zinfra.persistence.data_orchestrator import DataOrchestrator  # 模块不存在，暂时注释
 # from zinfra.persistence.data_service_registry import data_service_registry  # 模块不存在，暂时注释
-from share.types import DataType
-from zinfra.base.audit import audit_logger, generate_trace_id
-from zservices.governance.service_base import (
+from share.types import DataType, ServiceHealthStatus
+from zcore.rules.governance.service_base import (
     JsonDict,
     ServiceGovernanceBase,
-    ServiceHealthStatus,
     _ConfigManagerLike,
 )
+from zinfra.base.audit import audit_logger, generate_trace_id
 
 JsonRows = list[JsonDict]
 

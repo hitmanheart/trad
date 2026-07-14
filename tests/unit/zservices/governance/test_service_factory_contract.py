@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import get_type_hints
 
-from zservices.governance.service_base import ServiceGovernanceBase
+from zcore.rules.governance.service_base import ServiceGovernanceBase
 from zservices.governance.service_factory import (
     ServiceGovernanceFactory,
     ServiceRegistry,

@@ -5,7 +5,8 @@
 
 目标：
 - 以"可复现、可再生"的方式扫描仓库中与 legacy/兼容 相关的代码痕迹；
-- 输出稳定 JSON 结构，供 docs/legacy_code_progress.json 生成与治理闭环使用；
+- 输出稳定的候选扫描 JSON，供人工 triage 与运行态事实读板使用；
+- 不生成技术债完成率、迁移阶段或发布门禁结论；
 - 不引入新业务规则，不影响生产语义。
 """
 
@@ -372,83 +373,8 @@ def analyze_legacy_config(config: dict[str, Any]) -> list[str]:
     return legacy_items
 
 
-def write_legacy_progress_json(repo_root: Path, output_path: Path) -> None:
-    report = build_legacy_report(repo_root)
-    total = int(report["summary"]["total_findings"])
-
-    # 复用既有 schema，并把 progress 数字与 total_findings 对齐，避免"93 vs 0"的不一致。
-    progress_doc = {
-        "metadata": report["metadata"],
-        "summary": report["summary"],
-        "progress": {
-            "phases": [
-                {
-                    "phase": 1,
-                    "description": "Safe deletions",
-                    "total_items": total,
-                    "removed_items": 0,
-                    "remaining_items": total,
-                    "progress_percentage": 0,
-                    "target_files": 4,
-                    "target_loc": 400,
-                    "status": "not_started",
-                },
-                {
-                    "phase": 2,
-                    "description": "Config migration",
-                    "total_items": total,
-                    "removed_items": 0,
-                    "remaining_items": total,
-                    "progress_percentage": 0,
-                    "target_files": 23,
-                    "target_loc": 350,
-                    "status": "not_started",
-                },
-                {
-                    "phase": 3,
-                    "description": "Orchestrator refactoring",
-                    "total_items": total,
-                    "removed_items": 0,
-                    "remaining_items": total,
-                    "progress_percentage": 0,
-                    "target_files": 8,
-                    "target_loc": 1550,
-                    "status": "not_started",
-                },
-                {
-                    "phase": 4,
-                    "description": "Keep for compatibility",
-                    "total_items": total,
-                    "removed_items": 0,
-                    "remaining_items": total,
-                    "progress_percentage": 0,
-                    "target_files": 3,
-                    "target_loc": 300,
-                    "status": "not_started",
-                },
-            ],
-            "overall": {
-                "total_items": total,
-                "removed_items": 0,
-                "remaining_items": total,
-                "progress_percentage": 0,
-                "completed_phases": 0,
-            },
-        },
-    }
-
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(json.dumps(progress_doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Legacy 技术债扫描器（最小可用）")
-    parser.add_argument(
-        "--write-progress-json",
-        dest="write_progress_json",
-        default="",
-        help="输出 docs/legacy_code_progress.json（或任意路径）",
-    )
     parser.add_argument(
         "--write-keyword-scan-json",
         dest="write_keyword_scan_json",
@@ -464,9 +390,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     repo_root = Path(".").resolve()
-    if args.write_progress_json:
-        write_legacy_progress_json(repo_root, Path(args.write_progress_json))
-        return 0
     if args.write_keyword_scan_json:
         write_keyword_scan_json(
             repo_root,

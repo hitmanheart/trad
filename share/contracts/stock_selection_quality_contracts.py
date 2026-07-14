@@ -127,6 +127,7 @@ class StockSelectionQualitySnapshotDict(TypedDict, total=False):
 
 @dataclass
 class CandidatePoolStats:
+    """候选池规模统计；`from_dict` 对缺失或非数值字段使用安全默认值。"""
     avg_candidate_count: float = 0.0
     min_candidate_count: int = 0
     max_candidate_count: int = 0
@@ -156,6 +157,7 @@ class CandidatePoolStats:
 
 @dataclass
 class HorizonICSummary:
+    """单一预测周期的 IC/IR 质量统计及其稳定序列化契约。"""
     horizon_days: int
     rank_ic_mean: float = 0.0
     rank_ic_std: float = 0.0
@@ -191,6 +193,7 @@ class HorizonICSummary:
 
 @dataclass
 class DecileSpreadSummary:
+    """单一预测周期的分位组合收益差统计。"""
     horizon_days: int
     top_decile_avg_return: float = 0.0
     bottom_decile_avg_return: float = 0.0
@@ -220,6 +223,7 @@ class DecileSpreadSummary:
 
 @dataclass
 class TopKQualitySummary:
+    """单一预测周期 Top-K 收益与回撤质量统计。"""
     horizon_days: int
     k: int = 10
     avg_return: float = 0.0
@@ -258,6 +262,7 @@ class TopKQualitySummary:
 
 @dataclass
 class FeatureGroupICSummary:
+    """特征分组在给定预测周期内的 IC/IR 统计。"""
     group_name: str
     horizon_days: int
     feature_count: int = 0
@@ -290,6 +295,7 @@ class FeatureGroupICSummary:
 
 @dataclass
 class TraderQualitySnapshot:
+    """单个 trader 的候选池、分期 IC、分位与 Top-K 质量快照。"""
     trader_type: str
     candidate_pool_stats: CandidatePoolStats = field(default_factory=CandidatePoolStats)
     rank_ic_by_horizon: dict[str, HorizonICSummary] = field(default_factory=dict)
@@ -353,6 +359,7 @@ class TraderQualitySnapshot:
 
 @dataclass
 class StockSelectionQualitySnapshot:
+    """跨 trader 的选股质量快照；反序列化保持 schema 默认版本兼容。"""
     quality_run_id: str
     generated_at: str
     as_of_date: str

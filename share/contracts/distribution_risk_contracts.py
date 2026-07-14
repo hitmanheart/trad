@@ -192,6 +192,7 @@ def _empty_source_dates() -> DistributionRiskSourceDatesDict:
 
 @dataclass(frozen=True)
 class DistributionRiskFact:
+    """研究型出货风险事实；`validate_minimal` 返回可持久化的字段问题码。"""
     as_of_date: str
     ts_code: str
     risk_score: float | None = None
@@ -285,6 +286,7 @@ class DistributionRiskFact:
 
 @dataclass(frozen=True)
 class DistributionPlanAdjustment:
+    """研究型计划调整快照；序列化保留基线、最终与正式采纳路径。"""
     as_of_date: str
     baseline_plan_path: str
     adopted_formal_plan_path: str

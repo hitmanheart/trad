@@ -10,31 +10,13 @@ import ast
 from pathlib import Path
 
 import zinfra.persistence.structures as legacy_structures
-from share.contracts import (
-    MarketSnapshot,
-    MarketSnapshotRow,
-    MarketSnapshotValue,
-    OrderRequest,
-    OrderSide,
-    Signal,
-)
 from share.contracts.trading_signal_contracts import (
     MarketSnapshot as DirectMarketSnapshot,
     MarketSnapshotRow as DirectMarketSnapshotRow,
-    MarketSnapshotValue as DirectMarketSnapshotValue,
     OrderRequest as DirectOrderRequest,
     OrderSide as DirectOrderSide,
     Signal as DirectSignal,
 )
-
-
-def test_trading_signal_contracts_are_exported_from_share_contracts() -> None:
-    assert Signal is DirectSignal
-    assert OrderRequest is DirectOrderRequest
-    assert OrderSide is DirectOrderSide
-    assert MarketSnapshot is DirectMarketSnapshot
-    assert MarketSnapshotRow is DirectMarketSnapshotRow
-    assert MarketSnapshotValue is DirectMarketSnapshotValue
 
 
 def test_zinfra_structures_no_longer_reexports_trading_signal_contracts() -> None:
@@ -44,15 +26,15 @@ def test_zinfra_structures_no_longer_reexports_trading_signal_contracts() -> Non
 
 
 def test_trading_signal_contracts_keep_minimal_order_semantics() -> None:
-    signal = Signal(symbol="000001.SZ", target_position=0.25, signal_source="unit")
-    order = OrderRequest(asset_id=signal.symbol, side=OrderSide.BUY, quantity=100)
-    row: MarketSnapshotRow = {"last_price": 10.5, "close": 10.5}
-    snapshot: MarketSnapshot = {signal.symbol: row}
+    signal = DirectSignal(symbol="000001.SZ", target_position=0.25, signal_source="unit")
+    order = DirectOrderRequest(asset_id=signal.symbol, side=DirectOrderSide.BUY, quantity=100)
+    row: DirectMarketSnapshotRow = {"last_price": 10.5, "close": 10.5}
+    snapshot: DirectMarketSnapshot = {signal.symbol: row}
 
     assert signal.symbol == "000001.SZ"
     assert signal.target_position == 0.25
     assert order.asset_id == "000001.SZ"
-    assert order.side is OrderSide.BUY
+    assert order.side is DirectOrderSide.BUY
     assert order.quantity == 100
     assert snapshot[signal.symbol]["last_price"] == 10.5
 

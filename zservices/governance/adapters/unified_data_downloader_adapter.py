@@ -13,15 +13,14 @@
 from datetime import datetime
 from typing import TypedDict
 
-from share.types import DataType
+from share.types import DataType, ServiceHealthStatus
+from zcore.rules.governance.service_base import (
+    ServiceGovernanceBase,
+    _ConfigManagerLike,
+)
 from zinfra.base.audit import generate_trace_id
 from zinfra.config.path_settings import DEFAULT_DATA_DIR, resolve_data_dir
 from zservices.data.download_facade import DataDownloadFacade
-from zservices.governance.service_base import (
-    ServiceGovernanceBase,
-    ServiceHealthStatus,
-    _ConfigManagerLike,
-)
 
 
 class _DownloadMetrics(TypedDict):

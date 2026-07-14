@@ -18,6 +18,7 @@ from typing import Protocol, TypedDict, TypeVar
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types import ServiceHealthStatus
+from zcore.rules.governance.service_base import JsonDict, ServiceGovernanceBase
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.logging import get_logger
 from zservices.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
@@ -25,7 +26,6 @@ from zservices.governance.adapters.data_orchestrator_adapter import DataOrchestr
 from zservices.governance.adapters.unified_data_downloader_adapter import (
     UnifiedDataDownloaderAdapter,
 )
-from zservices.governance.service_base import JsonDict, ServiceGovernanceBase
 
 TService = TypeVar("TService", bound=ServiceGovernanceBase)
 _SERVICE_FACTORY_KEY = "zservices.governance.service_factory.ServiceGovernanceFactory"

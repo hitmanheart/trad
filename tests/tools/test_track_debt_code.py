@@ -13,6 +13,10 @@ import pytest
 from tools.checks import track_debt_code as mod
 
 
+def test_legacy_progress_writer_stays_retired() -> None:
+    assert not hasattr(mod, "write_legacy_progress_json")
+
+
 def test_iter_findings_classifies_expected_kinds(tmp_path: Path) -> None:
     repo_root = tmp_path / "repo"
     repo_root.mkdir()
@@ -37,26 +41,6 @@ def test_iter_findings_classifies_expected_kinds(tmp_path: Path) -> None:
     assert findings, "should find at least one legacy marker"
     kinds = {f["kind"] for f in findings}
     assert {"method", "deprecated", "flag", "other"} & kinds
-
-
-def test_write_legacy_progress_json_writes_expected_schema(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    repo_root = tmp_path / "repo"
-    repo_root.mkdir()
-
-    sample = repo_root / "sample.py"
-    sample.write_text("def legacy_fn():\n    return 1\n", encoding="utf-8")
-
-    monkeypatch.setattr(mod, "_git_ls_files", lambda _root: [sample])
-
-    out = tmp_path / "legacy_code_progress.json"
-    mod.write_legacy_progress_json(repo_root, out)
-
-    data = out.read_text(encoding="utf-8")
-    assert "\"summary\"" in data
-    assert "\"progress\"" in data
 
 
 def test_keyword_scan_report_classifies_bucket_hints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

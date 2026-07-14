@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from share.contracts import STOCK_SELECTION_QUALITY_SCHEMA_VERSION
+from share.contracts.model_version_contracts import STOCK_SELECTION_QUALITY_SCHEMA_VERSION
 from share.contracts.stock_selection_quality_contracts import (
     CandidatePoolStats,
     DecileSpreadSummary,

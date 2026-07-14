@@ -8,10 +8,10 @@ from __future__ import annotations
 
 from typing import get_type_hints
 
+from zcore.rules.governance.service_base import _ConfigManagerLike
 from zservices.governance.adapters.unified_data_downloader_adapter import (
     UnifiedDataDownloaderAdapter,
 )
-from zservices.governance.service_base import _ConfigManagerLike
 
 
 class _ConfigManager:

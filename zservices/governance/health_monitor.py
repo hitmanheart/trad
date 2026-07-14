@@ -13,10 +13,10 @@ from threading import Event, Lock, Thread
 from typing import TypedDict
 
 from config.unified_config_v2 import config_manager as unified_config_manager
+from share.types import ServiceHealthStatus
 from share.types.performance_types import HealthCheckStrategy, RecoveryAction
 from zinfra.base.audit import AuditAction, AuditLevel, audit_logger, generate_trace_id
 from zinfra.logging import get_logger
-from zservices.governance.service_base import ServiceHealthStatus
 
 # 健康监控属于 zservices 治理域，依赖同域的 ServiceGovernanceFactory 实现。
 from zservices.governance.service_factory import ServiceGovernanceFactory

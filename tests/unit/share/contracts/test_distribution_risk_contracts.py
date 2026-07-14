@@ -10,16 +10,16 @@ from __future__ import annotations
 
 from typing import Any, cast
 
-from share.contracts import (
-    DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION,
-    DISTRIBUTION_RISK_FACT_SCHEMA_VERSION,
-)
 from share.contracts.distribution_risk_contracts import (
     DISTRIBUTION_RISK_OBSERVATION_FEATURE_COLUMNS,
     DistributionPlanAdjustment,
     DistributionRiskFact,
     DistributionRiskFactDict,
     DistributionRiskSourceDatesDict,
+)
+from share.contracts.model_version_contracts import (
+    DISTRIBUTION_PLAN_ADJUSTMENT_SCHEMA_VERSION,
+    DISTRIBUTION_RISK_FACT_SCHEMA_VERSION,
 )
 
 

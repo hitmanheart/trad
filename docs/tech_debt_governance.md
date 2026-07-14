@@ -26,6 +26,8 @@
 ## 当前治理规则
 
 - adapter 是常见架构命名，不能一概视为技术债。
+- `track_debt_code.py` 只输出技术债候选，不得把关键词计数、bucket hint 或扫描趋势解释为已确认技术债、清债完成率或发布门禁。
+- 旧 `docs/legacy_code_progress.json` 伪进度输出已退役；关键词候选只允许写入 `runtime_data/legacy_keyword_scan_last.json` 等运行态只读事实。
 - legacy / shim / compat 候选必须先确认消费者、替代入口、测试覆盖和回滚方式；不能只按文件名删除。
 - 清债优先级：删除无消费者迁移入口 > 收口 canonical 消费者 > 补防回流护栏 > 压缩文档入口。
 - 只读治理不得改 schema、正式调度入口、模型产物、latest/history/manifest、资金、订单、仓位、risk_hard_limits。
@@ -14728,6 +14730,12 @@
 - `DataValidationFramework` 降为存储完整性兼容层：目录扫描实际 CSV 文件并报告空文件/不可读文件，不再把 OHLC 列假定应用于所有数据类型；Pandera 仍是 DataFrame 语义契约唯一来源。
 - 无运行期消费者的 `trad_data.DataQualityStandards` 与对应 share-capital readout 类型已删除，避免维护平行规则真值。
 - 覆盖测试锁定五类正式消费数据必须保有 Pandera schema；本批不触发下载、不写 runtime_data、数据库、缓存、模型产物或交易状态。
+
+### ServiceGovernanceBase 收口（2026-07-14，北京时间）
+
+- `zservices.governance.service_base.ServiceGovernanceBase` 为与 zcore 同名、审计语义分叉的重复实现；其 factory、adapter、监控消费者已迁移到 `zcore.rules.governance.service_base.ServiceGovernanceBase` 后删除。
+- 统一基类通过 DI 解析 `IAuditService` 并保留既有测试降级行为；不改 adapter 的业务委托、数据下载、调度、模型或交易语义。
+- `tests/unit/test_imports.py` 锁定重复文件不回流；Docker/app 覆盖 service factory、adapter、health monitor 与 zcore 基类测试。
 
 ## 历史归档索引
 
