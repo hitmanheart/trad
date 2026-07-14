@@ -405,6 +405,7 @@
 - 项目级契约/SSOT 索引：`docs/architecture/PROJECT_CONTRACTS.md`
 - 核心治理母文档：
   - 配置 / 密钥 / 交易计划配置：`docs/architecture/CONFIG_GOVERNANCE.md`、`docs/architecture/SECRET_GOVERNANCE.md`、`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
+  - DI 生命周期 / 工厂 / 服务定位器治理：`docs/architecture/DI_GOVERNANCE.md`
   - 数据存储 / 元数据 / 缺口治理：`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`
   - 质量门禁 / 公平竞争：`docs/quality/quality_gates.md`、`docs/quality/fair_competition_team_arbitration.md`
 - AutoGen 历史退役边界 / 清理标准：`docs/architecture/PROJECT_CONTRACTS.md` 的"历史 AutoGen champions/evidence lane：已从当前正式主链删除"；README 只保留入口提醒，不得再把 AutoGen 当当前正式主链能力。
