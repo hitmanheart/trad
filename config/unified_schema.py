@@ -39,7 +39,7 @@ class RedisConfig:
 @dataclass
 class StrategyConfig:
     available: list[str] = field(default_factory=list)
-    default: str = "trader_opportunistic"
+    default: str = "MACD"
     config_dir: str = "config/strategies"
 
 

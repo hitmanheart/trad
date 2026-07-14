@@ -4,10 +4,12 @@
 import os
 import tempfile
 import unittest
+from typing import cast
 from unittest.mock import Mock, patch
 
 from zcore.rules.governance.service_base import ServiceGovernanceBase
 from zservices.visualization import visualization_service as visualization_service_module
+from zservices.visualization.visualization_manager_factory import VisualizationManagerFactory
 from zservices.visualization.visualization_service import VisualizationService
 
 
@@ -52,6 +54,17 @@ class TestVisualizationService(unittest.TestCase):
         # Verify configuration loading
         self.mock_config_manager.get_config.assert_called()
         self.assertTrue(service.is_initialized)
+
+    def test_manager_factory_forwards_explicit_audit_service(self):
+        audit_service = Mock()
+        audit_service.generate_trace_id.return_value = "visualization-trace-id"
+        factory = VisualizationManagerFactory(audit_service=audit_service)
+
+        manager = factory._create_instance()
+        service = manager.get_visualization_service()
+
+        self.assertIsNotNone(service)
+        self.assertIs(cast(VisualizationService, service)._audit_service, audit_service)
 
     def test_load_config(self):
         """Test configuration loading."""

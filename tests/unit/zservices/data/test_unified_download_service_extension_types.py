@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 import pytest
 
 from share.types import DataType
@@ -13,8 +15,12 @@ from zservices.data.core.download_types import DownloadStatus
 from zservices.data.unified_download_service import UnifiedDataDownloadService
 
 
+def _build_service(**kwargs: object) -> UnifiedDataDownloadService:
+    return UnifiedDataDownloadService(gap_analysis_service=Mock(), **kwargs)
+
+
 def test_task_management_and_progress_extensions_delegate_to_typed_extensions() -> None:
-    service = UnifiedDataDownloadService(
+    service = _build_service(
         enable_task_management=True,
         enable_progress_tracking=True,
     )
@@ -43,7 +49,7 @@ def test_task_management_and_progress_extensions_delegate_to_typed_extensions() 
 
 @pytest.mark.asyncio
 async def test_async_extension_empty_symbol_request_stays_inside_facade_boundary() -> None:
-    service = UnifiedDataDownloadService(enable_async=True)
+    service = _build_service(enable_async=True)
 
     result = await service.async_download(
         data_type=DataType.STOCK,
@@ -60,14 +66,14 @@ async def test_async_extension_empty_symbol_request_stays_inside_facade_boundary
 
 
 def test_missing_extension_raises_clear_runtime_error() -> None:
-    service = UnifiedDataDownloadService()
+    service = _build_service()
 
     with pytest.raises(RuntimeError, match="Extension 'task_management' not enabled"):
         service.get_task_status("missing")
 
 
 def test_extension_introspection_remains_string_based_public_api() -> None:
-    service = UnifiedDataDownloadService(
+    service = _build_service(
         enable_task_management=True,
         enable_progress_tracking=True,
     )

@@ -663,6 +663,7 @@ def generate_trading_plan_for_date(
     prefer_governed_output: bool = False,
     policy_config_override: JsonDict | None = None,
     policy_config_override_source: str | None = None,
+    market_env_judge: object | None = None,
 ) -> None:
     """生成/更新指定日期的交易计划文件。
 
@@ -673,7 +674,9 @@ def generate_trading_plan_for_date(
       - trading_plan: 可执行订单输出（SignalConverter long-only + 一手规则），至少包含 {orders, total_value, status}
     """
     import zservices.trading.trading_plan_generation_service as svc
-    runtime = svc.build_default_trading_plan_generation_runtime()
+    runtime = svc.build_default_trading_plan_generation_runtime(
+        market_env_judge=market_env_judge,
+    )
     helpers = _resolve_generation_runtime_helpers(runtime)
     TradingPlanGenerationConfig = helpers.config_cls
     TeamDecisionCoordinator = helpers.coordinator_cls

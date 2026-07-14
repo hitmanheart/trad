@@ -350,7 +350,7 @@ class DataUpdateSchedulerSelectionMixin:
         trace_id: str,
     ) -> None:
         try:
-            from zservices.trading.trade_gate_service import TradeGateService
+            from zservices.trading.trade_gate_service import get_trade_gate_service_factory
 
             workflow_id_str = str(workflow_id or "daily_workflow")
             gate_paths = _build_trade_gate_post_signal_paths(
@@ -393,7 +393,7 @@ class DataUpdateSchedulerSelectionMixin:
                     "governed_output_path": str(governed_output_path),
                 }
 
-            service = TradeGateService(gate_version_id="gate_v1_preview")
+            service = get_trade_gate_service_factory().create(gate_version_id="gate_v1_preview")
             decision = service.decide(
                 as_of_date=str(as_of_date),
                 trader_type=str(task.metadata.get("primary_trader_type") or "default"),

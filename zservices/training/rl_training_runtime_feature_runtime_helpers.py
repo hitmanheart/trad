@@ -130,6 +130,7 @@ def _initialize_market_env_feature_runtime(
     *,
     meta: JsonDict,
     observation_profile_diag: Mapping[str, object],
+    market_env_judge: object | None = None,
 ) -> tuple[
     bool,
     bool,
@@ -174,13 +175,10 @@ def _initialize_market_env_feature_runtime(
     if enable_market_env_features:
         try:
             from zinfra.persistence.unified_data_manager import get_local_unified_data_manager
-            from zservices.market_env.market_env_judge_service import (
-                MarketEnvJudgeService,
-                ServiceConfig,
-            )
-
             market_env_data_manager = get_local_unified_data_manager()
-            market_env_service = MarketEnvJudgeService(config=ServiceConfig())
+            if market_env_judge is None:
+                raise RuntimeError("market_env_judge_not_injected")
+            market_env_service = market_env_judge
         except _RL_RUNTIME_FEATURE_DIAGNOSTIC_EXCEPTIONS as exc:
             enable_market_env_features = False
             enable_market_env_probe_features = False

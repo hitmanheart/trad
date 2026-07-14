@@ -39,17 +39,24 @@ class ServiceBootstrap:
         # 跨层装配（组合根）：zinfra 不直接依赖 zservices/zcore
         try:
             from bootstrap_app_services import (
+                register_di_lifecycle_services,
                 register_indicator_calculator,
                 register_market_env_judge,
                 register_zservices_adapters,
             )
 
+            register_di_lifecycle_services(self.container)
             register_zservices_adapters(self.container)
             register_indicator_calculator(self.container, None)
             register_market_env_judge(self.container)
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
-            # 启动期保持兼容：跨层服务不可用时不在此处中断
-            pass
+            import logging
+
+            logging.getLogger(__name__).error(
+                "跨层组合根服务注册失败，拒绝以占位符继续初始化",
+                exc_info=True,
+            )
+            raise
 
     def register_migrated_services(self) -> None:
         """Register migrated services without running full bootstrap."""
@@ -208,7 +215,6 @@ class ServiceBootstrap:
             from share.interfaces import (
                 IAuditService,
                 ICommandBus,
-                IGapAnalysisService,
                 IIndicatorCalculator,
                 IModelArtifactStore,
                 IModelEvaluator,
@@ -225,12 +231,8 @@ class ServiceBootstrap:
                 allow_override=True,
             )
 
-            # 注册缺口分析服务接口（占位符，由zservices层提供实现）
-            self.container.register(
-                IGapAnalysisService,
-                lambda: None,  # 占位符实现，由zservices层提供
-                allow_override=True,
-            )
+            # IGapAnalysisService 只能由跨层组合根注册真实 singleton；
+            # 此处不得写入 None 占位符以免遮蔽应用服务生命周期。
 
             # 注册指标计算器接口（占位符，由zservices层提供实现）
             try:

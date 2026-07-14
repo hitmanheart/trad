@@ -154,10 +154,10 @@ class _DummyStatusMgr:
 
 
 def test_stock_price_handler_records_gap_repair_diagnostics(monkeypatch: pytest.MonkeyPatch):
-    # Patch the web service class that the handler imports at runtime.
+    # Patch the explicit scheduler provider rather than a concrete constructor.
     monkeypatch.setattr(
-        "zservices.data.data_download_web_service.DataDownloadWebService",
-        _DummyWebSvc,
+        "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin._get_data_download_web_service",
+        lambda: _DummyWebSvc(),
     )
     monkeypatch.setattr(
         "zservices.data.download_status_manager.DownloadStatusManager",
@@ -191,8 +191,8 @@ def test_stock_price_handler_records_gap_repair_diagnostics(monkeypatch: pytest.
 
 def test_stock_price_handler_detect_only_when_disabled(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
-        "zservices.data.data_download_web_service.DataDownloadWebService",
-        _DummyWebSvc,
+        "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin._get_data_download_web_service",
+        lambda: _DummyWebSvc(),
     )
     monkeypatch.setattr(
         "zservices.data.download_status_manager.DownloadStatusManager",

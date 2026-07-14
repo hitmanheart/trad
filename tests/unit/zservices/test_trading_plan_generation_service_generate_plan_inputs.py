@@ -541,6 +541,12 @@ def test_build_executable_orders_diagnostic_falls_back_on_bad_exec_diag() -> Non
 
 def test_facade_facts_helpers_keep_json_like_contracts() -> None:
     from zservices.trading import trading_plan_generation_service as svc
+    from zservices.trading.trade_gate_service import (
+        TradeGateServiceFactory,
+        configure_trade_gate_service_factory,
+    )
+
+    configure_trade_gate_service_factory(TradeGateServiceFactory())
 
     alloc, alloc_diag = svc.redistribute_target_positions(
         weights_by_symbol={"000001.SZ": 0.8, "000002.SZ": 0.2},

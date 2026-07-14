@@ -20,12 +20,12 @@ from dataclasses import dataclass
 from share.utils.json_mapping import as_json_dict as _json_dict
 from datetime import datetime, timedelta
 from share.utils.json_mapping import as_json_dict as _json_dict
-from functools import cache
 from share.utils.json_mapping import as_json_dict as _json_dict
 from json import JSONDecodeError
 from share.utils.json_mapping import as_json_dict as _json_dict
 from pathlib import Path
 from share.utils.json_mapping import as_json_dict as _json_dict
+from threading import RLock
 from typing import Protocol, cast
 
 try:
@@ -67,6 +67,9 @@ from share.utils.json_mapping import as_json_dict as _json_dict
 from zservices.data.unified_data_status_service import UnifiedDataStatusService
 
 logger = get_logger(__name__)
+
+_WEB_SERVICE_LOCK = RLock()
+_configured_web_service_provider: "Callable[[], DataDownloadWebService] | None" = None
 
 _FALLBACK_COUNTERS: dict[str, int] = {}
 DOWNLOAD_STATUS_REPORT_EXCEPTIONS = (
@@ -436,7 +439,7 @@ class DataDownloadWebService:
         data_types: list[DataType | str] | None = None,
     ) -> JsonRows:
         """为页面层提供 unified metadata 只读状态摘要；不触发下载。"""
-        status_service = UnifiedDataStatusService()
+        status_service = UnifiedDataStatusService(gap_analysis_service=None)
         status_service.metadata_manager = self.metadata_manager
         return status_service.get_metadata_status_summary(data_types=data_types)
 
@@ -2042,8 +2045,9 @@ class DataDownloadWebService:
 
         # Step-2: attempt repairs via the core downloader.
         from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+        from zservices.data.gap_analysis_service import get_gap_analysis_service
 
-        core = UnifiedDataDownloadCore()
+        core = UnifiedDataDownloadCore(gap_analysis_service=get_gap_analysis_service())
         for key, d in planned2:
             dt = key_to_dt.get(key)
             if dt is None:
@@ -2329,11 +2333,29 @@ class DataDownloadWebService:
             }
 
 
-@cache
-def get_web_service() -> DataDownloadWebService:
-    """获取全局WEB服务实例
+def configure_web_service(provider: Callable[[], DataDownloadWebService]) -> None:
+    """由组合根注入唯一的 DataDownloadWebService provider。"""
+    global _configured_web_service_provider
 
-    Returns:
-        DataDownloadWebService实例
-    """
-    return DataDownloadWebService()
+    with _WEB_SERVICE_LOCK:
+        _configured_web_service_provider = provider
+
+
+def clear_configured_web_service_for_tests() -> None:
+    """仅供测试隔离组合根注入的下载 Web facade。"""
+    global _configured_web_service_provider
+
+    with _WEB_SERVICE_LOCK:
+        _configured_web_service_provider = None
+
+
+def get_web_service() -> DataDownloadWebService:
+    """返回组合根配置的下载 Web singleton，不在模块内构造或缓存。"""
+    with _WEB_SERVICE_LOCK:
+        provider = _configured_web_service_provider
+    if provider is not None:
+        return provider()
+    raise RuntimeError(
+        "DataDownloadWebService 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )

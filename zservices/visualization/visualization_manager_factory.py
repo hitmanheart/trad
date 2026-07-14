@@ -8,8 +8,7 @@ from collections.abc import Callable, Mapping
 from threading import RLock
 from typing import TYPE_CHECKING, Protocol, cast
 
-from zinfra.di.bootstrap import get_container
-from zinfra.di.container import LifecycleScope
+from zcore.rules.governance.service_base import _AuditServiceLike
 
 if TYPE_CHECKING:
     from zinfra.base.factory_base import SingletonFactory
@@ -52,9 +51,12 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
         self,
         config: Mapping[str, object] | None = None,
         logger: logging.Logger | None = None,
+        *,
+        audit_service: _AuditServiceLike | None = None,
     ) -> None:
         super().__init__(name=self.__class__.__name__, config=dict(config or {}), logger=logger)
         self.logger = self._logger
+        self._audit_service = audit_service
 
         from .visualization_manager import VisualizationManager
 
@@ -159,7 +161,15 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
             manager = manager_ctor(
                 config=config,
                 config_manager=config_manager,
-                **{k: v for k, v in kwargs.items() if k not in ["config", "config_manager"]},
+                audit_service=cast(
+                    _AuditServiceLike | None,
+                    kwargs.get("audit_service", self._audit_service),
+                ),
+                **{
+                    k: v
+                    for k, v in kwargs.items()
+                    if k not in ["config", "config_manager", "audit_service"]
+                },
             )
 
             self._logger.info(
@@ -309,48 +319,38 @@ class VisualizationManagerFactory(SingletonFactory["VisualizationManager"]):
 
 
 _visualization_manager_factory_lock = RLock()
-_VISUALIZATION_MANAGER_FACTORY_KEY = "zservices.visualization.VisualizationManagerFactory"
+VISUALIZATION_MANAGER_FACTORY_KEY = "zservices.visualization.VisualizationManagerFactory"
+_configured_visualization_manager_factory: VisualizationManagerFactory | None = None
 
 
-def _register_visualization_manager_factory() -> None:
-    get_container().register_factory(
-        _VISUALIZATION_MANAGER_FACTORY_KEY,
-        lambda _container: VisualizationManagerFactory(),
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
+def configure_visualization_manager_factory(factory: VisualizationManagerFactory) -> None:
+    """由组合根配置 Container 所有的 presentation factory compatibility facade。"""
+    global _configured_visualization_manager_factory
+
+    with _visualization_manager_factory_lock:
+        _configured_visualization_manager_factory = factory
 
 
 # 便捷函数
 def get_visualization_manager_factory() -> "VisualizationManagerFactory":
-    """获取模块默认可视化管理器工厂实例
-
-    Returns:
-        可视化管理器工厂实例
-
-    """
-    container = get_container()
-
-    if not container.is_registered(_VISUALIZATION_MANAGER_FACTORY_KEY):
-        with _visualization_manager_factory_lock:
-            if not container.is_registered(_VISUALIZATION_MANAGER_FACTORY_KEY):
-                _register_visualization_manager_factory()
-    return cast(VisualizationManagerFactory, container.resolve(_VISUALIZATION_MANAGER_FACTORY_KEY))
+    """返回由组合根配置的 presentation factory，不访问 Container。"""
+    with _visualization_manager_factory_lock:
+        if _configured_visualization_manager_factory is not None:
+            return _configured_visualization_manager_factory
+    raise RuntimeError(
+        "VisualizationManagerFactory 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )
 
 
 def reset_visualization_manager_factory_for_tests() -> None:
-    """重置模块默认工厂，仅供测试隔离使用。"""
-    container = get_container()
+    """重置 compatibility facade，仅供测试隔离使用。"""
+    global _configured_visualization_manager_factory
 
     with _visualization_manager_factory_lock:
-        existing = (
-            container.try_resolve(_VISUALIZATION_MANAGER_FACTORY_KEY)
-            if container.is_registered(_VISUALIZATION_MANAGER_FACTORY_KEY)
-            else None
-        )
-        if isinstance(existing, VisualizationManagerFactory):
-            existing.reset_manager()
-        _register_visualization_manager_factory()
+        if _configured_visualization_manager_factory is not None:
+            _configured_visualization_manager_factory.reset_manager()
+        _configured_visualization_manager_factory = VisualizationManagerFactory()
 
 
 def get_visualization_manager(

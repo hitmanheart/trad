@@ -8,9 +8,8 @@ import threading
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Protocol, cast
 
+from zcore.rules.governance.service_base import _AuditServiceLike
 from zinfra.base.factory_base import SingletonFactory
-from zinfra.di.bootstrap import get_container
-from zinfra.di.container import LifecycleScope
 
 if TYPE_CHECKING:
     from config.unified_config_v2 import UnifiedConfigManagerV2
@@ -50,13 +49,18 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
     - 服务生命周期管理
     """
 
-    def __init__(self) -> None:
+    _audit_service: _AuditServiceLike | None
+
+    def __init__(self, *, audit_service: _AuditServiceLike | None = None) -> None:
         """初始化可视化服务工厂
 
         设置工厂名称和默认配置
         """
         # 单例：避免重复初始化覆盖状态
         if getattr(self, "_factory_initialized", False):
+            existing_audit_service = getattr(self, "_audit_service", None)
+            if audit_service is not None and existing_audit_service is None:
+                self._audit_service = cast(_AuditServiceLike | None, audit_service)
             return
         super().__init__(name="VisualizationServiceFactory")
         self.factory_name = "visualization_service_factory"
@@ -64,6 +68,7 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
         # unit tests 兼容别名
         self._service: _VisualizationServiceLike | None = None
         self._service_lock = threading.Lock()
+        self._audit_service = audit_service
         self._factory_initialized = True
 
     def get_or_create_service(
@@ -192,10 +197,12 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
             merged_config = self._merge_config(config)
 
             # 创建服务实例
+            service_kwargs = dict(kwargs)
+            service_kwargs.setdefault("audit_service", self._audit_service)
             service = VisualizationService(
                 config=merged_config,
                 config_manager=cast("UnifiedConfigManagerV2 | None", config_manager),
-                **kwargs,
+                **service_kwargs,
             )
 
             # 初始化服务
@@ -325,44 +332,35 @@ class VisualizationServiceFactory(SingletonFactory[_VisualizationServiceLike]):
 
 
 _visualization_service_factory_lock = threading.Lock()
-_VISUALIZATION_SERVICE_FACTORY_KEY = "zservices.visualization.VisualizationServiceFactory"
+VISUALIZATION_SERVICE_FACTORY_KEY = "zservices.visualization.VisualizationServiceFactory"
+_configured_visualization_service_factory: VisualizationServiceFactory | None = None
 
 
-def _register_visualization_service_factory() -> None:
-    get_container().register_factory(
-        _VISUALIZATION_SERVICE_FACTORY_KEY,
-        lambda _container: VisualizationServiceFactory(),
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
+def configure_visualization_service_factory(factory: VisualizationServiceFactory) -> None:
+    """由组合根配置 Container 所有的 presentation factory compatibility facade。"""
+    global _configured_visualization_service_factory
+
+    with _visualization_service_factory_lock:
+        _configured_visualization_service_factory = factory
 
 
 # 便捷函数
 def get_visualization_service_factory() -> VisualizationServiceFactory:
-    """获取模块默认可视化服务工厂实例
-
-    Returns:
-        可视化服务工厂实例
-    """
-    container = get_container()
-
-    if not container.is_registered(_VISUALIZATION_SERVICE_FACTORY_KEY):
-        with _visualization_service_factory_lock:
-            if not container.is_registered(_VISUALIZATION_SERVICE_FACTORY_KEY):
-                _register_visualization_service_factory()
-    return cast(VisualizationServiceFactory, container.resolve(_VISUALIZATION_SERVICE_FACTORY_KEY))
+    """返回由组合根配置的 presentation factory，不访问 Container。"""
+    with _visualization_service_factory_lock:
+        if _configured_visualization_service_factory is not None:
+            return _configured_visualization_service_factory
+    raise RuntimeError(
+        "VisualizationServiceFactory 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )
 
 
 def reset_visualization_service_factory_for_tests() -> None:
-    """重置模块默认工厂，仅供测试隔离使用。"""
-    container = get_container()
+    """重置 compatibility facade，仅供测试隔离使用。"""
+    global _configured_visualization_service_factory
 
     with _visualization_service_factory_lock:
-        existing = (
-            container.try_resolve(_VISUALIZATION_SERVICE_FACTORY_KEY)
-            if container.is_registered(_VISUALIZATION_SERVICE_FACTORY_KEY)
-            else None
-        )
-        if isinstance(existing, VisualizationServiceFactory):
-            existing.cleanup()
-        _register_visualization_service_factory()
+        if _configured_visualization_service_factory is not None:
+            _configured_visualization_service_factory.cleanup()
+        _configured_visualization_service_factory = VisualizationServiceFactory()

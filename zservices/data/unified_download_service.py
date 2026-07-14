@@ -21,6 +21,7 @@ from zservices.data.core import (
 
 if TYPE_CHECKING:
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+    from zservices.data.gap_analysis_service import GapAnalysisService
     from zservices.data.extensions import (
         AsyncDownloadExtension,
         AsyncDownloadResult,
@@ -86,6 +87,7 @@ class UnifiedDataDownloadService:
         enable_async: bool = False,
         enable_progress_tracking: bool = False,
         breakpoint_backend: str = "file",  # "file" | "mongodb"
+        gap_analysis_service: "GapAnalysisService | None" = None,
     ) -> None:
         """初始化服务
 
@@ -100,7 +102,14 @@ class UnifiedDataDownloadService:
         self.logger = get_logger(__name__)
 
         # 1. 初始化核心 (始终启用)
-        self.core = UnifiedDataDownloadCore(name=config_manager)
+        if gap_analysis_service is None:
+            from zservices.data.gap_analysis_service import get_gap_analysis_service
+
+            gap_analysis_service = get_gap_analysis_service()
+        self.core = UnifiedDataDownloadCore(
+            name=config_manager,
+            gap_analysis_service=gap_analysis_service,
+        )
         self.core.initialize()  # ⚠️ 关键修复：必须显式调用initialize()才能初始化核心组件
 
         # 2. 初始化扩展 (可选)

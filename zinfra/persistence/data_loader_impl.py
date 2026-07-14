@@ -5,7 +5,7 @@
 import logging
 from collections.abc import Mapping
 from datetime import datetime
-from typing import TYPE_CHECKING, Protocol, TypeGuard
+from typing import TYPE_CHECKING, Protocol
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -17,14 +17,6 @@ else:
 
 from trad_data.loader.data_loader import DataLoader
 
-if TYPE_CHECKING:
-    from share.interfaces.i_cache_manager import ICacheManager
-else:
-    try:
-        from share.interfaces.i_cache_manager import ICacheManager
-    except ImportError:
-        ICacheManager = None
-
 JsonDict = dict[str, object]
 
 
@@ -32,10 +24,6 @@ class _CacheManagerRuntime(Protocol):
     def clear(self, pattern: str | None = None) -> int: ...
 
     def get_stats(self) -> Mapping[str, object]: ...
-
-
-def _is_cache_manager_runtime(value: object) -> TypeGuard[_CacheManagerRuntime]:
-    return callable(getattr(value, "clear", None)) and callable(getattr(value, "get_stats", None))
 
 
 class DataLoaderImpl:
@@ -69,18 +57,6 @@ class DataLoaderImpl:
 
         # 设置缓存管理器
         self._cache_manager: _CacheManagerRuntime | None = cache_manager
-        if self._cache_manager is None:
-            try:
-                if ICacheManager is not None:
-                    from zinfra.di.bootstrap import get_container
-
-                    resolved = get_container().try_resolve(ICacheManager)
-                    if _is_cache_manager_runtime(resolved):
-                        self._cache_manager = resolved
-                else:
-                    self._cache_manager = None
-            except (ImportError, AttributeError, TypeError):
-                self._cache_manager = None
 
         # 设置验证服务提供者
         self._validation_provider = validation_provider

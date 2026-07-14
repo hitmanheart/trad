@@ -7,6 +7,7 @@ from typing import Any, Protocol, cast
 from unittest.mock import Mock, patch
 
 import pandas as pd
+import pytest
 
 from share.interfaces import IIndicatorCalculator, IMarketEnvJudge
 from zinfra.di.container import Container
@@ -82,6 +83,35 @@ def test_register_all_services_invokes_market_env_composition_root() -> None:
     register_adapters.assert_called_once_with(container)
     register_calculator.assert_called_once_with(container, None)
     register_market_env.assert_called_once_with(container)
+
+
+def test_register_all_services_propagates_composition_root_failure() -> None:
+    """组合根失败不能遗留 None 占位并伪装为成功初始化。"""
+    container = Mock()
+    bootstrap = ServiceBootstrap(container)
+
+    with (
+        patch.object(bootstrap, "_register_config_services"),
+        patch.object(bootstrap, "_register_cache_services"),
+        patch.object(bootstrap, "_register_data_services"),
+        patch.object(bootstrap, "_register_business_services"),
+        patch.object(bootstrap, "_register_system_services"),
+        patch.object(bootstrap, "_register_ui_services"),
+        patch.object(bootstrap, "_register_migrated_services"),
+        patch.object(bootstrap, "_register_enhanced_training_services"),
+        patch.object(bootstrap, "_register_evolution_visualization_services"),
+        patch.object(bootstrap, "_register_visualization_services"),
+        patch.object(bootstrap, "_register_market_env_services"),
+        patch("bootstrap_app_services.register_di_lifecycle_services"),
+        patch(
+            "bootstrap_app_services.register_zservices_adapters",
+            side_effect=RuntimeError("composition-root-probe"),
+        ),
+        patch("bootstrap_app_services.register_indicator_calculator"),
+        patch("bootstrap_app_services.register_market_env_judge"),
+    ):
+        with pytest.raises(RuntimeError, match="composition-root-probe"):
+            bootstrap.register_all_services()
 
 
 def test_business_services_no_longer_repeat_data_placeholder_registrations() -> None:

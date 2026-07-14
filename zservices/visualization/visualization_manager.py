@@ -15,6 +15,7 @@ import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Protocol, cast
 
+from zcore.rules.governance.service_base import _AuditServiceLike
 from zinfra.base.unified_base_manager import UnifiedManager
 from zinfra.logging import get_logger
 
@@ -97,6 +98,7 @@ class VisualizationManager(UnifiedManager):
         config: Mapping[str, object] | None = None,
         config_manager: ConfigManagerProtocol | None = None,
         logger: logging.Logger | None = None,
+        audit_service: _AuditServiceLike | None = None,
         **kwargs: object,
     ) -> None:
         """初始化可视化管理器
@@ -127,6 +129,7 @@ class VisualizationManager(UnifiedManager):
         # 兼容：部分旧测试/调用方使用 _manager_name 字段
         self._manager_name = self.manager_name
         self._config_manager = config_manager
+        self._audit_service = audit_service
         self._service_components: dict[str, object] = {}
 
         self._visualization_service: _VisualizationServiceProtocol | None = None
@@ -313,6 +316,7 @@ class VisualizationManager(UnifiedManager):
                 config_manager=cast(
                     "UnifiedConfigManagerV2 | None", self._config_manager
                 ),  # 仅作为依赖显式传递，不塞给 BaseManager
+                audit_service=self._audit_service,
                 evolution_visualization_factory=self._evolution_visualization_factory,
             )
         except (RuntimeError, TypeError, ValueError, AttributeError) as e:

@@ -9,7 +9,6 @@ from . import ai_traders
 __all__ = [
     "BaseEnvTrader",
     "BaseTrader",
-    "ExplorerTrader",
     "ParameterOptimizer",
     "UnifiedTrainingEvaluator",
     "ai_traders",
@@ -19,7 +18,6 @@ _module_mapping = {
     "BaseEnvTrader": "ai_traders.ai_base_trader",
     "UnifiedTrainingEvaluator": "ai_traders.unified_training_evaluator",
     "BaseTrader": "base_trader",
-    "ExplorerTrader": "ai_traders.trader_explorer",
     "ParameterOptimizer": "evolutionary_optimizer",
 }
 

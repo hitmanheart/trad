@@ -116,7 +116,7 @@ def test_build_fundamental_runtime_metadata_marks_runtime_auto_init_disabled_sou
 
 
 def test_trading_env_sector_feature_names_exclude_weak_moneyflow_dims_in_formal_mainline() -> None:
-    from strategies.ai_traders.trader_stable import build_trading_env_feature_names
+    from strategies.ai_traders.trader_stable_observation import build_trading_env_feature_names
 
     feature_names = build_trading_env_feature_names(enable_sector_features=True)
 
@@ -130,7 +130,7 @@ def test_trading_env_sector_feature_names_exclude_weak_moneyflow_dims_in_formal_
 
 def test_trading_env_d1_observation_contract_is_frozen() -> None:
     from share.contracts.market_env_contracts import D1_MARKET_ENV_AXIS_CANDIDATE_FEATURE_NAMES
-    from strategies.ai_traders.trader_stable import (
+    from strategies.ai_traders.trader_stable_observation import (
         D1_CYQ_FEATURE_NAMES,
         D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES,
         D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES,
@@ -283,7 +283,7 @@ def test_trading_env_d1_observation_contract_is_frozen() -> None:
 
 
 def test_trading_env_feature_contract_includes_stock_behavior_when_enabled() -> None:
-    from strategies.ai_traders.trader_stable import (
+    from strategies.ai_traders.trader_stable_observation import (
         D1_STOCK_BEHAVIOR_FEATURE_NAMES,
         build_trading_env_feature_set_id,
         build_trading_env_observation_contract,
@@ -312,7 +312,7 @@ def test_trading_env_feature_contract_includes_stock_behavior_when_enabled() -> 
 
 
 def test_trading_env_feature_contract_includes_distribution_risk_candidate_when_enabled() -> None:
-    from strategies.ai_traders.trader_stable import (
+    from strategies.ai_traders.trader_stable_observation import (
         D1_DISTRIBUTION_RISK_CANDIDATE_FEATURE_NAMES,
         build_trading_env_feature_set_id,
         build_trading_env_observation_contract,
@@ -350,7 +350,7 @@ def test_trading_env_feature_contract_includes_distribution_risk_candidate_when_
 
 def test_trading_env_feature_contract_uses_raw_env_facts_profile_when_enabled() -> None:
     from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_FEATURE_NAMES
-    from strategies.ai_traders.trader_stable import build_trading_env_feature_set_id, build_trading_env_observation_contract
+    from strategies.ai_traders.trader_stable_observation import build_trading_env_feature_set_id, build_trading_env_observation_contract
 
     contract = build_trading_env_observation_contract(
         enable_sector_features=True,
@@ -375,7 +375,7 @@ def test_trading_env_feature_contract_uses_raw_env_facts_profile_when_enabled() 
 
 def test_trading_env_feature_contract_uses_raw_env_facts_breadth_profile_when_enabled() -> None:
     from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES
-    from strategies.ai_traders.trader_stable import build_trading_env_feature_set_id, build_trading_env_observation_contract
+    from strategies.ai_traders.trader_stable_observation import build_trading_env_feature_set_id, build_trading_env_observation_contract
 
     contract = build_trading_env_observation_contract(
         enable_sector_features=True,
@@ -406,7 +406,7 @@ def test_trading_env_feature_contract_uses_raw_env_facts_breadth_profile_when_en
 
 def test_trading_env_feature_contract_uses_v10_2_sector_raw_no_state_profile_when_enabled() -> None:
     from share.contracts.market_env_contracts import D1_MARKET_ENV_RAW_FACTS_WITH_BREADTH_FEATURE_NAMES
-    from strategies.ai_traders.trader_stable import (
+    from strategies.ai_traders.trader_stable_observation import (
         D1_SECTOR_RAW_FACT_FEATURE_NAMES,
         build_trading_env_feature_set_id,
         build_trading_env_observation_contract,
@@ -539,7 +539,7 @@ def test_learning_fields_shadow_uses_v10_2_sector_raw_profile(monkeypatch, tmp_p
 
 
 def test_trading_env_feature_contract_includes_market12_probe_when_enabled() -> None:
-    from strategies.ai_traders.trader_stable import (
+    from strategies.ai_traders.trader_stable_observation import (
         D1_MARKET_ENV_PROBE_FEATURE_NAMES,
         build_trading_env_feature_set_id,
         build_trading_env_observation_contract,
@@ -567,7 +567,7 @@ def test_trading_env_feature_contract_includes_market12_probe_when_enabled() -> 
 
 
 def test_trading_env_feature_contract_includes_behavior_and_market12_probe_when_both_enabled() -> None:
-    from strategies.ai_traders.trader_stable import (
+    from strategies.ai_traders.trader_stable_observation import (
         D1_MARKET_ENV_PROBE_FEATURE_NAMES,
         D1_STOCK_BEHAVIOR_FEATURE_NAMES,
         build_trading_env_feature_set_id,

@@ -25,6 +25,7 @@ import weakref
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from typing import Protocol, TypedDict, cast
 
 import pandas as pd
@@ -800,9 +801,9 @@ def build_trade_gate_fact(
 ) -> JsonDict | None:
     """Emit trade gate facts (gate_v0 default; no behavior change)."""
     try:
-        from zservices.trading.trade_gate_service import TradeGateService
+        from zservices.trading.trade_gate_service import get_trade_gate_service_factory
 
-        gate = TradeGateService(gate_version_id="gate_v0")
+        gate = get_trade_gate_service_factory().create(gate_version_id="gate_v0")
         return gate.decide(
             as_of_date=str(as_of_date),
             trader_type=str(trader_type),
@@ -1329,6 +1330,7 @@ def try_get_market_env_evidence(
     as_of_date: str,
     index_symbol: str = "000001.SH",
     lookback_days: int = 120,
+    market_env_judge: object | None = None,
 ) -> JsonDict:
     """Thin wrapper: implementation moved to trading_plan_generation_service_modules/."""
     from zservices.trading.trading_plan_generation_service_modules import (
@@ -1336,7 +1338,12 @@ def try_get_market_env_evidence(
     )
 
     get_evidence = _m._try_get_market_env_evidence
-    return get_evidence(as_of_date=str(as_of_date), index_symbol=str(index_symbol), lookback_days=int(lookback_days))
+    return get_evidence(
+        as_of_date=str(as_of_date),
+        index_symbol=str(index_symbol),
+        lookback_days=int(lookback_days),
+        market_env_judge=market_env_judge,
+    )
 
 
 def load_active_market_env_daily_fact(
@@ -1530,7 +1537,7 @@ def load_team_offline_eval_verify_summary(
         trading_plan_generation_service_team_signals as _m,
     )
 
-    load_summary = _m._load_team_offline_eval_verify_summary
+    load_summary = _m.load_team_offline_eval_verify_summary
     result = load_summary(
         cfg=cfg,
         per_trader_diag=dict(per_trader_diag or {}),
@@ -1738,6 +1745,7 @@ def generate_trading_plan_for_date(
     prefer_governed_output: bool = False,
     policy_config_override: Mapping[str, object] | None = None,
     policy_config_override_source: str | None = None,
+    market_env_judge: object | None = None,
 ) -> None:
     """生成/更新指定日期的交易计划文件。
 
@@ -1759,6 +1767,7 @@ def generate_trading_plan_for_date(
         prefer_governed_output=bool(prefer_governed_output),
         policy_config_override=dict(policy_config_override) if isinstance(policy_config_override, Mapping) else None,
         policy_config_override_source=str(policy_config_override_source or "") if policy_config_override is not None else None,
+        market_env_judge=market_env_judge,
     )
 
 
@@ -1794,7 +1803,10 @@ class TeamDecisionCoordinator:
         )
 
 
-def build_default_trading_plan_generation_runtime() -> TradingPlanGenerationRuntime:
+def build_default_trading_plan_generation_runtime(
+    *,
+    market_env_judge: object | None = None,
+) -> TradingPlanGenerationRuntime:
     """按当前 facade 绑定构造默认 runtime，保留现有 monkeypatch 兼容性。"""
     return TradingPlanGenerationRuntime(
         config_cls=TradingPlanGenerationConfig,
@@ -1817,7 +1829,10 @@ def build_default_trading_plan_generation_runtime() -> TradingPlanGenerationRunt
         merge_cap_factor=merge_cap_factor,
         suggest_cap_factor_from_market_env_evidence=suggest_cap_factor_from_market_env_evidence,
         try_build_trading_plan_generation_config_from_ssot=try_build_trading_plan_generation_config_from_ssot,
-        try_get_market_env_evidence=try_get_market_env_evidence,
+        try_get_market_env_evidence=partial(
+            try_get_market_env_evidence,
+            market_env_judge=market_env_judge,
+        ),
         try_load_local_ohlcv=try_load_local_ohlcv,
         try_load_paper_active_trading_policy_override=try_load_paper_active_trading_policy_override,
     )

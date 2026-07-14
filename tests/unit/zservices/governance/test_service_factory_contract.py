@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import get_type_hints
 
 from zcore.rules.governance.service_base import ServiceGovernanceBase
@@ -17,6 +18,34 @@ from zservices.governance.service_factory import (
     reset_service_factory,
     resolve_service_factory,
 )
+
+
+class _AuditService:
+    def generate_trace_id(self) -> str:
+        return "factory-trace-id"
+
+    def log(
+        self,
+        stage: str,
+        event: str,
+        data: Mapping[str, object],
+        trace_id: str | None = None,
+        level: object | None = None,
+    ) -> str:
+        _ = stage, event, data, level
+        return trace_id or self.generate_trace_id()
+
+    def log_exception(
+        self,
+        stage: str,
+        exception: Exception,
+        operation: str,
+        module: str,
+        trace_id: str | None = None,
+        additional_data: Mapping[str, object] | None = None,
+    ) -> str:
+        _ = stage, exception, operation, module, additional_data
+        return trace_id or self.generate_trace_id()
 
 
 class _ConfigManager:
@@ -58,6 +87,18 @@ def test_service_factory_register_and_shutdown_preserves_behavior() -> None:
     factory.shutdown()
     assert getattr(service, "closed", False) is True
     assert factory.list_services() == []
+
+
+def test_service_factory_forwards_explicit_audit_dependency() -> None:
+    audit_service = _AuditService()
+    factory = ServiceGovernanceFactory(
+        config_manager=_ConfigManager(),
+        audit_service=audit_service,
+    )
+
+    service = factory.create_service(_Service, "audited_service")
+
+    assert service._audit_service is audit_service  # noqa: SLF001
 
 
 def test_resolve_service_factory_uses_explicit_factory() -> None:

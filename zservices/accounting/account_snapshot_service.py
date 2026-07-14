@@ -12,10 +12,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from threading import RLock
 from typing import SupportsFloat, SupportsIndex
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
@@ -27,6 +28,9 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 SeatLotsBySymbol = dict[str, dict[str, JsonRows]]
 SeatHoldingsBySymbol = dict[str, JsonRows]
+
+_ACCOUNT_SNAPSHOT_SERVICE_LOCK = RLock()
+_configured_account_snapshot_service_provider: Callable[[], AccountSnapshotService] | None = None
 
 
 def _event_sort_key(event: Mapping[str, object]) -> tuple[datetime, str]:
@@ -1477,4 +1481,33 @@ class AccountSnapshotService:
         return out
 
 
-__all__ = ["AccountSnapshotService", "AccountSnapshotPaths"]
+def configure_account_snapshot_service(provider: Callable[[], AccountSnapshotService]) -> None:
+    """由组合根配置默认账户 SSOT 的唯一 snapshot provider。"""
+    global _configured_account_snapshot_service_provider
+    with _ACCOUNT_SNAPSHOT_SERVICE_LOCK:
+        _configured_account_snapshot_service_provider = provider
+
+
+def clear_configured_account_snapshot_service_for_tests() -> None:
+    """仅供测试隔离默认账户 snapshot facade。"""
+    global _configured_account_snapshot_service_provider
+    with _ACCOUNT_SNAPSHOT_SERVICE_LOCK:
+        _configured_account_snapshot_service_provider = None
+
+
+def get_account_snapshot_service() -> AccountSnapshotService:
+    """返回组合根配置的默认账户 snapshot，不构造或缓存实例。"""
+    with _ACCOUNT_SNAPSHOT_SERVICE_LOCK:
+        provider = _configured_account_snapshot_service_provider
+    if provider is None:
+        raise RuntimeError("AccountSnapshotService 尚未由组合根配置")
+    return provider()
+
+
+__all__ = [
+    "AccountSnapshotService",
+    "AccountSnapshotPaths",
+    "configure_account_snapshot_service",
+    "clear_configured_account_snapshot_service_for_tests",
+    "get_account_snapshot_service",
+]

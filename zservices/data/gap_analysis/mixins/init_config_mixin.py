@@ -43,11 +43,19 @@ class GapAnalysisInitConfigMixin:
     # 为避免脑裂，保留该字段名但固定为 None，方便旧调用点快速暴露问题（fail-fast）。
     meta_factory: object | None
 
-    def __init__(self, name: str = "GapAnalysisService", config: JsonDict | None = None, **kwargs: object):
+    def __init__(
+        self,
+        name: str = "GapAnalysisService",
+        config: JsonDict | None = None,
+        data_baseline_service: DataBaselineServiceLike | None = None,
+        **kwargs: object,
+    ):
         """初始化缺口分析服务"""
         base_init = getattr(super(), "__init__", None)
         if callable(base_init):
             base_init(name=name, config=config)
+
+        self._data_baseline_service = data_baseline_service
 
         # 设置缺口门控与资源评估的基础默认值, 防止未初始化时调用
         self.gate_thresholds = _clone_default_gate_thresholds()

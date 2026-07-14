@@ -9,15 +9,17 @@ It avoids asserting legacy-only behaviors from the removed shim/legacy downloade
 from __future__ import annotations
 
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock
 
 from share.types import DataType
 from zservices.data.download_facade import DataDownloadFacade
+from zservices.data.unified_download_service import UnifiedDataDownloadService
 
 
 class TestDataDownloadFacadeContract(unittest.TestCase):
     def setUp(self) -> None:
-        self.facade = DataDownloadFacade()
+        self.service = Mock(spec=UnifiedDataDownloadService)
+        self.facade = DataDownloadFacade(service=self.service)
 
     def test_exposes_minimum_methods(self) -> None:
         self.assertTrue(callable(getattr(self.facade, "download_stock_data", None)))
@@ -40,16 +42,13 @@ class TestDataDownloadFacadeContract(unittest.TestCase):
         fake_gaps.estimated_volume_mb = 1.0
         fake_gaps.diagnosis = {"status": "ok"}
 
-        with patch(
-            "zservices.data.unified_download_service.UnifiedDataDownloadService.analyze_gaps"
-        ) as mock_analyze:
-            mock_analyze.return_value = fake_gaps
-            result = self.facade.download_stock_data(
-                symbols=["000001.SZ"],
-                use_full_market=False,
-                dry_run=True,
-                trace_id="t1",
-            )
+        self.service.analyze_gaps.return_value = fake_gaps
+        result = self.facade.download_stock_data(
+            symbols=["000001.SZ"],
+            use_full_market=False,
+            dry_run=True,
+            trace_id="t1",
+        )
 
         self.assertEqual(result["status"], "dry_run")
         self.assertIn("gaps", result)
@@ -74,16 +73,13 @@ class TestDataDownloadFacadeContract(unittest.TestCase):
         fake_gaps.diagnosis = {"status": "ok"}
         fake_gaps.trace_id = "t2"
 
-        with patch(
-            "zservices.data.unified_download_service.UnifiedDataDownloadService.analyze_gaps"
-        ) as mock_analyze:
-            mock_analyze.return_value = fake_gaps
-            result = self.facade.analyze_data_gaps(
-                data_type=DataType.STOCK,
-                symbols=["000001.SZ"],
-                use_full_market=False,
-                trace_id="t2",
-            )
+        self.service.analyze_gaps.return_value = fake_gaps
+        result = self.facade.analyze_data_gaps(
+            data_type=DataType.STOCK,
+            symbols=["000001.SZ"],
+            use_full_market=False,
+            trace_id="t2",
+        )
 
         self.assertEqual(result["total_symbols"], 1)
         self.assertEqual(result["total_gaps"], 1)

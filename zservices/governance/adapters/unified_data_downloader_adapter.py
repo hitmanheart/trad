@@ -16,6 +16,7 @@ from typing import TypedDict
 from share.types import DataType, ServiceHealthStatus
 from zcore.rules.governance.service_base import (
     ServiceGovernanceBase,
+    _AuditServiceLike,
     _ConfigManagerLike,
 )
 from zinfra.base.audit import generate_trace_id
@@ -58,13 +59,15 @@ class UnifiedDataDownloaderAdapter(ServiceGovernanceBase):
         self,
         service_name: str = "unified_data_downloader",
         config_manager: _ConfigManagerLike | None = None,
+        *,
+        audit_service: _AuditServiceLike | None = None,
     ) -> None:
         """初始化适配器
         Args:
             service_name: 服务名称
             config_manager: 配置管理器
         """
-        super().__init__(service_name, config_manager)
+        super().__init__(service_name, config_manager, audit_service=audit_service)
 
         # 延迟初始化 Facade（新下载管道入口）, 避免循环依赖
         self._facade: DataDownloadFacade | None = None

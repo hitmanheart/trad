@@ -88,6 +88,7 @@ class ServiceConfig:
     # 缓存配置
     enable_cache: bool = True
     cache_ttl_minutes: int = 30  # 缓存TTL（分钟）
+    auto_load_existing_model: bool = True
 
     # 回退策略配置
     enable_fallback: bool = True
@@ -131,8 +132,10 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
         self._is_model_loaded = False
         self._last_training_time: datetime | None = None
 
-        # 尝试加载已有模型
-        self._try_load_existing_model()
+        # 默认服务读取 formal active 模型；版本化 factory 创建的实例必须由调用方显式加载。
+        if self.config.auto_load_existing_model:
+            self._try_load_existing_model()
+
 
     # =========================================================================
     # 兼容接口（供旧分区器/测试使用）
@@ -847,3 +850,76 @@ class MarketEnvJudgeService(MarketEnvJudgeServiceHeavyMixin):
                 if not callable(value):
                     result[attr] = value
         return result
+
+
+class MarketEnvJudgeFactory:
+    """创建显式版本化的 MarketEnvJudge transient 实例。"""
+
+    def create_market_env_judge(
+        self,
+        config: Mapping[str, object] | None = None,
+        news_loader: object | None = None,
+        entity_extractor: object | None = None,
+        ) -> MarketEnvJudgeService:
+        """创建不共享模型、配置或预测缓存的服务实例。"""
+        values = config or {}
+        defaults = ServiceConfig()
+        feature_config = values.get("feature_config")
+        model_config = values.get("model_config")
+        feature_cache_config = values.get("feature_cache_config")
+        _ = news_loader, entity_extractor
+        return MarketEnvJudgeService(
+            config=ServiceConfig(
+                model_save_dir=str(values.get("model_save_dir", defaults.model_save_dir)),
+                model_version=str(values.get("model_version", defaults.model_version)),
+                auto_retrain_threshold=self._float_or_default(
+                    values.get("auto_retrain_threshold"), defaults.auto_retrain_threshold
+                ),
+                feature_config=(
+                    feature_config if isinstance(feature_config, FeatureConfig) else defaults.feature_config
+                ),
+                model_config=model_config if isinstance(model_config, ModelConfig) else defaults.model_config,
+                use_unified_features=self._bool_or_default(
+                    values.get("use_unified_features"), defaults.use_unified_features
+                ),
+                feature_cache_config=(
+                    feature_cache_config
+                    if isinstance(feature_cache_config, FeatureCacheConfig)
+                    else defaults.feature_cache_config
+                ),
+                model_feature_profile=str(
+                    values.get("model_feature_profile", defaults.model_feature_profile)
+                ),
+                enable_cache=self._bool_or_default(
+                    values.get("enable_cache"), defaults.enable_cache
+                ),
+                cache_ttl_minutes=self._int_or_default(
+                    values.get("cache_ttl_minutes"), defaults.cache_ttl_minutes
+                ),
+                auto_load_existing_model=False,
+                enable_fallback=self._bool_or_default(
+                    values.get("enable_fallback"), defaults.enable_fallback
+                ),
+                fallback_confidence_threshold=self._float_or_default(
+                    values.get("fallback_confidence_threshold"), defaults.fallback_confidence_threshold
+                ),
+                log_predictions=self._bool_or_default(
+                    values.get("log_predictions"), defaults.log_predictions
+                ),
+                log_features=self._bool_or_default(
+                    values.get("log_features"), defaults.log_features
+                ),
+            )
+        )
+
+    @staticmethod
+    def _bool_or_default(value: object, default: bool) -> bool:
+        return value if isinstance(value, bool) else default
+
+    @staticmethod
+    def _int_or_default(value: object, default: int) -> int:
+        return value if isinstance(value, int) and not isinstance(value, bool) else default
+
+    @staticmethod
+    def _float_or_default(value: object, default: float) -> float:
+        return float(value) if isinstance(value, int | float) else default

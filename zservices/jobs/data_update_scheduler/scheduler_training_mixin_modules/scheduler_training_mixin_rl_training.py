@@ -367,7 +367,7 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
       供后续治理/展示消费。
 
     元数据约定 (task.metadata):
-    - trader_type: Trader 类型字符串, 如 \"StableTrader\" (必填, 无则默认 StableTrader);
+    - trader_type: Trader 类型字符串, 如 \"stable\" (必填, 无则默认 stable);
     - window_days: 可选, 训练窗口天数, 若缺失则尝试从 training_schedule.json 中读取,
       再缺失时退回默认 90;
     - 其他字段: 透传到 RL runtime 的 extra_metadata 中, 如 workflow_id / trace_id 等。
@@ -388,7 +388,7 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
             merge_best_repeat_candidate_reports,
         )
 
-        trader_type = str(task.metadata.get("trader_type") or "StableTrader")
+        trader_type = str(task.metadata.get("trader_type") or "stable")
         window_days = _optional_int(task.metadata.get("window_days"))
 
         # 若未显式指定 window_days, 尝试从 training_schedule.json 中读取
@@ -445,6 +445,7 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
                 window_days=window_days,
                 trigger_source="data_update_scheduler.rl_training_task",
                 extra_metadata=repeat_meta,
+                market_env_judge=getattr(self, "market_env_judge", None),
             )
             best_repeat_candidate_reports = merge_best_repeat_candidate_reports(
                 current_best=best_repeat_candidate_reports,

@@ -10,7 +10,6 @@ import ast
 from collections import Counter
 from pathlib import Path
 
-
 _SCAN_ROOTS = (
     Path("bootstrap_app_services.py"),
     Path("web_ui.py"),
@@ -41,9 +40,131 @@ _CATEGORY_REASONS = {
     "long_lived_candidate": "应用服务候选，后续必须迁移到显式注入或版本化 provider。",
 }
 
-# Filled from the first no-write inventory run; changes require DI_GOVERNANCE.md 同步说明。
-_EXPECTED_LOCATOR_CALLS: Counter[str] = Counter()
-_EXPECTED_SERVICE_CALL_CATEGORIES: Counter[str] = Counter()
+_LOCATOR_CATEGORY_METADATA = {
+    "composition_root": ("architecture", "跨层装配入口", "保持薄装配后仅允许组合根保留"),
+    "container_internal": ("zinfra", "容器 bootstrap/服务注册内部", "容器 API 稳定后减少兼容入口"),
+    "factory_compat": ("zinfra/zservices", "已登记工厂或兼容 factory", "迁移到显式 factory 注入"),
+    "runtime_compat": ("zinfra/zservices/zui", "存量运行时兼容或 facade", "所属服务改造时消除 locator"),
+    "pending_injection": ("domain owners", "业务代码中的待迁移 locator", "按批次改为显式注入"),
+}
+_LOCATOR_CATEGORIES = {
+    "bootstrap_app_services.py": "composition_root",
+    "web_ui.py": "composition_root",
+    "zapi/endpoints/evolution.py": "composition_root",
+    "zapi/main.py": "composition_root",
+    "zinfra/config/config_validator.py": "runtime_compat",
+    "zinfra/config/data_type_config_manager.py": "runtime_compat",
+    "zinfra/di/bootstrap.py": "container_internal",
+    "zinfra/di/service_bootstrap.py": "container_internal",
+    "zinfra/persistence/data_integrity_service.py": "runtime_compat",
+    "zinfra/persistence/unified_data_manager_config_mixin.py": "runtime_compat",
+    "zinfra/persistence/unified_data_manager_factory.py": "factory_compat",
+    "zinfra/persistence/unified_data_manager_indicators_mixin.py": "runtime_compat",
+    "zinfra/persistence/unified_data_manager_transform_mixin.py": "runtime_compat",
+    "zinfra/web_performance/di_lifecycle.py": "runtime_compat",
+    "zservices/events/unified_queue_processor.py": "runtime_compat",
+    "zservices/facade/service_registry_facade.py": "runtime_compat",
+    "zservices/services/background_service_manager.py": "runtime_compat",
+    "zui/pages/evolution_monitoring_page.py": "runtime_compat",
+    "zui/pages/trading_plan_page.py": "runtime_compat",
+    "zui/services/shared_resources.py": "runtime_compat",
+}
+_EXPECTED_LOCATOR_CALLS: Counter[str] = Counter(
+    {
+        "bootstrap_app_services.py": 1,
+        "web_ui.py": 1,
+        "zapi/endpoints/evolution.py": 1,
+        "zapi/main.py": 1,
+        "zinfra/config/config_validator.py": 3,
+        "zinfra/config/data_type_config_manager.py": 1,
+        "zinfra/di/bootstrap.py": 2,
+        "zinfra/di/service_bootstrap.py": 1,
+        "zinfra/persistence/data_integrity_service.py": 1,
+        "zinfra/persistence/unified_data_manager_config_mixin.py": 1,
+        "zinfra/persistence/unified_data_manager_factory.py": 2,
+        "zinfra/persistence/unified_data_manager_indicators_mixin.py": 1,
+        "zinfra/persistence/unified_data_manager_transform_mixin.py": 1,
+        "zinfra/web_performance/di_lifecycle.py": 2,
+        "zservices/events/unified_queue_processor.py": 2,
+        "zservices/facade/service_registry_facade.py": 1,
+        "zservices/services/background_service_manager.py": 1,
+        "zui/pages/evolution_monitoring_page.py": 1,
+        "zui/pages/trading_plan_page.py": 1,
+        "zui/services/shared_resources.py": 1,
+    }
+)
+_EXPECTED_SERVICE_CALL_CATEGORIES: Counter[str] = Counter(
+    {
+        "composition_root": 16,
+        "factory_internal": 5,
+        "presentation_adapter": 3,
+        "short_lived_candidate": 5,
+        "long_lived_candidate": 11,
+    }
+)
+_ServiceConstructorKey = tuple[str, str]
+_EXPECTED_SERVICE_CONSTRUCTOR_CALLS: Counter[_ServiceConstructorKey] = Counter(
+    {
+        ("bootstrap_app_services.py", "AuditService"): 1,
+        ("bootstrap_app_services.py", "DataOperationService"): 1,
+        ("bootstrap_app_services.py", "NotificationService"): 1,
+        ("bootstrap_app_services.py", "UnifiedSymbolService"): 1,
+        ("bootstrap_app_services.py", "GapAnalysisService"): 1,
+        ("bootstrap_app_services.py", "UnifiedDataStatusService"): 1,
+        ("bootstrap_app_services.py", "UnifiedDataDownloadService"): 1,
+        ("bootstrap_app_services.py", "DataDownloadWebService"): 1,
+        ("bootstrap_app_services.py", "DataBaselineService"): 1,
+        ("bootstrap_app_services.py", "MarketEnvJudgeService"): 1,
+        ("bootstrap_app_services.py", "CatalogService"): 1,
+        ("bootstrap_app_services.py", "EvolutionMonitorService"): 1,
+        ("bootstrap_app_services.py", "DataIntegrityService"): 1,
+        ("bootstrap_app_services.py", "AccountSnapshotService"): 1,
+        ("bootstrap_app_services.py", "SeatLedgerService"): 1,
+        ("bootstrap_app_services.py", "TradingCalendarService"): 1,
+        ("strategies/stock_selector.py", "LocalDailyBasicFundamentalService"): 1,
+        ("zcore/introspection/system_introspector.py", "UnifiedDataAccessService"): 1,
+        ("zcore/rules/governance/service_base.py", "_NullAuditService"): 1,
+        ("zinfra/di/service_bootstrap.py", "AuditService"): 1,
+        ("zservices/accounting/account_reconciliation_service.py", "AccountSnapshotService"): 1,
+        ("zservices/accounting/account_snapshot_service.py", "SeatLedgerService"): 1,
+        ("zservices/data/data_download_web_service.py", "UnifiedDataStatusService"): 1,
+        ("zservices/data/unified_data_downloader_factory.py", "UnifiedDataDownloadService"): 1,
+        ("zservices/jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py", "EvolutionMonitorService"): 1,
+        ("zservices/market_env/market_env_judge_service.py", "MarketEnvJudgeService"): 1,
+        ("zservices/trading/held_action_replay_sandbox_service.py", "SeatLedgerService"): 1,
+        ("zservices/trading/max_position_size_offline_compare_service.py", "SeatLedgerService"): 1,
+        ("zservices/trading/max_position_size_offline_compare_service.py", "AccountSnapshotService"): 1,
+        ("zservices/trading/phase0_offline_compare_service.py", "AccountSnapshotService"): 1,
+        ("zservices/trading/position_sizing_mode_offline_compare_service.py", "AccountSnapshotService"): 1,
+        ("zservices/trading/team_gate_long_window_compare_service.py", "UnifiedSymbolService"): 1,
+        ("zservices/trading/trade_gate_service.py", "TradeGateService"): 1,
+        ("zservices/validation/validation_service_factory.py", "UnifiedDataValidationService"): 1,
+        ("zservices/visualization/visualization_manager.py", "VisualizationService"): 1,
+        ("zservices/visualization/visualization_service.py", "VisualizationService"): 1,
+        ("zservices/visualization/visualization_service_factory.py", "VisualizationService"): 1,
+        ("zui/services/optimized_status_service.py", "OptimizedStatusService"): 1,
+        ("zui/services/shared_resources.py", "CatalogUIDataService"): 1,
+        ("zui/services/unified_status_query_service.py", "UnifiedStatusQueryService"): 1,
+    }
+)
+_EXPECTED_MARKET_ENV_JUDGE_CONSTRUCTORS: Counter[str] = Counter(
+    {
+        "bootstrap_app_services.py": 1,
+        "zservices/market_env/market_env_judge_service.py": 1,
+    }
+)
+_MARKET_ENV_JUDGE_CONSTRUCTOR_METADATA = {
+    "bootstrap_app_services.py": (
+        "architecture",
+        "主 DI 组合根创建默认 singleton。",
+        "组合根保留。",
+    ),
+    "zservices/market_env/market_env_judge_service.py": (
+        "market_env",
+        "版本化 provider 创建 isolated transient。",
+        "factory 保持唯一版本化创建边界。",
+    ),
+}
 
 
 def _iter_python_files(root: Path) -> list[Path]:
@@ -57,10 +178,14 @@ def _iter_python_files(root: Path) -> list[Path]:
     return sorted(paths)
 
 
-def _service_call_category(relative_path: str) -> str:
+def _service_call_category(relative_path: str, enclosing_class_name: str | None = None) -> str:
     if relative_path in {"bootstrap_app_services.py", "web_ui.py"} or relative_path.startswith("zapi/"):
         return "composition_root"
-    if relative_path.endswith("_factory.py") or "/factory_" in relative_path:
+    if (
+        relative_path.endswith("_factory.py")
+        or "/factory_" in relative_path
+        or str(enclosing_class_name or "").endswith("Factory")
+    ):
         return "factory_internal"
     if relative_path.startswith("zui/"):
         return "presentation_adapter"
@@ -75,20 +200,67 @@ def _collect_di_calls(root: Path) -> tuple[Counter[str], Counter[str]]:
     for path in _iter_python_files(root):
         relative_path = path.relative_to(root).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"), filename=relative_path)
+        parents = {
+            id(child): parent
+            for parent in ast.walk(tree)
+            for child in ast.iter_child_nodes(parent)
+        }
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
             if isinstance(node.func, ast.Name) and node.func.id == "get_container":
                 locator_calls[relative_path] += 1
             if isinstance(node.func, ast.Name) and node.func.id.endswith("Service"):
-                service_calls[_service_call_category(relative_path)] += 1
+                enclosing_class_name: str | None = None
+                parent = parents.get(id(node))
+                while parent is not None:
+                    if isinstance(parent, ast.ClassDef):
+                        enclosing_class_name = parent.name
+                        break
+                    parent = parents.get(id(parent))
+                service_calls[_service_call_category(relative_path, enclosing_class_name)] += 1
     return locator_calls, service_calls
+
+
+def _collect_constructor_calls(root: Path, constructor_name: str) -> Counter[str]:
+    calls: Counter[str] = Counter()
+    for path in _iter_python_files(root):
+        relative_path = path.relative_to(root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"), filename=relative_path)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == constructor_name
+            ):
+                calls[relative_path] += 1
+    return calls
+
+
+def _collect_service_constructor_calls(root: Path) -> Counter[_ServiceConstructorKey]:
+    calls: Counter[_ServiceConstructorKey] = Counter()
+    for path in _iter_python_files(root):
+        relative_path = path.relative_to(root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"), filename=relative_path)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id.endswith("Service")
+            ):
+                calls[(relative_path, node.func.id)] += 1
+    return calls
 
 
 def test_di_locator_calls_stay_at_the_explicit_baseline() -> None:
     root = Path(__file__).resolve().parents[2]
     locator_calls, _service_calls = _collect_di_calls(root)
 
+    assert set(_LOCATOR_CATEGORIES) == set(_EXPECTED_LOCATOR_CALLS)
+    assert all(
+        _LOCATOR_CATEGORY_METADATA.get(category)
+        for category in _LOCATOR_CATEGORIES.values()
+    )
     assert locator_calls == _EXPECTED_LOCATOR_CALLS, (
         "生产代码出现未登记 get_container() 调用，必须先按 DI_GOVERNANCE.md 分类、"
         f"记录理由和退出条件。actual={dict(locator_calls)}"
@@ -98,10 +270,52 @@ def test_di_locator_calls_stay_at_the_explicit_baseline() -> None:
 def test_direct_service_calls_stay_classified_at_the_explicit_baseline() -> None:
     root = Path(__file__).resolve().parents[2]
     _locator_calls, service_calls = _collect_di_calls(root)
+    constructor_calls = _collect_service_constructor_calls(root)
 
     assert set(service_calls) <= _ALLOWED_SERVICE_CALL_CATEGORIES
     assert all(_CATEGORY_REASONS.get(category) for category in service_calls)
+    assert constructor_calls == _EXPECTED_SERVICE_CONSTRUCTOR_CALLS, (
+        "生产代码直接 XxxService() 构造发生路径、类型或次数变化，必须先在 "
+        "DI_GOVERNANCE.md 记录生命周期理由、消费者与退出条件。"
+        f"actual={dict(constructor_calls)}"
+    )
     assert service_calls == _EXPECTED_SERVICE_CALL_CATEGORIES, (
         "直接 XxxService() 构造基线发生变化，必须先按 DI_GOVERNANCE.md 分类并说明生命周期。"
         f"actual={dict(service_calls)}"
     )
+
+
+def test_lifecycle_compatibility_facades_do_not_reintroduce_container_access() -> None:
+    root = Path(__file__).resolve().parents[2]
+    facade_paths = (
+        "zservices/settings.py",
+        "zservices/governance/service_factory.py",
+        "zservices/notification_service.py",
+        "zservices/data/unified_symbol_service.py",
+        "zservices/data/gap_analysis_service.py",
+        "zservices/data/unified_data_status_service.py",
+        "zservices/data/data_download_web_service.py",
+        "zservices/data/data_baseline_service.py",
+        "zservices/data/download_facade.py",
+        "zservices/visualization/visualization_service_factory.py",
+        "zservices/visualization/visualization_manager_factory.py",
+        "zui/services/data_management_operations.py",
+    )
+
+    for relative_path in facade_paths:
+        source = (root / relative_path).read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=relative_path)
+        assert not any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "get_container"
+            for node in ast.walk(tree)
+        ), relative_path
+
+
+def test_market_env_judge_constructors_stay_at_lifecycle_baseline() -> None:
+    root = Path(__file__).resolve().parents[2]
+    calls = _collect_constructor_calls(root, "MarketEnvJudgeService")
+
+    assert set(calls) == set(_MARKET_ENV_JUDGE_CONSTRUCTOR_METADATA)
+    assert calls == _EXPECTED_MARKET_ENV_JUDGE_CONSTRUCTORS

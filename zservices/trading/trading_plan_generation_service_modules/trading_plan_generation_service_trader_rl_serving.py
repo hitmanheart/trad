@@ -398,6 +398,12 @@ def build_trader_signals_from_rl_serving(
             "rl_manifest_path": str(row.get("rl_manifest_path") or rl_manifest_path or ""),
             "rl_artifact_id": str(row.get("rl_artifact_id") or rl_artifact_id or ""),
         }
+        owned_position = (owned_symbol_positions or {}).get(sym)
+        if isinstance(owned_position, Mapping):
+            # The seat ledger is the canonical owner of held-share facts. Preserve it
+            # verbatim for downstream T+1 and ownership validation; do not infer it
+            # from the RL action row when the ledger has no matching position.
+            signals[sym]["current_symbol_position"] = dict(owned_position)
         learning_intent_sample = _rebalance_scheduler().build_rebalance_scheduler_intent_adapter_candidate_readonly_sample(
             signal={
                 "local_intended_target_position_before_position_sizing": float(rl_intended_target_position),

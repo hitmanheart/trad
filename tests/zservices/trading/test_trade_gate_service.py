@@ -1,6 +1,17 @@
 from __future__ import annotations
 
-from zservices.trading.trade_gate_service import TradeGateService
+from zservices.trading.trade_gate_service import TradeGateService, TradeGateServiceFactory
+
+
+def test_trade_gate_factory_creates_isolated_versioned_instances() -> None:
+    factory = TradeGateServiceFactory()
+
+    preview = factory.create(gate_version_id="gate_v1_preview")
+    enforce = factory.create(gate_version_id="gate_v1_enforce")
+
+    assert preview is not enforce
+    assert preview.gate_version_id == "gate_v1_preview"
+    assert enforce.gate_version_id == "gate_v1_enforce"
 
 
 def _require_object(value: object) -> dict[str, object]:

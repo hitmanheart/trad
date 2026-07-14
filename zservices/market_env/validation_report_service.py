@@ -50,6 +50,12 @@ if TYPE_CHECKING:
     from zservices.market_env.validation_report_market_env_core import (
         _build_market_env_model_label_repair_design_review,
         _build_market_env_shadow_training_spec_review,
+        _compute_flip_rate,
+        _compute_run_lengths,
+        _current_env_label_series,
+        _evaluate_turn_points,
+        _summarize_label_candidate,
+        _summarize_run_lengths,
     )
     from zservices.market_env.validation_report_multi_index_axis import (
         _build_confidence_improvement_feasibility_review,
@@ -61,6 +67,8 @@ if TYPE_CHECKING:
         _build_multi_index_transition_axis_review,
         _build_multi_index_weak_supervision_label_review,
         _build_trend_axis_top_mismatch_window_sample_review,
+        _dict_list_or_empty,
+        _json_int,
     )
     from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
         _build_market_env_four_axis_repair_focus_review,
@@ -113,6 +121,7 @@ if TYPE_CHECKING:
         _build_trend_axis_semantic_mismatch_window_review,
     )
     from zservices.market_env.validation_report_utils import (
+        _detect_actual_turn_dates,
         _load_facts_frame,
         _load_index_daily_frame,
         _load_market_breadth_daily_snapshot,
@@ -124,6 +133,7 @@ if TYPE_CHECKING:
         _normalize_trend_sign,
         _safe_float,
         _safe_write_json,
+        _summarize_future_by_label,
         _utc_now_iso,
     )
 
@@ -283,21 +293,12 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 
-def _json_int(value: object) -> int:
-    parsed = _safe_float(value)
-    return int(parsed) if parsed is not None else 0
-
-
 def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
 
 
 def _list_or_empty(value: object) -> list[object]:
     return list(value) if isinstance(value, list) else []
-
-
-def _dict_list_or_empty(value: object) -> JsonRows:
-    return [dict(item) for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
 def _float_delta(left: object, right: object) -> float | None:
@@ -549,24 +550,6 @@ def _top_mismatches(predicted: pd.Series, proxy: pd.Series, *, limit: int = 5) -
     ]
 
 
-def _detect_actual_turn_dates(frame: pd.DataFrame, config: ValidationConfig) -> list[pd.Timestamp]:
-    close = pd.to_numeric(frame["close"], errors="coerce")
-    ma_short = close.rolling(config.trend_short_ma, min_periods=config.trend_short_ma).mean()
-    ma_mid = close.rolling(config.trend_mid_ma, min_periods=config.trend_mid_ma).mean()
-    diff = ma_short - ma_mid
-    sign = np.sign(diff.to_numpy(dtype=float))
-    dates: list[pd.Timestamp] = []
-    prev_sign = 0
-    for idx, current_sign in enumerate(sign):
-        if not math.isfinite(current_sign) or current_sign == 0:
-            continue
-        current_sign = int(np.sign(current_sign))
-        if prev_sign != 0 and current_sign != prev_sign:
-            dates.append(pd.Timestamp(frame["trade_date"].iloc[idx]).normalize())
-        prev_sign = current_sign
-    return dates
-
-
 def _detect_predicted_turn_dates(frame: pd.DataFrame) -> list[pd.Timestamp]:
     labels = _current_env_label_series(frame)
     env_signs = [
@@ -585,86 +568,6 @@ def _detect_predicted_turn_dates(frame: pd.DataFrame) -> list[pd.Timestamp]:
             dates.append(pd.Timestamp(frame["trade_date"].iloc[idx]).normalize())
         prev_sign = current_sign
     return dates
-
-
-def _detect_candidate_label_turn_dates(frame: pd.DataFrame, labels: pd.Series) -> list[pd.Timestamp]:
-    env_signs = [_normalize_trend_sign(_normalize_candidate_semantic_label(env), None) for env in labels.tolist()]
-    dates: list[pd.Timestamp] = []
-    prev_sign = 0
-    for idx, current_sign in enumerate(env_signs):
-        if current_sign == 0:
-            continue
-        if prev_sign != 0 and current_sign != prev_sign:
-            dates.append(pd.Timestamp(frame["trade_date"].iloc[idx]).normalize())
-        prev_sign = current_sign
-    return dates
-
-
-def _evaluate_turn_points(
-    actual_dates: list[pd.Timestamp],
-    predicted_dates: list[pd.Timestamp],
-    *,
-    tolerance_days: int,
-) -> JsonDict:
-    actual = [pd.Timestamp(x).normalize() for x in actual_dates]
-    predicted = [pd.Timestamp(x).normalize() for x in predicted_dates]
-    matched_actual: set[int] = set()
-    matched_predicted: set[int] = set()
-    tolerance = pd.Timedelta(days=int(tolerance_days))
-
-    for pred_idx, pred_date in enumerate(predicted):
-        best_actual_idx: int | None = None
-        best_delta: pd.Timedelta | None = None
-        for actual_idx, actual_date in enumerate(actual):
-            if actual_idx in matched_actual:
-                continue
-            delta = abs(actual_date - pred_date)
-            if delta <= tolerance and (best_delta is None or delta < best_delta):
-                best_delta = delta
-                best_actual_idx = actual_idx
-        if best_actual_idx is not None:
-            matched_actual.add(best_actual_idx)
-            matched_predicted.add(pred_idx)
-
-    captured_count = int(len(matched_actual))
-    actual_count = int(len(actual))
-    predicted_count = int(len(predicted))
-    false_positive_count = int(max(predicted_count - len(matched_predicted), 0))
-    missed_count = int(max(actual_count - captured_count, 0))
-    missed_samples: JsonRows = []
-    for actual_idx, actual_date in enumerate(actual):
-        if actual_idx in matched_actual:
-            continue
-        nearest_predicted: pd.Timestamp | None = None
-        nearest_delta_days: int | None = None
-        if predicted:
-            nearest_predicted = predicted[0]
-            for pred_date in predicted[1:]:
-                if abs(pred_date - actual_date) < abs(nearest_predicted - actual_date):
-                    nearest_predicted = pred_date
-            nearest_delta_days = int(abs(nearest_predicted - actual_date).days)
-        missed_samples.append(
-            {
-                "actual_turn_date": str(actual_date.date()),
-                "nearest_predicted_turn_date": (
-                    str(nearest_predicted.date()) if nearest_predicted is not None else None
-                ),
-                "nearest_delta_days": nearest_delta_days,
-            }
-        )
-    return {
-        "actual_count": actual_count,
-        "predicted_count": predicted_count,
-        "captured_count": captured_count,
-        "missed_count": missed_count,
-        "false_positive_count": false_positive_count,
-        "capture_rate": float(captured_count / actual_count) if actual_count > 0 else None,
-        "false_positive_rate": float(false_positive_count / predicted_count) if predicted_count > 0 else None,
-        "tolerance_days": int(tolerance_days),
-        "actual_dates_sample": [str(x.date()) for x in actual[:10]],
-        "predicted_dates_sample": [str(x.date()) for x in predicted[:10]],
-        "missed_turn_samples": missed_samples[:10],
-    }
 
 
 def _build_turning_delta(left: JsonDict, right: JsonDict) -> JsonDict:
@@ -719,156 +622,6 @@ def _build_turning_delta(left: JsonDict, right: JsonDict) -> JsonDict:
     }
 
 
-def _compute_run_lengths(values: pd.Series) -> list[int]:
-    if values.empty:
-        return []
-    runs: list[int] = []
-    last_value = object()
-    current_run = 0
-    for value in values.tolist():
-        if value == last_value:
-            current_run += 1
-            continue
-        if current_run > 0:
-            runs.append(current_run)
-        last_value = value
-        current_run = 1
-    if current_run > 0:
-        runs.append(current_run)
-    return runs
-
-
-def _summarize_run_lengths(values: pd.Series) -> JsonDict:
-    runs = _compute_run_lengths(values)
-    if not runs:
-        return {
-            "run_count": 0,
-            "avg_run_length_days": None,
-            "median_run_length_days": None,
-            "short_run_le_2d_rate": None,
-            "max_run_length_days": None,
-        }
-    return {
-        "run_count": int(len(runs)),
-        "avg_run_length_days": float(np.mean(runs)),
-        "median_run_length_days": float(np.median(runs)),
-        "short_run_le_2d_rate": float(sum(1 for run in runs if run <= 2) / len(runs)),
-        "max_run_length_days": int(max(runs)),
-    }
-
-
-def _compute_flip_rate(values: pd.Series) -> float | None:
-    if len(values) <= 1:
-        return None
-    return float((values != values.shift(1)).iloc[1:].mean())
-
-
-def _trailing_majority_smooth(values: pd.Series, *, window: int = 3) -> pd.Series:
-    labels = [str(value) for value in values.tolist()]
-    smoothed: list[str] = []
-    for idx, label in enumerate(labels):
-        start = max(0, idx - int(window) + 1)
-        trailing = labels[start : idx + 1]
-        counts = {item: trailing.count(item) for item in set(trailing)}
-        best_count = max(counts.values()) if counts else 0
-        winners = [item for item, count in counts.items() if count == best_count]
-        if len(winners) == 1 and best_count >= 2:
-            smoothed.append(str(winners[0]))
-        else:
-            smoothed.append(label)
-    return pd.Series(smoothed, index=values.index, dtype="object")
-
-
-def _is_trend_turn_risk(labels: pd.Series) -> pd.Series:
-    normalized = labels.map(_normalize_candidate_semantic_label)
-    signs = pd.Series(
-        [_normalize_trend_sign(str(label), None) for label in normalized.tolist()],
-        index=labels.index,
-        dtype="int64",
-    )
-    previous = signs.shift(1).fillna(0).astype("int64")
-    return (signs != previous) & ((signs != 0) | (previous != 0))
-
-
-def _numeric_abs_change_exceeds(frame: pd.DataFrame, column: str, threshold: float) -> pd.Series:
-    if column not in frame.columns:
-        return pd.Series(False, index=frame.index, dtype="bool")
-    values = pd.to_numeric(frame[column], errors="coerce")
-    return values.diff().abs().ge(float(threshold)).fillna(False)
-
-
-def _is_60d_position_switch_risk(frame: pd.DataFrame) -> pd.Series:
-    if "drawdown_from_60d_high" not in frame.columns or "rally_from_60d_low" not in frame.columns:
-        return pd.Series(False, index=frame.index, dtype="bool")
-    drawdown = pd.to_numeric(frame["drawdown_from_60d_high"], errors="coerce")
-    rally = pd.to_numeric(frame["rally_from_60d_low"], errors="coerce")
-    near_high = drawdown.ge(-0.03)
-    near_low = rally.le(0.03)
-    previous_near_high = near_high.shift(1, fill_value=False).astype("bool")
-    previous_near_low = near_low.shift(1, fill_value=False).astype("bool")
-    edge_switch = (near_high & previous_near_low) | (near_low & previous_near_high)
-    fast_distance_change = drawdown.diff().abs().ge(0.08) | rally.diff().abs().ge(0.08)
-    return (edge_switch | fast_distance_change).fillna(False)
-
-
-def _turn_guard_mask(frame: pd.DataFrame, labels: pd.Series, config: ValidationConfig) -> tuple[pd.Series, JsonDict]:
-    trend_direction_change = _is_trend_turn_risk(labels)
-    rsi_shock = _numeric_abs_change_exceeds(frame, "rsi_5d_change", 12.0)
-    position_switch = _is_60d_position_switch_risk(frame)
-    low_confidence = (
-        pd.to_numeric(frame["market_env_confidence"], errors="coerce").lt(float(config.low_confidence_threshold)).fillna(False)
-        if "market_env_confidence" in frame.columns
-        else pd.Series(False, index=frame.index, dtype="bool")
-    )
-    volatility_state_change = (
-        frame["market_volatility_state"].astype(str).ne(frame["market_volatility_state"].astype(str).shift(1)).fillna(False)
-        if "market_volatility_state" in frame.columns
-        else pd.Series(False, index=frame.index, dtype="bool")
-    )
-    turn_context = trend_direction_change | rsi_shock | position_switch | volatility_state_change
-    low_confidence_turn_context = low_confidence & turn_context
-    guard_mask = turn_context
-    return guard_mask.astype("bool"), {
-        "trend_direction_change_count": int(trend_direction_change.sum()),
-        "rsi_shock_count": int(rsi_shock.sum()),
-        "sixty_day_position_switch_count": int(position_switch.sum()),
-        "low_confidence_count": int(low_confidence.sum()),
-        "low_confidence_turn_context_count": int(low_confidence_turn_context.sum()),
-        "volatility_state_change_count": int(volatility_state_change.sum()),
-        "guarded_sample_count": int(guard_mask.sum()),
-        "guarded_sample_rate": float(guard_mask.mean()) if len(guard_mask) else None,
-        "rsi_abs_change_threshold": 12.0,
-        "sixty_day_near_high_drawdown_floor": -0.03,
-        "sixty_day_near_low_rally_cap": 0.03,
-        "sixty_day_fast_distance_change_threshold": 0.08,
-        "low_confidence_threshold": float(config.low_confidence_threshold),
-    }
-
-
-def _turn_guarded_trailing_majority_smooth(
-    frame: pd.DataFrame,
-    values: pd.Series,
-    *,
-    config: ValidationConfig,
-    window: int = 3,
-    base_candidate: str = "low_volatility_boundary_expression_readonly",
-) -> tuple[pd.Series, JsonDict]:
-    smoothed = _trailing_majority_smooth(values, window=window)
-    guard_mask, guard_summary = _turn_guard_mask(frame, values, config)
-    guarded = smoothed.copy()
-    guarded.loc[guard_mask] = values.loc[guard_mask]
-    guard_summary.update(
-        {
-            "method": "trailing_3_day_majority_with_turn_guard_without_lookahead",
-            "base_candidate": str(base_candidate),
-            "changed_label_count": int((guarded != values).sum()),
-            "changed_label_rate": float((guarded != values).mean()) if len(values) else None,
-            "prevented_smoothing_count": int(((smoothed != values) & guard_mask).sum()),
-        }
-    )
-    return guarded.astype("object"), guard_summary
-
-
 def _distribution(series: pd.Series, *, limit: int = 8) -> dict[str, int]:
     if series.empty:
         return {}
@@ -886,21 +639,6 @@ def _rate_level(value: float | None) -> str:
     if value >= 0.35:
         return "medium"
     return "low"
-
-
-def _short_run_context_mask(labels: pd.Series, *, max_run_length: int = 2) -> pd.Series:
-    if labels.empty:
-        return pd.Series(False, index=labels.index, dtype=bool)
-    out = pd.Series(False, index=labels.index, dtype=bool)
-    values = labels.tolist()
-    start = 0
-    for idx in range(1, len(values) + 1):
-        if idx < len(values) and values[idx] == values[start]:
-            continue
-        if idx - start <= int(max_run_length):
-            out.iloc[start:idx] = True
-        start = idx
-    return out
 
 
 def _build_high_position_medium_neutral_detail(
@@ -1076,13 +814,6 @@ def _merge_high_position_medium_neutral_detail(
     }
 
 
-def _median_if_present(frame: pd.DataFrame, column: str) -> float | None:
-    if column not in frame.columns:
-        return None
-    values = pd.to_numeric(frame[column], errors="coerce").dropna()
-    return float(values.median()) if not values.empty else None
-
-
 def _numeric_profile_delta(
     *,
     left: JsonDict | None,
@@ -1103,85 +834,6 @@ def _numeric_profile_delta(
             ),
         }
     return out
-
-
-def _summarize_future_by_label(
-    frame: pd.DataFrame,
-    labels: pd.Series,
-    horizons: tuple[int, ...],
-) -> JsonDict:
-    labeled = frame.copy()
-    labeled["candidate_environment"] = labels.reindex(frame.index).astype("object")
-    out: JsonDict = {}
-    for env, group in labeled.groupby("candidate_environment", dropna=False):
-        summary: JsonDict = {"count": int(len(group))}
-        for horizon in horizons:
-            ret_col = f"future_{int(horizon)}d_return"
-            dd_col = f"future_{int(horizon)}d_max_drawdown"
-            vol_col = f"future_{int(horizon)}d_volatility"
-            ret = pd.to_numeric(group[ret_col], errors="coerce").dropna()
-            dd = pd.to_numeric(group[dd_col], errors="coerce").dropna()
-            vol = pd.to_numeric(group[vol_col], errors="coerce").dropna()
-            summary[f"future_{int(horizon)}d_return_mean"] = float(ret.mean()) if not ret.empty else None
-            summary[f"future_{int(horizon)}d_return_median"] = float(ret.median()) if not ret.empty else None
-            summary[f"future_{int(horizon)}d_max_drawdown_mean"] = float(dd.mean()) if not dd.empty else None
-            summary[f"future_{int(horizon)}d_volatility_mean"] = float(vol.mean()) if not vol.empty else None
-        out[str(env)] = summary
-    return out
-
-
-def _summarize_label_candidate(
-    *,
-    candidate_id: str,
-    label_source: str,
-    labels: pd.Series,
-    proxy: pd.Series,
-    frame: pd.DataFrame,
-    horizons: tuple[int, ...],
-    actual_turn_dates: list[pd.Timestamp],
-    config: ValidationConfig,
-) -> JsonDict:
-    normalized = labels.map(_normalize_candidate_semantic_label)
-    semantic_rate = float((normalized == proxy).mean()) if len(frame) else None
-    run_summary = _summarize_run_lengths(normalized)
-    low_vol_mask = normalized == "low_volatility"
-    low_vol_count = int(low_vol_mask.sum())
-    candidate_frame = frame.copy()
-    candidate_frame["market_environment"] = normalized.reindex(frame.index).astype("object")
-    predicted_turn_dates = _detect_candidate_label_turn_dates(candidate_frame, normalized)
-    return {
-        "candidate_id": str(candidate_id),
-        "label_source": str(label_source),
-        "apply_path": "readonly_or_zero_behavior",
-        "facts_only": True,
-        "usage_boundary": "market_env_label_candidate_readonly_diagnostic",
-        "sample_count": int(len(frame)),
-        "semantic_agreement_rate": semantic_rate,
-        "flip_rate": _compute_flip_rate(normalized),
-        "low_volatility_absorption_mismatch_rate": (
-            float((proxy[low_vol_mask] != "low_volatility").mean()) if low_vol_count > 0 else None
-        ),
-        "run_lengths": run_summary,
-        "turning_points": _evaluate_turn_points(
-            actual_turn_dates,
-            predicted_turn_dates,
-            tolerance_days=config.turn_tolerance_days,
-        ),
-        "low_confidence_boundary_review": _summarize_low_confidence(
-            candidate_frame,
-            actual_turn_dates=actual_turn_dates,
-            config=config,
-        ),
-        "future_performance_by_environment": _summarize_future_by_label(frame, normalized, horizons),
-        "candidate_expression_distribution": _distribution(labels),
-        "must_not_read_as": [
-            "market_env_primary_state_change",
-            "rl_observation_change",
-            "reward_or_action_label_change",
-            "order_or_position_change",
-            "team_gate_decision_change",
-        ],
-    }
 
 
 def _build_weak_supervision_label_candidate_review(
@@ -1669,36 +1321,6 @@ def _build_primary_judgment_review(
     }
 
 
-def _current_run_length(values: pd.Series) -> int:
-    if values.empty:
-        return 0
-    last_value = values.iloc[-1]
-    count = 0
-    for value in reversed(values.tolist()):
-        if value != last_value:
-            break
-        count += 1
-    return int(count)
-
-
-def _latest_value(frame: pd.DataFrame, column: str) -> object:
-    if frame.empty or column not in frame.columns:
-        return None
-    value = frame[column].iloc[-1]
-    if pd.isna(value):
-        return None
-    return value
-
-
-def _days_since_latest(dates: list[pd.Timestamp], latest: pd.Timestamp) -> int | None:
-    if not dates:
-        return None
-    past = [pd.Timestamp(item).normalize() for item in dates if pd.Timestamp(item).normalize() <= latest]
-    if not past:
-        return None
-    return int((latest - max(past)).days)
-
-
 def _build_market_sector_state_framework_review(
     *,
     by_index_symbol: JsonDict,
@@ -1781,25 +1403,6 @@ def _rank_environments_by_future_return(
             continue
         rows.append({"probability_top1_label": str(env), "value": float(value)})
     return sorted(rows, key=lambda item: _safe_float(item.get("value")) or 0.0, reverse=True)
-
-
-def _build_turn_overlap_mask(
-    frame: pd.DataFrame,
-    *,
-    actual_turn_dates: list[pd.Timestamp],
-    config: ValidationConfig,
-) -> pd.Series:
-    turn_overlap_mask = pd.Series(False, index=frame.index, dtype=bool)
-    if not actual_turn_dates:
-        return turn_overlap_mask
-    tolerance = pd.Timedelta(days=int(config.turn_tolerance_days))
-    for idx, trade_date in enumerate(pd.to_datetime(frame["trade_date"], errors="coerce")):
-        if pd.isna(trade_date):
-            continue
-        normalized_trade_date = pd.Timestamp(trade_date).normalize()
-        if any(abs(normalized_trade_date - turn_date) <= tolerance for turn_date in actual_turn_dates):
-            turn_overlap_mask.iloc[idx] = True
-    return turn_overlap_mask
 
 
 def _build_symbol_report(
@@ -2016,14 +1619,6 @@ def _build_recommendations(
             }
         )
     return recommendations
-
-
-def _metric_gap(value: float | None, *, target: float, higher_is_better: bool) -> float | None:
-    if value is None:
-        return None
-    if higher_is_better:
-        return max(0.0, min(1.0, (float(target) - float(value)) / max(float(target), 1e-9)))
-    return max(0.0, min(1.0, float(value) / max(float(target), 1e-9)))
 
 
 def _label_vs_proxy_metrics(
@@ -2360,16 +1955,6 @@ def _profile_metric_value(profile: JsonDict, metric_id: str) -> float | None:
     if metric_id == "short_state_run_rate":
         return _safe_float(profile.get("short_run_context_rate"))
     return None
-
-
-def _current_env_label_series(frame: pd.DataFrame) -> pd.Series:
-    if "probability_top1_label" in frame.columns:
-        return frame["probability_top1_label"].map(_normalize_env_label)
-    return pd.Series(["unknown"] * len(frame), index=frame.index, dtype="object")
-
-
-def _metrics_by_candidate_id(metrics_rows: JsonRows) -> dict[str, JsonDict]:
-    return {str(row.get("shadow_candidate_id") or ""): row for row in metrics_rows if isinstance(row, dict)}
 
 
 def _candidate_metric_from_summary(summary: JsonDict, candidate_id: str) -> JsonDict:

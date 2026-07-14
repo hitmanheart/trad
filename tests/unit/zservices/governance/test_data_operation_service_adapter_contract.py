@@ -70,8 +70,11 @@ def test_data_operation_adapter_lifecycle_methods_use_typed_contracts() -> None:
 
 
 def test_data_operation_adapter_config_and_shutdown_preserve_behavior() -> None:
-    adapter = DataOperationServiceAdapter(config_manager=_ConfigManager())
     service = _Service()
+    adapter = DataOperationServiceAdapter(
+        config_manager=_ConfigManager(),
+        service_provider=lambda: cast(_DataOperationServiceLike, service),
+    )
     adapter._service = cast(_DataOperationServiceLike, service)  # noqa: SLF001
 
     assert adapter.get_config("services.data_operation_service.health_check_interval", 300) == 12

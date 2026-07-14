@@ -42,6 +42,7 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Pat
         output_dir: str,
         plan_inputs: Mapping[str, object] | None,
         prefer_governed_output: bool,
+        market_env_judge: object | None = None,
     ) -> None:
         _ = (account_config, output_dir, prefer_governed_output)
         resolved_plan_inputs = plan_inputs or {}
@@ -50,6 +51,7 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Pat
                 "as_of_date": as_of_date,
                 "trader_types": list(trader_types) if isinstance(trader_types, list) else None,
                 "plan_inputs": json.loads(json.dumps(resolved_plan_inputs, ensure_ascii=False)),
+                "market_env_judge": market_env_judge,
             }
         )
         if trader_types is None:
@@ -76,6 +78,7 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Pat
                 encoding="utf-8",
             )
 
+    market_env_judge = object()
     plan_files = m._collect_plan_files(
         plan_dir=str(tmp_path),
         mode="force_regenerate",
@@ -89,12 +92,15 @@ def test_collect_plan_files_injects_default_plan_inputs_for_trader(tmp_path: Pat
         account_config={"source": "test"},
         prefer_governed_output=False,
         generate_trading_plan_for_date=_fake_generate_trading_plan_for_date,
+        market_env_judge=market_env_judge,
         trace_id="trace-test",
         logger=_LoggerStub(),
     )
 
     assert calls[0]["trader_types"] is None
     assert calls[1]["trader_types"] == ["trend"]
+    assert calls[0]["market_env_judge"] is market_env_judge
+    assert calls[1]["market_env_judge"] is market_env_judge
     trend_plan_inputs = _as_dict(calls[1].get("plan_inputs"))
     default_payload = _as_dict(trend_plan_inputs.get("default"))
     portfolio_context = _as_dict(default_payload.get("portfolio_context"))

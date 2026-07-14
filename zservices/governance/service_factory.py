@@ -11,14 +11,18 @@
 5. 配置统一分发
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from threading import Lock, RLock
-from typing import Protocol, TypedDict, TypeVar
+from typing import Protocol, TypedDict, TypeVar, cast
 
 from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types import ServiceHealthStatus
-from zcore.rules.governance.service_base import JsonDict, ServiceGovernanceBase
+from zcore.rules.governance.service_base import (
+    JsonDict,
+    ServiceGovernanceBase,
+    _AuditServiceLike,
+)
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.logging import get_logger
 from zservices.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
@@ -28,8 +32,9 @@ from zservices.governance.adapters.unified_data_downloader_adapter import (
 )
 
 TService = TypeVar("TService", bound=ServiceGovernanceBase)
-_SERVICE_FACTORY_KEY = "zservices.governance.service_factory.ServiceGovernanceFactory"
+SERVICE_GOVERNANCE_FACTORY_KEY = "zservices.governance.service_factory.ServiceGovernanceFactory"
 _SERVICE_FACTORY_LOCK = RLock()
+_configured_service_factory: "ServiceGovernanceFactory | None" = None
 SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -204,8 +209,16 @@ class ServiceGovernanceFactory:
     负责创建、配置和管理符合治理标准的服务实例
     """
 
-    def __init__(self, config_manager: _ConfigManagerLike | None = None) -> None:
+    def __init__(
+        self,
+        config_manager: _ConfigManagerLike | None = None,
+        *,
+        audit_service: _AuditServiceLike | None = None,
+        data_operation_service_provider: Callable[[], object] | None = None,
+    ) -> None:
         self.config_manager = config_manager or unified_config_manager
+        self._audit_service = audit_service
+        self._data_operation_service_provider = data_operation_service_provider
         self.registry = ServiceRegistry()
         self.logger = get_logger("ServiceGovernanceFactory")
         self._factory_trace_id = generate_trace_id()
@@ -243,13 +256,22 @@ class ServiceGovernanceFactory:
         try:
             # 合并配置
             merged_config = self._merge_service_config(service_name, service_config)
+            service_constructor = cast(Callable[..., TService], service_class)
 
             # 创建服务实例
-            service = service_class(
-                service_name=service_name,
-                config_manager=self.config_manager,
-                **kwargs,
-            )
+            if "audit_service" in kwargs:
+                service = service_constructor(
+                    service_name=service_name,
+                    config_manager=self.config_manager,
+                    **kwargs,
+                )
+            else:
+                service = service_constructor(
+                    service_name=service_name,
+                    config_manager=self.config_manager,
+                    audit_service=self._audit_service,
+                    **kwargs,
+                )
 
             # 自动注册
             if auto_register:
@@ -463,11 +485,17 @@ class ServiceGovernanceFactory:
             数据操作服务适配器实例
 
         """
+        if self._data_operation_service_provider is None:
+            raise RuntimeError(
+                "DataOperationServiceAdapter 必须由组合根配置 IDataOperationService provider"
+            )
+
         return self.create_service(
             service_class=DataOperationServiceAdapter,
             service_name=service_name,
             service_config=service_config,
             auto_register=auto_register,
+            service_provider=self._data_operation_service_provider,
         )
 
     def create_data_orchestrator_adapter(
@@ -522,12 +550,20 @@ class ServiceGovernanceFactory:
             raise
 
 
+def configure_service_factory(service_factory: ServiceGovernanceFactory) -> None:
+    """由组合根配置 Container 所有的治理 factory compatibility facade。"""
+    global _configured_service_factory
+
+    with _SERVICE_FACTORY_LOCK:
+        _configured_service_factory = service_factory
+
+
 def resolve_service_factory(
     service_factory: ServiceGovernanceFactory | None = None,
     *,
     owner: object | None = None,
 ) -> ServiceGovernanceFactory:
-    """Resolve the process-level service governance factory through the main DI container."""
+    """返回显式或组合根配置的治理 factory，不访问 Container。"""
     if service_factory is not None:
         return service_factory
 
@@ -537,29 +573,13 @@ def resolve_service_factory(
             if isinstance(candidate, ServiceGovernanceFactory):
                 return candidate
 
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.container import LifecycleScope
-
-    container = get_container()
-    resolved = container.try_resolve(_SERVICE_FACTORY_KEY)
-    if isinstance(resolved, ServiceGovernanceFactory):
-        return resolved
-
-    def _factory(_container: object) -> ServiceGovernanceFactory:
-        return ServiceGovernanceFactory()
-
     with _SERVICE_FACTORY_LOCK:
-        resolved = container.try_resolve(_SERVICE_FACTORY_KEY)
-        if isinstance(resolved, ServiceGovernanceFactory):
-            return resolved
-
-        container.register_factory(
-            _SERVICE_FACTORY_KEY,
-            _factory,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-        return container.resolve(_SERVICE_FACTORY_KEY)
+        if _configured_service_factory is not None:
+            return _configured_service_factory
+    raise RuntimeError(
+        "ServiceGovernanceFactory 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )
 
 
 def get_service_factory() -> ServiceGovernanceFactory:
@@ -573,20 +593,10 @@ def get_service_factory() -> ServiceGovernanceFactory:
 
 
 def reset_service_factory() -> None:
-    """重置服务工厂 singleton（主要用于测试）"""
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.container import LifecycleScope
-
-    container = get_container()
+    """重置 compatibility facade，仅供测试隔离。"""
+    global _configured_service_factory
 
     with _SERVICE_FACTORY_LOCK:
-        current = container.try_resolve(_SERVICE_FACTORY_KEY)
-        if isinstance(current, ServiceGovernanceFactory):
-            current.shutdown()
-
-        container.register_factory(
-            _SERVICE_FACTORY_KEY,
-            lambda _container: ServiceGovernanceFactory(),
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
+        if _configured_service_factory is not None:
+            _configured_service_factory.shutdown()
+        _configured_service_factory = ServiceGovernanceFactory()

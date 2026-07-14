@@ -82,28 +82,15 @@ def get_unified_config_manager() -> object:
 def get_catalog_service() -> object:
     """Return a shared CatalogService instance via DI container."""
     container = _get_container()
-    try:
-        # 尝试从DI容器获取
-        return container.get("ICatalogService")
-    except (ValueError, KeyError):
-        # 降级到直接创建
-        from zinfra.persistence.catalog_service import CatalogService
-
-        return CatalogService()
+    return container.get("ICatalogService")
 
 
 @cache_resource(show_spinner=False)
 def get_gap_analysis_service() -> object:
-    """Return a shared GapAnalysisService instance via DI container."""
-    container = _get_container()
-    try:
-        # 尝试从DI容器获取
-        return container.get("IGapAnalysisService")
-    except (ValueError, KeyError):
-        # 降级到直接创建
-        from zservices.data.gap_analysis_service import GapAnalysisService
+    """Return the composition-root-owned GapAnalysisService instance."""
+    from zservices.data.gap_analysis_service import get_gap_analysis_service as resolve_gap_service
 
-        return GapAnalysisService()
+    return resolve_gap_service()
 
 
 @cache_resource(show_spinner=False)
@@ -158,13 +145,9 @@ def get_unified_data_downloader() -> object:
     Note: historical name kept for UI backward-compat; callers should treat the
     returned object as the unified download *service* (not the legacy shim).
     """
-    container = _get_container()
-    try:
-        return container.get("IUnifiedDataDownloadService")
-    except (ValueError, KeyError):
-        from zservices.data.unified_download_service import UnifiedDataDownloadService
+    from zservices.data.download_facade import get_unified_data_download_service
 
-        return UnifiedDataDownloadService()
+    return get_unified_data_download_service()
 
 
 def resolve_shared_refresh_manager(refresh_manager: object | None = None) -> object:

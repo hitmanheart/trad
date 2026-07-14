@@ -110,15 +110,19 @@ def main() -> int:
     )
     args = parser.parse_args()
 
+    from bootstrap_app_services import register_di_lifecycle_services
+    from zinfra.di.bootstrap import get_container
     from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+    from zservices.data.gap_analysis_service import get_gap_analysis_service
 
+    register_di_lifecycle_services(get_container())
     dt = DataType(str(args.data_type).strip())
     end_day = str(args.end_day).strip().replace("-", "")
     start_day = str(args.start_day).strip().replace("-", "") if args.start_day else _default_start_day(end_day=end_day, lookback_years=float(args.lookback_years))
 
     calendar_path = Path(str(args.calendar_path))
     open_days = _load_open_days(calendar_path=calendar_path, start_day=start_day, end_day=end_day)
-    core = UnifiedDataDownloadCore()
+    core = UnifiedDataDownloadCore(gap_analysis_service=get_gap_analysis_service())
 
     present = 0
     missing_days: list[str] = []

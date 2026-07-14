@@ -17,7 +17,11 @@ from pathlib import Path
 from typing import SupportsFloat, SupportsIndex
 
 from .account_ledger import AccountLedger, AccountLedgerPaths
-from .account_snapshot_service import AccountSnapshotPaths, AccountSnapshotService
+from .account_snapshot_service import (
+    AccountSnapshotPaths,
+    AccountSnapshotService,
+    get_account_snapshot_service,
+)
 
 JsonObject = dict[str, object]
 
@@ -102,11 +106,16 @@ class AccountReconciliationService:
     ) -> None:
         self.snapshot_paths = snapshot_paths or AccountSnapshotPaths.default()
         # Keep ledger/snapshot base_dir consistent when callers override paths (tests).
-        self.snapshot_service = snapshot_service or AccountSnapshotService(
-            ledger=ledger,
-            ledger_paths=ledger_paths,
-            snapshot_paths=self.snapshot_paths,
-        )
+        if snapshot_service is not None:
+            self.snapshot_service = snapshot_service
+        elif ledger is None and ledger_paths is None and snapshot_paths is None:
+            self.snapshot_service = get_account_snapshot_service()
+        else:
+            self.snapshot_service = AccountSnapshotService(
+                ledger=ledger,
+                ledger_paths=ledger_paths,
+                snapshot_paths=self.snapshot_paths,
+            )
         self.paths = paths or AccountReconcilePaths.default()
 
     def build_and_persist_report(self, *, as_of_date: str) -> JsonObject:

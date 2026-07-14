@@ -23,7 +23,7 @@ def _observation_shape(observation_space: ObservationSpace) -> tuple[int, ...]:
 class ConvLSTMFeatureExtractor(BaseFeaturesExtractor):
     """时序数据的卷积-LSTM特征提取器
 
-    融合111目录中TrendTrader的ConvLSTMFeatureExtractor设计，
+    沿用历史 ConvLSTM 特征提取思路，
     结合1D卷积层和LSTM层来捕获局部模式和时序依赖关系。
 
     主要特性：

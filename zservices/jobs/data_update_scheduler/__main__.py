@@ -16,12 +16,14 @@ import socket
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import cast
 
 from zinfra.logging import configure_logging, get_logger, purge_log_artifacts
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, write_alert_fact
 
-from . import DataUpdateScheduler, DataUpdateSchedulerConfig
+from . import DataUpdateSchedulerConfig
+from .scheduler import DataUpdateScheduler
 
 configure_logging()
 logger = get_logger(__name__)
@@ -131,7 +133,12 @@ def _purge_workspace_artifacts(*, retention_days: int) -> None:
 
 
 def main() -> int:
-    scheduler = DataUpdateScheduler(config=DataUpdateSchedulerConfig())
+    from bootstrap_app_services import build_data_update_scheduler
+
+    scheduler = cast(
+        DataUpdateScheduler,
+        build_data_update_scheduler(config=DataUpdateSchedulerConfig()),
+    )
     scheduler.initialize()
 
     # DataUpdateScheduler 会自行启动 APScheduler + 队列监控线程；

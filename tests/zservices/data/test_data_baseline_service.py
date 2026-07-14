@@ -4,7 +4,9 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import Mock, patch
 
+from bootstrap_app_services import register_di_lifecycle_services
 from share.types import DataType
+from zinfra.di.container import Container
 from zservices.data.data_baseline_service import (
     DataBaseline,
     DataBaselineService,
@@ -20,20 +22,22 @@ class TestDataBaselineService(unittest.TestCase):
     """DataBaselineService test class"""
 
     def test_singleton_instance(self) -> None:
-        """Test singleton instance"""
+        """Facade delegates to the composition-root singleton."""
+        register_di_lifecycle_services(Container())
         service1 = get_data_baseline_service()
         service2 = get_data_baseline_service()
         assert service1 is service2
 
     def test_set_custom_service(self) -> None:
-        """Test setting custom service instance"""
-        # Reset service instance
+        """Test-only hook configures an explicit provider."""
         set_data_baseline_service(cast(Any, None))
-        get_data_baseline_service()  # Call to ensure initialization
         custom_service = DataBaselineService()
-        set_data_baseline_service(custom_service)
-        service3 = get_data_baseline_service()
-        assert service3 is custom_service
+        try:
+            set_data_baseline_service(custom_service)
+            service3 = get_data_baseline_service()
+            assert service3 is custom_service
+        finally:
+            set_data_baseline_service(None)
 
     def test_resolve_data_baseline_service_prefers_explicit_service(self) -> None:
         """Resolver uses explicit injection before owner/global fallback."""
@@ -63,8 +67,9 @@ class TestDataBaselineService(unittest.TestCase):
 
         assert resolved is owner_service
 
-    def test_resolve_data_baseline_service_falls_back_to_global_service(self) -> None:
-        """Resolver keeps legacy singleton behavior when no injection exists."""
+    def test_resolve_data_baseline_service_uses_composition_root_facade(self) -> None:
+        """Resolver uses the configured composition-root provider as final fallback."""
+        register_di_lifecycle_services(Container())
         resolved = resolve_data_baseline_service()
 
         assert resolved is get_data_baseline_service()

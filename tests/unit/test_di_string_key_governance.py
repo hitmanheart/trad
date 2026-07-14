@@ -36,6 +36,11 @@ _AllowedKey = tuple[str, str, str]
 _ALLOWED_STRING_DI_KEYS: dict[_AllowedKey, int] = {
     ("bootstrap_app_services.py", "register", "zoned_evolution_runner"): 1,
     ("bootstrap_app_services.py", "register", "IIndicatorCalculator"): 1,
+    ("bootstrap_app_services.py", "register", "ICatalogService"): 1,
+    ("bootstrap_app_services.py", "register", "IDataIntegrityService"): 1,
+    ("bootstrap_app_services.py", "register", "IMarketDataProvider"): 1,
+    ("bootstrap_app_services.py", "register", "IValidationCacheManager"): 1,
+    ("bootstrap_app_services.py", "register", "evolution_monitor"): 1,
     ("bootstrap_app_services.py", "try_resolve", "ICacheManager"): 1,
     ("zinfra/di/service_bootstrap.py", "register", "IConfigManager"): 1,
     ("zinfra/di/service_bootstrap.py", "register", "IDataTypeConfigManager"): 1,
@@ -51,17 +56,17 @@ _ALLOWED_STRING_DI_KEYS: dict[_AllowedKey, int] = {
     ("zinfra/di/service_bootstrap.py", "register", "IEnhancedTrainingService"): 1,
     ("zinfra/di/service_bootstrap.py", "register", "IEvolutionVisualizationService"): 1,
     ("zinfra/di/service_bootstrap.py", "register", "IVisualizationService"): 1,
-    ("zservices/bootstrap/service_registration.py", "register", "ICatalogService"): 1,
-    ("zservices/bootstrap/service_registration.py", "register", "IDataIntegrityService"): 1,
-    ("zservices/bootstrap/service_registration.py", "register", "IMarketDataProvider"): 1,
-    ("zservices/bootstrap/service_registration.py", "register", "IValidationCacheManager"): 1,
-    ("zservices/bootstrap/service_registration.py", "register", "evolution_monitor"): 1,
     ("zui/pages/evolution_monitoring_page.py", "try_resolve", "evolution_monitor"): 1,
 }
 
 _ALLOW_REASONS: dict[_AllowedKey, str] = {
     ("bootstrap_app_services.py", "register", "zoned_evolution_runner"): "legacy autogen runner alias in composition root",
     ("bootstrap_app_services.py", "register", "IIndicatorCalculator"): "string alias delegating to typed IIndicatorCalculator",
+    ("bootstrap_app_services.py", "register", "ICatalogService"): "zservices catalog adapter registration in composition root",
+    ("bootstrap_app_services.py", "register", "IDataIntegrityService"): "zservices integrity adapter registration in composition root",
+    ("bootstrap_app_services.py", "register", "IMarketDataProvider"): "zservices market-data adapter registration in composition root",
+    ("bootstrap_app_services.py", "register", "IValidationCacheManager"): "zservices validation-cache adapter registration in composition root",
+    ("bootstrap_app_services.py", "register", "evolution_monitor"): "UI evolution monitor compatibility alias in composition root",
     ("bootstrap_app_services.py", "try_resolve", "ICacheManager"): "optional indicator calculator factory dependency",
     ("zinfra/di/service_bootstrap.py", "register", "IConfigManager"): "bootstrap compatibility alias",
     ("zinfra/di/service_bootstrap.py", "register", "IDataTypeConfigManager"): "bootstrap compatibility alias",
@@ -89,11 +94,6 @@ _ALLOW_REASONS: dict[_AllowedKey, str] = {
         "register",
         "IVisualizationService",
     ): "legacy visualization placeholder alias; no current consumer; remove when a typed interface owns it",
-    ("zservices/bootstrap/service_registration.py", "register", "ICatalogService"): "zservices adapter override alias",
-    ("zservices/bootstrap/service_registration.py", "register", "IDataIntegrityService"): "zservices adapter override alias",
-    ("zservices/bootstrap/service_registration.py", "register", "IMarketDataProvider"): "zservices adapter override alias",
-    ("zservices/bootstrap/service_registration.py", "register", "IValidationCacheManager"): "zservices adapter override alias",
-    ("zservices/bootstrap/service_registration.py", "register", "evolution_monitor"): "UI evolution monitor compatibility alias",
     ("zui/pages/evolution_monitoring_page.py", "try_resolve", "evolution_monitor"): "UI consumer of evolution monitor compatibility alias",
 }
 

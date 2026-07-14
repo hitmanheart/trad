@@ -175,9 +175,9 @@ def _run_gap_analysis(
     end_date_str: str,
     trace_id: str,
 ) -> JsonDict:
-    from zservices.data.data_operation_service import DataOperationService
+    from zservices.data.data_operation_service import get_data_operation_service
 
-    data_operation_service = DataOperationService(manager_name="unified_job_service")
+    data_operation_service = get_data_operation_service()
     return _json_dict(
         data_operation_service.orchestrate_multi_type_data_download(
             stock_symbols=stock_symbols,
@@ -344,8 +344,12 @@ def execute_daily_data_update(
 
         # 使用核心下载器执行下载
         from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+        from zservices.data.gap_analysis_service import get_gap_analysis_service
 
-        download_core = UnifiedDataDownloadCore(name="daily_download_core")
+        download_core = UnifiedDataDownloadCore(
+            name="daily_download_core",
+            gap_analysis_service=get_gap_analysis_service(),
+        )
         download_core.initialize()
 
         total_downloaded = 0

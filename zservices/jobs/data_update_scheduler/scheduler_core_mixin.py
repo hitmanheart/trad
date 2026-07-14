@@ -9,7 +9,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Protocol, cast
 from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
@@ -58,6 +58,14 @@ SCHEDULER_APSCHEDULER_EXCEPTIONS = (
 )
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+
+class _TaskStateServiceFactory(Protocol):
+    def __call__(
+        self,
+        *,
+        host: "_SchedulerTaskStateHost",
+    ) -> SchedulerTaskStateService: ...
 
 
 def _as_dict(value: object) -> JsonDict:
@@ -430,11 +438,7 @@ class DataUpdateSchedulerCoreMixin:
         return repair_result
 
     def _get_task_state_service(self) -> SchedulerTaskStateService:
-        service = getattr(self, "_task_state_service", None)
-        if service is None:
-            service = SchedulerTaskStateService(host=cast("_SchedulerTaskStateHost", self))
-            self._task_state_service = service
-        return service
+        return self._task_state_service
 
     def _get_task_registry(self) -> SchedulerTaskRegistry:
         registry = getattr(self, "_task_registry", None)
@@ -467,11 +471,19 @@ class DataUpdateSchedulerCoreMixin:
         )
         return result
 
-    def __init__(self, config: DataUpdateSchedulerConfig | None = None) -> None:
+    def __init__(
+        self,
+        config: DataUpdateSchedulerConfig | None = None,
+        *,
+        market_env_judge: object | None = None,
+        task_state_service_factory: _TaskStateServiceFactory = SchedulerTaskStateService,
+    ) -> None:
         from share.types import TaskStatus  # 延迟导入以保持原契约
 
         self.TaskStatus = TaskStatus
         self.config = config or DataUpdateSchedulerConfig()
+        self.market_env_judge = market_env_judge
+        self._task_state_service_factory = task_state_service_factory
         if self.config.max_concurrent_tasks <= 0:
             raise ValueError("max_concurrent_tasks must be greater than 0")
         if self.config.task_timeout <= 0:
@@ -514,6 +526,9 @@ class DataUpdateSchedulerCoreMixin:
             }
         )
         self.lock = threading.Lock()
+        self._task_state_service = self._task_state_service_factory(
+            host=cast("_SchedulerTaskStateHost", self)
+        )
         self._get_task_state_service().initialize_state()
         self._get_task_registry()
         self._get_workflow_factory()

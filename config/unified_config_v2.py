@@ -237,7 +237,7 @@ class UnifiedConfigManagerV2:
 
         strategies = StrategyConfig(
             available=_str_list(strategies_raw.get("available")),
-            default=_str_value(strategies_raw.get("default"), "trader_opportunistic"),
+            default=_str_value(strategies_raw.get("default"), "MACD"),
             config_dir=_str_value(strategies_raw.get("config_dir"), "config/strategies"),
         )
 
@@ -328,12 +328,8 @@ class UnifiedConfigManagerV2:
                     "RSI",
                     "Bollinger Bands",
                     "均线策略",
-                    "trader_stable",
-                    "trader_opportunistic",
-                    "trader_trend",
-                    "trader_explorer",
                 ],
-                "default": "trader_opportunistic",
+                "default": "MACD",
             },
             "mongodb": {
                 "host": "mongo",

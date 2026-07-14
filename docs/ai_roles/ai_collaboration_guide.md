@@ -5,6 +5,7 @@
 > - 若涉及正式 `RL` 训练入口、observation 版本、基本面正式边界，请优先看 `README.md`、`docs/architecture/PROJECT_CONTRACTS.md`、`docs/architecture/MODEL_VERSION_REGISTRY.md`；
 > - 若只是想追旧基本面历史残留壳的收口过程，可补看 `docs/architecture/FUNDAMENTAL_BOUNDARY_ARCHIVE.md`，但不要把它当正式主导航；
 > - 若本文与正式契约冲突，以正式契约为准。
+> - `StableTrader / TrendTrader / OpportunisticTrader / ExplorerTrader` 的确定性类已删除；正式 per-trader 决策只认 `RL incumbent serving -> team fusion -> final plan`，不得恢复同名类、registry 条目或生产接线。
 
 ## 结论小结
 
@@ -37,7 +38,7 @@
 
 ## 2. 核心 AI 交易/分析角色
 
-> 这里的“AI 角色”指：在 `strategies.ai_role_registry` 中注册、直接参与股票分析或决策的实体（Trader / Analyzer / Selector / Optimizer 等），而数据服务、训练/评估引擎等属于系统组件，不算 AI 角色本身。
+> `strategies.ai_role_registry` 是可发现性清单，不是生产接线 SSOT。它不登记已删除的确定性 trader 类；正式交易决策以调用点与落盘 SSOT 为准。
 
 ### 2.1 环境判断官（Market Environment Judge）
 
@@ -68,16 +69,15 @@
 ### 2.3 AI Traders（稳健/趋势/机会/探索）
 
 - **代表模块**：
-  - RL/AI Trader：`strategies/ai_traders/*`（`trader_stable` / `trader_trend` / `trader_opportunistic` / `trader_explorer` 等）；
+  - 正式决策：`zservices/training/rl_serving_runtime.py` 与交易计划的 RL serving 接线；
 - **主要职责**：
-  - 将候选股（StockSelector）、环境标签（MarketEnv）与风险证据综合成**具体交易动作**（买入/卖出/持仓调整）；
-  - 在训练/回测过程中，作为“智能体”，接受参数与结构更新，参与自进化流程；
-  - 输出统一格式的交易决策轨迹供评估与自进化模块使用。
+  - 正式 RL serving 将候选股、环境与持仓事实映射为 trader 建议，再交给 Team Gate、仓位与订单层治理；
+  - 不保留确定性 trader 类作为 RL 失败 fallback、诊断兼容或第二生产决策脑。
 - **不负责**：
   - 不直接管理底层数据下载或目录结构；
   - 不独立进行环境判断，但可以消费环境与风险证据结果。
 
-> 说明：是否“具备自进化能力”，以 `strategies.ai_role_registry` 中 `evolution_support=True` 为准。当前个别 Trader 角色可能尚未完全接入统一进化框架，相关落地由 P3 系列任务逐步补齐。
+> 说明：`ai_role_registry` 中 `evolution_support=True` 只描述当前登记条目；四个确定性 trader 类已删除，其历史字段不代表正式训练或进化能力。
 
 ---
 

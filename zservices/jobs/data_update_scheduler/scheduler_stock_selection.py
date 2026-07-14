@@ -15,6 +15,7 @@ from .snapshot_utils import get_runtime_dir, write_json
 from .state_store import DataUpdateTask
 
 if TYPE_CHECKING:
+    from share.interfaces import IMarketEnvJudge
     from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
 
 JsonDict = dict[str, object]
@@ -75,6 +76,7 @@ class _SchedulerConfigLike(Protocol):
 class _SchedulerLike(Protocol):
     logger: _LoggerLike
     config: _SchedulerConfigLike
+    market_env_judge: object | None
 
     def _persist_stock_selection_snapshot(self, **kwargs: object) -> dict[str, str]: ...
 
@@ -1853,7 +1855,11 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
         # Local-only (SSOT) data manager: MUST NOT trigger implicit downloads.
         data_manager = get_local_unified_data_manager()
         data_manager_like = cast(_MarketDataManagerLike, data_manager)
-        selector = create_stock_selector(selector_cfg, data_manager=data_manager)
+        selector = create_stock_selector(
+            selector_cfg,
+            data_manager=data_manager,
+            market_judge=cast("IMarketEnvJudge | None", scheduler_host.market_env_judge),
+        )
         generate_candidates_by_trader_fn = cast(_GenerateCandidatesByTraderFn, generate_candidates_by_trader)
         write_candidate_generation_snapshot_fn = cast(
             _WriteCandidateGenerationSnapshotFn,
@@ -1877,11 +1883,13 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
         # SSOT universe：通过 UnifiedSymbolService 获取股票池符号。
         # 生产约束：禁止使用 fallback 假数据（若触发则 fail-fast）。
         from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
-        from zservices.data.unified_symbol_service import UnifiedSymbolService
+        from zservices.data.unified_symbol_service import get_unified_symbol_service
 
-        symbol_service = UnifiedSymbolService()
+        symbol_service = get_unified_symbol_service()
         if hasattr(symbol_service, "is_initialized") and not symbol_service.is_initialized:
-            symbol_service.initialize()
+            initialize = getattr(symbol_service, "initialize", None)
+            if callable(initialize):
+                initialize()
 
         cfg = SymbolServiceConfig(
             source=SymbolSource.STOCK_POOL_MANAGER,
@@ -2084,9 +2092,9 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
             task.metadata["stock_selection_shadow_by_trader"] = shadow_by_trader
 
         # TradeGate：只输出“可回放的门禁决策事实”，不改变任何现有交易行为（WB-1/W10 前置）
-        from zservices.trading.trade_gate_service import TradeGateService
+        from zservices.trading.trade_gate_service import get_trade_gate_service_factory
 
-        gate_service = TradeGateService()
+        gate_service = get_trade_gate_service_factory().create(gate_version_id="gate_v0")
         trade_gate_by_trader = {
             trader_type: gate_service.decide(
                 as_of_date=as_of_date,

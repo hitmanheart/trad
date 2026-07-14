@@ -32,6 +32,39 @@ class _DummyGovernanceService(ServiceGovernanceBase):
         self.closed = True
 
 
+class _AuditService:
+    def __init__(self) -> None:
+        self.events: list[tuple[str, str]] = []
+
+    def generate_trace_id(self) -> str:
+        return "injected-trace-id"
+
+    def log(
+        self,
+        stage: str,
+        event: str,
+        data: Mapping[str, object],
+        trace_id: str | None = None,
+        level: object | None = None,
+    ) -> str:
+        _ = data, level
+        self.events.append((stage, event))
+        return trace_id or self.generate_trace_id()
+
+    def log_exception(
+        self,
+        stage: str,
+        exception: Exception,
+        operation: str,
+        module: str,
+        trace_id: str | None = None,
+        additional_data: Mapping[str, object] | None = None,
+    ) -> str:
+        _ = exception, operation, module, additional_data
+        self.events.append((stage, "exception"))
+        return trace_id or self.generate_trace_id()
+
+
 def test_service_governance_base_has_a_single_production_definition() -> None:
     root = Path(__file__).resolve().parents[3]
     definitions: list[str] = []
@@ -46,6 +79,29 @@ def test_service_governance_base_has_a_single_production_definition() -> None:
                 definitions.append(path.relative_to(root).as_posix())
 
     assert definitions == ["zcore/rules/governance/service_base.py"]
+
+
+def test_service_governance_base_has_no_container_locator_dependency() -> None:
+    root = Path(__file__).resolve().parents[3]
+    source = (root / "zcore/rules/governance/service_base.py").read_text(encoding="utf-8")
+    tree = ast.parse(source)
+
+    assert "get_container" not in source
+    assert not any(
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "get_container"
+        for node in ast.walk(tree)
+    )
+
+
+def test_service_governance_base_preserves_explicit_audit_dependency() -> None:
+    audit_service = _AuditService()
+    service = _DummyGovernanceService("dummy_service", audit_service=audit_service)
+
+    assert service._audit_service is audit_service  # noqa: SLF001
+    assert service._init_trace_id == "injected-trace-id"  # noqa: SLF001
+    assert ("service_lifecycle", "service_initialized") in audit_service.events
 
 
 def test_zcore_service_base_config_failure_logging(caplog: pytest.LogCaptureFixture) -> None:

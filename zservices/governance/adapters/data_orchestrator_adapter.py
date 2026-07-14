@@ -20,6 +20,7 @@ from share.types import DataType, ServiceHealthStatus
 from zcore.rules.governance.service_base import (
     JsonDict,
     ServiceGovernanceBase,
+    _AuditServiceLike,
     _ConfigManagerLike,
 )
 from zinfra.base.audit import audit_logger, generate_trace_id
@@ -58,13 +59,19 @@ class DataOrchestratorAdapter(ServiceGovernanceBase):
         self,
         config_manager: _ConfigManagerLike | None = None,
         service_config: Mapping[str, object] | None = None,
+        *,
+        audit_service: _AuditServiceLike | None = None,
     ) -> None:
         """初始化数据编排器适配器
         Args:
             config_manager: 统一配置管理器
             service_config: 服务特定配置
         """
-        super().__init__(service_name="data_orchestrator", config_manager=config_manager)
+        super().__init__(
+            service_name="data_orchestrator",
+            config_manager=config_manager,
+            audit_service=audit_service,
+        )
         self._service_config: JsonDict = dict(service_config or {})
 
         self._orchestrator: _DataOrchestratorLike | None = None

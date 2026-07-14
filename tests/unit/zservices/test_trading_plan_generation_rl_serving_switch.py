@@ -221,6 +221,78 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
     assert str(((diag.get("rl_serving_summary") or {}).get("decision_source")) or "") == "trader_rl_incumbent_serving"
 
 
+def test_trader_rl_serving_preserves_held_position_snapshot_from_seat_ledger(monkeypatch) -> None:
+    rl_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
+    )
+    owned_position = {
+        "symbol": "AAA.SZ",
+        "owner_trader": "stable",
+        "seat_id": "stable",
+        "shares_total": 500.0,
+        "sellable_shares": 400.0,
+        "locked_shares_today": 100.0,
+        "avg_cost": 12.3,
+        "purchase_lots": [{"buy_date": "2026-04-02", "shares": 100.0}],
+        "has_position": True,
+    }
+    monkeypatch.setattr(
+        rl_mod,
+        "predict_trader_rl_target_rows",
+        lambda **kwargs: {
+            "rows": [
+                {
+                    "symbol": "AAA.SZ",
+                    "action_hint": "reduce",
+                    "target_position": 0.04,
+                    "raw_strength": 0.3,
+                    "confidence": 0.7,
+                    "effective_selection_score": 0.8,
+                    "seat_action_mode": "held_reduce",
+                    "seat_state_applied": True,
+                    "seat_budget_ok": True,
+                    "current_position": 0.08,
+                    "delta_target_position": -0.04,
+                    "sellable_shares": 400.0,
+                    "locked_shares_today": 100.0,
+                    "avg_cost": 12.3,
+                    "has_position": True,
+                    "local_urgency_before_rebalance_scheduler": 0.6,
+                    "reasoning": "reduce_demo",
+                }
+            ],
+            "diagnostics": {"status": "ready", "decision_source": "trader_rl_incumbent_serving"},
+        },
+    )
+
+    class _Cfg:
+        trader_rl_serving_registry_path = "runtime_data/trader_rl_incumbent_registry.json"
+        max_orders_per_trader = 3
+
+    signals, _diag = rl_mod.build_trader_signals_from_rl_serving(
+        trader_type="stable",
+        as_of_date="2026-04-03",
+        cfg=_Cfg(),
+        ranked_symbols=["AAA.SZ"],
+        selection_scores_raw={},
+        effective_scores={"AAA.SZ": 0.8},
+        symbol_to_df={"AAA.SZ": build_df()},
+        portfolio_context={"seat_state_snapshot": {"seats": {"stable": {}}}},
+        owned_symbol_positions={"AAA.SZ": owned_position},
+    )
+
+    assert signals["AAA.SZ"]["current_symbol_position"] == owned_position
+    assert signals["AAA.SZ"]["signal_action"] == "reduce"
+    assert signals["AAA.SZ"]["target_position"] == 0.04
+
+    team_mod = importlib.import_module(
+        "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_team_signals"
+    )
+    fused_signal: dict[str, object] = {}
+    team_mod._copy_rl_owner_metadata(target=fused_signal, source=signals["AAA.SZ"])
+    assert fused_signal["current_symbol_position"] == owned_position
+
+
 def test_rl_serving_runtime_reuses_unchanged_serving_bundle(tmp_path, monkeypatch) -> None:
     runtime = importlib.import_module("zservices.training.rl_serving_runtime")
     from share.contracts.model_version_contracts import RL_OBSERVATION_SCHEMA_VERSION_FORMAL

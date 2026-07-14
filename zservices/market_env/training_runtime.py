@@ -1357,7 +1357,7 @@ def build_market_env_shadow_validation_report(
     from zservices.market_env.daily_facts_runtime import (
         build_market_env_daily_facts_frame,
     )
-    from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeFactory
     from zservices.market_env.validation_report_service import generate_market_env_validation_report
 
     readout = build_market_env_shadow_training_readout(manifest_path=manifest_path)
@@ -1393,7 +1393,9 @@ def build_market_env_shadow_validation_report(
     facts_dir = root / "daily_facts"
     _ensure_dir(facts_dir)
     pointer_path = root / "market_env_shadow_daily_facts_last.json"
-    svc = MarketEnvJudgeService(config=ServiceConfig(model_version=str(model_version_id)))
+    svc = MarketEnvJudgeFactory().create_market_env_judge(
+        config={"model_version": str(model_version_id)}
+    )
     ok = svc.load_model(str(model_path), version=str(model_version_id))
     if not ok:
         return {

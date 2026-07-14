@@ -127,7 +127,7 @@ def test_build_market_env_feature_frame_for_symbol_map_prefers_cached_daily_fact
 def test_build_market_env_feature_frame_uses_single_active_model_and_records_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from strategies.ai_traders.trader_stable import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
+    from strategies.ai_traders.trader_stable_observation import D1_MARKET_ENV_PROBABILITY_FEATURE_NAMES
     from zservices.training import rl_training_runtime_market_env as mod
 
     index_df = pd.DataFrame(

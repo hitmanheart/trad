@@ -16,12 +16,24 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from zservices.accounting.account_snapshot_service import (
+    AccountSnapshotService,
+    clear_configured_account_snapshot_service_for_tests,
+    configure_account_snapshot_service,
+)
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import execute_trader_plan_export
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
 if TYPE_CHECKING:
     from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import _SchedulerLike
+
+
+@pytest.fixture(autouse=True)
+def _configure_account_snapshot_provider() -> object:
+    configure_account_snapshot_service(AccountSnapshotService)
+    yield
+    clear_configured_account_snapshot_service_for_tests()
 
 
 class _Scheduler:

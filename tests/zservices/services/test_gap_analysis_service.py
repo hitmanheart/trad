@@ -18,6 +18,10 @@ from share.exceptions.core_exceptions import BusinessLogicError, ValidationError
 from share.types import DataType as GapDataType
 from zservices.data.gap_analysis.types import GapAnalysisResult, GapInfo
 from zservices.data.gap_analysis_service import GapAnalysisService, GateDecision
+from zservices.trading.calendar_service import (
+    clear_configured_calendar_service_for_tests,
+    configure_calendar_service,
+)
 
 
 class TestGapAnalysisService:
@@ -25,6 +29,8 @@ class TestGapAnalysisService:
 
     def setup_method(self):
         """Test setup"""
+        self.mock_calendar_service = Mock()
+        configure_calendar_service(lambda: self.mock_calendar_service)
         # Create mock dependencies
         self.mock_data_provider = Mock()
         self.mock_risk_calculator = Mock()
@@ -75,6 +81,7 @@ class TestGapAnalysisService:
 
     def teardown_method(self):
         """Test cleanup"""
+        clear_configured_calendar_service_for_tests()
         if hasattr(self, "temp_config") and os.path.exists(self.temp_config.name):
             os.unlink(self.temp_config.name)
 

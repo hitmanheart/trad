@@ -163,7 +163,10 @@ def test_stock_price_handler_syncs_snapshot_after_success(monkeypatch: pytest.Mo
         index_called.append({"today": today})
         task.metadata.update({"trad_data_asset_index_refresh": {"status": "ok", "upserted_count": 2}})
 
-    monkeypatch.setattr("zservices.data.data_download_web_service.DataDownloadWebService", _DummyWebSvc)
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin._get_data_download_web_service",
+        lambda: _DummyWebSvc(),
+    )
     monkeypatch.setattr(
         "zservices.data.download_status_manager.DownloadStatusManager",
         _DummyStatusMgr,
@@ -231,7 +234,10 @@ def test_stock_price_asset_index_refresh_is_best_effort(monkeypatch: pytest.Monk
 
 
 def test_stock_price_handler_snapshot_stale_is_non_blocking_after_core_success(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("zservices.data.data_download_web_service.DataDownloadWebService", _DummyWebSvc)
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin._get_data_download_web_service",
+        lambda: _DummyWebSvc(),
+    )
     monkeypatch.setattr(
         "zservices.data.download_status_manager.DownloadStatusManager",
         _DummyStatusMgr,
@@ -272,7 +278,10 @@ def test_trading_calendar_handler_syncs_snapshot_after_success(monkeypatch: pyte
         called.append(dict(kwargs))
         return {"status": "ready_after_refresh"}
 
-    monkeypatch.setattr("zservices.data.data_download_web_service.DataDownloadWebService", _DummyWebSvc)
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin._get_data_download_web_service",
+        lambda: _DummyWebSvc(),
+    )
     monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
         _ensure_snapshot_ready,
@@ -294,7 +303,10 @@ def test_trading_calendar_handler_syncs_snapshot_after_success(monkeypatch: pyte
 
 
 def test_trading_calendar_handler_fails_when_snapshot_still_stale(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("zservices.data.data_download_web_service.DataDownloadWebService", _DummyWebSvc)
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin._get_data_download_web_service",
+        lambda: _DummyWebSvc(),
+    )
     monkeypatch.setattr(
         "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
         lambda **kwargs: {"status": "stale_after_refresh"},

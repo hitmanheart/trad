@@ -86,13 +86,9 @@
       "MACD",
       "RSI",
       "Bollinger Bands",
-      "均线策略",
-      "trader_stable",
-      "trader_opportunistic",
-      "trader_trend",
-      "trader_explorer"
+      "均线策略"
     ],
-    "default": "trader_opportunistic"
+    "default": "MACD"
   },
   "model_save_path": "models",
   "data_cache_path": "cache",
@@ -342,11 +338,6 @@
         "primary": "15min_transformer",
         "fallback": "daily_enhanced_features",
         "interpolation_method": "polynomial"
-      },
-      "trader_opportunistic": {
-        "primary": "15min_signals",
-        "fallback": "daily_momentum_signals",
-        "enhancement": "volume_profile_analysis"
       },
       "order_executor": {
         "primary": "15min_execution_rate",

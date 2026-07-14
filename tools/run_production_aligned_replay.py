@@ -18,6 +18,14 @@ from zservices.trading.replay.index_service import (
 )
 
 
+def _bootstrap_cli_services() -> None:
+    """Initialize the standard DI composition root for standalone replay runs."""
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.service_bootstrap import bootstrap_services
+
+    bootstrap_services(get_container())
+
+
 def _split_csv(raw: str) -> list[str]:
     return [str(item).strip() for item in str(raw or "").split(",") if str(item).strip()]
 
@@ -120,6 +128,7 @@ def main() -> int:
     parser = _build_arg_parser()
     args = parser.parse_args()
 
+    _bootstrap_cli_services()
     report = generate_production_aligned_replay_report(
         start_date=str(args.start_date),
         end_date=str(args.end_date),

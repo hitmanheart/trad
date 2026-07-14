@@ -110,9 +110,9 @@ def test_daily_stock_price_skips_non_trading_day(monkeypatch: pytest.MonkeyPatch
     calls: list[dict[str, Any]] = []
     svc = _StubWebService(calendar=_StubCalendar(trading_days=set()), calls=calls)
 
-    import zservices.data.data_download_web_service as web_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
 
-    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
 
     # status manager won't be used on non-trading day, but patch anyway for safety
     import zservices.data.download_status_manager as status_mod
@@ -138,9 +138,9 @@ def test_daily_stock_price_retries_prev_trading_day_when_failed(monkeypatch: pyt
     cal = _StubCalendar(trading_days={"2026-01-19", "2026-01-20"})
     svc = _StubWebService(calendar=cal, calls=calls)
 
-    import zservices.data.data_download_web_service as web_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
 
-    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
 
     import zservices.data.download_status_manager as status_mod
 
@@ -187,9 +187,9 @@ def test_daily_stock_price_skips_prev_retry_when_raw_snapshot_complete(
     cal = _StubCalendar(trading_days={"2026-01-19", "2026-01-20"})
     svc = _StubWebService(calendar=cal, calls=calls)
 
-    import zservices.data.data_download_web_service as web_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
 
-    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
 
     import zservices.data.download_status_manager as status_mod
 
@@ -247,9 +247,9 @@ def test_daily_stock_price_auto_weekly_redownload_after_two_consecutive_failures
     )
     svc = _StubWebService(calendar=cal, calls=calls)
 
-    import zservices.data.data_download_web_service as web_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
 
-    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
 
     import zservices.data.download_status_manager as status_mod
 
@@ -345,8 +345,8 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
 
     svc = _MarginOnlyFailWebService(calendar=cal, calls=calls)
 
-    import zservices.data.data_download_web_service as web_mod
     import zservices.data.download_status_manager as status_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
 
     submitted: list[dict[str, Any]] = []
 
@@ -354,7 +354,7 @@ def test_daily_stock_price_margin_empty_result_schedules_delayed_retry_without_b
         submitted.append(dict(kwargs))
         return {"request_id": "req_margin_retry_1"}
 
-    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
     monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
@@ -404,10 +404,10 @@ def test_daily_stock_price_default_daily_excludes_index_minute_30m(
 
     svc = _StubWebService(calendar=cal, calls=calls)
 
-    import zservices.data.data_download_web_service as web_mod
     import zservices.data.download_status_manager as status_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
 
-    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
     monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
     monkeypatch.setattr(
         _Handlers,
@@ -475,10 +475,10 @@ def test_daily_stock_price_non_margin_blocking_failure_fails_closed(
 
     svc = _AdjFactorFailWebService(calendar=cal, calls=calls)
 
-    import zservices.data.data_download_web_service as web_mod
     import zservices.data.download_status_manager as status_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
 
-    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
     monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
 
     task = _make_task(mode="daily", date="2026-04-08")
@@ -534,8 +534,8 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
 
     svc = _MarginRetryWebService(calendar=cal, calls=calls)
 
-    import zservices.data.data_download_web_service as web_mod
     import zservices.data.download_status_manager as status_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
 
     submitted: list[dict[str, Any]] = []
 
@@ -543,7 +543,7 @@ def test_targeted_margin_retry_uses_selected_types_and_schedules_second_retry(
         submitted.append(dict(kwargs))
         return {"request_id": "req_margin_retry_2"}
 
-    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
     monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.task_request_inbox.submit_task_request",
@@ -589,10 +589,10 @@ def test_daily_stock_price_rejects_read_only_write_env(
     calls: list[dict[str, Any]] = []
     svc = _StubWebService(calendar=_StubCalendar({"2026-04-08"}), calls=calls)
 
-    import zservices.data.data_download_web_service as web_mod
     import zservices.data.download_status_manager as status_mod
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
 
-    monkeypatch.setattr(web_mod, "DataDownloadWebService", lambda: svc)
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
     monkeypatch.setattr(status_mod, "DownloadStatusManager", lambda: _StubStatusManager({}))
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_handlers_mixin.os.access",

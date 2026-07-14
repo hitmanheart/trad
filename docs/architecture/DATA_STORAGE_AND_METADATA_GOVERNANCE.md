@@ -38,6 +38,26 @@
 - 不得把一次性修复报告重新当作当前正式设计入口。
 - 数据目录、元数据、缺口检测若未来要变，必须先更新本文与正式契约，再改代码。
 
+### 3.1 核心数据就绪与 schema 指纹只读契约（2026-07-14）
+
+- 目标：复用已有预检和快照覆盖审计，提供一个只读汇总读法；它不替代 scheduler 的既有 fail-fast，也不新增下载、写盘、告警或正式门禁。
+- 本批正式范围只包含以下同构落盘数据集：
+  - `trading_calendar`：`trad_data/unified/trading_calendar.csv`；由交易日历服务生产，回测、下载和预检消费；最小字段为 `cal_date`、`is_open`，主键语义为 `cal_date`。
+  - `stock_daily`：`trad_data/unified/raw/stock/stock_daily/symbol/{symbol}_stock_daily.csv`；由统一下载与派生链生产，正式交易计划预检消费；最小字段为 `symbol`、`trade_date`（兼容 `date`）以及 `open/high/low/close/volume`，主键语义为 `symbol + trade_date`。
+- `raw_snapshot_coverage` 是多个异构按日快照的覆盖率审计结果，已被 scheduler 的交易可执行性检查使用；本批只透传其既有 `write=False` 结果，不将其伪装为单一 CSV schema，也不改变其既有 scheduler 阻断语义。
+- `StandardFieldsPool` 只提供字段说明，不是本批 schema 的权威来源；schema 指纹必须以实际落盘列、现有生产者和正式消费者为准。
+- schema 指纹只报告 `ready/incompatible/not_checked` 和实际命中的列名，不写 `schema_version`、不重写历史文件、不提供迁移或自动兼容。真实字段语义变化发生时，必须另起任务，补兼容读法、回滚方式和消费者验证。
+- 汇总层与 schema 检查默认 no-write、不得被 scheduler、交易计划、训练或下载主链调用；本批唯一消费者为诊断/测试入口。回滚仅删除本批 coverage_readiness 的新增函数与测试，不触及数据文件和既有预检。
+
+### 3.2 数据质量趋势监控决策（2026-07-14）
+
+- 结论：本阶段不新建趋势服务、history 写入、dashboard、告警或硬门禁。现有证据足以说明本地日线覆盖有可复核的历史，但没有显示需要新增一套监控的持续恶化。
+- 已核验的历史来源：
+  - `runtime_data/local_data_coverage_history/` 有 54 份 facts-only 覆盖审计。相同 `lookback_trading_days=60`、`sample_limit=200` 的 52 份中，27 份有 `insufficient_range`，但 `missing_files=0`、`missing_cols=0`；2026-04 至 2026-06 的近期开窗稳定在 1-3 个历史不足样本，未显示上升。
+  - `runtime_data/local_market_data_preflight_history/` 有大量预检记录，但其 symbol universe 与检查窗口不同；最近 26 个 distinct window 没有缺文件、落后或历史不足。该来源不得与 200 样本覆盖审计混合计算趋势。
+  - `runtime_data/raw_snapshot_coverage_last.json` 只有 latest，没有可比 history；`trad_data.DataQualityReport` 当前没有可用的 `reports/data_quality` 历史样本。context-hub 的 `data_quality` 仅为资产目录，不保存指标时序。
+- 后续只有在同一检查口径、同一 universe 与同一窗口下出现连续的恶化证据，且已有正式消费者确实需要跨期判断时，才允许提出一个只读滚动汇总；届时必须直接复用现有 history，不得为了监控另建采集、数据库或告警链。
+
 ## 4）吸收范围
 
 - 本文吸收并替代以下文档的正式入口职责：

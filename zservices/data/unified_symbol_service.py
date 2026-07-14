@@ -3,10 +3,12 @@
 UnifiedSymbolService - 统一股票符号获取服务
 基于统一的Symbol格式的标准化接口，封装StockPoolManager和UniverseResolver提供一个统一的符号获取入口
 """
-from zinfra.logging import get_logger
 import os
 import re
-from functools import cache
+from collections.abc import Callable
+from threading import RLock
+
+from zinfra.logging import get_logger
 
 import pandas as pd
 
@@ -24,6 +26,9 @@ from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManage
 
 logger = get_logger(__name__)
 JsonDict = dict[str, object]
+
+_UNIFIED_SYMBOL_SERVICE_LOCK = RLock()
+_configured_unified_symbol_service_provider: "Callable[[], IUnifiedSymbolService] | None" = None
 
 
 class SymbolServiceError(Exception):
@@ -369,13 +374,29 @@ class UnifiedSymbolService(UnifiedBaseManager, IUnifiedSymbolService):
         return [s for s in symbols if not self._is_st_stock(s, stock_pool)]
 
 
-@cache
-def get_unified_symbol_service() -> UnifiedSymbolService:
-    """获取UnifiedSymbolService单例实例
+def configure_unified_symbol_service(provider: Callable[[], IUnifiedSymbolService]) -> None:
+    """由组合根注入唯一的 UnifiedSymbolService provider。"""
+    global _configured_unified_symbol_service_provider
 
-    Returns:
-        UnifiedSymbolService实例
-    """
-    service = UnifiedSymbolService(name="unified_symbol_service")
-    service.initialize()
-    return service
+    with _UNIFIED_SYMBOL_SERVICE_LOCK:
+        _configured_unified_symbol_service_provider = provider
+
+
+def clear_configured_unified_symbol_service_for_tests() -> None:
+    """仅供测试隔离组合根注入的 symbol facade。"""
+    global _configured_unified_symbol_service_provider
+
+    with _UNIFIED_SYMBOL_SERVICE_LOCK:
+        _configured_unified_symbol_service_provider = None
+
+
+def get_unified_symbol_service() -> IUnifiedSymbolService:
+    """返回组合根配置的 symbol singleton，不在模块内构造或缓存。"""
+    with _UNIFIED_SYMBOL_SERVICE_LOCK:
+        provider = _configured_unified_symbol_service_provider
+    if provider is not None:
+        return provider()
+    raise RuntimeError(
+        "UnifiedSymbolService 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )

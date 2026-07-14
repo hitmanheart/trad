@@ -111,6 +111,32 @@ class UnifiedDataDownloadCore(UnifiedManager):
     - 简单直接的接口
     """
 
+    def __init__(
+        self,
+        name: str | None = None,
+        manager_name: str | None = None,
+        config: object | None = None,
+        config_manager: object | None = None,
+        logger: object | None = None,
+        logger_name: str | None = None,
+        auto_initialize: bool = True,
+        *,
+        gap_analysis_service: GapAnalysisService,
+        **init_kwargs: object,
+    ) -> None:
+        """构造短生命周期下载 core，并接收组合根拥有的 Gap singleton。"""
+        self.gap_analysis_service = gap_analysis_service
+        super().__init__(
+            name=name,
+            manager_name=manager_name,
+            config=config,
+            config_manager=config_manager,
+            logger=logger,
+            logger_name=logger_name,
+            auto_initialize=auto_initialize,
+            **init_kwargs,
+        )
+
     def _initialize_impl(self, **kwargs) -> None:
         """初始化核心下载器"""
         # logger 由基类 UnifiedManager 提供，不需要重新赋值
@@ -119,7 +145,6 @@ class UnifiedDataDownloadCore(UnifiedManager):
         self.config_manager = self._config
 
         # 核心组件
-        self.gap_analysis_service = GapAnalysisService()
         self.stock_pool_manager = StockPoolManager(self.config_manager)
         self.data_manager = get_unified_data_manager()
         self.validation_framework = DataValidationFramework()

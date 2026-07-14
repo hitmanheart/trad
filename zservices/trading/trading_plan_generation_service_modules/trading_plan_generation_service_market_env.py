@@ -157,6 +157,7 @@ def _try_get_market_env_evidence(
     as_of_date: str,
     index_symbol: str = "000001.SH",
     lookback_days: int = 120,
+    market_env_judge: object | None = None,
 ) -> JsonDict:
     """Get MarketEnvJudge evidence using local index SSOT only (facts/evidence only)."""
     import zservices.trading.trading_plan_generation_service as svc
@@ -318,13 +319,13 @@ def _try_get_market_env_evidence(
         out["cache_diag"] = dict(cache_diag)
         return out
 
-    try:
-        from zservices.market_env.market_env_judge_service import (
-            MarketEnvJudgeService,
-            ServiceConfig,
-        )
+    if market_env_judge is None:
+        out["reason"] = "market_env_judge_not_injected"
+        out["cache_diag"] = _dict_or_empty(cache_diag)
+        return out
 
-        judge_service = cast(_MarketEnvJudge, MarketEnvJudgeService(config=ServiceConfig()))
+    try:
+        judge_service = cast(_MarketEnvJudge, market_env_judge)
         state = judge_service.judge_market_state(index_data=df)
         prob: dict[str, float] = {}
         try:

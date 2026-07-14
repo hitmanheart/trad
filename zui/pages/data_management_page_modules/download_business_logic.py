@@ -164,12 +164,12 @@ def execute_initial_data_download_3years(years: float = 3.0) -> None:
         years: 下载年份数（默认3年）
     """
     try:
-        from zui.services.data_download_operations import DataDownloadWebService
+        from zui.services.data_download_operations import get_web_service
 
         _module_logger.info("=== 开始初始数据下载（近%s年）===", years)
 
-        # 创建 WEB 服务实例
-        web_service = DataDownloadWebService()
+        # 取得组合根管理的 WEB 服务实例
+        web_service = get_web_service()
 
         # 显示下载说明
         st.info(
@@ -292,7 +292,7 @@ def execute_unified_data_download(data_adapter: object | None = None) -> None:
         # ✅ 强制每次都重新分析（不检查缓存）
         _module_logger.info("开始新的缺口分析...")
         with st.spinner("🔍 正在分析9种数据类型的缺口..."):
-            from zui.services.data_management_operations import DataOperationService
+            from zui.services.data_management_operations import get_data_operation_service
 
             # ✅ 计算近3年日期范围（从今日往前推3年）
             end_date = datetime.now()
@@ -300,7 +300,7 @@ def execute_unified_data_download(data_adapter: object | None = None) -> None:
             start_date_str = start_date.strftime("%Y-%m-%d")
             end_date_str = end_date.strftime("%Y-%m-%d")
 
-            data_operation_service = DataOperationService(manager_name="ui_data_operation")
+            data_operation_service = get_data_operation_service()
 
             orchestration_result = data_operation_service.orchestrate_multi_type_data_download(
                 stock_symbols=symbols,

@@ -6,10 +6,11 @@
 这是从333项目借鉴但完全适配当前项目的独立实现。
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from functools import cache
 from pathlib import Path
+from threading import RLock
 
 import pandas as pd
 
@@ -17,6 +18,9 @@ from zinfra.config.secret_provider import get_secret_provider
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+
+_CALENDAR_SERVICE_LOCK = RLock()
+_configured_calendar_service_provider: "Callable[[], TradingCalendarService] | None" = None
 
 
 class CalendarSource(Enum):
@@ -267,7 +271,24 @@ class TradingCalendarService:
             self._tushare_pro = None
 
 
-@cache
+def configure_calendar_service(provider: Callable[[], TradingCalendarService]) -> None:
+    """由组合根配置唯一的交易日历 provider。"""
+    global _configured_calendar_service_provider
+    with _CALENDAR_SERVICE_LOCK:
+        _configured_calendar_service_provider = provider
+
+
+def clear_configured_calendar_service_for_tests() -> None:
+    """仅供测试隔离交易日历 facade。"""
+    global _configured_calendar_service_provider
+    with _CALENDAR_SERVICE_LOCK:
+        _configured_calendar_service_provider = None
+
+
 def get_calendar_service() -> TradingCalendarService:
-    """获取交易日历服务单例"""
-    return TradingCalendarService()
+    """返回组合根配置的交易日历 singleton，不在模块内构造或缓存。"""
+    with _CALENDAR_SERVICE_LOCK:
+        provider = _configured_calendar_service_provider
+    if provider is None:
+        raise RuntimeError("TradingCalendarService 尚未由组合根配置")
+    return provider()

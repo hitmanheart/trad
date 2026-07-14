@@ -26,7 +26,8 @@ from datetime import datetime, timedelta
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from enum import Enum
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
-from typing import Protocol, cast
+from threading import RLock
+from typing import Callable, Protocol, cast
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zservices.trading.calendar_service import get_calendar_service
 
@@ -683,23 +684,44 @@ class DataBaselineServiceLike(Protocol):
         ...
 
 
-_data_baseline_service: DataBaselineService | None = None
+_DATA_BASELINE_SERVICE_LOCK = RLock()
+_configured_data_baseline_service_provider: "Callable[[], DataBaselineService] | None" = None
+
+
+def configure_data_baseline_service(provider: Callable[[], DataBaselineService]) -> None:
+    """由组合根注入唯一的 DataBaselineService provider。"""
+    global _configured_data_baseline_service_provider
+
+    with _DATA_BASELINE_SERVICE_LOCK:
+        _configured_data_baseline_service_provider = provider
+
+
+def clear_configured_data_baseline_service_for_tests() -> None:
+    """仅供测试隔离组合根注入的 baseline facade。"""
+    global _configured_data_baseline_service_provider
+
+    with _DATA_BASELINE_SERVICE_LOCK:
+        _configured_data_baseline_service_provider = None
 
 
 def get_data_baseline_service() -> DataBaselineService:
-    """获取数据基准服务实例(单例模式)"""
-    global _data_baseline_service
-
-    if _data_baseline_service is None:
-        _data_baseline_service = DataBaselineService()
-    return _data_baseline_service
+    """返回组合根配置的 baseline singleton，不在模块内构造或缓存。"""
+    with _DATA_BASELINE_SERVICE_LOCK:
+        provider = _configured_data_baseline_service_provider
+    if provider is not None:
+        return provider()
+    raise RuntimeError(
+        "DataBaselineService 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )
 
 
 def set_data_baseline_service(service: DataBaselineService | None) -> None:
-    """设置数据基准服务实例(用于测试)"""
-    global _data_baseline_service
-
-    _data_baseline_service = service
+    """测试兼容 hook：显式配置 facade provider，不在模块内创建服务。"""
+    if service is None:
+        clear_configured_data_baseline_service_for_tests()
+        return
+    configure_data_baseline_service(lambda: service)
 
 
 def resolve_data_baseline_service(

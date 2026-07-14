@@ -27,6 +27,14 @@ class _DummyResult:
     metadata: dict | None = None
 
 
+@pytest.fixture(autouse=True)
+def _stub_gap_analysis_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "zservices.data.gap_analysis_service.get_gap_analysis_service",
+        lambda: object(),
+    )
+
+
 def test_repair_required_open_day_snapshot_gaps_repairs_tail_missing_day(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -74,7 +82,7 @@ def test_repair_required_open_day_snapshot_gaps_repairs_tail_missing_day(
     core_calls: list[tuple[str, str, bool]] = []
 
     class _DummyCore:  # noqa: D401 - tiny stub
-        def __init__(self):
+        def __init__(self, **kwargs: object):  # noqa: ARG002 - injected dependency contract
             pass
 
         def download_date_snapshot(self, data_type, *, trade_date: str, force: bool):  # noqa: ARG002 - stub
@@ -198,7 +206,7 @@ def test_repair_required_open_day_snapshot_gaps_supports_ths_and_tradability_sna
     core_calls: list[tuple[str, str, bool]] = []
 
     class _DummyCore:
-        def __init__(self):
+        def __init__(self, **kwargs: object):  # noqa: ARG002 - injected dependency contract
             pass
 
         def download_date_snapshot(self, data_type, *, trade_date: str, force: bool):

@@ -12,13 +12,14 @@
 
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Protocol, TypedDict, TypeVar, cast, overload
+from typing import Protocol, TypedDict, TypeVar, overload
 
 from share.types import ServiceHealthStatus
 from share.utils.json_mapping import as_json_dict as _json_dict
 from zcore.rules.governance.service_base import (
     JsonDict,
     ServiceGovernanceBase,
+    _AuditServiceLike,
     _ConfigManagerLike,
 )
 from zinfra.base.audit import generate_trace_id
@@ -69,16 +70,6 @@ class _DataOperationServiceLike(Protocol):
         trace_id: str | None = None,
     ) -> JsonDict: ...
 
-
-
-
-def _load_data_operation_service_class() -> type[_DataOperationServiceLike]:
-    """Load the wrapped service at first use while keeping a patchable test seam."""
-    from zservices.data.data_operation_service import DataOperationService
-
-    return cast(type[_DataOperationServiceLike], DataOperationService)
-
-
 class DataOperationServiceAdapter(ServiceGovernanceBase):
     """DataOperationService 治理适配器
     将DataOperationService包装为标准化的治理服务, 提供:
@@ -93,16 +84,20 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         self,
         service_name: str = "data_operation_service",
         config_manager: _ConfigManagerLike | None = None,
+        *,
+        audit_service: _AuditServiceLike | None = None,
+        service_provider: Callable[[], _DataOperationServiceLike],
     ) -> None:
         """初始化适配器
         Args:
             service_name: 服务名称
             config_manager: 配置管理器
         """
-        super().__init__(service_name, config_manager)
+        super().__init__(service_name, config_manager, audit_service=audit_service)
 
         # 延迟初始化原始服务，避免适配器构造时触发重依赖。
         self._service: _DataOperationServiceLike | None = None
+        self._service_provider = service_provider
         self._initialization_error: Exception | None = None
 
         # 服务特定配置
@@ -352,9 +347,8 @@ class DataOperationServiceAdapter(ServiceGovernanceBase):
         """
         if self._service is None and self._initialization_error is None:
             try:
-                DataOperationService = _load_data_operation_service_class()
                 self.logger.info("正在初始化DataOperationService...")
-                self._service = DataOperationService(config_manager=self.config_manager)
+                self._service = self._service_provider()
 
                 # 确保DataOperationService已正确初始化
                 # 统一口径：BaseManager/UnifiedManager 使用 `is_initialized: bool` 属性

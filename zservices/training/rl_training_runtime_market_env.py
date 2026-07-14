@@ -147,12 +147,10 @@ def _load_market_env_service_for_version(
     cache_key = str(version_id or "__missing_active_model__")
     if cache_key in cache:
         return cache[cache_key]
-    from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeFactory
 
-    service = MarketEnvJudgeService(
-        config=ServiceConfig(
-            model_version=str(version_id or "missing_active_model"),
-        )
+    service = MarketEnvJudgeFactory().create_market_env_judge(
+        config={"model_version": str(version_id or "missing_active_model")}
     )
     if version_id:
         model_path = f"models/registry/models/{version_id}.pkl"

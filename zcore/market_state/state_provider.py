@@ -52,31 +52,15 @@ class MarketStateProvider:
         """初始化市场状态提供器
 
         Args:
-            market_env_judge: 市场环境官实例, 如果为None则创建新实例
+            market_env_judge: 由调用方显式提供的市场环境官实例
 
         """
         self.market_env_judge: _MarketEnvJudgeLike | None = (
             cast(_MarketEnvJudgeLike, market_env_judge)
             if market_env_judge is not None
-            else self._create_market_env_judge()
+            else None
         )
         self._cache: dict[str, JsonDict] = {}
-
-    def _create_market_env_judge(self) -> "_MarketEnvJudgeLike | None":
-        """从 DI 中解析市场环境判断服务；不直接依赖 zservices 实现。"""
-        try:
-            from share.interfaces import IMarketEnvJudge
-            from zinfra.di.bootstrap import get_container
-
-            container = get_container()
-            # Canonical DI key: interface type
-            mj = container.try_resolve(IMarketEnvJudge)
-            if mj is not None:
-                return cast(_MarketEnvJudgeLike, mj)
-        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            logging.warning("无法获取市场环境判断服务: %s", e)
-
-        return None
 
     def _generate_cache_key(
         self,

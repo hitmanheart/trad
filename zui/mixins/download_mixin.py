@@ -10,24 +10,27 @@ from typing import TYPE_CHECKING
 from zinfra.logging import get_logger
 
 # 导入服务模块
-_unified_status_query_service: "UnifiedStatusQueryService | None"
-_imported_unified_status_query_service: "UnifiedStatusQueryService | None"
+_imported_unified_status_query_service: "UnifiedStatusQueryService | None" = None
 try:
     from zui.services.unified_status_query_service import (
-        unified_status_query_service as _imported_unified_status_query_service,
+        unified_status_query_service as _loaded_unified_status_query_service,
     )
 except ImportError:
-    _imported_unified_status_query_service = None
+    pass
+else:
+    _imported_unified_status_query_service = _loaded_unified_status_query_service
 
 _unified_status_query_service = _imported_unified_status_query_service
 
-_imported_unified_data_status_service: "Callable[[], UnifiedDataStatusService] | None"
+_imported_unified_data_status_service: "Callable[[], UnifiedDataStatusService] | None" = None
 try:
     from zservices.data.unified_data_status_service import (
-        get_unified_data_status_service as _imported_unified_data_status_service,
+        get_unified_data_status_service as _loaded_unified_data_status_service,
     )
 except ImportError:
-    _imported_unified_data_status_service = None
+    pass
+else:
+    _imported_unified_data_status_service = _loaded_unified_data_status_service
 
 _get_unified_data_status_service = _imported_unified_data_status_service
 
@@ -36,9 +39,7 @@ if TYPE_CHECKING:
     from zui.services.unified_status_query_service import UnifiedStatusQueryService
 
 unified_status_query_service: "UnifiedStatusQueryService | None" = _unified_status_query_service
-unified_data_status_service: "UnifiedDataStatusService | None" = (
-    _get_unified_data_status_service() if _get_unified_data_status_service is not None else None
-)
+unified_data_status_service: "UnifiedDataStatusService | None" = None
 
 DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -48,6 +49,17 @@ DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
+
+
+def _resolve_unified_data_status_service() -> "UnifiedDataStatusService | None":
+    if unified_data_status_service is not None:
+        return unified_data_status_service
+    if _get_unified_data_status_service is None:
+        return None
+    try:
+        return _get_unified_data_status_service()
+    except DOWNLOAD_MIXIN_RECOVERABLE_EXCEPTIONS:
+        return None
 
 
 @dataclass
@@ -162,8 +174,9 @@ class DownloadMixin:
 
         # 刷新数据状态服务缓存
         try:
-            if unified_data_status_service is not None:
-                results.append(bool(unified_data_status_service.clear_cache()))
+            status_service = _resolve_unified_data_status_service()
+            if status_service is not None:
+                results.append(bool(status_service.clear_cache()))
             else:
                 self._download_logger.warning("统一数据状态服务不可用")
                 results.append(False)

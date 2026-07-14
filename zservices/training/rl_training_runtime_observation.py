@@ -635,7 +635,7 @@ def _build_runtime_observation_contract(
     seat_symbol_count: int | None = None,
     seat_target_position_buckets: list[float] | tuple[float, ...] | None = None,
 ) -> JsonDict:
-    from strategies.ai_traders.trader_stable import (
+    from strategies.ai_traders.trader_stable_observation import (
         FUNDAMENTAL_FEATURE_NAMES,
         build_trading_env_observation_contract,
     )

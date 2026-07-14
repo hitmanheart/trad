@@ -17,7 +17,7 @@ import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt
+from typing import Protocol, SupportsFloat, SupportsIndex, SupportsInt, cast
 
 import numpy as np
 import pandas as pd
@@ -50,6 +50,8 @@ logger = get_logger(__name__)
 
 class _MarketEnvDailyFactsServiceProtocol(Protocol):
     _is_model_loaded: bool
+
+    def load_model(self, model_path: str, version: str | None = None) -> bool: ...
 
     @property
     def config(self) -> object: ...
@@ -580,13 +582,18 @@ def refresh_market_env_daily_facts_for_model(
     pointer_path: str | Path | None = None,
     pandera_enabled: bool | None = None,
 ) -> dict[str, object]:
-    from zservices.market_env.market_env_judge_service import MarketEnvJudgeService, ServiceConfig
+    from zservices.market_env.market_env_judge_service import MarketEnvJudgeFactory
 
     _ensure_dir(MARKET_ENV_DAILY_FACTS_DIR)
     resolved_pointer_path = _resolve_pointer_path(pointer_path)
     _ensure_dir(resolved_pointer_path.parent)
 
-    svc = MarketEnvJudgeService(config=ServiceConfig(model_version=str(model_version_id)))
+    svc = cast(
+        _MarketEnvDailyFactsServiceProtocol,
+        MarketEnvJudgeFactory().create_market_env_judge(
+            config={"model_version": str(model_version_id)}
+        ),
+    )
     ok = svc.load_model(str(model_path), version=str(model_version_id))
     if not ok:
         raise RuntimeError(f"market_env_daily_facts_load_model_failed:{model_version_id}")

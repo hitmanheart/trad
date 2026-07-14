@@ -11,7 +11,6 @@
 """
 
 import logging
-import os
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
@@ -20,9 +19,8 @@ from functools import wraps
 from typing import Protocol, cast
 
 from config.unified_config_v2 import _unified_config_manager
-from share.interfaces import AuditLevel, IAuditService
+from share.interfaces import AuditLevel
 from share.types import ServiceHealthStatus
-from zinfra.di.bootstrap import get_container
 
 SERVICE_LIFECYCLE_EXCEPTIONS = (
     RuntimeError,
@@ -91,26 +89,6 @@ class _AuditServiceLike(Protocol):
     ) -> str: ...
 
 
-def _resolve_audit_service() -> _AuditServiceLike:
-    """运行时解析审计服务。
-
-    - 主路径：从 DI 容器解析 IAuditService（SSOT: zinfra.di.container.Container）
-    - 降级：缺失时使用 _NullAuditService（避免在开发/测试阶段因审计组件缺失阻断核心业务链路）
-    """
-    audit = get_container().try_resolve(IAuditService)
-    if audit is not None and all(
-        hasattr(audit, name) for name in ("generate_trace_id", "log", "log_exception")
-    ):
-        return cast(_AuditServiceLike, audit)
-
-    logger = logging.getLogger(__name__)
-    if os.getenv("PYTEST_CURRENT_TEST"):
-        logger.warning("IAuditService 不可用，pytest 环境下使用 _NullAuditService 以避免初始化失败")
-    else:
-        logger.warning("IAuditService 未注册或不兼容，使用 _NullAuditService（审计将被降级）")
-    return _NullAuditService()
-
-
 class ServiceGovernanceBase(ABC):
     """服务治理基类
 
@@ -121,12 +99,15 @@ class ServiceGovernanceBase(ABC):
         self,
         service_name: str,
         config_manager: _ConfigManagerLike | None = None,
+        *,
+        audit_service: _AuditServiceLike | None = None,
     ) -> None:
         """初始化服务基类
 
         Args:
             service_name: 服务名称,用于审计标识
             config_manager: 配置管理实例,支持依赖注入
+            audit_service: 审计服务；组合根或工厂必须显式注入
 
         """
         self.service_name = service_name
@@ -135,7 +116,12 @@ class ServiceGovernanceBase(ABC):
         self._health_status = ServiceHealthStatus.UNKNOWN
         self._last_health_check: datetime | None = None
         self._service_start_time = datetime.now()
-        self._audit_service = _resolve_audit_service()
+        if audit_service is None:
+            self.logger.warning(
+                "未注入 audit_service，使用 _NullAuditService（审计将被降级）"
+            )
+            audit_service = _NullAuditService()
+        self._audit_service = audit_service
         # 初始化审计
         self._init_trace_id = self._audit_service.generate_trace_id()
         self._initialized = False

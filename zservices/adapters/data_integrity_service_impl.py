@@ -51,12 +51,12 @@ class DataIntegrityServiceImpl(IDataIntegrityService):
     内部委托给zinfra.persistence.DataIntegrityService进行具体实现。
     """
 
-    def __init__(self, integrity_service: DataIntegrityService | None = None) -> None:
+    def __init__(self, integrity_service: DataIntegrityService) -> None:
         """初始化数据完整性服务实现
         Args:
-            integrity_service: 数据完整性服务实例，None时自动创建
+            integrity_service: 由组合根提供的数据完整性服务实例
         """
-        self._integrity_service = integrity_service or DataIntegrityService()
+        self._integrity_service = integrity_service
         self.logger = get_logger(self.__class__.__name__)
         self._reports: dict[str, IntegrityReport] = {}
         self._rules: dict[str, JsonDict] = {}

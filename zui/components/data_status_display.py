@@ -14,6 +14,7 @@ from zservices.data.unified_data_status_service import (
     DataStatusLevel,
     GapAnalysisResult,
     UnifiedDataStatusService,
+    get_unified_data_status_service,
 )
 
 
@@ -31,7 +32,7 @@ class DataStatusDisplay:
 
     def __init__(self, status_service: UnifiedDataStatusService | None = None) -> None:
         if status_service is None:
-            self.status_service = UnifiedDataStatusService()
+            self.status_service = get_unified_data_status_service()
         else:
             self.status_service = status_service
 

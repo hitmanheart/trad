@@ -15,6 +15,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
 
+from zservices.jobs.data_update_scheduler.scheduler import DataUpdateScheduler
+from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSchedulerConfig
 from zservices.jobs.data_update_scheduler.scheduler_task_state_service import (
     SchedulerTaskStateService,
     _SchedulerTaskStateHost,
@@ -47,6 +49,23 @@ class _Host:
 
 def _service(host: _Host) -> SchedulerTaskStateService:
     return SchedulerTaskStateService(host=cast(_SchedulerTaskStateHost, host))
+
+
+def test_scheduler_constructs_task_state_with_explicit_factory(tmp_path: Path) -> None:
+    created: list[SchedulerTaskStateService] = []
+
+    def create_task_state_service(*, host: _SchedulerTaskStateHost) -> SchedulerTaskStateService:
+        service = SchedulerTaskStateService(host=host)
+        created.append(service)
+        return service
+
+    scheduler = DataUpdateScheduler(
+        config=DataUpdateSchedulerConfig(history_dir=str(tmp_path / "history")),
+        task_state_service_factory=create_task_state_service,
+    )
+
+    assert scheduler._get_task_state_service() is created[0]
+    assert scheduler.task_queues
 
 
 def test_task_state_service_initializes_compatibility_aliases(tmp_path: Path) -> None:

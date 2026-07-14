@@ -21,3 +21,9 @@ def test_ai_role_registry_implementation_files_exist() -> None:
             missing.append((meta.name, impl))
 
     assert not missing, f"missing implementation_file(s): {missing}"
+
+
+def test_deterministic_trader_entries_are_removed() -> None:
+    roles = ai_role_registry.get_all_roles()
+    for name in ("StableTrader", "TrendTrader", "OpportunisticTrader", "ExplorerTrader"):
+        assert name not in roles

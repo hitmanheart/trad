@@ -10,10 +10,12 @@ from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from zinfra.logging import get_logger
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from collections.abc import Iterable
+from collections.abc import Callable
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from dataclasses import dataclass
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from datetime import date, datetime
+from threading import RLock
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from typing import Protocol, cast
 
@@ -54,6 +56,22 @@ class DataStatusCacheLike(Protocol):
         ...
 
     def get_stats(self) -> dict[str, object]:
+        ...
+
+
+class _GapAnalysisResultLike(Protocol):
+    gaps: list[object]
+
+
+class _GapAnalysisServiceLike(Protocol):
+    def analyze_gaps(
+        self,
+        *,
+        symbols: list[str],
+        data_type: DataType,
+        use_full_market: bool,
+        trace_id: str | None = None,
+    ) -> _GapAnalysisResultLike:
         ...
 
 
@@ -213,6 +231,9 @@ class GapAnalysisResult:
 # 获取logger实例
 logger = get_logger(__name__)
 
+_UNIFIED_DATA_STATUS_SERVICE_LOCK = RLock()
+_configured_unified_data_status_service_provider: "Callable[[], UnifiedDataStatusService] | None" = None
+
 
 class UnifiedDataStatusService:
     """统一数据状态服务"""
@@ -292,16 +313,26 @@ class UnifiedDataStatusService:
 
     def __init__(
         self,
-        gap_analysis_service=None,
+        gap_analysis_service: object | None = None,
         cache_manager: DataStatusCacheLike | None = None,
     ):
         self.logger = get_logger(__name__)
-        # 使用传入的GapAnalysisService或获取单例实例
-        self.gap_analysis_service = gap_analysis_service or get_gap_analysis_service()
+        # Gap 分析是应用级依赖，必须由组合根或调用方显式注入。
+        # metadata-only 查询允许该依赖为 None。
+        self.gap_analysis_service = gap_analysis_service
         # Read-side SSOT: unified metadata only（B2：不再支持 legacy 扫描器）。
         self.metadata_manager = MetadataManager(metadata_root="trad_data/unified/metadata")
         self.cache_manager = resolve_data_status_cache_manager(cache_manager)
         self.logger.info("统一数据状态服务初始化完成")
+
+    def _require_gap_analysis_service(self) -> _GapAnalysisServiceLike:
+        service = self.gap_analysis_service
+        if service is None or not hasattr(service, "analyze_gaps"):
+            raise RuntimeError(
+                "UnifiedDataStatusService 缺少 GapAnalysisService；"
+                "请由组合根注册或在构造时显式注入"
+            )
+        return cast(_GapAnalysisServiceLike, service)
 
     def _get_file_count_and_latest_date(
         self,
@@ -597,7 +628,7 @@ class UnifiedDataStatusService:
             # 转换数据类型
             gap_data_type = GapDataType.FUND_DATA if data_type == "fund_data" else GapDataType.STOCK
 
-            gap_result = self.gap_analysis_service.analyze_gaps(
+            gap_result = self._require_gap_analysis_service().analyze_gaps(
                 symbols=symbols,
                 data_type=gap_data_type,
                 use_full_market=False,  # 使用指定的symbols列表
@@ -745,7 +776,7 @@ class UnifiedDataStatusService:
             # 转换数据类型
             gap_data_type = GapDataType.FUND_DATA if data_type == "fund_data" else GapDataType.STOCK
 
-            gap_result = self.gap_analysis_service.analyze_gaps(
+            gap_result = self._require_gap_analysis_service().analyze_gaps(
                 symbols=symbols, data_type=gap_data_type, use_full_market=False
             )
 
@@ -1208,6 +1239,31 @@ class UnifiedDataStatusService:
             return {"error": str(e)}
 
 
+def configure_unified_data_status_service(
+    provider: Callable[[], UnifiedDataStatusService],
+) -> None:
+    """由组合根注入唯一的 UnifiedDataStatusService provider。"""
+    global _configured_unified_data_status_service_provider
+
+    with _UNIFIED_DATA_STATUS_SERVICE_LOCK:
+        _configured_unified_data_status_service_provider = provider
+
+
+def clear_configured_unified_data_status_service_for_tests() -> None:
+    """仅供测试隔离组合根注入的 status facade。"""
+    global _configured_unified_data_status_service_provider
+
+    with _UNIFIED_DATA_STATUS_SERVICE_LOCK:
+        _configured_unified_data_status_service_provider = None
+
+
 def get_unified_data_status_service() -> UnifiedDataStatusService:
-    """获取统一数据状态服务实例"""
-    return UnifiedDataStatusService()
+    """返回组合根配置的状态 singleton，不在模块内构造。"""
+    with _UNIFIED_DATA_STATUS_SERVICE_LOCK:
+        provider = _configured_unified_data_status_service_provider
+    if provider is not None:
+        return provider()
+    raise RuntimeError(
+        "UnifiedDataStatusService 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )

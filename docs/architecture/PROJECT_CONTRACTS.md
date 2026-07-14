@@ -2202,7 +2202,7 @@ DI 注册/服务装配，避免把装配逻辑散落在 zinfra/zcore/zservices �
     - 团队正式计划正式下单前（2026-04-19 起写死）：若订单层要消费 `seat_state_snapshot`，则该快照必须优先基于"当前最终团队信号"现算 live `team_account_exposure + team_seat_budget` 后生成；不得继续直接复用更早阶段为 RL/team build 预置的 preview 快照。
     - 订单层预算口径（2026-06-10 起）：`order_builder` 只能消费 `seat_state_snapshot.seats.{seat_id}.approved_buying_power / deployable_cash` 作为买入预算约束；不得再从 signal meta 反向补预算。若 seat snapshot 缺 named seat、预算为 0 或状态不可买，正式链应阻断该买单或在上游 fail-fast，而不是用 `approved_buying_power / deployable_cash` 的信号副本兜底。
     - `plan_inputs.default.portfolio_context.seat_state_snapshot`：团队席位与 trader 主链之间的唯一正式输入命名（文档先行，强约束）。
-    - 历史规则消费契约已退役出正式 per-trader 主链：`generate_signals(ohlcv, **kwargs)` 仅保留在 trader 类自身测试、训练/诊断兼容链中；正式交易计划主链只允许 `RL incumbent serving` 成功输出，或显式 `rl_error + fallback_blocked=true` 阻断，禁止借别名字段恢复旧规则回退。
+    - 历史确定性 trader 规则已完全退役：不再保留 `generate_signals(ohlcv, **kwargs)` 类实现、兼容导出或测试消费者；正式交易计划主链只允许 `RL incumbent serving` 成功输出，或显式 `rl_error + fallback_blocked=true` 阻断，禁止借别名字段恢复旧规则回退。
     - `diagnostics.trader.seat_state_action_summary` 与 `trader_evidence.diagnostics.trader.seat_state_action_summary` 只允许输出只读预算/持仓解释字段，用于回答"为什么没买/少买、是否已进入 held add、是否已有可卖仓位准备"；不得直接改订单执行。
     - 最小买入统一契约：当 trader 原始决策为 `action=buy` 且已提供 `seat_state_snapshot.seats.{trader}` 时，4 个 trader 都必须沿同一买入侧约束口径消费 `status / approved_buying_power / deployable_cash / reserved_cash / committed_capital / constraints_applied / positions_summary`，并输出 `seat_state_applied=true / seat_action_mode / approved_buying_power / cash_reserve_ratio_hint`；`seat_action_mode` 只允许 `blocked / limited_buy / active_buy`。
       - 当前业务边界：这层只负责把"团队席位管理器批准后的预算约束"落到买入动作，不改变各 trader 自己的选股/风格/触发阈值；也不意味着 `explorer` 已进入完整持仓交易员语义。

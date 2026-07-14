@@ -58,13 +58,6 @@ SELECTOR_DATA_MANAGER_INJECTION_EXCEPTIONS = (
     ValueError,
     RuntimeError,
 )
-SELECTOR_MARKET_JUDGE_RESOLVE_EXCEPTIONS = (
-    ImportError,
-    AttributeError,
-    RuntimeError,
-    TypeError,
-    ValueError,
-)
 SELECTOR_AUDIT_LOGGER_INIT_EXCEPTIONS = (
     AttributeError,
     TypeError,
@@ -155,19 +148,8 @@ class StockSelector:
                 self.tech_calculator.set_data_manager(cast(IDataManager, data_manager))
             except SELECTOR_DATA_MANAGER_INJECTION_EXCEPTIONS as exc:
                 logger.warning("技术指标计算器注入 data_manager 失败，将使用默认数据源: %s", exc)
-        # 约束：strategies 层禁止反向依赖 zservices（避免双向依赖）。
-        # MarketEnvJudge 必须通过主 DI（SSOT: zinfra.di.container.Container）提供；
-        # 禁止从 share.di 全局注册表读取（share.di 逐步退役，避免脑裂真值源）。
+        # MarketEnvJudge 只能由调用方显式传入；未注入时保持既有保守降级。
         self.market_judge: IMarketEnvJudge | None = market_judge
-        if self.market_judge is None:
-            try:
-                from zinfra.di.bootstrap import get_container
-
-                mj = get_container().try_resolve(IMarketEnvJudge)
-                if mj is not None:
-                    self.market_judge = mj
-            except SELECTOR_MARKET_JUDGE_RESOLVE_EXCEPTIONS:
-                self.market_judge = None
         self.data_manager = data_manager
         self.lgbm_ranker_runtime_adapters = lgbm_ranker_runtime_adapters
         self._as_of_date: str | None = None

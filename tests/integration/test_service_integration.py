@@ -6,8 +6,11 @@ from typing import Any, cast
 
 def test_gap_analysis_service() -> None:
     """Test gap analysis service stable import surface."""
+    from bootstrap_app_services import register_di_lifecycle_services
+    from zinfra.di.container import Container
     from zservices.data.gap_analysis_service import GapAnalysisService, get_gap_analysis_service
 
+    register_di_lifecycle_services(Container())
     assert GapAnalysisService.__name__ == "GapAnalysisService"
     assert isinstance(get_gap_analysis_service(), GapAnalysisService)
 

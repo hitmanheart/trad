@@ -7,8 +7,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import Any
 
+import pandas as pd
 import pytest
 
 from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_market_env import (
@@ -61,6 +63,78 @@ def test_try_get_market_env_evidence_prefers_daily_facts(monkeypatch: pytest.Mon
     assert "risk_level" not in out
     assert out["model_version"] == "market_env_v_active_01"
     assert out["processing_time_ms"] == 0.0
+
+
+def test_try_get_market_env_evidence_requires_injected_judge_for_runtime_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.trading_plan_generation_service as svc
+
+    class _DataManagerStub:
+        def load_index_data(self, *_args: object, **_kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {
+                    "trade_date": ["20260319"] * 20,
+                    "close": [1.0] * 20,
+                    "open": [1.0] * 20,
+                    "high": [1.0] * 20,
+                    "low": [1.0] * 20,
+                    "volume": [1.0] * 20,
+                }
+            )
+
+    monkeypatch.setattr(svc, "load_active_market_env_daily_fact", lambda **_kwargs: ({}, {}))
+    monkeypatch.setattr(svc, "get_unified_data_manager", lambda: _DataManagerStub())
+
+    out = _try_get_market_env_evidence(as_of_date="2026-03-19")
+
+    assert out["status"] == "skipped"
+    assert out["reason"] == "market_env_judge_not_injected"
+
+
+def test_try_get_market_env_evidence_uses_injected_judge_for_runtime_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.trading_plan_generation_service as svc
+
+    class _DataManagerStub:
+        def load_index_data(self, *_args: object, **_kwargs: object) -> pd.DataFrame:
+            return pd.DataFrame(
+                {
+                    "trade_date": ["20260319"] * 20,
+                    "close": [1.0] * 20,
+                    "open": [1.0] * 20,
+                    "high": [1.0] * 20,
+                    "low": [1.0] * 20,
+                    "volume": [1.0] * 20,
+                }
+            )
+
+    class _JudgeStub:
+        def __init__(self) -> None:
+            self.seen_index_data: object | None = None
+
+        def judge_market_state(self, *, index_data: object) -> object:
+            self.seen_index_data = index_data
+            return SimpleNamespace(
+                probability_distribution={"trend_up": 0.8, "low_volatility": 0.2},
+                volatility_state="low",
+                trend_direction="up",
+                trend_strength=0.8,
+                model_version="market_env_v_test",
+                processing_time_ms=1.0,
+            )
+
+    judge = _JudgeStub()
+    monkeypatch.setattr(svc, "load_active_market_env_daily_fact", lambda **_kwargs: ({}, {}))
+    monkeypatch.setattr(svc, "get_unified_data_manager", lambda: _DataManagerStub())
+
+    out = _try_get_market_env_evidence(as_of_date="2026-03-19", market_env_judge=judge)
+
+    assert judge.seen_index_data is not None
+    assert out["status"] == "success"
+    assert out["source"] == "recomputed_runtime"
+    assert out["model_version"] == "market_env_v_test"
 
 
 def test_market_env_behavior_gate_uses_two_axis_confidence() -> None:

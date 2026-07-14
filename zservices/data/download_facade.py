@@ -5,11 +5,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from threading import RLock
+
 from zinfra.logging import get_logger
 
 from share.types import DataType
 from zservices.data.core.download_types import DownloadResult, GapAnalysisResult, JsonDict
 from zservices.data.unified_download_service import UnifiedDataDownloadService
+
+_DOWNLOAD_SERVICE_LOCK = RLock()
+_configured_download_service_provider: "Callable[[], UnifiedDataDownloadService] | None" = None
 
 
 class DataDownloadFacade:
@@ -44,6 +50,7 @@ class DataDownloadFacade:
         enable_progress_tracking: bool = True,
         enable_breakpoint_resume: bool = False,
         enable_async: bool = False,
+        service: UnifiedDataDownloadService | None = None,
     ):
         """初始化门面
 
@@ -55,13 +62,27 @@ class DataDownloadFacade:
         """
         self.logger = get_logger(__name__)
 
-        # 使用默认配置初始化服务
-        self.service = UnifiedDataDownloadService(
-            enable_task_management=enable_task_management,
-            enable_progress_tracking=enable_progress_tracking,
-            enable_breakpoint_resume=enable_breakpoint_resume,
-            enable_async=enable_async,
-        )
+        # 默认服务只能由组合根拥有；非默认扩展开关委托 factory 创建隔离实例。
+        if service is not None:
+            self.service = service
+        elif (
+            enable_task_management is True
+            and enable_progress_tracking is True
+            and enable_breakpoint_resume is False
+            and enable_async is False
+        ):
+            self.service = get_unified_data_download_service()
+        else:
+            from zservices.data.unified_data_downloader_factory import (
+                create_isolated_unified_data_download_service,
+            )
+
+            self.service = create_isolated_unified_data_download_service(
+                enable_task_management=enable_task_management,
+                enable_progress_tracking=enable_progress_tracking,
+                enable_breakpoint_resume=enable_breakpoint_resume,
+                enable_async=enable_async,
+            )
 
         self.logger.info("DataDownloadFacade initialized")
 
@@ -393,3 +414,33 @@ class DataDownloadFacade:
             UnifiedDataDownloadService: 底层服务
         """
         return self.service
+
+
+def configure_unified_data_download_service(
+    provider: Callable[[], UnifiedDataDownloadService],
+) -> None:
+    """由组合根配置默认 UnifiedDataDownloadService provider。"""
+    global _configured_download_service_provider
+
+    with _DOWNLOAD_SERVICE_LOCK:
+        _configured_download_service_provider = provider
+
+
+def clear_configured_unified_data_download_service_for_tests() -> None:
+    """仅供测试隔离下载 facade 的组合根 provider。"""
+    global _configured_download_service_provider
+
+    with _DOWNLOAD_SERVICE_LOCK:
+        _configured_download_service_provider = None
+
+
+def get_unified_data_download_service() -> UnifiedDataDownloadService:
+    """返回组合根拥有的默认下载服务，不在门面内构造或缓存。"""
+    with _DOWNLOAD_SERVICE_LOCK:
+        provider = _configured_download_service_provider
+    if provider is not None:
+        return provider()
+    raise RuntimeError(
+        "UnifiedDataDownloadService 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )

@@ -12,6 +12,19 @@ from pathlib import Path
 
 import pytest
 
+from zservices.accounting.account_snapshot_service import (
+    AccountSnapshotService,
+    clear_configured_account_snapshot_service_for_tests,
+    configure_account_snapshot_service,
+)
+
+
+@pytest.fixture(autouse=True)
+def _configure_account_snapshot_provider() -> object:
+    configure_account_snapshot_service(AccountSnapshotService)
+    yield
+    clear_configured_account_snapshot_service_for_tests()
+
 
 def _required_int(value: object) -> int:
     assert isinstance(value, int)

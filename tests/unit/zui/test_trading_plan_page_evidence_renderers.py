@@ -376,3 +376,35 @@ def test_render_position_sizing_reason_sheet_moves_rl_research_blocks_out_of_tra
     assert not any("RL 输入边界护栏" in item for item in fake_st.markdowns)
     assert not any("Step C 局部 shadow 验收" in item for item in fake_st.markdowns)
     assert any("RL研究专项" in item for item in fake_st.captions)
+
+
+def test_team_and_diagnostics_panel_keeps_readonly_team_and_summary_sections() -> None:
+    panel = importlib.import_module(
+        "zui.pages.trading_plan_page_modules.trading_plan_page_evidence_team_panel"
+    )
+    fake_st = _FakeStreamlit()
+
+    panel.render_team_and_diagnostics_panel(
+        st=fake_st,
+        full_plan={"date": "2026-07-14", "plan_metadata": {"trader_type": "stable"}},
+        src={},
+        diagnostics={
+            "team_contributions": {"by_trader": [{"trader": "stable", "weight_used": 0.6, "contribution_pct": 0.5, "symbol_count": 2}]},
+            "evolution_monitor": {"status": "ok", "count": 1},
+        },
+        signals=[],
+        trader_evidence={},
+        plan_path="reports/trader_plans/2026-07-14/trading_plan_final.json",
+        expected_trader_types=("stable", "trend", "opportunistic", "explorer"),
+        build_team_seat_risk_readout=lambda _diagnostics: {"same_symbol_count": 0, "crowded_industry_count": 0, "crowded_theme_count": 0, "limited_count": 0, "frozen_count": 0},
+        build_trader_team_seat_feedback_rows=lambda _diagnostics: [],
+        build_single_trader_seat_state_action_readout=lambda _trader, _summary: None,
+        build_seat_state_snapshot_readout=lambda _evidence: None,
+        humanize_executable_orders_reason=lambda reason: reason or "",
+    )
+
+    assert any("团队协作与仓位风险" in item for item in fake_st.markdowns)
+    assert any("各 Trader 观点贡献" in item for item in fake_st.markdowns)
+    assert any("诊断摘要" in item for item in fake_st.markdowns)
+    assert ("同票拥挤", "0") in fake_st.metric_calls
+    assert any(isinstance(table, list) and any(row.get("模块") == "进化监控（monitoring-only）" for row in table if isinstance(row, dict)) for table in fake_st.tables)

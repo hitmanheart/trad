@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from zinfra.utils.atomic_file_writer import AtomicFileWriter
 
-from .account_snapshot_service import AccountSnapshotService
+from .account_snapshot_service import get_account_snapshot_service
 
 RESET_ARCHIVE_ROOT = Path("runtime_data") / "reset_archives"
 JsonDict = dict[str, object]
@@ -197,7 +197,7 @@ def execute_trading_account_reset(
     )
     _write_json(Path("runtime_data") / "paper_trading_last.json", seed_payload)
 
-    account_config = AccountSnapshotService().try_build_account_config(as_of_date=reset_day)
+    account_config = get_account_snapshot_service().try_build_account_config(as_of_date=reset_day)
     if not isinstance(account_config, dict):
         raise RuntimeError("account_config_seed_failed")
     _write_json(accounting_dir / "reset_seed_account_config.json", account_config)

@@ -93,10 +93,9 @@ def shared_resources_module(monkeypatch):
             clear()
 
     import config.unified_config_v2 as cfg_v2_module
-    import zinfra.persistence.catalog_service as catalog_module
     import zinfra.web_performance as perf_module
+    import zservices.data.download_facade as download_facade_module
     import zservices.data.gap_analysis_service as gap_module
-    import zservices.data.unified_download_service as download_service_module
     import zservices.governance.service_orchestrator as service_orchestrator_module
     import zservices.monitoring.data_status_checker as status_checker_module
     import zui.components.catalog_data_status_display as catalog_display_module
@@ -104,13 +103,20 @@ def shared_resources_module(monkeypatch):
 
     monkeypatch.setattr(module, "get_di_container", lambda: container)
     monkeypatch.setattr(cfg_v2_module, "_unified_config_manager", DummyConfigManager())
-    monkeypatch.setattr(catalog_module, "CatalogService", DummyCatalogService)
-    monkeypatch.setattr(gap_module, "GapAnalysisService", DummyGapService)
+    catalog_service = DummyCatalogService()
+    gap_service = DummyGapService()
+    download_service = DummyUnifiedDataDownloadService()
+    container._registry["ICatalogService"] = catalog_service
+    monkeypatch.setattr(gap_module, "get_gap_analysis_service", lambda: gap_service)
     monkeypatch.setattr(catalog_ui_module, "CatalogUIDataService", DummyCatalogUIService)
     monkeypatch.setattr(catalog_display_module, "CatalogDataStatusDisplay", DummyCatalogDisplay)
     monkeypatch.setattr(service_orchestrator_module, "ServiceOrchestrator", DummyServiceOrchestrator)
     monkeypatch.setattr(status_checker_module, "DataStatusChecker", DummyStatusChecker)
-    monkeypatch.setattr(download_service_module, "UnifiedDataDownloadService", DummyUnifiedDataDownloadService)
+    monkeypatch.setattr(
+        download_facade_module,
+        "get_unified_data_download_service",
+        lambda: download_service,
+    )
     monkeypatch.setattr(perf_module, "get_unified_refresh_manager", fake_get_unified_refresh_manager)
 
     stubs = {

@@ -46,11 +46,20 @@ class _CalendarServiceLike(Protocol):
     def is_trading_day(self, date: object) -> bool: ...
 
 
-def DataOperationService(*args: object, **kwargs: object) -> _DataOperationServiceLike:
-    from zservices.data.data_operation_service import DataOperationService as _DataOperationService
+def get_data_operation_service() -> _DataOperationServiceLike:
+    """返回组合根配置的唯一数据操作服务。"""
+    from zservices.data.data_operation_service import (
+        get_data_operation_service as _get_data_operation_service,
+    )
 
-    factory = cast(Callable[..., _DataOperationServiceLike], _DataOperationService)
-    return factory(*args, **kwargs)
+    return cast(_DataOperationServiceLike, _get_data_operation_service())
+
+
+def DataOperationService(*args: object, **kwargs: object) -> _DataOperationServiceLike:
+    """旧 import surface；不再表示或创建新的服务实例。"""
+
+    _ = args, kwargs
+    return get_data_operation_service()
 
 
 def execute_daily_data_update(*args: object, **kwargs: object) -> JsonDict:
@@ -99,6 +108,7 @@ def try_read_task_request_receipt(*args: object, **kwargs: object) -> JsonDict |
 __all__ = [
     "DataOperationService",
     "execute_daily_data_update",
+    "get_data_operation_service",
     "get_calendar_service",
     "get_task_queue_manager",
     "get_unified_symbol_service",

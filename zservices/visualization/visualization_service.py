@@ -15,7 +15,7 @@ import uuid
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 
-from zcore.rules.governance.service_base import ServiceGovernanceBase
+from zcore.rules.governance.service_base import ServiceGovernanceBase, _AuditServiceLike
 from zinfra.logging import get_logger
 
 if TYPE_CHECKING:
@@ -64,7 +64,12 @@ class VisualizationService(ServiceGovernanceBase):
             **kwargs: 其他初始化参数
         """
         # 初始化基类
-        super().__init__("visualization_service", config_manager=config_manager)
+        audit_service = kwargs.pop("audit_service", None)
+        super().__init__(
+            "visualization_service",
+            config_manager=config_manager,
+            audit_service=cast(_AuditServiceLike | None, audit_service),
+        )
 
         # 加载/合并配置：
         # - 若显式传入 config，则不再二次从 config_manager 拉取（避免重复 IO/便于测试断言）

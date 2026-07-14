@@ -19,7 +19,7 @@ from share.contracts.model_version_contracts import (
 from share.contracts.stock_selection_feature_supply_registry import (
     get_stock_selection_feature_supply_registry,
 )
-from strategies.ai_traders.trader_stable import build_trading_env_observation_contract
+from strategies.ai_traders.trader_stable_observation import build_trading_env_observation_contract
 from zservices.training.lgbm_training_runtime import _resolve_lgbm_ranker_feature_contract
 
 FORMAL_CONSUMERS = {"lgbm", "rl", "trading", "position_sizing", "team_gate"}

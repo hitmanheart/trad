@@ -13,8 +13,9 @@
 
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from datetime import datetime, timedelta
+from threading import RLock
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Callable, Protocol
 
 from share.utils.json_mapping import as_json_dict_from_dict as _json_dict
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
@@ -218,14 +219,14 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
         """获取股票代码列表。"""
         try:
             from share.contracts.symbol_service_contracts import SymbolServiceConfig
-            from zservices.data.unified_symbol_service import UnifiedSymbolService
+            from zservices.data.unified_symbol_service import get_unified_symbol_service
 
             _ = use_full_market  # reserved for backward-compatible call sites
             config = SymbolServiceConfig(
                 filter_st_stocks=True,
                 config_manager=self.config_manager,
             )
-            symbol_service = UnifiedSymbolService()
+            symbol_service = get_unified_symbol_service()
             result = symbol_service.get_stock_symbols(config)
 
             logger.info(f"获取股票代码列表成功: {result.total_count}只股票")
@@ -616,17 +617,40 @@ class DataOperationService(DataOperationServiceOrchestrationMixin, UnifiedManage
             pass
 
 
-_data_operation_service: "DataOperationService | None" = None
+_DATA_OPERATION_SERVICE_LOCK = RLock()
+_configured_data_operation_service_provider: "Callable[[], DataOperationService] | None" = None
+
+
+def configure_data_operation_service(
+    provider: Callable[[], DataOperationService],
+) -> None:
+    """由组合根注入唯一 IDataOperationService singleton 的 provider。"""
+    global _configured_data_operation_service_provider
+
+    with _DATA_OPERATION_SERVICE_LOCK:
+        _configured_data_operation_service_provider = provider
+
+
+def clear_configured_data_operation_service_for_tests() -> None:
+    """仅供测试隔离组合根注入的 facade。"""
+    global _configured_data_operation_service_provider
+
+    with _DATA_OPERATION_SERVICE_LOCK:
+        _configured_data_operation_service_provider = None
 
 
 def get_data_operation_service(
     config: JsonDict | None = None,
-    config_manager=None,
+    config_manager: object | None = None,
 ) -> DataOperationService:
-    """获取 DataOperationService 的单例实例。"""
-    global _data_operation_service
+    """返回由组合根配置的唯一数据操作服务，不再模块内构造。"""
+    _ = config, config_manager
 
-    _ = config_manager  # reserved for backward-compatible call sites
-    if _data_operation_service is None:
-        _data_operation_service = DataOperationService(config=config)
-    return _data_operation_service
+    with _DATA_OPERATION_SERVICE_LOCK:
+        provider = _configured_data_operation_service_provider
+    if provider is not None:
+        return provider()
+    raise RuntimeError(
+        "DataOperationService 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )

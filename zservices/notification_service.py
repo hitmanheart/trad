@@ -6,11 +6,15 @@
 """
 
 
-from functools import cache
+from collections.abc import Callable
+from threading import RLock
 
 from zinfra.logging import get_logger
 
 logger = get_logger(__name__)
+
+_NOTIFICATION_SERVICE_LOCK = RLock()
+_configured_notification_service_provider: "Callable[[], NotificationService] | None" = None
 
 
 class NotificationService:
@@ -170,16 +174,38 @@ class NotificationService:
         logger.info("通知历史已清空")
 
 
-@cache
+def configure_notification_service(provider: Callable[[], NotificationService]) -> None:
+    """由组合根配置 Container 所有的 NotificationService provider。"""
+    global _configured_notification_service_provider
+
+    with _NOTIFICATION_SERVICE_LOCK:
+        _configured_notification_service_provider = provider
+
+
+def clear_configured_notification_service_for_tests() -> None:
+    """仅供测试隔离 compatibility facade。"""
+    global _configured_notification_service_provider
+
+    with _NOTIFICATION_SERVICE_LOCK:
+        _configured_notification_service_provider = None
+
+
 def get_notification_service() -> NotificationService:
-    """获取全局NotificationService实例
+    """返回由组合根配置的通知服务，不再模块内构造。
 
     Returns:
         NotificationService实例
     """
-    return NotificationService()
+    with _NOTIFICATION_SERVICE_LOCK:
+        provider = _configured_notification_service_provider
+    if provider is not None:
+        return provider()
+    raise RuntimeError(
+        "NotificationService 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )
 
 
 def reset_notification_service() -> None:
-    """重置全局实例（测试用）"""
-    get_notification_service.cache_clear()
+    """重置 compatibility facade，仅供测试隔离。"""
+    clear_configured_notification_service_for_tests()

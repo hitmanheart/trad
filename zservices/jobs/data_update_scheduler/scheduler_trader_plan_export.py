@@ -73,6 +73,7 @@ class _SchedulerLike(Protocol):
     logger: _LoggerLike
     config: _SchedulerConfigLike
     completed_tasks: Mapping[str, CompletedTaskLike]
+    market_env_judge: object | None
 
     def _execute_signal_generation(self, task: DataUpdateTask, trace_id: str) -> object: ...
 
@@ -87,6 +88,7 @@ class _GenerateTradingPlanForDateFn(Protocol):
         output_dir: str,
         plan_inputs: Mapping[str, object] | None,
         prefer_governed_output: bool,
+        market_env_judge: object | None = None,
     ) -> object: ...
 
 
@@ -833,6 +835,7 @@ def _collect_plan_files(
     account_config: object | None,
     prefer_governed_output: bool,
     generate_trading_plan_for_date: _GenerateTradingPlanForDateFn,
+    market_env_judge: object | None,
     trace_id: str,
     logger: _LoggerLike,
 ) -> list[str]:
@@ -877,6 +880,7 @@ def _collect_plan_files(
                 output_dir=plan_dir,
                 plan_inputs=default_plan_inputs,
                 prefer_governed_output=bool(prefer_governed_output),
+                market_env_judge=market_env_judge,
             )
             team_plan_path = _resolve_current_formal_team_plan_file(plan_dir)
         if team_plan_path:
@@ -913,6 +917,7 @@ def _collect_plan_files(
                     output_dir=plan_dir,
                     plan_inputs=plan_inputs,
                     prefer_governed_output=bool(prefer_governed_output),
+                    market_env_judge=market_env_judge,
                 )
             _ensure_exists(path)
         return plan_files
@@ -941,6 +946,7 @@ def _collect_plan_files(
             output_dir=plan_dir,
             plan_inputs=plan_inputs,
             prefer_governed_output=bool(prefer_governed_output),
+            market_env_judge=market_env_judge,
         )
         canonical_path = _resolve_current_formal_team_plan_file(plan_dir)
     if canonical_path:
@@ -1737,10 +1743,10 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         if account_config is None:
             try:
                 from zservices.accounting.account_snapshot_service import (
-                    AccountSnapshotService,
+                    get_account_snapshot_service,
                 )
 
-                svc = AccountSnapshotService()
+                svc = get_account_snapshot_service()
                 account_config = svc.try_build_account_config(as_of_date=str(as_of_date))
                 if isinstance(account_config, dict):
                     task.metadata["account_config"] = account_config
@@ -1803,6 +1809,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
             account_config=account_config,
             prefer_governed_output=prefer_governed_output,
             generate_trading_plan_for_date=generate_trading_plan_for_date,
+            market_env_judge=getattr(scheduler, "market_env_judge", None),
             trace_id=trace_id,
             logger=logger,
         )
@@ -1826,6 +1833,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 account_config=account_config,
                 prefer_governed_output=prefer_governed_output,
                 generate_trading_plan_for_date=generate_trading_plan_for_date,
+                market_env_judge=getattr(scheduler, "market_env_judge", None),
                 trace_id=trace_id,
                 logger=logger,
             )
@@ -1863,7 +1871,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
         try:
             from pathlib import Path
 
-            from zservices.accounting.account_snapshot_service import AccountSnapshotService
+            from zservices.accounting.account_snapshot_service import get_account_snapshot_service
             from zservices.preflight.paper_trading_feedback_service import (
                 OUT_LAST_DEFAULT as PAPER_FEEDBACK_LAST,
                 generate_paper_trading_feedback_report,
@@ -1913,7 +1921,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                     else "",
                 }
             try:
-                materialized_account_config = AccountSnapshotService().try_build_account_config(
+                materialized_account_config = get_account_snapshot_service().try_build_account_config(
                     as_of_date=str(as_of_date)
                 )
                 task.metadata["account_snapshot_materialization"] = {
@@ -1940,6 +1948,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                         account_config=materialized_account_config,
                         prefer_governed_output=prefer_governed_output,
                         generate_trading_plan_for_date=generate_trading_plan_for_date,
+                        market_env_judge=getattr(scheduler, "market_env_judge", None),
                         trace_id=trace_id,
                         logger=logger,
                     )
@@ -2067,7 +2076,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
 
         # Final SSOT (pre-execution): TradeGate facts derived from plan snapshot (preview only)
         try:
-            from zservices.trading.trade_gate_service import TradeGateService
+            from zservices.trading.trade_gate_service import get_trade_gate_service_factory
 
             runtime_dir = get_runtime_dir(scheduler.config.history_dir)
             gate_paths = _build_trade_gate_pre_execution_paths(
@@ -2076,7 +2085,7 @@ def execute_trader_plan_export(scheduler: _SchedulerLike, task: DataUpdateTask, 
                 workflow_id=str(workflow_id) if workflow_id else None,
             )
             plan_summary_for_gate = _build_plan_summary_for_gate(plan_files=plan_files)
-            trade_gate_service = TradeGateService(gate_version_id=gate_version_id)
+            trade_gate_service = get_trade_gate_service_factory().create(gate_version_id=gate_version_id)
             resolved_team_plan_path = _resolve_current_formal_team_plan_file(plan_dir)
             decision = trade_gate_service.decide(
                 as_of_date=str(as_of_date),

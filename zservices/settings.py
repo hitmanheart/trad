@@ -1,5 +1,4 @@
 import threading
-from typing import cast
 
 from zinfra.logging import get_logger
 
@@ -15,8 +14,9 @@ except ImportError as e:
 from config.unified_config_v2 import config_manager as unified_config_manager
 
 JsonDict = dict[str, object]
-_SETTINGS_KEY = "zservices.settings.UnifiedSettings"
+SETTINGS_DI_KEY = "zservices.settings.UnifiedSettings"
 _SETTINGS_LOCK = threading.RLock()
+_configured_settings: "UnifiedSettings | None" = None
 
 
 class UnifiedSettings(BaseModel):
@@ -52,7 +52,7 @@ def _config_dict_or_empty(value: object) -> JsonDict:
     return {str(key): item for key, item in value.items()} if isinstance(value, dict) else {}
 
 
-def _load_settings() -> UnifiedSettings:
+def build_unified_settings() -> UnifiedSettings:
     """从 ConfigManager 加载并校验配置, 返回 UnifiedSettings 实例.
     - 保持当前单一事实来源（SSOT）为 ConfigManager
     - 如果校验失败, 记录错误并回退到透传字典（尽量避免中断运行）
@@ -96,48 +96,31 @@ def _load_settings() -> UnifiedSettings:
         return UnifiedSettings.parse_obj(fallback_data)
 
 
-def _reload_settings() -> None:
-    """重新从 ConfigManager 加载设置（不改变 ConfigManager 的 SSOT 角色）"""
-    _logger.info("正在重新加载配置...")
-    from zinfra.di.bootstrap import get_container
+def configure_settings(settings: UnifiedSettings) -> None:
+    """由组合根注入 Container 所有的 settings singleton。"""
+    global _configured_settings
 
     with _SETTINGS_LOCK:
-        get_container().register_instance(
-            _SETTINGS_KEY,
-            _load_settings(),
-            allow_override=True,
-        )
-    _logger.info("配置重新加载完成.")
+        _configured_settings = settings
+
+
+def clear_configured_settings_for_tests() -> None:
+    """仅供测试隔离已注入的 compatibility facade。"""
+    global _configured_settings
+
+    with _SETTINGS_LOCK:
+        _configured_settings = None
 
 
 def get_settings() -> UnifiedSettings:
-    """获取统一配置对象（主 DI 容器中的懒加载 singleton）"""
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.container import LifecycleScope
-
-    container = get_container()
-    resolved = container.try_resolve(_SETTINGS_KEY)
-    if isinstance(resolved, UnifiedSettings):
-        return resolved
-
-    def _factory(_container: object) -> UnifiedSettings:
-        return _load_settings()
-
+    """返回由组合根配置的 settings compatibility facade。"""
     with _SETTINGS_LOCK:
-        resolved = container.try_resolve(_SETTINGS_KEY)
-        if isinstance(resolved, UnifiedSettings):
-            return resolved
-
-        _logger.info("首次加载配置...")
-        container.register_factory(
-            _SETTINGS_KEY,
-            _factory,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-        loaded = cast(UnifiedSettings, container.resolve(_SETTINGS_KEY))
-        _logger.info("配置加载完成.")
-        return loaded
+        if _configured_settings is not None:
+            return _configured_settings
+    raise RuntimeError(
+        "UnifiedSettings 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )
 
 
 class _SettingsProxy:

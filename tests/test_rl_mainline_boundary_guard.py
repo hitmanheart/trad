@@ -31,6 +31,10 @@ _DELETED_PATHS = (
     "strategies/rl_strategy_adapter.py",
     "strategies/ai_traders/reinforcement_learning.py",
     "strategies/ai_traders/trader_stable_legacy_env.py",
+    "strategies/ai_traders/trader_stable.py",
+    "strategies/ai_traders/trader_trend.py",
+    "strategies/ai_traders/trader_opportunistic.py",
+    "strategies/ai_traders/trader_explorer.py",
 )
 _ACTIVE_DOCS = (
     "README.md",
@@ -86,6 +90,10 @@ def test_deleted_d2_history_files_are_not_referenced_in_active_docs() -> None:
         "rl_opportunistic_algo_compare.md",
         "rl_strategy_adapter.py",
         "reinforcement_learning.py",
+        "trader_stable.py",
+        "trader_trend.py",
+        "trader_opportunistic.py",
+        "trader_explorer.py",
     )
     for doc in _ACTIVE_DOCS:
         text = _read_text(doc)
@@ -98,6 +106,18 @@ def test_strategies_package_no_longer_exports_evolution_manager() -> None:
 
     assert not hasattr(strategies, "EvolutionManager")
     assert "EvolutionManager" not in getattr(strategies, "__all__", [])
+
+
+def test_strategies_package_and_registry_keep_deterministic_traders_removed() -> None:
+    import strategies
+    from strategies.ai_role_registry import ai_role_registry
+
+    removed = ("StableTrader", "TrendTrader", "OpportunisticTrader", "ExplorerTrader")
+    roles = ai_role_registry.get_all_roles()
+    for name in removed:
+        assert not hasattr(strategies, name)
+        assert name not in getattr(strategies, "__all__", [])
+        assert name not in roles
 
 
 def test_deleted_ai_evolutionary_framework_stays_out_of_public_surfaces() -> None:

@@ -8,13 +8,15 @@
 
 from __future__ import annotations
 
-import types
+from inspect import Parameter, signature
+from typing import cast
 
 import pytest
 
 import zservices.governance.adapters.data_operation_service_adapter as adapter_mod
 from zservices.governance.adapters.data_operation_service_adapter import (
     DataOperationServiceAdapter,
+    _DataOperationServiceLike,
 )
 
 
@@ -59,19 +61,22 @@ class _FakeDataStatusService:
         return self._status
 
 
-def _make_module_with_service(service_cls: type) -> types.SimpleNamespace:
-    return types.SimpleNamespace(DataOperationService=service_cls)
+def _new_adapter(service: object | None = None) -> DataOperationServiceAdapter:
+    actual_service = service if service is not None else _FakeServiceInitialized()
+    return DataOperationServiceAdapter(
+        service_provider=lambda: cast(_DataOperationServiceLike, actual_service)
+    )
+
+
+def test_adapter_requires_explicit_service_provider() -> None:
+    parameter = signature(DataOperationServiceAdapter).parameters["service_provider"]
+
+    assert parameter.default is Parameter.empty
 
 
 def test_get_service_accepts_bool_is_initialized(monkeypatch):
     """适配器应接受 `is_initialized: bool` 属性，不应以 `is_initialized()` 调用。"""
-    adapter = DataOperationServiceAdapter()
-
-    monkeypatch.setattr(
-        adapter_mod,
-        "_load_data_operation_service_class",
-        lambda: _make_module_with_service(_FakeServiceInitialized).DataOperationService,
-    )
+    adapter = _new_adapter(_FakeServiceInitialized())
     monkeypatch.setattr(adapter, "audit_operation", lambda **_kwargs: "trace")
     monkeypatch.setattr(adapter, "audit_exception", lambda **_kwargs: "trace")
 
@@ -81,13 +86,7 @@ def test_get_service_accepts_bool_is_initialized(monkeypatch):
 
 def test_get_service_raises_when_not_initialized(monkeypatch):
     """当服务未初始化时，适配器应显式失败（fail-fast），避免静默降级。"""
-    adapter = DataOperationServiceAdapter()
-
-    monkeypatch.setattr(
-        adapter_mod,
-        "_load_data_operation_service_class",
-        lambda: _make_module_with_service(_FakeServiceNotInitialized).DataOperationService,
-    )
+    adapter = _new_adapter(_FakeServiceNotInitialized())
     monkeypatch.setattr(adapter, "audit_operation", lambda **_kwargs: "trace")
     monkeypatch.setattr(adapter, "audit_exception", lambda **_kwargs: "trace")
 
@@ -96,7 +95,7 @@ def test_get_service_raises_when_not_initialized(monkeypatch):
 
 
 def test_handle_governed_operation_exception_updates_metrics_and_audits(monkeypatch):
-    adapter = DataOperationServiceAdapter()
+    adapter = _new_adapter()
     calls: list[dict[str, object]] = []
 
     monkeypatch.setattr(
@@ -125,7 +124,7 @@ def test_handle_governed_operation_exception_updates_metrics_and_audits(monkeypa
 
 
 def test_check_task_status_uses_lightweight_wrapper(monkeypatch):
-    adapter = DataOperationServiceAdapter()
+    adapter = _new_adapter()
     service = _FakeTaskService()
 
     monkeypatch.setattr(adapter, "_get_service", lambda: service)
@@ -137,7 +136,7 @@ def test_check_task_status_uses_lightweight_wrapper(monkeypatch):
 
 
 def test_stop_task_manager_uses_lightweight_wrapper(monkeypatch):
-    adapter = DataOperationServiceAdapter()
+    adapter = _new_adapter()
     service = _FakeTaskService()
     calls: list[str] = []
 
@@ -155,7 +154,7 @@ def test_stop_task_manager_uses_lightweight_wrapper(monkeypatch):
 
 
 def test_check_data_status_uses_monitored_wrapper(monkeypatch):
-    adapter = DataOperationServiceAdapter()
+    adapter = _new_adapter()
     service = _FakeDataStatusService()
     audit_calls: list[dict[str, object]] = []
 
@@ -179,7 +178,7 @@ def test_check_data_status_uses_monitored_wrapper(monkeypatch):
 
 
 def test_check_data_status_failure_updates_metrics_and_audits(monkeypatch):
-    adapter = DataOperationServiceAdapter()
+    adapter = _new_adapter()
     service = _FakeDataStatusService(error=RuntimeError("status boom"))
     audit_calls: list[dict[str, object]] = []
 

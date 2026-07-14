@@ -30,8 +30,10 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
         window_days: int | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, object] | None = None,
+        market_env_judge: object | None = None,
     ) -> dict[str, object]:
         payload = dict(extra_metadata or {})
+        payload["market_env_judge"] = market_env_judge
         calls.append(payload)
         idx = len(calls)
         return {
@@ -64,7 +66,10 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
         error_message="",
     )
 
-    ok = _DummyScheduler()._execute_rl_training_task(task, "trace-repeat-1")
+    scheduler = _DummyScheduler()
+    market_env_judge = object()
+    scheduler.market_env_judge = market_env_judge
+    ok = scheduler._execute_rl_training_task(task, "trace-repeat-1")
 
     assert ok is True
     seeds = [seed if isinstance(seed := item.get("seed"), int) else 0 for item in calls]
@@ -72,6 +77,8 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
     assert str(calls[0].get("repeat_selection_mode") or "") == "new_pool"
     assert str(calls[1].get("repeat_selection_mode") or "") == "same_pool"
     assert str(calls[1].get("selection_reuse_run_id") or "") == "rl_stable_sched_1"
+    assert calls[0].get("market_env_judge") is market_env_judge
+    assert calls[1].get("market_env_judge") is market_env_judge
     repeats = task.metadata.get("rl_training_repeats")
     assert isinstance(repeats, list)
     assert len(repeats) == 2

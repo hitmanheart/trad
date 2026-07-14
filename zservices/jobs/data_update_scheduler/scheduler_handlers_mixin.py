@@ -119,6 +119,18 @@ class _SchedulerDataDownloadServiceLike(Protocol):
         write_alerts: bool = True,
     ) -> JsonDict: ...
 
+    def refresh_trading_calendar(
+        self,
+        years_past: float = 5.0,
+        months_future: int = 2,
+    ) -> JsonDict: ...
+
+
+def _get_data_download_web_service() -> _SchedulerDataDownloadServiceLike:
+    from zservices.data.data_download_web_service import get_web_service
+
+    return cast(_SchedulerDataDownloadServiceLike, get_web_service())
+
 
 def _as_dict(value: object) -> JsonDict:
     if not isinstance(value, Mapping):
@@ -1060,9 +1072,7 @@ class DataUpdateSchedulerHandlersMixin:
                 DAILY_UPDATE_DATA_TYPES,
                 DAILY_UPDATE_NON_BLOCKING_DATA_TYPES,
             )
-            from zservices.data.data_download_web_service import DataDownloadWebService
-
-            svc = DataDownloadWebService()
+            svc = _get_data_download_web_service()
             mode = str(task.metadata.get("download_mode", "daily"))
 
             # Global-versioned snapshot archival (non-trading-day safe).
@@ -1269,8 +1279,9 @@ class DataUpdateSchedulerHandlersMixin:
         try:
             from share.types import DataType
             from zservices.data.core.unified_download_core import UnifiedDataDownloadCore
+            from zservices.data.gap_analysis_service import get_gap_analysis_service
 
-            core = UnifiedDataDownloadCore()
+            core = UnifiedDataDownloadCore(gap_analysis_service=get_gap_analysis_service())
             result = core.download_global_versioned(DataType.STOCK_BASIC, force=True)
 
             meta = getattr(result, "metadata", None) or {}
@@ -1347,9 +1358,7 @@ class DataUpdateSchedulerHandlersMixin:
 
             trace_id = generate_trace_id()
         try:
-            from zservices.data.data_download_web_service import DataDownloadWebService
-
-            svc = DataDownloadWebService()
+            svc = _get_data_download_web_service()
             # 与历史设计对齐：回溯 5 年 + 未来 2 个月
             result = svc.refresh_trading_calendar(years_past=5.0, months_future=2)
             _metadata_section(task, "trading_calendar_refresh").update(

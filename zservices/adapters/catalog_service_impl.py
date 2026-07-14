@@ -121,20 +121,12 @@ class CatalogServiceImpl(ICatalogService):
     内部委托给zinfra.persistence.CatalogService进行具体实现。
     """
 
-    def __init__(self, catalog_service: ICatalogService | object | None = None) -> None:
+    def __init__(self, catalog_service: ICatalogService | object) -> None:
         """初始化目录服务实现
         Args:
-            catalog_service: 目录服务实例，None时自动创建
+            catalog_service: 由组合根提供的目录服务实例
         """
-        if catalog_service is None:
-            # 延迟导入，避免循环依赖
-            try:
-                from zinfra.persistence.catalog_service import CatalogService
-
-                catalog_service = _ZInfraCatalogServiceAdapter(CatalogService())
-            except ImportError:
-                catalog_service = _UnavailableCatalogService()
-        elif not isinstance(catalog_service, ICatalogService):
+        if not isinstance(catalog_service, ICatalogService):
             catalog_service = _ZInfraCatalogServiceAdapter(catalog_service)
 
         self._catalog_service = catalog_service

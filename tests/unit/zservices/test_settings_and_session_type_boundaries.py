@@ -7,9 +7,13 @@
 from __future__ import annotations
 
 import zservices.settings as settings_module
-from zinfra.di.bootstrap import reset_container
 from zservices.session import TradingSession
-from zservices.settings import UnifiedSettings
+from zservices.settings import (
+    UnifiedSettings,
+    build_unified_settings,
+    clear_configured_settings_for_tests,
+    configure_settings,
+)
 
 
 def test_unified_settings_as_dict_returns_json_like_payload() -> None:
@@ -26,8 +30,8 @@ def test_unified_settings_as_dict_returns_json_like_payload() -> None:
     assert payload["redis"] == {"enabled": True}
 
 
-def test_settings_proxy_loads_lazily_and_caches_in_container(monkeypatch) -> None:
-    reset_container()
+def test_settings_proxy_uses_explicitly_configured_container_instance(monkeypatch) -> None:
+    clear_configured_settings_for_tests()
     calls = {"count": 0}
 
     class _ConfigManager:
@@ -39,15 +43,17 @@ def test_settings_proxy_loads_lazily_and_caches_in_container(monkeypatch) -> Non
 
     try:
         assert calls["count"] == 0
+        configured = build_unified_settings()
+        configure_settings(configured)
         assert settings_module.settings.log_level == "DEBUG"
-        assert settings_module.get_settings() is settings_module.get_settings()
+        assert settings_module.get_settings() is configured
         assert calls["count"] == 1
     finally:
-        reset_container()
+        clear_configured_settings_for_tests()
 
 
-def test_reload_settings_replaces_container_cached_settings(monkeypatch) -> None:
-    reset_container()
+def test_explicit_settings_reconfiguration_replaces_compatibility_facade(monkeypatch) -> None:
+    clear_configured_settings_for_tests()
     payloads = [
         {"log_level": "INFO"},
         {"log_level": "WARNING"},
@@ -60,11 +66,12 @@ def test_reload_settings_replaces_container_cached_settings(monkeypatch) -> None
     monkeypatch.setattr(settings_module, "unified_config_manager", _ConfigManager())
 
     try:
+        configure_settings(build_unified_settings())
         assert settings_module.get_settings().log_level == "INFO"
-        settings_module._reload_settings()
+        configure_settings(build_unified_settings())
         assert settings_module.get_settings().log_level == "WARNING"
     finally:
-        reset_container()
+        clear_configured_settings_for_tests()
 
 
 def test_trading_session_to_dict_preserves_parameters_results_and_logs() -> None:

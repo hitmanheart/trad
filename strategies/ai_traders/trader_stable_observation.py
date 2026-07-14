@@ -2,7 +2,7 @@
 文件路径：strategies/ai_traders/trader_stable_observation.py
 文件名：trader_stable_observation.py
 文件职责：
-- 收口 `trader_stable.py` 的 observation 契约、特征清单与纯特征构造函数；
+- 承载 RL observation 契约、特征清单与纯特征构造函数；
 - 保持与 `rl_training_runtime.py` 共用同一口径，避免训练/解释/验收看到的字段慢慢漂移；
 - 只承载纯函数，不直接参与训练调度或交易执行。
 """

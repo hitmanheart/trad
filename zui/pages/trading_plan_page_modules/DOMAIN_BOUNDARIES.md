@@ -21,6 +21,9 @@
 
 - Evidence renderers（证据/诊断渲染）
   - `trading_plan_page_evidence_renderers.py`
+  - `trading_plan_page_evidence_team_panel.py`：团队席位、仲裁贡献、同质化与 diagnostics 汇总；
+    仅消费已生成的 plan diagnostics / trader evidence，必须通过显式参数接收展示 readout，
+    不得读取服务、提交 scheduler request、改写计划或反向导入主页面。
 
 - Interpretation renderers（解释性渲染）
   - `trading_plan_page_interpretation_renderers.py`

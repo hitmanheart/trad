@@ -938,6 +938,7 @@ def run_scheduled_trader_rl_training_job(
     as_of_date: str | None = None,
     trigger_source: str | None = None,
     extra_metadata: Mapping[str, object] | None = None,
+    market_env_judge: object | None = None,
 ) -> JsonDict:
     meta = dict(extra_metadata or {})
     if str(as_of_date or "").strip():
@@ -1080,6 +1081,7 @@ def run_scheduled_trader_rl_training_job(
     ) = _initialize_market_env_feature_runtime(
         meta=meta,
         observation_profile_diag=observation_profile_diag,
+        market_env_judge=market_env_judge,
     )
     observation_profile_effective_switches = {
         "enable_fundamental": bool(enable_fundamental),

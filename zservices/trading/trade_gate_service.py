@@ -7,11 +7,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import SupportsInt
+from threading import RLock
+from typing import Protocol, SupportsInt
 
 from share.utils.json_mapping import as_json_dict as _json_dict
 
 JsonDict = dict[str, object]
+TRADE_GATE_SERVICE_FACTORY_KEY = "zservices.trading.TradeGateServiceFactory"
+_TRADE_GATE_FACTORY_LOCK = RLock()
+_configured_trade_gate_factory: TradeGateServiceFactory | None = None
 
 
 
@@ -42,6 +46,12 @@ class TradeGateDecision:
             "evidence": _json_dict(self.evidence),
             "gate_version_id": str(self.gate_version_id),
         }
+
+
+class TradeGateServiceFactoryProtocol(Protocol):
+    """版本化 TradeGate transient provider 契约。"""
+
+    def create(self, *, gate_version_id: str) -> TradeGateService: ...
 
 
 class TradeGateService:
@@ -123,4 +133,38 @@ class TradeGateService:
         return decision.to_dict()
 
 
-__all__ = ["TradeGateDecision", "TradeGateService"]
+class TradeGateServiceFactory:
+    """创建带显式版本的 transient TradeGateService，不缓存决策服务。"""
+
+    def create(self, *, gate_version_id: str) -> TradeGateService:
+        return TradeGateService(gate_version_id=gate_version_id)
+
+
+def configure_trade_gate_service_factory(factory: TradeGateServiceFactory) -> None:
+    """由组合根配置版本化 transient provider compatibility facade。"""
+    global _configured_trade_gate_factory
+
+    with _TRADE_GATE_FACTORY_LOCK:
+        _configured_trade_gate_factory = factory
+
+
+def get_trade_gate_service_factory() -> TradeGateServiceFactory:
+    """返回组合根配置的 provider，不访问或修改 Container。"""
+    with _TRADE_GATE_FACTORY_LOCK:
+        if _configured_trade_gate_factory is not None:
+            return _configured_trade_gate_factory
+    raise RuntimeError(
+        "TradeGateServiceFactory 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )
+
+
+__all__ = [
+    "TradeGateDecision",
+    "TradeGateService",
+    "TradeGateServiceFactory",
+    "TradeGateServiceFactoryProtocol",
+    "TRADE_GATE_SERVICE_FACTORY_KEY",
+    "configure_trade_gate_service_factory",
+    "get_trade_gate_service_factory",
+]
