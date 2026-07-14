@@ -24,6 +24,7 @@ from share.validation.pandera_observability import (
 )
 from share.validation.pandera_report_adapter import validate_dataframe_contract, validate_feature_matrix_contract
 from share.validation.pandera_runtime import is_pandera_validation_enabled
+from share.validation.pandera_schema_registry import get_registered_pandera_contract_names
 from zservices.validation.validation_service import UnifiedDataValidationService
 from zservices.validation.validation_service_factory import validation_service_factory
 
@@ -320,3 +321,20 @@ def test_unified_validation_service_uses_pandera_for_registered_data_type() -> N
     assert report.error_files == 1
     assert report.summary["validator"] == "pandera"
     assert report.summary["contract_name"] == "stock_ohlcv"
+
+
+@pytest.mark.parametrize(
+    ("data_type", "frame"),
+    [
+        ("share_capital", pd.DataFrame({"symbol": ["000001.SZ"], "date": ["20260714"], "total_shares": [10.0], "float_shares": [8.0], "total_market_value": [100.0], "float_market_value": [80.0]})),
+        ("moneyflow_ind_ths", pd.DataFrame({"trade_date": ["20260714"], "ts_code": ["881001.TI"], "name": ["银行"], "net_amount": [1.0], "net_amount_rate": [0.1]})),
+        ("moneyflow_cnt_ths", pd.DataFrame({"trade_date": ["20260714"], "ts_code": ["885001.TI"], "name": ["概念"], "net_amount": [1.0], "net_amount_rate": [0.1]})),
+        ("ths_daily", pd.DataFrame({"trade_date": ["20260714"], "ts_code": ["881001.TI"], "close": [10.0], "high": [11.0], "low": [9.0]})),
+        ("cyq_perf", pd.DataFrame({"trade_date": ["20260714"], "ts_code": ["000001.SZ"], "cost_15pct": [9.0], "cost_50pct": [10.0], "cost_85pct": [11.0], "winner_rate": [0.5]})),
+    ],
+)
+def test_formal_market_data_types_are_registered_with_valid_pandera_contracts(data_type: str, frame: pd.DataFrame) -> None:
+    assert data_type in get_registered_pandera_contract_names()
+    report = validate_dataframe_contract(frame, data_type)
+    assert report is not None
+    assert report.is_valid is True

@@ -540,15 +540,13 @@ def test_data_management_page_edge_cases():
         with patch("zui.pages.data_management_page.get_data_adapter") as mock_get_adapter:
             mock_get_adapter.return_value = None
 
-            # Should handle None adapter gracefully
-            try:
-                with patch(
-                    "zui.pages.data_management_page.submit_task", side_effect=_immediate_submit
-                ):
-                    page.download_unified_data()
-            except AttributeError:
-                pass  # Expected when adapter is None
+            # A missing adapter must be surfaced to the user instead of crashing.
+            with patch(
+                "zui.pages.data_management_page.submit_task", side_effect=_immediate_submit
+            ):
+                page.download_unified_data()
             assert mock_get_adapter.called
+            mock_st.error.assert_called_once_with("初始化失败: 数据适配器不可用")
 
 
 def test_data_management_page_performance():

@@ -75,14 +75,9 @@ class TestEnhancedRewardMechanism:
         # First registration
         mechanism.register_reward_function(sample_reward_function)
 
-        # Second registration of same function (should override or throw exception)
-        try:
-            mechanism.register_reward_function(sample_reward_function)
-            # If no exception thrown, verify function still exists
-            assert sample_reward_function.get_name() in mechanism.registry.list_functions()
-        except ValueError:
-            # If exception thrown, this is expected behavior
-            pass
+        # Duplicate registration overwrites the same named function.
+        mechanism.register_reward_function(sample_reward_function)
+        assert sample_reward_function.get_name() in mechanism.registry.list_functions()
 
     def test_register_reward_function_invalid(self, mechanism):
         """Test registering invalid reward function"""
@@ -341,16 +336,11 @@ class TestEnhancedRewardMechanism:
             # Missing other required fields
         }
 
-        # Should be able to handle invalid data (may return default value or throw exception)
-        try:
-            total_reward = mechanism.calculate_total_reward(invalid_data)
-            # If no exception thrown, verify returned value is valid
-            assert isinstance(total_reward, float)
-            assert not np.isnan(total_reward)
-            assert not np.isinf(total_reward)
-        except (KeyError, ValueError):
-            # Throwing exception is expected behavior
-            pass
+        # Missing optional metrics produce a finite fallback reward.
+        total_reward = mechanism.calculate_total_reward(invalid_data)
+        assert isinstance(total_reward, float)
+        assert not np.isnan(total_reward)
+        assert not np.isinf(total_reward)
 
     def test_mechanism_with_exception_handling(self, mechanism, sample_data):
         """Test mechanism with exception handling"""

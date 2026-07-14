@@ -110,14 +110,6 @@ class ServiceBootstrap:
 
     def _register_data_services(self) -> None:
         """Register data related services."""
-        # 数据管理器（如果存在）
-        try:
-            from zinfra.persistence.data_manager import DataManager
-
-            self.container.register("IDataManager", DataManager, scope=LifecycleScope.SINGLETON)
-        except ImportError:
-            pass
-
         # 目录服务 - 占位符实现，实际注册由zservices层负责
         self.container.register(
             "ICatalogService",
@@ -395,7 +387,6 @@ class ServiceBootstrap:
         required_services = [
             "IConfigManager",
             "ICacheManager",
-            "IDataManager",
         ]
 
         missing_services = []

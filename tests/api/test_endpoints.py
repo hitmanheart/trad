@@ -61,6 +61,26 @@ def test_mongo_adapter_maps_query_failure_to_backend_unavailable() -> None:
         adapter.get_all_runs()
 
 
+@pytest.mark.parametrize(
+    ("method_name", "collection_method", "args"),
+    [
+        ("get_generations_by_run_id", "find", ("run-1",)),
+        ("get_best_strategy_by_generation_id", "find_one", ("507f1f77bcf86cd799439011",)),
+    ],
+)
+def test_mongo_adapter_maps_all_record_read_failures_to_backend_unavailable(
+    method_name: str,
+    collection_method: str,
+    args: tuple[str, ...],
+) -> None:
+    adapter = MongoPersistenceAdapter.__new__(MongoPersistenceAdapter)
+    adapter.collection = Mock()
+    getattr(adapter.collection, collection_method).side_effect = ServerSelectionTimeoutError("MongoDB unavailable")
+
+    with pytest.raises(EvolutionDatabaseUnavailableError, match="MongoDB unavailable"):
+        getattr(adapter, method_name)(*args)
+
+
 class TestAPIEndpoints:
     """Test API endpoints functionality."""
 

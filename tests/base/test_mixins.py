@@ -16,13 +16,8 @@ class SingletonResetMixin:
 
     # 需要重置的单例类列表
     SINGLETON_CLASSES = [
-        "zservices.registry.service_registry_manager.ServiceRegistryManager",
-        "zservices.system.background_service_manager.BackgroundServiceManager",
         "strategies.strategy_registry.StrategyRegistry",
         "zinfra.di.container.Container",
-        "zinfra.mapping.unified_mapper.UnifiedMapper",
-        "zservices.data.gap_analysis_service.GapAnalysisService",
-        "services.validation.validation_service_factory.ValidationServiceFactory",
         "config.time_window_config.TimeWindowConfig",
         "zservices.data.error_status_handler.ErrorStatusHandler",
         "trad_data.loader.data_loader.DataLoader",
@@ -63,9 +58,8 @@ class SingletonResetMixin:
                 if hasattr(cls, "_factory_instance"):
                     cls._factory_instance = None
 
-            except (ImportError, AttributeError):
-                # 忽略导入错误或属性不存在的情况
-                pass
+            except (ImportError, AttributeError) as exc:
+                raise AssertionError(f"无法重置已登记的单例: {class_path}") from exc
 
 
 class TestDataMixin:
@@ -192,8 +186,6 @@ class FactoryResetMixin:
 
     FACTORY_CLASSES = [
         "zinfra.persistence.data_loader_factory.DataLoaderFactory",
-        "trad_data.stock_pool_factory.StockPoolFactory",
-        "services.validation.validation_service_factory.ValidationServiceFactory",
     ]
 
     def reset_factories(self) -> None:
@@ -210,9 +202,8 @@ class FactoryResetMixin:
                 if hasattr(cls, "_factory_instance"):
                     cls._factory_instance = None
 
-            except (ImportError, AttributeError):
-                # 忽略导入错误或属性不存在的情况
-                pass
+            except (ImportError, AttributeError) as exc:
+                raise AssertionError(f"无法重置已登记的工厂: {class_path}") from exc
 
 
 class ConfigResetMixin:
@@ -227,5 +218,5 @@ class ConfigResetMixin:
             from config.unified_config_v2 import config_manager as unified_config_manager
 
             unified_config_manager.reload_config()
-        except ImportError:
-            pass
+        except ImportError as exc:
+            raise AssertionError("无法导入已登记的配置管理器") from exc

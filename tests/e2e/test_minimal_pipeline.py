@@ -16,13 +16,9 @@ import pytest
 def _set_seed(seed: int) -> None:
     """Fix randomness to ensure E2E results are reproducible"""
     random.seed(seed)
-    try:
-        import numpy as np
+    import numpy as np
 
-        np.random.seed(seed)  # noqa: NPY002
-    except ImportError:
-        # numpy is optional, absence does not block
-        pass
+    np.random.seed(seed)  # noqa: NPY002
 
 
 def _get_entry_from_env() -> str:

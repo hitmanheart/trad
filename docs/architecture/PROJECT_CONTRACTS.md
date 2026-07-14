@@ -371,6 +371,12 @@
     - 禁止把 `zservices/interfaces/*`、`zcore/interfaces/*` 里的历史接口直接包装成第二套共享真值源。
   - 当前统一服务注册表特别说明：
     - 当前正式运行态服务注册表接口只保留：`zservices/interfaces/i_unified_service_registry.py`
+  - 数据管理接口口径（2026-07-14）：
+    - `share.interfaces.IUnifiedDataManager` 是唯一正式的宽数据管理接口；由 `UnifiedDataManagerFactory` 创建，`DataOperationService` 等正式数据操作入口使用。
+    - `share.interfaces.IDataManager` 仅保留为指标/策略层既有窄接口；当前生产消费者限定为 `zcore/indicators/*` 与 `strategies/stock_selector.py`，自动化测试保护该范围。禁止新增非指标消费者，禁止使用字符串 DI key 注入它，也禁止经 `zcore.interfaces` 二次导出。
+    - `DataLoaderImpl` 是具体兼容加载器，不再实现或代表数据管理接口。
+    - 已退役且不得回流：`zinfra.interfaces.IDataManager`、`EnhancedDataManagerImpl`、`trad_data.BaseDataInterface` 与字符串 DI key `"IDataManager"`。
+    - 新数据能力必须按消费者选择上述正式宽接口或既有指标窄接口；禁止新增平行数据接口、桥接适配器或第二条正式数据主链。
 - `share/types` 当前正式口径
   - `share/types/__init__.py` 仍是"统一类型导入入口"，但只应暴露当前正式主链常用类型。
   - 当前正式推荐：
@@ -393,6 +399,14 @@
     - 验证结果：放 `share/types/validation_types.py`
   - 禁止为了省事，把新类型继续堆到 `business_types.py` 或 `system_types.py` 这种兼容壳里。
   - 若某类型只被单个模块局部使用，优先留在该模块，不要硬提到共享层。
+0.2A 数据验证口径（2026-07-14，强约束）
+- `share/validation` 是唯一共享 DataFrame 语义契约源；Pandera schema 以 `data_type` 注册并统一输出 `ValidationReport`。
+- `zservices.validation.UnifiedDataValidationService` 是运行期统一验证出口；新调用不得直接拼装 Pandera schema 或新建平行验证服务。
+- `DataValidationFramework` 只承担存储完整性（文件存在、可读、空文件、日期连续性）兼容职责，不得把股票 OHLC 必填列强加给非股票数据类型。
+- 股本语义由 `share_capital` Pandera 契约表达；`trad_data.DataQualityStandards` 已退役，不得恢复。
+- 正式消费的 `share_capital`、`ths_daily`、`moneyflow_ind_ths`、`moneyflow_cnt_ths`、`cyq_perf` 必须保持 Pandera 覆盖；覆盖测试锁定其注册关系。
+- 执行策略：下载/落盘阶段只报告存储完整性；训练、特征生成和交易计划等消费卡点按既有只读告警或局部 fail-fast 口径执行语义契约，禁止新增全局下载硬门禁。
+
 0.3 `zservices/interfaces` 当前正式口径（2026-04-10，强约束）
 - 当前正式语义
   - `zservices/interfaces` 只承载服务层当前仍在消费的最小接口面。
@@ -412,10 +426,9 @@
   - `zinfra/interfaces/data_catalog_service.py`
   - `zinfra/interfaces/i_data_download_service.py`
   - `zinfra/interfaces/i_data_integrity_service.py`
-  - `zinfra/interfaces/i_data_manager.py`
   - `zinfra/interfaces/i_data_operation_service.py`
 - 边界
-  - 缓存契约统一从 `share.interfaces.i_cache_manager` 导入；`zinfra/interfaces` 正式底层接口围绕目录、下载、完整性、数据管理、数据操作。
+  - 缓存契约统一从 `share.interfaces.i_cache_manager` 导入；`zinfra/interfaces` 正式底层接口围绕目录、下载、完整性与数据操作。数据管理统一使用 `share.interfaces.IUnifiedDataManager`，指标层既有窄接口使用 `share.interfaces.IDataManager`。
 0.5 `zcore/interfaces` 当前正式口径（2026-04-10，强约束）
 - 当前正式语义
   - `zcore/interfaces` 只承载核心层当前正式仍在消费的最小接口面。

@@ -56,6 +56,12 @@ def test_retired_duplicate_mapping_and_di_surfaces_stay_deleted() -> None:
     assert not Path("zcore/rules/governance/evolution_monitor.py").exists()
     assert not Path("zapi/adapters/evolution_data_adapter.py").exists()
     assert not Path("zinfra/persistence/unified_data_validation_service_impl.py").exists()
+    assert not Path("zinfra/interfaces/i_data_manager.py").exists()
+    assert not Path("zinfra/persistence/enhanced_data_manager_impl.py").exists()
+
+    import trad_data
+
+    assert not hasattr(trad_data, "BaseDataInterface")
 
 
 def test_zinfra_external_implementations_package_stays_flat() -> None:
@@ -124,16 +130,14 @@ def test_background_service_manager_import() -> None:
     assert BackgroundServiceManager is not None
 
 
-def test_data_service_coordinator_import() -> None:
-    """Test data service coordinator import - data service coordinator migrated."""
+def test_data_loader_import() -> None:
+    """DataLoaderImpl remains the concrete compatibility loader."""
     try:
         from zinfra.persistence.data_loader_impl import DataLoaderImpl
-        from zinfra.persistence.enhanced_data_manager_impl import EnhancedDataManagerImpl
 
         assert DataLoaderImpl is not None
-        assert EnhancedDataManagerImpl is not None
     except ImportError as e:
-        pytest.fail(f"Failed to import data service coordinator: {e}")
+        pytest.fail(f"Failed to import data loader: {e}")
 
 
 def test_signal_converter_import() -> None:

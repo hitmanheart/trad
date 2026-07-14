@@ -11724,6 +11724,12 @@
 - 未治理项及原因
   - 本批不触碰底层 `zinfra.persistence.MarketDataProvider`，后者负责真实数据获取，不应与接口 metadata/readout 类型边界混改。
 
+#### `MarketDataProvider` 空市场环境历史表面退役状态（2026-07-14，北京时间）
+
+- no-write 消费者复查确认 `get_market_env_history()` 仅返回空 DataFrame 且无调用方；构造参数 `market_env_judge` 同样未被读取。
+- 已从 `zinfra.persistence.MarketDataProvider` 删除该方法和参数，保留 `get_all_data()` 的 UnifiedDataManager K 线委托、`MarketDataProviderImpl` 与 `IMarketDataProvider` DI 注册。
+- 市场环境判断仍由正式 `MarketEnvJudgeService` 及其既有消费者负责；不新建历史环境数据链路，不改 runtime_data、scheduler、训练、订单、仓位或资金。
+
 ### `IUnifiedDataValidationService` 验证服务接口 readout 契约专项（2026-07-09，北京时间）
 
 - 我们想做什么
@@ -13120,6 +13126,12 @@
   - 不改变正式交易、订单、仓位、资金、scheduler 正式消费、训练 reward/observation/action 或模型 latest/history/manifest。
 - 当前效果
   - `zinfra/persistence/stock_pool_cache.py`、`validation_cache_manager.py`、`data_processing_pipeline.py` 显式 `Any` / `dict[str, Any]` 目标模式清到无命中。
+
+#### `DataProcessingPipeline` 退役状态（2026-07-14，北京时间）
+
+- no-write 消费者复查确认 `DataProcessingPipeline` 仅有自身示例测试，无正式数据下载、metadata、scheduler 或下游消费者。
+- 该无状态 DataFrame 示例已删除；`tests/unit/zinfra/persistence/test_cache_pipeline_type_contracts.py` 已重命名为 `test_cache_type_contracts.py`，仅保留股票池缓存与验证缓存的类型契约。
+- 不改 `DataDownloadFacade`、`DataDownloadWebService`、`DataUpdateScheduler`、`stock_behavior`、runtime_data、模型产物、订单、仓位或资金。
 
 ### zinfra DataLoaderImpl cache/health readout 边界专项（2026-07-09，北京时间）
 
@@ -14700,6 +14712,22 @@
   - 这些不应按正式 `zservices` / 核心契约接口边界同等治理；后续只在工具脚本成为长期生产入口、被 scheduler/UI/训练正式消费、或出现真实误接线风险时，按单工具专项治理。
 - 停止条件
   - 当前不建议继续为了数字清零治理测试桩和一次性诊断工具；继续推进应转向更具体的消费者契约、正式训练输入输出、调度 request/receipt 或模型产物 manifest 边界。
+
+### 数据管理接口收口（2026-07-14，北京时间）
+
+- 正式宽数据管理入口固定为 `share.interfaces.IUnifiedDataManager`、`UnifiedDataManagerFactory` 与 `DataOperationService`；不改变数据源、缓存/落盘路径、metadata、scheduler、runtime_data、模型产物或交易决策。
+- `share.interfaces.IDataManager` 保留为指标/策略层的既有窄接口，禁止新增非指标消费者与字符串 DI key。
+- 已移除无消费者的 `zcore.interfaces.IDataManager` 二次导出；生产导入范围由测试锁定在指标组件与 `stock_selector`。
+- 已退役零正式消费者表面：`zinfra.interfaces.IDataManager`、`EnhancedDataManagerImpl`、`trad_data.BaseDataInterface` 与字符串 DI key `"IDataManager"`。`DataLoaderImpl` 保留为具体兼容加载器，但不再声明为数据管理接口实现。
+- 验证范围：接口导入与 DI 字符串 key 治理、`DataLoaderImpl` 契约、指标计算器可选依赖路径、既有数据加载/指标集成测试；Docker/app 执行。
+- 回滚方式：恢复本批删除文件与接口/DI 导出即可，不涉及数据迁移或状态回滚。
+
+### 数据验证收口（2026-07-14，北京时间）
+
+- Pandera 固定 `data_type` 注册从 7 类扩展至 `share_capital`、`ths_daily`、`moneyflow_ind_ths`、`moneyflow_cnt_ths`、`cyq_perf`；字段基于现有正式落盘规范，覆盖股本规模关系、板块行情高低价、资金流结构和 CYQ 成本分位/胜率。
+- `DataValidationFramework` 降为存储完整性兼容层：目录扫描实际 CSV 文件并报告空文件/不可读文件，不再把 OHLC 列假定应用于所有数据类型；Pandera 仍是 DataFrame 语义契约唯一来源。
+- 无运行期消费者的 `trad_data.DataQualityStandards` 与对应 share-capital readout 类型已删除，避免维护平行规则真值。
+- 覆盖测试锁定五类正式消费数据必须保有 Pandera schema；本批不触发下载、不写 runtime_data、数据库、缓存、模型产物或交易状态。
 
 ## 历史归档索引
 

@@ -8,14 +8,14 @@
 使用示例:
 ```python
 from zinfra.di import Container, get_container
-from zinfra.interfaces import IDataManager
+from share.interfaces import IUnifiedDataManager
 
 # 注册组件
 container = get_container()
-container.register(IDataManager, EnhancedDataManager)
+container.register(IUnifiedDataManager, create_unified_data_manager)
 
 # 解析组件
-data_manager = container.resolve(IDataManager)
+data_manager = container.resolve(IUnifiedDataManager)
 ```
 """
 
@@ -23,16 +23,12 @@ data_manager = container.resolve(IDataManager)
 # 按字母顺序排列
 # 移除对service_factory的导入，避免循环依赖
 # from .service_factory import ServiceFactory
-# 使用 zinfra.interfaces，避免对 zcore 的依赖违规
-from zinfra.interfaces import IDataManager
-
 from .bootstrap import get_container
 from .container import Container
 from .service_bootstrap import ServiceBootstrap
 
 __all__ = [
     "Container",
-    "IDataManager",
     "ServiceBootstrap",
     # "ServiceFactory",  # 移除导出，避免循环依赖
     "get_container",

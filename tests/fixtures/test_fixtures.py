@@ -312,7 +312,7 @@ class TestDataValidator:
                         return False
                 return True
         except (TypeError, ValueError, KeyError, AttributeError):
-            pass
+            return False
 
         if isinstance(data, list):
             return TestDataValidator.validate_market_data(data)

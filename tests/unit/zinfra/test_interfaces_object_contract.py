@@ -15,31 +15,7 @@ from zinfra.interfaces.i_data_integrity_service import (
     IntegrityReport,
     _summary_int,
 )
-from zinfra.interfaces.i_data_manager import IDataManager
 from zinfra.interfaces.i_data_operation_service import IDataOperationService
-
-
-def test_i_data_manager_open_data_methods_use_object_contract() -> None:
-    method_names = ("get_stock_data", "get_index_data", "get_financial_data")
-
-    for method_name in method_names:
-        signature = inspect.signature(getattr(IDataManager, method_name))
-        kwargs_param = signature.parameters["kwargs"]
-
-        assert kwargs_param.kind is inspect.Parameter.VAR_KEYWORD
-        assert kwargs_param.annotation is object
-        assert signature.return_annotation == object | None
-
-
-def test_i_data_manager_validation_contract_is_explicit() -> None:
-    assert inspect.signature(IDataManager.validate_data).parameters["data"].annotation is object
-    assert inspect.signature(IDataManager.get_validation_service).return_annotation == object | None
-    assert inspect.signature(IDataManager.get_cache_stats).return_annotation == Mapping[str, object]
-    assert inspect.signature(IDataManager.health_check).return_annotation == Mapping[str, object]
-    assert (
-        inspect.signature(IDataManager.get_multiple_stocks_data).return_annotation
-        == Mapping[str, object]
-    )
 
 
 def test_download_and_operation_interfaces_use_json_dict_contract() -> None:

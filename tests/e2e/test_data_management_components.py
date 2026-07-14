@@ -19,13 +19,9 @@ from zui.components.data_management.data_statistics import DataStatisticsCompone
 def _set_seed(seed: int) -> None:
     """Fix randomness to ensure E2E results are reproducible"""
     random.seed(seed)
-    try:
-        import numpy as np
+    import numpy as np
 
-        np.random.seed(seed)  # noqa: NPY002
-    except ImportError:
-        # numpy is optional, absence doesn't block
-        pass
+    np.random.seed(seed)  # noqa: NPY002
 
 
 class TestDataManagementComponentsE2E:

@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zinfra/persistence/test_data_loader_impl_object_contract.py
 文件名：test_data_loader_impl_object_contract.py
-文件职责：验证 DataLoaderImpl 对齐 IDataManager 的开放 object 数据契约与缓存运行时协议。
+文件职责：验证 DataLoaderImpl 公开读取/缓存契约与运行时协议。
 """
 
 from __future__ import annotations

@@ -351,6 +351,81 @@ def _build_trading_plan_offline_eval_result_rows_schema() -> object | None:
     )
 
 
+def _build_share_capital_schema() -> object | None:
+    if _pa is None:
+        return None
+    return _pa.DataFrameSchema(
+        columns={
+            "symbol": _pa.Column(str, nullable=False, coerce=True),
+            "date": _pa.Column(str, checks=_pa.Check(_is_yyyymmdd_series), nullable=False, coerce=True),
+            "total_shares": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=True, coerce=True),
+            "float_shares": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=True, coerce=True),
+            "total_market_value": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=True, coerce=True),
+            "float_market_value": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=True, coerce=True),
+        },
+        checks=[
+            _pa.Check(lambda df: (df["float_shares"] <= df["total_shares"]) | df["float_shares"].isna() | df["total_shares"].isna()),
+            _pa.Check(lambda df: (df["float_market_value"] <= df["total_market_value"]) | df["float_market_value"].isna() | df["total_market_value"].isna()),
+        ],
+        strict=False,
+        coerce=False,
+    )
+
+
+def _build_sector_moneyflow_schema() -> object | None:
+    if _pa is None:
+        return None
+    return _pa.DataFrameSchema(
+        columns={
+            "trade_date": _pa.Column(str, checks=_pa.Check(_is_yyyymmdd_series), nullable=False, coerce=True),
+            "ts_code": _pa.Column(str, nullable=False, coerce=True),
+            "name": _pa.Column(str, nullable=False, coerce=True),
+            "net_amount": _pa.Column(float, nullable=True, coerce=True),
+            "net_amount_rate": _pa.Column(float, nullable=True, coerce=True),
+        },
+        strict=False,
+        coerce=False,
+    )
+
+
+def _build_ths_daily_schema() -> object | None:
+    if _pa is None:
+        return None
+    return _pa.DataFrameSchema(
+        columns={
+            "trade_date": _pa.Column(str, checks=_pa.Check(_is_yyyymmdd_series), nullable=False, coerce=True),
+            "ts_code": _pa.Column(str, nullable=False, coerce=True),
+            "close": _pa.Column(float, checks=_pa.Check.gt(0.0), nullable=False, coerce=True),
+            "high": _pa.Column(float, checks=_pa.Check.gt(0.0), nullable=False, coerce=True),
+            "low": _pa.Column(float, checks=_pa.Check.gt(0.0), nullable=False, coerce=True),
+        },
+        checks=[_pa.Check(lambda df: df["high"] >= df["low"])],
+        strict=False,
+        coerce=False,
+    )
+
+
+def _build_cyq_perf_schema() -> object | None:
+    if _pa is None:
+        return None
+    return _pa.DataFrameSchema(
+        columns={
+            "trade_date": _pa.Column(str, checks=_pa.Check(_is_yyyymmdd_series), nullable=False, coerce=True),
+            "ts_code": _pa.Column(str, nullable=False, coerce=True),
+            "cost_15pct": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=False, coerce=True),
+            "cost_50pct": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=False, coerce=True),
+            "cost_85pct": _pa.Column(float, checks=_pa.Check.ge(0.0), nullable=False, coerce=True),
+            "winner_rate": _pa.Column(float, checks=[_pa.Check.ge(0.0), _pa.Check.le(1.0)], nullable=False, coerce=True),
+        },
+        checks=[
+            _pa.Check(lambda df: df["cost_15pct"] <= df["cost_50pct"]),
+            _pa.Check(lambda df: df["cost_50pct"] <= df["cost_85pct"]),
+        ],
+        strict=False,
+        coerce=False,
+    )
+
+
 _CONTRACT_BUILDERS: dict[str, Callable[[], object | None]] = {
     "stock_ohlcv": _build_stock_ohlcv_schema,
     "fina_indicator_pit": _build_fina_indicator_pit_schema,
@@ -359,6 +434,11 @@ _CONTRACT_BUILDERS: dict[str, Callable[[], object | None]] = {
     "stock_selection_quality_weekly_rollup_rows": _build_stock_selection_quality_weekly_rollup_rows_schema,
     "stock_selection_quality_weekly_rollup_window_summaries": _build_stock_selection_quality_weekly_rollup_window_summaries_schema,
     "trading_plan_offline_eval_result_rows": _build_trading_plan_offline_eval_result_rows_schema,
+    "share_capital": _build_share_capital_schema,
+    "moneyflow_ind_ths": _build_sector_moneyflow_schema,
+    "moneyflow_cnt_ths": _build_sector_moneyflow_schema,
+    "ths_daily": _build_ths_daily_schema,
+    "cyq_perf": _build_cyq_perf_schema,
 }
 
 
@@ -375,4 +455,3 @@ def get_pandera_schema(contract_name: str) -> object | None:
     if builder is None:
         return None
     return builder()
-

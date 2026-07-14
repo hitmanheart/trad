@@ -56,3 +56,13 @@ def test_comprehensive_report_preserves_large_gap_warning() -> None:
 
     assert report.warning_files == 1
     assert any(issue.message == "发现较大日期间隔" for issue in report.issues)
+
+
+def test_storage_directory_validation_does_not_impose_ohlcv_columns(tmp_path) -> None:
+    path = tmp_path / "share_capital.csv"
+    pd.DataFrame({"symbol": ["000001.SZ"], "date": ["20260714"]}).to_csv(path, index=False)
+
+    report = DataValidationFramework().validate_data_directory(tmp_path)
+
+    assert report.total_files == 1
+    assert report.error_files == 0

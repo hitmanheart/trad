@@ -225,16 +225,11 @@ class TestRewardSystemE2EIntegration:
             metadata={"symbol": "AAPL", "period": "2024-01", "risk_free_rate": 0.02},
         )
 
-        # Should handle invalid data gracefully
-        try:
-            total_reward = mechanism.calculate_total_reward(invalid_context)
-            # If no exception, verify result is valid
-            assert isinstance(total_reward, float)
-            assert not np.isnan(total_reward)
-            assert not np.isinf(total_reward)
-        except (ValueError, TypeError):
-            # Expected exception for invalid data
-            pass
+        # Invalid inputs must degrade to a finite, observable reward value.
+        total_reward = mechanism.calculate_total_reward(invalid_context)
+        assert isinstance(total_reward, float)
+        assert not np.isnan(total_reward)
+        assert not np.isinf(total_reward)
 
     def test_reward_system_performance(self, setup_test_environment):
         """Test reward system performance"""

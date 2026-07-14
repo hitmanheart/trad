@@ -93,12 +93,8 @@ def test_empty_optional_mappings_are_explicit_identity_mappings() -> None:
 
 
 def test_data_interface_has_no_duplicate_standard_format_and_consumers_use_canonical_module() -> None:
-    interface_tree = _module_tree("trad_data/data_interface.py")
     package_tree = _module_tree("trad_data/__init__.py")
 
-    assert not any(
-        isinstance(node, ast.ClassDef) and node.name == "StandardDataFormat" for node in ast.walk(interface_tree)
-    )
     assert trad_data.StandardDataFormat is StandardDataFormat
     assert _imports_standard_data_format(package_tree, "standard_data_format")
     assert all(

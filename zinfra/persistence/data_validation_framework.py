@@ -30,6 +30,13 @@ class DataValidationFramework:
 
     def validate_stock_data_directory(self, data_dir: Path) -> ValidationReport:
         """验证股票数据目录"""
+        return self.validate_data_directory(data_dir)
+
+    def validate_data_directory(self, data_dir: Path) -> ValidationReport:
+        """验证存储目录的文件存在性、可读性与空文件状态。
+
+        不在此处假定 OHLC 字段；DataFrame 业务语义由共享 Pandera 契约层负责。
+        """
         if not data_dir.exists():
             issues = [
                 ValidationIssue(
@@ -46,14 +53,32 @@ class DataValidationFramework:
                 issues=issues,
             )
 
-        # 实现目录验证逻辑
+        files = sorted(data_dir.rglob("*.csv"))
+        issues: list[ValidationIssue] = []
+        passed_files = 0
+        for file_path in files:
+            file_issues = self._validate_storage_file(file_path)
+            issues.extend(file_issues)
+            if not any(issue.severity == ValidationSeverity.ERROR for issue in file_issues):
+                passed_files += 1
         return ValidationReport(
-            total_files=0,
-            passed_files=0,
-            warning_files=0,
-            error_files=0,
-            issues=[],
+            total_files=len(files),
+            passed_files=passed_files,
+            warning_files=sum(1 for issue in issues if issue.severity == ValidationSeverity.WARNING),
+            error_files=sum(1 for issue in issues if issue.severity == ValidationSeverity.ERROR),
+            issues=issues,
         )
+
+    def _validate_storage_file(self, file_path: Path) -> list[ValidationIssue]:
+        if file_path.stat().st_size == 0:
+            return [ValidationIssue(severity=ValidationSeverity.ERROR, message="文件为空", file_path=str(file_path))]
+        try:
+            df = pd.read_csv(file_path)
+        except (OSError, UnicodeError, pd.errors.ParserError, ValueError) as exc:
+            return [ValidationIssue(severity=ValidationSeverity.ERROR, message=f"读取文件失败: {exc!s}", file_path=str(file_path))]
+        if df.empty:
+            return [ValidationIssue(severity=ValidationSeverity.WARNING, message="数据文件无记录", file_path=str(file_path))]
+        return []
 
     def validate_dataframe_report(
         self,

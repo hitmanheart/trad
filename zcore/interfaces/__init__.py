@@ -4,7 +4,7 @@
 """
 
 # 从 share.interfaces 导入统一接口
-from share.interfaces import ICacheManager, IConfigManager, IDataManager
+from share.interfaces import ICacheManager, IConfigManager
 
 # 策略服务接口
 from zcore.interfaces.i_strategy_service import IStrategyService, StrategyType
@@ -24,7 +24,6 @@ from zinfra.interfaces import IDataCatalogService
 __all__ = [
     "IConfigManager",
     "IDataCatalogService",
-    "IDataManager",
     "ICacheManager",
     "IIndicatorCalculator",
     "IIndicatorProvider",

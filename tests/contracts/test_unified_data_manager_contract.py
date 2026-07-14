@@ -92,14 +92,9 @@ class TestUnifiedDataManagerContract(BaseTestCase):
 
     def test_error_handling_contract(self) -> None:
         """测试错误处理契约"""
-        # 测试无效配置处理
-        try:
-            manager = UnifiedDataManager(config={"invalid": "config"})
-            # 如果没有抛出异常，验证manager仍然可用
-            assert manager is not None
-        except (TypeError, ValueError, AttributeError):
-            # 如果抛出异常，这也是可接受的行为
-            pass
+        # 未识别配置不改变管理器构造契约，实例仍应可用。
+        manager = UnifiedDataManager(config={"invalid": "config"})
+        assert manager is not None
 
     def test_thread_safety_contract(self) -> None:
         """测试线程安全契约"""
@@ -124,13 +119,9 @@ class TestUnifiedDataManagerContract(BaseTestCase):
 
     def test_backward_compatibility_contract(self) -> None:
         """测试向后兼容性契约"""
-        # 测试旧式配置管理器参数
-        try:
-            manager = UnifiedDataManager(config_manager=None)
-            assert manager is not None
-        except (TypeError, ValueError, AttributeError):
-            # 如果不支持，这也是可接受的
-            pass
+        # 兼容参数仍被接受，None 表示使用默认配置管理器。
+        manager = UnifiedDataManager(config_manager=None)
+        assert manager is not None
 
     def test_lifecycle_contract(self) -> None:
         """测试生命周期契约"""

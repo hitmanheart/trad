@@ -279,15 +279,10 @@ class TestRewardFunctionContracts:
             metadata={},
         )
 
-        # 验证计算时的错误处理 - 应该抛出异常或返回默认值
-        try:
-            result = reward_func.calculate(valid_context_missing_metrics)
-            # 如果没有抛出异常，验证返回值类型
-            assert isinstance(result, float)
-            assert result == 0.0  # 缺少指标时应返回0
-        except ValueError:
-            # 预期的异常，测试通过
-            pass
+        # 缺少指标属于可恢复输入，当前奖励函数契约是返回中性奖励。
+        result = reward_func.calculate(valid_context_missing_metrics)
+        assert isinstance(result, float)
+        assert result == 0.0
 
     def test_factory_contract_compliance(self) -> None:
         """测试工厂类契约合规性"""

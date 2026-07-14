@@ -12,7 +12,7 @@ import pytest
 
 from indicators.manager import IndicatorManager
 from strategies.base_trader import BaseTrader
-from zinfra.persistence import DataLoaderImpl, EnhancedDataManagerImpl
+from zinfra.persistence import DataLoaderImpl
 
 from ..fixtures.test_fixtures import MockDataService, TestDataValidator
 
@@ -46,14 +46,6 @@ class TestEndToEndWorkflow:
         return loader
 
     @pytest.fixture
-    def data_manager(self):
-        """Data manager"""
-        manager = EnhancedDataManagerImpl()
-        # Mock storage backend
-        manager._storage_backend = Mock()
-        return manager
-
-    @pytest.fixture
     def indicator_manager(self):
         """Technical indicator manager"""
         return IndicatorManager()
@@ -69,8 +61,8 @@ class TestEndToEndWorkflow:
         }
         return trader
 
-    def test_complete_data_pipeline(self, data_loader, data_manager, indicator_manager):
-        """Test complete data processing pipeline"""
+    def test_indicator_calculation_workflow(self, indicator_manager):
+        """Test indicator calculation on the canonical DataFrame input."""
         # Create test data
         test_data = pd.DataFrame(
             {
@@ -82,49 +74,21 @@ class TestEndToEndWorkflow:
             }
         )
 
-        # 1. Data acquisition
-        symbols = ["000001.SZ", "000002.SZ"]
-        end_date = datetime.now()
-        _start_date = end_date - timedelta(days=30)  # Reserved for future expansion
+        indicators = indicator_manager.calculate_indicators(
+            test_data, indicators=["sma_20", "rsi_14", "macd", "bb_20"]
+        )
 
-        raw_data = {}
-        for symbol in symbols:
-            # Use mock data
-            raw_data[symbol] = test_data
+        assert "sma_20" in indicators
+        assert "rsi_14" in indicators
+        assert "macd" in indicators
+        assert "bb_20" in indicators
 
-        # 2. Data storage and management
-        for symbol, data in raw_data.items():
-            data_manager.store_data(symbol, data, "daily")
-
-        # Verify data storage
-        for symbol in symbols:
-            stored_data = data_manager.get_data(symbol, "daily")
-            assert stored_data is not None
-            assert len(stored_data) > 0
-
-        # 3. Technical indicator calculation
-        for symbol in symbols:
-            data = raw_data[symbol]
-
-            # Calculate multiple technical indicators
-            indicators = indicator_manager.calculate_indicators(
-                data, indicators=["sma_20", "rsi_14", "macd", "bb_20"]
-            )
-
-            # Verify indicator calculation results
-            assert "sma_20" in indicators
-            assert "rsi_14" in indicators
-            assert "macd" in indicators
-            assert "bb_20" in indicators
-
-            # Verify indicator data quality
-            for indicator_name, values in indicators.items():
-                assert isinstance(values, pd.Series)
-                assert len(values) > 0
-                # RSI should be in 0-100 range
-                if indicator_name == "rsi_14":
-                    valid_rsi = values.dropna()
-                    assert all(0 <= val <= 100 for val in valid_rsi)
+        for indicator_name, values in indicators.items():
+            assert isinstance(values, pd.Series)
+            assert len(values) > 0
+            if indicator_name == "rsi_14":
+                valid_rsi = values.dropna()
+                assert all(0 <= val <= 100 for val in valid_rsi)
 
     def test_strategy_execution_workflow(self, data_loader, mock_trader):
         """Test strategy execution workflow"""
@@ -203,7 +167,7 @@ class TestEndToEndWorkflow:
             # Volume should be non-negative
             assert row["volume"] >= 0
 
-    def test_error_handling_and_recovery(self, data_loader, data_manager):
+    def test_data_loader_error_handling_and_recovery(self, data_loader):
         """Test error handling and recovery mechanism"""
         # 1. Test data source exception handling
         with patch.object(
@@ -217,27 +181,6 @@ class TestEndToEndWorkflow:
             )
             # Depending on implementation, may return empty DataFrame or None
             assert result is None or len(result) == 0
-
-        # 2. Test storage exception handling
-        with patch.object(
-            data_manager, "_store_to_backend", side_effect=RuntimeError("Storage error")
-        ):
-            test_data = pd.DataFrame(
-                {
-                    "open": [100, 101],
-                    "high": [102, 103],
-                    "low": [99, 100],
-                    "close": [101, 102],
-                    "volume": [1000, 1100],
-                }
-            )
-
-            # Storage failure should have appropriate handling
-            try:
-                data_manager.store_data("TEST.SZ", test_data, "daily")
-            except RuntimeError as e:
-                # Ensure exception is properly handled
-                assert "Storage error" in str(e)
 
     def test_performance_and_scalability(self, data_loader, indicator_manager):
         """Test performance and scalability"""
@@ -273,51 +216,3 @@ class TestEndToEndWorkflow:
         # Performance assertions (adjust thresholds based on actual situation)
         assert data_load_time < 10.0  # Data loading should complete within 10 seconds
         assert indicator_calc_time < 5.0  # Indicator calculation should complete within 5 seconds
-
-    def test_concurrent_operations(self, data_manager):
-        """Test concurrent operation safety"""
-        import threading
-
-        test_data = pd.DataFrame(
-            {
-                "open": [100] * 10,
-                "high": [102] * 10,
-                "low": [99] * 10,
-                "close": [101] * 10,
-                "volume": [1000] * 10,
-            }
-        )
-
-        results = []
-
-        def store_data_worker(symbol_suffix):
-            """Concurrent data storage worker function"""
-            symbol = f"TEST{symbol_suffix}.SZ"
-            data_manager.store_data(symbol, test_data, "daily")
-
-            # Immediately read for verification
-            retrieved = data_manager.get_data(symbol, "daily")
-            results.append((symbol, len(retrieved) if retrieved is not None else 0))
-
-        # Create multiple concurrent threads
-        threads = []
-        for i in range(5):
-            thread = threading.Thread(target=store_data_worker, args=(i,))
-            threads.append(thread)
-
-        # Start all threads
-        for thread in threads:
-            thread.start()
-
-        # Wait for all threads to complete
-        for thread in threads:
-            thread.join(timeout=10)
-
-        # Verify concurrent operation results
-        assert len(results) == 5, (
-            f"Incorrect number of concurrent operation results: {len(results)}"
-        )
-
-        # Verify data integrity
-        for symbol, data_len in results:
-            assert data_len == len(test_data), f"Data length mismatch: {symbol}"

@@ -83,13 +83,10 @@ def register_indicator_calculator(container: Container, config: dict[str, Any] |
 
     def _factory(c: object):
         if hasattr(c, "try_resolve"):
-            data_manager = c.try_resolve("IDataManager")
             cache_manager = c.try_resolve("ICacheManager")
         else:
-            data_manager = None
             cache_manager = None
         base_calc = TechnicalIndicatorCalculator(
-            data_manager=data_manager,
             cache_dir=cache_dir,
             enable_cache=cache_enabled,
         )

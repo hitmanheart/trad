@@ -132,6 +132,10 @@ class DataManagementPage(BasePage, DownloadMixin):
             _module_logger.error("获取数据适配器失败: %s", e, exc_info=True)
             st.error(f"初始化失败: {e!s}")
             return
+        if self.data_adapter is None:
+            _module_logger.error("获取数据适配器失败: 数据适配器不可用")
+            st.error("初始化失败: 数据适配器不可用")
+            return
         validation = self._prepare_download("data")
         if not validation.can_proceed:
             st.error(validation.message)

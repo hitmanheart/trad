@@ -10,7 +10,6 @@
 __all__ = [
     "DataLoaderFactory",
     "DataLoaderImpl",
-    "EnhancedDataManagerImpl",
     "UnifiedDataManager",
     "UnifiedDataManagerFactory",
     "get_unified_data_manager_factory",
@@ -28,10 +27,6 @@ def __getattr__(name: str):  # pragma: no cover
         from .data_loader_impl import DataLoaderImpl
 
         return DataLoaderImpl
-    if name == "EnhancedDataManagerImpl":
-        from .enhanced_data_manager_impl import EnhancedDataManagerImpl
-
-        return EnhancedDataManagerImpl
     if name == "UnifiedDataManager":
         from .unified_data_manager import UnifiedDataManager
 

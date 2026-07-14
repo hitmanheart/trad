@@ -64,10 +64,8 @@ class TestDecorators(unittest.TestCase):
         # Capture output
         captured_output = StringIO()
         with patch("sys.stdout", captured_output):
-            try:
+            with self.assertRaisesRegex(ValueError, "Test exception"):
                 failing_function()
-            except ValueError:
-                pass  # Expected exception
 
         # Verify output contains timing info (even when function throws exception)
         output = captured_output.getvalue()

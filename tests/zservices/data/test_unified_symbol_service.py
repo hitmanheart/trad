@@ -275,12 +275,7 @@ class TestUnifiedSymbolService:
         # Test invalid symbol validation
         invalid_symbols = ['', None, 123]
         for symbol in invalid_symbols:
-            try:
-                result = self.service._validate_symbol_format(symbol)
-                assert result is False
-            except (TypeError, AttributeError):
-                # Expected for None and integer inputs
-                pass
+            assert self.service._validate_symbol_format(symbol) is False
 
     def test_symbol_result_field_integrity(self):
         """Test SymbolResult field integrity"""

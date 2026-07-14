@@ -2717,7 +2717,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         try:
             # 使用数据验证框架（目录级验证）并转换为核心层 ValidationReport
             data_dir = self.data_root / self._get_subdir(data_type)
-            framework_report = self.validation_framework.validate_stock_data_directory(data_dir)
+            framework_report = self.validation_framework.validate_data_directory(data_dir)
 
             validation_errors: JsonRows = []
             for issue in framework_report.issues:

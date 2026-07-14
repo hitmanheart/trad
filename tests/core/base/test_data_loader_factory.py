@@ -136,15 +136,12 @@ class TestDataLoaderFactory(unittest.TestCase):
 
     def tearDown(self) -> None:
         """Test cleanup"""
-        # Get factory instance and clear internal state
-        try:
-            factory = get_data_loader_factory()
-            factory._loaders.clear()
-            factory._loader_classes.clear()
-            factory._default_configs.clear()
-        except (RuntimeError, AttributeError):
-            # Ignore exceptions during cleanup
-            pass
+        # Get factory instance and clear internal state. Cleanup failure must not
+        # leak shared state into a later test.
+        factory = get_data_loader_factory()
+        factory._loaders.clear()
+        factory._loader_classes.clear()
+        factory._default_configs.clear()
 
         # Reset factory instance
         _reset_data_loader_factory_singleton()

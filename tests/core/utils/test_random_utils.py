@@ -145,10 +145,5 @@ class TestRandomUtils(unittest.TestCase):
 
     def test_generate_random_string_negative_length(self):
         """Test negative length handling"""
-        # Negative length should return empty string or raise exception
-        try:
-            result = generate_random_string(-1)
-            self.assertEqual(result, "")
-        except ValueError:
-            # Raising exception is also reasonable
-            pass
+        # The current utility normalizes a negative selection size to an empty result.
+        self.assertEqual(generate_random_string(-1), "")

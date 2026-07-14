@@ -77,12 +77,8 @@ class TestEnhancedDataLoader(unittest.TestCase):
 
     def _clear_test_cache(self) -> None:
         """Clear test cache"""
-        try:
-            loader = ConcreteEnhancedDataLoader(config=self.config)
-            loader.clear_cache()
-        except (DataLoaderError, RuntimeError, AttributeError):
-            # Ignore exceptions during cleanup
-            pass
+        loader = ConcreteEnhancedDataLoader(config=self.config)
+        loader.clear_cache()
 
     def test_inheritance_from_base_data_loader(self) -> None:
         """Test concrete loader is an EnhancedDataLoader"""

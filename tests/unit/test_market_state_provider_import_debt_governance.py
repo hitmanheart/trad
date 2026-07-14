@@ -4,7 +4,6 @@
 """
 
 import inspect
-from typing import Any, cast
 
 import pandas as pd
 
@@ -20,15 +19,16 @@ class _DummyDataManager:
         )
 
 
-def test_market_data_provider_does_not_resolve_market_env_judge_from_global_di() -> None:
-    """zinfra.persistence 不应主动从全局 DI 上探解析市场环境判断服务。"""
+def test_market_data_provider_does_not_expose_market_env_judge() -> None:
+    """zinfra.persistence 市场数据 provider 不承载市场环境判断能力。"""
     from zinfra.persistence.market_data_provider import MarketDataProvider
 
-    provider = cast(Any, MarketDataProvider)(data_manager=_DummyDataManager())
+    provider = MarketDataProvider(data_manager=_DummyDataManager())
 
-    assert provider.market_env_judge is None
     assert provider.get_all_data(["000001.SZ"], "2025-01-01", "2025-01-02").shape[0] == 1
+    assert not hasattr(provider, "market_env_judge")
     assert not hasattr(provider, "_create_market_env_judge")
+    assert not hasattr(provider, "get_market_env_history")
 
 
 def test_market_data_provider_exposes_typed_boundary() -> None:
@@ -38,8 +38,8 @@ def test_market_data_provider_exposes_typed_boundary() -> None:
     init_sig = inspect.signature(MarketDataProvider)
     get_all_data_sig = inspect.signature(MarketDataProvider.get_all_data)
 
+    assert tuple(init_sig.parameters) == ("data_manager",)
     assert init_sig.parameters["data_manager"].annotation == object | None
-    assert init_sig.parameters["market_env_judge"].annotation == object | None
     assert get_all_data_sig.parameters["symbols"].annotation == list[str]
     assert get_all_data_sig.parameters["start_date"].annotation is str
     assert get_all_data_sig.parameters["end_date"].annotation is str

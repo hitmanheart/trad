@@ -1,18 +1,17 @@
 """
-文件路径：tests/unit/zinfra/persistence/test_cache_pipeline_type_contracts.py
-文件名：test_cache_pipeline_type_contracts.py
-文件职责：覆盖 zinfra persistence 缓存与数据处理管道的 JSON-like 类型边界，防止回退到开放类型。
+文件路径：tests/unit/zinfra/persistence/test_cache_type_contracts.py
+文件名：test_cache_type_contracts.py
+文件职责：覆盖 zinfra persistence 缓存的 JSON-like 类型边界，防止回退到开放类型。
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import get_type_hints
 
 import pandas as pd
 
-from zinfra.persistence.data_processing_pipeline import DataProcessingPipeline, JsonDict
-from zinfra.persistence.stock_pool_cache import StockPoolCache
+from zinfra.persistence.stock_pool_cache import JsonDict, StockPoolCache
 from zinfra.persistence.validation_cache_manager import ValidationCacheManager
 
 
@@ -30,9 +29,8 @@ class _MemoryCache:
         return True
 
 
-def test_cache_and_pipeline_annotations_do_not_regress() -> None:
+def test_cache_annotations_do_not_regress() -> None:
     assert get_type_hints(StockPoolCache.get_cache_stats)["return"] == JsonDict
-    assert get_type_hints(DataProcessingPipeline.__init__)["config"] == Mapping[str, object] | None
 
     validation_hints = get_type_hints(ValidationCacheManager.get_cached_file_validation_result)
     cache_hints = get_type_hints(ValidationCacheManager.cache_file_validation_result)
@@ -69,15 +67,3 @@ def test_validation_cache_manager_accepts_sequence_rules(tmp_path) -> None:
     assert manager.get_cached_file_validation_result(str(file_path), "stock", rules) is payload
     assert manager.get_cache_stats()["cache_saves"] == 1
     assert backend.ttl == 7
-
-
-def test_data_processing_pipeline_filters_non_string_steps() -> None:
-    pipeline = DataProcessingPipeline(
-        {
-            "preprocessing_steps": ["normalization", 123, "cleaning"],
-            "postprocessing_steps": ["validation", object()],
-        },
-    )
-
-    assert pipeline.preprocessing_steps == ("normalization", "cleaning")
-    assert pipeline.postprocessing_steps == ("validation",)

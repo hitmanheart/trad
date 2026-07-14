@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from typing import get_type_hints
+from unittest.mock import Mock
 
 import pytest
 
@@ -72,6 +73,46 @@ def test_readout_cache_returns_miss_when_redis_unavailable(monkeypatch: pytest.M
     assert service.readout_cache_get_json("k") is None
     assert service.readout_cache_set_json("k", {"a": 1}) is False
     assert service.readout_cache_delete("k") is False
+
+
+def test_readout_cache_returns_fallback_when_redis_connection_times_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _UnavailableRedisModule:
+        @staticmethod
+        def Redis(**_kwargs: object) -> _FakeRedisClient:  # noqa: N802
+            raise service.REDIS_ERROR_TYPE("redis connection timed out")
+
+    monkeypatch.setattr(service, "redis", _UnavailableRedisModule)
+
+    assert service.readout_cache_get_json("k") is None
+    assert service.readout_cache_set_json("k", {"a": 1}) is False
+    assert service.readout_cache_delete("k") is False
+
+
+@pytest.mark.parametrize(
+    ("operation", "expected"),
+    [
+        ("get", None),
+        ("setex", False),
+        ("delete", False),
+    ],
+)
+def test_readout_cache_returns_fallback_when_redis_operation_fails(
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    expected: dict[str, object] | bool | None,
+) -> None:
+    client = Mock()
+    getattr(client, operation).side_effect = service.REDIS_ERROR_TYPE("redis operation timed out")
+    monkeypatch.setattr(service, "_client", lambda: client)
+
+    if operation == "get":
+        actual = service.readout_cache_get_json("k")
+    elif operation == "setex":
+        actual = service.readout_cache_set_json("k", {"a": 1})
+    else:
+        actual = service.readout_cache_delete("k")
+
+    assert actual is expected
 
 
 def test_probe_readout_cache_keys_reports_hits_and_ttl(monkeypatch: pytest.MonkeyPatch) -> None:

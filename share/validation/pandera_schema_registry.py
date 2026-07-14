@@ -19,6 +19,11 @@ _DATA_TYPE_TO_CONTRACT: dict[str, str] = {
     "stock_selection_quality_weekly_rollup_rows": "stock_selection_quality_weekly_rollup_rows",
     "stock_selection_quality_weekly_rollup_window_summaries": "stock_selection_quality_weekly_rollup_window_summaries",
     "trading_plan_offline_eval_result_rows": "trading_plan_offline_eval_result_rows",
+    "share_capital": "share_capital",
+    "moneyflow_ind_ths": "moneyflow_ind_ths",
+    "moneyflow_cnt_ths": "moneyflow_cnt_ths",
+    "ths_daily": "ths_daily",
+    "cyq_perf": "cyq_perf",
 }
 
 

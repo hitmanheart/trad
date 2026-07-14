@@ -216,14 +216,9 @@ class TestTrendConsistency(unittest.TestCase):
         # Test with non-pandas Series
         list_data = [1, 2, 3, 4, 5]
 
-        # Should either convert or handle gracefully
-        try:
-            result = TechnicalIndicators.calculate_trend_consistency(list_data, window=3)
-            if result is not None:
-                self.assertIsInstance(result, float)
-        except (TypeError, AttributeError):
-            # Expected if method requires pandas Series
-            pass
+        # Invalid input degrades to the documented neutral consistency score.
+        result = TechnicalIndicators.calculate_trend_consistency(list_data, window=3)
+        self.assertEqual(result, 0.5)
 
     def test_consistency_properties(self):
         """Test mathematical properties of consistency measure"""

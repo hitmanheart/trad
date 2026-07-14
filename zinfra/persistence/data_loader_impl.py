@@ -24,7 +24,6 @@ else:
         from share.interfaces.i_cache_manager import ICacheManager
     except ImportError:
         ICacheManager = None
-from zinfra.interfaces.i_data_manager import IDataManager
 
 JsonDict = dict[str, object]
 
@@ -39,7 +38,7 @@ def _is_cache_manager_runtime(value: object) -> TypeGuard[_CacheManagerRuntime]:
     return callable(getattr(value, "clear", None)) and callable(getattr(value, "get_stats", None))
 
 
-class DataLoaderImpl(IDataManager):
+class DataLoaderImpl:
     """数据加载器实现
     提供统一的数据加载接口, 支持多种数据源和缓存策略.
     """
@@ -258,7 +257,7 @@ class DataLoaderImpl(IDataManager):
                 result[symbol] = None
         return result
 
-    # ---- IDataManager contract (validation / health) ----
+    # ---- Validation and health readout compatibility ----
 
     def validate_data(self, data: object, data_type: str = "stock") -> bool:
         """验证数据完整性和有效性（向后兼容方法）"""
