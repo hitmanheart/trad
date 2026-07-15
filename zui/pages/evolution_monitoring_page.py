@@ -11,7 +11,7 @@
 """
 
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Protocol, TypedDict, cast
 
 import streamlit as st
 
@@ -21,6 +21,7 @@ from share.contracts.evolution_monitoring_contracts import (
 from share.types.business_types import TraderType
 from zinfra.logging import get_logger
 from zui.base import ZBasePage
+from zui.services.shared_resources import get_di_container
 
 if TYPE_CHECKING:
     from zui.components.readiness_gate import ReadinessCheck, render_readiness_gate
@@ -39,7 +40,6 @@ else:
 
 # 延迟导入避免循环依赖
 try:
-    from zinfra.di.bootstrap import get_container
     from zui.components.evolution_visualization_enhanced import EvolutionVisualizationEnhanced
 
     ENHANCED_FEATURES_AVAILABLE = True
@@ -77,6 +77,21 @@ class MetricGridRow(TypedDict):
     help: str
 
 
+class _EvolutionMonitorLike(Protocol):
+    def get_evolution_summary(
+        self,
+        time_range: EvolutionTimeRange | None = None,
+    ) -> object: ...
+
+    def get_kpi_report(self) -> "_KpiReportLike | None": ...
+
+
+class _KpiReportLike(Protocol):
+    empty: bool
+
+    def rename(self, *, columns: Mapping[str, str]) -> object: ...
+
+
 def _humanize_monitor_status(value: object) -> str:
     raw = str(value or "").strip()
     if not raw:
@@ -92,13 +107,15 @@ class EvolutionMonitoringPage(ZBasePage):
         super().__init__(page_name="evolution_monitoring", title="📡 策略监控")
 
         # 集成现有服务（如果可用）
-        self.evolution_monitor = None
+        self.evolution_monitor: _EvolutionMonitorLike | None = None
         self.visualization_enhanced = None
         self.enhanced_features_available = False
 
         try:
-            container = get_container()
-            self.evolution_monitor = container.try_resolve("evolution_monitor")
+            container = get_di_container()
+            resolved_monitor = container.try_resolve("evolution_monitor")
+            if resolved_monitor is not None:
+                self.evolution_monitor = cast(_EvolutionMonitorLike, resolved_monitor)
             if self.evolution_monitor:
                 self.visualization_enhanced = EvolutionVisualizationEnhanced(self.evolution_monitor)
                 self.enhanced_features_available = True

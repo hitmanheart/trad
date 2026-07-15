@@ -18,8 +18,6 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
-from share.interfaces import IIndicatorCalculator
-
 # 移除对zcore的直接导入，改为延迟加载
 # from zcore.indicators.technical_indicators import get_technical_indicators
 # 移除对旧数据管理器的依赖
@@ -33,6 +31,8 @@ class UnifiedDataManagerTransformMixin:
         logger: logging.Logger
 
         def _get_default_config(self) -> JsonDict: ...
+
+        def _get_indicator_calculator(self) -> object | None: ...
 
     def preprocess_data(
         self,
@@ -175,28 +175,15 @@ class UnifiedDataManagerTransformMixin:
         Returns:
             可用技术指标名称列表
         """
-        try:
-            # 使用服务注册机制获取技术指标服务
-            from zinfra.di.bootstrap import get_container
-
-            container = get_container()
-        except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-            self.logger.warning("获取技术指标列表失败 %s", e)
-            container = None
-
-        if container is not None:
-            try:
-                indicator_calculator = container.try_resolve(IIndicatorCalculator)
-            except (RuntimeError, TypeError, ValueError, AttributeError):
-                indicator_calculator = None
-            if indicator_calculator and hasattr(indicator_calculator, "get_available_indicators"):
-                available = indicator_calculator.get_available_indicators()
-                if available:
-                    return available
-            if indicator_calculator and hasattr(indicator_calculator, "get_supported_indicators"):
-                supported = indicator_calculator.get_supported_indicators()
-                if supported:
-                    return supported
+        indicator_calculator = self._get_indicator_calculator()
+        if indicator_calculator and hasattr(indicator_calculator, "get_available_indicators"):
+            available = indicator_calculator.get_available_indicators()
+            if available:
+                return available
+        if indicator_calculator and hasattr(indicator_calculator, "get_supported_indicators"):
+            supported = indicator_calculator.get_supported_indicators()
+            if supported:
+                return supported
 
         # 如果类型指标服务不可用，返回默认指标列表。
         return ["sma", "ema", "rsi", "macd", "bollinger_bands"]

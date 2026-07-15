@@ -35,7 +35,7 @@ from .base_data_loader import BaseDataLoader
 from .enhanced_data_loader import BaseDataLoader as EnhancedBaseDataLoader, EnhancedDataLoader
 
 # 工厂基类
-from .factory_base import BaseFactory, FactoryRegistry, SingletonFactory
+from .factory_base import BaseFactory, SingletonFactory
 
 # 工厂测试基础设施
 from .factory_testing import BaseFactoryTestCase, FactoryTestMixin
@@ -66,7 +66,6 @@ __all__ = [
     # 工厂和管理器
     "BaseFactory",
     "SingletonFactory",
-    "FactoryRegistry",
     "BaseManager",
     "UnifiedManager",
     # 生命周期钩子

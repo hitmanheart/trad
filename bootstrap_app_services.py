@@ -37,11 +37,25 @@ def register_di_lifecycle_services(container: Container) -> None:
     resolve instances themselves.
     """
     from share.contracts.symbol_service_contracts import IUnifiedSymbolService
-    from share.interfaces import IAuditService
+    from share.interfaces import IAuditService, IIndicatorCalculator
+    from share.interfaces.i_data_manager_factory import IDataManagerFactory
     from zcore.rules.governance.service_base import _AuditServiceLike
     from zinfra.base.audit import AuditService
+    from zinfra.config.config_validator import (
+        ConfigValidator,
+        configure_config_validator,
+    )
+    from zinfra.config.data_type_config_manager import (
+        DataTypeConfigManager,
+        configure_data_type_config_manager,
+    )
     from zinfra.di.container import LifecycleScope
     from zinfra.interfaces.i_data_operation_service import IDataOperationService
+    from zinfra.persistence.unified_data_manager_factory import (
+        UnifiedDataManagerFactory,
+        configure_unified_data_manager_factory,
+    )
+    from zinfra.web_performance.di_lifecycle import configure_web_performance_container
     from zservices.accounting.account_snapshot_service import (
         AccountSnapshotService,
         configure_account_snapshot_service,
@@ -73,6 +87,11 @@ def register_di_lifecycle_services(container: Container) -> None:
         UnifiedSymbolService,
         configure_unified_symbol_service,
     )
+    from zservices.events.event_queue import EventQueue
+    from zservices.events.unified_queue_processor import (
+        UnifiedQueueProcessor,
+        configure_unified_queue_processor,
+    )
     from zservices.governance.service_factory import (
         SERVICE_GOVERNANCE_FACTORY_KEY,
         ServiceGovernanceFactory,
@@ -81,6 +100,10 @@ def register_di_lifecycle_services(container: Container) -> None:
     from zservices.notification_service import (
         NotificationService,
         configure_notification_service,
+    )
+    from zservices.services.background_service_manager import (
+        BackgroundServiceManager,
+        configure_background_service_manager,
     )
     from zservices.settings import (
         SETTINGS_DI_KEY,
@@ -112,6 +135,18 @@ def register_di_lifecycle_services(container: Container) -> None:
         container.register_factory(
             IAuditService,
             lambda _container: AuditService(),
+            scope=LifecycleScope.SINGLETON,
+        )
+    if not container.is_registered(ConfigValidator):
+        container.register_factory(
+            ConfigValidator,
+            lambda _container: ConfigValidator(),
+            scope=LifecycleScope.SINGLETON,
+        )
+    if not container.is_registered(DataTypeConfigManager):
+        container.register_factory(
+            DataTypeConfigManager,
+            lambda _container: DataTypeConfigManager(),
             scope=LifecycleScope.SINGLETON,
         )
     audit_service = cast(_AuditServiceLike, container.resolve(IAuditService))
@@ -152,6 +187,26 @@ def register_di_lifecycle_services(container: Container) -> None:
         container.register_factory(
             TradingCalendarService,
             lambda _container: TradingCalendarService(),
+            scope=LifecycleScope.SINGLETON,
+        )
+    if not container.is_registered(UnifiedDataManagerFactory):
+        container.register_factory(
+            UnifiedDataManagerFactory,
+            lambda current_container: UnifiedDataManagerFactory(
+                indicator_calculator=current_container.try_resolve(IIndicatorCalculator)
+            ),
+            scope=LifecycleScope.SINGLETON,
+        )
+    if not container.is_registered(BackgroundServiceManager):
+        container.register_factory(
+            BackgroundServiceManager,
+            lambda _container: BackgroundServiceManager(),
+            scope=LifecycleScope.SINGLETON,
+        )
+    if not container.is_registered(UnifiedQueueProcessor):
+        container.register_factory(
+            UnifiedQueueProcessor,
+            lambda _container: UnifiedQueueProcessor(event_queue=EventQueue()),
             scope=LifecycleScope.SINGLETON,
         )
     if not container.is_registered(DataBaselineService):
@@ -237,6 +292,16 @@ def register_di_lifecycle_services(container: Container) -> None:
         )
 
     configure_settings(cast(UnifiedSettings, container.resolve(SETTINGS_DI_KEY)))
+    configure_config_validator(
+        lambda: container.resolve(ConfigValidator)
+    )
+    configure_data_type_config_manager(
+        lambda: container.resolve(DataTypeConfigManager)
+    )
+    configure_unified_data_manager_factory(
+        lambda: cast(IDataManagerFactory, container.resolve(UnifiedDataManagerFactory))
+    )
+    configure_web_performance_container(lambda: container)
     configure_data_operation_service(
         lambda: cast(DataOperationService, container.resolve(IDataOperationService))
     )
@@ -258,6 +323,12 @@ def register_di_lifecycle_services(container: Container) -> None:
     configure_web_service(lambda: container.resolve(DataDownloadWebService))
     configure_notification_service(
         lambda: container.resolve(NotificationService)
+    )
+    configure_background_service_manager(
+        lambda: container.resolve(BackgroundServiceManager)
+    )
+    configure_unified_queue_processor(
+        lambda: container.resolve(UnifiedQueueProcessor)
     )
     configure_service_factory(
         cast(ServiceGovernanceFactory, container.resolve(SERVICE_GOVERNANCE_FACTORY_KEY))
@@ -410,9 +481,12 @@ def register_zservices_adapters(container: Container) -> None:
         try:
             from zinfra.persistence.data_integrity_service import DataIntegrityService
             from zservices.adapters import DataIntegrityServiceImpl
+            from zservices.data.gap_analysis_service import GapAnalysisService
 
             return DataIntegrityServiceImpl(
-                integrity_service=DataIntegrityService()
+                integrity_service=DataIntegrityService(
+                    gap_analysis_provider=lambda: container.resolve(GapAnalysisService)
+                )
             )
         except ImportError:
             return None

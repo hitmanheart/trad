@@ -2181,6 +2181,11 @@ def _evaluate_registry_write_gate(
     has_compare_baseline_identity = bool(
         has_compare_baseline_identity or (baseline_source and baseline_source not in {"none", "disabled_by_metadata"})
     )
+    formal_reference_eval = _as_dict(challenger_summary.get("formal_reference_eval"))
+    formal_reference_status = str(formal_reference_eval.get("status") or "").strip().lower()
+    formal_reference_source = str(formal_reference_eval.get("evidence_source") or "").strip().lower()
+    paired_incumbent = _as_dict(formal_reference_eval.get("incumbent_compare_candidate"))
+    periodic_scratch_challenger = training_release_lane == _PERIODIC_SCRATCH_CHALLENGER_LANE
     if training_release_lane == "research_only":
         return {
             "allowed": False,
@@ -2211,7 +2216,28 @@ def _evaluate_registry_write_gate(
             "request_purpose": str(request_purpose),
             "diagnostic_only": bool(diagnostic_only),
         }
-    if has_compare_baseline_identity and current_as_of_date is not None and baseline_as_of_date is None:
+    if periodic_scratch_challenger and not (
+        formal_reference_status == "executed"
+        and formal_reference_source == "research_paired_fair25d_fallback"
+        and bool(str(paired_incumbent.get("artifact_id") or "").strip())
+    ):
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "periodic_scratch_requires_paired_formal_reference_evidence",
+            "compare_summary_status": str(compare_status or "ready"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+            "formal_reference_eval_status": formal_reference_status or "missing",
+            "formal_reference_evidence_source": formal_reference_source or "missing",
+        }
+    if (
+        not periodic_scratch_challenger
+        and has_compare_baseline_identity
+        and current_as_of_date is not None
+        and baseline_as_of_date is None
+    ):
         return {
             "allowed": False,
             "status": "blocked",
@@ -2222,7 +2248,12 @@ def _evaluate_registry_write_gate(
             "diagnostic_only": bool(diagnostic_only),
             "current_as_of_date": current_as_of_date.isoformat(),
         }
-    if baseline_as_of_date is not None and current_as_of_date is not None and baseline_as_of_date != current_as_of_date:
+    if (
+        not periodic_scratch_challenger
+        and baseline_as_of_date is not None
+        and current_as_of_date is not None
+        and baseline_as_of_date != current_as_of_date
+    ):
         return {
             "allowed": False,
             "status": "blocked",

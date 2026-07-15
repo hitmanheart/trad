@@ -337,17 +337,8 @@ class UnifiedDataManagerConfigMixin:
         self.cache = cache_manager
 
     def _resolve_indicator_calculator(self) -> object | None:
-        try:
-            from zinfra.di.bootstrap import get_container
-
-            container = get_container()
-        except (ImportError, RuntimeError, OSError, TypeError, ValueError, AttributeError):
-            return None
-
-        try:
-            return container.try_resolve(IIndicatorCalculator)
-        except (RuntimeError, OSError, TypeError, ValueError, AttributeError):
-            return None
+        candidate = getattr(self, "_indicator_calculator", None)
+        return candidate
 
     def _initialize(
         self,
@@ -363,6 +354,7 @@ class UnifiedDataManagerConfigMixin:
 
         """
         data_loader = kwargs.get("data_loader")
+        self._indicator_calculator = kwargs.get("indicator_calculator")
         self.base_path, self.cache_dir = self._resolve_storage_paths(**kwargs)
         self._initialize_data_loader(data_loader)
 

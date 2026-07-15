@@ -10,7 +10,8 @@ import ast
 from pathlib import Path
 
 ALLOWED_DYNAMIC_EXEC_COMPILE_FILES: set[str] = set()
-LEGACY_INSTALLER_FILES: tuple[str, ...] = (
+VALIDATION_REPORT_FAMILY_FILES: tuple[str, ...] = (
+    "zservices/market_env/validation_report_service.py",
     "zservices/market_env/validation_report_low_volatility.py",
     "zservices/market_env/validation_report_market_env_core.py",
     "zservices/market_env/validation_report_multi_index_axis.py",
@@ -67,27 +68,23 @@ def test_zservices_dynamic_exec_compile_is_only_in_tracked_allowlist() -> None:
     assert not stale_allowlist
 
 
-def test_service_installers_are_retired_to_explicit_export_names() -> None:
+def test_validation_report_family_has_no_runtime_rebinding() -> None:
     violations: list[str] = []
-    for file_name in LEGACY_INSTALLER_FILES:
+    forbidden_names = {"SERVICE_EXPORT_NAMES", "_bind_service_export", "_install_service_exports"}
+    for file_name in VALIDATION_REPORT_FAMILY_FILES:
         path = Path(file_name)
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=file_name)
-        installers = [
-            node
-            for node in tree.body
-            if isinstance(node, ast.FunctionDef) and node.name.startswith("install_")
-        ]
-        if installers:
-            violations.append(f"{file_name}:installer_function_still_present")
-        export_assigns = [
-            node
-            for node in tree.body
-            if isinstance(node, ast.AnnAssign)
-            and isinstance(node.target, ast.Name)
-            and node.target.id == "SERVICE_EXPORT_NAMES"
-        ]
-        if len(export_assigns) != 1:
-            violations.append(f"{file_name}:missing_legacy_export_names")
+        names = {node.id for node in ast.walk(tree) if isinstance(node, ast.Name)}
+        forbidden_found = sorted(names & forbidden_names)
+        if forbidden_found:
+            violations.append(f"{file_name}:runtime_rebinding_names:{','.join(forbidden_found)}")
+        if any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "globals"
+            for node in ast.walk(tree)
+        ):
+            violations.append(f"{file_name}:runtime_globals_call")
 
     assert not violations
 

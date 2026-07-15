@@ -32,6 +32,16 @@ def shared_resources_module(monkeypatch):
                 return self._registry[key]
             raise KeyError(key)
 
+        def try_resolve(self, key: str):
+            return self._registry.get(key)
+
+        def register_factory(self, key: str, factory, *, scope, allow_override=False):
+            del scope, allow_override
+            self._registry[key] = factory(self)
+
+        def resolve(self, key: str):
+            return self.get(key)
+
     container = DummyContainer()
 
     # Stub dependencies that shared_resources imports lazily.
@@ -94,6 +104,7 @@ def shared_resources_module(monkeypatch):
 
     import config.unified_config_v2 as cfg_v2_module
     import zinfra.web_performance as perf_module
+    import zinfra.web_performance.di_lifecycle as lifecycle_module
     import zservices.data.download_facade as download_facade_module
     import zservices.data.gap_analysis_service as gap_module
     import zservices.governance.service_orchestrator as service_orchestrator_module
@@ -118,6 +129,7 @@ def shared_resources_module(monkeypatch):
         lambda: download_service,
     )
     monkeypatch.setattr(perf_module, "get_unified_refresh_manager", fake_get_unified_refresh_manager)
+    lifecycle_module.configure_web_performance_container(lambda: container)
 
     stubs = {
         "config": DummyConfigManager,
@@ -131,7 +143,10 @@ def shared_resources_module(monkeypatch):
         "refresh_manager_cls": DummyRefreshManager,
     }
 
-    return module, stubs
+    try:
+        yield module, stubs
+    finally:
+        lifecycle_module.clear_configured_web_performance_container_for_tests()
 
 
 def test_get_unified_config_manager_is_cached(shared_resources_module):

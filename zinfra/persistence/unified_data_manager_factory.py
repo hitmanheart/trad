@@ -6,7 +6,7 @@
 """
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from threading import RLock
 from typing import cast
 
@@ -54,7 +54,12 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
     _creating = False
     _creation_lock = RLock()
 
-    def __init__(self, config: Mapping[str, object] | None = None, logger: logging.Logger | None = None) -> None:
+    def __init__(
+        self,
+        config: Mapping[str, object] | None = None,
+        logger: logging.Logger | None = None,
+        indicator_calculator: object | None = None,
+    ) -> None:
         """初始化工厂
 
         Args:
@@ -64,6 +69,7 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
         """
         self._name = self.__class__.__name__
         self._config: FactoryConfig = dict(config or {})
+        self._indicator_calculator = indicator_calculator
         self.logger = self._logger
         self.logger.info("初始化%s", self.__class__.__name__)
 
@@ -127,6 +133,7 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
                 config=merged_config,
                 config_manager=config_manager,
                 logger=logger,
+                indicator_calculator=self._indicator_calculator,
             )
         except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
             self.logger.error("创建UnifiedDataManager实例失败: %s", e)
@@ -282,32 +289,35 @@ class UnifiedDataManagerFactory(IDataManagerFactory):
 
 
 _factory_lock = RLock()
+_default_factory_provider: Callable[[], IDataManagerFactory] | None = None
 
 
-def _resolve_default_unified_data_manager_factory() -> UnifiedDataManagerFactory:
-    """通过主 DI 容器解析默认数据管理器工厂。"""
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.container import LifecycleScope
-
-    container = get_container()
-    resolved = container.try_resolve(UnifiedDataManagerFactory)
-    if isinstance(resolved, UnifiedDataManagerFactory):
-        return resolved
-
-    def _factory(_container: object) -> UnifiedDataManagerFactory:
-        return UnifiedDataManagerFactory()
-
+def _resolve_default_unified_data_manager_factory() -> IDataManagerFactory:
+    """Return the factory configured by the composition root."""
     with _factory_lock:
-        resolved = container.try_resolve(UnifiedDataManagerFactory)
-        if isinstance(resolved, UnifiedDataManagerFactory):
-            return resolved
-
-        container.register_factory(
-            UnifiedDataManagerFactory,
-            _factory,
-            scope=LifecycleScope.SINGLETON,
+        provider = _default_factory_provider
+    if provider is None:
+        raise RuntimeError(
+            "UnifiedDataManagerFactory 尚未由组合根配置；请先调用 "
+            "bootstrap_app_services.register_di_lifecycle_services()"
         )
-        return container.resolve(UnifiedDataManagerFactory)
+    return provider()
+
+
+def configure_unified_data_manager_factory(
+    provider: Callable[[], IDataManagerFactory],
+) -> None:
+    """Configure the default factory from the sole composition root."""
+    global _default_factory_provider
+    with _factory_lock:
+        _default_factory_provider = provider
+
+
+def clear_configured_unified_data_manager_factory_for_tests() -> None:
+    """Clear the composition-root provider for test isolation only."""
+    global _default_factory_provider
+    with _factory_lock:
+        _default_factory_provider = None
 
 
 def get_unified_data_manager_factory() -> IDataManagerFactory:
@@ -336,18 +346,6 @@ def resolve_unified_data_manager_factory(
 
 
 def reset_unified_data_manager_factory() -> None:
-    """重置默认工厂及其缓存实例（主要用于测试）。"""
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.container import LifecycleScope
-
-    def _factory(_container: object) -> UnifiedDataManagerFactory:
-        return UnifiedDataManagerFactory()
-
+    """Reset cached instances without registering or replacing the default factory."""
     with _factory_lock:
         UnifiedDataManagerFactory.clear_instances()
-        get_container().register_factory(
-            UnifiedDataManagerFactory,
-            _factory,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )

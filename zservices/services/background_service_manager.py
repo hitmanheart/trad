@@ -76,6 +76,7 @@ def get_config() -> JsonDict:
 logger = get_logger(__name__)
 _BACKGROUND_SERVICE_MANAGER_KEY = "zservices.services.background_service_manager.BackgroundServiceManager"
 _BACKGROUND_SERVICE_MANAGER_LOCK = threading.RLock()
+_background_service_manager_provider: Callable[[], BackgroundServiceManager] | None = None
 
 BACKGROUND_SERVICE_RECOVERABLE_EXCEPTIONS = (
     RuntimeError,
@@ -635,7 +636,7 @@ def resolve_background_service_manager(
     *,
     owner: object | None = None,
 ) -> BackgroundServiceManager:
-    """Resolve the process-level background service manager through the main DI container."""
+    """Return an explicitly supplied or composition-root configured manager."""
     if manager is not None:
         return manager
 
@@ -645,29 +646,30 @@ def resolve_background_service_manager(
             if isinstance(candidate, BackgroundServiceManager):
                 return candidate
 
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.container import LifecycleScope
-
-    container = get_container()
-    resolved = container.try_resolve(_BACKGROUND_SERVICE_MANAGER_KEY)
-    if isinstance(resolved, BackgroundServiceManager):
-        return resolved
-
-    def _factory(_container: object) -> BackgroundServiceManager:
-        return BackgroundServiceManager()
-
     with _BACKGROUND_SERVICE_MANAGER_LOCK:
-        resolved = container.try_resolve(_BACKGROUND_SERVICE_MANAGER_KEY)
-        if isinstance(resolved, BackgroundServiceManager):
-            return resolved
+        provider = _background_service_manager_provider
+    if provider is not None:
+        return provider()
+    raise RuntimeError(
+        "BackgroundServiceManager 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )
 
-        container.register_factory(
-            _BACKGROUND_SERVICE_MANAGER_KEY,
-            _factory,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-        return container.resolve(_BACKGROUND_SERVICE_MANAGER_KEY)
+
+def configure_background_service_manager(
+    provider: Callable[[], BackgroundServiceManager],
+) -> None:
+    """Configure the compatibility facade from the sole composition root."""
+    global _background_service_manager_provider
+    with _BACKGROUND_SERVICE_MANAGER_LOCK:
+        _background_service_manager_provider = provider
+
+
+def clear_configured_background_service_manager_for_tests() -> None:
+    """Clear the configured provider for isolation tests only."""
+    global _background_service_manager_provider
+    with _BACKGROUND_SERVICE_MANAGER_LOCK:
+        _background_service_manager_provider = None
 
 
 def get_service_manager() -> BackgroundServiceManager:
@@ -689,4 +691,6 @@ __all__ = [
     "RestartPolicy",
     "get_service_manager",
     "resolve_background_service_manager",
+    "configure_background_service_manager",
+    "clear_configured_background_service_manager_for_tests",
 ]

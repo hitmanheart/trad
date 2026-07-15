@@ -508,32 +508,3 @@ def _summarize_shadow_candidate_validation_window(
 
 
 
-SERVICE_EXPORT_NAMES: tuple[str, ...] = (
-    "_utc_now_iso",
-    "_safe_write_json",
-    "_load_json",
-    "_safe_float",
-    "_normalize_env_label",
-    "_parse_probability_distribution_for_label",
-    "_normalize_trend_sign",
-    "_load_pointer_payload",
-    "_load_market_breadth_daily_snapshot",
-    "_load_sector_env_validation_snapshot",
-    "_load_facts_frame",
-    "_load_index_daily_frame",
-    "_normalize_candidate_semantic_label",
-    "_mean_if_present",
-    "_median_if_present",
-    "_short_run_context_mask",
-    "_build_turn_overlap_mask",
-    "_detect_actual_turn_dates",
-    "_summarize_future_by_label",
-    "_mean_probability_distribution",
-    "_parse_probability_distribution",
-    "_mean_metric",
-    "_normalize_boundary_pair_text",
-    "_shadow_candidate_rows_to_frame",
-    "_candidate_metric_from_summary",
-    "_metrics_by_candidate_id",
-    "_summarize_shadow_candidate_validation_window",
-)

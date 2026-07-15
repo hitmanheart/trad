@@ -802,7 +802,9 @@ class DataUpdateSchedulerHandlersMixin:
                 if not isinstance(st, dict) or not st:
                     return True
                 failed = _int_or_default(st.get("failed_types"), 0) > 0
-                if not failed:
+                status_value = st.get("status")
+                unfinished = isinstance(status_value, str) and status_value != "completed"
+                if not failed and not unfinished:
                     return False
                 raw_complete, raw_evidence = self._required_raw_snapshot_complete(day)
                 raw_snapshot_coverage_overrides[str(day)] = raw_evidence
@@ -874,7 +876,10 @@ class DataUpdateSchedulerHandlersMixin:
             st = status_mgr.get_today_status(prev_day)
             prev_failed = True
             if isinstance(st, dict):
-                prev_failed = _int_or_default(st.get("failed_types"), 0) > 0
+                failed_types = _int_or_default(st.get("failed_types"), 0) > 0
+                status_value = st.get("status")
+                unfinished = isinstance(status_value, str) and status_value != "completed"
+                prev_failed = failed_types or unfinished
             raw_complete = False
             raw_evidence: JsonDict = {"checked": False}
             if bool(prev_failed):

@@ -15,6 +15,7 @@ import os
 import threading
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -38,6 +39,7 @@ QUEUE_PROCESSOR_RECOVERABLE_EXCEPTIONS = (
 logger = get_logger(__name__)
 _UNIFIED_QUEUE_PROCESSOR_KEY = "zservices.events.unified_queue_processor.UnifiedQueueProcessor"
 _UNIFIED_QUEUE_PROCESSOR_LOCK = threading.RLock()
+_unified_queue_processor_provider: Callable[[], UnifiedQueueProcessor] | None = None
 
 
 class EventProcessor(Protocol):
@@ -447,13 +449,18 @@ class UnifiedQueueProcessor:
         with self._lock:
             self._processed_fingerprints.clear()
 
+    def is_running(self) -> bool:
+        """Return whether the worker loop has been started."""
+        with self._lock:
+            return self._running
+
 
 def resolve_unified_queue_processor(
     processor: UnifiedQueueProcessor | None = None,
     *,
     owner: object | None = None,
 ) -> UnifiedQueueProcessor | None:
-    """Resolve an explicitly registered queue processor without creating a default instance."""
+    """Return an explicitly supplied or composition-root configured processor."""
     if processor is not None:
         return processor
 
@@ -463,10 +470,9 @@ def resolve_unified_queue_processor(
             if isinstance(candidate, UnifiedQueueProcessor):
                 return candidate
 
-    from zinfra.di.bootstrap import get_container
-
-    resolved = get_container().try_resolve(_UNIFIED_QUEUE_PROCESSOR_KEY)
-    return resolved if isinstance(resolved, UnifiedQueueProcessor) else None
+    with _UNIFIED_QUEUE_PROCESSOR_LOCK:
+        provider = _unified_queue_processor_provider
+    return provider() if provider is not None else None
 
 
 def get_unified_queue_processor() -> UnifiedQueueProcessor | None:
@@ -475,17 +481,23 @@ def get_unified_queue_processor() -> UnifiedQueueProcessor | None:
 
 
 def set_unified_queue_processor(instance: UnifiedQueueProcessor | None) -> None:
-    """注册进程内统一队列处理器。"""
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.container import LifecycleScope
-
-    def _factory(_container: object) -> object:
-        return instance
-
+    """Compatibility test hook; production ownership belongs to the composition root."""
     with _UNIFIED_QUEUE_PROCESSOR_LOCK:
-        get_container().register_factory(
-            _UNIFIED_QUEUE_PROCESSOR_KEY,
-            _factory,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
+        global _unified_queue_processor_provider
+        _unified_queue_processor_provider = (lambda: instance) if instance is not None else None
+
+
+def configure_unified_queue_processor(
+    provider: Callable[[], UnifiedQueueProcessor],
+) -> None:
+    """Configure the compatibility facade from the sole composition root."""
+    global _unified_queue_processor_provider
+    with _UNIFIED_QUEUE_PROCESSOR_LOCK:
+        _unified_queue_processor_provider = provider
+
+
+def clear_configured_unified_queue_processor_for_tests() -> None:
+    """Clear the configured provider for isolation tests only."""
+    global _unified_queue_processor_provider
+    with _UNIFIED_QUEUE_PROCESSOR_LOCK:
+        _unified_queue_processor_provider = None

@@ -180,6 +180,51 @@ def test_daily_stock_price_retries_prev_trading_day_when_failed(monkeypatch: pyt
     assert prev.get("previous_failed") is True
 
 
+def test_daily_stock_price_retries_prev_running_day_without_failed_types(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[dict[str, Any]] = []
+    cal = _StubCalendar(trading_days={"2026-01-19", "2026-01-20"})
+    svc = _StubWebService(calendar=cal, calls=calls)
+
+    import zservices.jobs.data_update_scheduler.scheduler_handlers_mixin as web_mod
+
+    monkeypatch.setattr(web_mod, "_get_data_download_web_service", lambda: svc)
+
+    import zservices.data.download_status_manager as status_mod
+
+    monkeypatch.setattr(
+        status_mod,
+        "DownloadStatusManager",
+        lambda: _StubStatusManager(
+            {"2026-01-19": {"status": "running", "failed_types": 0}}
+        ),
+    )
+    monkeypatch.setattr(
+        "zservices.preflight.raw_snapshot_coverage_audit_service.generate_raw_snapshot_coverage_audit_report",
+        lambda **kwargs: {
+            "status": "success",
+            "summary": {
+                "latest_expected_open_day": str(kwargs.get("end_day") or ""),
+                "missing_required_latest_expected_total": 1,
+                "datasets_missing_latest_expected": ["stock_daily_snapshot"],
+            },
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.data.trad_data_snapshot_runtime.ensure_snapshot_ready",
+        lambda **kwargs: {"status": "ready"},
+    )
+
+    task = _make_task(mode="daily", date="2026-01-20")
+    _Handlers()._handle_stock_price_update(task, context=_task_context(task))
+
+    assert [call["date"] for call in calls] == ["2026-01-19", "2026-01-20"]
+    prev = _require_mapping(_require_mapping(task.metadata["data_collection"])["prev_trading_day_retry"])
+    assert prev.get("attempted") is True
+    assert prev.get("previous_failed") is True
+
+
 def test_daily_stock_price_skips_prev_retry_when_raw_snapshot_complete(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

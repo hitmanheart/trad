@@ -491,11 +491,3 @@ def _build_probability_flatness_confidence_small_repair_candidate(
 
 
 
-SERVICE_EXPORT_NAMES: tuple[str, ...] = (
-    "_series_value",
-    "_series_bool",
-    "_date_text",
-    "_first_probability_columns",
-    "_probability_boundary_rows_for_frame",
-    "_build_probability_flatness_confidence_small_repair_candidate",
-)

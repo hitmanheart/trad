@@ -9,6 +9,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from inspect import signature
 
+import zinfra.base as zinfra_base
+import zinfra.base.factory_base as factory_base
 from zinfra.base.factory_base import BaseFactory, FactoryRegistration
 from zinfra.base.factory_testing import MockFactory, TestFactoryHelper, create_factory_test_suite
 
@@ -76,3 +78,8 @@ def test_create_factory_test_suite_returns_stable_payload() -> None:
     assert isinstance(mock_classes, list)
     assert len(mock_classes) == 2
     assert suite["helper_class"] is TestFactoryHelper
+
+
+def test_global_factory_registry_surface_is_retired() -> None:
+    assert not hasattr(zinfra_base, "FactoryRegistry")
+    assert not hasattr(factory_base, "FactoryRegistry")

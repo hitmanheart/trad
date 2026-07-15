@@ -11,7 +11,6 @@ from __future__ import annotations
 import ast
 import json
 from pathlib import Path
-from types import FunctionType, ModuleType
 
 import pandas as pd
 import pytest
@@ -44,55 +43,28 @@ def test_validation_report_service_public_facade_exports_current_contract() -> N
     assert svc.MARKET_ENV_VALIDATION_SCHEMA_VERSION == "market_env_validation_v1"
 
 
-def test_validation_report_facade_shadowed_exports_have_reviewed_execution_order() -> None:
+def test_validation_report_service_uses_explicit_imports_without_runtime_rebinding() -> None:
     source_path = Path(svc.__file__ or "")
     source_tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
-    installer_line = next(
-        node.lineno
-        for node in ast.walk(source_tree)
-        if isinstance(node, ast.Call)
+    forbidden_names = {"_bind_service_export", "_install_service_exports", "SERVICE_EXPORT_NAMES"}
+    names = {node.id for node in ast.walk(source_tree) if isinstance(node, ast.Name)}
+    assert names.isdisjoint(forbidden_names)
+    assert not any(
+        isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name)
-        and node.func.id == "_install_service_exports"
+        and node.func.id in {"globals", "getattr"}
+        for node in ast.walk(source_tree)
     )
-    facade_definition_lines = {
-        node.name: node.lineno
+    imported_names = {
+        alias.name
         for node in source_tree.body
-        if isinstance(node, ast.FunctionDef)
+        if isinstance(node, ast.ImportFrom)
+        and node.module is not None
+        and node.module.startswith("zservices.market_env.validation_report_")
+        for alias in node.names
     }
-    installer_call = next(
-        node.value
-        for node in source_tree.body
-        if isinstance(node, ast.Expr)
-        and isinstance(node.value, ast.Call)
-        and isinstance(node.value.func, ast.Name)
-        and node.value.func.id == "_install_service_exports"
-    )
-    final_exporters: dict[str, ModuleType] = {}
-    for argument in installer_call.args:
-        assert isinstance(argument, ast.Name)
-        module = getattr(svc, argument.id)
-        assert isinstance(module, ModuleType)
-        for name in module.SERVICE_EXPORT_NAMES:
-            final_exporters[name] = module
-    shadowed_exports = [
-        (module, name, facade_definition_lines[name])
-        for name, module in final_exporters.items()
-        if name in facade_definition_lines
-    ]
-
-    assert {name for _, name, _ in shadowed_exports} == {
-        "_build_turning_delta",
-        "_candidate_metric_delta",
-        "_candidate_metric_from_summary",
-        "_dict_or_empty",
-        "_list_or_empty",
-        "_summarize_shadow_candidate_validation_window",
-    }
-    for module, name, facade_line in shadowed_exports:
-        assert facade_line > installer_line, f"{module.__name__}.{name} must remain explicitly reviewed"
-        assert isinstance(getattr(svc, name), FunctionType)
-        assert isinstance(getattr(module, name), FunctionType)
-        assert getattr(svc, name).__code__ is not getattr(module, name).__code__
+    assert {"_build_semantic_proxy", "_evaluate_turn_points", "_safe_write_json"} <= imported_names
+    assert svc._evaluate_turn_points.__code__ is market_env_core._evaluate_turn_points.__code__
 
 
 def test_validation_report_container_provider_fixture_exposes_list_alias_difference() -> None:

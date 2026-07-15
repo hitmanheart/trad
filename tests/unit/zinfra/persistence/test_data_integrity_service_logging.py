@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import inspect
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import get_type_hints
 from unittest.mock import Mock
 
@@ -22,7 +22,7 @@ def test_data_integrity_service_uses_object_dependency_contract() -> None:
     init_signature = inspect.signature(DataIntegrityService)
 
     assert init_signature.parameters["config_manager"].annotation == object | None
-    assert init_signature.parameters["gap_analysis_provider"].annotation == object | None
+    assert init_signature.parameters["gap_analysis_provider"].annotation == Callable[[], object | None] | None
 
 
 def test_data_integrity_service_annotations_do_not_regress() -> None:
@@ -41,10 +41,12 @@ def test_data_integrity_service_logs_gap_analysis_unavailable(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     caplog.set_level(logging.WARNING)
-    service = DataIntegrityService(config_manager=Mock())
-    container = Mock()
-    container.try_resolve.side_effect = LookupError("service not found")
-    monkeypatch.setattr("zinfra.di.get_container", lambda: container)
+    def _raise_lookup_error() -> object | None:
+        raise LookupError("service not found")
+
+    service = DataIntegrityService(
+        config_manager=Mock(), gap_analysis_provider=_raise_lookup_error
+    )
 
     out = service._get_data_validator()
 

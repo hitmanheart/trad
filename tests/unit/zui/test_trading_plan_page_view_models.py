@@ -10,7 +10,11 @@ from collections.abc import Mapping
 from copy import deepcopy
 from typing import TypeGuard
 
-from zui.pages.trading_plan_page import _build_trader_raw_plan_compare_view, _humanize_trader_label
+from zui.pages.trading_plan_page import (
+    _build_trader_raw_plan_compare_view,
+    _humanize_trader_label,
+    _resolve_plan_stock_selection_snapshot,
+)
 
 
 def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
@@ -103,3 +107,31 @@ def test_humanize_trader_label_uses_business_chinese_names() -> None:
     assert _humanize_trader_label("opportunistic") == "机会席位"
     assert _humanize_trader_label("explorer") == "探索席位"
     assert _humanize_trader_label("custom_trader") == "custom_trader"
+
+
+def test_plan_candidate_snapshot_prefers_plan_metadata_date_and_flags_directory_mismatch() -> None:
+    resolved = _resolve_plan_stock_selection_snapshot(
+        {
+            "date": "2026-07-14",
+            "source_as_of_date": "2026-07-14",
+            "plan_metadata": {"as_of_date": "2026-07-13"},
+        }
+    )
+
+    assert resolved == {
+        "as_of_date": "2026-07-13",
+        "directory_as_of_date": "2026-07-14",
+        "plan_metadata_as_of_date": "2026-07-13",
+        "has_date_mismatch": True,
+    }
+
+
+def test_plan_candidate_snapshot_uses_directory_date_without_plan_metadata() -> None:
+    resolved = _resolve_plan_stock_selection_snapshot({"date": "2026-07-14"})
+
+    assert resolved == {
+        "as_of_date": "2026-07-14",
+        "directory_as_of_date": "2026-07-14",
+        "plan_metadata_as_of_date": "",
+        "has_date_mismatch": False,
+    }

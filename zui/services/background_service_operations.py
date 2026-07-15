@@ -6,16 +6,37 @@
 
 from __future__ import annotations
 
-from typing import Protocol, cast
+from collections.abc import Callable
+from typing import Protocol
 
 
 class _BackgroundServiceManagerLike(Protocol):
     def get_all_services_status(self) -> object: ...
 
 
+_service_manager_provider: Callable[[], _BackgroundServiceManagerLike] | None = None
+
+
+def configure_service_manager(provider: Callable[[], _BackgroundServiceManagerLike]) -> None:
+    """Configure the UI read-model provider from the Web composition entrypoint."""
+    global _service_manager_provider
+    _service_manager_provider = provider
+
+
 def get_service_manager() -> _BackgroundServiceManagerLike:
-    from zservices.services.background_service_manager import resolve_background_service_manager
+    provider = _service_manager_provider
+    if provider is None:
+        raise RuntimeError("Web UI 后台服务管理器尚未初始化")
+    return provider()
 
-    return cast(_BackgroundServiceManagerLike, resolve_background_service_manager())
 
-__all__ = ["get_service_manager"]
+def clear_configured_service_manager_for_tests() -> None:
+    """Clear the UI provider for test isolation only."""
+    global _service_manager_provider
+    _service_manager_provider = None
+
+__all__ = [
+    "clear_configured_service_manager_for_tests",
+    "configure_service_manager",
+    "get_service_manager",
+]

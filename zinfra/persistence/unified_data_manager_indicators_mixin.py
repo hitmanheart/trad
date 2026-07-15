@@ -279,24 +279,7 @@ class UnifiedDataManagerIndicatorsMixin:
                 "macd": {"fast": 12, "slow": 26, "signal": 9},
             }
 
-            # 优先使用类型 key；指标服务不可用时保留本地适配器和原始数据保护。
-            try:
-                from zinfra.di.bootstrap import get_container
-
-                container = get_container()
-            except (ImportError, RuntimeError, TypeError, ValueError, KeyError, AttributeError):
-                container = None
-
-            if container is not None:
-                try:
-                    indicator_calculator = container.try_resolve(IIndicatorCalculator)
-                except (RuntimeError, TypeError, ValueError, KeyError, AttributeError):
-                    indicator_calculator = None
-                if indicator_calculator and hasattr(indicator_calculator, "calculate_indicators"):
-                    return indicator_calculator.calculate_indicators(data, configs)
-
-            # 兼容：若主 DI 未注册指标计算器，则尝试本地训练适配器（若实现可用）。
-            # 说明：该路径不触达 zservices，不引入分层违规。
+            # 指标计算器由组合根经构造参数提供；缺失时保留原始数据降级。
             try:
                 calculator = self._get_indicator_calculator()
                 if calculator and hasattr(calculator, "calculate_indicators"):
@@ -304,7 +287,7 @@ class UnifiedDataManagerIndicatorsMixin:
             except (RuntimeError, TypeError, ValueError, AttributeError):
                 pass
 
-            # 不再回退导入 zcore（zinfra -> zcore 分层违规）；由上层通过 container 注册提供实现。
+            # 不回退导入 zcore（zinfra -> zcore 分层违规）。
             self.logger.warning(
                 "IIndicatorCalculator 未注册，返回原始数据",
             )

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from zinfra.di.bootstrap import get_container
 from zinfra.di.container import Container
 from zinfra.logging import get_logger
 from zservices.interfaces.i_unified_service_registry import (
@@ -52,8 +51,8 @@ def _dict_or_none(value: object) -> JsonDict | None:
 class ServiceRegistryFacade:
     """Unified facade (SSOT: zinfra.di.container.Container)."""
 
-    def __init__(self, container: Container | None = None) -> None:
-        self._container = container or get_container()
+    def __init__(self, container: Container) -> None:
+        self._container = container
 
     def _registry_key(self, service_type: ServiceType) -> str:
         return f"{_REGISTRY_KEY_PREFIX}{service_type.value}"

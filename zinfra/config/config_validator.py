@@ -5,6 +5,8 @@
 无规则基础结构检查解释为正式配置验收。
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import os
@@ -19,6 +21,7 @@ ConfigValue = object
 ValidationRule = dict[str, ConfigValue]
 ValidatorFunc = Callable[[str, ConfigValue, ConfigValue], str]
 _CONFIG_VALIDATOR_LOCK = RLock()
+_config_validator_provider: Callable[[], ConfigValidator] | None = None
 
 
 class ConfigValidator:
@@ -184,29 +187,15 @@ def create_config_validator() -> ConfigValidator:
 
 
 def resolve_config_validator() -> ConfigValidator:
-    """通过主 DI 容器解析配置验证器。"""
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.container import LifecycleScope
-
-    container = get_container()
-    resolved = container.try_resolve(ConfigValidator)
-    if isinstance(resolved, ConfigValidator):
-        return resolved
-
-    def _factory(_container: object) -> ConfigValidator:
-        return ConfigValidator()
-
+    """Return the configuration validator configured by the composition root."""
     with _CONFIG_VALIDATOR_LOCK:
-        resolved = container.try_resolve(ConfigValidator)
-        if isinstance(resolved, ConfigValidator):
-            return resolved
-
-        container.register_factory(
-            ConfigValidator,
-            _factory,
-            scope=LifecycleScope.SINGLETON,
-        )
-        return container.resolve(ConfigValidator)
+        provider = _config_validator_provider
+    if provider is not None:
+        return provider()
+    raise RuntimeError(
+        "ConfigValidator 尚未由组合根配置；请先调用 "
+        "bootstrap_app_services.register_di_lifecycle_services()"
+    )
 
 
 def get_global_config_validator() -> ConfigValidator:
@@ -219,36 +208,39 @@ def get_global_config_validator() -> ConfigValidator:
 
 
 def set_global_config_validator(validator: ConfigValidator) -> None:
-    """设置全局配置验证器
+    """Compatibility test hook for an explicitly supplied validator.
 
     Args:
         validator: 配置验证器实例
     """
-    from zinfra.di.bootstrap import get_container
+    global _config_validator_provider
+
+    def _provider() -> ConfigValidator:
+        return validator
 
     with _CONFIG_VALIDATOR_LOCK:
-        get_container().register_instance(
-            ConfigValidator,
-            validator,
-            allow_override=True,
-        )
+        _config_validator_provider = _provider
 
 
 def reset_global_config_validator() -> None:
-    """重置全局配置验证器"""
-    from zinfra.di.bootstrap import get_container
-    from zinfra.di.container import LifecycleScope
-
-    def _factory(_container: object) -> ConfigValidator:
-        return ConfigValidator()
-
+    """Reset the compatibility test hook to an isolated default validator."""
+    global _config_validator_provider
     with _CONFIG_VALIDATOR_LOCK:
-        get_container().register_factory(
-            ConfigValidator,
-            _factory,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
+        _config_validator_provider = ConfigValidator
+
+
+def configure_config_validator(provider: Callable[[], ConfigValidator]) -> None:
+    """Configure the compatibility facade from the sole composition root."""
+    global _config_validator_provider
+    with _CONFIG_VALIDATOR_LOCK:
+        _config_validator_provider = provider
+
+
+def clear_configured_config_validator_for_tests() -> None:
+    """Clear the configured provider for isolation tests only."""
+    global _config_validator_provider
+    with _CONFIG_VALIDATOR_LOCK:
+        _config_validator_provider = None
 
 
 def _collect_basic_structure_errors(config: object) -> list[str]:

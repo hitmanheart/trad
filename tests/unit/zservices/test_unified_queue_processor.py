@@ -177,6 +177,7 @@ def test_queue_processor_lifecycle_methods_use_none_return_contract(
     assert inspect.signature(processor.register_processor).return_annotation == "None"
     assert inspect.signature(processor.start).return_annotation == "None"
     assert inspect.signature(processor.stop).return_annotation == "None"
+    assert inspect.signature(processor.is_running).return_annotation == "bool"
     assert inspect.signature(processor.clear_fingerprint_cache).return_annotation == "None"
 
     processor.register_processor(EventType.DATA_SAVE, _processor)
@@ -186,11 +187,13 @@ def test_queue_processor_lifecycle_methods_use_none_return_contract(
 
     assert processor._processors[EventType.DATA_SAVE] is _processor  # noqa: SLF001
     assert processor._processed_fingerprints == set()  # noqa: SLF001
+    assert processor.is_running() is False
 
 
 def test_queue_processor_registry_uses_container_without_default_creation(
     tmp_path: Path,
 ) -> None:
+    set_unified_queue_processor(None)
     reset_container()
     processor = UnifiedQueueProcessor(
         event_queue=EventQueue(),

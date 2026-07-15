@@ -880,6 +880,40 @@ def test_evaluate_registry_write_gate_blocks_missing_compare_baseline_window() -
     assert str(out.get("current_as_of_date") or "") == "2026-06-16"
 
 
+def test_evaluate_registry_write_gate_requires_paired_formal_reference_for_periodic_scratch() -> None:
+    out = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        challenger_summary={"status": "ready"},
+        runtime_metadata={"training_release_lane": "periodic_scratch_challenger"},
+    )
+
+    assert bool(out.get("allowed")) is False
+    assert str(out.get("reason") or "") == "periodic_scratch_requires_paired_formal_reference_evidence"
+
+
+def test_evaluate_registry_write_gate_allows_periodic_scratch_only_with_paired_formal_reference() -> None:
+    out = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "model_gate_passed"},
+        challenger_summary={
+            "status": "ready",
+            "formal_reference_eval": {
+                "status": "executed",
+                "evidence_source": "research_paired_fair25d_fallback",
+                "incumbent_compare_candidate": {"artifact_id": "incumbent_artifact"},
+            },
+        },
+        runtime_metadata={
+            "training_release_lane": "periodic_scratch_challenger",
+            "as_of_date": "2026-06-16",
+            "compare_baseline_as_of_date": "2026-06-05",
+            "compare_baseline_source": "registry",
+        },
+    )
+
+    assert bool(out.get("allowed")) is True
+    assert str(out.get("reason") or "") == "promotion_and_compare_summary_ready"
+
+
 def test_resolve_gate_rolling_20d_profitability_after_fee_ignores_legacy_eq20() -> None:
     value, source = _resolve_gate_rolling_20d_profitability_after_fee(
         {

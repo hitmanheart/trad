@@ -50,47 +50,17 @@ _LOCATOR_CATEGORY_METADATA = {
 _LOCATOR_CATEGORIES = {
     "bootstrap_app_services.py": "composition_root",
     "web_ui.py": "composition_root",
-    "zapi/endpoints/evolution.py": "composition_root",
     "zapi/main.py": "composition_root",
-    "zinfra/config/config_validator.py": "runtime_compat",
-    "zinfra/config/data_type_config_manager.py": "runtime_compat",
     "zinfra/di/bootstrap.py": "container_internal",
     "zinfra/di/service_bootstrap.py": "container_internal",
-    "zinfra/persistence/data_integrity_service.py": "runtime_compat",
-    "zinfra/persistence/unified_data_manager_config_mixin.py": "runtime_compat",
-    "zinfra/persistence/unified_data_manager_factory.py": "factory_compat",
-    "zinfra/persistence/unified_data_manager_indicators_mixin.py": "runtime_compat",
-    "zinfra/persistence/unified_data_manager_transform_mixin.py": "runtime_compat",
-    "zinfra/web_performance/di_lifecycle.py": "runtime_compat",
-    "zservices/events/unified_queue_processor.py": "runtime_compat",
-    "zservices/facade/service_registry_facade.py": "runtime_compat",
-    "zservices/services/background_service_manager.py": "runtime_compat",
-    "zui/pages/evolution_monitoring_page.py": "runtime_compat",
-    "zui/pages/trading_plan_page.py": "runtime_compat",
-    "zui/services/shared_resources.py": "runtime_compat",
 }
 _EXPECTED_LOCATOR_CALLS: Counter[str] = Counter(
     {
         "bootstrap_app_services.py": 1,
         "web_ui.py": 1,
-        "zapi/endpoints/evolution.py": 1,
         "zapi/main.py": 1,
-        "zinfra/config/config_validator.py": 3,
-        "zinfra/config/data_type_config_manager.py": 1,
         "zinfra/di/bootstrap.py": 2,
         "zinfra/di/service_bootstrap.py": 1,
-        "zinfra/persistence/data_integrity_service.py": 1,
-        "zinfra/persistence/unified_data_manager_config_mixin.py": 1,
-        "zinfra/persistence/unified_data_manager_factory.py": 2,
-        "zinfra/persistence/unified_data_manager_indicators_mixin.py": 1,
-        "zinfra/persistence/unified_data_manager_transform_mixin.py": 1,
-        "zinfra/web_performance/di_lifecycle.py": 2,
-        "zservices/events/unified_queue_processor.py": 2,
-        "zservices/facade/service_registry_facade.py": 1,
-        "zservices/services/background_service_manager.py": 1,
-        "zui/pages/evolution_monitoring_page.py": 1,
-        "zui/pages/trading_plan_page.py": 1,
-        "zui/services/shared_resources.py": 1,
     }
 )
 _EXPECTED_SERVICE_CALL_CATEGORIES: Counter[str] = Counter(
@@ -151,6 +121,27 @@ _EXPECTED_MARKET_ENV_JUDGE_CONSTRUCTORS: Counter[str] = Counter(
     {
         "bootstrap_app_services.py": 1,
         "zservices/market_env/market_env_judge_service.py": 1,
+    }
+)
+_GovernanceFactoryCallKey = tuple[str, str]
+_GOVERNANCE_FACTORY_ENTRY_METHODS = frozenset(
+    {
+        "create_service",
+        "get_service_instance",
+        "create_unified_data_downloader_adapter",
+        "create_data_operation_service_adapter",
+        "create_data_orchestrator_adapter",
+    }
+)
+_EXPECTED_GOVERNANCE_FACTORY_ENTRY_CALLS: Counter[_GovernanceFactoryCallKey] = Counter()
+_SingletonFactoryServiceCallKey = tuple[str, str, str]
+_EXPECTED_SINGLETON_FACTORY_SERVICE_CONSTRUCTORS: Counter[_SingletonFactoryServiceCallKey] = Counter(
+    {
+        (
+            "zservices/visualization/visualization_service_factory.py",
+            "VisualizationServiceFactory",
+            "VisualizationService",
+        ): 1,
     }
 )
 _MARKET_ENV_JUDGE_CONSTRUCTOR_METADATA = {
@@ -252,6 +243,60 @@ def _collect_service_constructor_calls(root: Path) -> Counter[_ServiceConstructo
     return calls
 
 
+def _collect_governance_factory_entry_calls(root: Path) -> Counter[_GovernanceFactoryCallKey]:
+    calls: Counter[_GovernanceFactoryCallKey] = Counter()
+    for path in _iter_python_files(root):
+        relative_path = path.relative_to(root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"), filename=relative_path)
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr in _GOVERNANCE_FACTORY_ENTRY_METHODS
+                and _is_governance_factory_receiver(node.func.value)
+            ):
+                calls[(relative_path, node.func.attr)] += 1
+    return calls
+
+
+def _is_governance_factory_receiver(node: ast.expr) -> bool:
+    if isinstance(node, ast.Name):
+        return node.id in {"service_factory", "_service_factory"}
+    if isinstance(node, ast.Attribute):
+        return node.attr in {"service_factory", "_service_factory"}
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        return node.func.id in {"get_service_factory", "resolve_service_factory"}
+    return False
+
+
+def _is_singleton_factory_subclass(node: ast.ClassDef) -> bool:
+    for base in node.bases:
+        candidate = base.value if isinstance(base, ast.Subscript) else base
+        if isinstance(candidate, ast.Name) and candidate.id == "SingletonFactory":
+            return True
+    return False
+
+
+def _collect_singleton_factory_service_constructors(
+    root: Path,
+) -> Counter[_SingletonFactoryServiceCallKey]:
+    calls: Counter[_SingletonFactoryServiceCallKey] = Counter()
+    for path in _iter_python_files(root):
+        relative_path = path.relative_to(root).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="ignore"), filename=relative_path)
+        for class_node in ast.walk(tree):
+            if not isinstance(class_node, ast.ClassDef) or not _is_singleton_factory_subclass(class_node):
+                continue
+            for node in ast.walk(class_node):
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id.endswith("Service")
+                ):
+                    calls[(relative_path, class_node.name, node.func.id)] += 1
+    return calls
+
+
 def test_di_locator_calls_stay_at_the_explicit_baseline() -> None:
     root = Path(__file__).resolve().parents[2]
     locator_calls, _service_calls = _collect_di_calls(root)
@@ -285,6 +330,28 @@ def test_direct_service_calls_stay_classified_at_the_explicit_baseline() -> None
     )
 
 
+def test_governance_factory_creation_entries_remain_internal_only() -> None:
+    root = Path(__file__).resolve().parents[2]
+    calls = _collect_governance_factory_entry_calls(root)
+
+    assert calls == _EXPECTED_GOVERNANCE_FACTORY_ENTRY_CALLS, (
+        "生产代码不得调用 ServiceGovernanceFactory 的通用创建入口；"
+        "治理 adapter 必须由组合根显式装配，或先在 DI_GOVERNANCE.md 记录受控边界。"
+        f"actual={dict(calls)}"
+    )
+
+
+def test_singleton_factories_do_not_gain_service_construction() -> None:
+    root = Path(__file__).resolve().parents[2]
+    calls = _collect_singleton_factory_service_constructors(root)
+
+    assert calls == _EXPECTED_SINGLETON_FACTORY_SERVICE_CONSTRUCTORS, (
+        "SingletonFactory 子类新增 XxxService() 构造会形成 DI 外生命周期所有者；"
+        "仅展示 factory 的既有例外已在 DI_GOVERNANCE.md 登记。"
+        f"actual={dict(calls)}"
+    )
+
+
 def test_lifecycle_compatibility_facades_do_not_reintroduce_container_access() -> None:
     root = Path(__file__).resolve().parents[2]
     facade_paths = (
@@ -300,6 +367,11 @@ def test_lifecycle_compatibility_facades_do_not_reintroduce_container_access() -
         "zservices/visualization/visualization_service_factory.py",
         "zservices/visualization/visualization_manager_factory.py",
         "zui/services/data_management_operations.py",
+        "zui/services/background_service_operations.py",
+        "zui/services/shared_resources.py",
+        "zinfra/persistence/unified_data_manager_factory.py",
+        "zinfra/web_performance/di_lifecycle.py",
+        "zapi/endpoints/evolution.py",
     )
 
     for relative_path in facade_paths:

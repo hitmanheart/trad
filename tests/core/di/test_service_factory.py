@@ -3,12 +3,11 @@
 测试ServiceGovernanceFactory类的功能，包括服务创建和依赖管理。
 重构说明：
 - 迁移到统一服务工厂架构（zservices.governance）
-- 测试IUnifiedServiceFactory接口的实现
+- 测试ServiceGovernanceFactory的行为契约
 - 保持测试覆盖"""
 
 from unittest.mock import Mock, patch
 
-from share.interfaces import IUnifiedServiceFactory
 from share.types import ServiceHealthStatus
 from zcore.rules.governance.service_base import ServiceGovernanceBase
 from zservices.governance.service_factory import ServiceGovernanceFactory
@@ -33,10 +32,6 @@ class TestServiceGovernanceFactory:
     def teardown_method(self) -> None:
         """测试后置清理"""
         pass
-
-    def test_implements_unified_interface(self) -> None:
-        """测试实现了统一服务工厂接口"""
-        assert isinstance(self.service_factory, IUnifiedServiceFactory)
 
     def test_create_service(self) -> None:
         """测试创建服务"""
@@ -111,8 +106,8 @@ class TestBackwardCompatibility:
         # 测试可以创建服务工厂实例
         factory = ServiceGovernanceFactory()
 
-        # 验证实现了统一接口
-        assert isinstance(factory, IUnifiedServiceFactory)
+        # 验证治理 factory 可直接构造
+        assert isinstance(factory, ServiceGovernanceFactory)
 
     def test_service_creation_compatibility(self) -> None:
         """测试服务创建兼容性"""

@@ -8,6 +8,7 @@ from typing import cast
 from unittest.mock import Mock
 
 import pandas as pd
+import pytest
 
 import trad_data.stock_pool_factory as stock_pool_factory_mod
 from trad_data.stock_pool_manager import StockPoolManager
@@ -381,6 +382,33 @@ def test_refresh_trad_data_asset_index_for_trade_date_upserts_existing_day(monke
     assert upsert_call["unified_root"] == "trad_data/unified"
 
 
+def test_download_single_day_base_exception_boundary_must_reraise() -> None:
+    path = Path("zservices/data/data_download_web_service.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    service = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == "DataDownloadWebService"
+    )
+    method = next(
+        node
+        for node in service.body
+        if isinstance(node, ast.FunctionDef) and node.name == "download_single_day"
+    )
+    handlers = [
+        node
+        for node in ast.walk(method)
+        if isinstance(node, ast.ExceptHandler)
+        and isinstance(node.type, ast.Name)
+        and node.type.id == "BaseException"
+    ]
+
+    assert len(handlers) == 1
+    final_statement = handlers[0].body[-1]
+    assert isinstance(final_statement, ast.Raise)
+    assert final_statement.exc is None
+
+
 def test_download_single_day_marks_daily_update_failed_when_interrupted(monkeypatch) -> None:
     class _AbortDownload(BaseException):
         pass
@@ -426,6 +454,56 @@ def test_download_single_day_marks_daily_update_failed_when_interrupted(monkeypa
     assert status.progress[-1]["status"] == "failed"
     assert "interrupted:_AbortDownload:streamlit_rerun" in str(status.progress[-1]["error"])
     assert status.completed == [{"update_id": "task-1", "status": "failed"}]
+
+
+def test_download_single_day_records_status_write_failure_during_interruption(monkeypatch) -> None:
+    class _AbortDownload(BaseException):
+        pass
+
+    class _InterruptCore:
+        def download_date_snapshot(self, **kwargs):  # noqa: ANN003
+            _ = kwargs
+            raise _AbortDownload("streamlit_rerun")
+
+    class _CompletionFailingStatusManager(_RecordingStatusManager):
+        def complete_daily_update(self, update_id: int, status: str = "completed") -> None:
+            _ = (update_id, status)
+            raise OSError("status_db_locked")
+
+    fallback_counters: list[str] = []
+    svc = DataDownloadWebService.__new__(DataDownloadWebService)
+    svc.calendar = _DummyCalendar()
+    svc.status_manager = _CompletionFailingStatusManager()
+    svc.facade = _DummyFacade(_InterruptCore())
+    svc.metadata_manager = None
+
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_load_base_stock_pool_symbols",
+        staticmethod(lambda: ["000001.SZ"]),
+    )
+    monkeypatch.setattr(
+        DataDownloadWebService,
+        "_bootstrap_cyq_history_for_new_pool_symbols",
+        lambda self, **kwargs: {"status": "skipped"},
+    )
+    monkeypatch.setattr(
+        "zservices.data.data_download_web_service._record_fallback",
+        fallback_counters.append,
+    )
+
+    with pytest.raises(_AbortDownload):
+        DataDownloadWebService.download_single_day(
+            svc,
+            date="2026-05-29",
+            data_types=[DataType.CYQ_PERF],
+            force=False,
+            post_process_symbol=False,
+        )
+
+    assert fallback_counters == [
+        "daily_update_interruption_completion_status_write_failed"
+    ]
 
 
 def test_download_single_day_treats_d_stage_sector_moneyflow_as_snapshot_first(monkeypatch) -> None:

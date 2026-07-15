@@ -10,9 +10,10 @@ import inspect
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from zinfra.di.bootstrap import get_container
 from zinfra.persistence.unified_data_manager_factory import (
     UnifiedDataManagerFactory,
+    clear_configured_unified_data_manager_factory_for_tests,
+    configure_unified_data_manager_factory,
     get_unified_data_manager_factory,
     reset_unified_data_manager_factory,
     resolve_unified_data_manager_factory,
@@ -38,10 +39,12 @@ def test_resolve_unified_data_manager_factory_prefers_explicit_and_owner_injecti
 
 
 def test_resolve_unified_data_manager_factory_falls_back_to_default_factory() -> None:
-    reset_unified_data_manager_factory()
+    factory = UnifiedDataManagerFactory()
+    configure_unified_data_manager_factory(lambda: factory)
     try:
         resolved = resolve_unified_data_manager_factory()
         assert resolved is get_unified_data_manager_factory()
-        assert get_container().resolve(UnifiedDataManagerFactory) is resolved
+        assert resolved is factory
     finally:
         reset_unified_data_manager_factory()
+        clear_configured_unified_data_manager_factory_for_tests()

@@ -1103,6 +1103,20 @@ def run_scheduled_trader_rl_training_job(
         build_observation_profile_effective_id_fn=_build_observation_profile_effective_id,
         formal_observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     )
+    if (
+        bool(meta.get("formal_observation_contract_required"))
+        and bool(enable_market_env_features_requested)
+        and not bool(enable_market_env_features)
+    ):
+        return {
+            "success": False,
+            "error": "formal_observation_market_env_features_not_ready:"
+            f"{str(market_env_disabled_reason or 'unknown')}",
+            "trader_type": str(tt),
+            "trigger_source": str(trigger),
+            "as_of_date": str(as_of_date),
+            "metadata": dict(meta),
+        }
 
     try:
         reward_state = _metadata_initialize_reward_and_state_effective_metadata(

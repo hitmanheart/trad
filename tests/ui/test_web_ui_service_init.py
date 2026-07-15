@@ -14,6 +14,8 @@ from types import SimpleNamespace
 import pytest
 
 import web_ui
+from zservices.events.unified_queue_processor import UnifiedQueueProcessor
+from zservices.services.background_service_manager import BackgroundServiceManager
 
 
 class _SessionState(dict):
@@ -32,6 +34,24 @@ class _ThreadGuardedSessionState(_SessionState):
         if threading.current_thread().name == "service-init":
             raise AssertionError("background thread must not mutate session_state")
         super().__setitem__(key, value)
+
+
+class _RuntimeContainer:
+    """Minimal Web composition-root container double."""
+
+    def __init__(self, manager: object, processor: object) -> None:
+        self._manager = manager
+        self._processor = processor
+
+    def resolve(self, key: object) -> object:
+        if key is BackgroundServiceManager:
+            return self._manager
+        raise LookupError(f"unexpected resolve key: {key}")
+
+    def try_resolve(self, key: object) -> object | None:
+        if key is UnifiedQueueProcessor:
+            return self._processor
+        return None
 
 
 @pytest.fixture(autouse=True)
@@ -124,15 +144,12 @@ def test_initialize_services_retries_after_async_failure(
             return None
 
     monkeypatch.setattr(web_ui.threading, "Thread", _ImmediateThread, raising=True)
-    monkeypatch.setattr(web_ui, "resolve_background_service_manager", lambda: _ServiceManager(), raising=True)
-
     monkeypatch.setattr(
         web_ui,
         "initialize_web_di_container",
-        lambda: object(),
+        lambda: _RuntimeContainer(_ServiceManager(), _Processor()),
         raising=True,
     )
-    monkeypatch.setattr(web_ui, "get_unified_queue_processor", lambda: _Processor(), raising=True)
 
     caplog.set_level(logging.ERROR)
 
@@ -203,14 +220,12 @@ def test_initialize_services_background_thread_does_not_write_session_state(monk
         def start(self) -> None:
             return None
 
-    monkeypatch.setattr(web_ui, "resolve_background_service_manager", lambda: _ServiceManager(), raising=True)
     monkeypatch.setattr(
         web_ui,
         "initialize_web_di_container",
-        lambda: object(),
+        lambda: _RuntimeContainer(_ServiceManager(), _Processor()),
         raising=True,
     )
-    monkeypatch.setattr(web_ui, "get_unified_queue_processor", lambda: _Processor(), raising=True)
 
     assert web_ui.initialize_services() is True
 

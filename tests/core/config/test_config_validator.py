@@ -27,7 +27,6 @@ from zinfra.config.config_validator import (
     validate_data_config,
     validate_services_config,
 )
-from zinfra.di.bootstrap import get_container, reset_container
 
 
 def test_validate_config_structure_valid() -> None:
@@ -149,11 +148,15 @@ def test_load_and_validate_config_file(tmp_path: Path) -> None:
 
 
 def test_global_config_validator_compatibility_helpers_use_container_singleton() -> None:
-    reset_container()
+    from bootstrap_app_services import register_di_lifecycle_services
+    from zinfra.di.container import Container
+
+    container = Container()
+    register_di_lifecycle_services(container)
     try:
         resolved = resolve_config_validator()
         assert get_global_config_validator() is resolved
-        assert get_container().resolve(ConfigValidator) is resolved
+        assert container.resolve(ConfigValidator) is resolved
 
         replacement = ConfigValidator()
         set_global_config_validator(replacement)
@@ -162,4 +165,4 @@ def test_global_config_validator_compatibility_helpers_use_container_singleton()
         reset_global_config_validator()
         assert resolve_config_validator() is not replacement
     finally:
-        reset_container()
+        register_di_lifecycle_services(Container())

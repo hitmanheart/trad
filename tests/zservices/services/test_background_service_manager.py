@@ -11,8 +11,7 @@ Test BackgroundServiceManager core functionality:
 import threading
 from unittest.mock import Mock, patch
 
-import zservices.services.background_service_manager as bsm_module
-from zinfra.di.bootstrap import get_container, reset_container
+from zinfra.di.bootstrap import reset_container
 from zservices.services.background_service_manager import (
     BackgroundServiceManager,
     RestartPolicy,
@@ -20,18 +19,15 @@ from zservices.services.background_service_manager import (
     ServiceInfo,
     ServiceLifecycleState,
     ServiceType,
+    clear_configured_background_service_manager_for_tests,
+    configure_background_service_manager,
     get_service_manager,
     resolve_background_service_manager,
 )
 
 
 def _reset_background_service_manager_container() -> None:
-    container = get_container()
-    key = bsm_module._BACKGROUND_SERVICE_MANAGER_KEY
-    if container.is_registered(key):
-        manager = container.try_resolve(key)
-        if isinstance(manager, BackgroundServiceManager):
-            manager.shutdown()
+    clear_configured_background_service_manager_for_tests()
     reset_container()
 
 
@@ -41,9 +37,13 @@ class TestBackgroundServiceManager:
     def setup_method(self):
         """Test setup method"""
         _reset_background_service_manager_container()
+        with patch("zservices.services.background_service_manager.get_config", return_value={}):
+            self._configured_manager = BackgroundServiceManager()
+        configure_background_service_manager(lambda: self._configured_manager)
 
     def teardown_method(self):
         """Test teardown method"""
+        self._configured_manager.shutdown()
         _reset_background_service_manager_container()
 
     def test_get_service_manager_returns_process_singleton(self):

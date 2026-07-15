@@ -78,7 +78,6 @@ class TestBootstrap:
         from share.types import DataType
         from zinfra.config.data_type_config_manager import (
             DataTypeConfigManager,
-            get_data_type_config_manager,
             resolve_data_type_config_manager,
         )
         from zinfra.di.service_bootstrap import ServiceBootstrap
@@ -86,8 +85,7 @@ class TestBootstrap:
         container = get_container()
         ServiceBootstrap(container)._register_config_services()
 
-        resolved = resolve_data_type_config_manager()
-        assert get_data_type_config_manager() is resolved
+        resolved = resolve_data_type_config_manager(container=container)
         assert container.resolve(DataTypeConfigManager) is resolved
         assert container.resolve("IDataTypeConfigManager") is resolved
         assert resolved.get_catalog_string(DataType.FUND_DATA) == "fund_data"

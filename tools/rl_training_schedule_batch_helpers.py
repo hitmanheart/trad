@@ -233,6 +233,10 @@ def run_scheduled_trader_rl_training_job(*args: Any, **kwargs: Any) -> dict[str,
     return {}
 
 
+def resolve_formal_market_env_judge() -> object:
+    return object()
+
+
 def _proxy_main_callable(name: str) -> Callable[..., Any]:
     def _call(*args: Any, **kwargs: Any) -> Any:
         if _MAIN_MODULE is None:
@@ -285,6 +289,7 @@ def configure_main_module(main_module: object) -> None:
         'build_repeat_search_signature',
         'merge_best_repeat_candidate_reports',
         'run_scheduled_trader_rl_training_job',
+        'resolve_formal_market_env_judge',
     ]:
         globals()[name] = _proxy_main_callable(name)
 
@@ -588,6 +593,7 @@ def _run_serial_trader_training_batches(
     publish_active_training_task_update: _PublishActiveTrainingTaskUpdateFn | None = None,
 ) -> None:
     completed_traders: list[str] = []
+    market_env_judge = None if bool(args.dry_run) else resolve_formal_market_env_judge()
     for tt in traders:
         raw_context = trader_plan_contexts.get(str(tt))
         context = raw_context if isinstance(raw_context, dict) else {}
@@ -711,7 +717,10 @@ def _run_serial_trader_training_batches(
                 window_days=int(repeat_meta.get("window_days", 80)),
                 trigger_source="manual_batch.run_rl_training_from_schedule",
                 extra_metadata=repeat_meta,
+                market_env_judge=market_env_judge,
             )
+            if isinstance(res, dict) and res.get("success") is False:
+                raise RuntimeError(str(res.get("error") or "scheduled_rl_training_job_failed"))
             best_repeat_candidate_reports = merge_best_repeat_candidate_reports(
                 current_best=best_repeat_candidate_reports,
                 candidate_reports={

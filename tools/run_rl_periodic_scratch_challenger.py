@@ -474,66 +474,6 @@ def _resolve_compare_baseline_by_trader(
     return run_id_map, manifest_path_map, artifact_id_map, as_of_date_map, source_map
 
 
-def _resolve_completed_same_day_evidence_baseline_by_trader(
-    *,
-    traders: list[str],
-    as_of_date: str,
-) -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, str], dict[str, str]]:
-    target_date = str(as_of_date or "").strip()
-    if not target_date:
-        return {}, {}, {}, {}, {}
-    training_runs_dir = Path("runtime_data") / "training_runs"
-    if not training_runs_dir.exists():
-        return {}, {}, {}, {}, {}
-
-    run_id_map: dict[str, str] = {}
-    manifest_path_map: dict[str, str] = {}
-    artifact_id_map: dict[str, str] = {}
-    as_of_date_map: dict[str, str] = {}
-    source_map: dict[str, str] = {}
-    candidate_rows: list[tuple[float, str, Path, dict[str, Any]]] = []
-    for manifest_path in training_runs_dir.glob("*/manifest.json"):
-        try:
-            manifest = _read_json(manifest_path)
-        except (OSError, ValueError, json.JSONDecodeError):
-            continue
-        trader = str(manifest.get("trader_type") or "").strip()
-        if trader not in traders:
-            continue
-        if str(manifest.get("status") or "").strip().lower() != "completed":
-            continue
-        finished_at_utc = str(manifest.get("finished_at_utc") or "").strip()
-        if not finished_at_utc:
-            continue
-        if str(manifest.get("as_of_date") or "").strip() != target_date:
-            continue
-        metadata = _dict_node(manifest.get("metadata"))
-        request_purpose = str(metadata.get("request_purpose") or "").strip().lower()
-        if request_purpose != f"{trader}_same_day_current_formal_baseline_evidence":
-            continue
-        run_id = str(manifest.get("run_id") or manifest_path.parent.name).strip()
-        if not run_id:
-            continue
-        candidate_rows.append((_parse_utc_iso_to_ts(finished_at_utc), run_id, manifest_path, manifest))
-
-    candidates = sorted(candidate_rows, key=lambda item: (item[0], item[1]), reverse=True)
-    for _, _, manifest_path, manifest in candidates:
-        trader = str(manifest.get("trader_type") or "").strip()
-        if trader in run_id_map:
-            continue
-        stages = _dict_node(manifest.get("stages"))
-        artifact = _dict_node(stages.get("artifact"))
-        artifact_id = str(artifact.get("artifact_id") or "").strip()
-        run_id = str(manifest.get("run_id") or manifest_path.parent.name).strip()
-        run_id_map[trader] = run_id
-        manifest_path_map[trader] = f"/app/{manifest_path.as_posix()}"
-        if artifact_id:
-            artifact_id_map[trader] = artifact_id
-        as_of_date_map[trader] = target_date
-        source_map[trader] = "auto_same_day_evidence_run"
-    return run_id_map, manifest_path_map, artifact_id_map, as_of_date_map, source_map
-
-
 def _resolve_explicit_compare_baseline_by_trader(
     *,
     raw_mapping: str,
@@ -610,6 +550,11 @@ def _build_compare_baseline_mismatch_payload(
 ) -> dict[str, Any] | None:
     mismatches: list[dict[str, str]] = []
     for trader in traders:
+        source = str(compare_baseline_source_by_trader.get(str(trader)) or "").strip().lower()
+        # Registry identifies the incumbent model. Its training as_of date is not
+        # the evaluation date; paired formal-reference replay provides that proof.
+        if source == "registry":
+            continue
         baseline_run_id = str(compare_baseline_run_id_by_trader.get(str(trader)) or "").strip()
         baseline_as_of_date = str(compare_baseline_as_of_date_by_trader.get(str(trader)) or "").strip()
         if not baseline_run_id or not baseline_as_of_date or baseline_as_of_date == str(as_of_date):
@@ -620,7 +565,7 @@ def _build_compare_baseline_mismatch_payload(
                 "compare_baseline_run_id": baseline_run_id,
                 "compare_baseline_as_of_date": baseline_as_of_date,
                 "current_as_of_date": str(as_of_date),
-                "compare_baseline_source": str(compare_baseline_source_by_trader.get(str(trader)) or "none"),
+                "compare_baseline_source": source or "none",
             }
         )
     if not mismatches:
@@ -1076,56 +1021,19 @@ def main() -> int:
     ) = _resolve_compare_baseline_by_trader(traders=traders)
     explicit_baseline_raw = str(args.compare_baseline_run_id_by_trader or "").strip()
     if explicit_baseline_raw:
-        (
-            compare_baseline_run_id_by_trader,
-            compare_baseline_manifest_path_by_trader,
-            compare_baseline_artifact_id_by_trader,
-            compare_baseline_as_of_date_by_trader,
-            compare_baseline_source_by_trader,
-        ) = _resolve_explicit_compare_baseline_by_trader(
-            raw_mapping=explicit_baseline_raw,
-            traders=traders,
-        )
-        explicit_baseline_forbidden = _build_explicit_compare_baseline_forbidden_payload(
-            raw_mapping=explicit_baseline_raw,
-            traders=traders,
-            compare_baseline_manifest_path_by_trader=compare_baseline_manifest_path_by_trader,
-        )
-        if isinstance(explicit_baseline_forbidden, dict):
-            _write_json(report_path, explicit_baseline_forbidden)
-            print(json.dumps(explicit_baseline_forbidden, ensure_ascii=False, indent=2))
-            return 2
-    else:
-        (
-            auto_run_id_map,
-            auto_manifest_path_map,
-            auto_artifact_id_map,
-            auto_as_of_date_map,
-            auto_source_map,
-        ) = _resolve_completed_same_day_evidence_baseline_by_trader(
-            traders=traders,
-            as_of_date=str(effective_as_of_date),
-        )
-        for trader in traders:
-            registry_as_of_date = str(compare_baseline_as_of_date_by_trader.get(str(trader)) or "").strip()
-            if registry_as_of_date == str(effective_as_of_date):
-                continue
-            auto_run_id = str(auto_run_id_map.get(str(trader)) or "").strip()
-            if not auto_run_id:
-                continue
-            compare_baseline_run_id_by_trader[str(trader)] = auto_run_id
-            auto_manifest_path = str(auto_manifest_path_map.get(str(trader)) or "").strip()
-            if auto_manifest_path:
-                compare_baseline_manifest_path_by_trader[str(trader)] = auto_manifest_path
-            auto_artifact_id = str(auto_artifact_id_map.get(str(trader)) or "").strip()
-            if auto_artifact_id:
-                compare_baseline_artifact_id_by_trader[str(trader)] = auto_artifact_id
-            compare_baseline_as_of_date_by_trader[str(trader)] = str(
-                auto_as_of_date_map.get(str(trader)) or effective_as_of_date
-            ).strip()
-            compare_baseline_source_by_trader[str(trader)] = str(
-                auto_source_map.get(str(trader)) or "auto_same_day_evidence_run"
-            ).strip()
+        explicit_baseline_block = {
+            "status": "blocked",
+            "reason": "periodic_scratch_challenger_requires_registry_incumbent_baseline",
+            "explicit_compare_baseline_run_id_by_trader": explicit_baseline_raw,
+            "note": (
+                "正式 scratch challenger 只允许挑战 trader_rl_incumbent_registry.json 当前冠军；"
+                "同窗公平性由训练完成后的 paired formal-reference sidecar 证明，"
+                "不得用任意历史或 scratch run 替代冠军身份。"
+            ),
+        }
+        _write_json(report_path, explicit_baseline_block)
+        print(json.dumps(explicit_baseline_block, ensure_ascii=False, indent=2))
+        return 2
     compare_baseline_mismatch = _build_compare_baseline_mismatch_payload(
         as_of_date=str(effective_as_of_date),
         traders=traders,

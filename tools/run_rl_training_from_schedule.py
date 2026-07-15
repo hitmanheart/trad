@@ -499,6 +499,7 @@ def _resolve_compare_baseline_manifest_metadata_from_run_id(run_id: str) -> tupl
 def _build_compare_baseline_current_window_preflight(
     *,
     compare_baseline_map: dict[str, str],
+    sched: dict[str, Any],
     traders: list[str],
     as_of_date: str,
     diagnostic_only: bool,
@@ -511,6 +512,9 @@ def _build_compare_baseline_current_window_preflight(
     mismatches: list[dict[str, str]] = []
     missing_identity: list[dict[str, str]] = []
     for trader in list(traders or []):
+        trader_cfg = sched.get(str(trader)) if isinstance(sched.get(str(trader)), dict) else {}
+        if str((trader_cfg or {}).get("compare_baseline_source") or "").strip().lower() == "registry":
+            continue
         run_id = str((compare_baseline_map or {}).get(str(trader)) or "").strip()
         if not run_id:
             continue
@@ -741,6 +745,10 @@ def _build_trader_plan_context(
         if observation_profile_arg and not observation_schema_arg
         else observation_schema_version
     )
+    if str(mode) == "formal" and observation_schema_version == RL_OBSERVATION_SCHEMA_VERSION_FORMAL:
+        # The formal schema includes MarketEnv facts. A missing DI dependency must not
+        # silently produce a model with a different observation signature.
+        meta["formal_observation_contract_required"] = True
     selection_reuse_run_id = str(meta.get("selection_reuse_run_id") or "").strip()
     if str(trader_type) in reuse_selection_map:
         selection_reuse_run_id = str(reuse_selection_map[str(trader_type)]).strip()
@@ -844,6 +852,22 @@ def _build_trader_plan_context(
         "repeat_plan": _build_planned_repeat_view(repeat_plan),
     }
     return meta, planned, repeat_plan
+
+
+def resolve_formal_market_env_judge() -> object:
+    """Resolve formal runtime dependencies from the CLI composition root."""
+    from bootstrap_app_services import register_di_lifecycle_services, register_market_env_judge
+    from share.interfaces import IMarketEnvJudge
+    from zinfra.di.bootstrap import get_container
+
+    container = get_container()
+    register_di_lifecycle_services(container)
+    if not container.has(IMarketEnvJudge):
+        register_market_env_judge(container)
+    market_env_judge = container.resolve(IMarketEnvJudge)
+    if market_env_judge is None:
+        raise RuntimeError("formal_market_env_judge_resolution_failed")
+    return market_env_judge
 
 
 def _build_parallel_child_command(
@@ -1339,6 +1363,7 @@ def _build_training_preflight_or_blocked(
         schedule_meta = _as_dict(sched.get("__schedule_meta__"))
         baseline_preflight_block = _build_compare_baseline_current_window_preflight(
             compare_baseline_map=compare_baseline_map,
+            sched=sched,
             traders=list(traders),
             as_of_date=str(as_of_date),
             diagnostic_only=bool(schedule_meta.get("diagnostic_only")),

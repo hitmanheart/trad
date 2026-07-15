@@ -64,28 +64,32 @@ try:
 except ImportError:
     psutil = None
 
-_SCHEDULER_DEFAULT_SCHEDULE_CONFIG: dict[str, str] | None
-_resolve_scheduler_history_dir: Callable[..., str] | None
+_SCHEDULER_DEFAULT_SCHEDULE_CONFIG: dict[str, str] | None = None
+_resolve_scheduler_history_dir: Callable[..., str] | None = None
 try:
     from zservices.jobs.data_update_scheduler.defaults import (
-        DEFAULT_SCHEDULE_CONFIG as _SCHEDULER_DEFAULT_SCHEDULE_CONFIG,
-        resolve_history_dir as _resolve_scheduler_history_dir,
+        DEFAULT_SCHEDULE_CONFIG as _scheduler_default_schedule_config,
+        resolve_history_dir as _scheduler_resolve_history_dir,
     )
 except ImportError:
-    _SCHEDULER_DEFAULT_SCHEDULE_CONFIG = None
-    _resolve_scheduler_history_dir = None
+    pass
+else:
+    _SCHEDULER_DEFAULT_SCHEDULE_CONFIG = cast(
+        dict[str, str], _scheduler_default_schedule_config
+    )
+    _resolve_scheduler_history_dir = _scheduler_resolve_history_dir
 
 class _BackgroundServiceManagerLike(Protocol):
     def get_all_services_status(self) -> object: ...
 
 
-_resolve_background_service_manager: Callable[[], _BackgroundServiceManagerLike] | None
+_resolve_background_service_manager: Callable[[], _BackgroundServiceManagerLike] | None = None
 try:
-    from zservices.services.background_service_manager import resolve_background_service_manager as _raw_resolve_background_service_manager
+    from zui.services.background_service_operations import get_service_manager as _raw_resolve_background_service_manager
 except (ImportError, OSError, RuntimeError, TypeError, ValueError, AttributeError):
     _resolve_background_service_manager = None
 else:
-    _resolve_background_service_manager = cast(Callable[[], _BackgroundServiceManagerLike], _raw_resolve_background_service_manager)
+    _resolve_background_service_manager = _raw_resolve_background_service_manager
 
 
 class ServiceStatusRow(TypedDict, total=False):

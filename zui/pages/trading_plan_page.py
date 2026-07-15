@@ -658,16 +658,32 @@ def _build_executable_order_summary_rows(full_plan: JsonDict) -> JsonRows:
     return _impl(full_plan)
 
 
-def _plan_stock_selection_as_of_date(full_plan: JsonDict) -> str:
+def _resolve_plan_stock_selection_snapshot(full_plan: JsonDict) -> JsonDict:
+    """Resolve the candidate snapshot date from the plan artifact itself."""
     source = _as_dict(full_plan.get("_source"))
     plan_metadata = _as_dict(full_plan.get("plan_metadata"))
-    return str(
+    directory_as_of_date = str(
         full_plan.get("source_as_of_date")
         or full_plan.get("date")
         or source.get("as_of_date")
-        or plan_metadata.get("as_of_date")
         or ""
     ).strip()
+    plan_metadata_as_of_date = str(plan_metadata.get("as_of_date") or "").strip()
+    effective_as_of_date = plan_metadata_as_of_date or directory_as_of_date
+    return {
+        "as_of_date": effective_as_of_date,
+        "directory_as_of_date": directory_as_of_date,
+        "plan_metadata_as_of_date": plan_metadata_as_of_date,
+        "has_date_mismatch": bool(
+            directory_as_of_date
+            and plan_metadata_as_of_date
+            and directory_as_of_date != plan_metadata_as_of_date
+        ),
+    }
+
+
+def _plan_stock_selection_as_of_date(full_plan: JsonDict) -> str:
+    return str(_resolve_plan_stock_selection_snapshot(full_plan).get("as_of_date") or "").strip()
 
 
 def _humanize_team_weight_source_mode(value: object) -> str:
@@ -1622,9 +1638,9 @@ class TradingPlanPage(ZBasePage):
 
         try:
             from share.interfaces import IMarketEnvJudge
-            from zinfra.di.bootstrap import get_container
+            from zui.services.shared_resources import get_di_container
 
-            container = get_container()
+            container = get_di_container()
 
             # Resolve optional services for display-only purposes.
             # Canonical DI key: interface type（避免 string-key 真值源脑裂）
@@ -2792,9 +2808,19 @@ class TradingPlanPage(ZBasePage):
             summary_line += f"｜数据快照日：{source_as_of_date}"
         st.caption(summary_line)
 
+        candidate_snapshot = _resolve_plan_stock_selection_snapshot(full_plan)
+        candidate_snapshot_date = str(candidate_snapshot.get("as_of_date") or "").strip()
+        if bool(candidate_snapshot.get("has_date_mismatch")):
+            st.warning(
+                "计划目录日期与计划内数据快照日不一致："
+                f"目录={candidate_snapshot.get('directory_as_of_date') or '-'}，"
+                f"快照={candidate_snapshot.get('plan_metadata_as_of_date') or '-'}。"
+                "候选栏已按计划内快照日读取，请核对计划落盘来源。"
+            )
+
         self._render_current_holdings_vs_plan_section(full_plan)
         st.markdown("---")
-        self._render_trader_top3_candidates_summary(as_of_date=_plan_stock_selection_as_of_date(full_plan))
+        self._render_trader_top3_candidates_summary(as_of_date=candidate_snapshot_date)
         st.markdown("---")
         st.caption("上面的持仓、计划订单和候选摘要已经可以先读；开盘前总览和低频诊断按需展开。")
         show_low_priority_sections = st.checkbox(

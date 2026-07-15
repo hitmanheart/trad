@@ -383,7 +383,7 @@ class ServiceGovernanceFactory:
         service_config: Mapping[str, object] | None = None,
         **kwargs: object,
     ) -> TService:
-        """获取或创建服务实例，满足 IUnifiedServiceFactory 契约。"""
+        """获取或创建已登记的治理服务实例。"""
         existing = self.get_service(service_name)
         if existing is not None and isinstance(existing, service_class):
             return existing

@@ -599,6 +599,7 @@ def test_run_serial_trader_training_batches_defaults_repeat_window_to_80_when_re
     from tools import rl_training_schedule_batch_helpers as helpers
 
     call_log: list[dict[str, object]] = []
+    market_env_judge = object()
 
     def _fake_run_scheduled_trader_rl_training_job(**kwargs):
         call_log.append(dict(kwargs))
@@ -612,6 +613,7 @@ def test_run_serial_trader_training_batches_defaults_repeat_window_to_80_when_re
         }
 
     monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", _fake_run_scheduled_trader_rl_training_job)
+    monkeypatch.setattr(helpers, "resolve_formal_market_env_judge", lambda: market_env_judge)
     monkeypatch.setattr(helpers, "build_repeat_search_signature", lambda **kwargs: {"ok": True, **kwargs})
     monkeypatch.setattr(
         helpers,
@@ -661,6 +663,7 @@ def test_run_serial_trader_training_batches_defaults_repeat_window_to_80_when_re
 
     assert len(call_log) == 1
     assert call_log[0]["window_days"] == 80
+    assert call_log[0]["market_env_judge"] is market_env_judge
 
 
 def test_run_serial_trader_training_batches_uses_best_repeat_as_canonical_result(monkeypatch) -> None:

@@ -17,7 +17,6 @@ def test_share_interfaces_keeps_formal_exports_and_retires_zero_consumer_exports
         "IAuditService",
         "IIndicatorCalculator",
         "IMarketEnvJudge",
-        "IUnifiedServiceFactory",
         "IValidationCacheManager",
     ]
     for name in formal_names:
@@ -27,6 +26,7 @@ def test_share_interfaces_keeps_formal_exports_and_retires_zero_consumer_exports
         "ILogger",
         "IServiceContainer",
         "IServiceFactoryAdapter",
+        "IUnifiedServiceFactory",
         "IUnifiedServiceRegistry",
         "ValidationLevel",
     ]
@@ -36,6 +36,7 @@ def test_share_interfaces_keeps_formal_exports_and_retires_zero_consumer_exports
 
 def test_retired_share_interface_legacy_files_do_not_return() -> None:
     assert not hasattr(service_factory_module, "IServiceFactoryAdapter")
+    assert not hasattr(service_factory_module, "IUnifiedServiceFactory")
     assert not Path("share/interfaces/i_service_container.py").exists()
     assert not Path("share/interfaces/i_unified_service_registry.py").exists()
     assert not Path("share/types/service_types.py").exists()

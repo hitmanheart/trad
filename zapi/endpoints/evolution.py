@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Annotated, cast
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -10,11 +11,11 @@ from zapi.adapters.mongo_persistence import (
     MongoPersistenceAdapter as _MongoPersistenceAdapter,
 )
 from zapi.models.evolution_models import EvolutionRun, Generation, Strategy
-from zinfra.di.bootstrap import get_container
 from zinfra.di.container import Container, DependencyResolutionError, LifecycleScope
 
 router = APIRouter(prefix="/api/v1", tags=["evolution"])
 EVOLUTION_DB_ADAPTER_DI_KEY = "zapi_evolution_db_adapter"
+_db_adapter_provider: Callable[[], EvolutionDatabaseAdapter] | None = None
 
 
 class EvolutionDatabaseAdapter(_MongoPersistenceAdapter):
@@ -43,12 +44,26 @@ def register_evolution_api_dependencies(container: Container) -> None:
         scope=LifecycleScope.SINGLETON,
         allow_override=True,
     )
+    configure_db_adapter_provider(
+        lambda: cast(EvolutionDatabaseAdapter, container.resolve(EVOLUTION_DB_ADAPTER_DI_KEY))
+    )
+
+
+def configure_db_adapter_provider(
+    provider: Callable[[], EvolutionDatabaseAdapter],
+) -> None:
+    """Configure the endpoint dependency from the API composition root."""
+    global _db_adapter_provider
+    _db_adapter_provider = provider
 
 
 def get_db_adapter() -> EvolutionDatabaseAdapter:
-    """获取 DB 适配器；必须来自项目 DI 容器，不允许 endpoint 本地单例回退。"""
+    """Return the adapter configured by the API composition root."""
     try:
-        return cast(EvolutionDatabaseAdapter, get_container().resolve(EVOLUTION_DB_ADAPTER_DI_KEY))
+        provider = _db_adapter_provider
+        if provider is None:
+            raise DependencyResolutionError(EVOLUTION_DB_ADAPTER_DI_KEY)
+        return provider()
     except DependencyResolutionError as exc:
         raise HTTPException(
             status_code=500,

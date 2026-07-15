@@ -1577,6 +1577,8 @@ class DataDownloadWebService:
             )
             self.status_manager.complete_daily_update(task_id, status=final_status)
             daily_update_completed = True
+        # Cancellation-class signals must reach the caller. This boundary records
+        # an interrupted terminal state only, then re-raises the original signal.
         except BaseException as exc:
             if not daily_update_completed:
                 if current_data_type is not None:
@@ -1594,12 +1596,24 @@ class DataDownloadWebService:
                             error=f"interrupted:{type(exc).__name__}:{exc}",
                         )
                     except DOWNLOAD_STATUS_REPORT_EXCEPTIONS:
-                        logger.debug("failed to record interrupted daily progress", exc_info=True)
+                        _record_fallback(
+                            "daily_update_interruption_progress_status_write_failed"
+                        )
+                        logger.warning(
+                            "failed to record interrupted daily progress",
+                            exc_info=True,
+                        )
                 try:
                     self.status_manager.complete_daily_update(task_id, status="failed")
                     daily_update_completed = True
                 except DOWNLOAD_STATUS_REPORT_EXCEPTIONS:
-                    logger.debug("failed to mark interrupted daily update failed", exc_info=True)
+                    _record_fallback(
+                        "daily_update_interruption_completion_status_write_failed"
+                    )
+                    logger.warning(
+                        "failed to mark interrupted daily update failed",
+                        exc_info=True,
+                    )
             raise
 
         # Facts-only: raw snapshot coverage audit (daily, light lookback) for early detection of missing datasets.

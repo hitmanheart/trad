@@ -16,7 +16,7 @@ Date: 2024-12-19
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
-from typing import Protocol, TypeVar, runtime_checkable
+from typing import Protocol, TypeVar
 
 # 类型变量
 T = TypeVar("T")
@@ -195,135 +195,12 @@ class IServiceCreator(ABC):
         """
 
 
-@runtime_checkable
-class IUnifiedServiceFactory(Protocol):
-    """统一服务工厂接口
-
-    定义统一的服务工厂契约，支持直接导入模式。
-    替代适配器模式，通过share层抽象解耦。
-    """
-
-    def create_service(
-        self,
-        service_class: type[T],
-        service_name: str,
-        service_config: Mapping[str, object] | None = None,
-        auto_register: bool = True,
-        **kwargs: object,
-    ) -> T:
-        """创建服务实例
-
-        Args:
-            service_class: 服务类型
-            service_name: 服务名称
-            service_config: 服务专用配置
-            auto_register: 是否自动注册
-            **kwargs: 服务构造参数
-
-        Returns:
-            服务实例
-
-        Raises:
-            ServiceCreationError: 创建失败时
-
-        """
-        ...
-
-    def get_service_instance(
-        self,
-        service_class: type[T],
-        service_name: str,
-        service_config: Mapping[str, object] | None = None,
-        **kwargs: object,
-    ) -> T:
-        """获取服务实例（可能是单例）
-
-        Args:
-            service_class: 服务类型
-            service_name: 服务名称
-            service_config: 服务专用配置
-            **kwargs: 服务构造参数
-
-        Returns:
-            服务实例
-
-        """
-        ...
-
-    def get_service(self, service_name: str) -> object | None:
-        """获取已注册的服务实例
-
-        Args:
-            service_name: 服务名称
-
-        Returns:
-            服务实例或None
-
-        """
-        ...
-
-    def register_service(
-        self,
-        service: object,
-        config: Mapping[str, object] | None = None,
-    ) -> None:
-        """注册服务实例
-
-        Args:
-            service: 服务实例
-            config: 服务配置
-
-        """
-        ...
-
-    def list_services(self) -> list[str]:
-        """列出已注册的服务名称
-
-        Returns:
-            服务名称列表
-
-        """
-        ...
-
-
 # I/O 对齐矩阵
 class ServiceFactoryContract:
     """服务工厂契约定义
 
     定义服务工厂的输入输出契约，确保接口一致性。
     """
-
-    # 统一服务工厂契约
-    UNIFIED_CREATE_SERVICE_INPUT = {
-        "service_class": type,  # 必需，服务类型
-        "service_name": str,  # 必需，服务名称
-        "service_config": Mapping[str, object] | None,  # 可选，服务配置
-        "auto_register": bool,  # 可选，是否自动注册，默认True
-        "kwargs": dict[str, object],  # 可选，服务构造参数
-    }
-
-    UNIFIED_CREATE_SERVICE_OUTPUT = {
-        "success": object,  # 成功时返回服务实例
-        "exception": ServiceCreationError,  # 失败时抛出异常
-    }
-
-    UNIFIED_GET_SERVICE_INPUT = {
-        "service_name": str,  # 必需，服务名称
-    }
-
-    UNIFIED_GET_SERVICE_OUTPUT = {
-        "success": object | None,  # 成功时返回服务实例或None
-    }
-
-    UNIFIED_REGISTER_SERVICE_INPUT = {
-        "service": object,  # 必需，服务实例
-        "config": Mapping[str, object] | None,  # 可选，服务配置
-    }
-
-    UNIFIED_REGISTER_SERVICE_OUTPUT = {
-        "success": None,  # 注册成功无返回值
-        "exception": ServiceRegistrationError,  # 失败时抛出异常
-    }
 
     # 原有契约（向后兼容）
     CREATE_SERVICE_INPUT = {

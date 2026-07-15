@@ -6,7 +6,6 @@ from unittest.mock import Mock, patch
 
 import pandas as pd
 
-from share.interfaces import IGapAnalysisService
 from zinfra.interfaces.i_data_integrity_service import (
     IntegrityLevel,
     IntegrityReport,
@@ -195,31 +194,22 @@ class TestDataIntegrityService(unittest.TestCase):
             files = self.service._get_symbol_files("AAPL", "nonexistent_dir")
             self.assertEqual(files, [])
 
-    @patch("zinfra.di.get_container")
-    def test_get_data_validator_service_available(self, mock_get_container):
+    def test_get_data_validator_service_available(self):
         """Test data validator service available"""
-        mock_container = Mock()
         mock_service = Mock()
-        mock_container.try_resolve.return_value = mock_service
-        mock_get_container.return_value = mock_container
-
-        # Reset service state
-        self.service.gap_analysis_service = None
+        self.service = DataIntegrityService(
+            config_manager=Mock(), gap_analysis_provider=lambda: mock_service
+        )
 
         result = self.service._get_data_validator()
 
         self.assertEqual(result, mock_service)
-        mock_container.try_resolve.assert_called_once_with(IGapAnalysisService)
 
-    @patch("zinfra.di.get_container")
-    def test_get_data_validator_service_not_available(self, mock_get_container):
+    def test_get_data_validator_service_not_available(self):
         """Test data validator service not available"""
-        mock_container = Mock()
-        mock_container.try_resolve.return_value = None
-        mock_get_container.return_value = mock_container
-
-        # Reset service state
-        self.service.gap_analysis_service = None
+        self.service = DataIntegrityService(
+            config_manager=Mock(), gap_analysis_provider=lambda: None
+        )
 
         result = self.service._get_data_validator()
 

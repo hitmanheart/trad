@@ -52,6 +52,11 @@ from zservices.data.unified_data_status_service import (
 )
 from zservices.data.unified_download_service import UnifiedDataDownloadService
 from zservices.data.unified_symbol_service import get_unified_symbol_service
+from zservices.events.unified_queue_processor import (
+    UnifiedQueueProcessor,
+    clear_configured_unified_queue_processor_for_tests,
+    resolve_unified_queue_processor,
+)
 from zservices.governance.service_factory import (
     SERVICE_GOVERNANCE_FACTORY_KEY,
     get_service_factory,
@@ -60,6 +65,11 @@ from zservices.notification_service import (
     NotificationService,
     clear_configured_notification_service_for_tests,
     get_notification_service,
+)
+from zservices.services.background_service_manager import (
+    BackgroundServiceManager,
+    clear_configured_background_service_manager_for_tests,
+    resolve_background_service_manager,
 )
 from zservices.settings import SETTINGS_DI_KEY, get_settings
 from zservices.trading.calendar_service import (
@@ -108,6 +118,26 @@ def test_composition_root_owns_lifecycle_service_registration() -> None:
     assert trade_gate_factory.create(gate_version_id="gate_v1_preview") is not trade_gate_factory.create(
         gate_version_id="gate_v1_preview"
     )
+
+
+def test_composition_root_owns_background_runtime_providers() -> None:
+    container = Container()
+    register_di_lifecycle_services(container)
+
+    assert container.is_registered(BackgroundServiceManager)
+    assert container.is_registered(UnifiedQueueProcessor)
+
+    manager = resolve_background_service_manager()
+    processor = resolve_unified_queue_processor()
+    try:
+        assert manager is container.resolve(BackgroundServiceManager)
+        assert processor is container.resolve(UnifiedQueueProcessor)
+        assert processor is not None
+        assert processor.is_running() is False
+    finally:
+        manager.shutdown()
+        clear_configured_background_service_manager_for_tests()
+        clear_configured_unified_queue_processor_for_tests()
 
 
 def test_notification_compatibility_facade_requires_composition_root() -> None:

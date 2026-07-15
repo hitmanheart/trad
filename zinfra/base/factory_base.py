@@ -299,67 +299,6 @@ class BaseFactory(ABC, Generic[T]):
         )
 
 
-class FactoryRegistry:
-    """工厂注册表
-
-    提供全局的工厂注册和管理功能。
-    """
-
-    def __init__(self) -> None:
-        self._factories: dict[str, BaseFactory[object]] = {}
-
-    def register_factory(self, name: str, factory: BaseFactory[object]) -> None:
-        """注册工厂
-
-        Args:
-            name: 工厂名称
-            factory: 工厂实例
-
-        Raises:
-            FactoryError: 如果注册失败
-        """
-        if name in self._factories:
-            raise FactoryError(f"工厂 {name} 已存在")
-
-        self._factories[name] = factory
-
-    def get_factory(self, name: str) -> BaseFactory[object]:
-        """获取工厂
-
-        Args:
-            name: 工厂名称
-
-        Returns:
-            BaseFactory: 工厂实例
-
-        Raises:
-            FactoryError: 如果工厂不存在
-        """
-        if name not in self._factories:
-            raise FactoryError(f"工厂 {name} 不存在")
-
-        return self._factories[name]
-
-    def list_factories(self) -> dict[str, str]:
-        """列出所有工厂
-
-        Returns:
-            Dict[str, str]: 工厂名称到类型的映射
-        """
-        return {name: type(factory).__name__ for name, factory in self._factories.items()}
-
-    def has_factory(self, name: str) -> bool:
-        """检查是否存在工厂
-
-        Args:
-            name: 工厂名称
-
-        Returns:
-            bool: 是否存在
-        """
-        return name in self._factories
-
-
 class SingletonFactory(BaseFactory[T]):
     """单例工厂类
 

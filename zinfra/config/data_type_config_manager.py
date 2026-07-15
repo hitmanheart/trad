@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from threading import RLock
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
 
 
 _DATA_TYPE_CONFIG_MANAGER_LOCK = RLock()
+_data_type_config_manager_provider: Callable[[], DataTypeConfigManager] | None = None
 
 
 class DataTypeMapping:
@@ -260,12 +262,17 @@ def resolve_data_type_config_manager(
 ) -> DataTypeConfigManager:
     """通过容器解析数据类型配置管理器。
 
-    默认使用主容器；传入容器仅供组合根在其显式拥有的容器中注册兼容别名。
+    传入容器时在其显式所有权下解析；无容器时仅委托组合根 provider。
     """
     if container is None:
-        from zinfra.di.bootstrap import get_container
-
-        container = get_container()
+        with _DATA_TYPE_CONFIG_MANAGER_LOCK:
+            provider = _data_type_config_manager_provider
+        if provider is not None:
+            return provider()
+        raise RuntimeError(
+            "DataTypeConfigManager 尚未由组合根配置；请先调用 "
+            "bootstrap_app_services.register_di_lifecycle_services()"
+        )
 
     resolved = container.try_resolve(DataTypeConfigManager)
     if isinstance(resolved, DataTypeConfigManager):
@@ -296,6 +303,22 @@ def get_data_type_config_manager() -> DataTypeConfigManager:
         数据类型配置管理器实例
     """
     return resolve_data_type_config_manager()
+
+
+def configure_data_type_config_manager(
+    provider: Callable[[], DataTypeConfigManager],
+) -> None:
+    """Configure the compatibility facade from the sole composition root."""
+    global _data_type_config_manager_provider
+    with _DATA_TYPE_CONFIG_MANAGER_LOCK:
+        _data_type_config_manager_provider = provider
+
+
+def clear_configured_data_type_config_manager_for_tests() -> None:
+    """Clear the configured provider for isolation tests only."""
+    global _data_type_config_manager_provider
+    with _DATA_TYPE_CONFIG_MANAGER_LOCK:
+        _data_type_config_manager_provider = None
 
 
 def get_catalog_string(data_type: DataType) -> str | None:

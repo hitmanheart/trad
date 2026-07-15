@@ -14,7 +14,6 @@ from tools.run_rl_periodic_scratch_challenger import (
     _build_selection_artifact_preflight_payload,
     _resolve_algo_overrides_input,
     _resolve_compare_baseline_by_trader,
-    _resolve_completed_same_day_evidence_baseline_by_trader,
     _resolve_continue_overrides_from_run_id_by_trader,
     _resolve_effective_as_of_date,
     _resolve_explicit_compare_baseline_by_trader,
@@ -481,7 +480,7 @@ def test_resolve_effective_as_of_date_falls_back_to_receipt_snapshot(monkeypatch
     assert out == "2026-06-17"
 
 
-def test_build_compare_baseline_mismatch_payload_blocks_old_registry_baseline() -> None:
+def test_build_compare_baseline_mismatch_payload_allows_old_registry_model_identity() -> None:
     out = _build_compare_baseline_mismatch_payload(
         as_of_date="2026-06-17",
         traders=["stable", "trend"],
@@ -490,85 +489,7 @@ def test_build_compare_baseline_mismatch_payload_blocks_old_registry_baseline() 
         compare_baseline_source_by_trader={"stable": "registry", "trend": "registry"},
     )
 
-    assert isinstance(out, dict)
-    assert out["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
-    assert out["current_as_of_date"] == "2026-06-17"
-    mismatches = out["mismatches"]
-    assert isinstance(mismatches, list)
-    assert mismatches == [
-        {
-            "trader_type": "stable",
-            "compare_baseline_run_id": "rl_stable_old",
-            "compare_baseline_as_of_date": "2026-05-31",
-            "current_as_of_date": "2026-06-17",
-            "compare_baseline_source": "registry",
-        }
-    ]
-
-
-def test_resolve_completed_same_day_evidence_baseline_by_trader_prefers_latest_completed_match(
-    tmp_path: Path,
-    monkeypatch,
-) -> None:
-    repo_root = tmp_path / "repo"
-    old_run_dir = repo_root / "runtime_data" / "training_runs" / "rl_trend_same_day_old"
-    new_run_dir = repo_root / "runtime_data" / "training_runs" / "rl_trend_same_day_new"
-    old_run_dir.mkdir(parents=True, exist_ok=True)
-    new_run_dir.mkdir(parents=True, exist_ok=True)
-    (old_run_dir / "manifest.json").write_text(
-        json.dumps(
-            {
-                "run_id": "rl_trend_same_day_old",
-                "trader_type": "trend",
-                "as_of_date": "2026-06-26",
-                "status": "completed",
-                "finished_at_utc": "2026-06-30T05:00:00Z",
-                "metadata": {
-                    "request_purpose": "trend_same_day_current_formal_baseline_evidence",
-                },
-                "stages": {"artifact": {"artifact_id": "artifact_old"}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    (new_run_dir / "manifest.json").write_text(
-        json.dumps(
-            {
-                "run_id": "rl_trend_same_day_new",
-                "trader_type": "trend",
-                "as_of_date": "2026-06-26",
-                "status": "completed",
-                "finished_at_utc": "2026-06-30T06:00:00Z",
-                "metadata": {
-                    "request_purpose": "trend_same_day_current_formal_baseline_evidence",
-                },
-                "stages": {"artifact": {"artifact_id": "artifact_new"}},
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(repo_root)
-
-    run_id_map, manifest_path_map, artifact_id_map, as_of_date_map, source_map = (
-        _resolve_completed_same_day_evidence_baseline_by_trader(
-            traders=["trend"],
-            as_of_date="2026-06-26",
-        )
-    )
-
-    assert run_id_map == {"trend": "rl_trend_same_day_new"}
-    assert manifest_path_map == {
-        "trend": "/app/runtime_data/training_runs/rl_trend_same_day_new/manifest.json"
-    }
-    assert artifact_id_map == {"trend": "artifact_new"}
-    assert as_of_date_map == {"trend": "2026-06-26"}
-    assert source_map == {"trend": "auto_same_day_evidence_run"}
+    assert out is None
 
 
 def test_build_compare_baseline_completion_payload_blocks_running_explicit_baseline(tmp_path: Path, monkeypatch) -> None:
@@ -1313,7 +1234,7 @@ def test_main_real_run_generates_summary_and_handoff_when_final_batch_is_reporte
     assert last_payload["post_run_finalize"]["handoff_stdout"] == "ok"
 
 
-def test_main_blocks_when_registry_baseline_as_of_date_mismatches(tmp_path: Path, monkeypatch) -> None:
+def test_main_keeps_registry_incumbent_when_its_training_date_is_older(tmp_path: Path, monkeypatch) -> None:
     repo_root = tmp_path / "repo"
     tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
     base_schedule_path = repo_root / "config" / "training_schedule.json"
@@ -1357,17 +1278,20 @@ def test_main_blocks_when_registry_baseline_as_of_date_mismatches(tmp_path: Path
             "stable",
             "--as-of-date",
             "2026-06-17",
+            "--dry-run",
         ],
     )
 
     rc = m.main()
 
-    assert rc == 2
+    assert rc == 0
     report_files = list(tmp_root.glob("*.json"))
     assert report_files
     payload = json.loads(report_files[0].read_text(encoding="utf-8"))
-    assert payload["reason"] == "compare_baseline_as_of_date_mismatch_preflight"
-    assert payload["current_as_of_date"] == "2026-06-17"
+    schedule_path = repo_root / payload["generated_schedule_path"]
+    schedule = json.loads(schedule_path.read_text(encoding="utf-8"))
+    assert schedule["stable"]["compare_baseline_run_id"] == "rl_stable_old"
+    assert schedule["stable"]["compare_baseline_source"] == "registry"
 
 
 def test_main_blocks_when_explicit_same_day_baseline_run_id_mapping_is_passed(tmp_path: Path, monkeypatch) -> None:
@@ -1448,7 +1372,7 @@ def test_main_blocks_when_explicit_same_day_baseline_run_id_mapping_is_passed(tm
     report_files = list(tmp_root.glob("*.json"))
     assert report_files
     payload = json.loads(report_files[0].read_text(encoding="utf-8"))
-    assert payload["reason"] == "explicit_compare_baseline_forbidden_for_periodic_scratch_challenger"
+    assert payload["reason"] == "periodic_scratch_challenger_requires_registry_incumbent_baseline"
     assert payload["explicit_compare_baseline_run_id_by_trader"] == "stable=rl_stable_same_day"
 
 
@@ -1505,10 +1429,10 @@ def test_main_blocks_when_explicit_same_day_baseline_run_is_not_completed(tmp_pa
     report_files = list(tmp_root.glob("*.json"))
     assert report_files
     payload = json.loads(report_files[0].read_text(encoding="utf-8"))
-    assert payload["reason"] == "explicit_compare_baseline_forbidden_for_periodic_scratch_challenger"
+    assert payload["reason"] == "periodic_scratch_challenger_requires_registry_incumbent_baseline"
 
 
-def test_main_allows_completed_same_day_evidence_baseline_run_id_mapping(tmp_path: Path, monkeypatch) -> None:
+def test_main_blocks_completed_same_day_evidence_baseline_run_id_mapping(tmp_path: Path, monkeypatch) -> None:
     repo_root = tmp_path / "repo"
     tmp_root = repo_root / "runtime_data" / "tmp" / "rl_periodic_scratch_challenger"
     base_schedule_path = repo_root / "config" / "training_schedule.json"
@@ -1560,10 +1484,14 @@ def test_main_allows_completed_same_day_evidence_baseline_run_id_mapping(tmp_pat
 
     rc = m.main()
 
-    assert rc == 0
+    assert rc == 2
+    report_files = list(tmp_root.glob("*.json"))
+    assert report_files
+    payload = json.loads(report_files[0].read_text(encoding="utf-8"))
+    assert payload["reason"] == "periodic_scratch_challenger_requires_registry_incumbent_baseline"
 
 
-def test_main_auto_uses_completed_same_day_evidence_when_registry_baseline_is_stale(
+def test_main_keeps_registry_incumbent_when_same_day_evidence_run_exists(
     tmp_path: Path,
     monkeypatch,
 ) -> None:
@@ -1647,6 +1575,6 @@ def test_main_auto_uses_completed_same_day_evidence_when_registry_baseline_is_st
     schedule_path = repo_root / payload["generated_schedule_path"]
     schedule = json.loads(schedule_path.read_text(encoding="utf-8"))
     trend_node = schedule["trend"]
-    assert trend_node["compare_baseline_run_id"] == "rl_trend_same_day_ready"
-    assert trend_node["compare_baseline_as_of_date"] == "2026-06-26"
-    assert trend_node["compare_baseline_source"] == "auto_same_day_evidence_run"
+    assert trend_node["compare_baseline_run_id"] == "rl_trend_old"
+    assert trend_node["compare_baseline_as_of_date"] == "2026-06-17"
+    assert trend_node["compare_baseline_source"] == "registry"

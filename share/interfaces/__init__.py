@@ -20,7 +20,7 @@ from .i_market_env_judge import IMarketEnvJudge, IMarketEnvJudgeFactory
 from .i_model_artifact_store import IModelArtifactStore, ModelArtifactMetadata
 from .i_model_evaluator import IModelEvaluator
 from .i_news_feature_provider import INewsFeatureProvider
-from .i_service_factory import IServiceRegistry, IUnifiedServiceFactory
+from .i_service_factory import IServiceRegistry
 from .i_unified_data_validation_service import IUnifiedDataValidationService
 from .i_validation_cache_manager import (
     CacheScope,
@@ -59,7 +59,6 @@ __all__ = [
     "IModelEvaluator",
     "INewsFeatureProvider",
     "IServiceRegistry",
-    "IUnifiedServiceFactory",
     "IUnifiedDataValidationService",
     "CacheScope",
     "ValidationStatus",

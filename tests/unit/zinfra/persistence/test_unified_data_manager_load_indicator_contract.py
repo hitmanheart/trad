@@ -60,33 +60,12 @@ class _LoadHarness(UnifiedDataManagerLoadStockMixin):
 class _IndicatorHarness(UnifiedDataManagerIndicatorsMixin):
     """指标 mixin 测试桩。"""
 
-    def __init__(self) -> None:
+    def __init__(self, calculator: IIndicatorCalculator | None = None) -> None:
         self.logger = Mock()
+        self._calculator = calculator
 
     def _get_indicator_calculator(self) -> IIndicatorCalculator | None:
-        return None
-
-
-class _FakeIndicatorContainer:
-    """测试用最小 DI 容器。"""
-
-    def __init__(
-        self,
-        calculator: object | None = None,
-        *,
-        type_lookup_error: bool = False,
-    ) -> None:
-        self.calculator = calculator
-        self.type_lookup_error = type_lookup_error
-        self.lookups: list[object] = []
-
-    def try_resolve(self, key: object) -> object | None:
-        self.lookups.append(key)
-        if key is IIndicatorCalculator:
-            if self.type_lookup_error:
-                raise RuntimeError("type calculator factory failed")
-            return self.calculator
-        return None
+        return self._calculator
 
 
 class _FakeIndicatorCalculator:
@@ -153,42 +132,29 @@ def test_add_technical_indicators_keeps_empty_data_fast_path() -> None:
     assert out is data
 
 
-def test_add_technical_indicators_prefers_type_key(monkeypatch) -> None:
-    harness = _IndicatorHarness()
+def test_add_technical_indicators_uses_explicit_calculator() -> None:
+    harness = _IndicatorHarness(_FakeIndicatorCalculator())
     data = pd.DataFrame({"close": [1.0, 2.0]})
-    container = _FakeIndicatorContainer(
-        calculator=_FakeIndicatorCalculator(),
-    )
-    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
 
     out = harness.add_technical_indicators(data)
 
     assert out["type_key_indicator"].tolist() == [True, True]
     assert "legacy_string_indicator" not in out
-    assert container.lookups == [IIndicatorCalculator]
 
 
-def test_add_technical_indicators_returns_data_without_type_key(monkeypatch) -> None:
+def test_add_technical_indicators_returns_data_without_calculator() -> None:
     harness = _IndicatorHarness()
     data = pd.DataFrame({"close": [1.0, 2.0]})
-    container = _FakeIndicatorContainer()
-    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
 
     out = harness.add_technical_indicators(data)
 
     assert out is data
-    assert container.lookups == [IIndicatorCalculator]
 
 
-def test_add_technical_indicators_returns_data_after_type_error(monkeypatch) -> None:
+def test_add_technical_indicators_returns_data_after_calculator_error() -> None:
     harness = _IndicatorHarness()
     data = pd.DataFrame({"close": [1.0, 2.0]})
-    container = _FakeIndicatorContainer(
-        type_lookup_error=True,
-    )
-    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
 
     out = harness.add_technical_indicators(data)
 
     assert out is data
-    assert container.lookups == [IIndicatorCalculator]

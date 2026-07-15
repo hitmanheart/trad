@@ -8,8 +8,8 @@ from typing import Any
 
 import streamlit as st
 
+from zinfra.di.container import Container
 from zinfra.logging.log_config import configure_logging, get_logger
-from zservices.services.background_service_manager import resolve_background_service_manager
 from zui.page_factory import page_factory
 
 configure_logging()
@@ -36,20 +36,19 @@ _WEB_SERVICE_INIT_STATE: dict[str, Any] = {
 }
 
 
-def get_unified_queue_processor() -> object | None:
-    """获取已注册的统一队列处理器；保持 Web 初始化可测试注入。"""
-    from zservices.events import resolve_unified_queue_processor
-
-    return resolve_unified_queue_processor()
-
-
-def initialize_web_di_container() -> object:
+def initialize_web_di_container() -> Container:
     """初始化 Web UI 所需 DI 容器，走 ServiceBootstrap 正式路径。"""
     from zinfra.di.bootstrap import get_container
     from zinfra.di.service_bootstrap import ServiceBootstrap
 
     container = get_container()
     ServiceBootstrap(container).register_all_services()
+    from zservices.services.background_service_manager import BackgroundServiceManager
+    from zui.services.background_service_operations import configure_service_manager
+    from zui.services.shared_resources import configure_di_container
+
+    configure_di_container(lambda: container)
+    configure_service_manager(lambda: container.resolve(BackgroundServiceManager))
     return container
 
 
@@ -105,7 +104,7 @@ def initialize_services() -> bool:
 
         # 初始化 DI/跨层服务注册（让 Web UI 可用正式 zservices 能力）
         try:
-            initialize_web_di_container()
+            container = initialize_web_di_container()
             _update_web_service_init_state(di_initialized=True)
         except RECOVERABLE_WEB_INIT_EXCEPTIONS as e:
             logger.error("DI 初始化/跨层注册失败: %s", e, exc_info=True)
@@ -118,13 +117,15 @@ def initialize_services() -> bool:
             """异步启动后台服务"""
             try:
                 # 启动事件系统
-                processor = get_unified_queue_processor()
+                from zservices.events.unified_queue_processor import UnifiedQueueProcessor
+                from zservices.services.background_service_manager import BackgroundServiceManager
+
+                processor = container.try_resolve(UnifiedQueueProcessor)
                 if processor and not processor.is_running():
                     processor.start()
                     logger.info("统一事件处理器已启动")
 
-                # 获取服务管理器实例
-                service_manager = resolve_background_service_manager()
+                service_manager = container.resolve(BackgroundServiceManager)
 
                 # 启动所有自动启动的服务
                 service_manager.start_all_auto_services()

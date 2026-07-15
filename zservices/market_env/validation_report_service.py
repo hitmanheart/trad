@@ -33,6 +33,225 @@ from zservices.market_env.validation_archived_low_volatility_reviews import (
     write_low_volatility_shadow_candidate_research_artifact,
 )
 
+# Internal report capabilities remain explicit imports.  The service below is the
+# only stable facade; these names are retained for its existing implementation.
+from zservices.market_env.validation_report_utils import (
+    _utc_now_iso,
+    _safe_write_json,
+    _load_json,
+    _safe_float,
+    _normalize_env_label,
+    _parse_probability_distribution_for_label,
+    _normalize_trend_sign,
+    _load_pointer_payload,
+    _load_market_breadth_daily_snapshot,
+    _load_sector_env_validation_snapshot,
+    _load_facts_frame,
+    _load_index_daily_frame,
+    _normalize_candidate_semantic_label,
+    _mean_if_present,
+    _median_if_present,
+    _short_run_context_mask,
+    _build_turn_overlap_mask,
+    _detect_actual_turn_dates,
+    _summarize_future_by_label,
+    _parse_probability_distribution,
+    _mean_metric,
+    _normalize_boundary_pair_text,
+    _shadow_candidate_rows_to_frame,
+    _metrics_by_candidate_id,
+)
+from zservices.market_env.validation_report_semantic import (
+    _build_semantic_proxy,
+    _build_semantic_mismatch_fact_profile,
+    _build_label_quality_candidate_review,
+    _build_transition_axis_weak_label_review,
+    _build_trend_axis_semantic_mismatch_window_review,
+    _build_probability_top1_label_semantic_boundary_candidate_review,
+    _build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_review,
+)
+from zservices.market_env.validation_report_low_volatility import (
+    _json_float_list,
+    _append_json_float,
+    _mean_json_float_list,
+    _low_volatility_proxy_remap_candidate,
+    _low_volatility_boundary_expression_candidate,
+    _low_volatility_bucket_taxonomy_class,
+    _build_low_volatility_bucket_taxonomy_review,
+    _build_low_volatility_boundary_confidence_review,
+    _build_low_volatility_mapping_review,
+    _build_low_volatility_trend_down_neutral_boundary_review,
+    _build_low_volatility_boundary_feature_expression_review,
+    _build_low_volatility_trend_label_boundary_repair_plan_review,
+    _build_low_volatility_downtrend_boundary_shadow_replay_review,
+    _build_low_volatility_downtrend_annual_reversal_rootcause_review,
+    _build_multi_index_low_volatility_boundary_confidence_review,
+    _build_low_volatility_taxonomy_consensus_review,
+    _build_low_volatility_label_governance_review,
+    _build_low_volatility_rebuild_candidate_spec_review,
+    _build_low_volatility_shadow_candidate_daily_rows_review,
+    _build_low_volatility_shadow_candidate_history_validation_review,
+)
+from zservices.market_env.validation_report_probability_confidence import (
+    _bool_at,
+    _float_at,
+    _probability_top1_label,
+    _serialize_probability_distribution,
+    _apply_boundary_confidence_calibration_proxy,
+    _build_low_confidence_high_position_detail,
+    _build_low_confidence_neutral_boundary_detail,
+    _merge_low_confidence_high_position_detail,
+    _merge_low_confidence_neutral_boundary_detail,
+    _probability_distribution_column,
+    _mean_probability_distribution,
+    _probability_distribution_summary,
+    _build_recent_probability_state_read,
+    _build_confidence_summary,
+    _build_confidence_calibration,
+    _build_confidence_bucket_rows,
+    _build_confidence_traceability_review,
+    _summarize_probability_shape_rows,
+    _top_probability_boundary_rows,
+    _build_flat_probability_label_boundary_review,
+    _axis_probability_distribution_rows,
+    _axis_probability_margin_summary,
+    _build_axis_probability_combination_review,
+    _build_axis_probability_formal_migration_precheck,
+    _build_probability_distribution_shape_review,
+    _build_confidence_system_review,
+    _build_multi_index_confidence_system_review,
+)
+from zservices.market_env.validation_report_probability_confidence_review_helpers import (
+    _build_confidence_stability_axis_funnel_review,
+    _build_confidence_stability_axis_repair_strategy_review,
+    _build_confidence_probability_trace_precheck_review,
+    _build_confidence_probability_flatness_calibration_review,
+)
+from zservices.market_env.validation_report_probability_confidence_migration_helpers import (
+    _build_recent_probability_state_no_write_evaluation_review,
+    _build_market_env_input_probability_consistency_review,
+    _build_market_env_axis_probability_contract_design_review,
+    _probability_observation_shape,
+    _build_market_env_probability_observation_candidate_rows_review,
+    _build_market_env_probability_vs_label_offline_ablation_design_review,
+    _build_market_env_probability_vs_label_offline_ablation_readout_review,
+    _build_rl_observation_probability_schema_precheck,
+    _build_rl_observation_probability_candidate_feature_row,
+    _build_rl_observation_probability_vs_legacy_offline_ablation_design_review,
+    _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review,
+    _build_probability_market_unification_migration_audit_review,
+)
+from zservices.market_env.validation_report_probability_boundary_helpers import (
+    _series_value,
+    _series_bool,
+    _date_text,
+    _first_probability_columns,
+    _probability_boundary_rows_for_frame,
+    _build_probability_flatness_confidence_small_repair_candidate,
+)
+from zservices.market_env.validation_report_multi_index_axis import (
+    _default_validation_config,
+    _json_int,
+    _dict_list_or_empty,
+    _float_list_bucket,
+    _int_list_bucket,
+    _mean_json_metric,
+    _current_run_length,
+    _latest_value,
+    _days_since_latest,
+    _build_symbol_report_for_boundary_candidate,
+    _apply_downward_boundary_split_proxy,
+    _narrow_downward_boundary_split_rows,
+    _frame_numeric_mean,
+    write_market_env_boundary_candidate_pointer_artifact,
+    _build_market_state_axis_window_stability,
+    _build_market_state_axis_review,
+    _build_multi_index_divergence,
+    _build_multi_index_weak_supervision_label_review,
+    _build_multi_index_label_candidate_paired_review,
+    _build_multi_index_transition_axis_review,
+    _build_trend_axis_top_mismatch_window_sample_review,
+    _build_market_env_four_axis_boundary_candidate_review,
+    _boundary_fact_profile,
+    _downtrend_boundary_shadow_candidate_id,
+    _direction_axis_label_from_probability_row,
+    _build_direction_axis_kline_proxy,
+    _direction_axis_future_match_series,
+    _direction_axis_match_rate,
+    _summarize_direction_axis_read,
+    _build_direction_axis_shadow_candidate_review,
+    _build_confidence_improvement_feasibility_review,
+    _boundary_shadow_rows_to_frame,
+    _summarize_boundary_shadow_frame,
+)
+from zservices.market_env.validation_report_multi_index_axis_location_helpers import (
+    _numeric_dropna,
+    _safe_float_values,
+    _string_list,
+    _metric_gap,
+    _axis_priority_level,
+    _axis_readiness_from_gap,
+    _location_axis_bucket,
+    _summarize_location_axis_bucket_frame,
+    _location_axis_target_vs_rest_row,
+    _build_location_axis_stability_read,
+    _build_location_axis_standalone_validation_review,
+    _build_market_env_axis_accuracy_priority_review,
+)
+from zservices.market_env.validation_report_multi_index_axis_review_helpers import (
+    _build_market_env_five_axis_acceptance_review,
+    _build_four_weak_axis_evaluation_method_review,
+    _build_market_env_trend_transition_mainline_review,
+)
+from zservices.market_env.validation_report_multi_index_axis_contract_helpers import (
+    _build_axis_observation_candidate_spec_review,
+    _build_location_axis_rl_observation_contract_precheck_review,
+    _build_transition_axis_miss_false_positive_profile_review,
+)
+from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
+    _build_market_env_four_axis_repair_focus_review,
+    _four_axis_boundary_candidate_profile,
+    _build_four_axis_candidate_rule_row,
+    _build_minimal_four_axis_candidate_rule_draft,
+    _four_axis_boundary_row_key,
+    _four_axis_minimal_rule_matches,
+    _build_minimal_four_axis_candidate_shadow_replay_review,
+    _build_boundary_exclusion_or_split_review,
+)
+from zservices.market_env.validation_report_multi_index_axis_consensus_helpers import (
+    _build_axis_driver_breakdown,
+    _build_neutral_boundary_fact_classification,
+    _build_medium_volatility_neutral_boundary_detail,
+    _merge_neutral_boundary_fact_classifications,
+    _merge_medium_volatility_neutral_boundary_detail,
+    _axis_driver_row_by_axis,
+    _build_multi_window_axis_driver_summary,
+    _build_multi_index_axis_consensus_review,
+)
+from zservices.market_env.validation_report_market_env_core import (
+    _as_dict,
+    _as_list,
+    _current_env_label_series,
+    _detect_candidate_label_turn_dates,
+    _evaluate_turn_points,
+    _compute_run_lengths,
+    _summarize_run_lengths,
+    _compute_flip_rate,
+    _trailing_majority_smooth,
+    _is_trend_turn_risk,
+    _numeric_abs_change_exceeds,
+    _is_60d_position_switch_risk,
+    _turn_guard_mask,
+    _turn_guarded_trailing_majority_smooth,
+    _summarize_low_confidence,
+    _summarize_label_candidate,
+    _build_weak_label_turn_miss_rootcause_review,
+    _build_market_env_label_candidate_paired_review,
+    _build_market_env_model_label_repair_design_review,
+    _build_market_env_shadow_training_spec_review,
+    _build_market_env_shadow_run_preflight_readiness,
+)
+
 if TYPE_CHECKING:
     from zservices.market_env.validation_report_low_volatility import (
         _build_low_volatility_boundary_feature_expression_review,
@@ -223,70 +442,6 @@ class ValidationConfig:
     recommendation_turn_capture_floor: float = 0.45
     recommendation_divergence_floor: float = 0.35
 
-
-
-from types import FunctionType
-
-from zservices.market_env import (
-    validation_report_low_volatility as _validation_report_low_volatility,
-    validation_report_market_env_core as _validation_report_market_env_core,
-    validation_report_multi_index_axis as _validation_report_multi_index_axis,
-    validation_report_multi_index_axis_boundary_helpers as _validation_report_multi_index_axis_boundary_helpers,
-    validation_report_multi_index_axis_consensus_helpers as _validation_report_multi_index_axis_consensus_helpers,
-    validation_report_multi_index_axis_contract_helpers as _validation_report_multi_index_axis_contract_helpers,
-    validation_report_multi_index_axis_location_helpers as _validation_report_multi_index_axis_location_helpers,
-    validation_report_multi_index_axis_review_helpers as _validation_report_multi_index_axis_review_helpers,
-    validation_report_probability_boundary_helpers as _validation_report_probability_boundary_helpers,
-    validation_report_probability_confidence as _validation_report_probability_confidence,
-    validation_report_probability_confidence_migration_helpers as _validation_report_probability_confidence_migration_helpers,
-    validation_report_probability_confidence_review_helpers as _validation_report_probability_confidence_review_helpers,
-    validation_report_semantic as _validation_report_semantic,
-    validation_report_utils as _validation_report_utils,
-)
-
-
-class _ServiceExportModule(Protocol):
-    SERVICE_EXPORT_NAMES: tuple[str, ...]
-
-
-def _bind_service_export(function: FunctionType) -> FunctionType:
-    rebound = FunctionType(
-        function.__code__,
-        globals(),
-        function.__name__,
-        function.__defaults__,
-        function.__closure__,
-    )
-    rebound.__kwdefaults__ = function.__kwdefaults__
-    rebound.__annotations__ = dict(function.__annotations__)
-    rebound.__doc__ = function.__doc__
-    rebound.__module__ = __name__
-    return rebound
-
-
-def _install_service_exports(*modules: _ServiceExportModule) -> None:
-    for module in modules:
-        for name in module.SERVICE_EXPORT_NAMES:
-            value = getattr(module, name)
-            globals()[name] = _bind_service_export(value) if isinstance(value, FunctionType) else value
-
-
-_install_service_exports(
-    _validation_report_utils,
-    _validation_report_semantic,
-    _validation_report_low_volatility,
-    _validation_report_probability_confidence,
-    _validation_report_probability_confidence_review_helpers,
-    _validation_report_probability_confidence_migration_helpers,
-    _validation_report_probability_boundary_helpers,
-    _validation_report_multi_index_axis,
-    _validation_report_multi_index_axis_location_helpers,
-    _validation_report_multi_index_axis_review_helpers,
-    _validation_report_multi_index_axis_contract_helpers,
-    _validation_report_multi_index_axis_boundary_helpers,
-    _validation_report_multi_index_axis_consensus_helpers,
-    _validation_report_market_env_core,
-)
 
 
 JsonDict = dict[str, object]

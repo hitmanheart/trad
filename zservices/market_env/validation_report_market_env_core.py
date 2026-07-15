@@ -1260,28 +1260,3 @@ def _build_market_env_shadow_run_preflight_readiness(
 
 
 
-SERVICE_EXPORT_NAMES: tuple[str, ...] = (
-    "_as_dict",
-    "_as_list",
-    "_current_env_label_series",
-    "_detect_candidate_label_turn_dates",
-    "_evaluate_turn_points",
-    "_build_turning_delta",
-    "_compute_run_lengths",
-    "_summarize_run_lengths",
-    "_compute_flip_rate",
-    "_trailing_majority_smooth",
-    "_is_trend_turn_risk",
-    "_numeric_abs_change_exceeds",
-    "_is_60d_position_switch_risk",
-    "_turn_guard_mask",
-    "_turn_guarded_trailing_majority_smooth",
-    "_summarize_low_confidence",
-    "_summarize_label_candidate",
-    "_candidate_metric_delta",
-    "_build_weak_label_turn_miss_rootcause_review",
-    "_build_market_env_label_candidate_paired_review",
-    "_build_market_env_model_label_repair_design_review",
-    "_build_market_env_shadow_training_spec_review",
-    "_build_market_env_shadow_run_preflight_readiness",
-)

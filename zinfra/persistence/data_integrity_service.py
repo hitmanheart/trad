@@ -8,7 +8,7 @@
 """
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from types import ModuleType
 
@@ -51,7 +51,7 @@ class DataIntegrityService:
     def __init__(
         self,
         config_manager: object | None = None,
-        gap_analysis_provider: object | None = None,
+        gap_analysis_provider: Callable[[], object | None] | None = None,
     ) -> None:
         self.config_manager = config_manager
         self.gap_analysis_service = None
@@ -69,15 +69,11 @@ class DataIntegrityService:
         """工具方法"""
         if self.gap_analysis_service is None:
             try:
-                # 使用类型契约解析 GapAnalysisService，避免字符串 DI key 继续扩散。
-                from share.interfaces import IGapAnalysisService
-                from zinfra.di import get_container
-
-                container = get_container()
-                self.gap_analysis_service = container.try_resolve(IGapAnalysisService)
+                provider = self._gap_analysis_provider
+                self.gap_analysis_service = provider() if provider is not None else None
                 if self.gap_analysis_service is not None:
-                    logger.debug("Successfully resolved IGapAnalysisService")
-            except (ImportError, RuntimeError, LookupError, TypeError, AttributeError) as e:
+                    logger.debug("GapAnalysisService supplied by explicit provider")
+            except (RuntimeError, LookupError, TypeError, AttributeError) as e:
                 logger.warning("GapAnalysisService not available: %s", e)
                 self.gap_analysis_service = None
         return self.gap_analysis_service

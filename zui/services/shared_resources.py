@@ -14,6 +14,8 @@ R_co = TypeVar("R_co", covariant=True)
 class _ContainerLike(Protocol):
     def get(self, key: str) -> object: ...
 
+    def try_resolve(self, key: object) -> object | None: ...
+
 
 class _CacheDecorator(Protocol):
     def __call__(
@@ -50,18 +52,32 @@ def _noop_cache_decorator(
 
 
 cache_resource = cast(_CacheDecorator, _cache_resource or _noop_cache_decorator)
+_di_container_provider: Callable[[], _ContainerLike] | None = None
+
+
+def configure_di_container(provider: Callable[[], _ContainerLike]) -> None:
+    """Configure the UI container provider from the Web composition entrypoint."""
+    global _di_container_provider
+    _di_container_provider = provider
+
+
+def clear_configured_di_container_for_tests() -> None:
+    """Clear the UI container provider for test isolation only."""
+    global _di_container_provider
+    _di_container_provider = None
 
 
 def _get_container() -> _ContainerLike:
-    return cast(_ContainerLike, get_di_container())
+    return get_di_container()
 
 
 @cache_resource(show_spinner=False)
-def get_di_container() -> object:
-    """Return the shared DI container instance."""
-    from zinfra.di import get_container
-
-    return get_container()
+def get_di_container() -> _ContainerLike:
+    """Return the container configured by the Web composition entrypoint."""
+    provider = _di_container_provider
+    if provider is None:
+        raise RuntimeError("Web UI DI 尚未初始化")
+    return provider()
 
 
 @cache_resource(show_spinner=False)

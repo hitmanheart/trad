@@ -13,6 +13,9 @@
 - 版本化服务：调用方必须显式提供版本或路径，使用 provider/factory 创建 transient 实例；不得污染默认 singleton 的模型、配置或缓存。
 - 技术对象工厂：`BaseFactory` / `SingletonFactory` 只管理技术对象，不成为业务服务的第二生命周期 SSOT。
 - `ServiceGovernanceFactory` 只管理已登记的治理 adapter/registry；不得扩展为通用应用服务定位器。
+- 治理 factory 的创建入口仅可在其自身内部组合已登记 adapter；生产调用方不得调用 `create_service()`、`get_service_instance()` 或任一 `create_*_adapter()`。默认应用服务仍只能由组合根注册到主 DI 后取得。
+- `SingletonFactory` 子类不得直接构造或缓存交易、数据写入、训练、模型、门禁等应用服务。展示 factory 的 `VisualizationService` 是唯一受控例外，且只能服务 UI 展示；数据加载器按数据源键选择技术 client，不得演化为通用服务注册表。
+- 退役迁移：`IUnifiedServiceFactory` 与 `FactoryRegistry` 不再作为公开接口或全局注册机制保留。应用服务迁移到主 DI 或精确 Protocol；治理编排通过构造参数接收 `ServiceGovernanceFactory`；技术对象由所属 factory 显式注入。不得以新的通用 factory 替代已退役接口。
 
 ## 禁止与例外
 
@@ -43,6 +46,17 @@
 - DI 护栏必须拒绝新增领域 locator、模块内自注册和未分类长生命周期构造；存量减少时更新清单而非维持历史计数。
 - 直接服务构造护栏以 `(相对路径, 构造名)` 为基线主键，并单独记录每个主键的生命周期类别；分类总数只用于读板，不得允许“删除一个旧构造、在另一路径新增一个构造”相互抵消。
 - 每个受控例外至少记录类别、责任边界、生产消费者、迁移批次和退出条件；短生命周期 provider 的版本/路径输入必须可从调用点追踪。
+
+## 工厂所有权盘点（2026-07-15）
+
+| 对象 | 当前生产入口 | 允许职责 | 禁止扩张与退出条件 |
+| --- | --- | --- | --- |
+| `ServiceGovernanceFactory` | 组合根以 singleton 注册；系统总览只读取得其状态 | 已登记治理 adapter 的审计、健康检查和关停 | 不得被业务调用方用于创建/定位应用服务；`IUnifiedServiceFactory` 已退役，治理编排改为显式接收 concrete factory。 |
+| `BaseFactory` / `SingletonFactory` | 页面、可视化与数据加载局部 factory | 按页面/展示/数据源键创建或缓存技术对象 | 不得成为跨域应用服务注册表。`FactoryRegistry` 已退役；跨域生命周期需求只能由主 DI 管理。 |
+| `VisualizationServiceFactory` / `VisualizationManagerFactory` | 组合根注册的展示 factory | UI 展示对象的本地缓存 | 不得拥有交易、数据、训练、模型或门禁服务；UI 改为显式 factory 注入后可移除 compatibility facade。 |
+| `DataLoaderFactory` | 持久化层的显式注入优先，遗留 getter 兜底 | 按数据源键选择技术 loader client | 不得供领域服务定位；只有出现跨入口实例不一致、凭证轮换或资源关停需求时，才评估迁入 DI。 |
+
+盘点验证由 `tests/unit/test_di_discipline_guard.py` 的 AST 基线执行：新增治理 factory 生产调用或 `SingletonFactory` 子类中的服务直构造，必须先更新本表的责任边界、生产消费者和退出条件；不得仅扩大测试 allowlist。
 - 当前批次的直接构造分类只用于迁移排序，不得以名称模式替代真实生命周期判断。
 
 ## 剩余直接构造盘点
@@ -65,7 +79,9 @@
 - Catalog/Integrity adapter 生命周期（P10）：组合根创建 `CatalogService` 与 `DataIntegrityService` 并显式传给对应 zservices adapter；adapter 不得在构造时自行创建底层服务。两个 adapter 仍随各自 container key 使用 singleton scope，且不改变目录扫描、完整性检查、错误降级或报告字段。Catalog 底层导入不可用时组合根保留现有 `None` 注册降级；本批不扫描目录、不执行完整性检查。回滚只恢复组合根到 adapter 的构造参数接线。
 - UI shared-resource 生命周期（P11）：`zui.services.shared_resources` 的 Catalog、Gap 与默认下载服务只能从 DI container 或对应 compatibility facade 取得，不得因 UI cache miss 新建第二实例。`CatalogUIDataService` 继续是 `streamlit` cache 内的展示读模型，显式接收 Catalog 服务且不主动扫描目录。未完成组合根初始化时应明确失败；本批不渲染 UI、不执行下载或目录扫描。回滚只恢复 UI provider 接线。
 - `ZServicesRegistration` shim：`zservices/bootstrap/service_registration.py` 仅保留旧 import surface，直接委托组合根，不能再包含注册或 factory。当前正式 bootstrap 已直接调用组合根；退出条件是 local-import inventory 与生产引用均不再使用该类。验证：Docker/app `tests/unit/test_di_string_key_governance.py`、`tests/unit/zservices/test_evolution_monitor_di_registration.py` 与 `lint-imports`。
-- P12a locator 收敛：`StockSelector`、`MarketStateProvider` 与 `DataLoaderImpl` 不得自行解析 Container。正式 scheduler 选股显式传入既有 `market_env_judge`；Team Gate compare 与未注入的兼容入口保持 `None -> neutral/no_data`，不得隐式回填默认模型。`DataLoaderImpl` 未注入 cache manager 时保持无缓存降级，不得自行注册或解析。`zapi/endpoints/evolution.py` 位于 API application composition 边界且只解析由 `zapi.main` 注册的 adapter，作为唯一受控 entrypoint locator 保留；回滚仅恢复各构造参数的旧 fallback，不修改交易、数据或模型产物。
+- P12a locator 收敛：`StockSelector`、`MarketStateProvider` 与 `DataLoaderImpl` 不得自行解析 Container。正式 scheduler 选股显式传入既有 `market_env_judge`；Team Gate compare 与未注入的兼容入口保持 `None -> neutral/no_data`，不得隐式回填默认模型。`DataLoaderImpl` 未注入 cache manager 时保持无缓存降级，不得自行注册或解析。`zapi/endpoints/evolution.py` 的 DB adapter provider 在 `zapi.main` 调用注册函数时配置；endpoint 只消费该 provider，未配置时明确返回 500。回滚仅恢复 API provider 接线，不修改交易、数据或模型产物。
+- P13 运行时 locator 收敛：`BackgroundServiceManager` 与 `UnifiedQueueProcessor` 的唯一应用所有者是组合根。组合根只登记 lazy singleton；Web UI 在完成 bootstrap 后显式解析并传入启动逻辑。两个 zservices 模块中的兼容 resolver 只允许优先返回显式参数、owner 属性或组合根已配置 provider，禁止自行读取容器、注册或构造。Web UI 的后台服务只读 facade 由 `web_ui.initialize_web_di()` 显式配置，不再调用 zservices resolver；队列处理器由组合根以独立 `EventQueue` 创建，只有 Web UI 启动 worker，scheduler 不启动该 worker。退出条件是外部兼容 import surface 停用；回滚仅撤销这两个 provider/facade 接线，不影响 scheduler request、数据文件、模型或交易产物。
+- P14 基础设施依赖收敛：`UnifiedDataManager` 的指标计算器与 `DataIntegrityService` 的 Gap 分析器必须由组合根在构造时提供。缺失注入时保留当前 `None -> 返回原始数据/无 Gap 分析` 的降级语义，但不得在运行时访问容器。`UnifiedDataManagerFactory` 由组合根注册为 singleton，兼容 facade 只读取已配置 provider，未 bootstrap 必须明确失败，禁止自行注册或覆盖默认 factory；其 owner 是组合根，正式消费者为 `UnifiedDataManager`、股票池与 Team Gate compare，退出条件是这些消费者均改为构造参数注入。`web_performance.di_lifecycle` 同样只使用组合根配置的 container provider；动态 key 的注册仍是展示/性能技术对象兼容机制，不得扩张为业务服务注册表，退出条件是各 getter 接收显式技术对象 factory。目录为 `zinfra` 不构成 locator 合法理由。
 
 ## 当前 AST 生命周期台账（2026-07-14）
 
@@ -131,9 +147,10 @@
 
 ## 初始基线与护栏
 
-- `tests/unit/test_di_discipline_guard.py` 是生产代码 DI AST 基线：记录 23 个含 `get_container()` 的路径及其调用次数，并将直接 `XxxService()` 构造按组合根、factory、展示适配、短生命周期候选、长生命周期候选分类。
-- 基线不等于违规清单。`pending_injection` 是必须迁移的业务 locator；`container_internal`、`composition_root`、`factory_compat` 与 `runtime_compat` 是受控存量例外。
+- `tests/unit/test_di_discipline_guard.py` 是生产代码 DI AST 基线：只允许 5 个路径、6 次 `get_container()` 调用，范围仅为 `bootstrap_app_services.py`、`web_ui.py`、`zapi/main.py` 三个组合入口和 `zinfra/di` 的两个容器内部实现。
+- 基线不等于业务依赖注入完成证明；任何 UI、zservices、zcore、普通 zinfra 模块新增 container locator 均为违规。compatibility facade 只能读取组合入口配置的 provider。
 - 任何新增路径、调用次数或直接服务构造分类变化，必须同步本契约的理由、owner 与退出条件；不得以更新测试常量替代生命周期分析。
+- `runtime_compat` 只能是迁移状态，不能以层目录、延迟导入或现有测试通过作为长期豁免理由。每个条目必须在本节或对应生命周期条目中有 owner、消费者、降级语义、回滚面与可执行退出批次。
 - 当前重点迁移对象：`ServiceGovernanceBase`、`MarketEnvJudgeService` 的默认/版本化构造边界，以及 `ServiceGovernanceFactory` 的治理 registry 边界。
 
 ## 当前治理顺序
