@@ -13,7 +13,9 @@ from typing import Protocol
 import numpy as np
 import pandas as pd
 
-from zservices.market_env.validation_report_market_env_core import _current_env_label_series
+from zservices.market_env.validation_report_market_env_core import (
+    _current_env_label_series,
+)
 from zservices.market_env.validation_report_probability_confidence_review_helpers import (
     build_low_confidence_high_position_detail as _build_low_confidence_high_position_detail_impl,
     build_low_confidence_neutral_boundary_detail as _build_low_confidence_neutral_boundary_detail_impl,
@@ -21,6 +23,7 @@ from zservices.market_env.validation_report_probability_confidence_review_helper
 from zservices.market_env.validation_report_utils import (
     _build_turn_overlap_mask,
     _distribution,
+    _mean_probability_distribution,
     _normalize_env_label,
     _parse_probability_distribution,
     _parse_probability_distribution_for_label,
@@ -269,25 +272,6 @@ def _probability_distribution_column(frame: pd.DataFrame) -> str | None:
     return None
 
 
-def _mean_probability_distribution(frame: pd.DataFrame) -> dict[str, float] | None:
-    column = _probability_distribution_column(frame)
-    if column is None or frame.empty:
-        return None
-    sums: dict[str, float] = {}
-    count = 0
-    for value in frame[column].tolist():
-        distribution = _parse_probability_distribution_for_label(value)
-        if not distribution:
-            continue
-        count += 1
-        for label, probability in distribution.items():
-            normalized_label = _normalize_env_label(label)
-            sums[normalized_label] = float(sums.get(normalized_label, 0.0) + float(probability))
-    if count <= 0:
-        return None
-    return {label: float(value / count) for label, value in sums.items()}
-
-
 def _probability_distribution_summary(distribution: dict[str, float] | None) -> JsonDict:
     if not distribution:
         return {
@@ -404,38 +388,6 @@ def _build_recent_probability_state_read(
             "position_sizing_signal",
             "team_gate_or_position_sizing_signal",
         ],
-    }
-
-
-def _summarize_low_confidence(
-    frame: pd.DataFrame,
-    *,
-    actual_turn_dates: list[pd.Timestamp],
-    config: _ValidationConfigLike,
-) -> JsonDict:
-    conf = pd.to_numeric(frame["market_env_confidence"], errors="coerce")
-    mask = conf < float(config.low_confidence_threshold)
-    count = int(mask.sum())
-    sample_size = int(conf.notna().sum())
-    labels = _current_env_label_series(frame)
-    mismatch_mask = labels != frame["semantic_proxy_environment"]
-    turn_overlap_mask = _build_turn_overlap_mask(
-        frame,
-        actual_turn_dates=actual_turn_dates,
-        config=config,
-    )
-    turn_overlap = int((mask & turn_overlap_mask).sum()) if count > 0 else 0
-    harmful_mask = mask & mismatch_mask & ~turn_overlap_mask
-    harmful_count = int(harmful_mask.sum())
-    return {
-        "threshold": float(config.low_confidence_threshold),
-        "sample_count": count,
-        "rate": float(count / sample_size) if sample_size > 0 else None,
-        "proxy_mismatch_rate": float(mismatch_mask[mask].mean()) if count > 0 else None,
-        "turn_overlap_rate": float(turn_overlap / count) if count > 0 else None,
-        "harmful_count": harmful_count,
-        "harmful_rate": float(harmful_count / sample_size) if sample_size > 0 else None,
-        "harmful_share_within_low_confidence": float(harmful_count / count) if count > 0 else None,
     }
 
 

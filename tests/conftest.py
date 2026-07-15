@@ -293,7 +293,21 @@ def isolated_test_environment(request: pytest.FixtureRequest) -> Iterator[object
     state_manager = get_test_state_manager()
 
     with state_manager.isolate_test_environment(test_name) as context:
-        yield context
+        from zinfra.persistence.unified_data_manager_factory import (
+            UnifiedDataManagerFactory,
+            clear_configured_unified_data_manager_factory_for_tests,
+            configure_unified_data_manager_factory,
+        )
+
+        # Tests are a separate composition root: production must still fail fast
+        # when its provider has not been configured by bootstrap_app_services.
+        factory = UnifiedDataManagerFactory()
+        configure_unified_data_manager_factory(lambda: factory)
+        try:
+            yield context
+        finally:
+            UnifiedDataManagerFactory.clear_instances()
+            clear_configured_unified_data_manager_factory_for_tests()
 
 
 @pytest.fixture(scope="function")

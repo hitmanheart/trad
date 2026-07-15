@@ -101,7 +101,8 @@ def test_quality_governance_report_matches_current_mypy_gate_modes() -> None:
     assert "zservices/events/fingerprint_manager.py" in mypy["production_true_strict_files"]
     assert "zservices/events/unified_queue_processor.py" in mypy["production_true_strict_files"]
     assert "zservices/facade/service_registry_facade.py" in mypy["production_true_strict_files"]
-    assert "zservices/governance/service_base.py" in mypy["production_true_strict_files"]
+    assert "zcore/rules/governance/service_base.py" in mypy["production_true_strict_files"]
+    assert "zservices/governance/service_base.py" not in mypy["production_true_strict_files"]
     assert "zservices/governance/service_factory.py" in mypy["production_true_strict_files"]
     assert "zservices/interfaces/i_data_orchestrator.py" in mypy["production_true_strict_files"]
     assert "zservices/interfaces/i_unified_service_registry.py" in mypy["production_true_strict_files"]
@@ -480,10 +481,7 @@ def test_quality_governance_cli_prints_mypy_production_strict_command(capsys) ->
     assert gate.main(["--mypy-production-strict-command"]) == 0
 
     out = capsys.readouterr().out.strip()
-    assert out.startswith(
-        "env MYPYPATH=. mypy --config-file /dev/null --namespace-packages "
-        "--explicit-package-bases --strict ",
-    )
+    assert out.startswith("env MYPYPATH=. mypy --config-file mypy.ini --strict ")
     assert shlex.split(out)[:3] == ["env", "MYPYPATH=.", "mypy"]
     assert "share/interfaces/i_indicator_calculator.py" in out
     assert "share/interfaces/__init__.py" in out

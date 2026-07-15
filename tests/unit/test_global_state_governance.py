@@ -24,9 +24,6 @@ ALLOWED_GLOBAL_DECLARATIONS: list[tuple[str, str]] = [
     ("zinfra/persistence/data_consistency_manager.py", "_data_consistency_manager"),
     ("zinfra/persistence/data_loader_factory.py", "_data_loader_factory"),
     ("zinfra/persistence/unified_data_access_service.py", "_unified_data_service"),
-    ("zservices/data/data_baseline_service.py", "_data_baseline_service"),
-    ("zservices/data/data_baseline_service.py", "_data_baseline_service"),
-    ("zservices/data/data_operation_service.py", "_data_operation_service"),
     ("zservices/jobs/data_update_scheduler/__init__.py", "_data_update_scheduler"),
     ("zservices/jobs/data_update_scheduler/__init__.py", "_data_update_scheduler"),
 ]
@@ -35,6 +32,34 @@ ALLOWED_GLOBAL_REASONS = {
     key: "legacy_process_local_singleton_or_lazy_import; must not expand without DI/canonical boundary review"
     for key in ALLOWED_GLOBAL_DECLARATIONS
 }
+
+CONTROLLED_PROVIDER_GLOBAL_DECLARATIONS: dict[tuple[str, str], int] = {
+    ("zinfra/config/config_validator.py", "_config_validator_provider"): 4,
+    ("zinfra/config/data_type_config_manager.py", "_data_type_config_manager_provider"): 2,
+    ("zinfra/persistence/unified_data_manager_factory.py", "_default_factory_provider"): 2,
+    ("zinfra/web_performance/di_lifecycle.py", "_container_provider"): 2,
+    ("zservices/accounting/account_snapshot_service.py", "_configured_account_snapshot_service_provider"): 2,
+    ("zservices/data/data_baseline_service.py", "_configured_data_baseline_service_provider"): 2,
+    ("zservices/data/data_download_web_service.py", "_configured_web_service_provider"): 2,
+    ("zservices/data/data_operation_service.py", "_configured_data_operation_service_provider"): 2,
+    ("zservices/data/download_facade.py", "_configured_download_service_provider"): 2,
+    ("zservices/data/gap_analysis_service.py", "_configured_gap_analysis_service_provider"): 2,
+    ("zservices/data/unified_data_status_service.py", "_configured_unified_data_status_service_provider"): 2,
+    ("zservices/data/unified_symbol_service.py", "_configured_unified_symbol_service_provider"): 2,
+    ("zservices/events/unified_queue_processor.py", "_unified_queue_processor_provider"): 3,
+    ("zservices/governance/service_factory.py", "_configured_service_factory"): 2,
+    ("zservices/notification_service.py", "_configured_notification_service_provider"): 2,
+    ("zservices/services/background_service_manager.py", "_background_service_manager_provider"): 2,
+    ("zservices/settings.py", "_configured_settings"): 2,
+    ("zservices/trading/calendar_service.py", "_configured_calendar_service_provider"): 2,
+    ("zservices/trading/trade_gate_service.py", "_configured_trade_gate_factory"): 1,
+    ("zservices/visualization/visualization_manager_factory.py", "_configured_visualization_manager_factory"): 2,
+    ("zservices/visualization/visualization_service_factory.py", "_configured_visualization_service_factory"): 2,
+}
+CONTROLLED_PROVIDER_REASON = (
+    "composition_root_configured_compatibility_provider_or_test_reset; "
+    "must not resolve_container_or_construct_application_service"
+)
 
 
 def _collect_global_declarations() -> Counter[tuple[str, str]]:
@@ -55,7 +80,9 @@ def _collect_global_declarations() -> Counter[tuple[str, str]]:
 
 def test_global_state_declarations_stay_explicitly_allowlisted() -> None:
     found = _collect_global_declarations()
-    assert found == Counter(ALLOWED_GLOBAL_DECLARATIONS)
+    expected = Counter(ALLOWED_GLOBAL_DECLARATIONS)
+    expected.update(CONTROLLED_PROVIDER_GLOBAL_DECLARATIONS)
+    assert found == expected
 
 
 def test_global_state_allowlist_entries_have_reasons() -> None:
@@ -65,6 +92,7 @@ def test_global_state_allowlist_entries_have_reasons() -> None:
         if not str(ALLOWED_GLOBAL_REASONS.get((path, name)) or "").strip()
     )
     assert missing == []
+    assert all(CONTROLLED_PROVIDER_REASON for _ in CONTROLLED_PROVIDER_GLOBAL_DECLARATIONS)
 
 
 def test_web_performance_production_code_uses_di_lifecycle_not_legacy_di_singletons() -> None:

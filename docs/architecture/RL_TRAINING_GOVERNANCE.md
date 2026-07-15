@@ -216,9 +216,15 @@
     - 不是"主窗口还没落代码"
     - 而是继续做 `score_delta_min` 重标定、`recent_cliff_floor` 是否重接主门、以及补偿带第二轮增强
 
-- 推荐发布线：
-  - `candidate_total_score >= 60`
-  - 且 `candidate_total_score - incumbent_total_score >= 2`
+- 当前运行发布线：
+  - `candidate_total_score >= 56`
+  - 且 `candidate_total_score - incumbent_total_score` 达到对应 trader profile 的 `score_delta_min`
+
+- 同窗相对优势确认例外：
+  - 固定绝对分仍是单次 formal challenger 的默认发布线；它不应在同窗整体逆风时变成对“相对 incumbent 已显著更优”候选的绝对收益否决。
+  - 仅当当前 run 与一份先前 formal repeat 同属一个 `repeat_group_id`、种子不同、均未加载对方模型权重、复用同一候选池，并在同一 incumbent / `as_of_date` / recent fair25d 窗口上成对比较时，允许这两个已确认的相对优势结果共同覆盖绝对分不足。
+  - 两个 run 都必须使主指标 `rolling_20d_profitability_after_fee_p50` 与辅助 `25d total_return` 不低于同窗 incumbent，且继续通过既有证据、回撤、费用、成交和暴露保护；任一项缺失、退化或未确认时，仍按默认绝对分门保留 incumbent。
+  - 这不是第二条 promotion pipeline，也不引入 shadow / apply 开关；它是同一个 `model_gate` 内对已确认相对优势的单一裁决语义。
 
 - 正式裁决语义：
   - `promotion_decision.promoted = model_gate_passed`

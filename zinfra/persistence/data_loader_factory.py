@@ -1,6 +1,6 @@
 """数据加载器工厂类
 
-本模块提供统一的数据加载器管理和创建功能，遵循项目标准工厂模式。继承SingletonFactory基类，确保架构一致性和线程安全。
+本模块提供本地数据源 client 的选择、缓存和创建功能。
 """
 
 import logging
@@ -9,7 +9,6 @@ from threading import RLock
 from typing import Protocol, cast, runtime_checkable
 
 from zinfra.base import BaseDataLoader
-from zinfra.base.factory_base import SingletonFactory
 
 JsonDict = dict[str, object]
 
@@ -33,19 +32,18 @@ class DataLoaderFactoryLike(Protocol):
         ...
 
 
-class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
+class DataLoaderFactory:
     """数据加载器工厂类
 
-    继承SingletonFactory基类，提供统一的数据加载器创建和管理功能
-    - 标准化单例模式管理加载器实例
+    管理局部数据源 client，不参与应用服务生命周期。
     - 支持多种数据源的动态注册
-    - 统一的配置管理
     - 线程安全的实例创建
     """
 
     def __init__(self, config: Mapping[str, object] | None = None) -> None:
         """初始化工厂"""
-        super().__init__(self.__class__.__name__, config)
+        self._name = self.__class__.__name__
+        self._config: JsonDict = dict(config) if config is not None else {}
         self.logger = logging.getLogger(self.__class__.__name__)
         self._loaders: dict[str, BaseDataLoader] = {}
         self._loader_classes: dict[str, type[BaseDataLoader]] = {}
@@ -54,27 +52,6 @@ class DataLoaderFactory(SingletonFactory[BaseDataLoader]):
 
         # 注册默认的数据加载器类型
         self._register_default_loaders()
-
-    def _create_instance(self, **kwargs: object) -> BaseDataLoader:
-        """创建实例的抽象方法实现
-
-        这个方法是SingletonFactory要求的，但DataLoaderFactory使用不同的创建模式
-        通过get_loader方法创建具体的加载器实例
-
-        Args:
-            **kwargs: 创建参数
-
-        Returns:
-            BaseDataLoader实例
-
-        Raises:
-            NotImplementedError: 应该使用get_loader方法
-
-        """
-        raise NotImplementedError(
-            "DataLoaderFactory使用get_loader方法创建具体的加载器实例，"
-            "而不是通过_create_instance方法",
-        )
 
     def _register_default_loaders(self) -> None:
         """注册默认的数据加载器类型"""

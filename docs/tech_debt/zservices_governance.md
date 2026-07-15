@@ -82,7 +82,7 @@
 | market_env | `validation_report_low_volatility.py` | candidate | 无写盘的低波动报告构建器。 |
 | market_env | `validation_report_probability_confidence_migration_helpers.py` | candidate | 无写盘的候选迁移审计构建器。 |
 | market_env | `validation_report_semantic.py` | candidate | 无写盘的语义读板构建器。 |
-| market_env | `validation_report_service.py`、`validation_report_multi_index_axis.py` | candidate | 会写验证产物或临时指针，实施前先做完整影响面分析；前者已由 3,012 降至 2,597 行，保留 6 个语义差异 facade 覆盖定义。 |
+| market_env | `validation_report_service.py`、`validation_report_multi_index_axis.py` | candidate | 会写验证产物或临时指针，实施前先做完整影响面分析；前者当前 2,079 行，已改为显式依赖，保留 6 个有测试保护的语义差异 helper。 |
 | preflight | `formal_evidence_summary_layers.py`、`formal_evidence_summary_rl_migration.py` | candidate | 正式 evidence payload 的汇总与迁移语义。 |
 | data | `data_download_web_service.py` | candidate | Web adapter 连接下载行为与运行诊断；2361 行基线包含已授权的组合根 provider 收口与 `GapAnalysisService` 注入，移除模块内缓存单例和直接创建但不改变下载语义。 |
 | trading | `team_gate_long_window_compare_service.py` | candidate | offline compare 被 scheduler/evidence 链消费。 |
@@ -95,19 +95,19 @@
 
 超过 1,500 但不超过 2,000 行的登记项同样由同一 registry 管理：`market_env/validation_report_probability_confidence.py`、`preflight/rl_step_c_system_review_service.py`、`preflight/structure_intent_phase1a_probe_service.py`、`trading/max_position_size_offline_compare_service.py`、`trading/position_sizing_mode_offline_compare_service.py` 为 `candidate`；`accounting/account_snapshot_service.py`、`jobs/data_update_scheduler/scheduler_training_mixin_modules/scheduler_training_mixin_trading_plan_offline_eval.py`、`trading/production_aligned_replay_service.py`、`trading/trading_plan_generation_service.py`、`trading/trading_plan_generation_service_modules/*`、`training/lgbm_training_runtime_ranker_config.py`、`training/rl_training_runtime.py`、`training/rl_training_runtime_seat_env.py` 为 `frozen`。其中账户快照当前 1,513 行基线包含已授权的组合根 provider 收口；它生成账户 SSOT 并被正式计划消费，不得按行数拆分。具体基线行数、类别和状态以测试 registry 为准，更新时必须同步本节的治理理由。
 
-### 当前低风险批次：probability/confidence 低置信明细 helper
+### 已完成批次：probability/confidence 低置信明细 helper
 
 - 只扩展既有 `validation_report_probability_confidence_review_helpers.py`，迁入两个按指数构建低置信样本明细的 builder；它们只接收 DataFrame/Series 并返回 JSON-like readout，不读写路径、配置、模型或运行产物。跨指数合并函数留在原模块，避免同批改变两层调用组织。
-- `validation_report_probability_confidence.py` 保留同名薄包装和 `SERVICE_EXPORT_NAMES`，所以 `validation_report_service.py` 与 `validation_report_multi_index_axis_consensus_helpers.py` 的现有导入路径、参数、返回值与 payload 字段不变。
+- `validation_report_probability_confidence.py` 保留同名薄包装；当前由显式 import 维持 `validation_report_service.py` 与 `validation_report_multi_index_axis_consensus_helpers.py` 的既有参数、返回值和 payload 字段，不再依赖动态导出名单。
 - 本批不迁入概率校准、formal migration precheck、主汇总或任何写盘逻辑；若目标测试显示输出差异，立即恢复为原模块实现，不推进到消费者改线。
 
-### `validation_report_*` facade 遗留影子实现复核（2026-07-14）
+### `validation_report_*` facade 收口（2026-07-15）
 
-- 15 个 `validation_report_*` 文件合计 21,657 行，不是可按模板直接删除的重复代码。正式入口仍是 `validation_report_service.generate_market_env_validation_report`；诊断工具、周治理读板与训练的 formal/shadow no-write 对照均依赖其输出，latest/history 验证产物仍是既有 SSOT。
-- 复核更正：`_install_service_exports()` 在第 264 行执行，而同名 facade 定义位于其后。当前有 35 个模块-函数配对属于“facade 后定义覆盖已绑定导出”，并非导出覆盖 facade；动态 `FunctionType(..., globals())` 仍使删除后的执行全局空间存在隐式依赖，不能仅因函数体相同删除 facade 定义。
-- 收口预演将 35 个覆盖配对按“安装顺序最后生效的导出函数”逐一 AST 比对：19 个函数体完全一致，已在首批删除并由固定单指数事实 fixture 验证完整 no-write payload（排除 run_id、生成时间和 artifacts）、写盘 JSON、`__all__`、latest/history 路径等价；首批后留下 12 个同名但非等价定义。public facade、`ValidationConfig`、三个 artifact writer 与主编排继续保留。回滚范围仅限 `validation_report_service.py`。
-- 删除后的静态契约以 `TYPE_CHECKING` 显式导入补齐：它只让 Ruff/Mypy 看见实际导出来源，不参与运行时 import，运行时仍由既有 `_install_service_exports()` 提供同名函数。不得把这些类型导入扩展成第二套执行路径或消费者入口。
-- 第二批已删除 5 个仅有 `ValidationConfig`/Protocol 注解差异的定义：`_build_turn_overlap_mask`、`_detect_actual_turn_dates`、`_summarize_label_candidate`、`_turn_guard_mask`、`_turn_guarded_trailing_majority_smooth`；provider 模块自带全部运行时依赖，删除后仍与原始固定 fixture 等价。随后 `_evaluate_turn_points` 已由多命中、漏检与最近预测日期 fixture 证明与 provider 等价并收口。当前剩余 6 个语义差异定义：`_dict_or_empty`、`_list_or_empty`、`_build_turning_delta`、`_candidate_metric_delta`、`_candidate_metric_from_summary`、`_summarize_shadow_candidate_validation_window`；容器别名和缺列容错行为仍不同，继续冻结。
+- 15 个生产 `validation_report_*` 文件当前合计 20,397 个物理行。稳定入口仍是 `validation_report_service.generate_market_env_validation_report`；诊断工具、周治理读板与训练的 formal/shadow no-write 对照仍只消费既有 `market_env_validation_last.json` / history SSOT。
+- 已移除 `_install_service_exports()`、`FunctionType(..., globals())` 和 14 个 `SERVICE_EXPORT_NAMES` 清单。facade 改为显式导入实际运行依赖，不再存在运行时导出覆盖或第二条执行路径。
+- 已删除 10 个同时满足“完全同义、稳定入口不可达、无外部消费者”的 facade 旧副本，并将 6 组跨模块完全同义函数收敛为单一 canonical 实现。保留 `_dict_or_empty`、`_list_or_empty`、`_build_turning_delta`、`_candidate_metric_delta`、`_candidate_metric_from_summary`、`_summarize_shadow_candidate_validation_window` 六项语义差异定义：它们的容器别名或缺列容错不同，且有直接回归测试，不以去重为理由合并。
+- `validation_report_semantic._candidate_metric_delta()` 显式保留历史 payload 的 `semantic_agreement_delta` 字段，替代旧动态全局空间的隐式解析；不改变 `market_env_validation_v1`、`write=True/False`、latest/history 或 facts-only 边界。
+- 验证：Docker/app `ruff`、目标 `mypy` 与 validation-report 完整测试家族。回滚范围仅限报告族实现、对应护栏测试和本记录；不涉及数据、模型或交易产物。
 
 ### 杂项卫生项复核（2026-07-14）
 

@@ -1,6 +1,21 @@
-# 兼容配置 - 解决torch/scipy冲突
+# pytest/coverage 唯一正式配置入口。
+# 只统计正式 Python 包，避免 coverage 在会话退出阶段递归扫描备份、运行产物与历史快照目录。
 [run]
-source = .
+branch = true
+source =
+    aicommit
+    backtest
+    config
+    indicators
+    news
+    share
+    strategies
+    trad_data
+    zapi
+    zcore
+    zinfra
+    zservices
+    zui
 data_file = reports/coverage/.coverage
 parallel = true
 omit =

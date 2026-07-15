@@ -12,7 +12,6 @@ from unittest.mock import Mock
 
 import pandas as pd
 
-from share.interfaces import IIndicatorCalculator
 from zinfra.persistence.unified_data_manager_transform_mixin import (
     JsonDict,
     UnifiedDataManagerTransformMixin,
@@ -22,33 +21,15 @@ from zinfra.persistence.unified_data_manager_transform_mixin import (
 class _TransformHarness(UnifiedDataManagerTransformMixin):
     """最小转换测试桩。"""
 
-    def __init__(self) -> None:
+    def __init__(self, indicator_calculator: object | None = None) -> None:
         self.logger = Mock()
+        self._indicator_calculator = indicator_calculator
 
     def _get_default_config(self) -> JsonDict:
         return {"source": "unit"}
 
-
-class _FakeIndicatorContainer:
-    """测试用最小 DI 容器。"""
-
-    def __init__(
-        self,
-        calculator: object | None = None,
-        *,
-        type_lookup_error: bool = False,
-    ) -> None:
-        self.calculator = calculator
-        self.type_lookup_error = type_lookup_error
-        self.lookups: list[object] = []
-
-    def try_resolve(self, key: object) -> object | None:
-        self.lookups.append(key)
-        if key is IIndicatorCalculator:
-            if self.type_lookup_error:
-                raise RuntimeError("type calculator factory failed")
-            return self.calculator
-        return None
+    def _get_indicator_calculator(self) -> object | None:
+        return self._indicator_calculator
 
 
 class _FakeIndicatorCalculator:
@@ -99,45 +80,25 @@ def test_preprocess_data_keeps_none_passthrough() -> None:
     assert _TransformHarness().preprocess_data(None) is None
 
 
-def test_get_available_indicators_prefers_type_key(monkeypatch) -> None:
-    container = _FakeIndicatorContainer(
-        calculator=_FakeIndicatorCalculator(),
-    )
-    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
-
-    out = _TransformHarness().get_available_indicators()
+def test_get_available_indicators_prefers_injected_calculator() -> None:
+    out = _TransformHarness(_FakeIndicatorCalculator()).get_available_indicators()
 
     assert out == ["type_sma", "type_rsi"]
-    assert container.lookups == [IIndicatorCalculator]
 
 
-def test_get_available_indicators_returns_default_without_type_key(monkeypatch) -> None:
-    container = _FakeIndicatorContainer()
-    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
-
+def test_get_available_indicators_returns_default_without_injected_calculator() -> None:
     out = _TransformHarness().get_available_indicators()
 
     assert out == ["sma", "ema", "rsi", "macd", "bollinger_bands"]
-    assert container.lookups == [IIndicatorCalculator]
 
 
-def test_get_available_indicators_returns_default_for_empty_type_list(monkeypatch) -> None:
-    container = _FakeIndicatorContainer(calculator=_EmptyIndicatorCalculator())
-    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
-
-    out = _TransformHarness().get_available_indicators()
+def test_get_available_indicators_returns_default_for_empty_injected_list() -> None:
+    out = _TransformHarness(_EmptyIndicatorCalculator()).get_available_indicators()
 
     assert out == ["sma", "ema", "rsi", "macd", "bollinger_bands"]
-    assert container.lookups == [IIndicatorCalculator]
 
 
-def test_get_available_indicators_returns_default_after_type_error(monkeypatch) -> None:
-    container = _FakeIndicatorContainer(
-        type_lookup_error=True,
-    )
-    monkeypatch.setattr("zinfra.di.bootstrap.get_container", lambda: container)
-
-    out = _TransformHarness().get_available_indicators()
+def test_get_available_indicators_returns_default_for_unsupported_injected_object() -> None:
+    out = _TransformHarness(object()).get_available_indicators()
 
     assert out == ["sma", "ema", "rsi", "macd", "bollinger_bands"]
-    assert container.lookups == [IIndicatorCalculator]

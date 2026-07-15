@@ -20,6 +20,9 @@ class ServiceBootstrap:
 
     def register_all_services(self) -> None:
         """Register all core services to DI container."""
+        is_bootstrapped = getattr(self.container, "is_application_bootstrapped", None)
+        if callable(is_bootstrapped) and is_bootstrapped() is True:
+            return
         self._register_config_services()
         self._register_cache_services()
         self._register_data_services()
@@ -57,6 +60,9 @@ class ServiceBootstrap:
                 exc_info=True,
             )
             raise
+        mark_bootstrapped = getattr(self.container, "mark_application_bootstrapped", None)
+        if callable(mark_bootstrapped):
+            mark_bootstrapped()
 
     def register_migrated_services(self) -> None:
         """Register migrated services without running full bootstrap."""
@@ -66,24 +72,33 @@ class ServiceBootstrap:
         """Register configuration related services."""
         # 配置管理器
         from config.unified_config_v2 import _unified_config_manager
+        from share.interfaces.i_logger import ILogger
+        from zinfra.logging.log_config import LoggerService
 
-        self.container.register(
-            "IConfigManager",
-            lambda: _unified_config_manager,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
+        if not self.container.is_registered(ILogger):
+            self.container.register(
+                ILogger,
+                LoggerService,
+                scope=LifecycleScope.SINGLETON,
+            )
+
+        if not self.container.is_registered("IConfigManager"):
+            self.container.register(
+                "IConfigManager",
+                lambda: _unified_config_manager,
+                scope=LifecycleScope.SINGLETON,
+            )
 
         # 数据类型配置管理器（如果存在）
         try:
             from zinfra.config.data_type_config_manager import resolve_data_type_config_manager
 
-            self.container.register(
-                "IDataTypeConfigManager",
-                lambda: resolve_data_type_config_manager(container=self.container),
-                scope=LifecycleScope.SINGLETON,
-                allow_override=True,
-            )
+            if not self.container.is_registered("IDataTypeConfigManager"):
+                self.container.register(
+                    "IDataTypeConfigManager",
+                    lambda: resolve_data_type_config_manager(container=self.container),
+                    scope=LifecycleScope.SINGLETON,
+                )
         except ImportError:
             pass
 
@@ -106,96 +121,17 @@ class ServiceBootstrap:
                 max_size=1000,
             )
             # 注册缓存管理器
-            self.container.register(
-                "ICacheManager",
-                lambda: UnifiedCacheManager(default_strategy),
-                scope=LifecycleScope.SINGLETON,
-                allow_override=True,
-            )
+            if not self.container.is_registered("ICacheManager"):
+                self.container.register(
+                    "ICacheManager",
+                    lambda: UnifiedCacheManager(default_strategy),
+                    scope=LifecycleScope.SINGLETON,
+                )
         except ImportError:
             pass
 
     def _register_data_services(self) -> None:
-        """Register data related services."""
-        # 目录服务 - 占位符实现，实际注册由zservices层负责
-        self.container.register(
-            "ICatalogService",
-            lambda: None,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-
-        # 数据完整性服务 - 占位符实现，实际注册由zservices层负责
-        self.container.register(
-            "IDataIntegrityService",
-            lambda: None,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-
-        # 市场数据提供器 - 占位符实现，实际注册由zservices层负责
-        self.container.register(
-            "IMarketDataProvider",
-            lambda: None,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-
-        # 验证缓存管理器 - 占位符实现，实际注册由zservices层负责
-        self.container.register(
-            "IValidationCacheManager",
-            lambda: None,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-
-        # 指标计算器（如果存在）
-        try:
-            from zinfra.indicators.indicator_calculator import IndicatorCalculator
-
-            self.container.register(
-                "IIndicatorCalculator",
-                IndicatorCalculator,
-                scope=LifecycleScope.SINGLETON,
-            )
-        except ImportError:
-            pass
-
-        # 数据下载适配器（延迟导入，但不直接依赖zservices）
-        def create_data_download_adapter():
-            # 返回None，让具体的服务层来注册实现
-            return None
-
-        self.container.register(
-            "IDataDownloadAdapter",
-            create_data_download_adapter,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-
-        # 数据状态检查器（延迟导入，但不直接依赖zservices）
-        def create_data_status_checker():
-            # 返回None，让具体的服务层来注册实现
-            return None
-
-        self.container.register(
-            "IDataStatusChecker",
-            create_data_status_checker,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
-
-        # 回测服务（延迟导入，但不直接依赖zservices）
-        def create_backtest_service():
-            # 返回None，让具体的服务层来注册实现
-            return None
-
-        self.container.register(
-            "IBacktestService",
-            create_backtest_service,
-            scope=LifecycleScope.SINGLETON,
-            allow_override=True,
-        )
+        """Leave data-service ownership to explicit infrastructure or composition roots."""
 
     def _register_business_services(self) -> None:
         """Register business logic services."""
@@ -214,8 +150,6 @@ class ServiceBootstrap:
         try:
             from share.interfaces import (
                 IAuditService,
-                ICommandBus,
-                IIndicatorCalculator,
                 IModelArtifactStore,
                 IModelEvaluator,
                 INewsFeatureProvider,
@@ -224,53 +158,25 @@ class ServiceBootstrap:
             # 审计服务：zinfra 可提供默认实现（不依赖 zservices/share.di）
             from zinfra.base.audit import AuditService
 
-            self.container.register(
-                IAuditService,
-                lambda: AuditService(),
-                scope=LifecycleScope.SINGLETON,
-                allow_override=True,
-            )
+            if not self.container.is_registered(IAuditService):
+                self.container.register(
+                    IAuditService,
+                    lambda: AuditService(),
+                    scope=LifecycleScope.SINGLETON,
+                )
 
             # IGapAnalysisService 只能由跨层组合根注册真实 singleton；
             # 此处不得写入 None 占位符以免遮蔽应用服务生命周期。
 
-            # 注册指标计算器接口（占位符，由zservices层提供实现）
-            try:
-                # 若上游组合根已注册真实实现，则不覆盖，避免把可用实现误替换为 None。
-                is_registered = getattr(self.container, "is_registered", None)
-                already = False
-                if callable(is_registered):
-                    try:
-                        r = is_registered(IIndicatorCalculator)
-                        already = bool(r) if isinstance(r, bool) else False
-                    except (RuntimeError, TypeError, ValueError, AttributeError):
-                        already = False
-                if not already:
-                    self.container.register(
-                        IIndicatorCalculator,
-                        lambda: None,  # 占位符实现，由zservices层提供
-                        allow_override=False,
-                    )
-            except (RuntimeError, TypeError, ValueError, AttributeError):
-                # best-effort placeholder; do not block bootstrap
-                pass
-
-            # 注册命令总线接口（占位符，由zservices层提供实现）
-            self.container.register(
-                ICommandBus,
-                lambda: None,  # 占位符实现，由zservices层提供
-                allow_override=True,
-            )
-
             # 模型产物存储：zinfra 可提供实现（不依赖 zservices）
             from zinfra.persistence.model_artifact_store import ModelArtifactStore
 
-            self.container.register(
-                IModelArtifactStore,
-                lambda: ModelArtifactStore(),
-                scope=LifecycleScope.SINGLETON,
-                allow_override=True,
-            )
+            if not self.container.is_registered(IModelArtifactStore):
+                self.container.register(
+                    IModelArtifactStore,
+                    lambda: ModelArtifactStore(),
+                    scope=LifecycleScope.SINGLETON,
+                )
 
             # 训练域依赖的评估/新闻特征：zinfra 侧注册 fail-fast 占位符（避免静默降级）
             from zinfra.di.contract_placeholders import (
@@ -278,18 +184,18 @@ class ServiceBootstrap:
                 MissingNewsFeatureProvider,
             )
 
-            self.container.register(
-                IModelEvaluator,
-                lambda: MissingModelEvaluator(),
-                scope=LifecycleScope.SINGLETON,
-                allow_override=True,
-            )
-            self.container.register(
-                INewsFeatureProvider,
-                lambda: MissingNewsFeatureProvider(),
-                scope=LifecycleScope.SINGLETON,
-                allow_override=True,
-            )
+            if not self.container.is_registered(IModelEvaluator):
+                self.container.register(
+                    IModelEvaluator,
+                    lambda: MissingModelEvaluator(),
+                    scope=LifecycleScope.SINGLETON,
+                )
+            if not self.container.is_registered(INewsFeatureProvider):
+                self.container.register(
+                    INewsFeatureProvider,
+                    lambda: MissingNewsFeatureProvider(),
+                    scope=LifecycleScope.SINGLETON,
+                )
 
         except ImportError as e:
             # 如果Share层接口不可用，记录警告但不中断启动
@@ -299,63 +205,16 @@ class ServiceBootstrap:
             logger.warning("Share层接口导入失败，跳过迁移服务注册: %s", e)
 
     def _register_enhanced_training_services(self) -> None:
-        """注册增强训练相关服务"""
-        # 增强训练服务通过接口抽象注册，避免直接依赖zservices
-        self.container.register(
-            "IEnhancedTrainingService",
-            lambda: None,  # 占位符实现，由zservices层提供
-            allow_override=True,
-        )
+        """Enhanced-training services are registered by their explicit owner."""
 
     def _register_evolution_visualization_services(self) -> None:
-        """注册进化可视化相关服务"""
-        # 进化可视化服务通过接口抽象注册，避免直接依赖zservices
-        self.container.register(
-            "IEvolutionVisualizationService",
-            lambda: None,  # 占位符实现，由zservices层提供
-            allow_override=True,
-        )
+        """Evolution visualization services are registered by their explicit owner."""
 
     def _register_visualization_services(self) -> None:
-        """注册可视化相关服务"""
-        # 可视化服务通过接口抽象注册，避免直接依赖zservices
-        self.container.register(
-            "IVisualizationService",
-            lambda: None,  # 占位符实现，由zservices层提供
-            allow_override=True,
-        )
+        """Visualization services are registered by their explicit owner."""
 
     def _register_market_env_services(self) -> None:
-        """注册市场环境相关服务"""
-        # 市场环境服务通过接口抽象注册，避免直接依赖zservices
-        try:
-            from share.interfaces import IMarketEnvJudge, IMarketEnvJudgeFactory
-
-            # 注册市场环境判断器接口占位符，但不覆盖组合根已注册的真实实现。
-            is_registered = getattr(self.container, "is_registered", None)
-            already = False
-            if callable(is_registered):
-                try:
-                    already = bool(is_registered(IMarketEnvJudge))
-                except (RuntimeError, TypeError, ValueError, AttributeError):
-                    already = False
-            if not already:
-                self.container.register(
-                    IMarketEnvJudge,
-                    lambda: None,  # 占位符实现，由zservices层提供
-                    allow_override=False,
-                )
-
-            # 注册市场环境判断器工厂接口（占位符，由zservices层提供实现）
-            self.container.register(
-                IMarketEnvJudgeFactory,
-                lambda: None,  # 占位符实现，由zservices层提供
-                allow_override=True,
-            )
-
-        except ImportError:
-            # 如果接口不可用，跳过注册
-            pass
+        """MarketEnv services are registered by the cross-layer composition root."""
 
     def _register_system_services(self) -> None:
         """Register system services."""

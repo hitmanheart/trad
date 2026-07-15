@@ -40,13 +40,11 @@ def test_register_market_env_judge_bootstraps_container() -> None:
 def test_build_data_update_scheduler_injects_default_market_env_judge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import bootstrap_app_services
     from zinfra.di import bootstrap as di_bootstrap, service_bootstrap
     from zservices.jobs.data_update_scheduler import scheduler as scheduler_module
 
     market_env_judge = object()
     registrations: list[object] = []
-    lifecycle_registrations: list[object] = []
 
     class _ContainerStub:
         def resolve(self, interface: object) -> object:
@@ -62,17 +60,11 @@ def test_build_data_update_scheduler_injects_default_market_env_judge(
     config = object()
     monkeypatch.setattr(di_bootstrap, "get_container", lambda: container)
     monkeypatch.setattr(service_bootstrap, "bootstrap_services", registrations.append)
-    monkeypatch.setattr(
-        bootstrap_app_services,
-        "register_di_lifecycle_services",
-        lifecycle_registrations.append,
-    )
     monkeypatch.setattr(scheduler_module, "DataUpdateScheduler", _SchedulerStub)
 
     scheduler = build_data_update_scheduler(config=config)
 
     assert registrations == [container]
-    assert lifecycle_registrations == [container]
     assert isinstance(scheduler, _SchedulerStub)
     assert scheduler.config is config
     assert scheduler.market_env_judge is market_env_judge

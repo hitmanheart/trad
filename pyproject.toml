@@ -95,26 +95,6 @@ skip-string-normalization = true
 [tool.bandit]
 skips = ["B101"] # assert 使用先不阻断
 
-[tool.coverage.run]
-branch = true
-parallel = true
-source = ["."]
-omit = [
-  "tests/*",
-  "venv/*",
-  ".venv/*",
-  "build/*",
-  "dist/*",
-  "node_modules/*",
-  "migrations/*",
-]
-
-[tool.coverage.report]
-# Full-repo CI coverage gate is baseline no-regression in docs/quality/coverage_baseline.json.
-# Long-term critical-path targets are documented in docs/quality/quality_gates.md.
-show_missing = true
-skip_covered = false
-
 [tool.mutmut]
 paths_to_mutate = "trad_data/data_utils.py"
 runner = "pytest -q tests/unit/trad_data/test_data_utils_format_date.py"

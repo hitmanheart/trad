@@ -238,6 +238,10 @@ def _load_index_daily_frame(symbol: str) -> pd.DataFrame:
     return frame
 
 
+normalize_env_label = _normalize_env_label
+load_index_daily_frame = _load_index_daily_frame
+
+
 def _normalize_candidate_semantic_label(value: object) -> str:
     raw = str(value or "").strip().lower()
     if raw == "calm_neutral":

@@ -18,7 +18,6 @@ def test_no_datatypeenum_definition_in_download_interfaces() -> None:
     # Keep the guard narrowly scoped to download interface modules; other "DataTypeEnum"
     # identifiers may exist legitimately in the codebase (e.g. market data enums).
     paths = [
-        "zcore/interfaces/i_data_download_service.py",
         "zinfra/interfaces/i_data_download_service.py",
     ]
     for p in paths:

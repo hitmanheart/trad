@@ -11,27 +11,19 @@
 5. 配置统一分发
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import datetime
 from threading import Lock, RLock
-from typing import Protocol, TypedDict, TypeVar, cast
+from typing import TypedDict
 
-from config.unified_config_v2 import config_manager as unified_config_manager
 from share.types import ServiceHealthStatus
 from zcore.rules.governance.service_base import (
     JsonDict,
     ServiceGovernanceBase,
-    _AuditServiceLike,
 )
 from zinfra.base.audit import audit_logger, generate_trace_id
 from zinfra.logging import get_logger
-from zservices.governance.adapters.data_operation_service_adapter import DataOperationServiceAdapter
-from zservices.governance.adapters.data_orchestrator_adapter import DataOrchestratorAdapter
-from zservices.governance.adapters.unified_data_downloader_adapter import (
-    UnifiedDataDownloaderAdapter,
-)
 
-TService = TypeVar("TService", bound=ServiceGovernanceBase)
 SERVICE_GOVERNANCE_FACTORY_KEY = "zservices.governance.service_factory.ServiceGovernanceFactory"
 _SERVICE_FACTORY_LOCK = RLock()
 _configured_service_factory: "ServiceGovernanceFactory | None" = None
@@ -43,11 +35,6 @@ SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS = (
     KeyError,
     AttributeError,
 )
-
-
-class _ConfigManagerLike(Protocol):
-    def get_config(self, key: str, default: object | None = None) -> object:
-        """Return config mapping for a service key."""
 
 
 class ServiceHealthSummary(TypedDict):
@@ -209,16 +196,7 @@ class ServiceGovernanceFactory:
     负责创建、配置和管理符合治理标准的服务实例
     """
 
-    def __init__(
-        self,
-        config_manager: _ConfigManagerLike | None = None,
-        *,
-        audit_service: _AuditServiceLike | None = None,
-        data_operation_service_provider: Callable[[], object] | None = None,
-    ) -> None:
-        self.config_manager = config_manager or unified_config_manager
-        self._audit_service = audit_service
-        self._data_operation_service_provider = data_operation_service_provider
+    def __init__(self) -> None:
         self.registry = ServiceRegistry()
         self.logger = get_logger("ServiceGovernanceFactory")
         self._factory_trace_id = generate_trace_id()
@@ -229,84 +207,8 @@ class ServiceGovernanceFactory:
             event="factory_initialized",
             data={
                 "initialization_time": datetime.now().isoformat(),
-                "config_manager_type": type(self.config_manager).__name__,
             },
         )
-
-    def create_service(
-        self,
-        service_class: type[TService],
-        service_name: str,
-        service_config: Mapping[str, object] | None = None,
-        auto_register: bool = True,
-        **kwargs: object,
-    ) -> TService:
-        """创建服务实例
-
-        Args:
-            service_class: 服务类
-            service_name: 服务名称
-            service_config: 服务专用配置
-            auto_register: 是否自动注册到服务注册表
-            **kwargs: 服务构造参数
-        Returns:
-            服务实例
-
-        """
-        try:
-            # 合并配置
-            merged_config = self._merge_service_config(service_name, service_config)
-            service_constructor = cast(Callable[..., TService], service_class)
-
-            # 创建服务实例
-            if "audit_service" in kwargs:
-                service = service_constructor(
-                    service_name=service_name,
-                    config_manager=self.config_manager,
-                    **kwargs,
-                )
-            else:
-                service = service_constructor(
-                    service_name=service_name,
-                    config_manager=self.config_manager,
-                    audit_service=self._audit_service,
-                    **kwargs,
-                )
-
-            # 自动注册
-            if auto_register:
-                self.registry.register_service(service, merged_config)
-
-            # 审计服务创建
-            audit_logger.info(
-                stage="service_factory",
-                event="service_created",
-                data={
-                    "service_name": service_name,
-                    "service_class": service_class.__name__,
-                    "auto_registered": auto_register,
-                    "creation_time": datetime.now().isoformat(),
-                },
-            )
-
-            self.logger.info("服务 %s 创建成功", service_name)
-            return service
-
-        except SERVICE_FACTORY_GOVERNANCE_EXCEPTIONS as e:
-            # 审计创建失败
-            audit_logger.audit_exception(
-                exception=e,
-                stage="service_factory",
-                context={
-                    "operation": "create_service",
-                    "module": "ServiceGovernanceFactory",
-                    "service_name": service_name,
-                    "service_class": service_class.__name__,
-                },
-            )
-
-            self.logger.error("创建服务 %s 失败: %s", service_name, e)
-            raise
 
     def register_service(
         self,
@@ -334,36 +236,6 @@ class ServiceGovernanceFactory:
         """
         return self.registry.unregister_service(service_name)
 
-    def _merge_service_config(
-        self,
-        service_name: str,
-        service_config: Mapping[str, object] | None,
-    ) -> JsonDict:
-        """合并服务配置
-
-        Args:
-            service_name: 服务名称
-            service_config: 服务专用配置
-
-        Returns:
-            合并后的配置
-
-        """
-        # 从全局配置获取服务配置
-        raw_global_service_config = self.config_manager.get_config(f"services.{service_name}", {})
-
-        # 合并配置（服务专用配置优先）
-        merged_config: JsonDict = {}
-        global_service_config = (
-            dict(raw_global_service_config) if isinstance(raw_global_service_config, dict) else {}
-        )
-        merged_config.update(global_service_config)
-
-        if service_config:
-            merged_config.update(service_config)
-
-        return merged_config
-
     def get_service(self, service_name: str) -> ServiceGovernanceBase | None:
         """获取已注册的服务实例
 
@@ -375,25 +247,6 @@ class ServiceGovernanceFactory:
 
         """
         return self.registry.get_service(service_name)
-
-    def get_service_instance(
-        self,
-        service_class: type[TService],
-        service_name: str,
-        service_config: Mapping[str, object] | None = None,
-        **kwargs: object,
-    ) -> TService:
-        """获取或创建已登记的治理服务实例。"""
-        existing = self.get_service(service_name)
-        if existing is not None and isinstance(existing, service_class):
-            return existing
-        return self.create_service(
-            service_class=service_class,
-            service_name=service_name,
-            service_config=service_config,
-            auto_register=True,
-            **kwargs,
-        )
 
     def list_services(self) -> list[str]:
         """列出所有已注册的服务
@@ -445,81 +298,6 @@ class ServiceGovernanceFactory:
                 },
             )
             raise
-
-    def create_unified_data_downloader_adapter(
-        self,
-        service_name: str = "unified_data_downloader",
-        service_config: Mapping[str, object] | None = None,
-        auto_register: bool = True,
-    ) -> UnifiedDataDownloaderAdapter:
-        """创建统一数据下载器适配器
-        Args:
-            service_name: 服务名称
-            service_config: 服务配置
-            auto_register: 是否自动注册
-
-        Returns:
-            统一数据下载器适配器实例
-
-        """
-        return self.create_service(
-            service_class=UnifiedDataDownloaderAdapter,
-            service_name=service_name,
-            service_config=service_config,
-            auto_register=auto_register,
-        )
-
-    def create_data_operation_service_adapter(
-        self,
-        service_name: str = "data_operation_service",
-        service_config: Mapping[str, object] | None = None,
-        auto_register: bool = True,
-    ) -> DataOperationServiceAdapter:
-        """创建数据操作服务适配器
-        Args:
-            service_name: 服务名称
-            service_config: 服务配置
-            auto_register: 是否自动注册
-
-        Returns:
-            数据操作服务适配器实例
-
-        """
-        if self._data_operation_service_provider is None:
-            raise RuntimeError(
-                "DataOperationServiceAdapter 必须由组合根配置 IDataOperationService provider"
-            )
-
-        return self.create_service(
-            service_class=DataOperationServiceAdapter,
-            service_name=service_name,
-            service_config=service_config,
-            auto_register=auto_register,
-            service_provider=self._data_operation_service_provider,
-        )
-
-    def create_data_orchestrator_adapter(
-        self,
-        service_name: str = "data_orchestrator",
-        service_config: Mapping[str, object] | None = None,
-        auto_register: bool = True,
-    ) -> DataOrchestratorAdapter:
-        """创建数据编排器适配器
-        Args:
-            service_name: 服务名称
-            service_config: 服务配置
-            auto_register: 是否自动注册
-
-        Returns:
-            数据编排器适配器实例
-
-        """
-        return self.create_service(
-            service_class=DataOrchestratorAdapter,
-            service_name=service_name,
-            service_config=service_config,
-            auto_register=auto_register,
-        )
 
     def shutdown(self) -> None:
         """关闭工厂和所有服务"""

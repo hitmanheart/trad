@@ -1334,9 +1334,9 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
                         "profit_factor": 1.8,
                         "sharpe_ratio": 1.2,
                         "final_value": 112000.0,
-                        "fees_total": 120.0,
                         "trade_count": 7,
                     },
+                    "execution_diagnostics": {"cost": {"fees_total": 120.0}},
                     "rolling_20d_profitability_after_fee_p50": 0.10,
                 },
             }
@@ -1363,6 +1363,11 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
     assert summary["status"] == "ready"
     assert summary["profitability_after_fee"] == 0.12
     assert summary["rolling_20d_profitability_after_fee_p50"] == 0.10
+    assert summary["turnover_cost_ratio"] == pytest.approx(120.0 / 112000.0)
+    assert (
+        summary["turnover_cost_ratio_source"]
+        == "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value"
+    )
 
 
 def test_formal_current_compare_summary_can_drive_promote_decision() -> None:
@@ -1382,7 +1387,7 @@ def test_formal_current_compare_summary_can_drive_promote_decision() -> None:
         "positive_day_rate_mean": 0.5833333333333334,
         "trade_win_rate_mean": 0.5833333333333334,
         "turnover_cost_ratio": 0.0,
-        "turnover_cost_ratio_source": "offline_eval.candidate.metrics.fees_total/final_value",
+        "turnover_cost_ratio_source": "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value",
         "rolling_20d_profitability_after_fee_p50": 0.1036183367233956,
         "rolling_20d_profitability_after_fee_source": "offline_eval.candidate.rolling_20d_profitability_after_fee_p50",
         "recent_horizon_window_days": 25,
@@ -1454,7 +1459,7 @@ def test_formal_current_compare_summary_can_drive_promote_decision() -> None:
             "positive_day_rate_mean": 0.5,
             "trade_win_rate_mean": 0.5,
             "turnover_cost_ratio": 0.0,
-            "turnover_cost_ratio_source": "offline_eval.candidate.metrics.fees_total/final_value",
+            "turnover_cost_ratio_source": "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value",
             "rolling_20d_profitability_after_fee_p50": 0.07732089552153454,
             "rolling_20d_profitability_after_fee_source": "offline_eval.candidate.rolling_20d_profitability_after_fee_p50",
             "recent_horizon_window_days": 25,

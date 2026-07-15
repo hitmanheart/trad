@@ -352,6 +352,55 @@ def test_singleton_factories_do_not_gain_service_construction() -> None:
     )
 
 
+def _class_method_names(root: Path, relative_path: str, class_name: str) -> set[str]:
+    tree = ast.parse((root / relative_path).read_text(encoding="utf-8"), filename=relative_path)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            return {
+                item.name
+                for item in node.body
+                if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef)
+            }
+    raise AssertionError(f"missing class: {relative_path}:{class_name}")
+
+
+def test_factory_and_registry_retirement_contracts_do_not_regress() -> None:
+    root = Path(__file__).resolve().parents[2]
+    governance_methods = _class_method_names(
+        root, "zservices/governance/service_factory.py", "ServiceGovernanceFactory"
+    )
+    registry_methods = _class_method_names(
+        root, "zservices/facade/service_registry_facade.py", "ServiceRegistryFacade"
+    )
+
+    assert governance_methods.isdisjoint(_GOVERNANCE_FACTORY_ENTRY_METHODS)
+    assert registry_methods.isdisjoint({"get_service", "get_service_by_type"})
+
+    registration_tree = ast.parse(
+        (root / "zservices/interfaces/i_unified_service_registry.py").read_text(encoding="utf-8")
+    )
+    registration_fields = {
+        item.target.id
+        for node in ast.walk(registration_tree)
+        if isinstance(node, ast.ClassDef) and node.name == "ServiceRegistration"
+        for item in node.body
+        if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)
+    }
+    assert "service_instance" not in registration_fields
+
+    loader_tree = ast.parse(
+        (root / "zinfra/persistence/data_loader_factory.py").read_text(encoding="utf-8")
+    )
+    loader_bases = {
+        base.id
+        for node in ast.walk(loader_tree)
+        if isinstance(node, ast.ClassDef) and node.name == "DataLoaderFactory"
+        for base in node.bases
+        if isinstance(base, ast.Name)
+    }
+    assert "SingletonFactory" not in loader_bases
+
+
 def test_lifecycle_compatibility_facades_do_not_reintroduce_container_access() -> None:
     root = Path(__file__).resolve().parents[2]
     facade_paths = (

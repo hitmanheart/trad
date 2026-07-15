@@ -38,9 +38,8 @@ class TestUnifiedServiceRegistry:
         service_type: ServiceType = ServiceType.DATA_SERVICE,
         *,
         name: str | None = None,
-        instance: object | None = None,
         state: ServiceLifecycleState = ServiceLifecycleState.UNKNOWN,
-    ) -> ServiceRegistration[object]:
+    ) -> ServiceRegistration:
         metadata = ServiceMetadata(
             service_id=service_id,
             service_type=service_type,
@@ -51,7 +50,6 @@ class TestUnifiedServiceRegistry:
         )
         return ServiceRegistration(
             metadata=metadata,
-            service_instance=instance if instance is not None else Mock(),
             state=state,
         )
 
@@ -59,7 +57,6 @@ class TestUnifiedServiceRegistry:
         """Registering a service should succeed and set state to READY."""
         registration = self._make_registration(
             "test_service",
-            instance=self.test_service,
             state=ServiceLifecycleState.INITIALIZING,
         )
 
@@ -71,8 +68,8 @@ class TestUnifiedServiceRegistry:
 
     def test_register_service_duplicate_overwrites(self):
         """Current implementation overwrites duplicates (warns, but does not raise)."""
-        reg1 = self._make_registration("dup", instance=Mock(name="svc1"))
-        reg2 = self._make_registration("dup", instance=Mock(name="svc2"))
+        reg1 = self._make_registration("dup")
+        reg2 = self._make_registration("dup")
 
         assert self.registry.register_service(reg1) is True
         assert self.registry.register_service(reg2) is True
@@ -82,7 +79,7 @@ class TestUnifiedServiceRegistry:
         """get_service returns stored registration or None."""
         assert self.registry.get_service("missing") is None
 
-        reg = self._make_registration("s1", instance=self.test_service)
+        reg = self._make_registration("s1")
         self.registry.register_service(reg)
         assert self.registry.get_service("s1") is reg
 
@@ -103,7 +100,7 @@ class TestUnifiedServiceRegistry:
 
     def test_unregister_service_success(self):
         """unregister_service removes a registered service and returns True."""
-        reg = self._make_registration("test_service", instance=self.test_service)
+        reg = self._make_registration("test_service")
         self.registry.register_service(reg)
 
         assert self.registry.unregister_service("test_service") is True
@@ -117,7 +114,6 @@ class TestUnifiedServiceRegistry:
         """update_service_state updates the stored state."""
         reg = self._make_registration(
             "test_service",
-            instance=self.test_service,
             state=ServiceLifecycleState.INITIALIZING,
         )
         self.registry.register_service(reg)
@@ -140,17 +136,17 @@ class TestUnifiedServiceRegistry:
 
     def test_health_check_default_and_custom_checker(self):
         """health_check uses default state check or a registered custom checker."""
-        reg = self._make_registration("s1", instance=self.test_service)
+        reg = self._make_registration("s1")
         self.registry.register_service(reg)
 
         # Default: READY is considered healthy
         assert self.registry.health_check("s1") is True
 
         # Custom checker overrides default
-        self.registry.register_health_checker("s1", lambda _: False)
+        self.registry.register_health_checker("s1", lambda: False)
         assert self.registry.health_check("s1") is False
 
-        def raising_checker(_: object) -> bool:
+        def raising_checker() -> bool:
             raise RuntimeError("boom")
 
         self.registry.register_health_checker("s1", raising_checker)
@@ -196,7 +192,7 @@ class TestUnifiedServiceRegistry:
         self.registry.register_service(self._make_registration("a", ServiceType.DATA_SERVICE))
         self.registry.register_service(self._make_registration("b", ServiceType.DATA_SERVICE))
         self.registry.register_service(self._make_registration("c", ServiceType.UI_SERVICE))
-        self.registry.register_health_checker("a", lambda _: True)
+        self.registry.register_health_checker("a", lambda: True)
 
         stats = self.registry.get_stats()
         assert stats["registry_name"] == "default"

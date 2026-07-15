@@ -1,9 +1,60 @@
 from __future__ import annotations
 
+import pytest
+
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     compute_effective_generation_config_for_day,
 )
+from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_effective_limits import (
+    risk_blocks_all_order_building,
+    risk_trade_permissions,
+)
+
+
+@pytest.mark.parametrize(
+    ("risk_hard_limits", "expected_permissions", "expected_blocks_all_orders"),
+    [
+        pytest.param(
+            None,
+            {"allow_new_buy": True, "allow_reduce_sell": True, "allow_hold": True, "permission_mode": "normal"},
+            False,
+            id="missing_limits_defaults_to_normal",
+        ),
+        pytest.param(
+            {"status": "ok"},
+            {"allow_new_buy": True, "allow_reduce_sell": True, "allow_hold": True, "permission_mode": "normal"},
+            False,
+            id="risk_ok_allows_normal_trading",
+        ),
+        pytest.param(
+            {"status": "risk_capped"},
+            {"allow_new_buy": True, "allow_reduce_sell": True, "allow_hold": True, "permission_mode": "capped_reentry"},
+            False,
+            id="risk_capped_allows_bounded_reentry",
+        ),
+        pytest.param(
+            {"status": "risk_blocked"},
+            {"allow_new_buy": False, "allow_reduce_sell": True, "allow_hold": True, "permission_mode": "sell_only"},
+            False,
+            id="risk_blocked_is_sell_only",
+        ),
+        pytest.param(
+            {"status": "unknown"},
+            {"allow_new_buy": False, "allow_reduce_sell": False, "allow_hold": False, "permission_mode": "halted"},
+            True,
+            id="unknown_risk_halts_order_building",
+        ),
+    ],
+)
+def test_risk_hard_limit_permission_decision_table(
+    risk_hard_limits: dict[str, object] | None,
+    expected_permissions: dict[str, object],
+    expected_blocks_all_orders: bool,
+) -> None:
+    """风险硬限制必须明确映射为可买、可减仓、可持有和停摆边界。"""
+    assert risk_trade_permissions(risk_hard_limits) == expected_permissions
+    assert risk_blocks_all_order_building(risk_hard_limits) is expected_blocks_all_orders
 
 
 def test_effective_generation_config_uses_ssot_when_policy_override_missing() -> None:

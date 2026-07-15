@@ -322,7 +322,7 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zservices/governance/interfaces/__init__.py",
     "zservices/governance/interfaces/i_service_orchestrator.py",
     "zservices/governance/manual_review_ack_service.py",
-    "zservices/governance/service_base.py",
+    "zcore/rules/governance/service_base.py",
     "zservices/governance/service_factory.py",
     "zservices/governance/version_control.py",
     "zservices/interfaces/__init__.py",
@@ -653,8 +653,7 @@ MYPY_PRODUCTION_TRUE_STRICT_FILES = (
     "zui/utils/ui_style.py",
 )
 MYPY_PRODUCTION_TRUE_STRICT_COMMAND = (
-    "env MYPYPATH=. mypy --config-file /dev/null --namespace-packages "
-    "--explicit-package-bases --strict "
+    "env MYPYPATH=. mypy --config-file mypy.ini --strict "
     + " ".join(MYPY_PRODUCTION_TRUE_STRICT_FILES)
 )
 MYPY_PRODUCTION_STRICT_ISLAND_MINIMUM = 66

@@ -1,24 +1,8 @@
-"""服务工厂单元测试
+"""服务治理 registry 单元测试。"""
 
-测试ServiceGovernanceFactory类的功能，包括服务创建和依赖管理。
-重构说明：
-- 迁移到统一服务工厂架构（zservices.governance）
-- 测试ServiceGovernanceFactory的行为契约
-- 保持测试覆盖"""
+from unittest.mock import Mock
 
-from unittest.mock import Mock, patch
-
-from share.types import ServiceHealthStatus
-from zcore.rules.governance.service_base import ServiceGovernanceBase
 from zservices.governance.service_factory import ServiceGovernanceFactory
-
-
-class MockGovernanceService(ServiceGovernanceBase):
-    def _perform_health_check(self) -> dict[str, object]:
-        return {"status": ServiceHealthStatus.HEALTHY}
-
-    def _perform_shutdown(self) -> None:
-        return None
 
 
 class TestServiceGovernanceFactory:
@@ -32,31 +16,6 @@ class TestServiceGovernanceFactory:
     def teardown_method(self) -> None:
         """测试后置清理"""
         pass
-
-    def test_create_service(self) -> None:
-        """测试创建服务"""
-        # Mock配置管理器
-        with patch.object(self.service_factory, "config_manager") as mock_config:
-            mock_config.get_config.return_value = {}
-
-            # 测试创建服务
-            result = self.service_factory.create_service(
-                service_class=MockGovernanceService, service_name="test_service"
-            )
-
-            # 验证结果
-            assert result is not None
-            assert result.service_name == "test_service"
-
-    def test_get_service_instance(self) -> None:
-        """测试获取服务实例"""
-        service_name = "test_service"
-
-        # 测试获取服务实例（使用get_service方法）
-        result = self.service_factory.get_service(service_name)
-
-        # 验证结果（可能为None，取决于实现）
-        assert result is not None or result is None
 
     def test_register_service(self) -> None:
         """测试注册服务"""
@@ -78,19 +37,16 @@ class TestServiceGovernanceFactory:
         # 验证返回列表
         assert isinstance(result, list)
 
-    def test_create_unified_data_downloader_adapter(self) -> None:
-        """测试创建统一数据下载器适配器（向后兼容）"""
-        # Mock配置管理器以避免实际初始化
-        with patch.object(self.service_factory, "config_manager") as mock_config:
-            mock_config.get_config.return_value = {}
-
-            # 测试向后兼容方法
-            result = self.service_factory.create_unified_data_downloader_adapter()
-
-            # 验证结果
-            assert result is not None
-            assert hasattr(result, "service_name")
-            assert result.service_name == "unified_data_downloader"
+    def test_generic_creation_apis_are_not_exposed(self) -> None:
+        """治理 factory 只管理已登记 adapter，不构造应用服务。"""
+        for api_name in (
+            "create_service",
+            "get_service_instance",
+            "create_unified_data_downloader_adapter",
+            "create_data_operation_service_adapter",
+            "create_data_orchestrator_adapter",
+        ):
+            assert not hasattr(self.service_factory, api_name)
 
 
 # 测试便利函数（保持向后兼容）
@@ -108,20 +64,6 @@ class TestBackwardCompatibility:
 
         # 验证治理 factory 可直接构造
         assert isinstance(factory, ServiceGovernanceFactory)
-
-    def test_service_creation_compatibility(self) -> None:
-        """测试服务创建兼容性"""
-        factory = ServiceGovernanceFactory()
-
-        # 测试创建服务的基本功能
-        with patch.object(factory, "config_manager") as mock_config:
-            mock_config.get_config.return_value = {}
-
-            result = factory.create_service(
-                service_class=MockGovernanceService, service_name="test_service"
-            )
-            assert result is not None
-            assert result.service_name == "test_service"
 
     def test_service_registration_compatibility(self) -> None:
         """测试服务注册兼容性"""

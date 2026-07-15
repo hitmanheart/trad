@@ -10,8 +10,8 @@ from dataclasses import dataclass
 
 import pytest
 
-from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules import (
-    scheduler_training_mixin_candidate_generation_governance as mod,
+from zservices.jobs.data_update_scheduler.scheduler_training_mixin import (
+    DataUpdateSchedulerTrainingMixin,
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
@@ -23,15 +23,14 @@ def _require_json_dict(value: object) -> dict[str, object]:
     return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
-class _Config(mod._CandidateGenerationGovernanceConfigLike):
+class _Config:
     history_dir: str
 
     def __init__(self) -> None:
         self.history_dir = "runtime_data/history"
 
 
-class _Host:
-    config: mod._CandidateGenerationGovernanceConfigLike
+class _Host(DataUpdateSchedulerTrainingMixin):
 
     def __init__(self) -> None:
         self.config = _Config()
@@ -94,10 +93,10 @@ def test_candidate_governance_defaults_to_dry_run_and_keeps_snapshot_failure_non
         "evaluate_and_maybe_promote_candidate_generation",
         _evaluate,
     )
-    monkeypatch.setattr(mod.os, "makedirs", _raise_snapshot_error)
+    monkeypatch.setattr("os.makedirs", _raise_snapshot_error)
 
     task = _task()
-    ok = mod._execute_candidate_generation_governance(_Host(), task, "trace-default")
+    ok = _Host()._execute_candidate_generation_governance(task, "trace-default")
 
     assert ok is True
     assert registry.bootstrap_env_tags == ["global"]
@@ -126,7 +125,7 @@ def test_candidate_governance_registry_failure_returns_false(monkeypatch: pytest
     )
 
     task = _task()
-    ok = mod._execute_candidate_generation_governance(_Host(), task, "trace-registry-error")
+    ok = _Host()._execute_candidate_generation_governance(task, "trace-registry-error")
 
     assert ok is False
     assert task.error_message == "registry-unavailable"
@@ -153,7 +152,7 @@ def test_candidate_governance_evaluate_failure_returns_false(monkeypatch: pytest
     )
 
     task = _task()
-    ok = mod._execute_candidate_generation_governance(_Host(), task, "trace-evaluate-error")
+    ok = _Host()._execute_candidate_generation_governance(task, "trace-evaluate-error")
 
     assert ok is False
     assert task.error_message == "evaluate-unavailable"

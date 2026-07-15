@@ -1,16 +1,20 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pandas as pd
 import pytest
+from hypothesis import given, strategies as st
 
 from share.contracts.model_version_contracts import STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES
 from zservices.accounting.account_ledger import AccountLedger, AccountLedgerPaths
 from zservices.accounting.account_snapshot_service import (
     AccountSnapshotPaths,
     AccountSnapshotService,
+    _apply_fill_to_seat_cash,
+    _build_seat_holdings_from_events,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import _append_paper_trade_fills_to_account_ledger
 
@@ -24,6 +28,112 @@ def _require_object(value: object) -> dict[str, object]:
 def _require_number(value: object) -> int | float:
     assert isinstance(value, (int, float))
     return value
+
+
+@given(
+    prior_lots=st.integers(min_value=0, max_value=20),
+    today_lots=st.integers(min_value=0, max_value=20),
+    prior_price_cents=st.integers(min_value=100, max_value=20_000),
+    today_price_cents=st.integers(min_value=100, max_value=20_000),
+)
+def test_seat_holdings_preserve_t1_lot_partition(
+    prior_lots: int,
+    today_lots: int,
+    prior_price_cents: int,
+    today_price_cents: int,
+) -> None:
+    """账户快照的席位持仓必须把可卖与当日锁定仓位完整且互斥地分开。"""
+    events: list[dict[str, object]] = []
+    if prior_lots:
+        events.append(
+            {
+                "event_id": "prior-buy",
+                "event_time": "2026-01-02T10:00:00",
+                "type": "fill",
+                "payload": {
+                    "symbol": "000001.SZ",
+                    "side": "buy",
+                    "quantity": float(prior_lots * 100),
+                    "price": float(prior_price_cents) / 100.0,
+                    "fees_total": 0.0,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                },
+            }
+        )
+    if today_lots:
+        events.append(
+            {
+                "event_id": "today-buy",
+                "event_time": "2026-01-03T10:00:00",
+                "type": "fill",
+                "payload": {
+                    "symbol": "000001.SZ",
+                    "side": "buy",
+                    "quantity": float(today_lots * 100),
+                    "price": float(today_price_cents) / 100.0,
+                    "fees_total": 0.0,
+                    "owner_trader": "stable",
+                    "seat_id": "stable",
+                },
+            }
+        )
+
+    holdings, missing_fees = _build_seat_holdings_from_events(
+        events=events,
+        as_of_date=date(2026, 1, 3),
+    )
+
+    assert missing_fees == []
+    if prior_lots + today_lots == 0:
+        assert holdings == {}
+        return
+    row = holdings["000001.SZ"][0]
+    expected_sellable = float(prior_lots * 100)
+    expected_locked = float(today_lots * 100)
+    assert row["sellable_shares"] == pytest.approx(expected_sellable)
+    assert row["locked_shares_today"] == pytest.approx(expected_locked)
+    assert row["shares_total"] == pytest.approx(expected_sellable + expected_locked)
+
+
+@given(
+    starting_cash=st.integers(min_value=0, max_value=200_000),
+    quantity=st.integers(min_value=1, max_value=2_000),
+    price_cents=st.integers(min_value=100, max_value=20_000),
+    buy_fee_cents=st.integers(min_value=0, max_value=10_000),
+    sell_fee_cents=st.integers(min_value=0, max_value=10_000),
+)
+def test_seat_cash_round_trip_loses_only_declared_fees(
+    starting_cash: int,
+    quantity: int,
+    price_cents: int,
+    buy_fee_cents: int,
+    sell_fee_cents: int,
+) -> None:
+    """相同价格的买卖往返不得凭空改变资金，净变化只能是双边费用。"""
+    seat_cash = {"stable": float(starting_cash)}
+    price = float(price_cents) / 100.0
+    buy_fee = float(buy_fee_cents) / 100.0
+    sell_fee = float(sell_fee_cents) / 100.0
+
+    _apply_fill_to_seat_cash(
+        seat_cash,
+        owner_trader="stable",
+        side="buy",
+        quantity=float(quantity),
+        price=price,
+        fees_total=buy_fee,
+    )
+    _apply_fill_to_seat_cash(
+        seat_cash,
+        owner_trader="stable",
+        side="sell",
+        quantity=float(quantity),
+        price=price,
+        fees_total=sell_fee,
+    )
+
+    assert seat_cash["stable"] == pytest.approx(float(starting_cash) - buy_fee - sell_fee)
 
 
 def test_build_account_config_from_manual_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

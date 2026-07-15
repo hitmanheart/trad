@@ -29,6 +29,7 @@ from zservices.market_env.validation_report_probability_boundary_helpers import 
 from zservices.market_env.validation_report_probability_confidence import (
     _apply_boundary_confidence_calibration_proxy,
     _build_recent_probability_state_read,
+    _current_run_length,
     _probability_distribution_column,
     _serialize_probability_distribution,
 )
@@ -151,18 +152,6 @@ def _int_list_bucket(bucket: JsonDict, key: str) -> list[int]:
 def _mean_json_metric(rows: JsonRows, key: str) -> float | None:
     metric_rows: list[Mapping[str, object]] = [row for row in rows]
     return _mean_metric(metric_rows, key)
-
-
-def _current_run_length(values: pd.Series) -> int:
-    if values.empty:
-        return 0
-    last_value = values.iloc[-1]
-    count = 0
-    for value in reversed(values.tolist()):
-        if value != last_value:
-            break
-        count += 1
-    return int(count)
 
 
 def _latest_value(frame: pd.DataFrame, column: str) -> object:

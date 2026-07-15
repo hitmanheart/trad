@@ -87,7 +87,7 @@ def _candidate_metric_delta(left: JsonDict, right: JsonDict) -> JsonDict:
         "left_candidate_id": left.get("candidate_id"),
         "right_candidate_id": right.get("candidate_id"),
         "meaning": "right_minus_left; semantic_agreement higher is better, flip/short_run lower is usually more stable.",
-        "semantic_agreement_rate_delta": _float_delta(
+        "semantic_agreement_delta": _float_delta(
             left.get("semantic_agreement_rate"),
             right.get("semantic_agreement_rate"),
         ),
@@ -361,6 +361,9 @@ def _build_semantic_proxy(frame: pd.DataFrame, config: ValidationConfig) -> pd.S
             continue
         proxy.append("neutral")
     return pd.Series(proxy, index=frame.index, dtype="object")
+
+
+build_semantic_proxy = _build_semantic_proxy
 
 
 def _build_semantic_mismatch_fact_profile(

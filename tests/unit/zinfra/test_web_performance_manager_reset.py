@@ -5,12 +5,27 @@
 
 from datetime import datetime
 
+import pytest
+
+from zinfra.di.container import Container
 from zinfra.web_performance.core_engine.web_performance_manager import (
     PerformanceReport,
     WebPerformanceManager,
     get_web_performance_manager,
     reset_web_performance_manager,
 )
+from zinfra.web_performance.di_lifecycle import (
+    clear_configured_web_performance_container_for_tests,
+    configure_web_performance_container,
+)
+
+
+@pytest.fixture(autouse=True)
+def _configure_web_performance_container() -> object:
+    container = Container()
+    configure_web_performance_container(lambda: container)
+    yield
+    clear_configured_web_performance_container_for_tests()
 
 
 def test_reset_web_performance_manager_recreates_global_instance() -> None:

@@ -9,9 +9,11 @@ from __future__ import annotations
 import math
 from typing import Protocol
 
-import numpy as np
 import pandas as pd
 
+from zservices.market_env.validation_report_market_env_core import (
+    _summarize_run_lengths,
+)
 from zservices.market_env.validation_report_probability_boundary_helpers import _first_probability_columns
 from zservices.market_env.validation_report_utils import (
     _normalize_env_label,
@@ -33,7 +35,8 @@ JsonRows = list[JsonDict]
 
 
 class _ValidationConfigLike(Protocol):
-    low_confidence_threshold: float
+    @property
+    def low_confidence_threshold(self) -> float: ...
 
 
 def _as_dict(value: object) -> JsonDict:
@@ -61,44 +64,6 @@ def _json_int(value: object) -> int:
 
 def _string_list(value: object) -> list[str]:
     return [str(item) for item in _as_list(value)]
-
-
-def _compute_run_lengths(values: pd.Series) -> list[int]:
-    if values.empty:
-        return []
-    runs: list[int] = []
-    last_value = object()
-    current_run = 0
-    for value in values.tolist():
-        if value == last_value:
-            current_run += 1
-            continue
-        if current_run > 0:
-            runs.append(current_run)
-        last_value = value
-        current_run = 1
-    if current_run > 0:
-        runs.append(current_run)
-    return runs
-
-
-def _summarize_run_lengths(values: pd.Series) -> JsonDict:
-    runs = _compute_run_lengths(values)
-    if not runs:
-        return {
-            "run_count": 0,
-            "avg_run_length_days": None,
-            "median_run_length_days": None,
-            "short_run_le_2d_rate": None,
-            "max_run_length_days": None,
-        }
-    return {
-        "run_count": int(len(runs)),
-        "avg_run_length_days": float(np.mean(runs)),
-        "median_run_length_days": float(np.median(runs)),
-        "short_run_le_2d_rate": float(sum(1 for run in runs if run <= 2) / len(runs)),
-        "max_run_length_days": int(max(runs)),
-    }
 
 
 def _compute_flip_rate(values: pd.Series) -> float | None:

@@ -17,6 +17,11 @@ import pytest
 from config.path_manager import get_path_manager
 from share.types import DataType
 from zservices.data.core.download_types import DownloadStatus
+from zservices.data.gap_analysis_service import (
+    GapAnalysisService,
+    clear_configured_gap_analysis_service_for_tests,
+    configure_gap_analysis_service,
+)
 from zservices.data.unified_download_service import UnifiedDataDownloadService
 
 _REAL_DOWNLOAD_SKIP = pytest.mark.skipif(
@@ -26,6 +31,13 @@ _REAL_DOWNLOAD_SKIP = pytest.mark.skipif(
         "如需手工验证请设置 RUN_E2E_DATA_FLOW_TESTS=1"
     ),
 )
+
+
+@pytest.fixture(autouse=True)
+def _configure_gap_analysis_provider() -> object:
+    configure_gap_analysis_service(GapAnalysisService)
+    yield
+    clear_configured_gap_analysis_service_for_tests()
 
 
 @pytest.fixture

@@ -22,7 +22,6 @@ def build_data_update_scheduler(*, config: object | None = None) -> object:
 
     container = get_container()
     bootstrap_services(container)
-    register_di_lifecycle_services(container)
     return DataUpdateScheduler(
         config=cast(DataUpdateSchedulerConfig | None, config),
         market_env_judge=container.resolve(IMarketEnvJudge),
@@ -266,10 +265,7 @@ def register_di_lifecycle_services(container: Container) -> None:
     if not container.is_registered(SERVICE_GOVERNANCE_FACTORY_KEY):
         container.register_factory(
             SERVICE_GOVERNANCE_FACTORY_KEY,
-            lambda _container: ServiceGovernanceFactory(
-                audit_service=audit_service,
-                data_operation_service_provider=lambda: container.resolve(IDataOperationService),
-            ),
+            lambda _container: ServiceGovernanceFactory(),
             scope=LifecycleScope.SINGLETON,
         )
     if not container.is_registered(VISUALIZATION_SERVICE_FACTORY_KEY):
@@ -361,12 +357,12 @@ def register_zoned_evolution_runner(container: Container) -> None:
     def _create_runner():
         return ZonedEvolutionRunner()
 
-    container.register(
-        "zoned_evolution_runner",
-        _create_runner,
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
+    if not container.is_registered("zoned_evolution_runner"):
+        container.register(
+            "zoned_evolution_runner",
+            _create_runner,
+            scope=LifecycleScope.SINGLETON,
+        )
 
 def register_market_env_judge(container: Container) -> None:
     """Register MarketEnvJudge into the primary DI container (zinfra.di.container).
@@ -390,21 +386,21 @@ def register_market_env_judge(container: Container) -> None:
         return _create_service()
 
     # Interface registration (preferred).
-    container.register_factory(
-        IMarketEnvJudge,
-        _factory,
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
-    container.register_factory(
-        IMarketEnvJudgeFactory,
-        lambda _c: __import__(
-            "zservices.market_env.market_env_judge_service",
-            fromlist=["MarketEnvJudgeFactory"],
-        ).MarketEnvJudgeFactory(),
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
+    if not container.is_registered(IMarketEnvJudge):
+        container.register_factory(
+            IMarketEnvJudge,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+        )
+    if not container.is_registered(IMarketEnvJudgeFactory):
+        container.register_factory(
+            IMarketEnvJudgeFactory,
+            lambda _c: __import__(
+                "zservices.market_env.market_env_judge_service",
+                fromlist=["MarketEnvJudgeFactory"],
+            ).MarketEnvJudgeFactory(),
+            scope=LifecycleScope.SINGLETON,
+        )
 
 
 def register_indicator_calculator(container: Container, config: dict[str, Any] | None = None) -> None:
@@ -443,19 +439,20 @@ def register_indicator_calculator(container: Container, config: dict[str, Any] |
     from share.interfaces import IIndicatorCalculator
 
     # Canonical registration by interface type (preferred).
-    container.register_factory(
-        IIndicatorCalculator,
-        _factory,
-        allow_override=True,
-    )
+    if not container.is_registered(IIndicatorCalculator):
+        container.register_factory(
+            IIndicatorCalculator,
+            _factory,
+            scope=LifecycleScope.SINGLETON,
+        )
 
     # String key registration (compat for legacy call sites).
-    container.register(
-        "IIndicatorCalculator",
-        lambda: container.resolve(IIndicatorCalculator),
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
+    if not container.is_registered("IIndicatorCalculator"):
+        container.register(
+            "IIndicatorCalculator",
+            lambda: container.resolve(IIndicatorCalculator),
+            scope=LifecycleScope.SINGLETON,
+        )
 
 
 def register_zservices_adapters(container: Container) -> None:
@@ -515,36 +512,19 @@ def register_zservices_adapters(container: Container) -> None:
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
             return None
 
-    container.register(
-        "ICatalogService",
-        create_catalog_service,
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
-    container.register(
-        "IDataIntegrityService",
-        create_data_integrity_service,
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
-    container.register(
-        "IMarketDataProvider",
-        create_market_data_provider,
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
-    container.register(
-        "IValidationCacheManager",
-        create_validation_cache_manager,
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
-    container.register(
-        "evolution_monitor",
-        create_evolution_monitor,
-        scope=LifecycleScope.SINGLETON,
-        allow_override=True,
-    )
+    for key, factory in (
+        ("ICatalogService", create_catalog_service),
+        ("IDataIntegrityService", create_data_integrity_service),
+        ("IMarketDataProvider", create_market_data_provider),
+        ("IValidationCacheManager", create_validation_cache_manager),
+        ("evolution_monitor", create_evolution_monitor),
+    ):
+        if not container.is_registered(key):
+            container.register(
+                key,
+                factory,
+                scope=LifecycleScope.SINGLETON,
+            )
 
 
 def register_all_cross_layer_services(

@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import date, datetime
 
 import pytest
+from hypothesis import given, strategies as st
 
 from zcore.execution.i_order import OrderStatus
 from zcore.execution.paper_trading import (
@@ -205,3 +206,176 @@ def test_non_suspended_stock_not_blocked() -> None:
     order = venue.get_order_status(oid)
     assert order is not None
     assert order.status == OrderStatus.FILLED
+
+
+@pytest.mark.parametrize(
+    (
+        "initial_cash",
+        "side",
+        "quantity",
+        "price",
+        "position_day",
+        "position_quantity",
+        "suspended",
+        "previous_close",
+        "expected_status",
+        "expected_reason",
+        "expected_executed_quantity",
+    ),
+    [
+        pytest.param(10_000.0, "buy", 100.0, 10.0, None, 0.0, False, None, OrderStatus.FILLED, None, 100.0, id="buy_full_fill"),
+        pytest.param(1_500.0, "buy", 300.0, 10.0, None, 0.0, False, None, OrderStatus.PARTIALLY_FILLED, None, 100.0, id="buy_cash_partial_fill"),
+        pytest.param(999.0, "buy", 100.0, 10.0, None, 0.0, False, None, OrderStatus.REJECTED, "Insufficient cash", 0.0, id="buy_cash_rejected"),
+        pytest.param(10_000.0, "buy", 50.0, 10.0, None, 0.0, False, None, OrderStatus.REJECTED, "Buy quantity must be a multiple of 100", 0.0, id="buy_non_lot_rejected"),
+        pytest.param(10_000.0, "buy", 100.0, 10.0, None, 0.0, True, None, OrderStatus.REJECTED, "Stock is suspended", 0.0, id="suspended_symbol_rejected"),
+        pytest.param(10_000.0, "buy", 100.0, 11.0, None, 0.0, False, 10.0, OrderStatus.REJECTED, "Order price exceeds price limit", 0.0, id="buy_at_limit_rejected"),
+        pytest.param(10_000.0, "sell", 100.0, 10.0, date(2026, 1, 2), 100.0, False, None, OrderStatus.FILLED, None, 100.0, id="sell_prior_day_position"),
+        pytest.param(10_000.0, "sell", 100.0, 10.0, date(2026, 1, 3), 100.0, False, None, OrderStatus.REJECTED, "T+1 rule violation: shares bought today cannot be sold today", 0.0, id="sell_same_day_locked_position"),
+        pytest.param(10_000.0, "sell", 200.0, 10.0, date(2026, 1, 2), 100.0, False, None, OrderStatus.REJECTED, "Insufficient position", 0.0, id="sell_exceeds_position"),
+    ],
+)
+def test_order_rule_decision_table(
+    initial_cash: float,
+    side: str,
+    quantity: float,
+    price: float,
+    position_day: date | None,
+    position_quantity: float,
+    suspended: bool,
+    previous_close: float | None,
+    expected_status: OrderStatus,
+    expected_reason: str | None,
+    expected_executed_quantity: float,
+) -> None:
+    """订单方向、资金、整手、停牌、价格、持仓和 T+1 的正式边界表。"""
+    venue = PaperTradingVenue(name="decision-table", config={"initial_capital": initial_cash})
+    now = datetime(2026, 1, 3, 9, 30)
+    venue.set_time(now)
+    if position_day is not None:
+        venue.portfolio.add_position_lot(
+            asset_id="000001.SZ",
+            quantity=position_quantity,
+            cost_price=10.0,
+            purchase_date=position_day,
+        )
+    if suspended:
+        venue.update_suspended_stocks({"000001.SZ"})
+    if previous_close is not None:
+        venue.set_previous_close_prices({"000001.SZ": previous_close})
+
+    order = venue.get_order_status(
+        venue.send_order(_mk_order(symbol="000001.SZ", qty=quantity, price=price, side=side))
+    )
+
+    assert order is not None
+    assert order.status == expected_status
+    assert order.executed_quantity == pytest.approx(expected_executed_quantity)
+    if expected_reason is not None:
+        assert order.tags.get("rejection_reason") == expected_reason
+
+
+@given(
+    cash=st.integers(min_value=0, max_value=200_000),
+    requested_lots=st.integers(min_value=1, max_value=30),
+    price_cents=st.integers(min_value=100, max_value=20_000),
+)
+def test_buy_fill_never_exceeds_cash_or_requested_lot_quantity(
+    cash: int,
+    requested_lots: int,
+    price_cents: int,
+) -> None:
+    """任意合法买单都不得产生负现金或非整手成交。"""
+    initial_cash = float(cash)
+    requested_quantity = float(requested_lots * 100)
+    price = float(price_cents) / 100.0
+    venue = PaperTradingVenue(name="property-cash", config={"initial_capital": initial_cash})
+    venue.set_time(datetime(2026, 1, 2, 9, 30))
+
+    order_id = venue.send_order(_mk_order(symbol="000001.SZ", qty=requested_quantity, price=price, side="buy"))
+    order = venue.get_order_status(order_id)
+
+    assert order is not None
+    assert venue.portfolio.get_cash() >= -1e-6
+    assert 0.0 <= order.executed_quantity <= requested_quantity
+    assert int(order.executed_quantity) % 100 == 0
+    assert venue.portfolio.get_total_position("000001.SZ") == pytest.approx(order.executed_quantity)
+    assert venue.portfolio.get_cash() + order.executed_quantity * price == pytest.approx(initial_cash)
+
+
+@given(
+    sellable_lots=st.integers(min_value=0, max_value=20),
+    locked_lots=st.integers(min_value=1, max_value=20),
+    requested_lots=st.integers(min_value=1, max_value=40),
+)
+def test_t1_rule_never_consumes_locked_same_day_lots(
+    sellable_lots: int,
+    locked_lots: int,
+    requested_lots: int,
+) -> None:
+    """卖单只能消费前一交易日已可卖仓位，不能穿透当日锁定 lot。"""
+    venue = PaperTradingVenue(name="property-t1", config={"initial_capital": 100_000.0})
+    now = datetime(2026, 1, 3, 9, 30)
+    venue.set_time(now)
+    if sellable_lots:
+        venue.portfolio.add_position_lot(
+            asset_id="000001.SZ",
+            quantity=float(sellable_lots * 100),
+            cost_price=10.0,
+            purchase_date=date(2026, 1, 2),
+        )
+    venue.portfolio.add_position_lot(
+        asset_id="000001.SZ",
+        quantity=float(locked_lots * 100),
+        cost_price=10.0,
+        purchase_date=now.date(),
+    )
+    requested_quantity = float(requested_lots * 100)
+    total_before = venue.portfolio.get_total_position("000001.SZ")
+
+    order_id = venue.send_order(_mk_order(symbol="000001.SZ", qty=requested_quantity, price=10.0, side="sell"))
+    order = venue.get_order_status(order_id)
+
+    assert order is not None
+    sellable_quantity = float(sellable_lots * 100)
+    if requested_quantity <= sellable_quantity:
+        assert order.status == OrderStatus.FILLED
+        assert venue.portfolio.get_total_position("000001.SZ") == pytest.approx(total_before - requested_quantity)
+    elif requested_quantity <= total_before:
+        assert order.status == OrderStatus.REJECTED
+        assert order.tags.get("rejection_reason") == "T+1 rule violation: shares bought today cannot be sold today"
+        assert venue.portfolio.get_total_position("000001.SZ") == pytest.approx(total_before)
+    else:
+        assert order.status == OrderStatus.REJECTED
+        assert order.tags.get("rejection_reason") == "Insufficient position"
+        assert venue.portfolio.get_total_position("000001.SZ") == pytest.approx(total_before)
+
+
+@given(
+    cash=st.integers(min_value=0, max_value=200_000),
+    requested_lots=st.integers(min_value=1, max_value=30),
+    price_cents=st.integers(min_value=100, max_value=20_000),
+)
+def test_same_execution_input_has_deterministic_paper_result(
+    cash: int,
+    requested_lots: int,
+    price_cents: int,
+) -> None:
+    """相同订单、时间和市场输入必须产生相同的状态、成交量与账户事实。"""
+    requested_quantity = float(requested_lots * 100)
+    price = float(price_cents) / 100.0
+
+    def execute_once() -> tuple[OrderStatus, float, float, float]:
+        venue = PaperTradingVenue(name="property-deterministic", config={"initial_capital": float(cash)})
+        venue.set_time(datetime(2026, 1, 2, 9, 30))
+        order = _mk_order(symbol="000001.SZ", qty=requested_quantity, price=price, side="buy")
+        order.order_id = "fixed-order-id"
+        result = venue.get_order_status(venue.send_order(order))
+        assert result is not None
+        return (
+            result.status,
+            result.executed_quantity,
+            venue.portfolio.get_cash(),
+            venue.portfolio.get_total_position("000001.SZ"),
+        )
+
+    assert execute_once() == execute_once()

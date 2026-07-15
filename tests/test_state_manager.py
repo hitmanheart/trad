@@ -168,14 +168,10 @@ class TestStateManager:
         try:
             # Reset UnifiedDataManagerFactory
             from zinfra.persistence.unified_data_manager_factory import (
-                get_unified_data_manager_factory,
                 reset_unified_data_manager_factory,
             )
 
             reset_unified_data_manager_factory()
-            factory = get_unified_data_manager_factory()
-            if isinstance(factory, _ClearInstancesFactory):
-                factory.clear_instances()
             reset_list.append("UnifiedDataManagerFactory")
         except TEST_STATE_MANAGER_RECOVERABLE_EXCEPTIONS as e:
             self.logger.debug("Failed to reset UnifiedDataManagerFactory: %s", e)

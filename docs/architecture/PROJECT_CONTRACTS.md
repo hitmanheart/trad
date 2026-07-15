@@ -12,6 +12,7 @@
 > - 异常处理策略治理入口：`docs/architecture/EXCEPTION_HANDLING_GOVERNANCE.md`。
 > - Scheduler 渐进委托化治理与 Phase 1 核心拆分入口：`docs/architecture/SCHEDULER_GRADUAL_DELEGATION_GOVERNANCE.md`。
 > - 快速阅读导引：`docs/architecture/PROJECT_CONTRACTS_READING_GUIDE.md`，只提供阅读顺序和专题索引，不替代本文契约。
+> - 交易测试风险覆盖矩阵与分层验证纪律：`docs/quality/testing_workflow.md`；覆盖率 baseline / CI 门禁仍以 `docs/quality/quality_gates.md` 为准。
 ---
 0.0 历史归档文档治理口径（2026-06-04，强约束）
 - 当前正式语义
@@ -1047,7 +1048,7 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - `SectorFeatureProvider` 可输出 `sector_heat_resonance_*` S2 影子字段：只允许从既有 `sector_heat_strength` 派生 3/5/7/10/20 日 persistence、方向信号和加权 `sector_heat_resonance_score`，用于只读稳定性验证；`sector_heat_resonance_level_code / sector_heat_trend_phase_code` 若仍由历史产物携带，只能作为兼容字段，不得注册进当前正式 selector feature set、v7 候选特征、RL observation schema、MarketEnv active pointer、交易计划 cap/weight/order/position。若未来进入正式 LGBM/RL 候选，必须另行补 model/version registry、manifest、回退和 paired/offline 证据。
   - `SectorEnv governed-safe samples v0` 只允许作为 tmp/no-write 样本积累：输入只能复用 `runtime_data/sector_env_validation_last.json` / history、`ths_daily`、`ths_member` 和 `SectorFeatureProvider` 既有 summary / resonance 输出；输出只能写 `runtime_data/tmp/sector_env_governed_safe_samples/`；必须显式写 `facts_only=true / formal_consumers=[] / formal_latest_written=false / formal_history_written=false / active_pointer_updated=false / must_not_read_as`。它只验证 `sector_heat_resonance_score / sector_heat_resonance_level_code / sector_heat_trend_phase_code / sector_breadth_ratio / sector_concentration_hhi` 对未来 5/10/20 日收益、胜率和最大回撤是否有分层。`2026-03-01` 前若无法证明成分股历史 governed-safe，必须 excluded 或 research-only；`moneyflow_ind_ths / moneyflow_cnt_ths` 覆盖不足时只能作为 research 附录，不得成为 v0 主验收。禁止把本样本直接接入 RL observation、计划生成、订单、仓位、Team Gate、selector registry 或正式训练。
   - `runtime_data/market_env_validation_last.json`（+ history）允许作为 MarketEnv 验证闭环 SSOT：只读复用 `market_env_daily_facts` 与本地指数日线，回答"长期 K 线语义一致率 / 转折点捕获率 / 未来 5/10/20 日收益回撤分层 / 多指数分歧率"；禁止直接改写训练、计划或自动回滚行为。
-  - MarketEnv validation 的唯一稳定代码入口为 `zservices/market_env/validation_report_service.py`；训练运行时、周度治理和诊断 CLI 只能依赖该入口的公开 `__all__`。内部语义模块可以按职责拆分，但必须使用显式 Python import，禁止通过 `FunctionType`、`globals()`、模块属性扫描或导出名单在运行时重绑实现。
+  - MarketEnv validation 的唯一稳定代码入口为 `zservices/market_env/validation_report_service.py`；训练运行时、周度治理和 validation diagnostic CLI 只能依赖该入口的公开 `__all__`。内部语义模块可以按职责拆分，但必须使用显式 Python import，禁止通过 `FunctionType`、`globals()`、模块属性扫描或导出名单在运行时重绑实现。
   - 该结构治理不得改变 `market_env_validation_v1` payload、`runtime_data/market_env_validation_last.json`、history 路径、`write=True/False` 语义，或把验证结果接入训练 target、RL observation/reward/action、模型指针、订单、仓位、Team Gate 和自动回滚。
   - 内部 helper 的跨模块消费者必须显式声明；若根因或诊断服务确需复用，应由语义所属模块提供受测试保护的稳定能力，不得依赖 facade 的动态私有命名空间。
   - `runtime_data/sector_env_validation_last.json`（+ history）允许作为 SectorEnv 验证闭环 SSOT：只读复用 `runtime_data/sector_env_model_last.json`、`SectorFeatureProvider` 与本地板块 unified raw，回答"板块 summary facts 是否存在基础分层价值、当前 member 快照是不是近似历史窗口、能否作为 governed reference"；其中 `resonance_shadow_summary` 对正式/候选消费者只允许暴露 `sector_heat_resonance_score` 连续分，状态码切换次数只能留在历史诊断，不得进入训练、计划或 `sector_env_model_last.json`。

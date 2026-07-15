@@ -31,6 +31,16 @@
 3. 优先通过显式构造参数或 Protocol 注入依赖，不在领域模块内新增容器访问。
 4. 每批只迁一个职责边界，完成 Docker/app 的目标测试、Ruff、Mypy 和 Import Linter 后再进入下一批。
 
+## 应用装配契约（2026-07-15）
+
+- `get_container()` 只取得进程级容器，不代表任何应用服务已经注册；调用方不得把它作为应用就绪证明。
+- `ServiceBootstrap.register_all_services()` 是 UI、正式 scheduler 与需要应用级服务的 CLI 的完整装配入口。它在成功返回前完成基础设施、跨层生命周期服务、zservices adapter、指标计算器与默认 MarketEnv judge 的注册；失败时不得写入“已完成”状态。
+- `zinfra.di.bootstrap.initialize_services()` / `get_initialized_container()` 的“初始化”语义必须等同于完整应用装配，不能只注册 Logger。API 的 `zapi.main` 是例外：它是只登记 Evolution Mongo adapter 的最小专属组合根，不应装配不需要的应用服务。
+- 对同一 `Container` 重复调用完整装配必须是幂等的：已解析的核心 singleton 与已配置 compatibility facade 不得被替换。测试需要覆盖显式 override 的地方可以直接操作测试容器，但生产 bootstrap 不得依赖重复覆盖。
+- `reset_container()` 清空容器及其已配置的 `UnifiedDataManagerFactory` provider；reset 后任何 compatibility facade 必须在新的组合根完成装配后才能再次使用，不能引用已清空容器。
+- `ServiceBootstrap` 不得注册返回 `None` 的“待后续覆盖”占位服务。已存在真实 owner 的 key 必须只由该 owner 注册；尚无实现的历史 key 必须保持未注册，使消费者得到明确的 `DependencyResolutionError`，而不是静默拿到 `None`。
+- 回滚仅撤销本节对应的 bootstrap、组合根与测试接线；不得触及数据、模型、订单、仓位、scheduler 状态或 `latest/history/manifest`。
+
 ## 已授权迁移边界
 
 - 本轮已获准按批次跨层迁移；每批仍只收口一个生命周期职责，并保留独立回滚点。
@@ -51,13 +61,26 @@
 
 | 对象 | 当前生产入口 | 允许职责 | 禁止扩张与退出条件 |
 | --- | --- | --- | --- |
-| `ServiceGovernanceFactory` | 组合根以 singleton 注册；系统总览只读取得其状态 | 已登记治理 adapter 的审计、健康检查和关停 | 不得被业务调用方用于创建/定位应用服务；`IUnifiedServiceFactory` 已退役，治理编排改为显式接收 concrete factory。 |
+| `ServiceGovernanceFactory` | 组合根以 singleton 注册；scheduler、数据操作服务和系统总览将其显式传给治理编排 | 已登记治理 adapter 的审计、健康检查、编排和关停 | P2 已删除 `create_service()`、`get_service_instance()` 和三个 `create_*_adapter()` 通用创建入口；不得被业务调用方用于创建/定位应用服务。 |
+| `ServiceRegistryFacade` / `UnifiedServiceRegistry` | facade 按 `ServiceType` 将 registry 放入主容器；当前无生产构造者 | 运行时状态目录、健康状态和诊断枚举 | P3 已删除 `get_service_by_type()` / `get_service()` 与 `service_instance` 存储；仅保留 metadata、状态和健康摘要，不可作为应用服务 locator。 |
 | `BaseFactory` / `SingletonFactory` | 页面、可视化与数据加载局部 factory | 按页面/展示/数据源键创建或缓存技术对象 | 不得成为跨域应用服务注册表。`FactoryRegistry` 已退役；跨域生命周期需求只能由主 DI 管理。 |
 | `VisualizationServiceFactory` / `VisualizationManagerFactory` | 组合根注册的展示 factory | UI 展示对象的本地缓存 | 不得拥有交易、数据、训练、模型或门禁服务；UI 改为显式 factory 注入后可移除 compatibility facade。 |
-| `DataLoaderFactory` | 持久化层的显式注入优先，遗留 getter 兜底 | 按数据源键选择技术 loader client | 不得供领域服务定位；只有出现跨入口实例不一致、凭证轮换或资源关停需求时，才评估迁入 DI。 |
+| `DataLoaderFactory` | 持久化层的显式注入优先，遗留 getter 兜底 | 按数据源键选择技术 loader client | P4 已移除对 `SingletonFactory` 的继承；`get_loader()` 仍只使用 `_loaders` / `_loader_classes` / `_default_configs`。数据源选择、凭证、缓存键和失败降级不变；不得供领域服务定位。 |
 
 盘点验证由 `tests/unit/test_di_discipline_guard.py` 的 AST 基线执行：新增治理 factory 生产调用或 `SingletonFactory` 子类中的服务直构造，必须先更新本表的责任边界、生产消费者和退出条件；不得仅扩大测试 allowlist。
 - 当前批次的直接构造分类只用于迁移排序，不得以名称模式替代真实生命周期判断。
+
+## 并行工厂与注册表收敛台账（2026-07-15）
+
+| 对象 | 注册/缓存对象与关闭路径 | 已核验生产消费者 | 结论与迁移批次 |
+| --- | --- | --- | --- |
+| `zinfra.di.Container` | 类型或 key -> scoped provider/instance；由应用组合根注册 | 正式 scheduler、数据、训练、UI 与 API 的默认应用服务 | 唯一应用服务生命周期 SSOT，保留。 |
+| `ServiceGovernanceFactory` | `ServiceRegistry` 保存 `ServiceGovernanceBase` adapter；`shutdown()` 逐项 shutdown 后清空 | scheduler 与 `DataOperationService` 创建 `ServiceOrchestrator`，系统总览仅展示状态 | P2 已完成：factory 是治理运行时目录，不再具备通用创建能力；生产代码无已删除 API 调用。 |
+| `ServiceRegistryFacade` / `UnifiedServiceRegistry` | 容器 string key -> 每个 `ServiceType` 的 metadata/state registration；`clear_all()` 清空 registration/health checker | 无生产构造者；当前仅接口、实现与测试覆盖 | P3 已完成：registration 不保存服务实例，facade 不提供按名取回能力，仅是运行时状态目录。 |
+| `BaseFactory` / `SingletonFactory` | 局部 `_registry` / `_instances`；由所属 factory 清理 | `PageFactory`、可视化 factory、`DataLoaderFactory` | 不是应用服务 SSOT。P4 只审计子类的技术对象边界，不迁移局部展示 factory。 |
+| `DataLoaderFactory` | 私有 `_loaders`、`_loader_classes`、`_default_configs`；`clear_all_loaders()` 清空 loader 缓存 | `UnifiedDataManager` 配置路径按数据源名取得 loader | P4 已移除未使用的父类 `_registry` / `_instances` 容量，保留现有本地 client 缓存语义。 |
+
+收敛顺序固定为：P2 治理 factory 创建职责（已完成），P3 registry locator 语义（已完成），P4 技术 factory 与 `DataLoaderFactory`（已完成），P5 AST/契约防回流（已完成）。全局状态护栏对组合根配置的 compatibility provider 按路径、名称和声明次数精确登记；它们不得解析 Container 或构造应用服务。每批回滚仅撤销该批代码、测试与本表状态，不触及交易、数据、训练、模型、订单、仓位、scheduler 或 `latest/history/manifest` 产物。
 
 ## 剩余直接构造盘点
 

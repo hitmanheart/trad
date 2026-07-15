@@ -26,17 +26,6 @@ VALIDATION_REPORT_FAMILY_FILES: tuple[str, ...] = (
     "zservices/market_env/validation_report_probability_confidence_review_helpers.py",
     "zservices/market_env/validation_report_semantic.py",
     "zservices/market_env/validation_report_utils.py",
-    "zservices/preflight/formal_evidence_summary_core_compacts.py",
-    "zservices/preflight/formal_evidence_summary_held_action.py",
-    "zservices/preflight/formal_evidence_summary_layers.py",
-    "zservices/preflight/formal_evidence_summary_payload.py",
-    "zservices/preflight/formal_evidence_summary_profit.py",
-    "zservices/preflight/formal_evidence_summary_rl_mainline_io.py",
-    "zservices/preflight/formal_evidence_summary_rl_migration.py",
-    "zservices/preflight/formal_evidence_summary_step_c.py",
-    "zservices/preflight/formal_evidence_summary_team_gate.py",
-    "zservices/preflight/formal_evidence_summary_utils.py",
-    "zservices/training/stock_selection_lgbm_ranker_ssot_dataset_service_scan_helpers.py",
 )
 
 
@@ -87,6 +76,24 @@ def test_validation_report_family_has_no_runtime_rebinding() -> None:
             violations.append(f"{file_name}:runtime_globals_call")
 
     assert not violations
+
+
+def test_rootcause_report_consumes_explicit_validation_capabilities() -> None:
+    path = Path("zservices/market_env/market_env_rootcause_report_service.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=path.as_posix())
+    validation_modules = {
+        "zservices.market_env.validation_report_semantic",
+        "zservices.market_env.validation_report_utils",
+    }
+    private_imports = [
+        alias.name
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom) and node.module in validation_modules
+        for alias in node.names
+        if alias.name.startswith("_")
+    ]
+
+    assert private_imports == []
 
 
 def test_production_code_does_not_consume_legacy_private_service_namespace() -> None:

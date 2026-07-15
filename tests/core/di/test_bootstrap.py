@@ -114,11 +114,10 @@ class TestBootstrap:
     def test_get_initialized_container_when_already_initialized(self) -> None:
         """Test get initialized container (when already initialized)"""
         with patch("zinfra.di.bootstrap.initialize_services") as mock_initialize:
-            from zinfra.di.bootstrap import _container_cache, get_initialized_container
+            from zinfra.di.bootstrap import get_initialized_container
 
-            # Set cache
-            mock_container = Container.get_instance()
-            _container_cache["initialized"] = mock_container
+            mock_container = get_container()
+            mock_container.mark_application_bootstrapped()
 
             # Get initialized container
             container = get_initialized_container()
@@ -130,21 +129,20 @@ class TestBootstrap:
             assert container == mock_container
 
     def test_container_cache_behavior(self) -> None:
-        """Test container cache behavior"""
-        from zinfra.di.bootstrap import _container_cache
+        """Test the public initialized-state cache behavior."""
+        from zinfra.di.bootstrap import get_initialized_container
 
-        # Reset cache
-        _container_cache.clear()
+        container = get_container()
 
-        # Verify cache is empty
-        assert "initialized" not in _container_cache
+        def initialize_and_mark() -> Container:
+            container.mark_application_bootstrapped()
+            return container
 
-        with patch("zinfra.di.bootstrap.register_data_catalog_services"):
-            from zinfra.di.bootstrap import get_initialized_container
+        with patch(
+            "zinfra.di.bootstrap.initialize_services",
+            side_effect=initialize_and_mark,
+        ) as mock_initialize:
+            assert get_initialized_container() is container
+            assert get_initialized_container() is container
 
-            # Get initialized container
-            container = get_initialized_container()
-
-            # Verify cache is set
-            assert "initialized" in _container_cache
-            assert _container_cache["initialized"] == container
+        mock_initialize.assert_called_once()

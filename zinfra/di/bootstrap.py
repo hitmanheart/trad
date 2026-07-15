@@ -5,16 +5,14 @@
 
 import logging
 
-from zinfra.di.container import Container, LifecycleScope
+from zinfra.di.container import Container
 
 
 class _ContainerBootstrapState:
-    cache: dict[str, Container] = {}
     global_container: Container | None = None
 
 
 _CONTAINER_BOOTSTRAP_STATE = _ContainerBootstrapState()
-_container_cache = _CONTAINER_BOOTSTRAP_STATE.cache
 
 
 def bootstrap_container() -> Container:
@@ -31,7 +29,7 @@ def bootstrap_container() -> Container:
 
 
 def get_container() -> Container:
-    """获取容器实例
+    """获取进程级容器实例，但不执行应用服务装配。
 
     Returns:
         Container: 容器实例
@@ -46,10 +44,16 @@ def get_container() -> Container:
 def reset_container() -> None:
     """重置容器"""
     if _CONTAINER_BOOTSTRAP_STATE.global_container is not None:
-        _CONTAINER_BOOTSTRAP_STATE.global_container.clear_instance()
+        _CONTAINER_BOOTSTRAP_STATE.global_container.clear()
         _CONTAINER_BOOTSTRAP_STATE.global_container = None
 
-    _CONTAINER_BOOTSTRAP_STATE.cache.clear()
+    Container.clear_instance()
+
+    from zinfra.persistence.unified_data_manager_factory import (
+        clear_configured_unified_data_manager_factory,
+    )
+
+    clear_configured_unified_data_manager_factory()
 
 
 def register_data_catalog_services() -> None:
@@ -58,57 +62,32 @@ def register_data_catalog_services() -> None:
 
 
 def initialize_services() -> Container:
-    """初始化服务
-    该函数负责注册所有必要的服务组件。
+    """完成应用服务装配并返回已就绪容器。
     Returns:
         Container: 已初始化的服务容器
     """
     logger = logging.getLogger(__name__)
-
-    # 检查是否已初始化
-    if "initialized" in _CONTAINER_BOOTSTRAP_STATE.cache:
-        logger.info("容器已初始化，跳过初始化")
-        return _CONTAINER_BOOTSTRAP_STATE.cache["initialized"]
-
-    logger.info("开始注册服务容器")
-
-    try:
-        container = get_container()
-
-        # 注册核心服务
-        from share.interfaces.i_logger import ILogger
-        from zinfra.logging.log_config import LoggerService
-
-        # 注册日志服务
-        container.register(ILogger, LoggerService, scope=LifecycleScope.SINGLETON)
-
-        logger.info("服务容器注册完成")
-
-        # 返回已初始化的容器
-        _CONTAINER_BOOTSTRAP_STATE.cache["initialized"] = container
+    container = get_container()
+    if container.is_application_bootstrapped():
         return container
 
+    try:
+        from zinfra.di.service_bootstrap import bootstrap_services
+
+        bootstrap_services(container)
+        logger.info("应用服务容器装配完成")
+        return container
     except (ImportError, RuntimeError, TypeError, ValueError, AttributeError) as e:
-        logger.error("服务容器初始化失败: %s", e)
+        logger.error("应用服务容器装配失败: %s", e)
         raise
 
 
 def get_initialized_container() -> Container:
-    """获取已初始化的服务容器
+    """获取已完成应用装配的服务容器。
     Returns:
         已初始化的服务容器
     """
-    # 检查缓存
-    if "initialized" in _container_cache:
-        return _container_cache["initialized"]
-
     container = get_container()
-
-    # 检查是否已初始化
-    from zinfra.interfaces.data_catalog_service import IDataCatalogService
-
-    if not container.has(IDataCatalogService):
+    if not container.is_application_bootstrapped():
         return initialize_services()
-
-    _container_cache["initialized"] = container
     return container

@@ -124,6 +124,23 @@ def test_business_services_no_longer_repeat_data_placeholder_registrations() -> 
     container.register.assert_not_called()
 
 
+def test_complete_bootstrap_does_not_register_none_placeholder_services() -> None:
+    """无真实 owner 的历史 key 必须未注册，而不是解析为 None。"""
+    container = Container()
+
+    ServiceBootstrap(container).register_all_services()
+
+    for key in (
+        "IDataDownloadAdapter",
+        "IDataStatusChecker",
+        "IBacktestService",
+        "IEnhancedTrainingService",
+        "IEvolutionVisualizationService",
+        "IVisualizationService",
+    ):
+        assert not container.is_registered(key)
+
+
 def test_indicator_calculator_factory_resolves_without_optional_data_dependencies() -> None:
     """指标计算器类型 key 不应因缺少历史字符串数据依赖而不可解析。"""
     from bootstrap_app_services import register_indicator_calculator

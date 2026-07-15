@@ -106,6 +106,7 @@ class Container:
         self._registrations: dict[str, ComponentRegistration] = {}
         self._singletons: dict[str, object] = {}
         self._resolution_stack: list[str] = []  # 用于检测循环依赖
+        self._application_bootstrapped = False
         self._lock = threading.RLock()
 
     @classmethod
@@ -311,6 +312,16 @@ class Container:
         """检查组件是否已注册（别名方法）"""
         return self.is_registered(interface, name)
 
+    def is_application_bootstrapped(self) -> bool:
+        """Return whether the complete application composition root succeeded."""
+        with self._lock:
+            return self._application_bootstrapped
+
+    def mark_application_bootstrapped(self) -> None:
+        """Mark a successful complete application composition root."""
+        with self._lock:
+            self._application_bootstrapped = True
+
     def get_registrations(self, interface: type | None = None) -> list[RegistrationInfo]:
         """获取注册信息"""
         registrations: list[RegistrationInfo] = []
@@ -440,6 +451,7 @@ class Container:
             self._registrations.clear()
             self._singletons.clear()
             self._resolution_stack.clear()
+            self._application_bootstrapped = False
 
     def _create_instance(self, registration: ComponentRegistration) -> object:
         """创建组件实例"""

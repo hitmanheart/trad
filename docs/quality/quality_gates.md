@@ -7,6 +7,8 @@
 ## 覆盖率门禁（Coverage Gate）
 
 - 背景：当前仓库覆盖率基线不高，但我们仍然需要一个“可落地”的质量门禁，避免覆盖率倒退。
+- 统计范围 SSOT：`.coveragerc` 是唯一 coverage 配置入口；只统计 `aicommit`、`backtest`、`config`、`indicators`、`news`、`share`、`strategies`、`trad_data`、`zapi`、`zcore`、`zinfra`、`zservices`、`zui` 这 13 个正式包。根级启动脚本、备份、运行产物、历史快照与测试目录不纳入覆盖率总账。
+- 配置纪律：`.coveragerc` 固定 `branch = true`，使 `COVERAGE_PROCESS_START` 启动的子进程与 pytest 的 `--cov-branch` 使用相同数据模式；`pytest.ini` 与 CI 只启用 `--cov` / `--cov-branch`，不得传 `--cov=.` 覆盖该范围；`pyproject.toml` 不得再声明第二份 coverage 配置。默认 pytest 使用 `--cov-report=` 只采集数据、不枚举全仓生成报告；CI 显式传 XML 与 terminal report，才执行完整覆盖率总账和 baseline 门禁。这样既保证全局统计口径唯一，也避免日常 pytest 退出时递归扫描运行产物或遍历全仓生成报告。
 - CI 容器口径：主 CI 使用独立 compose project `trad-ci-test` + `docker-compose.test.yml` 的 `app-test / mongo-test / redis-test` 跑语法、ruff、mypy、contracts、e2e、pytest/coverage 与 import-linter；正式/开发运行仍使用 `docker-compose.yml` 的 `app / scheduler / api` 等服务。
 - 测试隔离：CI 测试数据默认写入 `/app/temp/trad_data`，Mongo/Redis 使用测试服务与测试库；不得为跑测试启动正式 `scheduler` 或写正式 `trad_data/unified`、latest/history/manifest。
 - 当前全仓硬门禁 SSOT：`docs/quality/coverage_baseline.json`。`pyproject.toml` 不再声明 `fail_under`，避免把长期目标误读成当前 CI 硬阻断。
@@ -47,10 +49,10 @@
 
 ## Mypy 类型门禁（Mypy Type Gate）
 
-- 当前口径：`mypy.ini` 已取消全局 `ignore_errors=True`，也不再全局禁用 `no-untyped-def/no-untyped-call/type-arg/no-any-return/var-annotated` 等迁移期错误码；默认全仓 mypy 扫描会真实检查这些错误。
+- 当前口径：`mypy.ini` 已取消全局 `ignore_errors=True`，也不再全局禁用 `no-untyped-def/no-untyped-call/type-arg/no-any-return/var-annotated` 等迁移期错误码；全仓检查统一执行 `mypy --config-file mypy.ini`，以 `files` 覆盖声明的正式源码与测试范围，并排除根目录的 `codex-*` 临时运行目录。
 - 当前 CI strict island：`mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py`。
 - 生产核心 no-regression：`quality_governance_gate` 会单独统计生产代码 strict island，当前最低线为 `66` 个生产模块，避免只用 tests/tools strict 数量冒充生产类型治理进展。
-- 生产核心 true-strict：当前硬门禁范围为 624 个现有且唯一的接口、契约、生产模块与治理工具文件。CI 通过 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成可执行命令；2026-07-10 在固定 `mypy==2.1.0` 的 Docker/app 口径下为 624 source files / 0 issues。门禁不得靠缩小文件清单、`Any` 或无解释 ignore 维持通过。
+- 生产核心 true-strict：当前硬门禁范围为 621 个现有且唯一的接口、契约、生产模块与治理工具文件。CI 通过 `python tools/checks/quality_governance_gate.py --mypy-production-strict-command` 生成可执行命令，并沿用 `mypy.ini` 的项目级配置；门禁不得靠缩小文件清单、`Any` 或无解释 ignore 维持通过。
 - 局部目录默认 strict：`share.contracts.*`、`zservices.preflight.*`、`zservices.training.*` 已在 `mypy.ini` 中显式保持 `ignore_errors=False`，目录级 mypy 会真实检查这些生产包，不再只依赖逐文件白名单。
 - 正式账户健康检查：`python tools/checks/accounting_health_check.py --json` 只读检查 `account_epoch` 初始资金、`account_events` 正式物理成交去重、`account_snapshot_last` 的现金/总资产/持仓市值自洽，以及 `seat_ledger_last` 是否保留正式 4 个 named seats。
 - 推进方式：继续治理 `annotation-unchecked`、第三方边界、可空 JSON / dict 读取和未声明接口；strict island 仍用于跟踪更高强度 `--strict` 覆盖面，但不再作为默认 mypy 是否真实检查的替代。

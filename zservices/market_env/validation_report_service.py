@@ -17,7 +17,6 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 import pandas as pd
@@ -32,353 +31,112 @@ from zservices.market_env.validation_archived_low_volatility_reviews import (
     build_low_volatility_shadow_candidate_research_payload,
     write_low_volatility_shadow_candidate_research_artifact,
 )
-
-# Internal report capabilities remain explicit imports.  The service below is the
-# only stable facade; these names are retained for its existing implementation.
-from zservices.market_env.validation_report_utils import (
-    _utc_now_iso,
-    _safe_write_json,
-    _load_json,
-    _safe_float,
-    _normalize_env_label,
-    _parse_probability_distribution_for_label,
-    _normalize_trend_sign,
-    _load_pointer_payload,
-    _load_market_breadth_daily_snapshot,
-    _load_sector_env_validation_snapshot,
-    _load_facts_frame,
-    _load_index_daily_frame,
-    _normalize_candidate_semantic_label,
-    _mean_if_present,
-    _median_if_present,
-    _short_run_context_mask,
-    _build_turn_overlap_mask,
-    _detect_actual_turn_dates,
-    _summarize_future_by_label,
-    _parse_probability_distribution,
-    _mean_metric,
-    _normalize_boundary_pair_text,
-    _shadow_candidate_rows_to_frame,
-    _metrics_by_candidate_id,
-)
-from zservices.market_env.validation_report_semantic import (
-    _build_semantic_proxy,
-    _build_semantic_mismatch_fact_profile,
-    _build_label_quality_candidate_review,
-    _build_transition_axis_weak_label_review,
-    _build_trend_axis_semantic_mismatch_window_review,
-    _build_probability_top1_label_semantic_boundary_candidate_review,
-    _build_medium_volatility_semantic_mismatch_low_confidence_boundary_design_review,
-)
 from zservices.market_env.validation_report_low_volatility import (
-    _json_float_list,
-    _append_json_float,
-    _mean_json_float_list,
-    _low_volatility_proxy_remap_candidate,
-    _low_volatility_boundary_expression_candidate,
-    _low_volatility_bucket_taxonomy_class,
-    _build_low_volatility_bucket_taxonomy_review,
-    _build_low_volatility_boundary_confidence_review,
-    _build_low_volatility_mapping_review,
-    _build_low_volatility_trend_down_neutral_boundary_review,
     _build_low_volatility_boundary_feature_expression_review,
-    _build_low_volatility_trend_label_boundary_repair_plan_review,
-    _build_low_volatility_downtrend_boundary_shadow_replay_review,
     _build_low_volatility_downtrend_annual_reversal_rootcause_review,
-    _build_multi_index_low_volatility_boundary_confidence_review,
-    _build_low_volatility_taxonomy_consensus_review,
+    _build_low_volatility_downtrend_boundary_shadow_replay_review,
     _build_low_volatility_label_governance_review,
     _build_low_volatility_rebuild_candidate_spec_review,
     _build_low_volatility_shadow_candidate_daily_rows_review,
     _build_low_volatility_shadow_candidate_history_validation_review,
+    _build_low_volatility_taxonomy_consensus_review,
+    _build_low_volatility_trend_down_neutral_boundary_review,
+    _build_low_volatility_trend_label_boundary_repair_plan_review,
+    _build_multi_index_low_volatility_boundary_confidence_review,
 )
-from zservices.market_env.validation_report_probability_confidence import (
-    _bool_at,
-    _float_at,
-    _probability_top1_label,
-    _serialize_probability_distribution,
-    _apply_boundary_confidence_calibration_proxy,
-    _build_low_confidence_high_position_detail,
-    _build_low_confidence_neutral_boundary_detail,
-    _merge_low_confidence_high_position_detail,
-    _merge_low_confidence_neutral_boundary_detail,
-    _probability_distribution_column,
-    _mean_probability_distribution,
-    _probability_distribution_summary,
-    _build_recent_probability_state_read,
-    _build_confidence_summary,
-    _build_confidence_calibration,
-    _build_confidence_bucket_rows,
-    _build_confidence_traceability_review,
-    _summarize_probability_shape_rows,
-    _top_probability_boundary_rows,
-    _build_flat_probability_label_boundary_review,
-    _axis_probability_distribution_rows,
-    _axis_probability_margin_summary,
-    _build_axis_probability_combination_review,
-    _build_axis_probability_formal_migration_precheck,
-    _build_probability_distribution_shape_review,
-    _build_confidence_system_review,
-    _build_multi_index_confidence_system_review,
-)
-from zservices.market_env.validation_report_probability_confidence_review_helpers import (
-    _build_confidence_stability_axis_funnel_review,
-    _build_confidence_stability_axis_repair_strategy_review,
-    _build_confidence_probability_trace_precheck_review,
-    _build_confidence_probability_flatness_calibration_review,
-)
-from zservices.market_env.validation_report_probability_confidence_migration_helpers import (
-    _build_recent_probability_state_no_write_evaluation_review,
-    _build_market_env_input_probability_consistency_review,
-    _build_market_env_axis_probability_contract_design_review,
-    _probability_observation_shape,
-    _build_market_env_probability_observation_candidate_rows_review,
-    _build_market_env_probability_vs_label_offline_ablation_design_review,
-    _build_market_env_probability_vs_label_offline_ablation_readout_review,
-    _build_rl_observation_probability_schema_precheck,
-    _build_rl_observation_probability_candidate_feature_row,
-    _build_rl_observation_probability_vs_legacy_offline_ablation_design_review,
-    _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review,
-    _build_probability_market_unification_migration_audit_review,
-)
-from zservices.market_env.validation_report_probability_boundary_helpers import (
-    _series_value,
-    _series_bool,
-    _date_text,
-    _first_probability_columns,
-    _probability_boundary_rows_for_frame,
-    _build_probability_flatness_confidence_small_repair_candidate,
+from zservices.market_env.validation_report_market_env_core import (
+    _build_market_env_label_candidate_paired_review,
+    _build_market_env_model_label_repair_design_review,
+    _build_market_env_shadow_training_spec_review,
+    _compute_run_lengths,
+    _current_env_label_series,
+    _evaluate_turn_points,
+    _summarize_label_candidate,
+    _summarize_low_confidence,
 )
 from zservices.market_env.validation_report_multi_index_axis import (
-    _default_validation_config,
-    _json_int,
-    _dict_list_or_empty,
-    _float_list_bucket,
-    _int_list_bucket,
-    _mean_json_metric,
-    _current_run_length,
-    _latest_value,
-    _days_since_latest,
-    _build_symbol_report_for_boundary_candidate,
-    _apply_downward_boundary_split_proxy,
-    _narrow_downward_boundary_split_rows,
-    _frame_numeric_mean,
-    write_market_env_boundary_candidate_pointer_artifact,
-    _build_market_state_axis_window_stability,
+    _build_confidence_improvement_feasibility_review,
+    _build_direction_axis_shadow_candidate_review,
+    _build_market_env_four_axis_boundary_candidate_review,
     _build_market_state_axis_review,
     _build_multi_index_divergence,
-    _build_multi_index_weak_supervision_label_review,
     _build_multi_index_label_candidate_paired_review,
     _build_multi_index_transition_axis_review,
+    _build_multi_index_weak_supervision_label_review,
     _build_trend_axis_top_mismatch_window_sample_review,
-    _build_market_env_four_axis_boundary_candidate_review,
-    _boundary_fact_profile,
-    _downtrend_boundary_shadow_candidate_id,
-    _direction_axis_label_from_probability_row,
-    _build_direction_axis_kline_proxy,
-    _direction_axis_future_match_series,
-    _direction_axis_match_rate,
-    _summarize_direction_axis_read,
-    _build_direction_axis_shadow_candidate_review,
-    _build_confidence_improvement_feasibility_review,
-    _boundary_shadow_rows_to_frame,
-    _summarize_boundary_shadow_frame,
+    _dict_list_or_empty,
+    _json_int,
 )
-from zservices.market_env.validation_report_multi_index_axis_location_helpers import (
-    _numeric_dropna,
-    _safe_float_values,
-    _string_list,
-    _metric_gap,
-    _axis_priority_level,
-    _axis_readiness_from_gap,
-    _location_axis_bucket,
-    _summarize_location_axis_bucket_frame,
-    _location_axis_target_vs_rest_row,
-    _build_location_axis_stability_read,
-    _build_location_axis_standalone_validation_review,
-    _build_market_env_axis_accuracy_priority_review,
+from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
+    _build_market_env_four_axis_repair_focus_review,
 )
-from zservices.market_env.validation_report_multi_index_axis_review_helpers import (
-    _build_market_env_five_axis_acceptance_review,
-    _build_four_weak_axis_evaluation_method_review,
-    _build_market_env_trend_transition_mainline_review,
+from zservices.market_env.validation_report_multi_index_axis_consensus_helpers import (
+    _build_multi_index_axis_consensus_review,
+    _top_mismatches,
 )
 from zservices.market_env.validation_report_multi_index_axis_contract_helpers import (
     _build_axis_observation_candidate_spec_review,
     _build_location_axis_rl_observation_contract_precheck_review,
     _build_transition_axis_miss_false_positive_profile_review,
 )
-from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
-    _build_market_env_four_axis_repair_focus_review,
-    _four_axis_boundary_candidate_profile,
-    _build_four_axis_candidate_rule_row,
-    _build_minimal_four_axis_candidate_rule_draft,
-    _four_axis_boundary_row_key,
-    _four_axis_minimal_rule_matches,
-    _build_minimal_four_axis_candidate_shadow_replay_review,
-    _build_boundary_exclusion_or_split_review,
+from zservices.market_env.validation_report_multi_index_axis_location_helpers import (
+    _build_location_axis_standalone_validation_review,
+    _build_market_env_axis_accuracy_priority_review,
 )
-from zservices.market_env.validation_report_multi_index_axis_consensus_helpers import (
-    _build_axis_driver_breakdown,
-    _build_neutral_boundary_fact_classification,
-    _build_medium_volatility_neutral_boundary_detail,
-    _merge_neutral_boundary_fact_classifications,
-    _merge_medium_volatility_neutral_boundary_detail,
-    _axis_driver_row_by_axis,
-    _build_multi_window_axis_driver_summary,
-    _build_multi_index_axis_consensus_review,
+from zservices.market_env.validation_report_multi_index_axis_review_helpers import (
+    _build_four_weak_axis_evaluation_method_review,
+    _build_market_env_five_axis_acceptance_review,
+    _build_market_env_trend_transition_mainline_review,
 )
-from zservices.market_env.validation_report_market_env_core import (
-    _as_dict,
-    _as_list,
-    _current_env_label_series,
-    _detect_candidate_label_turn_dates,
-    _evaluate_turn_points,
-    _compute_run_lengths,
-    _summarize_run_lengths,
-    _compute_flip_rate,
-    _trailing_majority_smooth,
-    _is_trend_turn_risk,
-    _numeric_abs_change_exceeds,
-    _is_60d_position_switch_risk,
-    _turn_guard_mask,
-    _turn_guarded_trailing_majority_smooth,
-    _summarize_low_confidence,
-    _summarize_label_candidate,
-    _build_weak_label_turn_miss_rootcause_review,
-    _build_market_env_label_candidate_paired_review,
-    _build_market_env_model_label_repair_design_review,
-    _build_market_env_shadow_training_spec_review,
-    _build_market_env_shadow_run_preflight_readiness,
+from zservices.market_env.validation_report_probability_confidence import (
+    _build_confidence_calibration,
+    _build_confidence_summary,
+    _build_confidence_system_review,
+    _build_multi_index_confidence_system_review,
+)
+from zservices.market_env.validation_report_probability_confidence_migration_helpers import (
+    _build_market_env_axis_probability_contract_design_review,
+    _build_market_env_input_probability_consistency_review,
+    _build_market_env_probability_observation_candidate_rows_review,
+    _build_market_env_probability_vs_label_offline_ablation_design_review,
+    _build_market_env_probability_vs_label_offline_ablation_readout_review,
+    _build_probability_market_unification_migration_audit_review,
+    _build_recent_probability_state_no_write_evaluation_review,
+    _build_rl_observation_probability_candidate_feature_row,
+    _build_rl_observation_probability_vs_legacy_offline_ablation_design_review,
+    _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review,
+)
+from zservices.market_env.validation_report_probability_confidence_review_helpers import (
+    _build_confidence_probability_flatness_calibration_review,
+    _build_confidence_probability_trace_precheck_review,
+    _build_confidence_stability_axis_funnel_review,
+    _build_confidence_stability_axis_repair_strategy_review,
+)
+from zservices.market_env.validation_report_semantic import (
+    _build_label_quality_candidate_review,
+    _build_probability_top1_label_semantic_boundary_candidate_review,
+    _build_semantic_proxy,
+    _build_trend_axis_semantic_mismatch_window_review,
 )
 
-if TYPE_CHECKING:
-    from zservices.market_env.validation_report_low_volatility import (
-        _build_low_volatility_boundary_feature_expression_review,
-        _build_low_volatility_downtrend_annual_reversal_rootcause_review,
-        _build_low_volatility_downtrend_boundary_shadow_replay_review,
-        _build_low_volatility_label_governance_review,
-        _build_low_volatility_rebuild_candidate_spec_review,
-        _build_low_volatility_shadow_candidate_daily_rows_review,
-        _build_low_volatility_shadow_candidate_history_validation_review,
-        _build_low_volatility_taxonomy_consensus_review,
-        _build_low_volatility_trend_down_neutral_boundary_review,
-        _build_low_volatility_trend_label_boundary_repair_plan_review,
-        _build_multi_index_low_volatility_boundary_confidence_review,
-    )
-    from zservices.market_env.validation_report_market_env_core import (
-        _build_market_env_model_label_repair_design_review,
-        _build_market_env_shadow_training_spec_review,
-        _compute_flip_rate,
-        _compute_run_lengths,
-        _current_env_label_series,
-        _evaluate_turn_points,
-        _summarize_label_candidate,
-        _summarize_run_lengths,
-    )
-    from zservices.market_env.validation_report_multi_index_axis import (
-        _build_confidence_improvement_feasibility_review,
-        _build_direction_axis_shadow_candidate_review,
-        _build_market_env_four_axis_boundary_candidate_review,
-        _build_market_state_axis_review,
-        _build_multi_index_divergence,
-        _build_multi_index_label_candidate_paired_review,
-        _build_multi_index_transition_axis_review,
-        _build_multi_index_weak_supervision_label_review,
-        _build_trend_axis_top_mismatch_window_sample_review,
-        _dict_list_or_empty,
-        _json_int,
-    )
-    from zservices.market_env.validation_report_multi_index_axis_boundary_helpers import (
-        _build_market_env_four_axis_repair_focus_review,
-    )
-    from zservices.market_env.validation_report_multi_index_axis_consensus_helpers import (
-        _build_multi_index_axis_consensus_review,
-    )
-    from zservices.market_env.validation_report_multi_index_axis_contract_helpers import (
-        _build_axis_observation_candidate_spec_review,
-        _build_location_axis_rl_observation_contract_precheck_review,
-        _build_transition_axis_miss_false_positive_profile_review,
-    )
-    from zservices.market_env.validation_report_multi_index_axis_location_helpers import (
-        _build_location_axis_standalone_validation_review,
-        _build_market_env_axis_accuracy_priority_review,
-    )
-    from zservices.market_env.validation_report_multi_index_axis_review_helpers import (
-        _build_four_weak_axis_evaluation_method_review,
-        _build_market_env_five_axis_acceptance_review,
-        _build_market_env_trend_transition_mainline_review,
-    )
-    from zservices.market_env.validation_report_probability_confidence import (
-        _build_confidence_calibration,
-        _build_confidence_summary,
-        _build_confidence_system_review,
-        _build_low_confidence_high_position_detail,
-        _build_multi_index_confidence_system_review,
-    )
-    from zservices.market_env.validation_report_probability_confidence_migration_helpers import (
-        _build_market_env_axis_probability_contract_design_review,
-        _build_market_env_input_probability_consistency_review,
-        _build_market_env_probability_observation_candidate_rows_review,
-        _build_market_env_probability_vs_label_offline_ablation_design_review,
-        _build_probability_market_unification_migration_audit_review,
-        _build_recent_probability_state_no_write_evaluation_review,
-        _build_rl_observation_probability_candidate_feature_row,
-        _build_rl_observation_probability_vs_legacy_offline_ablation_design_review,
-        _build_rl_observation_probability_vs_legacy_offline_ablation_readout_review,
-    )
-    from zservices.market_env.validation_report_probability_confidence_review_helpers import (
-        _build_confidence_probability_flatness_calibration_review,
-        _build_confidence_probability_trace_precheck_review,
-        _build_confidence_stability_axis_funnel_review,
-        _build_confidence_stability_axis_repair_strategy_review,
-    )
-    from zservices.market_env.validation_report_semantic import (
-        _build_label_quality_candidate_review,
-        _build_probability_top1_label_semantic_boundary_candidate_review,
-        _build_semantic_proxy,
-        _build_trend_axis_semantic_mismatch_window_review,
-    )
-    from zservices.market_env.validation_report_utils import (
-        _detect_actual_turn_dates,
-        _load_facts_frame,
-        _load_index_daily_frame,
-        _load_market_breadth_daily_snapshot,
-        _load_pointer_payload,
-        _load_sector_env_validation_snapshot,
-        _mean_if_present,
-        _normalize_candidate_semantic_label,
-        _normalize_env_label,
-        _normalize_trend_sign,
-        _safe_float,
-        _safe_write_json,
-        _summarize_future_by_label,
-        _utc_now_iso,
-    )
-
-    def _summarize_low_confidence(
-        frame: pd.DataFrame,
-        *,
-        actual_turn_dates: list[pd.Timestamp],
-        config: ValidationConfig,
-    ) -> JsonDict: ...
-
-    def _build_market_env_label_candidate_paired_review(
-        *,
-        frame: pd.DataFrame,
-        predicted: pd.Series,
-        proxy: pd.Series,
-        horizons: tuple[int, ...],
-        actual_turn_dates: list[pd.Timestamp],
-        config: ValidationConfig,
-    ) -> JsonDict: ...
-
-    def _build_market_env_probability_vs_label_offline_ablation_readout_review(
-        *,
-        frames_by_symbol: dict[str, pd.DataFrame],
-        report: JsonDict,
-        config: ValidationConfig,
-    ) -> JsonDict: ...
+# Internal report capabilities remain explicit imports.  The service below is the
+# only stable facade; these names are retained for its existing implementation.
+from zservices.market_env.validation_report_utils import (
+    _detect_actual_turn_dates,
+    _distribution,
+    _load_facts_frame,
+    _load_index_daily_frame,
+    _load_market_breadth_daily_snapshot,
+    _load_pointer_payload,
+    _load_sector_env_validation_snapshot,
+    _normalize_candidate_semantic_label,
+    _normalize_env_label,
+    _normalize_trend_sign,
+    _safe_float,
+    _safe_write_json,
+    _summarize_future_by_label,
+    _utc_now_iso,
+)
 
 RUNTIME_DIR = Path("runtime_data")
 INDEX_DAILY_DIR = Path("trad_data") / "unified" / "raw" / "index" / "daily"
@@ -633,21 +391,6 @@ def _build_feature_contract(
     }
 
 
-def _rolling_last_rank_pct(series: pd.Series, *, window: int, min_periods: int) -> pd.Series:
-    values = pd.to_numeric(series, errors="coerce").to_numpy(dtype=float)
-    out = np.full(len(values), np.nan, dtype=float)
-    for idx, value in enumerate(values):
-        if not math.isfinite(value):
-            continue
-        start = max(0, idx - int(window) + 1)
-        window_values = values[start : idx + 1]
-        valid = window_values[np.isfinite(window_values)]
-        if valid.size < int(min_periods):
-            continue
-        out[idx] = float(np.sum(valid <= value) / float(valid.size))
-    return pd.Series(out, index=series.index)
-
-
 def _compute_forward_stats(close: pd.Series, *, horizons: tuple[int, ...]) -> pd.DataFrame:
     close_values = pd.to_numeric(close, errors="coerce").to_numpy(dtype=float)
     out: dict[str, list[float | None]] = {}
@@ -681,28 +424,6 @@ def _compute_forward_stats(close: pd.Series, *, horizons: tuple[int, ...]) -> pd
         out[f"future_{int(horizon)}d_max_drawdown"] = max_drawdowns
         out[f"future_{int(horizon)}d_volatility"] = volatilities
     return pd.DataFrame(out)
-
-
-def _top_mismatches(predicted: pd.Series, proxy: pd.Series, *, limit: int = 5) -> JsonRows:
-    subset = pd.DataFrame({"predicted": predicted, "proxy": proxy})
-    subset = subset[(subset["predicted"] != subset["proxy"]) & subset["proxy"].notna()]
-    if subset.empty:
-        return []
-    counts = (
-        subset.groupby(["predicted", "proxy"], dropna=False)
-        .size()
-        .reset_index(name="count")
-        .sort_values("count", ascending=False)
-        .head(limit)
-    )
-    return [
-        {
-            "predicted": str(row["predicted"]),
-            "proxy": str(row["proxy"]),
-            "count": int(row["count"]),
-        }
-        for _, row in counts.iterrows()
-    ]
 
 
 def _detect_predicted_turn_dates(frame: pd.DataFrame) -> list[pd.Timestamp]:
@@ -775,220 +496,6 @@ def _build_turning_delta(left: JsonDict, right: JsonDict) -> JsonDict:
             "team_gate_or_position_sizing_signal",
         ],
     }
-
-
-def _distribution(series: pd.Series, *, limit: int = 8) -> dict[str, int]:
-    if series.empty:
-        return {}
-    counts = series.astype(str).replace({"nan": "unknown"}).value_counts(dropna=False).head(limit)
-    return {str(key): int(value) for key, value in counts.to_dict().items()}
-
-
-def _rate_level(value: float | None) -> str:
-    if value is None:
-        return "unknown"
-    if value >= 0.80:
-        return "severe"
-    if value >= 0.55:
-        return "high"
-    if value >= 0.35:
-        return "medium"
-    return "low"
-
-
-def _build_high_position_medium_neutral_detail(
-    *,
-    group: pd.DataFrame,
-    medium_mask: pd.Series,
-    near_high: pd.Series,
-    low_confidence: pd.Series,
-    turn_context: pd.Series,
-    short_run_context: pd.Series,
-    rsi_move: pd.Series,
-) -> JsonDict:
-    sample_count = int(len(group))
-    high_position_medium = medium_mask & near_high
-    high_position_medium_count = int(high_position_medium.sum())
-    if high_position_medium_count <= 0:
-        return {
-            "status": "not_enough_high_position_medium_samples",
-            "apply_path": "readonly_or_zero_behavior",
-            "facts_only": True,
-            "sample_count": sample_count,
-            "high_position_medium_count": 0,
-            "breakdown_counts": {},
-            "breakdown_rates_within_high_position_medium": {},
-            "candidate_expression_counts": {},
-            "dominant_high_position_read": None,
-            "must_not_read_as": [
-                "rl_observation_change",
-                "trading_decision_change",
-                "team_gate_or_position_sizing_signal",
-            ],
-        }
-
-    low_confidence_high_position = high_position_medium & low_confidence
-    turn_risk_high_position = high_position_medium & turn_context
-    rsi_move_high_position = high_position_medium & rsi_move
-    low_confidence_high_position_detail = _build_low_confidence_high_position_detail(
-        group=group,
-        low_confidence_high_position=low_confidence_high_position,
-        turn_context=turn_context,
-        short_run_context=short_run_context,
-        rsi_move=rsi_move,
-    )
-    calm_high_position = (
-        high_position_medium
-        & ~low_confidence
-        & ~turn_context
-        & ~short_run_context
-        & ~rsi_move
-    )
-    breakdown_counts = {
-        "high_position_medium_with_low_confidence": int(low_confidence_high_position.sum()),
-        "high_position_medium_with_turn_context": int(turn_risk_high_position.sum()),
-        "high_position_medium_with_short_run_context": int(
-            (high_position_medium & short_run_context).sum()
-        ),
-        "high_position_medium_with_rsi_move": int(rsi_move_high_position.sum()),
-        "high_position_medium_with_low_confidence_and_rsi_move": int(
-            (high_position_medium & low_confidence & rsi_move).sum()
-        ),
-        "high_position_medium_with_low_confidence_and_turn_context": int(
-            (high_position_medium & low_confidence & turn_context).sum()
-        ),
-        "isolated_high_position_medium_without_low_confidence_turn_short_or_rsi": int(
-            calm_high_position.sum()
-        ),
-    }
-    candidate_expression_counts = {
-        "low_confidence_high_position_boundary": int(low_confidence_high_position.sum()),
-        "high_position_turn_risk_neutral": int(turn_risk_high_position.sum()),
-        "high_position_rsi_move_neutral_boundary": int(rsi_move_high_position.sum()),
-        "high_position_calm_neutral": int(calm_high_position.sum()),
-    }
-    dominant_high_position_read = max(
-        candidate_expression_counts.items(),
-        key=lambda item: (int(item[1]), str(item[0])),
-    )[0]
-    high_position_group = group.loc[high_position_medium]
-    return {
-        "status": "candidate_observing",
-        "apply_path": "readonly_or_zero_behavior",
-        "facts_only": True,
-        "sample_count": sample_count,
-        "high_position_medium_count": high_position_medium_count,
-        "drawdown_from_60d_high_floor": -0.03,
-        "rsi_abs_move_threshold": 8.0,
-        "market_env_confidence_mean_within_high_position_medium": _mean_if_present(
-            high_position_group,
-            "market_env_confidence",
-        ),
-        "drawdown_from_60d_high_mean_within_high_position_medium": _mean_if_present(
-            high_position_group,
-            "drawdown_from_60d_high",
-        ),
-        "rsi_5d_change_mean_within_high_position_medium": _mean_if_present(
-            high_position_group,
-            "rsi_5d_change",
-        ),
-        "breakdown_counts": breakdown_counts,
-        "breakdown_rates_within_high_position_medium": {
-            key: float(value / high_position_medium_count) for key, value in breakdown_counts.items()
-        },
-        "low_confidence_high_position_detail": low_confidence_high_position_detail,
-        "candidate_expression_counts": candidate_expression_counts,
-        "candidate_expression_rates_within_high_position_medium": {
-            key: float(value / high_position_medium_count)
-            for key, value in candidate_expression_counts.items()
-        },
-        "dominant_high_position_read": dominant_high_position_read,
-        "business_question": "60日高位附近的 medium 波动 neutral 为什么被 low_volatility 吸收。",
-        "human_read": (
-            "高位 medium neutral 子画像：判断它更像低置信高位边界、变盘前震荡、"
-            "RSI 变化边界，还是单纯高位平静中性。"
-        ),
-        "must_not_read_as": [
-            "rl_observation_change",
-            "trading_decision_change",
-            "team_gate_or_position_sizing_signal",
-        ],
-    }
-
-
-def _merge_high_position_medium_neutral_detail(
-    merged_counts: dict[str, int],
-    *,
-    merged_expression_counts: dict[str, int],
-    low_confidence_high_position_detail: JsonDict | None,
-    high_position_medium_count: int,
-    weighted_high_position_confidence_sum: float,
-    weighted_high_position_confidence_weight: int,
-    sample_count: int,
-) -> JsonDict | None:
-    if not merged_counts and high_position_medium_count <= 0:
-        return None
-    dominant_high_position_read = (
-        max(merged_expression_counts.items(), key=lambda item: (int(item[1]), str(item[0])))[0]
-        if merged_expression_counts
-        else None
-    )
-    sorted_counts = dict(sorted(merged_counts.items(), key=lambda item: (-int(item[1]), item[0])))
-    sorted_expression_counts = dict(
-        sorted(merged_expression_counts.items(), key=lambda item: (-int(item[1]), item[0]))
-    )
-    return {
-        "status": "candidate_observing",
-        "apply_path": "readonly_or_zero_behavior",
-        "facts_only": True,
-        "sample_count": int(sample_count),
-        "high_position_medium_count": int(high_position_medium_count),
-        "market_env_confidence_mean_within_high_position_medium": (
-            float(weighted_high_position_confidence_sum / weighted_high_position_confidence_weight)
-            if weighted_high_position_confidence_weight > 0
-            else None
-        ),
-        "breakdown_counts": sorted_counts,
-        "breakdown_rates_within_high_position_medium": {
-            key: (float(value / high_position_medium_count) if high_position_medium_count > 0 else None)
-            for key, value in sorted_counts.items()
-        },
-        "candidate_expression_counts": sorted_expression_counts,
-        "candidate_expression_rates_within_high_position_medium": {
-            key: (float(value / high_position_medium_count) if high_position_medium_count > 0 else None)
-            for key, value in sorted_expression_counts.items()
-        },
-        "low_confidence_high_position_detail": low_confidence_high_position_detail,
-        "dominant_high_position_read": dominant_high_position_read,
-        "human_read": "跨指数高位 medium neutral 子画像：判断高位附近样本主要叠加低置信、RSI 变化还是转折风险。",
-        "must_not_read_as": [
-            "rl_observation_change",
-            "trading_decision_change",
-            "team_gate_or_position_sizing_signal",
-        ],
-    }
-
-
-def _numeric_profile_delta(
-    *,
-    left: JsonDict | None,
-    right: JsonDict | None,
-    keys: tuple[str, ...],
-) -> JsonDict:
-    if not isinstance(left, dict) or not isinstance(right, dict):
-        return {}
-    out: JsonDict = {}
-    for key in keys:
-        left_value = _safe_float(left.get(key))
-        right_value = _safe_float(right.get(key))
-        out[key] = {
-            "left": left_value,
-            "right": right_value,
-            "delta_left_minus_right": (
-                float(left_value - right_value) if left_value is not None and right_value is not None else None
-            ),
-        }
-    return out
 
 
 def _build_weak_supervision_label_candidate_review(
@@ -1096,92 +603,6 @@ def _candidate_metric_delta(left: JsonDict, right: JsonDict) -> JsonDict:
             "team_gate_or_position_sizing_signal",
         ],
     }
-
-
-def _build_candidate_comparison_rows(
-    *,
-    frame: pd.DataFrame,
-    predicted: pd.Series,
-    proxy: pd.Series,
-    smoothed: pd.Series,
-    low_vol_remapped: pd.Series,
-    low_vol_boundary_expression: pd.Series,
-    low_vol_boundary_expression_smoothed: pd.Series,
-    low_vol_boundary_expression_turn_guarded: pd.Series,
-    horizons: tuple[int, ...],
-    actual_turn_dates: list[pd.Timestamp],
-    config: ValidationConfig,
-) -> JsonRows:
-    current_summary = _summarize_label_candidate(
-        candidate_id="current_market_env_label",
-        label_source="probability_top1_label",
-        labels=predicted,
-        proxy=proxy,
-        frame=frame,
-        horizons=horizons,
-        actual_turn_dates=actual_turn_dates,
-        config=config,
-    )
-    probability_top1_summary = {
-        **current_summary,
-        "candidate_id": "probability_top1_label_current_readonly",
-        "label_source": "probability_top1_label",
-        "legacy_compatibility_alias": "current_market_env_label",
-    }
-    return [
-        probability_top1_summary,
-        current_summary,
-        _summarize_label_candidate(
-            candidate_id="trailing_3_day_majority_without_lookahead",
-            label_source="candidate_smoothing",
-            labels=smoothed,
-            proxy=proxy,
-            frame=frame,
-            horizons=horizons,
-            actual_turn_dates=actual_turn_dates,
-            config=config,
-        ),
-        _summarize_label_candidate(
-            candidate_id="low_volatility_proxy_remap_readonly",
-            label_source="diagnostic_semantic_proxy_remap",
-            labels=low_vol_remapped,
-            proxy=proxy,
-            frame=frame,
-            horizons=horizons,
-            actual_turn_dates=actual_turn_dates,
-            config=config,
-        ),
-        _summarize_label_candidate(
-            candidate_id="low_volatility_boundary_expression_readonly",
-            label_source="diagnostic_boundary_expression_candidate",
-            labels=low_vol_boundary_expression,
-            proxy=proxy,
-            frame=frame,
-            horizons=horizons,
-            actual_turn_dates=actual_turn_dates,
-            config=config,
-        ),
-        _summarize_label_candidate(
-            candidate_id="low_volatility_boundary_expression_trailing_3d_readonly",
-            label_source="diagnostic_boundary_expression_trailing_3d_candidate",
-            labels=low_vol_boundary_expression_smoothed,
-            proxy=proxy,
-            frame=frame,
-            horizons=horizons,
-            actual_turn_dates=actual_turn_dates,
-            config=config,
-        ),
-        _summarize_label_candidate(
-            candidate_id="low_volatility_boundary_expression_turn_guarded_smoothing_readonly",
-            label_source="diagnostic_boundary_expression_turn_guarded_smoothing_candidate",
-            labels=low_vol_boundary_expression_turn_guarded,
-            proxy=proxy,
-            frame=frame,
-            horizons=horizons,
-            actual_turn_dates=actual_turn_dates,
-            config=config,
-        ),
-    ]
 
 
 def _build_candidate_window_comparison(
@@ -1776,88 +1197,6 @@ def _build_recommendations(
     return recommendations
 
 
-def _label_vs_proxy_metrics(
-    *,
-    labels: pd.Series,
-    proxy: pd.Series,
-    confidence: pd.Series,
-    volatility: pd.Series,
-    low_confidence_threshold: float,
-    top2_margin: pd.Series | None = None,
-) -> JsonDict:
-    aligned = pd.DataFrame(
-        {
-            "label": labels.map(_normalize_env_label),
-            "proxy": proxy.map(_normalize_env_label),
-            "confidence": pd.to_numeric(confidence, errors="coerce"),
-            "volatility": volatility.astype(str).str.lower(),
-        }
-    ).dropna(subset=["label", "proxy"])
-    if top2_margin is not None:
-        aligned["top2_margin"] = pd.to_numeric(top2_margin, errors="coerce")
-    sample_count = int(len(aligned))
-    if sample_count <= 0:
-        return {
-            "sample_count": 0,
-            "semantic_mismatch_rate": None,
-            "semantic_agreement_rate": None,
-            "low_confidence_rate": None,
-            "medium_volatility_mismatch_rate": None,
-            "short_run_le_2d_rate": None,
-            "flip_rate": None,
-            "top2_margin_mean": None,
-        }
-    mismatch = aligned["label"] != aligned["proxy"]
-    low_conf = aligned["confidence"].lt(float(low_confidence_threshold)).fillna(False)
-    medium = aligned["volatility"].eq("medium")
-    run_lengths = _summarize_run_lengths(aligned["label"])
-    return {
-        "sample_count": sample_count,
-        "semantic_mismatch_rate": float(mismatch.mean()),
-        "semantic_agreement_rate": float(1.0 - mismatch.mean()),
-        "low_confidence_rate": float(low_conf.mean()),
-        "medium_volatility_mismatch_rate": float((medium & mismatch).mean()),
-        "short_run_le_2d_rate": run_lengths.get("short_run_le_2d_rate"),
-        "flip_rate": _compute_flip_rate(aligned["label"]),
-        "top2_margin_mean": (
-            float(aligned["top2_margin"].dropna().mean())
-            if "top2_margin" in aligned.columns and not aligned["top2_margin"].dropna().empty
-            else None
-        ),
-    }
-
-
-def _metric_delta_row(
-    *,
-    metric_id: str,
-    baseline: JsonDict,
-    candidate: JsonDict,
-    prefer: str,
-    axis_id: str,
-) -> JsonDict:
-    left = _safe_float(baseline.get(metric_id))
-    right = _safe_float(candidate.get(metric_id))
-    delta = float(right - left) if left is not None and right is not None else None
-    improved: bool | None
-    if delta is None:
-        improved = None
-    elif prefer == "lower":
-        improved = bool(delta < 0.0)
-    elif prefer == "higher":
-        improved = bool(delta > 0.0)
-    else:
-        improved = None
-    return {
-        "metric_id": metric_id,
-        "axis_id": axis_id,
-        "baseline_value": left,
-        "candidate_value": right,
-        "delta_candidate_minus_baseline": delta,
-        "prefer": prefer,
-        "candidate_improved": improved,
-    }
-
-
 def build_rl_observation_probability_candidate_export_payload(
     report: JsonDict,
 ) -> JsonDict:
@@ -1957,18 +1296,6 @@ def write_rl_observation_probability_candidate_export_artifact(
     _safe_write_json(last_path, payload)
     _safe_write_json(history_path, payload)
     return payload
-
-
-def _driver_level(rate: float | None) -> str:
-    if rate is None:
-        return "evidence_gap"
-    if rate >= 0.70:
-        return "P0"
-    if rate >= 0.45:
-        return "P1"
-    if rate >= 0.20:
-        return "P2"
-    return "observe"
 
 
 def _build_source_traceability_gap_review(report: JsonDict) -> JsonDict:

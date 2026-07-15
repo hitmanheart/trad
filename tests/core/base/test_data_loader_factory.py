@@ -19,6 +19,7 @@ from unittest.mock import Mock, patch
 import pandas as pd
 
 from zinfra.base import BaseDataLoader
+from zinfra.base.factory_base import SingletonFactory
 from zinfra.persistence.data_loader_factory import (
     DataLoaderFactory,
     JsonDict,
@@ -154,6 +155,14 @@ class TestDataLoaderFactory(unittest.TestCase):
         # Verify same instance
         self.assertIs(factory1, factory2)
         self.assertEqual(id(factory1), id(factory2))
+
+    def test_loader_factory_has_no_generic_factory_registry_or_cache(self) -> None:
+        """Loader cache is local technical state, not a second generic factory."""
+        factory = get_data_loader_factory()
+
+        self.assertFalse(issubclass(DataLoaderFactory, SingletonFactory))
+        self.assertFalse(hasattr(factory, "_registry"))
+        self.assertFalse(hasattr(factory, "_instances"))
 
     def test_singleton_thread_safety(self) -> None:
         """Test thread safety of singleton pattern"""

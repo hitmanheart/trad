@@ -9,6 +9,11 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+from zinfra.di.container import Container
+from zinfra.web_performance.di_lifecycle import (
+    clear_configured_web_performance_container_for_tests,
+    configure_web_performance_container,
+)
 from zui.utils.ui_cache_manager import UICacheManager, get_ui_cache_manager, reset_ui_cache_manager, resolve_ui_cache_backend
 
 
@@ -50,6 +55,8 @@ def test_ui_cache_manager_prefers_explicit_backend() -> None:
 
 
 def test_ui_cache_manager_uses_web_performance_di_lifecycle_singleton() -> None:
+    container = Container()
+    configure_web_performance_container(lambda: container)
     reset_ui_cache_manager()
     try:
         first = get_ui_cache_manager()
@@ -58,6 +65,7 @@ def test_ui_cache_manager_uses_web_performance_di_lifecycle_singleton() -> None:
         assert first is second
     finally:
         reset_ui_cache_manager()
+        clear_configured_web_performance_container_for_tests()
 
 
 def test_ui_cache_manager_no_longer_uses_module_level_singleton_or_uninitialized_web_manager() -> None:

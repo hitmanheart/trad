@@ -672,7 +672,7 @@ def _build_formal_reference_compare_summary(
     candidate_metrics = _dict_value(candidate_payload, "metrics")
     execution_diag = _dict_value(candidate_payload, "execution_diagnostics")
     cost_diag = _dict_value(execution_diag, "cost")
-    fees_total = candidate_metrics.get("fees_total")
+    fees_total = cost_diag.get("fees_total")
     final_value = candidate_metrics.get("final_value")
     total_return = candidate_metrics.get("total_return")
     max_drawdown = candidate_metrics.get("max_drawdown")
@@ -731,7 +731,7 @@ def _build_formal_reference_compare_summary(
         "positive_day_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else 0.0,
         "trade_win_rate_mean": float(win_rate) if isinstance(win_rate, (int, float)) else 0.0,
         "turnover_cost_ratio": float(turnover_cost_ratio or 0.0),
-        "turnover_cost_ratio_source": "offline_eval.candidate.metrics.fees_total/final_value",
+        "turnover_cost_ratio_source": "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value",
         "rolling_20d_profitability_after_fee_p50": (
             float(rolling_p50) if isinstance(rolling_p50, (int, float)) else None
         ),

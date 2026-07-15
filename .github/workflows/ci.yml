@@ -82,7 +82,7 @@ jobs:
           $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc "cd /app && mypy --strict tools/checks/quality_governance_gate.py tools/checks/run_mutation_profile.py"
           BASH
 
-      # Hard gate: the pinned generated command must stay green across all 624 declared files.
+      # Hard gate: the generated command must stay green across every declared strict file.
       - name: Type check (mypy production true-strict island)
         run: |
           . tools/checks/ci_step_timer.sh
@@ -116,7 +116,7 @@ jobs:
           $CI_COMPOSE exec -T "$CI_APP_SERVICE" sh -lc \
             "mkdir -p reports/coverage && \
             COVERAGE_FILE=reports/coverage/.coverage \
-            pytest -q --cov=. --cov-branch \
+            pytest -q --cov --cov-branch \
             --cov-report=xml:reports/coverage/coverage.xml \
             --cov-report=term-missing"
           BASH

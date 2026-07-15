@@ -313,11 +313,16 @@ def configure_unified_data_manager_factory(
         _default_factory_provider = provider
 
 
-def clear_configured_unified_data_manager_factory_for_tests() -> None:
-    """Clear the composition-root provider for test isolation only."""
+def clear_configured_unified_data_manager_factory() -> None:
+    """Clear the composition-root provider when its owning container is reset."""
     global _default_factory_provider
     with _factory_lock:
         _default_factory_provider = None
+
+
+def clear_configured_unified_data_manager_factory_for_tests() -> None:
+    """Clear the composition-root provider for test isolation only."""
+    clear_configured_unified_data_manager_factory()
 
 
 def get_unified_data_manager_factory() -> IDataManagerFactory:

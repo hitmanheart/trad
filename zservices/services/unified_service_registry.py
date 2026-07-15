@@ -32,7 +32,7 @@ logger = get_logger(__name__)
 JsonDict = dict[str, object]
 
 
-class UnifiedServiceRegistry(IUnifiedServiceRegistry[object]):
+class UnifiedServiceRegistry(IUnifiedServiceRegistry):
     """统一服务注册表基础实现
 
     提供线程安全的服务注册表功能, 支持服务的注册、注销、查询和状态管理.
@@ -47,14 +47,14 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[object]):
 
         """
         self._registry_name = registry_name
-        self._services: dict[str, ServiceRegistration[object]] = {}
+        self._services: dict[str, ServiceRegistration] = {}
         self._lock = threading.RLock()  # 使用可重入锁
-        self._health_checkers: dict[str, Callable[[object], bool]] = {}
+        self._health_checkers: dict[str, Callable[[], bool]] = {}
         self._event_listeners: list[Callable[[str, str, ServiceLifecycleState], None]] = []
 
         logger.info("初始化服务注册表: %s", registry_name)
 
-    def register_service(self, registration: ServiceRegistration[object]) -> bool:
+    def register_service(self, registration: ServiceRegistration) -> bool:
         """注册服务
 
         Args:
@@ -132,14 +132,14 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[object]):
 
             return True
 
-    def get_service(self, service_id: str) -> ServiceRegistration[object] | None:
+    def get_service(self, service_id: str) -> ServiceRegistration | None:
         """获取服务注册信息
 
         Args:
             service_id: 服务ID
 
         Returns:
-            Optional[ServiceRegistration[object]]: 服务注册信息, 不存在时返回None
+            Optional[ServiceRegistration]: 服务注册信息, 不存在时返回None
 
         """
         with self._lock:
@@ -148,13 +148,13 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[object]):
     def list_services(
         self,
         service_type: ServiceType | None = None,
-    ) -> list[ServiceRegistration[object]]:
+    ) -> list[ServiceRegistration]:
         """列出所有服务
         Args:
             service_type: 可选的服务类型过滤条件
 
         Returns:
-            List[ServiceRegistration[object]]: 服务注册信息列表
+            List[ServiceRegistration]: 服务注册信息列表
 
         """
         with self._lock:
@@ -217,7 +217,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[object]):
             # 如果有自定义健康检查器, 使用它
             if service_id in self._health_checkers:
                 try:
-                    return self._health_checkers[service_id](registration.service_instance)
+                    return self._health_checkers[service_id]()
                 except (RuntimeError, TypeError, ValueError, KeyError, AttributeError) as e:
                     logger.error("自定义健康检查失败 %s: %s", service_id, e)
                     return False
@@ -252,7 +252,7 @@ class UnifiedServiceRegistry(IUnifiedServiceRegistry[object]):
         with self._lock:
             return len(self._services)
 
-    def register_health_checker(self, service_id: str, checker: Callable[[object], bool]) -> bool:
+    def register_health_checker(self, service_id: str, checker: Callable[[], bool]) -> bool:
         """注册服务健康检查器
 
         Args:

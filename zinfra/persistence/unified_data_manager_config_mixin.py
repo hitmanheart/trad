@@ -340,6 +340,10 @@ class UnifiedDataManagerConfigMixin:
         candidate = getattr(self, "_indicator_calculator", None)
         return candidate
 
+    def _get_indicator_calculator(self) -> object | None:
+        """Return the calculator injected by the composition root."""
+        return self._resolve_indicator_calculator()
+
     def _initialize(
         self,
         **kwargs: object,

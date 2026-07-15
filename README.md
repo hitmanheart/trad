@@ -76,10 +76,10 @@
     - README 不再重复维护 LGBM/RL/style_fit/held_action/market_env/sector_env 的动态版本流水；版本、metadata、训练入口、失败回退和升级同步纪律以模型版本总表和项目契约为准。
   - 当前 RL 主线入口（重要）：`docs/architecture/RL_MAINLINE_GUIDE.md`
   - 测试唯一正式入口（重要）：
-    - `pytest.ini`：仓库唯一正式 pytest 配置入口；默认超时 `90s`，用于容器内混合单测 / UI / 轻集成回归
+    - `pytest.ini`：仓库唯一正式 pytest 配置入口；默认超时 `120s`，用于容器内混合单测 / UI / 轻集成回归；coverage 范围由 `.coveragerc` 的正式包白名单统一定义
     - 若只想做小批量快速验证，可在命令层显式传 `-o addopts=''` 或缩小测试范围，但不得再新增/恢复第二份 pytest 配置文件
     - 统一人话口径：
-      - `pytest -q` = 正式默认验收（保留默认 coverage / branch 统计）
+      - `pytest -q` = 正式默认验收（保留 coverage / branch 数据采集，不在本地默认枚举全仓生成报告）
       - `pytest -q -o addopts='' <tests>` = 小批量快速验证（关闭默认 coverage 总账，只适合局部改动）
       - `python tools/checks/run_test_profile.py <smoke|unit-core|unit-fast|service-heavy|full-collect|all-no-cov>` = 分层快速反馈入口；默认关闭 coverage，不能冒充正式全量质量门禁
       - `pytest -m unit/integration/e2e` = 辅助筛选：marker 由 `tests/conftest.py` 按测试文件目录自动派生，只用于快速缩小范围；`unit` 覆盖 `tests/unit` 和 contracts/core/tools/ui/strategies/news/services 以及部分 zservices 白名单目录，正式默认验收和推荐分层入口仍以上面两条为准
@@ -390,7 +390,7 @@
 - 兼容面清单（非迁移 shim）
   - `trad_data/loader/data_loader.py`（生产仍在用）
 ## 5) 质量闸门（容器内执行）
-- 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 统计；小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
+- 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 数据采集；完整 coverage 报告与 baseline 门禁由 CI 显式生成。小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
 - GitHub 主 CI 使用独立 compose project `trad-ci-test` + `docker-compose.test.yml` 的 `app-test / mongo-test / redis-test` 跑质量门禁，隔离测试数据与测试 Mongo/Redis；人工本地正式验收仍优先使用 Docker/app 口径，避免把测试容器误当正式业务入口。
 - 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈，正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
 - marker 辅助筛选：`pytest -m unit/integration/e2e` 由测试目录自动标记提供，不要求手工给每个测试文件打标；`tests/zservices` 只允许白名单子目录/文件归 unit，整体仍以 `service-heavy` profile 为推荐入口。该能力只解决临时筛选，不替代 profile 或正式全量验收。
@@ -409,7 +409,7 @@
   - 配置 / 密钥 / 交易计划配置：`docs/architecture/CONFIG_GOVERNANCE.md`、`docs/architecture/SECRET_GOVERNANCE.md`、`docs/architecture/TRADING_PLAN_CONFIG_GOVERNANCE.md`
   - DI 生命周期 / 工厂 / 服务定位器治理：`docs/architecture/DI_GOVERNANCE.md`
   - 数据存储 / 元数据 / 缺口治理：`docs/architecture/DATA_STORAGE_AND_METADATA_GOVERNANCE.md`
-  - 质量门禁 / 公平竞争：`docs/quality/quality_gates.md`、`docs/quality/fair_competition_team_arbitration.md`
+  - 测试风险覆盖 / 质量门禁 / 公平竞争：`docs/quality/testing_workflow.md`、`docs/quality/quality_gates.md`、`docs/quality/fair_competition_team_arbitration.md`
 - AutoGen 历史退役边界 / 清理标准：`docs/architecture/PROJECT_CONTRACTS.md` 的"历史 AutoGen champions/evidence lane：已从当前正式主链删除"；README 只保留入口提醒，不得再把 AutoGen 当当前正式主链能力。
 - 当前正式实施入口（优先看这些）：
   - `docs/architecture/RL_MAINLINE_GUIDE.md`

@@ -28,9 +28,12 @@ from zservices.market_env.model_feature_contract import (
     MARKET_ENV_FEATURE_PROFILE_INDEX_CORE_V4,
     get_market_env_model_feature_names,
 )
-from zservices.market_env.validation_report_semantic import _build_semantic_proxy
+from zservices.market_env.validation_report_semantic import build_semantic_proxy as _build_semantic_proxy
 from zservices.market_env.validation_report_service import ValidationConfig
-from zservices.market_env.validation_report_utils import _load_index_daily_frame, _normalize_env_label
+from zservices.market_env.validation_report_utils import (
+    load_index_daily_frame as _load_index_daily_frame,
+    normalize_env_label as _normalize_env_label,
+)
 
 RUNTIME_DIR = Path("runtime_data")
 MARKET_ENV_VALIDATION_LAST_PATH = RUNTIME_DIR / "market_env_validation_last.json"

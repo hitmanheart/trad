@@ -12,6 +12,8 @@ from unittest.mock import MagicMock, patch
 
 from zinfra.persistence.unified_data_manager_factory import (
     UnifiedDataManagerFactory,
+    clear_configured_unified_data_manager_factory_for_tests,
+    configure_unified_data_manager_factory,
     reset_unified_data_manager_factory,
     resolve_unified_data_manager_factory,
 )
@@ -23,10 +25,13 @@ class TestUnifiedDataManagerFactory(unittest.TestCase):
     def setUp(self):
         """Reset factory state before test"""
         reset_unified_data_manager_factory()
+        self.factory = UnifiedDataManagerFactory()
+        configure_unified_data_manager_factory(lambda: self.factory)
 
     def tearDown(self):
         """Reset factory state after test"""
         reset_unified_data_manager_factory()
+        clear_configured_unified_data_manager_factory_for_tests()
 
     @patch('zinfra.persistence.unified_data_manager.UnifiedDataManager')
     def test_singleton_factory_pattern(self, mock_manager_class):
@@ -203,7 +208,7 @@ class TestGlobalFactoryFunctions(unittest.TestCase):
         self.assertIs(factory1, factory2)
 
     def test_reset_unified_data_manager_factory(self):
-        """Test reset global factory"""
+        """Reset only cached instances; composition root ownership remains stable."""
         # Get factory instance
         factory1 = resolve_unified_data_manager_factory()
 
@@ -213,8 +218,8 @@ class TestGlobalFactoryFunctions(unittest.TestCase):
         # Get factory instance again
         factory2 = resolve_unified_data_manager_factory()
 
-        # Verify it's a new instance
-        self.assertIsNot(factory1, factory2)
+        # The configured composition root owns the factory lifetime.
+        self.assertIs(factory1, factory2)
 
     def test_thread_safe_global_factory(self):
         """Test thread safety of global factory"""

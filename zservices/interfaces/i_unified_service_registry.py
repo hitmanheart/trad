@@ -16,10 +16,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import datetime
 from enum import Enum
-from typing import Generic, TypeVar
 
-# Generic type definition
-T = TypeVar("T")
 JsonDict = dict[str, object]
 
 
@@ -69,18 +66,17 @@ class ServiceMetadata:
 
 
 @dataclass
-class ServiceRegistration(Generic[T]):
+class ServiceRegistration:
     """Service registration information"""
 
     metadata: ServiceMetadata
-    service_instance: T
     state: ServiceLifecycleState = ServiceLifecycleState.UNKNOWN
     health_check_url: str | None = None
     dependencies: list[str] | None = None
     properties: JsonDict | None = None
 
 
-class IUnifiedServiceRegistry(ABC, Generic[T]):
+class IUnifiedServiceRegistry(ABC):
     """Unified Service Registry Abstract Interface
     Define core operation specifications for service registry, support generics to adapt
     to different service instance types
@@ -88,7 +84,7 @@ class IUnifiedServiceRegistry(ABC, Generic[T]):
     """
 
     @abstractmethod
-    def register_service(self, registration: ServiceRegistration[T]) -> bool:
+    def register_service(self, registration: ServiceRegistration) -> bool:
         """Register service
 
         Args:
@@ -115,14 +111,14 @@ class IUnifiedServiceRegistry(ABC, Generic[T]):
         pass
 
     @abstractmethod
-    def get_service(self, service_id: str) -> ServiceRegistration[T] | None:
+    def get_service(self, service_id: str) -> ServiceRegistration | None:
         """Get service registration information
 
         Args:
             service_id: Service ID
 
         Returns:
-            Optional[ServiceRegistration[T]]: Service registration information,
+            Optional[ServiceRegistration]: Service registration information,
             returns None if not exists
         """
         pass
@@ -130,13 +126,13 @@ class IUnifiedServiceRegistry(ABC, Generic[T]):
     @abstractmethod
     def list_services(
         self, service_type: ServiceType | None = None
-    ) -> list[ServiceRegistration[T]]:
+    ) -> list[ServiceRegistration]:
         """List all services
         Args:
             service_type: Optional service type filter condition
 
         Returns:
-            List[ServiceRegistration[T]]: Service registration information list
+            List[ServiceRegistration]: Service registration information list
         """
         pass
 
@@ -187,27 +183,22 @@ class IServiceRegistryFacade(ABC):
     """
 
     @abstractmethod
-    def register_data_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
+    def register_data_service(self, service_id: str, **kwargs: object) -> bool:
         """Register data service"""
         pass
 
     @abstractmethod
-    def register_ui_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
+    def register_ui_service(self, service_id: str, **kwargs: object) -> bool:
         """Register UI service"""
         pass
 
     @abstractmethod
-    def register_strategy_service(self, service_id: str, service_instance: object, **kwargs: object) -> bool:
+    def register_strategy_service(self, service_id: str, **kwargs: object) -> bool:
         """Register strategy service"""
         pass
 
     @abstractmethod
-    def get_service_by_type(self, service_type: ServiceType, service_id: str) -> object | None:
-        """Get service instance by type"""
-        pass
-
-    @abstractmethod
-    def list_all_services(self) -> dict[ServiceType, list[ServiceRegistration[object]]]:
+    def list_all_services(self) -> dict[ServiceType, list[ServiceRegistration]]:
         """List all services"""
         pass
 

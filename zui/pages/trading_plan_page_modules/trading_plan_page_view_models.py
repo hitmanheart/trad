@@ -10,22 +10,6 @@ from __future__ import annotations
 
 from typing import SupportsFloat, SupportsIndex
 
-from zui.pages.trading_plan_page_modules.trading_plan_page_display_adapters import (
-    local_market_data_preflight_display_from_diagnostics,
-    market_env_display_from_diagnostics,
-    trading_policy_display_from_diagnostics,
-)
-from zui.pages.trading_plan_page_modules.trading_plan_page_evidence_renderers import (
-    humanize_override_reason_counts,
-)
-from zui.pages.trading_plan_page_modules.trading_plan_page_ssot_loaders import (
-    load_review_memory_snapshot,
-    load_strategy_quality_snapshot,
-)
-from zui.pages.trading_plan_page_modules.trading_plan_page_workflow_readouts import (
-    resolve_next_trading_day_for_display,
-)
-
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
@@ -103,6 +87,8 @@ def _build_view_plan_from_raw_plan(
     plan_path: str | None,
 ) -> JsonDict:
     """将 production 落盘计划（正式入口或历史兼容文件）包装成 UI 展示模型。"""
+    import zui.pages.trading_plan_page as page
+
     diagnostics = _dict_or_empty(raw_plan.get("diagnostics"))
     plan_metadata = _dict_or_empty(raw_plan.get("plan_metadata"))
     generated_at = str(
@@ -111,17 +97,17 @@ def _build_view_plan_from_raw_plan(
         or raw_plan.get("created_at")
         or ""
     ).strip() or "生成时间缺失"
-    review_memory = load_review_memory_snapshot(as_of_date=str(as_of_date))
-    strategy_quality = load_strategy_quality_snapshot(as_of_date=str(as_of_date))
-    display_date = resolve_next_trading_day_for_display(str(as_of_date))
+    review_memory = page._load_review_memory_snapshot(as_of_date=str(as_of_date))
+    strategy_quality = page._load_strategy_quality_snapshot(as_of_date=str(as_of_date))
+    display_date = page._resolve_next_trading_day_for_display(str(as_of_date))
     return {
         "date": str(as_of_date),
         "display_date": str(display_date or as_of_date),
         "source_as_of_date": str(as_of_date),
         "generated_at": generated_at,
-        "market_env": market_env_display_from_diagnostics(diagnostics),
-        "trading_policy": trading_policy_display_from_diagnostics(diagnostics),
-        "local_market_data_preflight": local_market_data_preflight_display_from_diagnostics(diagnostics),
+        "market_env": page._market_env_display_from_diagnostics(diagnostics),
+        "trading_policy": page._trading_policy_display_from_diagnostics(diagnostics),
+        "local_market_data_preflight": page._local_market_data_preflight_display_from_diagnostics(diagnostics),
         "portfolio": _build_portfolio_view_from_raw_plan(raw_plan),
         "trading_plan": raw_plan.get("trading_plan") or {},
         "signals": raw_plan.get("signals") or [],
@@ -163,6 +149,8 @@ def _to_float(value: object) -> float | None:
 
 def _build_trader_raw_plan_compare_view(full_plan: JsonDict) -> JsonDict:
     """构造交易计划页“两层计划”只读对照视图。"""
+    import zui.pages.trading_plan_page as page
+
     signals = _dict_rows_or_empty(full_plan.get("signals"))
     trading_plan = _dict_or_empty(full_plan.get("trading_plan"))
     portfolio = _dict_or_empty(full_plan.get("portfolio"))
@@ -191,7 +179,7 @@ def _build_trader_raw_plan_compare_view(full_plan: JsonDict) -> JsonDict:
         reason = str(value or "").strip()
         if not reason:
             return ""
-        human_counts, _ = humanize_override_reason_counts({reason: 1})
+        human_counts, _ = page._humanize_override_reason_counts({reason: 1})
         if human_counts:
             return next(iter(human_counts.keys()))
         return reason
