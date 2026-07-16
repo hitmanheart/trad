@@ -56,6 +56,7 @@ DAILY_UPDATE_NON_BLOCKING_DATA_TYPES: list[DataType] = [
 # 月度更新数据类型（2种）
 MONTHLY_UPDATE_DATA_TYPES = [
     DataType.STOCK_BASIC,  # 股票基本信息
+    DataType.STOCK_NAMECHANGE,  # 股票名称变更全历史（与 stock_basic 同一刷新任务）
     DataType.MACRO,  # 宏观数据
     DataType.THS_INDEX,  # 同花顺板块列表（全量快照）
     DataType.THS_MEMBER,  # 同花顺板块成分股映射（全量快照）
@@ -240,6 +241,7 @@ STORAGE_MODE_CONFIG = {
     DataType.DRAGON_TIGER_LIST: "date_based",
     DataType.INSTITUTIONAL_FLOW: "event_based",
     DataType.STOCK_BASIC: "global_versioned",
+    DataType.STOCK_NAMECHANGE: "global_versioned",
     DataType.SHARE_CAPITAL: "symbol_based",  # 新增：股本结构存储模式
     DataType.MACRO: "global_versioned",  # 宏观事实：下载入口复用 global_versioned，落盘按自然年分区
     DataType.STK_LIMIT: "date_based",

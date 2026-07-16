@@ -31,6 +31,8 @@ LEGACY_LOG_DIR = Path("logs")
 
 APP_LOG_PATH = APP_LOG_DIR / "app.log"
 AUDIT_LOG_PATH = AUDIT_LOG_DIR / "governance_audit.log"
+_PYTEST_LOG_ROOT_ENV = "TRAD_PYTEST_LOG_ROOT"
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 DEFAULT_LOG_LEVEL = "INFO"
 DEFAULT_APP_LOG_MAX_BYTES = 50 * 1024 * 1024
@@ -45,6 +47,15 @@ JsonDict = dict[str, object]
 
 def _ensure_dir(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
+
+
+def _resolve_runtime_log_paths() -> tuple[Path, Path]:
+    """Keep Docker pytest's high-frequency logs off the /app bind mount."""
+    test_root = str(os.getenv(_PYTEST_LOG_ROOT_ENV) or "").strip()
+    if test_root and Path.cwd().resolve() == _PROJECT_ROOT:
+        root = Path(test_root)
+        return (root / "app" / "app.log", root / "audit" / "governance_audit.log")
+    return (APP_LOG_PATH, AUDIT_LOG_PATH)
 
 
 def _coerce_level_name(level: str | None) -> str:
@@ -150,8 +161,9 @@ class LogConfig:
                 file_config = self._load_config_file(config_file)
                 config_values = {**file_config, **config_values}
 
-            _ensure_dir(APP_LOG_DIR)
-            _ensure_dir(AUDIT_LOG_DIR)
+            app_log_path, audit_log_path = _resolve_runtime_log_paths()
+            _ensure_dir(app_log_path.parent)
+            _ensure_dir(audit_log_path.parent)
 
             root_logger = logging.getLogger()
             root_logger.setLevel(getattr(logging, level_name))
@@ -177,7 +189,7 @@ class LogConfig:
 
             file_handler = _mark_managed_handler(
                 RotatingFileHandler(
-                    APP_LOG_PATH,
+                    app_log_path,
                     maxBytes=_config_int(
                         config_values,
                         "app_log_max_bytes",
@@ -419,11 +431,11 @@ def get_logging_config() -> JsonDict:
 
 
 def get_app_log_path() -> Path:
-    return APP_LOG_PATH
+    return _resolve_runtime_log_paths()[0]
 
 
 def get_audit_log_path() -> Path:
-    return AUDIT_LOG_PATH
+    return _resolve_runtime_log_paths()[1]
 
 
 def get_audit_logger(
@@ -432,7 +444,8 @@ def get_audit_logger(
     level: str | None = None,
 ) -> logging.Logger:
     ensure_logging_configured(level)
-    _ensure_dir(AUDIT_LOG_DIR)
+    audit_log_path = get_audit_log_path()
+    _ensure_dir(audit_log_path.parent)
     logger = logging.getLogger(logger_name)
     logger.setLevel(getattr(logging, _coerce_level_name(level)))
     logger.propagate = False
@@ -441,7 +454,7 @@ def get_audit_logger(
     if not existing:
         handler = _mark_managed_handler(
             RotatingFileHandler(
-                AUDIT_LOG_PATH,
+                audit_log_path,
                 maxBytes=DEFAULT_AUDIT_LOG_MAX_BYTES,
                 backupCount=DEFAULT_AUDIT_LOG_BACKUP_COUNT,
                 encoding="utf-8",

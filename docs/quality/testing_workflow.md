@@ -7,6 +7,7 @@
   - Docker 口径优先
   - 聚焦验证优先
   - 不为过测试而扭曲真实业务语义
+  - Docker pytest 从仓库根运行时，临时 app/audit 日志必须写入容器本地 `/tmp/trad_pytest_logs`，不得把高频测试日志写入 `/app/logs` 共享盘；生产日志路径保持 `logs/` 不变。
 
 ## 1. 使用顺序
 

@@ -118,6 +118,33 @@ def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None
     assert len(history) >= 1
 
 
+def test_adopt_manifest_reads_training_parameters_from_nested_snapshot(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    model_path = "/app/models/stock_selection_lgbm_ranker/stable__nested.pkl"
+    _write_selector_model_bundle(tmp_path, model_path, ["feature_a"])
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    current = reg.adopt_lgbm_ranker_manifest(
+        env_tag="global",
+        manifest={
+            "as_of_date": "2026-07-10",
+            "job_id": "nested_parameters",
+            "models": [{"trader_type": "stable", "success": True, "model_path": model_path}],
+            "training_parameter_snapshot": {
+                "train_window_months": 18,
+                "sample_time_decay_enabled": True,
+                "market_state_weight_enabled": True,
+            },
+        },
+        manifest_path="runtime_data/stock_selection_lgbm_ranker/nested.json",
+    )
+
+    metadata = _as_dict(current.get("metadata"))
+    assert metadata.get("train_window_months") == 18
+    assert metadata.get("sample_time_decay_enabled") is True
+    assert metadata.get("market_state_weight_enabled") is True
+
+
 def test_adopt_lgbm_manifest_defaults_shared_scope_when_manifest_missing_scope_fields(tmp_path: Path) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 

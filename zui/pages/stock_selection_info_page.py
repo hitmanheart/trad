@@ -17,7 +17,6 @@ import streamlit as st
 
 from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
 from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
-from zservices.governance.manual_review_item_ids import stock_selector_auto_promotion_item_id
 from zui.base import ZBasePage
 from zui.pages.stock_selection_info_loaders import (
     load_latest_stock_selection_snapshot as _load_latest_stock_selection_snapshot,
@@ -31,6 +30,7 @@ from zui.services.manual_review_data_service import (
     format_ack_status_caption,
     get_ack_info,
     is_acknowledged,
+    stock_selector_auto_promotion_item_id,
 )
 
 JsonDict = dict[str, object]

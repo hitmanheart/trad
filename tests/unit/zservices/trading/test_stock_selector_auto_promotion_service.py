@@ -108,6 +108,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
         model_dir=model_dir,
         env_tag="global",
         recent_weeks=8,
+        prequential_oos_evidence={"status": "passed", "fold_count": 4, "evidence_id": "preq_demo"},
     )
 
     assert report["status"] == "success"
@@ -136,6 +137,57 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
     history_reports = list((tmp_path / OUT_HISTORY_DIR).glob("*_stock_selector_auto_promotion.json"))
     assert len(history_reports) == 1
     assert "job_new" in history_reports[0].name
+
+
+def test_auto_promotion_blocks_without_prequential_oos_evidence(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
+    from zservices.trading.stock_selector_auto_promotion_service import auto_promote_stock_selector_manifest
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    monkeypatch.setattr(auto_promotion_service, "get_stock_selector_config_registry", lambda **kwargs: reg)
+    reg.set_current(env_tag="global", version_id="lgbm_ranker__old", config={}, metadata={})
+    models = [
+        {"trader_type": trader, "success": True, "model_path": f"/app/models/{trader}.pkl"}
+        for trader in ("stable", "trend", "opportunistic", "explorer")
+    ]
+
+    report = auto_promote_stock_selector_manifest(
+        manifest={"as_of_date": "2026-07-16", "job_id": "missing_evidence", "models": models},
+        manifest_path="runtime_data/stock_selection_lgbm_ranker/missing_evidence.json",
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+    )
+
+    assert report["status"] == "blocked"
+    assert _require_object(report["decision"])["reason"] == "prequential_oos_evidence_not_ready"
+    assert _require_object(report["prequential_oos_gate"])["status"] == "missing"
+    assert _require_object(reg.get_current("global"))["version_id"] == "lgbm_ranker__old"
+
+
+def test_auto_promotion_lineage_reads_nested_training_parameters() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _build_training_lineage
+
+    lineage = _build_training_lineage(
+        manifest={
+            "training_parameter_snapshot": {
+                "train_window_months": 18,
+                "sample_time_decay_enabled": True,
+                "market_state_weight_enabled": True,
+            }
+        },
+        manifest_path="runtime_data/stock_selection_lgbm_ranker/nested.json",
+    )
+
+    assert lineage["train_window_months"] == 18
+    assert lineage["sample_time_decay_enabled"] is True
+    assert lineage["market_state_weight_enabled"] is True
 
 
 def test_auto_promote_manifest_blocks_when_trader_missing(

@@ -171,6 +171,7 @@
   - 入口：`tools/replay_weekly_offline_eval_history.py`
   - 适用场景：已有历史计划工件较完整时，按周生成 governed-safe 的 `offline_eval_history`
   - 关键边界：它更适合长期证据积累，不替代"按历史日期重走正式计划主链"的生产对齐回放；实际回放在调用正式 offline evaluator 前会初始化既有 DI 组合根，避免独立 CLI 写入未初始化依赖导致的失败报告。`--dry-run` 只检查计划周连续性，不初始化评估器也不写入 history。
+  - history 解读：只有 `inputs.evidence_mode` 明确为 `real_weekly`、`replay_weekly`、`production_aligned_replay` 或 `backfill` 的记录，才可按对应来源分类；缺少该字段的历史文件只能视为 `legacy_unknown`，不得反推为正式周证据、晋级证据或独立样本。
 
 - **Team Gate 长窗 compare**
   - 入口：
@@ -528,7 +529,7 @@
     - latest 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不足，不表示 `60d` 被废弃。人话：先看样本窗口，再判断是不是能力缺失。
     - 周度汇总必须区分 `real_weekly` 与 `replay_weekly`，不能混成一个总分
     - `candidate_history_live` 来源更适合回答"当前模型的线上候选排序最近有没有用"；前提是每个候选快照已记录 `stock_selector_version_id / manifest / feature_set_id / prediction_run_id`，且读板严格筛选 current selector 的同版本成熟样本。缺血缘、跨版本混读或样本未成熟时只能显示证据不足。
-    - `training_manifest` 来源更适合回答"训练域哪组特征更有解释力"。固定 validation 是版本回归基线；近期成熟后验是当前市场诊断，二者不得混成一个收益结论。
+    - `training_manifest` 来源更适合回答"训练域哪组特征更有解释力"。固定 validation 是版本回归基线；近期成熟后验以最近 20 个成熟信号日为主窗，并在同一快照嵌入最近 12 个成熟信号日短窗预警；二者不得混成一个收益结论。
     - 选股质量主读法分三层：全候选池 IC/IR 只用于发现整体排序反向；可交易候选池上的 IC/IR 是主要排序健康指标；Top10% 与 TopK 的收益、胜率、回撤、相对候选池超额和换手才回答候选是否具有可交易价值。TopK 样本过小，不得单独计算或解释 IC/IR。
     - `candidate_history_live` 若没有完整特征矩阵，`feature_group_ic` 为空是正常边界；要看特征组解释，应改看 `training_manifest` 来源。人话：线上最近候选质量和训练域特征解释，本来就是两种证据，不要强求一份快照同时回答全部问题。
 
@@ -642,6 +643,7 @@
   - 可复现入口：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/trading_plan_cost_sensitivity.py --window-end <YYYY-MM-DD>"`。该命令只读 `reports/trader_plans`、交易日历与日线行情；结果只写 stdout，调用方需要留档时自行重定向到隔离位置，不得写入正式 `runtime_data` latest/history。
   - 成本敏感性与流动性诊断固定复用正式 offline evaluator，调用时必须为 `write=False`、`pandera_enabled=False`，且不请求 trajectory 输出；因此不写 `trading_plan_offline_eval_last.json`、offline_eval history 或 Pandera 告警文件。它只在 stdout 输出当前假设（2 bps）、保守压力（5 bps）与数据不足压力（10 bps）的可比结果，以及计划订单相对 T+1 日线成交量/成交额的覆盖与分层事实。
   - 该诊断不是成交校准：日线 OHLCV 只能说明订单相对日线流动性的量级，不能证明真实成交偏差、盘口深度或冲击成本；5/10 bps 是压力情景，不得作为已校准滑点接入正式 offline_eval。
+  - `zcore.execution.realistic_slippage_model.VolumeBasedSlippageModel` 是遗留名称的可选 PaperTrading 订单名义金额平方根压力模型：实现不读取 `market_data` 的成交量或成交额，不能称为成交量/流动性滑点模型，也不是当前正式 offline_eval 的成本实现。不得用它的名称或参数宣称已完成成交量校准。
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
   - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（常见文件名固定优先读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，见 `docs/howto/team_gate_replay.md`）
   - 正式赚钱结论只认：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。

@@ -780,6 +780,7 @@ class StockSelectorConfigRegistry:
             feature_scope_signature_by_trader=feature_scope_signature_by_trader,
             current_metadata=current_metadata,
         )
+        training_parameter_snapshot = _as_dict(manifest.get("training_parameter_snapshot"))
         metadata = {
             "selector_engine": "lgbm_ranker",
             "manifest_path": str(manifest_path or ""),
@@ -789,9 +790,19 @@ class StockSelectorConfigRegistry:
             "feature_set_version": str(manifest.get("feature_set_version") or ""),
             "label_family_version": str(manifest.get("label_family_version") or ""),
             "training_profile_id": str(manifest.get("training_profile_id") or ""),
-            "train_window_months": manifest.get("train_window_months"),
-            "sample_time_decay_enabled": bool(manifest.get("sample_time_decay_enabled", False)),
-            "market_state_weight_enabled": bool(manifest.get("market_state_weight_enabled", False)),
+            "train_window_months": training_parameter_snapshot.get(
+                "train_window_months", manifest.get("train_window_months")
+            ),
+            "sample_time_decay_enabled": bool(
+                training_parameter_snapshot.get(
+                    "sample_time_decay_enabled", manifest.get("sample_time_decay_enabled", False)
+                )
+            ),
+            "market_state_weight_enabled": bool(
+                training_parameter_snapshot.get(
+                    "market_state_weight_enabled", manifest.get("market_state_weight_enabled", False)
+                )
+            ),
             "label_version_by_trader": dict(label_version_by_trader),
             "feature_scope_by_trader": dict(feature_scope_by_trader),
             "feature_scope_signature_by_trader": dict(feature_scope_signature_by_trader),

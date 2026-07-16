@@ -140,6 +140,7 @@ def _build_report_id(*, event_id: str) -> str:
 
 
 def _build_training_lineage(manifest: Mapping[str, object], *, manifest_path: str) -> JsonDict:
+    parameter_snapshot = _as_dict(manifest.get("training_parameter_snapshot"))
     return {
         "training_job_id": str(manifest.get("job_id") or ""),
         "version_id": _manifest_version_id(manifest),
@@ -150,9 +151,31 @@ def _build_training_lineage(manifest: Mapping[str, object], *, manifest_path: st
         "design_version": str(manifest.get("design_version") or ""),
         "feature_set_version": str(manifest.get("feature_set_version") or ""),
         "label_family_version": str(manifest.get("label_family_version") or ""),
-        "train_window_months": manifest.get("train_window_months"),
-        "sample_time_decay_enabled": bool(manifest.get("sample_time_decay_enabled", False)),
-        "market_state_weight_enabled": bool(manifest.get("market_state_weight_enabled", False)),
+        "train_window_months": parameter_snapshot.get("train_window_months", manifest.get("train_window_months")),
+        "sample_time_decay_enabled": bool(
+            parameter_snapshot.get("sample_time_decay_enabled", manifest.get("sample_time_decay_enabled", False))
+        ),
+        "market_state_weight_enabled": bool(
+            parameter_snapshot.get("market_state_weight_enabled", manifest.get("market_state_weight_enabled", False))
+        ),
+    }
+
+
+def _prequential_oos_gate(evidence: Mapping[str, object] | None) -> JsonDict:
+    payload = _as_dict(evidence)
+    fold_count = payload.get("fold_count")
+    try:
+        folds = int(fold_count) if fold_count is not None else 0
+    except (TypeError, ValueError):
+        folds = 0
+    status = str(payload.get("status") or "missing").strip().lower()
+    ready = status == "passed" and folds >= 4
+    return {
+        "ready": bool(ready),
+        "status": status,
+        "fold_count": int(folds),
+        "evidence_id": str(payload.get("evidence_id") or ""),
+        "reason": "passed" if ready else ("missing" if not payload else "not_passed_or_insufficient_folds"),
     }
 
 
@@ -192,6 +215,7 @@ def auto_promote_stock_selector_manifest(
     model_dir: str | Path,
     env_tag: str = "global",
     recent_weeks: int = 8,
+    prequential_oos_evidence: Mapping[str, object] | None = None,
 ) -> JsonDict:
     runtime_root = Path(runtime_dir)
     generated_at = _utc_now_iso()
@@ -206,8 +230,10 @@ def auto_promote_stock_selector_manifest(
     successful = _successful_models(manifest_payload)
     successful_traders = sorted(successful.keys())
     missing_traders = [x for x in REQUIRED_TRADERS if x not in successful]
+    prequential_gate = _prequential_oos_gate(prequential_oos_evidence)
     gate = {
         "structural_ready": not missing_traders,
+        "prequential_oos_ready": bool(prequential_gate["ready"]),
         "required_traders": list(REQUIRED_TRADERS),
         "successful_traders": successful_traders,
         "missing_traders": missing_traders,
@@ -228,10 +254,11 @@ def auto_promote_stock_selector_manifest(
         "model_dir_argument": str(model_dir),
     }
 
-    if not gate["structural_ready"]:
+    if not gate["structural_ready"] or not gate["prequential_oos_ready"]:
+        block_reason = "missing_successful_traders" if not gate["structural_ready"] else "prequential_oos_evidence_not_ready"
         decision = {
             "status": "blocked",
-            "reason": "missing_successful_traders",
+            "reason": block_reason,
             "recent_weeks": int(recent_weeks),
             "compare_window_policy": "recent_8w_primary",
             "long_window_compare_policy": "research_only_12m",
@@ -305,6 +332,8 @@ def auto_promote_stock_selector_manifest(
         "training_lineage": training_lineage,
         "decision": decision,
         "gate": gate,
+        "prequential_oos_evidence": dict(prequential_oos_evidence or {}),
+        "prequential_oos_gate": prequential_gate,
         "recent_window": recent_window,
         "version_change": version_change,
         "current_before": current_before,

@@ -30,6 +30,7 @@ if _IN_DOCKER:
     from hypothesis.configuration import set_hypothesis_home_dir
 
     set_hypothesis_home_dir(Path("/tmp/trad_pytest_hypothesis"))
+    os.environ.setdefault("TRAD_PYTEST_LOG_ROOT", "/tmp/trad_pytest_logs")
 
 # Ensure coverage output dir exists when coverage is enabled.
 # Note: coverage data/xml paths are configured under reports/coverage (see .coveragerc / CI).

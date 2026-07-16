@@ -682,6 +682,7 @@ class DataTypeSpecificHandler(UnifiedBaseManager):
             DataType.STOCK: DataTypeCategory.STOCK,
             DataType.STOCK: DataTypeCategory.STOCK,
             DataType.STOCK_BASIC: DataTypeCategory.STOCK,
+            DataType.STOCK_NAMECHANGE: DataTypeCategory.STOCK,
             # DataType.STOCK_MINUTE: DataTypeCategory.STOCK,  # 已删除 - 无消费者
             DataType.STOCK_FUNDAMENTAL: DataTypeCategory.STOCK,
             DataType.STOCK_TECHNICAL: DataTypeCategory.STOCK,

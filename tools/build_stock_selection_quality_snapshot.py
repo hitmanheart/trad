@@ -36,6 +36,12 @@ def _build_parser() -> argparse.ArgumentParser:
         default=20,
         help="仅 candidate_history_live 使用：每个 trader 最近成熟信号日数量；0 表示不截断。",
     )
+    parser.add_argument(
+        "--short-mature-signal-days",
+        type=int,
+        default=12,
+        help="仅 candidate_history_live 使用：同时嵌入的短窗成熟信号日数量；0 表示不生成短窗。",
+    )
     parser.add_argument("--manifest-path", default="", help="仅 training_manifest 使用：指定 manifest 路径")
     parser.add_argument(
         "--trader-types",
@@ -125,6 +131,22 @@ def main() -> int:
             topk=int(args.topk),
             quality_run_id=(job_id or "candidate_history_live_scores"),
         )
+        short_window_days = max(0, int(args.short_mature_signal_days))
+        if short_window_days > 0:
+            short_snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
+                runtime_dir=runtime_dir,
+                as_of_date=(args.as_of_date or None),
+                selector_version_id=requested_selector_version,
+                mature_horizon_days_by_trader=mature_horizons,
+                recent_mature_signal_days=short_window_days,
+                topk=int(args.topk),
+                quality_run_id=f"{job_id or 'candidate_history_live_scores'}__short{short_window_days}",
+            )
+            snapshot.metadata["short_mature_readout"] = {
+                "requested_signal_days": int(short_window_days),
+                "window_by_trader": short_snapshot.metadata.get("recent_mature_window_by_trader") or {},
+                "by_trader": short_snapshot.to_dict().get("by_trader") or {},
+            }
     else:
         snapshot = build_stock_selection_quality_snapshot_from_training_manifest(
             runtime_dir=runtime_dir,

@@ -129,6 +129,10 @@ def test_rl_training_runtime_marks_manifest_failed_before_reraising_keyboard_int
 def _fast_training_runtime(monkeypatch, tmp_path: Path) -> None:
     _install_fast_training_stub(monkeypatch)
     monkeypatch.setenv("RL_TRAINING_PREPARED_CACHE_ROOT", str(tmp_path / "rl_training_prepared_cache"))
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
+        lambda: [],
+    )
 
 
 globals().update(
@@ -2525,6 +2529,10 @@ def test_rl_training_runtime_reuse_artifact_requires_fine_symbols(
     monkeypatch.setattr(
         "zservices.training.rl_training_runtime._load_fixed_symbols_with_data",
         _fake_load_fixed_symbols_with_data,
+    )
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime_data._load_universe_symbols_from_stock_pool",
+        lambda: list(symbols),
     )
 
     with pytest.raises(RuntimeError, match="selection_artifact_missing_fine_symbols"):

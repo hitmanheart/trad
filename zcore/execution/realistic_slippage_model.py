@@ -11,7 +11,11 @@ def _float_config(config: JsonDict, key: str, default: float) -> float:
 
 
 class VolumeBasedSlippageModel(ISlippageModel):
-    """成交量/金额驱动的滑点模型: 使用平方根冲击模型.
+    """遗留名称的订单名义金额平方根压力模型。
+
+    It does not read market_data volume or amount, so it is not a calibrated
+    volume/liquidity slippage model.
+
     公式:
     order_value = quantity * limit_price
     price_offset = price_impact_factor * sqrt(order_value)

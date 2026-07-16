@@ -134,7 +134,7 @@ def task_from_research_job(payload: Mapping[str, object]) -> DataUpdateTask:
 
 
 class ResearchJobStore:
-    """Small durable job store for explicit research runners; it is not a request inbox."""
+    """Durable state for explicit research runners, never a formal request inbox."""
 
     def __init__(self, root: Path = _DEFAULT_ROOT) -> None:
         self._root = Path(root)

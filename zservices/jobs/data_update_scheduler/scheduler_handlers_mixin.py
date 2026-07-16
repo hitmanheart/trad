@@ -1288,10 +1288,14 @@ class DataUpdateSchedulerHandlersMixin:
 
             core = UnifiedDataDownloadCore(gap_analysis_service=get_gap_analysis_service())
             result = core.download_global_versioned(DataType.STOCK_BASIC, force=True)
+            namechange_result = core.download_global_versioned(DataType.STOCK_NAMECHANGE, force=True)
 
             meta = getattr(result, "metadata", None) or {}
             if not isinstance(meta, dict):
                 meta = {}
+            namechange_meta = getattr(namechange_result, "metadata", None) or {}
+            if not isinstance(namechange_meta, dict):
+                namechange_meta = {}
 
             _metadata_section(task, "stock_basic_refresh").update(
                 {
@@ -1300,6 +1304,8 @@ class DataUpdateSchedulerHandlersMixin:
                     "relative_path": meta.get("relative_path"),
                     "file_path": meta.get("file_path"),
                     "record_count": meta.get("record_count"),
+                    "namechange_status": getattr(getattr(namechange_result, "status", None), "value", None),
+                    "namechange_record_count": namechange_meta.get("record_count"),
                 }
             )
         except (

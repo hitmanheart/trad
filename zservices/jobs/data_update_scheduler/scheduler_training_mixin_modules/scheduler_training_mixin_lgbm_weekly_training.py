@@ -303,6 +303,11 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                     model_dir=model_dir,
                     env_tag="global",
                     recent_weeks=8,
+                    prequential_oos_evidence=(
+                        task.metadata.get("prequential_oos_evidence")
+                        if isinstance(task.metadata.get("prequential_oos_evidence"), dict)
+                        else None
+                    ),
                 )
             else:
                 auto_promotion_meta = {

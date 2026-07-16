@@ -23,6 +23,7 @@ class DataType(Enum):
     # 股票相关数据
     STOCK = "stock"  # 股票数据（包含 daily/minute/fundamental 等子类型）
     STOCK_BASIC = "stock_basic"  # 股票基本信息
+    STOCK_NAMECHANGE = "stock_namechange"  # 股票名称变更历史（历史 ST 状态重建）
     # STOCK_MINUTE = "stock_minute"  # 【已删除】股票分钟数据 - 数据量巨大(60GB/年)且无消费者
     STOCK_FUNDAMENTAL = "stock_fundamental"  # 股票基本面数据
     STOCK_TECHNICAL = "stock_technical"  # 股票技术指标数据
@@ -82,6 +83,7 @@ class DataType(Enum):
         return data_type in [
             cls.STOCK,
             cls.STOCK_BASIC,
+            cls.STOCK_NAMECHANGE,
             # cls.STOCK_MINUTE,  # 已删除
             cls.STOCK_FUNDAMENTAL,
             cls.STOCK_TECHNICAL,

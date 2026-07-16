@@ -147,6 +147,12 @@ def _float_or_zero(value: object) -> float:
         return 0.0
 
 
+def _pct_or_dash(value: object) -> str:
+    if not isinstance(value, int | float):
+        return "未产出"
+    return f"{float(value):.2%}"
+
+
 def _json_group_names(rows: list[object]) -> str:
     names: list[str] = []
     for item in rows:
@@ -255,6 +261,30 @@ class StockSelectionQualityPage(ZBasePage):
                     st.dataframe(pd.DataFrame(recent_rows), use_container_width=True, hide_index=True)
                 else:
                     st.info("当前尚无足够同版本、已成熟的候选信号；这不是零收益。")
+                short_readout = _as_json_dict(metadata.get("short_mature_readout"))
+                short_windows = _as_json_dict(short_readout.get("window_by_trader"))
+                short_by_trader = _as_json_dict(short_readout.get("by_trader"))
+                short_rows: list[dict[str, object]] = []
+                for trader_type, raw_window in short_windows.items():
+                    window = _as_json_dict(raw_window)
+                    trader_payload = _as_json_dict(short_by_trader.get(trader_type))
+                    horizon_key = f"{_int_or_zero(window.get('horizon_days'))}d"
+                    decile = _as_json_dict(_as_json_dict(trader_payload.get("decile_spread_by_horizon")).get(horizon_key))
+                    topk = _as_json_dict(_as_json_dict(trader_payload.get("topk_quality_by_horizon")).get(horizon_key))
+                    short_rows.append(
+                        {
+                            "Trader": str(trader_type),
+                            "短窗成熟信号日": _int_or_zero(window.get("mature_signal_days")),
+                            "窗口结束": str(window.get("window_end") or "等待成熟"),
+                            "Top10%收益": _pct_or_dash(decile.get("top_decile_avg_return")),
+                            "Top10%超额": _pct_or_dash(decile.get("top_decile_excess_vs_candidate_pool")),
+                            "TopK收益": _pct_or_dash(topk.get("avg_return")),
+                            "TopK超额": _pct_or_dash(topk.get("excess_vs_candidate_pool")),
+                        }
+                    )
+                if short_rows:
+                    st.caption("短窗预警（最近 12 个成熟信号日，样本更少、波动更大）")
+                    st.dataframe(pd.DataFrame(short_rows), use_container_width=True, hide_index=True)
         if canonical_horizons:
             st.write(f"- **正式持有窗口**：`{', '.join(str(x) for x in canonical_horizons)}`")
         if available_horizons:

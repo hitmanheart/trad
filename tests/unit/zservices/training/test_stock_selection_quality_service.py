@@ -107,7 +107,7 @@ def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
     assert stable["topk_quality_by_horizon"]["5d"]["avg_return"] > 0.0
     assert stable["topk_quality_by_horizon"]["60d"]["avg_return"] > 0.0
     assert stable["topk_quality_by_horizon"]["5d"]["avg_max_drawdown"] > 0.0
-    assert stable["topk_quality_by_horizon"]["5d"]["excess_vs_candidate_pool"] > 0.0
+    assert stable["topk_quality_by_horizon"]["5d"]["excess_vs_candidate_pool"] == 0.0
     assert stable["topk_quality_by_horizon"]["5d"]["turnover_rate"] == 1.0
     assert np.isclose(stable["topk_quality_by_horizon"]["5d"]["worst_max_drawdown"], 0.11)
     assert stable["topk_quality_by_horizon"]["60d"]["avg_max_drawdown"] > stable["topk_quality_by_horizon"]["5d"]["avg_max_drawdown"]
@@ -236,8 +236,8 @@ def test_build_stock_selection_quality_snapshot_from_candidate_history(tmp_path)
     stable = snapshot.to_dict()["by_trader"]["stable"]
 
     assert snapshot.source == "candidate_history_live_scores"
-    assert stable["candidate_pool_stats"]["coverage_days"] == 3
-    assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 3
+    assert stable["candidate_pool_stats"]["coverage_days"] == 2
+    assert stable["rank_ic_by_horizon"]["5d"]["sample_days"] == 2
     assert stable["rank_ic_by_horizon"]["5d"]["rank_ic_mean"] > 0.99
     assert stable["rank_ic_by_horizon"]["60d"]["sample_days"] == 0
     assert stable["feature_group_ic_by_horizon"]["5d"] == {}

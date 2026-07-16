@@ -33,6 +33,19 @@ def test_log_config_payload_annotations_do_not_regress() -> None:
     assert get_logging_config_hints["return"] == dict[str, object]
 
 
+def test_pytest_log_root_only_applies_at_project_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TRAD_PYTEST_LOG_ROOT", str(tmp_path / "pytest_logs"))
+    monkeypatch.chdir(log_config._PROJECT_ROOT)  # noqa: SLF001
+
+    assert log_config.get_app_log_path() == tmp_path / "pytest_logs" / "app" / "app.log"
+    assert log_config.get_audit_log_path() == tmp_path / "pytest_logs" / "audit" / "governance_audit.log"
+
+    monkeypatch.chdir(tmp_path)
+
+    assert log_config.get_app_log_path() == log_config.APP_LOG_PATH
+    assert log_config.get_audit_log_path() == log_config.AUDIT_LOG_PATH
+
+
 def _reset_logging_state() -> None:
     root_logger = logging.getLogger()
     for handler in list(root_logger.handlers):

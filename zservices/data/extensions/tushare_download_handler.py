@@ -175,6 +175,8 @@ class TushareDownloadHandler:
                 return self._download_stock_fundamental(symbol, start_date, end_date)
             elif data_type == DataType.STOCK_BASIC:
                 return self._download_stock_basic()
+            elif data_type == DataType.STOCK_NAMECHANGE:
+                return self._download_stock_namechange()
             elif data_type == DataType.SHARE_CAPITAL:
                 return self._download_share_capital(symbol, start_date, end_date)
             elif data_type == DataType.MACRO:
@@ -681,6 +683,35 @@ class TushareDownloadHandler:
         if loader is None:
             return None
         return loader.load_stock_basic()
+
+    def _download_stock_namechange(self) -> pd.DataFrame | None:
+        """下载全量名称变更历史，供历史 ST 状态重建使用。"""
+        loader = self.tushare_loader
+        pro = getattr(loader, "pro", None) if loader is not None else None
+        if pro is None:
+            return None
+        wait = getattr(loader, "_wait_rate_limit", None)
+        fields = "ts_code,name,start_date,end_date,ann_date,change_reason"
+        frames: list[pd.DataFrame] = []
+        offset = 0
+        page_size = 10_000
+        while True:
+            page = self._call_with_retries(
+                api_name="namechange",
+                call=lambda: pro.query("namechange", fields=fields, offset=offset, limit=page_size),
+                wait=wait,
+                log_label=f"namechange offset={offset}",
+            )
+            if page is None or page.empty:
+                break
+            frames.append(page)
+            if len(page) < page_size:
+                break
+            offset += page_size
+        if not frames:
+            return None
+        result = pd.concat(frames, ignore_index=True)
+        return result.drop_duplicates().reset_index(drop=True)
 
     def _download_macro(self) -> pd.DataFrame:
         """下载 macro_v2 宏观事实长表。

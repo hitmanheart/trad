@@ -614,12 +614,13 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - `final_summary.json.status=partial` 只能表示"阶段产物已汇总，但完整研究尚未完成"，禁止伪装成完整结论
 2.1 `LGBM` 周度自动晋级（强约束）
 - 当前正式语义
-  - `LGBM` 周度正式训练成功后，允许自动把新 manifest 绑定进 `stock_selector_registry`，避免正式候选池、RL 训练、正式计划生成继续吃旧股票池。
+  - `LGBM` 周度正式训练成功不等于自动晋级。只有候选训练配方在同一历史股票池、同一标签、同一成本口径的最近 4 个滚动预序 OOS 折叠中，相对 incumbent 训练配方达到晋级安全条件，才允许把最终 manifest 绑定进 `stock_selector_registry`。
   - 正式选股主链固定为当前 `stock_selector_registry` 指向的 LGBM ranker；若 `lgbm_ranker_enabled=True` 但模型、registry、as_of_date、data_manager 或 stock pool 不可用，必须 fail-fast，禁止回旧规则继续产正式选股。旧规则选股 fallback 入口已退役，旧 `allow_legacy_traditional_fallback` 口径不得恢复或接入 scheduler 正式 `STOCK_SELECTION`。
-  - 验收锚点：周训任务 metadata 包含 `auto_promotion`；`runtime_data/stock_selector_registry__global.json` 指向最新固定配方周训 manifest；`runtime_data/stock_selector_auto_promotion_last.json` 留下"已生效、待人工知悉"的可追溯回执，必须带 `event_id / report_id / training_job_id / version_id / as_of_date / training_profile_id`。`event_id` 识别训练批次，`report_id` 识别不可覆盖的单次回执。
+  - 验收锚点：周训任务 metadata 包含 `auto_promotion` 与 `prequential_oos_evidence`；`runtime_data/stock_selector_registry__global.json` 只在通过比较后指向新 manifest；`runtime_data/stock_selector_auto_promotion_last.json` 留下已生效或证据不足/未通过的可追溯回执，必须带 `event_id / report_id / training_job_id / version_id / as_of_date / training_profile_id / prequential_oos_evidence_id`。`event_id` 识别训练批次，`report_id` 识别不可覆盖的单次回执。
 - 业务语义
-  - 覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的固定配方正式 LGBM 周训，只要四个 trader 都成功产出模型，就自动更新 selector current，以最新训练数据适应市场；这不是参数自动搜索。周训不得删除旧模型，registry 保留 current 与有界 history，模型物理清理只能由 `tools/build_model_asset_retention_index.py` 先行判定为无引用候选后单独治理。RL 自动周训默认已暂停，RL 候选仍必须走统一冠军替换门。
-  - selector 自身 alpha 的主评估是同日期、同 universe、同 TopK、同持有期和同成本的 raw selector 成对后验；收益差是主判断，最大回撤/尾部损失为安全底线，胜率、夏普、覆盖率、换手和集中度只作辅助诊断。该评估服务周训健康检查和回退研究，不改变固定配方周训的即时自动更新语义。`fair25d` 端到端回放继续服务 RL 晋级、trader 实盘链路诊断和资金裁决，不作为日常 selector 周训选模门禁；只有 feature、label、candidate pool 或输出契约发生实质变化时，才可额外用于集成回归检查。
+  - 覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的固定配方正式 LGBM 周训。周训先以四个历史周度折叠比较候选与 incumbent 的训练配方，再用截至最新成熟标签日的完整 6 个月数据训练最终部署 manifest；通过时自动更新 selector current，这不是参数自动搜索。证据不足、未通过或训练失败时保留 incumbent。周训不得删除旧模型，registry 保留 current 与有界 history，模型物理清理只能由 `tools/build_model_asset_retention_index.py` 先行判定为无引用候选后单独治理。RL 自动周训默认已暂停，RL 候选仍必须走统一冠军替换门。
+  - selector 自身 alpha 的主评估是同日期、同历史重建正式 universe、同 TopK、同持有期和同成本的 raw selector 成对后验；收益差是主判断，最大回撤/尾部损失为安全底线，胜率、夏普、覆盖率、换手和集中度只作辅助诊断。等权候选池基线仅人工诊断触发。`fair25d` 端到端回放继续服务 RL 晋级、trader 实盘链路诊断和资金裁决，不作为日常 selector 周训选模门禁；只有 feature、label、candidate pool 或输出契约发生实质变化时，才可额外用于集成回归检查。
+  - 历史股票池阈值修正是数据 universe 治理，不得借机静默改变现有 `feature_set_version`、特征值、模型路径或 registry current；金额、流动性等模型特征升级必须以新 feature set、独立 manifest 和同窗预序 OOS 作为单独变更处理。
   - UI 在“选股与模型 -> 选股总览”展示当前 LGBM selector：必须从 `stock_selector_registry__global.json::current` 解析精确 manifest，再读取 manifest 内逐 trader 的固定验证集 raw selector 指标。页面必须同时展示最后训练时间、训练成功数、是否由最新自动更新回执替换；固定验证基线与近期成熟后验必须分开显示，禁止混读。固定验证基线可展示可交易候选池规模、Top10%、TopK 的收益/胜率/回撤、相对候选池超额、换手和 IC/IR，但只能标为训练验证指标，不得冒充实盘收益。
   - `candidate_history` 的正式 canonical 快照必须随生成记录 `stock_selector_version_id`、`stock_selector_manifest_path`、`feature_set_id` 与 `prediction_run_id`。近期成熟后验只允许读取与 current selector 精确同版本、同血缘且标签已成熟的候选快照；旧快照缺血缘、跨版本混合或样本日不足时，必须显示“证据不足/等待成熟”，不得用旧模型补数。该读板只用于诊断 selector 当前排序是否仍有信息含量，不得直接自动 adopt、改订单、仓位或资金权重。
   - 跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须在 UI 给出"已知悉"通知。
@@ -729,17 +730,14 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
     兼容使用），其余字段可扩展但不得破坏既有字段含义。
 
 ### UTC 时间契约（2026-07-13）
-
 - 生产运行时新建的 UTC `datetime` 必须为 timezone-aware，统一复用 `share.utils.utc_now()`；禁止新增 `datetime.utcnow()` 或以去除 `tzinfo` 的方式回退为 naive 时间。
 - 对外 JSON / 文件字段仍使用 UTC ISO8601；既有要求 `Z` 后缀的字段必须继续输出 `Z`，不得写成 `+00:00Z`。
 - 比较旧的 naive 时间戳时，兼容读取可显式按 UTC 解释一次；新写入、默认工厂和跨模块契约不得再产生 naive UTC。该规则不改变业务日期、交易日或本地市场时区口径。
 
 ### 标准市场数据格式契约（2026-07-13）
-
 - `trad_data.standard_data_format.StandardDataFormat` 是标准字段列表、数据标准化与最小 schema 校验的唯一实现；`trad_data.data_interface` 只保留接口与重导出，不得再定义同名类。
 - `StandardFieldsPool` 是 stock/index/financial 标准字段列表的唯一来源。字段列表用于声明和显式筛选；数据源 loader 的标准化与最小校验不得因为该列表静默删除映射后仍可用的原始列。
 - `validate_standard_schema()` 只负责当前 loader 所需的非空、日期/符号类型、主键去重与日期排序检查。龙虎榜和增强资金流在未定义正式字段映射前保持显式空映射，即恒等标准化，不得猜测字段名。
-
 - 交易计划生成（Trading Plan）
   - canonical：`zservices/trading/trading_plan_generation_service.py`
   - 禁止：`zservices/*` 反向依赖 `scripts/*`（若存在，必须迁移为 canonical 入口）
