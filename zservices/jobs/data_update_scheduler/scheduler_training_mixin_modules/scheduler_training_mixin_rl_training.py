@@ -428,16 +428,22 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
         for repeat_item in repeat_plan:
             repeat_meta = _as_dict(repeat_item.get("extra_metadata"))
             repeat_index = _int_or_zero(repeat_item.get("repeat_index"))
-            continue_overrides: dict[str, JsonDict] = {}
+            repeat_overrides: dict[str, JsonDict] = {}
             if repeat_index > 1:
-                continue_overrides = build_continue_overrides_from_candidate_reports(
+                repeat_overrides = build_continue_overrides_from_candidate_reports(
                     trader_reports=best_repeat_candidate_reports,
                     repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
                 )
-                repeat_meta.update(dict(continue_overrides.get(str(trader_type)) or {}))
+                # Formal repeats confirm the same challenger recipe with another seed. They may
+                # reuse the first repeat's fixed selection artifact, but never its model weights.
+                for override in repeat_overrides.values():
+                    override.pop("force_continue_artifact_id", None)
+                    override.pop("force_continue_manifest_path", None)
+                    override.pop("force_continue_source", None)
+                repeat_meta.update(dict(repeat_overrides.get(str(trader_type)) or {}))
             repeat_search_signature = build_repeat_search_signature(
                 repeat_seed=_int_or_zero(repeat_item.get("seed")),
-                continue_overrides=continue_overrides,
+                continue_overrides=repeat_overrides,
                 repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
             )
             res = run_scheduled_trader_rl_training_job(
@@ -468,16 +474,16 @@ def _execute_rl_training_task(self: _TrainingFailureHost, task: DataUpdateTask, 
                 "repeat_group_id": str(repeat_item.get("repeat_group_id") or ""),
                 "schedule_execution_context": str(repeat_item.get("schedule_execution_context") or ""),
                 "continue_override_artifact_id": str(
-                    (continue_overrides.get(str(trader_type)) or {}).get("force_continue_artifact_id") or ""
+                    (repeat_overrides.get(str(trader_type)) or {}).get("force_continue_artifact_id") or ""
                 ),
                 "continue_override_source": str(
-                    (continue_overrides.get(str(trader_type)) or {}).get("force_continue_source") or ""
+                    (repeat_overrides.get(str(trader_type)) or {}).get("force_continue_source") or ""
                 ),
                 "selection_reuse_run_id": str(
-                    (continue_overrides.get(str(trader_type)) or {}).get("selection_reuse_run_id") or ""
+                    (repeat_overrides.get(str(trader_type)) or {}).get("selection_reuse_run_id") or ""
                 ),
                 "selection_artifact_path": str(
-                    (continue_overrides.get(str(trader_type)) or {}).get("selection_artifact_path") or ""
+                    (repeat_overrides.get(str(trader_type)) or {}).get("selection_artifact_path") or ""
                 ),
                 "search_signature": dict(repeat_search_signature),
                 "result": res,

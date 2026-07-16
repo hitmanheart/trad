@@ -5,6 +5,8 @@ This file imports shared fixtures/helpers from tests.zservices.rl_training_runti
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -66,12 +68,32 @@ from zservices.training.rl_training_runtime_promotion import (
     _resolve_recent_profitability_metric,
     _resolve_window_eval_summary,
 )
+from zservices.training.rl_training_runtime_training_flow_helpers import _resolve_training_policy_config_snapshot
 
 
 def test_rl_training_runtime_exports_normalize_action_ids_for_eval_runtime_context() -> None:
     import zservices.training.rl_training_runtime as runtime_mod
 
     assert runtime_mod._normalize_action_ids is _env_normalize_action_ids
+
+
+def test_training_policy_config_snapshot_records_canonical_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    import zservices.trading.trading_policy_service as policy_mod
+
+    config = {"schema_version": 7, "policy_version": "policy_test_v7", "stop_loss_policy": {"enabled": True}}
+
+    def _fake_load_policy_config_snapshot() -> tuple[dict[str, object], dict[str, object]]:
+        return config, {"source": "config/system/test.json", "load_diag": {"status": "success"}}
+
+    monkeypatch.setattr(policy_mod, "load_policy_config_snapshot", _fake_load_policy_config_snapshot)
+
+    override, snapshot = _resolve_training_policy_config_snapshot()
+
+    canonical = json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    assert override == config
+    assert snapshot["config"] == config
+    assert snapshot["config_sha256"] == hashlib.sha256(canonical).hexdigest()
+    assert snapshot["policy_version"] == "policy_test_v7"
 
 
 def _ensure_gate_rolling_20d(summary: dict[str, Any] | None) -> dict[str, Any]:

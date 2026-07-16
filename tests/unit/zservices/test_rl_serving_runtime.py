@@ -1785,6 +1785,8 @@ def test_build_runtime_env_observation_uses_seat_native_market_state_full_vector
         symbol_to_df=dict(symbol_to_df),
         initial_balance=100_000.0,
     )
+    assert helper_env._frozen_runtime_risk_state is None
+    assert helper_env._frozen_training_market_env_labels is None
     helper_obs = helper_env._build_state()
     helper_view = build_symbol_market_observation_view(
         data=symbol_to_df["AAA.SZ"],

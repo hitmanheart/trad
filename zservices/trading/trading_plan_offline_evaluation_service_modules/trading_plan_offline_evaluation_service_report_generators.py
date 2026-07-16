@@ -496,6 +496,18 @@ def _is_official_team_paper_replay(*, plan_root: Path, trader_type: str) -> bool
     return normalized_plan_root == official_plan_root
 
 
+def _is_formal_current_order_ssot_replay(
+    *,
+    evidence_mode: str | None,
+    alignment_mode: str | None,
+) -> bool:
+    """Return whether an isolated formal-current candidate must replay canonical orders."""
+    return bool(
+        str(evidence_mode or "").strip().lower() == "production_aligned_replay"
+        and str(alignment_mode or "").strip().lower() == "formal-current"
+    )
+
+
 def _build_offline_eval_result_rows(results: Mapping[str, object]) -> JsonRows:
     rows: JsonRows = []
     for result_key, payload in results.items():
@@ -1435,6 +1447,7 @@ def generate_trading_plan_offline_evaluation_report(
     write_history: bool = True,
     cleanup_history: bool = True,
     evidence_mode: str | None = None,
+    alignment_mode: str | None = None,
     pandera_enabled: bool | None = None,
     pandera_strictness: str = _PANDERA_WARNING_ONLY,
     trajectory_output_dir: str | None = None,
@@ -1658,6 +1671,8 @@ def generate_trading_plan_offline_evaluation_report(
     inputs["trader_evidence_complete"] = bool(not missing_evidence)
     if evidence_mode is not None:
         inputs["evidence_mode"] = str(evidence_mode)
+    if alignment_mode is not None:
+        inputs["alignment_mode"] = str(alignment_mode)
 
     # Plan diagnostics snapshot (facts-only): keep a compact, operator-readable evidence
     # of exclusions/executable conversion on window_end (helps interpret under-exposure).
@@ -1742,6 +1757,7 @@ def generate_trading_plan_offline_evaluation_report(
             signals_by_date: dict[str, JsonRows] = {}
             signals_by_date_governed: dict[str, JsonRows] = {}
             signals_by_date_held_add_experiment: dict[str, JsonRows] = {}
+            execution_meta_by_date: dict[str, JsonDict] = {}
             tracked_symbols_candidate: set[str] = set()
             tracked_symbols_governed: set[str] = set()
             tracked_symbols_held_add_experiment: set[str] = set()
@@ -1749,6 +1765,9 @@ def generate_trading_plan_offline_evaluation_report(
             held_add_experiment_days_present = 0
             held_add_compare_preview_latest: JsonRows = []
             uni_syms: list[str] = []
+            next_trading_day_by_plan_day = {
+                str(plan_day): str(days2[idx + 1]) for idx, plan_day in enumerate(days2[:-1])
+            }
             for d in days2:
                 p = _svc_helper("_plan_path_for")(plan_root=plan_root_path, as_of=date.fromisoformat(d), trader_type=trader_type)
                 payload = _svc_helper("_try_read_json_dict")(p)
@@ -1759,6 +1778,7 @@ def generate_trading_plan_offline_evaluation_report(
                     signals_by_date_held_add_experiment[d] = []
                     continue
                 sig_list = _svc_helper("_extract_signals_list")(payload)
+                orders_list = _svc_helper("_extract_orders_list")(payload)
                 s_engine = _svc_helper("_signals_to_engine_format")(sig_list)
                 full_signals, tracked_symbols_candidate = _svc_helper("_expand_replay_signals_with_zero_targets")(
                     engine_signals=s_engine,
@@ -1766,6 +1786,16 @@ def generate_trading_plan_offline_evaluation_report(
                 )
                 signals_by_date[d] = full_signals
                 uni_syms.extend([str(x.get("symbol") or "") for x in full_signals])
+                uni_syms.extend(
+                    [str(row.get("symbol") or row.get("asset_id") or "") for row in orders_list if isinstance(row, dict)]
+                )
+                execution_day = next_trading_day_by_plan_day.get(str(d))
+                if execution_day:
+                    execution_meta_by_date[execution_day] = {
+                        "signals": list(sig_list),
+                        "orders": list(orders_list),
+                        "plan_day": str(d),
+                    }
 
                 gov_payload = _svc_helper("_try_read_json_dict")(
                     _svc_helper("_governed_plan_path_for")(
@@ -1869,6 +1899,17 @@ def generate_trading_plan_offline_evaluation_report(
                     signals_by_date_held_add_experiment[k_day] = [
                         row for row in sigs if str(row.get("symbol") or "") in kept
                     ]
+                for execution_day, execution_meta in list(execution_meta_by_date.items()):
+                    orders = _list_or_empty(execution_meta.get("orders"))
+                    execution_meta_by_date[execution_day] = {
+                        **dict(execution_meta),
+                        "orders": [
+                            dict(row)
+                            for row in orders
+                            if isinstance(row, dict)
+                            and str(row.get("symbol") or row.get("asset_id") or "") in kept
+                        ],
+                    }
 
             universe = list(filtered_universe)
             if not universe and universe_original:
@@ -1923,6 +1964,63 @@ def generate_trading_plan_offline_evaluation_report(
                 eq_one_day = _svc_helper("_build_equal_weight_signals")(universe=universe, cfg=ew_cfg)
                 eq_by_date = {d: list(eq_one_day) for d in days2}
 
+            def _write_candidate_trajectory(
+                *,
+                trajectory_label: str,
+                trajectory_trader_type: str,
+                trajectory_horizon: int,
+                window_start_local: str,
+                window_end_local: str,
+                daily_returns: object,
+                metrics: Mapping[str, object],
+                portfolio_history: JsonRows,
+                trade_history: JsonRows,
+                order_history: JsonRows,
+                execution_diagnostics: Mapping[str, object],
+                replay_mode: str,
+            ) -> JsonDict:
+                if trajectory_dir is None or not trajectory_label:
+                    return {"status": "not_requested", "facts_only": True}
+                if not bool(write):
+                    return {"status": "skipped", "reason": "report_write_disabled", "facts_only": True}
+                trajectory_path = trajectory_dir / (
+                    f"{str(trajectory_trader_type)}__{int(trajectory_horizon)}__{str(trajectory_label)}.json"
+                )
+                trajectory_payload: JsonDict = {
+                    "schema_version": 1,
+                    "source": "trading_plan_offline_eval_candidate_trajectory",
+                    "run_id": str(run_id),
+                    "generated_at": str(generated_at),
+                    "trader_type": str(trajectory_trader_type),
+                    "horizon": int(trajectory_horizon),
+                    "lane": str(trajectory_label),
+                    "window_start": str(window_start_local),
+                    "window_end": str(window_end_local),
+                    "plan_root": str(plan_root_path).replace("\\", "/"),
+                    "initial_capital": float(initial_capital),
+                    "cost_model": {"commission": float(cost.commission), "slippage": float(cost.slippage)},
+                    "raw": {"daily_returns": daily_returns if isinstance(daily_returns, list) else []},
+                    "metrics": dict(metrics),
+                    "portfolio_history": list(portfolio_history),
+                    "trade_history": list(trade_history),
+                    "order_history": list(order_history),
+                    "execution_diagnostics": dict(execution_diagnostics),
+                    "replay_mode": str(replay_mode),
+                    "facts_only": True,
+                }
+                try:
+                    _svc_helper("_safe_write_json")(trajectory_path, trajectory_payload)
+                    return {
+                        "status": "written",
+                        "path": str(trajectory_path).replace("\\", "/"),
+                        "portfolio_rows": int(len(portfolio_history)),
+                        "trade_rows": int(len(trade_history)),
+                        "order_rows": int(len(order_history)),
+                        "facts_only": True,
+                    }
+                except (OSError, TypeError, ValueError, AttributeError) as exc:
+                    return {"status": "error", "reason": str(exc), "facts_only": True}
+
             def _run_safe(
                 name: str,
                 sbd: dict[str, JsonRows],
@@ -1955,81 +2053,35 @@ def generate_trading_plan_offline_evaluation_report(
                         if isinstance(rolling_20d_payload, dict)
                         else None
                     )
-                    trajectory_artifact: JsonDict = {"status": "not_requested", "facts_only": True}
-                    if trajectory_dir is not None and trajectory_label:
-                        if not bool(write):
-                            trajectory_artifact = {
-                                "status": "skipped",
-                                "reason": "report_write_disabled",
-                                "facts_only": True,
-                            }
-                        else:
-                            trajectory_path = trajectory_dir / (
-                                f"{str(trajectory_trader_type)}__{int(trajectory_horizon)}__{str(trajectory_label)}.json"
-                            )
-                            portfolio_history = _json_rows_or_empty(getattr(res, "portfolio_history", None))
-                            trade_history = _json_rows_or_empty(getattr(res, "trade_history", None))
-                            order_history = _json_rows_or_empty(ef.get("order_history"))
-                            trajectory_payload: JsonDict = {
-                                "schema_version": 1,
-                                "source": "trading_plan_offline_eval_candidate_trajectory",
-                                "run_id": str(run_id),
-                                "generated_at": str(generated_at),
-                                "trader_type": str(trajectory_trader_type),
-                                "horizon": int(trajectory_horizon),
-                                "lane": str(trajectory_label),
-                                "window_start": str(window_start_local),
-                                "window_end": str(window_end_local),
-                                "plan_root": str(plan_root_path).replace("\\", "/"),
-                                "initial_capital": float(initial_capital),
-                                "cost_model": {
-                                    "commission": float(cost.commission),
-                                    "slippage": float(cost.slippage),
-                                },
-                                "raw": {
-                                    "daily_returns": ef.get("daily_returns")
-                                    if isinstance(ef.get("daily_returns"), list)
-                                    else [],
-                                },
-                                "metrics": compute_basic_metrics(res),
-                                "portfolio_history": portfolio_history,
-                                "trade_history": trade_history,
-                                "order_history": order_history,
-                                "execution_diagnostics": _svc_helper("_extract_execution_diagnostics")(
-                                    result=res,
-                                    signals_by_date=sbd,
-                                    window_end=window_end_local,
-                                ),
-                                "facts_only": True,
-                            }
-                            try:
-                                _svc_helper("_safe_write_json")(trajectory_path, trajectory_payload)
-                                trajectory_artifact = {
-                                    "status": "written",
-                                    "path": str(trajectory_path).replace("\\", "/"),
-                                    "portfolio_rows": int(len(portfolio_history)),
-                                    "trade_rows": int(len(trade_history)),
-                                    "order_rows": int(len(order_history)),
-                                    "facts_only": True,
-                                }
-                            except (OSError, TypeError, ValueError, AttributeError) as exc:
-                                trajectory_artifact = {
-                                    "status": "error",
-                                    "reason": str(exc),
-                                    "facts_only": True,
-                                }
+                    metrics = compute_basic_metrics(res)
+                    execution_diagnostics = _svc_helper("_extract_execution_diagnostics")(
+                        result=res,
+                        signals_by_date=sbd,
+                        window_end=window_end_local,
+                    )
+                    trajectory_artifact = _write_candidate_trajectory(
+                        trajectory_label=trajectory_label,
+                        trajectory_trader_type=trajectory_trader_type,
+                        trajectory_horizon=trajectory_horizon,
+                        window_start_local=window_start_local,
+                        window_end_local=window_end_local,
+                        daily_returns=ef.get("daily_returns"),
+                        metrics=metrics,
+                        portfolio_history=_json_rows_or_empty(getattr(res, "portfolio_history", None)),
+                        trade_history=_json_rows_or_empty(getattr(res, "trade_history", None)),
+                        order_history=_json_rows_or_empty(ef.get("order_history")),
+                        execution_diagnostics=execution_diagnostics,
+                        replay_mode="signals_target_position_v1",
+                    )
                     return {
                         "raw": {
                             "start_date": getattr(res, "start_date", "") or ef.get("start_date") or str(window_start_local),
                             "end_date": getattr(res, "end_date", "") or ef.get("end_date") or str(window_end_local),
                             "daily_returns": ef.get("daily_returns"),
                         },
-                        "metrics": compute_basic_metrics(res),
-                        "execution_diagnostics": _svc_helper("_extract_execution_diagnostics")(
-                            result=res,
-                            signals_by_date=sbd,
-                            window_end=window_end_local,
-                        ),
+                        "metrics": metrics,
+                        "execution_diagnostics": execution_diagnostics,
+                        "replay_mode": "signals_target_position_v1",
                         "rolling_20d_profitability_after_fee": rolling_20d_payload,
                         "rolling_20d_profitability_after_fee_p50": (
                             float(rolling_20d_p50)
@@ -2055,6 +2107,95 @@ def generate_trading_plan_offline_evaluation_report(
                         "rolling_20d_profitability_after_fee_p50": None,
                     }
 
+            def _run_formal_current_order_replay(
+                *,
+                sbd: dict[str, JsonRows],
+                execution_meta: Mapping[str, Mapping[str, object]],
+                trajectory_label: str = "",
+                days_local: tuple[str, ...] = tuple(days2),
+                window_start_local: str = str(window_start),
+                window_end_local: str = str(window_end2),
+                trader_type_local: str = str(trader_type),
+                horizon_local: int = int(horizon),
+            ) -> JsonDict:
+                try:
+                    replay = _svc_helper("_build_official_order_based_paper_replay")(
+                        execution_meta_by_date=execution_meta,
+                        days=list(days_local),
+                        initial_capital=float(initial_capital),
+                    )
+                    portfolio_history = _json_rows_or_empty(replay.get("portfolio_history"))
+                    trade_history = _json_rows_or_empty(replay.get("trade_history"))
+                    order_history = _json_rows_or_empty(replay.get("order_history"))
+                    daily_returns = replay.get("daily_returns") if isinstance(replay.get("daily_returns"), list) else []
+                    replay_result: JsonDict = {
+                        "portfolio_history": portfolio_history,
+                        "trade_history": trade_history,
+                        "order_history": order_history,
+                        "engine_facts": {"daily_returns": daily_returns},
+                    }
+                    metrics = compute_basic_metrics(replay_result)
+                    execution_diagnostics = _svc_helper("_extract_execution_diagnostics")(
+                        result=replay_result,
+                        signals_by_date=sbd,
+                        window_end=window_end_local,
+                    )
+                    rolling_20d_payload = _svc_helper("_build_rolling_20d_profitability_from_daily_returns")(
+                        daily_returns=daily_returns,
+                        rolling_window_days=20,
+                    )
+                    rolling_20d_p50 = (
+                        rolling_20d_payload.get("p50") if isinstance(rolling_20d_payload, dict) else None
+                    )
+                    trajectory_artifact = _write_candidate_trajectory(
+                        trajectory_label=trajectory_label,
+                        trajectory_trader_type=trader_type_local,
+                        trajectory_horizon=horizon_local,
+                        window_start_local=window_start_local,
+                        window_end_local=window_end_local,
+                        daily_returns=daily_returns,
+                        metrics=metrics,
+                        portfolio_history=portfolio_history,
+                        trade_history=trade_history,
+                        order_history=order_history,
+                        execution_diagnostics=execution_diagnostics,
+                        replay_mode="formal_current_order_based_v1",
+                    )
+                    return {
+                        "raw": {
+                            "start_date": window_start_local,
+                            "end_date": window_end_local,
+                            "daily_returns": daily_returns,
+                        },
+                        "metrics": metrics,
+                        "execution_diagnostics": execution_diagnostics,
+                        "rolling_20d_profitability_after_fee": rolling_20d_payload,
+                        "rolling_20d_profitability_after_fee_p50": (
+                            float(rolling_20d_p50) if isinstance(rolling_20d_p50, (int, float)) else None
+                        ),
+                        "trajectory_artifact": trajectory_artifact,
+                        "replay_mode": "formal_current_order_based_v1",
+                        "blocked_order_count": _int_or_zero(replay.get("blocked_order_count")),
+                        "blocked_orders_preview": _list_or_empty(replay.get("blocked_orders"))[:10],
+                    }
+                except OFFLINE_REPORT_BEST_EFFORT_EXCEPTIONS as exc:  # pragma: no cover
+                    return {
+                        "raw": {},
+                        "metrics": {"success": False, "reason": str(exc)},
+                        "execution_diagnostics": {"success": False, "reason": str(exc), "facts_only": True},
+                        "rolling_20d_profitability_after_fee": {
+                            "window_days": 20,
+                            "sample_count": 0,
+                            "p25": None,
+                            "p50": None,
+                            "p75": None,
+                            "source": "offline_eval.candidate.raw.daily_returns",
+                            "status": "missing",
+                        },
+                        "rolling_20d_profitability_after_fee_p50": None,
+                        "replay_mode": "formal_current_order_based_v1",
+                    }
+
             baselines_payload["cash"] = _run_safe("CashBaseline", cash_by_date)
             if bool(ew_cfg.enabled):
                 baselines_payload["equal_weight"] = {
@@ -2069,11 +2210,21 @@ def generate_trading_plan_offline_evaluation_report(
                         "reason": "equal_weight_diagnostic_disabled",
                     },
                 }
-            candidate_payload = _run_safe(
-                "TradingPlanSignals",
-                signals_by_date,
-                trajectory_label="candidate",
-            )
+            if _is_formal_current_order_ssot_replay(
+                evidence_mode=evidence_mode,
+                alignment_mode=alignment_mode,
+            ):
+                candidate_payload = _run_formal_current_order_replay(
+                    sbd=signals_by_date,
+                    execution_meta=execution_meta_by_date,
+                    trajectory_label="candidate",
+                )
+            else:
+                candidate_payload = _run_safe(
+                    "TradingPlanSignals",
+                    signals_by_date,
+                    trajectory_label="candidate",
+                )
             per["candidate"] = candidate_payload
             candidate_metrics_raw = candidate_payload.get("metrics")
             if isinstance(candidate_metrics_raw, dict):

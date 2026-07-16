@@ -8,9 +8,6 @@ import logging
 
 from share.contracts.trading_signal_contracts import MarketSnapshot, OrderRequest, OrderSide, Signal
 
-from .execution.i_portfolio import IPortfolio
-
-
 class SignalConverter:
     """将策略生成的信号（target positions）转换为具体的交易订单."""
 
@@ -30,7 +27,7 @@ class SignalConverter:
     def convert(
         self,
         signals: list[Signal],
-        portfolio: IPortfolio,
+        portfolio: object,
         latest_market_data: MarketSnapshot,
     ) -> list[OrderRequest]:
         """将信号列表转换为订单请求列表.
@@ -164,7 +161,7 @@ class SignalConverter:
     def _create_order_request_for_signal(
         self,
         signal: Signal,
-        portfolio: IPortfolio,
+        portfolio: object,
         latest_market_data: MarketSnapshot,
         decision_value: float,
     ) -> OrderRequest | None:

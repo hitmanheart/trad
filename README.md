@@ -98,7 +98,7 @@
     - `team_seat_budget`、`team_account_exposure`、`seat_state_snapshot` 只作为 facts-only 读板和约束输入，不直接改 canonical 下单语义。
     - `stable / trend / opportunistic / explorer` 的正式 trader 决策统一由 RL serving 生成，再经过 Team Gate、仓位与订单层治理；已退役的确定性 `generate_signals(...)` 不再保留为兼容或 fallback 入口。
     - 4 个 trader 应统一的是输入契约、预算约束、证据读板；不应强行统一的是风格定位、触发阈值和出手节奏。
-    - `default/team` 下单前必须基于最终团队信号重算 live `team_account_exposure + team_seat_budget + seat_state_snapshot`；仅允许对 stale `limited + no_owned_signals_today` 这类预算快照做受控 `signal_meta_budget_fallback`，不得绕过 `frozen / sell_only / global risk blocked`。
+    - 所有 canonical 计划（`default/team` 与 per-trader）下单前必须基于该计划最终信号重算 live `team_account_exposure + team_seat_budget + seat_state_snapshot`；per-trader 仍消费同一团队账户内对应 seat 的受限预算。仅允许对 stale `limited + no_owned_signals_today` 这类预算快照做受控 `signal_meta_budget_fallback`，不得绕过 `frozen / sell_only / global risk blocked`。
     - UI/读板必须把 `seat_action_mode` 读成人话：`blocked / limited_buy / active_buy`；禁止只显示 `buy/hold/sell` 而不解释预算原因。
     - 最小验证命令仍以现有 trader / seat / held / 页面测试子集为准，详细命令不再在 README 展开，按现有测试文件集合执行。
 ## 1) 快速开始
@@ -395,7 +395,7 @@
 - 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈，正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
 - marker 辅助筛选：`pytest -m unit/integration/e2e` 由测试目录自动标记提供，不要求手工给每个测试文件打标；`tests/zservices` 只允许白名单子目录/文件归 unit，整体仍以 `service-heavy` profile 为推荐入口。该能力只解决临时筛选，不替代 profile 或正式全量验收。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。
-- mypy 当前已取消全局 `ignore_errors` 和迁移期错误码屏蔽，默认全仓扫描会真实检查；两文件 strict island 与 624 文件 production true-strict 均为 CI 硬门禁。这里的 624 文件是显式治理清单，不冒充全仓 `mypy --strict .`。
+- mypy 当前已取消全局 `ignore_errors` 和迁移期错误码屏蔽，默认全仓扫描会真实检查；两文件 strict island 与 621 文件 production true-strict 均为 CI 硬门禁。这里的 621 文件是显式治理清单，不冒充全仓 `mypy --strict .`。
 - 周末证据链快速自检是 facts-only，用于验证 `offline_eval -> promotion_evidence -> paper lane` 建议链路；具体入口看 `tools/readme-tools.md`。
 - RebalanceScheduler / 分批执行器的正式默认、diagnostics 字段、降级留痕和“只推进上游安全目标”的边界，统一看 `docs/architecture/PROJECT_CONTRACTS.md`；README 不再重复维护字段级验收清单。
 - TradeGate 离线对照快速自检（facts-only）

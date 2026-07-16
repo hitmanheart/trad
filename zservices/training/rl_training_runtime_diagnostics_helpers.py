@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import SupportsFloat, SupportsIndex
 
 JsonDict = dict[str, object]
 JsonList = list[object]
@@ -27,8 +26,6 @@ def _as_list(value: object) -> JsonList:
 
 def _safe_int(value: object, default: int = 0) -> int:
     try:
-        if not isinstance(value, (str, bytes, bytearray, SupportsIndex)):
-            return int(default)
         return int(value)
     except (TypeError, ValueError, OverflowError):
         return int(default)
@@ -36,8 +33,6 @@ def _safe_int(value: object, default: int = 0) -> int:
 
 def _safe_float(value: object, default: float = 0.0) -> float:
     try:
-        if not isinstance(value, (str, bytes, bytearray, SupportsFloat, SupportsIndex)):
-            return float(default)
         return float(value)
     except (TypeError, ValueError, OverflowError):
         return float(default)

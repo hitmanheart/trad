@@ -11,6 +11,11 @@ from typing import get_args, get_origin
 
 import pytest
 
+from zinfra.di.container import Container
+from zinfra.web_performance.di_lifecycle import (
+    clear_configured_web_performance_container_for_tests,
+    configure_web_performance_container,
+)
 
 def _assert_object_payload_annotation(annotation: object) -> None:
     annotation_text = str(annotation)
@@ -227,6 +232,8 @@ def test_unified_cache_engine_keeps_object_value_contract() -> None:
 
 
 def test_web_performance_package_getters_share_module_singletons() -> None:
+    container = Container()
+    configure_web_performance_container(lambda: container)
     package = importlib.import_module("zinfra.web_performance")
     manager_module = importlib.import_module(
         "zinfra.web_performance.core_engine.web_performance_manager"
@@ -244,3 +251,4 @@ def test_web_performance_package_getters_share_module_singletons() -> None:
     finally:
         manager_module.reset_web_performance_manager()
         cache_module.reset_unified_cache_engine()
+        clear_configured_web_performance_container_for_tests()

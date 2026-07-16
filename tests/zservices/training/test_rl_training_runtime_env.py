@@ -9,12 +9,16 @@ from __future__ import annotations
 import json
 from typing import cast
 
+import numpy as np
 import pandas as pd
 import pytest
 from gymnasium import spaces
 from stable_baselines3.common.base_class import BaseAlgorithm
 
 import zservices.training.rl_training_runtime as rl_runtime
+import zservices.training.rl_training_runtime_env as runtime_env_mod
+import zservices.training.rl_training_runtime_helpers as runtime_helpers
+import zservices.training.rl_training_runtime_seat_env as seat_env_mod
 
 # ruff: noqa: F403,F405
 from tests.zservices.rl_training_runtime_test_support import *
@@ -26,6 +30,12 @@ from zservices.training.rl_training_runtime import (
     _build_action_space_identity,
     _build_latest_seat_shadow_observation,
     _SeatPortfolioEnv,
+)
+from zservices.training.rl_training_runtime_env import EnvFactoryConfig, TrainingGymEnv
+from zservices.training.rl_training_runtime_step_helpers import _float_or_default, _int_or_default
+from zservices.training.rl_training_runtime_tradability_helpers import (
+    build_tradability_market_facts,
+    build_tradability_market_snapshot,
 )
 
 
@@ -62,6 +72,30 @@ def _require_multi_discrete(space: spaces.Space) -> spaces.MultiDiscrete:
 def _require_box(space: spaces.Space) -> spaces.Box:
     assert isinstance(space, spaces.Box)
     return space
+
+
+@pytest.mark.parametrize(
+    ("value", "expected_float", "expected_int"),
+    [
+        (3, 3.0, 3),
+        (3.75, 3.75, 3),
+        (np.int64(7), 7.0, 7),
+        (np.float32(2.5), 2.5, 2),
+        ("4", 4.0, 4),
+        (b"5", 5.0, 5),
+    ],
+)
+def test_step_helper_numeric_fast_paths_preserve_conversion_semantics(
+    value: object,
+    expected_float: float,
+    expected_int: int,
+) -> None:
+    assert _float_or_default(value) == pytest.approx(expected_float)
+    assert _int_or_default(value) == expected_int
+
+
+def test_step_helper_float_fast_path_preserves_decimal_text_conversion() -> None:
+    assert _float_or_default("4.25") == pytest.approx(4.25)
 
 
 def test_seat_portfolio_env_net_fee_reward_subtracts_rate_only_fee() -> None:
@@ -105,6 +139,153 @@ def test_seat_portfolio_env_log_return_reward_is_zero_when_value_unchanged() -> 
     assert _as_int(info.get("invalid_action_count") or 0) == 0
     assert abs(_as_float(info.get("turnover_value") or 0.0)) < 1e-12
     assert abs(float(reward)) < 1e-12
+
+
+def test_learning_env_forces_minimal_step_info_without_exposing_a_schedule_switch() -> None:
+    captured: dict[str, object] = {}
+
+    def _fake_instantiate_env(_config: EnvFactoryConfig) -> TrainingGymEnv:
+        return build_single_symbol_env(build_env_market_frame(close=[10.0] * 60))
+
+    def _fake_build_training_env(**kwargs: object) -> TrainingGymEnv:
+        captured.update(kwargs)
+        return build_single_symbol_env(build_env_market_frame(close=[10.0] * 60))
+
+    out = runtime_env_mod._build_learning_env(
+        vector_env_config={"enabled_effective": False},
+        instantiate_env_from_factory_config_fn=_fake_instantiate_env,
+        build_training_env_fn=_fake_build_training_env,
+        seed=17,
+        emit_step_info=True,
+    )
+
+    assert out is not None
+    assert captured["emit_step_info"] is False
+    assert isinstance(out, _SeatPortfolioEnv)
+    assert out._frozen_runtime_risk_state is not None
+    assert out._frozen_training_market_env_labels is not None
+
+
+def test_seat_portfolio_env_frozen_training_risk_snapshot_preserves_dynamics(monkeypatch: pytest.MonkeyPatch) -> None:
+    import numpy as np
+
+    class _CountingRiskManager:
+        def __init__(self) -> None:
+            self.asset_specific_risk: dict[str, object] = {}
+            self.config: dict[str, object] = {
+                "max_position_size": 0.2,
+                "stop_loss_threshold": 0.06,
+                "take_profit_threshold": 0.15,
+            }
+            self.calls = 0
+
+        def get_trader_risk_params(self, _trader_id: str) -> dict[str, object]:
+            self.calls += 1
+            return dict(self.config)
+
+    df = build_env_market_frame(close=np.linspace(10.0, 11.0, 60))
+    normal_risk = _CountingRiskManager()
+    frozen_risk = _CountingRiskManager()
+    normal_env = build_single_symbol_env(df, seed=17, risk_manager=normal_risk, emit_step_info=False)
+    frozen_env = build_single_symbol_env(df, seed=17, risk_manager=frozen_risk, emit_step_info=False)
+    frozen_env.freeze_training_runtime_risk_snapshot()
+    frozen_calls_after_snapshot = int(frozen_risk.calls)
+    fixed_symbols: dict[str, object] = {"fixed_active_symbols": ["000001.SZ"]}
+    normal_obs, _ = normal_env.reset(seed=17, options=fixed_symbols)
+    frozen_obs, _ = frozen_env.reset(seed=17, options=fixed_symbols)
+    np.testing.assert_allclose(normal_obs, frozen_obs, rtol=0.0, atol=0.0)
+
+    for _ in range(32):
+        normal_obs, normal_reward, normal_done, normal_truncated, _normal_info = normal_env.step(np.asarray([1], dtype=int))
+        frozen_obs, frozen_reward, frozen_done, frozen_truncated, _frozen_info = frozen_env.step(np.asarray([1], dtype=int))
+        np.testing.assert_allclose(normal_obs, frozen_obs, rtol=0.0, atol=0.0)
+        assert float(normal_reward) == float(frozen_reward)
+        assert bool(normal_done) is bool(frozen_done)
+        assert bool(normal_truncated) is bool(frozen_truncated)
+        if normal_done or normal_truncated:
+            break
+
+    assert int(frozen_risk.calls) == frozen_calls_after_snapshot
+    assert int(normal_risk.calls) > int(frozen_risk.calls)
+
+    frozen_symbol_env = frozen_env._get_or_create_symbol_env("000001.SZ")
+    frozen_meta_before = runtime_helpers._extract_runtime_risk_meta_from_env(frozen_symbol_env)
+
+    def _unexpected_runtime_meta_rebuild(**_kwargs: object) -> dict[str, object]:
+        raise AssertionError("frozen_learning_risk_meta_must_not_rebuild")
+
+    monkeypatch.setattr(runtime_helpers, "_build_runtime_risk_metadata_view", _unexpected_runtime_meta_rebuild)
+    frozen_meta_after = runtime_helpers._extract_runtime_risk_meta_from_env(frozen_symbol_env)
+    assert frozen_meta_after == frozen_meta_before
+    frozen_meta_after["max_position_size"] = 0.0
+    assert runtime_helpers._extract_runtime_risk_meta_from_env(frozen_symbol_env) == frozen_meta_before
+
+
+def test_seat_portfolio_env_frozen_training_market_env_labels_preserve_dynamics() -> None:
+    import numpy as np
+
+    df = build_env_market_frame(close=np.linspace(10.0, 11.0, 60))
+    df["market_env_prob_trend_up"] = np.where(np.arange(len(df.index)) % 2 == 0, 0.8, 0.1)
+    df["market_env_prob_trend_down"] = np.where(np.arange(len(df.index)) % 2 == 0, 0.1, 0.8)
+    normal_env = build_single_symbol_env(df, seed=17, emit_step_info=False)
+    frozen_env = build_single_symbol_env(df, seed=17, emit_step_info=False)
+    frozen_env.freeze_training_market_env_label_snapshot()
+    assert frozen_env._frozen_training_market_env_labels is not None
+    fixed_symbols: dict[str, object] = {"fixed_active_symbols": ["000001.SZ"]}
+    normal_obs, _ = normal_env.reset(seed=17, options=fixed_symbols)
+    frozen_obs, _ = frozen_env.reset(seed=17, options=fixed_symbols)
+    np.testing.assert_allclose(normal_obs, frozen_obs, rtol=0.0, atol=0.0)
+
+    for _ in range(32):
+        normal_obs, normal_reward, normal_done, normal_truncated, normal_info = normal_env.step(
+            np.asarray([4], dtype=int)
+        )
+        frozen_obs, frozen_reward, frozen_done, frozen_truncated, frozen_info = frozen_env.step(
+            np.asarray([4], dtype=int)
+        )
+        np.testing.assert_allclose(normal_obs, frozen_obs, rtol=0.0, atol=0.0)
+        assert float(normal_reward) == float(frozen_reward)
+        assert bool(normal_done) is bool(frozen_done)
+        assert bool(normal_truncated) is bool(frozen_truncated)
+        assert normal_info == frozen_info
+        if normal_done or normal_truncated:
+            break
+
+
+def test_seat_portfolio_env_minimal_step_info_preserves_episode_dynamics() -> None:
+    import numpy as np
+
+    df = build_env_market_frame(close=np.linspace(10.0, 11.0, 60))
+    full_env = build_single_symbol_env(df, seed=17, emit_step_info=True)
+    learning_env = build_single_symbol_env(df, seed=17, emit_step_info=False)
+    fixed_symbols: dict[str, object] = {"fixed_active_symbols": ["000001.SZ"]}
+    full_obs, _ = full_env.reset(seed=17, options=fixed_symbols)
+    learning_obs, _ = learning_env.reset(seed=17, options=fixed_symbols)
+    np.testing.assert_allclose(full_obs, learning_obs, rtol=0.0, atol=0.0)
+
+    action = np.asarray([1], dtype=int)
+    terminal_full_info: dict[str, object] | None = None
+    terminal_learning_info: dict[str, object] | None = None
+    for _ in range(64):
+        full_obs, full_reward, full_done, full_truncated, full_info = full_env.step(action)
+        learning_obs, learning_reward, learning_done, learning_truncated, learning_info = learning_env.step(action)
+        np.testing.assert_allclose(full_obs, learning_obs, rtol=0.0, atol=0.0)
+        assert float(full_reward) == float(learning_reward)
+        assert bool(full_done) is bool(learning_done)
+        assert bool(full_truncated) is bool(learning_truncated)
+        if not full_done:
+            assert learning_info == {}
+            assert "trades" in full_info
+            continue
+        terminal_full_info = _as_dict(full_info)
+        terminal_learning_info = _as_dict(learning_info)
+        break
+
+    assert terminal_full_info is not None
+    assert terminal_learning_info is not None
+    assert "trades" in terminal_full_info
+    assert set(terminal_learning_info) == {"episode_metrics"}
+    assert terminal_learning_info["episode_metrics"] == terminal_full_info["episode_metrics"]
 
 
 def test_seat_portfolio_env_turnover_penalty_scales_with_executed_value() -> None:
@@ -235,7 +416,7 @@ def test_seat_portfolio_env_reward_candidate_shaping_supports_h60_and_false_reve
     assert float(reward2) != 0.0
 
 
-def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypatch) -> None:
+def test_seat_portfolio_env_uses_precomputed_market_matrix_and_preserves_fallback_cache(monkeypatch) -> None:
     import numpy as np
 
     df = build_env_market_frame(close=np.full(80, 10.0))
@@ -260,11 +441,108 @@ def test_seat_portfolio_env_reuses_market_state_cache_within_same_step(monkeypat
 
     env._build_state()
     env._build_state()
-    assert call_counter["count"] == 1
+    assert call_counter["count"] == 0
 
     env._current_step = 1
     env._build_state()
-    assert call_counter["count"] == 2
+    assert call_counter["count"] == 0
+
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    symbol_env._seat_cached_market_state_matrix = None
+    env._clear_runtime_observation_caches()
+
+    env._build_state()
+    env._build_state()
+    assert call_counter["count"] == 1
+
+
+def test_seat_portfolio_env_precomputed_market_matrix_preserves_step_trajectory() -> None:
+    import numpy as np
+
+    df = build_env_market_frame(close=np.linspace(10.0, 12.0, 80))
+    fast_env = build_single_symbol_env(df)
+    fallback_env = build_single_symbol_env(df)
+    reset_options: dict[str, object] = {"fixed_active_symbols": ["000001.SZ"]}
+    fast_env.reset(seed=7, options=reset_options)
+    fallback_env.reset(seed=7, options=reset_options)
+    fallback_symbol_env = fallback_env._get_or_create_symbol_env("000001.SZ")
+    fallback_symbol_env._seat_cached_market_state_matrix = None
+    fast_env._clear_runtime_observation_caches()
+    fallback_env._clear_runtime_observation_caches()
+
+    np.testing.assert_allclose(fast_env._build_state(), fallback_env._build_state(), rtol=0.0, atol=0.0)
+    action = np.asarray([1], dtype=int)
+    for _ in range(4):
+        fast_obs, fast_reward, fast_terminated, fast_truncated, fast_info = fast_env.step(action)
+        fallback_obs, fallback_reward, fallback_terminated, fallback_truncated, fallback_info = fallback_env.step(action)
+
+        np.testing.assert_allclose(fast_obs, fallback_obs, rtol=0.0, atol=0.0)
+        assert fast_reward == fallback_reward
+        assert fast_terminated == fallback_terminated
+        assert fast_truncated == fallback_truncated
+        assert fast_info["trades"] == fallback_info["trades"]
+        assert fast_env._balance == fallback_env._balance
+        assert fast_env._positions == fallback_env._positions
+        assert fast_env._avg_costs == fallback_env._avg_costs
+
+
+def test_seat_portfolio_env_reset_reuses_static_market_caches_without_changing_trajectory() -> None:
+    import numpy as np
+
+    frames = {
+        f"{index:06d}.SZ": build_env_market_frame(
+            close=np.linspace(10.0 + index, 12.0 + index, 80),
+            symbol=f"{index:06d}.SZ",
+        )
+        for index in range(1, 3)
+    }
+    cached_env = _SeatPortfolioEnv(
+        symbol_to_df=frames,
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=7,
+        seat_symbol_count=2,
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        emit_step_info=False,
+    )
+    baseline_env = _SeatPortfolioEnv(
+        symbol_to_df=frames,
+        window_size=20,
+        initial_balance=10_000.0,
+        trader_id="stable_rl_trainer",
+        seed=7,
+        seat_symbol_count=2,
+        disable_dynamic_risk_scaling=True,
+        enable_fundamental=False,
+        enable_sector_features=False,
+        enable_cyq_features=False,
+        emit_step_info=False,
+    )
+    options: dict[str, object] = {"fixed_active_symbols": list(frames)}
+    action = np.asarray([1, 1], dtype=int)
+
+    for _episode in range(2):
+        cached_obs, _cached_reset_info = cached_env.reset(seed=7, options=options)
+        baseline_obs, _baseline_reset_info = baseline_env.reset(seed=7, options=options)
+        # This full clear recreates the pre-optimization reset behavior.
+        baseline_env._clear_runtime_observation_caches()
+        baseline_obs = baseline_env._build_state()
+        np.testing.assert_allclose(cached_obs, baseline_obs, rtol=0.0, atol=0.0)
+
+        for _step in range(4):
+            cached_result = cached_env.step(action)
+            baseline_result = baseline_env.step(action)
+            np.testing.assert_allclose(cached_result[0], baseline_result[0], rtol=0.0, atol=0.0)
+            assert cached_result[1:] == baseline_result[1:]
+
+    assert cached_env._market_state_cache
+    assert cached_env._step_price_cache
+    assert cached_env._step_date_cache
+    assert cached_env._tradability_result_cache
 
 
 def test_seat_portfolio_env_does_not_zero_fill_market_observation_failure(monkeypatch) -> None:
@@ -275,14 +553,16 @@ def test_seat_portfolio_env_does_not_zero_fill_market_observation_failure(monkey
     def _raise_market_observation_error(*_args, **_kwargs):
         raise RuntimeError("market_observation_fixture_error")
 
-    monkeypatch.setattr(
-        rl_runtime,
-        "build_symbol_market_observation_view",
-        _raise_market_observation_error,
-    )
+    env = build_single_symbol_env(df)
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    symbol_env._seat_cached_market_state_matrix = None
+    env._clear_runtime_observation_caches()
+
+    monkeypatch.setattr(rl_runtime, "build_symbol_market_observation_view", _raise_market_observation_error)
 
     with pytest.raises(RuntimeError, match="rl_market_observation_build_failed"):
-        build_single_symbol_env(df)
+        env._build_state()
 
 
 def test_seat_portfolio_env_price_date_fast_view_preserves_offsets_and_cache() -> None:
@@ -360,6 +640,105 @@ def test_seat_portfolio_env_price_date_fast_view_preserves_offsets_and_cache() -
     cached_date_values[4] = pd.Timestamp("2099-01-01")
     assert env._get_step_price(env=symbol_env, current_step=2, for_trade=False) == float(close[4])
     assert _require_timestamp(env._get_step_date(env=symbol_env, current_step=2, for_trade=False)) == pd.Timestamp(dates[4])
+
+
+def test_tradability_market_snapshot_reuses_frame_without_stale_values() -> None:
+    import numpy as np
+
+    df = build_env_market_frame(close=np.asarray([10.0 + index for index in range(80)], dtype=float))
+    env = build_single_symbol_env(df)
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    cache: dict[str, pd.DataFrame] = {}
+
+    def build(*, current_step: int, market_snapshot_cache: dict[str, pd.DataFrame] | None) -> pd.DataFrame:
+        return build_tradability_market_snapshot(
+            symbol="000001.SZ",
+            current_step=current_step,
+            for_trade=True,
+            window_size=20,
+            get_or_create_symbol_env_fn=env._get_or_create_symbol_env,
+            get_step_date_fn=env._get_step_date,
+            diagnostic_exceptions=(RuntimeError, TypeError, ValueError, KeyError, AttributeError, IndexError),
+            market_snapshot_cache=market_snapshot_cache,
+        )
+
+    uncached_first = build(current_step=0, market_snapshot_cache=None)
+    cached_first = build(current_step=0, market_snapshot_cache=cache)
+    pd.testing.assert_frame_equal(uncached_first, cached_first)
+
+    uncached_second = build(current_step=1, market_snapshot_cache=None)
+    cached_second = build(current_step=1, market_snapshot_cache=cache)
+    assert cached_first is cached_second
+    pd.testing.assert_frame_equal(uncached_second, cached_second)
+    assert float(cached_second.loc["000001.SZ", "close"]) == float(symbol_env._seat_cached_close_values[21])
+
+
+def test_tradability_market_facts_match_legacy_snapshot() -> None:
+    import numpy as np
+
+    df = build_env_market_frame(close=np.asarray([10.0 + index for index in range(80)], dtype=float))
+    env = build_single_symbol_env(df)
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    facts = build_tradability_market_facts(
+        symbol="000001.SZ",
+        current_step=1,
+        for_trade=True,
+        window_size=20,
+        get_or_create_symbol_env_fn=env._get_or_create_symbol_env,
+        get_step_date_fn=env._get_step_date,
+        diagnostic_exceptions=(RuntimeError, TypeError, ValueError, KeyError, AttributeError, IndexError),
+    )
+    snapshot = build_tradability_market_snapshot(
+        symbol="000001.SZ",
+        current_step=1,
+        for_trade=True,
+        window_size=20,
+        get_or_create_symbol_env_fn=env._get_or_create_symbol_env,
+        get_step_date_fn=env._get_step_date,
+        diagnostic_exceptions=(RuntimeError, TypeError, ValueError, KeyError, AttributeError, IndexError),
+    )
+
+    assert str(facts["symbol"]) == "000001.SZ"
+    assert str(facts["bar_date"]) == str(snapshot.loc["000001.SZ", "bar_date"])
+    for column in ("open", "high", "low", "close", "volume"):
+        assert float(facts[column]) == float(snapshot.loc["000001.SZ", column])
+
+
+def test_seat_portfolio_env_tradability_facts_keep_dataframe_step_semantics(monkeypatch: pytest.MonkeyPatch) -> None:
+    import numpy as np
+
+    df = build_env_market_frame(close=np.linspace(10.0, 12.0, 80))
+    facts_env = build_single_symbol_env(df, emit_step_info=True)
+    dataframe_env = build_single_symbol_env(df, emit_step_info=True)
+
+    def _legacy_dataframe_facts(*, symbol: str, current_step: int, for_trade: bool) -> pd.DataFrame:
+        return build_tradability_market_snapshot(
+            symbol=symbol,
+            current_step=current_step,
+            for_trade=for_trade,
+            window_size=20,
+            get_or_create_symbol_env_fn=dataframe_env._get_or_create_symbol_env,
+            get_step_date_fn=dataframe_env._get_step_date,
+            diagnostic_exceptions=(RuntimeError, TypeError, ValueError, KeyError, AttributeError, IndexError),
+        )
+
+    monkeypatch.setattr(dataframe_env, "_build_tradability_market_facts", _legacy_dataframe_facts)
+    options: dict[str, object] = {"fixed_active_symbols": ["000001.SZ"]}
+    facts_obs, _ = facts_env.reset(seed=17, options=options)
+    dataframe_obs, _ = dataframe_env.reset(seed=17, options=options)
+    np.testing.assert_allclose(facts_obs, dataframe_obs, rtol=0.0, atol=0.0)
+
+    for action in (np.asarray([4], dtype=int), np.asarray([0], dtype=int), np.asarray([2], dtype=int)) * 12:
+        facts_obs, facts_reward, facts_done, facts_truncated, facts_info = facts_env.step(action)
+        dataframe_obs, dataframe_reward, dataframe_done, dataframe_truncated, dataframe_info = dataframe_env.step(action)
+        np.testing.assert_allclose(facts_obs, dataframe_obs, rtol=0.0, atol=0.0)
+        assert float(facts_reward) == float(dataframe_reward)
+        assert bool(facts_done) is bool(dataframe_done)
+        assert bool(facts_truncated) is bool(dataframe_truncated)
+        assert facts_info == dataframe_info
+        if facts_done or facts_truncated:
+            break
 
 
 def test_seat_portfolio_env_symbol_block_keeps_legacy_market_state_boundary() -> None:
@@ -1109,6 +1488,161 @@ def test_seat_portfolio_env_default_risk_pressure_semantics_is_formal() -> None:
     row = _as_dict(per_symbol.get("000001.SZ"))
     assert str(risk_pressure.get("risk_pressure_semantics") or "") == "formal_trading_policy_v1"
     assert str(row.get("signal") or "") == "stop_loss"
+
+
+def test_seat_portfolio_env_forwards_training_policy_snapshot_to_stop_loss(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[dict[str, object]] = []
+
+    def _fake_stop_loss(**kwargs: object) -> dict[str, object]:
+        captured.append(dict(kwargs))
+        return {"signal": "hold", "reason": "test"}
+
+    monkeypatch.setattr(seat_env_mod, "_evaluate_trading_policy_stop_loss_signal", _fake_stop_loss)
+    policy_snapshot = {"schema_version": 1, "policy_version": "test_policy_v1"}
+    env = build_single_symbol_env(
+        build_env_market_frame(close=[10.0] * 60),
+        policy_config_override=policy_snapshot,
+    )
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+
+    signal = env._resolve_risk_signal(
+        symbol="000001.SZ",
+        env=symbol_env,
+        current_step=0,
+        for_trade=True,
+        avg_cost=10.0,
+        current_price=9.5,
+    )
+
+    assert str(signal.get("signal") or "") == "hold"
+    assert len(captured) == 1
+    assert captured[0].get("policy_config_override") == policy_snapshot
+
+
+def test_seat_portfolio_env_forwards_training_policy_snapshot_to_risk_pressure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[dict[str, object]] = []
+
+    def _fake_stop_loss(**kwargs: object) -> dict[str, object]:
+        captured.append(dict(kwargs))
+        return {"signal": "hold", "reason": "test"}
+
+    monkeypatch.setattr(seat_env_mod, "_evaluate_trading_policy_stop_loss_signal", _fake_stop_loss)
+    policy_snapshot = {"schema_version": 1, "policy_version": "test_policy_v1"}
+    env = build_single_symbol_env(
+        build_env_market_frame(close=[10.0] * 60),
+        policy_config_override=policy_snapshot,
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._positions["000001.SZ"] = 100.0
+    env._avg_costs["000001.SZ"] = 10.0
+
+    summary, _reward_adjustment = env._build_risk_pressure_summary(
+        slot_action_plans=[{"slot_action_kind": "hold", "current_position_ratio": 0.1}]
+    )
+
+    stop_loss_count = summary.get("stop_loss_count")
+    assert isinstance(stop_loss_count, int)
+    assert stop_loss_count == 0
+    assert len(captured) == 1
+    assert captured[0].get("policy_config_override") == policy_snapshot
+
+
+def test_seat_portfolio_env_reuses_trade_step_stop_loss_for_risk_pressure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: list[dict[str, object]] = []
+
+    def _fake_stop_loss(**kwargs: object) -> dict[str, object]:
+        captured.append(dict(kwargs))
+        return {"signal": "stop_loss", "sell_fraction": 0.5, "reason": "test"}
+
+    monkeypatch.setattr(seat_env_mod, "_evaluate_trading_policy_stop_loss_signal", _fake_stop_loss)
+    env = build_single_symbol_env(
+        build_env_market_frame(close=[10.0] * 60),
+        policy_config_override={"schema_version": 1, "policy_version": "test_policy_v1"},
+    )
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._positions["000001.SZ"] = 100.0
+    env._avg_costs["000001.SZ"] = 10.0
+    symbol_env = env._get_or_create_symbol_env("000001.SZ")
+    current_price = env._get_step_price(env=symbol_env, current_step=0, for_trade=True)
+
+    first = env._resolve_risk_signal(
+        symbol="000001.SZ",
+        env=symbol_env,
+        current_step=0,
+        for_trade=True,
+        avg_cost=10.0,
+        current_price=current_price,
+    )
+    summary, _reward_adjustment = env._build_risk_pressure_summary(
+        slot_action_plans=[{"slot_action_kind": "hold", "current_position_ratio": 0.1}]
+    )
+
+    assert str(first.get("signal") or "") == "stop_loss"
+    assert _as_int(summary.get("stop_loss_count") or 0) == 1
+    assert len(captured) == 1
+
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._resolve_risk_signal(
+        symbol="000001.SZ",
+        env=symbol_env,
+        current_step=0,
+        for_trade=True,
+        avg_cost=10.0,
+        current_price=current_price,
+    )
+    assert len(captured) == 2
+
+
+def test_seat_portfolio_env_reuses_static_tradability_result_across_episodes(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: list[dict[str, object]] = []
+
+    def _fake_check_tradability(**kwargs: object) -> dict[str, object]:
+        captured.append(dict(kwargs))
+        return {
+            "is_tradable": True,
+            "reasons": ["ready"],
+            "details": {"source": "fake"},
+        }
+
+    monkeypatch.setattr(seat_env_mod, "_helper_check_symbol_tradability", _fake_check_tradability)
+    env = build_single_symbol_env(build_env_market_frame(close=[10.0] * 60))
+    env.reset(seed=1, options={"fixed_active_symbols": ["000001.SZ"]})
+    current_date = pd.Timestamp("2025-01-21")
+
+    first = env._check_symbol_tradability(
+        symbol="000001.SZ",
+        side="buy",
+        current_step=0,
+        current_date=current_date,
+        for_trade=True,
+    )
+    first["details"] = {"source": "mutated"}
+    second = env._check_symbol_tradability(
+        symbol="000001.SZ",
+        side="buy",
+        current_step=0,
+        current_date=current_date,
+        for_trade=True,
+    )
+
+    assert len(captured) == 1
+    assert _as_dict(second.get("details")) == {"source": "fake"}
+
+    env.reset(seed=2, options={"fixed_active_symbols": ["000001.SZ"]})
+    env._check_symbol_tradability(
+        symbol="000001.SZ",
+        side="buy",
+        current_step=0,
+        current_date=current_date,
+        for_trade=True,
+    )
+    assert len(captured) == 1
 
 
 def test_seat_portfolio_env_formal_semantics_suppresses_legacy_take_profit_pressure() -> None:

@@ -110,11 +110,22 @@ def _install_fake_rl_serving(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rl_mod, "try_build_trader_signals_from_rl_serving", _fake_rl_serving)
 
 
+def _install_trade_gate_factory(monkeypatch: pytest.MonkeyPatch) -> None:
+    import zservices.trading.trade_gate_service as trade_gate_service
+
+    monkeypatch.setattr(
+        trade_gate_service,
+        "_configured_trade_gate_factory",
+        trade_gate_service.TradeGateServiceFactory(),
+    )
+
+
 def test_prefer_governed_output_writes_canonical_and_preserves_baseline(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    _install_trade_gate_factory(monkeypatch)
     _install_fake_rl_serving(monkeypatch)
 
     out_dir = tmp_path / "plans"
@@ -173,6 +184,7 @@ def test_default_behavior_keeps_baseline_canonical_and_writes_parallel_governed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.chdir(tmp_path)
+    _install_trade_gate_factory(monkeypatch)
     _install_fake_rl_serving(monkeypatch)
 
     out_dir = tmp_path / "plans"

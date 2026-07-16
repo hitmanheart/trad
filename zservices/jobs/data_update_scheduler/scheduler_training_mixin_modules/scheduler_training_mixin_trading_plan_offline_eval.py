@@ -266,14 +266,10 @@ def _research_fair25d_payload_has_effective_evidence(payload: Mapping[str, objec
         candidate_metrics = _dict_or_empty(candidate.get("metrics"))
         if not bool(candidate_metrics.get("success")):
             return False
+        if str(candidate.get("replay_mode") or "").strip() != "formal_current_order_based_v1":
+            return False
         gate = _dict_or_empty(row.get("effective_25d_evidence"))
-        if str(gate.get("status") or "").strip().lower() == "ok":
-            continue
-        expected = _int_or_default(row.get("plan_days_expected"))
-        present = _int_or_default(row.get("plan_days_present"))
-        coverage = _float_or_default(row.get("plan_coverage_ratio"))
-        missing_count = _int_or_default(row.get("plan_missing_days_count"))
-        if expected < 25 or present < 20 or coverage < 0.999 or missing_count != 0:
+        if str(gate.get("status") or "").strip().lower() != "ok":
             return False
     return True
 
@@ -350,7 +346,14 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
             replay_payload = _try_read_json_dict(report_last_path)
             if str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
                 continue
-            offline_replay = _dict_or_empty(_dict_or_empty(replay_payload.get("results")).get("offline_eval_replay"))
+            replay_results = _dict_or_empty(replay_payload.get("results"))
+            rolling_account = _dict_or_empty(_dict_or_empty(replay_results.get("backfill")).get("rolling_research_account"))
+            if (
+                str(rolling_account.get("status") or "").strip().lower() != "ok"
+                or _int_or_default(rolling_account.get("execution_day_count")) < 24
+            ):
+                continue
+            offline_replay = _dict_or_empty(replay_results.get("offline_eval_replay"))
             items = offline_replay.get("items")
             if not isinstance(items, list):
                 continue
@@ -372,7 +375,10 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                     "runtime_path": str(runtime_path).replace("\\", "/"),
                     "replay_last_path": str(Path(report_last_path)).replace("\\", "/"),
                     "offline_eval_report_path": str(Path(history_path)).replace("\\", "/"),
-                    "account_snapshot_root": str(request.get("account_snapshot_root") or ""),
+                    "account_snapshot_root": str(
+                        rolling_account.get("account_snapshot_root") or request.get("account_snapshot_root") or ""
+                    ),
+                    "replay_mode": "formal_current_order_based_v1",
                 }
     except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS:
         return {}

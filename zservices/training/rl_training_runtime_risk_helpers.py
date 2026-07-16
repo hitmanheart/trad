@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from typing import Protocol, SupportsFloat, SupportsIndex, TypeVar
+from typing import Protocol, TypeVar
 
 JsonDict = dict[str, object]
 _RiskEnvT = TypeVar("_RiskEnvT", bound="_RuntimeRiskEnvLike")
@@ -31,10 +31,7 @@ def _dict_or_empty(value: object) -> JsonDict:
 def _float_or_default(value: object, default: float) -> float:
     raw = value or default
     try:
-        if isinstance(raw, str | SupportsFloat | SupportsIndex):
-            out = float(raw)
-        else:
-            out = float(default)
+        out = float(raw)
     except (TypeError, ValueError, OverflowError):
         out = float(default)
     return float(out if out > 0.0 else default)

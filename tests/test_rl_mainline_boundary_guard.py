@@ -35,6 +35,10 @@ _DELETED_PATHS = (
     "strategies/ai_traders/trader_trend.py",
     "strategies/ai_traders/trader_opportunistic.py",
     "strategies/ai_traders/trader_explorer.py",
+    "strategies/ai_traders/trader_runtime_base.py",
+    "strategies/ai_traders/ai_base_trader.py",
+    "strategies/ai_traders/expert_contracts.py",
+    "strategies/ai_traders/trader_runtime_contracts.py",
 )
 _ACTIVE_DOCS = (
     "README.md",
@@ -118,6 +122,13 @@ def test_strategies_package_and_registry_keep_deterministic_traders_removed() ->
         assert not hasattr(strategies, name)
         assert name not in getattr(strategies, "__all__", [])
         assert name not in roles
+
+
+def test_strategies_package_does_not_export_legacy_base_env_trader() -> None:
+    import strategies
+
+    assert not hasattr(strategies, "BaseEnvTrader")
+    assert "BaseEnvTrader" not in getattr(strategies, "__all__", [])
 
 
 def test_deleted_ai_evolutionary_framework_stays_out_of_public_surfaces() -> None:
@@ -235,11 +246,14 @@ def test_moe_expert_compat_modules_stay_deleted() -> None:
         assert not Path(rel).exists(), f"deleted MoE expert compat module should stay removed: {rel}"
 
 
-def test_trader_expert_contracts_stay_local_to_ai_traders() -> None:
-    assert Path("strategies/ai_traders/expert_contracts.py").exists()
-    ai_base_trader_text = _read_text("strategies/ai_traders/ai_base_trader.py")
-    assert "from strategies.ai_traders.expert_contracts import (" in ai_base_trader_text
-    assert "from strategies.moe.interfaces import (" not in ai_base_trader_text
+def test_legacy_trader_compatibility_modules_stay_deleted() -> None:
+    removed = (
+        "strategies/ai_traders/ai_base_trader.py",
+        "strategies/ai_traders/expert_contracts.py",
+        "strategies/ai_traders/trader_runtime_contracts.py",
+    )
+    for rel in removed:
+        assert not Path(rel).exists(), f"deleted legacy trader compatibility module should stay removed: {rel}"
 
 
 def test_moe_config_surfaces_stay_removed() -> None:

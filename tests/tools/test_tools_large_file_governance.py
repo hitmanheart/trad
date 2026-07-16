@@ -160,13 +160,13 @@ def test_large_zservices_files_stay_classified_and_within_reviewed_baselines() -
 
     assert set(found) == set(_ZSERVICES_LARGE_FILE_REGISTRY)
 
-    for path, line_count in found.items():
-        metadata = _ZSERVICES_LARGE_FILE_REGISTRY[path]
-        assert line_count <= int(metadata["max_lines"]), path
-        assert metadata["category"] in _ALLOWED_ZSERVICES_LARGE_FILE_CATEGORIES, path
-        assert metadata["state"] in _ALLOWED_ZSERVICES_LARGE_FILE_STATES, path
+    for relative_path, line_count in found.items():
+        metadata = _ZSERVICES_LARGE_FILE_REGISTRY[relative_path]
+        assert line_count <= int(metadata["max_lines"]), relative_path
+        assert metadata["category"] in _ALLOWED_ZSERVICES_LARGE_FILE_CATEGORIES, relative_path
+        assert metadata["state"] in _ALLOWED_ZSERVICES_LARGE_FILE_STATES, relative_path
         if line_count > 2000:
-            assert metadata["state"] in {"candidate", "frozen"}, path
+            assert metadata["state"] in {"candidate", "frozen"}, relative_path
 
 
 def test_retired_utility_tool_scripts_stay_deleted() -> None:

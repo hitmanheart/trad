@@ -177,17 +177,25 @@ class TestEndpoints:
         assert response.status_code == 200
         assert response.json()["message"] == "Evolution API is running"
 
-    def test_db_adapter_singleton(self):
+    def test_db_adapter_singleton(self, monkeypatch):
         """测试数据库适配器通过 DI 保持单例解析"""
         from zapi.endpoints import evolution
-        from zapi.endpoints.evolution import get_db_adapter
+        from zapi.endpoints.evolution import (
+            configure_db_adapter_provider,
+            get_db_adapter,
+        )
 
         reset_container()
+        monkeypatch.setattr(evolution, "_db_adapter_provider", None)
         mock_instance = Mock()
-        Container.get_instance().register_instance(
+        container = Container.get_instance()
+        container.register_instance(
             evolution.EVOLUTION_DB_ADAPTER_DI_KEY,
             mock_instance,
             allow_override=True,
+        )
+        configure_db_adapter_provider(
+            lambda: container.resolve(evolution.EVOLUTION_DB_ADAPTER_DI_KEY)
         )
 
         adapter1 = get_db_adapter()

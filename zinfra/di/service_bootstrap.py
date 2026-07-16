@@ -72,6 +72,7 @@ class ServiceBootstrap:
         """Register configuration related services."""
         # 配置管理器
         from config.unified_config_v2 import _unified_config_manager
+        from share.interfaces import IConfigManager
         from share.interfaces.i_logger import ILogger
         from zinfra.logging.log_config import LoggerService
 
@@ -82,9 +83,9 @@ class ServiceBootstrap:
                 scope=LifecycleScope.SINGLETON,
             )
 
-        if not self.container.is_registered("IConfigManager"):
+        if not self.container.is_registered(IConfigManager):
             self.container.register(
-                "IConfigManager",
+                IConfigManager,
                 lambda: _unified_config_manager,
                 scope=LifecycleScope.SINGLETON,
             )
@@ -245,8 +246,10 @@ class ServiceBootstrap:
     def _validate_container_configuration(self) -> None:
         """验证容器配置"""
         # 检查关键服务是否已注册
-        required_services = [
-            "IConfigManager",
+        from share.interfaces import IConfigManager
+
+        required_services: list[type[object] | str] = [
+            IConfigManager,
             "ICacheManager",
         ]
 

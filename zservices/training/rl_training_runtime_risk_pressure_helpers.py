@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import SupportsFloat, SupportsIndex
 
 RISK_PRESSURE_SEMANTICS_FORMAL_TRADING_POLICY = "formal_trading_policy_v1"
 
@@ -25,9 +24,12 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 def _float_or_zero(value: object) -> float:
     raw = value or 0.0
-    if isinstance(raw, str | SupportsFloat | SupportsIndex):
+    try:
         return float(raw)
-    raise TypeError(f"expected numeric risk pressure value, got {type(value).__name__}")
+    except (TypeError, ValueError, OverflowError) as exc:
+        if isinstance(raw, (str, bytes, bytearray)):
+            raise
+        raise TypeError(f"expected numeric risk pressure value, got {type(value).__name__}") from exc
 
 
 def normalize_risk_pressure_semantics(value: object) -> str:
@@ -59,6 +61,8 @@ def build_risk_pressure_summary(
     evaluate_stop_loss_signal_fn: StopLossSignalEvaluator | None = None,
     get_close_series_fn: CloseSeriesGetter | None = None,
     get_market_env_label_fn: MarketEnvLabelGetter | None = None,
+    policy_config_override: Mapping[str, object] | None = None,
+    resolve_risk_signal_fn: RiskPressureCallback | None = None,
 ) -> tuple[JsonDict, float]:
     semantics = normalize_risk_pressure_semantics(risk_pressure_semantics)
     per_symbol: JsonDict = {}
@@ -75,7 +79,20 @@ def build_risk_pressure_summary(
         if current_price <= 0.0:
             continue
         formal_stop_loss: JsonDict = {}
-        if evaluate_stop_loss_signal_fn is not None:
+        if callable(resolve_risk_signal_fn):
+            resolved_signal = _dict_or_empty(
+                resolve_risk_signal_fn(
+                    symbol=str(sym),
+                    env=env,
+                    current_step=int(current_step),
+                    for_trade=True,
+                    avg_cost=float(avg_cost),
+                    current_price=float(current_price),
+                )
+            )
+            formal_stop_loss = _dict_or_empty(resolved_signal.get("formal_stop_loss"))
+            signal = str(resolved_signal.get("signal") or "hold")
+        elif evaluate_stop_loss_signal_fn is not None:
             closes = (
                 get_close_series_fn(env=env, current_step=int(current_step), for_trade=True, lookback_days=60)
                 if get_close_series_fn is not None
@@ -94,6 +111,7 @@ def build_risk_pressure_summary(
                     market_env=str(market_env or "unknown"),
                     closes=closes,
                     plan_context="team",
+                    policy_config_override=policy_config_override,
                 )
             )
             signal = "stop_loss" if str(formal_stop_loss.get("signal") or "") == "stop_loss" else "hold"

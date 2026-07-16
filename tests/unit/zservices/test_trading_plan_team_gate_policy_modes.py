@@ -558,15 +558,8 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
         },
     }
     for row in research_results.values():
-        row.pop("effective_25d_evidence", None)
-        row.update(
-            {
-                "plan_days_expected": 25,
-                "plan_days_present": 25,
-                "plan_missing_days_count": 0,
-                "plan_coverage_ratio": 1.0,
-            }
-        )
+        candidate = _require_mapping(row.get("candidate"))
+        candidate["replay_mode"] = "formal_current_order_based_v1"
     research_offline_path = (
         tmp_path
         / "runtime_data"
@@ -587,6 +580,13 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
         {
             "status": "ok",
             "results": {
+                "backfill": {
+                    "rolling_research_account": {
+                        "status": "ok",
+                        "account_snapshot_root": "runtime_data/research_accounts/formal_current_fair25/cash_200000_test/rolling",
+                        "execution_day_count": 24,
+                    }
+                },
                 "offline_eval_replay": {
                     "items": [
                         {
@@ -656,6 +656,77 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
     assert persisted["mode"] == "offline_eval_applied"
     assert persisted["meta"]["evidence_source"] == "research_current_incumbents_fair25d"
     assert persisted["meta"]["source_meta"]["offline_eval_report_path"] == str(research_offline_path.as_posix())
+
+
+def test_fair25d_research_fallback_rejects_static_seed_replay(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A complete-looking static research report must not affect capital allocation."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+    research_results = {
+        f"{trader}__25": {
+            "candidate": {
+                "metrics": _make_ok_metrics(total_return=0.20, max_drawdown=-0.04),
+                "replay_mode": "signals_target_position_v1",
+            },
+            "plan_coverage_ratio": 1.0,
+            "effective_25d_evidence": {"status": "ok"},
+        }
+        for trader in ["stable", "trend", "opportunistic", "explorer"]
+    }
+    research_path = tmp_path / "runtime_data" / "trading_plan_offline_eval_history" / "static_seed.json"
+    _write_json(research_path, _make_offline_eval_payload(window_end="2026-02-14", results=research_results))
+    replay_last_path = tmp_path / "runtime_data" / "production_aligned_replay_last__research_current_incumbents_fair25d_static.json"
+    _write_json(
+        replay_last_path,
+        {
+            "status": "ok",
+            "results": {
+                "backfill": {"rolling_research_account": {"status": "not_requested"}},
+                "offline_eval_replay": {
+                    "items": [{"window_end": "2026-02-14", "status": "ok", "artifacts": {"history": str(research_path)}}]
+                },
+            },
+        },
+    )
+    _write_json(
+        tmp_path / "runtime_data" / "production_aligned_replay_runtime__research_current_incumbents_fair25d_static.json",
+        {
+            "status": "ok",
+            "phase": "finished",
+            "alignment_mode": "formal-current",
+            "request": {"horizons": [25], "replay_mode": "rebuild_all_with_current_incumbents"},
+            "report_last_path": str(replay_last_path),
+        },
+    )
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(tmp_path / "missing_production_report.json"),
+        arbitration_weights_last_path_override=str(tmp_path / "runtime_data" / "weights_last.json"),
+        offline_eval_horizon=25,
+        offline_eval_max_staleness_trading_days=3650,
+        offline_eval_min_evidence_quality=0.90,
+        offline_eval_min_data_quality=0.0,
+        offline_eval_min_plan_coverage=0.0,
+        offline_eval_max_low_quality_traders=0,
+        offline_eval_weight_ema_alpha=1.0,
+        offline_eval_weight_max_delta_per_update=1.0,
+        enable_local_market_data_preflight=False,
+    )
+
+    weights, diag = m.load_trader_weights_from_offline_eval(
+        cfg=cfg,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        as_of_date="2026-02-14",
+    )
+
+    assert weights == {"stable": 0.25, "trend": 0.25, "opportunistic": 0.25, "explorer": 0.25}
+    assert str(_require_mapping(diag).get("mode") or "") == "equal_weight_fallback"
+    fallback_attempt = _require_mapping(_require_mapping(diag).get("research_fair25d_fallback_attempt"))
+    assert str(fallback_attempt.get("status") or "") == "missing"
 
 
 def test_market_env_weight_policy_shadow_does_not_change_generated_signals(

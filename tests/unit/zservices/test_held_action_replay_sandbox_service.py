@@ -206,6 +206,12 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(
     monkeypatch.setattr(svc, "generate_production_aligned_replay_report", _fake_replay)
     monkeypatch.setattr(svc, "generate_paper_trading_last_report", _fake_paper)
     monkeypatch.setattr(svc, "generate_held_action_formal_candidate_evidence", _fake_evidence)
+    monkeypatch.setattr(svc, "_load_trading_days", lambda **_kwargs: ["2026-01-05", "2026-01-06"])
+    monkeypatch.setattr(
+        svc,
+        "build_research_account_snapshots",
+        lambda **_kwargs: {"account_snapshot_root": (tmp_path / "sandbox" / "trace_demo" / "round1_account").as_posix()},
+    )
 
     out = svc.run_held_action_replay_sandbox(
         start_date="2026-01-05",
@@ -228,6 +234,7 @@ def test_run_held_action_replay_sandbox_orchestrates_roundtrip(
     assert second_replay["plan_root"] == "runtime_data/reset_archives/demo/reports__trader_plans"
     assert first_replay["replay_mode"] == "historical_artifacts_only"
     assert first_replay["alignment_mode"] == "historical-baseline"
+    assert first_replay["account_snapshot_root"] is None
     assert second_replay["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert second_replay["alignment_mode"] == "formal-current"
     assert str(second_replay["account_snapshot_root"]).endswith("account_snapshot_history")
@@ -278,6 +285,12 @@ def test_run_held_action_replay_sandbox_can_enable_candidate_a(
         }
 
     monkeypatch.setattr(svc, "generate_production_aligned_replay_report", _fake_replay)
+    monkeypatch.setattr(svc, "_load_trading_days", lambda **_kwargs: ["2026-01-05", "2026-01-06"])
+    monkeypatch.setattr(
+        svc,
+        "build_research_account_snapshots",
+        lambda **_kwargs: {"account_snapshot_root": (tmp_path / "sandbox" / "trace_demo" / "round1_account").as_posix()},
+    )
 
     def _fake_paper(**kwargs: object) -> dict[str, object]:
         return {
@@ -305,6 +318,7 @@ def test_run_held_action_replay_sandbox_can_enable_candidate_a(
     first_replay = _require_mapping(calls["replay"][0])
     second_replay = _require_mapping(calls["replay"][1])
     assert first_replay["alignment_mode"] == "formal-current"
+    assert str(first_replay["account_snapshot_root"]).endswith("round1_account")
     assert second_replay["alignment_mode"] == "formal-current"
     assert second_replay["research_experiment_flags"] == {
         "opportunistic_research_candidate_a": True

@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import threading
 from collections.abc import Mapping
 from pathlib import Path
@@ -21,11 +20,15 @@ from share.types import TaskStatus
 from zservices.jobs.data_update_scheduler.scheduler_selection_mixin import (
     DataUpdateSchedulerSelectionMixin,
 )
+from zservices.jobs.data_update_scheduler.context_utils import CompletedTaskLike
+from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSchedulerConfig
 from zservices.jobs.data_update_scheduler.scheduler_stock_selection import (
     CandidateGenerationOutputs,
     execute_stock_selection,
 )
 from zservices.jobs.data_update_scheduler.scheduler_trader_plan_export import (
+    _LoggerLike,
+    _SchedulerConfigLike,
     execute_trader_plan_export,
 )
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -78,13 +81,46 @@ class _TradeGate:
         return {"status": "ok", "facts_only": True}
 
 
+class _CompletedTask:
+    def __init__(self, task: DataUpdateTask) -> None:
+        self._task = task
+
+    @property
+    def task_type(self) -> object:
+        return self._task.task_type
+
+    @property
+    def metadata(self) -> dict[str, object]:
+        return self._task.metadata
+
+
+class _Logger:
+    def info(self, msg: str, *args: object, **kwargs: object) -> object:
+        del msg, args, kwargs
+        return None
+
+    def warning(self, msg: str, *args: object, **kwargs: object) -> object:
+        del msg, args, kwargs
+        return None
+
+    def error(self, msg: str, *args: object, **kwargs: object) -> object:
+        del msg, args, kwargs
+        return None
+
+
 class _Scheduler(DataUpdateSchedulerSelectionMixin):
     def __init__(self) -> None:
-        self.logger = logging.getLogger("formal_trading_day_pipeline")
-        self.config = SimpleNamespace(history_dir="runtime_data/history")
-        self.market_env_judge = None
-        self.completed_tasks: dict[str, DataUpdateTask] = {}
+        self.logger: _LoggerLike = _Logger()
+        self.config: _SchedulerConfigLike = DataUpdateSchedulerConfig(
+            history_dir="runtime_data/history"
+        )
+        self.market_env_judge: object | None = None
+        self._completed_tasks: dict[str, CompletedTaskLike] = {}
+        self.completed_tasks: Mapping[str, CompletedTaskLike] = self._completed_tasks
         self.lock = threading.Lock()
+
+    def record_completed_task(self, task: DataUpdateTask) -> None:
+        self._completed_tasks[task.task_id] = _CompletedTask(task)
 
     def _write_json(self, path: Path, payload: object) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -153,6 +189,13 @@ def test_formal_selection_snapshot_flows_into_plan_export(
 ) -> None:
     """正式选股入口生成的快照必须被同一 workflow 的计划导出消费。"""
     monkeypatch.chdir(tmp_path)
+    import zservices.accounting.account_snapshot_service as account_snapshot_module
+
+    monkeypatch.setattr(
+        account_snapshot_module,
+        "_configured_account_snapshot_service_provider",
+        None,
+    )
     _patch_selection_boundaries(monkeypatch)
 
     scheduler = _Scheduler()
@@ -179,7 +222,7 @@ def test_formal_selection_snapshot_flows_into_plan_export(
     assert snapshot["stock_selection_by_trader"]["stable"]["selected_symbols"] == [SYMBOL]
 
     selection_task.status = TaskStatus.COMPLETED
-    scheduler.completed_tasks[selection_task.task_id] = selection_task
+    scheduler.record_completed_task(selection_task)
     generation_calls: list[dict[str, object]] = []
 
     def _generate_plan(**kwargs: Any) -> None:
@@ -313,7 +356,15 @@ def test_formal_offline_eval_runs_real_25_day_replay(
         write=False,
     )
 
-    result = report["results"]["stable__25"]
-    assert report["window_end"] == TRADING_DAYS[-1]
-    assert result["plan_coverage_ratio"] == pytest.approx(1.0)
-    assert result["candidate"]["metrics"]["success"] is True
+    assert isinstance(report, dict)
+    results = report.get("results")
+    assert isinstance(results, dict)
+    result = results.get("stable__25")
+    assert isinstance(result, dict)
+    assert report.get("window_end") == TRADING_DAYS[-1]
+    assert result.get("plan_coverage_ratio") == pytest.approx(1.0)
+    candidate = result.get("candidate")
+    assert isinstance(candidate, dict)
+    metrics = candidate.get("metrics")
+    assert isinstance(metrics, dict)
+    assert metrics.get("success") is True

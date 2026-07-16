@@ -10,7 +10,7 @@ import math
 import sys
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
-from typing import SupportsFloat, SupportsIndex, TypeVar, cast
+from typing import TypeVar, cast
 
 import numpy as np
 import pandas as pd
@@ -124,7 +124,7 @@ from zservices.training.rl_training_runtime_step_helpers import (
 )
 from zservices.training.rl_training_runtime_symbol_view_helpers import _SeatSymbolRuntimeView
 from zservices.training.rl_training_runtime_tradability_helpers import (
-    build_tradability_market_snapshot as _helper_build_tradability_market_snapshot,
+    build_tradability_market_facts as _helper_build_tradability_market_facts,
     check_symbol_tradability as _helper_check_symbol_tradability,
     get_tradability_snapshot_bundle as _helper_get_tradability_snapshot_bundle,
 )
@@ -181,8 +181,6 @@ def _evaluate_trading_policy_stop_loss_signal(
 
 
 def _safe_probability_value(value: object) -> float:
-    if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
-        return 0.0
     try:
         out = float(value or 0.0)
     except (TypeError, ValueError, OverflowError):
@@ -198,8 +196,6 @@ def _safe_float_default(value: object, default: float = 0.0) -> float:
 
 
 def _safe_int_default(value: object, default: int = 0) -> int:
-    if not isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
-        return int(default)
     try:
         return int(float(value or 0.0))
     except (TypeError, ValueError, OverflowError):
@@ -257,6 +253,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         seat_symbol_count: int = _DEFAULT_SEAT_SYMBOL_COUNT,
         action_space_family: str | None = None,
         risk_params_override: JsonDict | None = None,
+        policy_config_override: Mapping[str, object] | None = None,
         disable_dynamic_risk_scaling: bool = False,
         risk_manager: object | None = None,
         enable_fundamental: bool = False,
@@ -283,6 +280,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         target_position_buckets: list[float] | tuple[float, ...] | None = None,
         state_standardization_mode: str = "window",
         reward_shaping_config: JsonDict | None = None,
+        emit_step_info: bool = True,
     ) -> None:
         super().__init__()
         if not symbol_to_df:
@@ -304,6 +302,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         )
         self._rng = np.random.default_rng(int(seed))
         self._risk_params_override = dict(risk_params_override or {})
+        self._policy_config_override = dict(policy_config_override or {})
         self._risk_manager = risk_manager or RiskManager()
         self._disable_dynamic_risk_scaling = bool(disable_dynamic_risk_scaling)
         self._reward_mode = _normalize_reward_mode(reward_mode)
@@ -323,6 +322,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._state_standardization_mode = str(state_standardization_mode or "window").strip() or "window"
         self._target_buckets = _normalize_seat_target_position_buckets(target_position_buckets)
         self._reward_shaping_config = dict(reward_shaping_config or {})
+        self._emit_step_info = bool(emit_step_info)
         self._enable_fundamental = bool(enable_fundamental)
         self._enable_sector_features = bool(enable_sector_features)
         self._enable_sector_weak_moneyflow_features = bool(enable_sector_weak_moneyflow_features)
@@ -370,7 +370,11 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         self._step_price_cache: dict[tuple[int, int, bool], float] = {}
         self._step_date_cache: dict[tuple[int, int, bool], pd.Timestamp | None] = {}
         self._tradability_snapshot_cache: dict[str, JsonDict] = {}
+        self._tradability_result_cache: dict[tuple[str, int, str, bool, str], JsonDict] = {}
         self._step_symbol_views_cache: dict[tuple[int, bool], tuple[float, JsonRows]] = {}
+        self._risk_signal_cache: dict[tuple[str, int, bool, float, float], JsonDict] = {}
+        self._frozen_runtime_risk_state: JsonDict | None = None
+        self._frozen_training_market_env_labels: dict[str, tuple[str, ...]] | None = None
 
         sample_symbol = str(self._symbols[0])
         sample_env = self._get_or_create_symbol_env(sample_symbol)
@@ -425,6 +429,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         current_step: int,
     ) -> None:
         """Inject a serving live-state snapshot into the seat environment."""
+        self._frozen_runtime_risk_state = None
         self._clear_runtime_observation_caches()
         self._balance = float(max(0.0, _safe_float_default(balance_cash, 0.0)))
         self._positions = {
@@ -764,14 +769,14 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             return requested
         return float(min_trade_value)
 
-    def _build_tradability_market_snapshot(
+    def _build_tradability_market_facts(
         self,
         *,
         symbol: str,
         current_step: int,
         for_trade: bool,
-    ) -> pd.DataFrame:
-        return _helper_build_tradability_market_snapshot(
+    ) -> JsonDict:
+        return _helper_build_tradability_market_facts(
             symbol=symbol,
             current_step=current_step,
             for_trade=for_trade,
@@ -790,19 +795,39 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         current_date: pd.Timestamp | None,
         for_trade: bool,
     ) -> JsonDict:
-        return _helper_check_symbol_tradability(
+        date_key = pd.Timestamp(current_date).strftime("%Y%m%d") if current_date is not None else ""
+        cache_key = (str(symbol), int(current_step), str(side), bool(for_trade), str(date_key))
+        cached = self._tradability_result_cache.get(cache_key)
+        if cached is not None:
+            return {
+                "is_tradable": bool(cached.get("is_tradable", True)),
+                "reasons": _list_or_empty(cached.get("reasons")),
+                "details": _dict_or_empty(cached.get("details")),
+            }
+        result = _helper_check_symbol_tradability(
             symbol=symbol,
             side=side,
             current_step=current_step,
             current_date=current_date,
             for_trade=for_trade,
-            build_tradability_market_snapshot_fn=self._build_tradability_market_snapshot,
+            build_tradability_market_snapshot_fn=self._build_tradability_market_facts,
             get_tradability_snapshot_bundle_fn=self._get_tradability_snapshot_bundle,
             check_tradability_from_snapshot_fn=_legacy_runtime_public_attr(
                 "check_tradability_from_snapshot",
                 _default_check_tradability_from_snapshot,
             ),
         )
+        cached_result: JsonDict = {
+            "is_tradable": bool(result.get("is_tradable", True)),
+            "reasons": _list_or_empty(result.get("reasons")),
+            "details": _dict_or_empty(result.get("details")),
+        }
+        self._tradability_result_cache[cache_key] = dict(cached_result)
+        return {
+            "is_tradable": bool(cached_result["is_tradable"]),
+            "reasons": _list_or_empty(cached_result["reasons"]),
+            "details": _dict_or_empty(cached_result["details"]),
+        }
 
     def _build_sell_execution_summary(self) -> JsonDict:
         return _build_sell_execution_summary_payload(self._episode_sell_diagnostics)
@@ -826,8 +851,44 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             diagnostic_exceptions=RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS,
             logger=logger,
         )
-        env = self._refresh_symbol_env_runtime_state(env)
+        env = self._apply_runtime_risk_state(env)
         return self._prepare_symbol_env_fast_views(env)
+
+    def freeze_training_runtime_risk_snapshot(self) -> None:
+        reference_env = self._get_or_create_symbol_env(str(self._symbols[0]))
+        self._frozen_runtime_risk_state = {
+            "risk_params": dict(reference_env.risk_params),
+            "status": str(reference_env.risk_manager_runtime_state_status),
+            "error": reference_env.risk_manager_runtime_state_error,
+            "risk_meta": _dict_or_empty(reference_env._seat_runtime_risk_meta),
+            "risk_meta_view": _extract_runtime_risk_meta_from_env(reference_env),
+        }
+
+    def freeze_training_market_env_label_snapshot(self) -> None:
+        snapshots: dict[str, tuple[str, ...]] = {}
+        for symbol, data in self._symbol_to_df.items():
+            if not isinstance(data, pd.DataFrame) or data.empty:
+                continue
+            snapshots[str(symbol)] = tuple(
+                self._resolve_market_env_label_from_row(data=data, row_index=int(row_index))
+                for row_index in range(int(len(data.index)))
+            )
+        self._frozen_training_market_env_labels = snapshots
+
+    def _apply_runtime_risk_state(self, env: _SeatSymbolRuntimeView) -> _SeatSymbolRuntimeView:
+        frozen = self._frozen_runtime_risk_state
+        if frozen is None:
+            return self._refresh_symbol_env_runtime_state(env)
+        if bool(env._seat_frozen_runtime_risk_snapshot_applied):
+            return env
+        env.risk_manager = self._risk_manager
+        env.risk_params = _dict_or_empty(frozen.get("risk_params"))
+        env.risk_manager_runtime_state_status = str(frozen.get("status") or "unknown")
+        env.risk_manager_runtime_state_error = frozen.get("error")
+        env._seat_runtime_risk_meta = _dict_or_empty(frozen.get("risk_meta"))
+        env._seat_frozen_runtime_risk_meta_view = _dict_or_empty(frozen.get("risk_meta_view"))
+        env._seat_frozen_runtime_risk_snapshot_applied = True
+        return env
 
     def _get_or_create_symbol_env(self, symbol: str) -> _SeatSymbolRuntimeView:
         sym = str(symbol)
@@ -835,7 +896,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         if env is None:
             env = self._build_symbol_env(sym)
             self._env_cache[sym] = env
-        env = self._refresh_symbol_env_runtime_state(env)
+        env = self._apply_runtime_risk_state(env)
         return self._prepare_symbol_env_fast_views(env)
 
     def _prepare_symbol_env_fast_views(self, env: _SeatSymbolRuntimeView) -> _SeatSymbolRuntimeView:
@@ -895,6 +956,13 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             step_date_cache=self._step_date_cache,
             step_symbol_views_cache=self._step_symbol_views_cache,
         )
+        self._risk_signal_cache.clear()
+        self._tradability_result_cache.clear()
+
+    def _clear_episode_dynamic_caches(self) -> None:
+        """Discard state derived from positions while preserving immutable market facts."""
+        self._step_symbol_views_cache.clear()
+        self._risk_signal_cache.clear()
 
     def _get_tradability_snapshot_bundle(self, *, current_date: pd.Timestamp | None) -> JsonDict:
         return _helper_get_tradability_snapshot_bundle(
@@ -1001,19 +1069,15 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
             return []
 
-    def _resolve_market_env_label(
+    def _resolve_market_env_label_from_row(
         self,
         *,
-        env: _SeatSymbolRuntimeView,
-        current_step: int,
-        for_trade: bool,
+        data: pd.DataFrame,
+        row_index: int,
     ) -> str:
-        env = self._prepare_symbol_env_fast_views(env)
-        data = getattr(env, "data", None)
-        if data is None:
+        if data.empty:
             return "unknown"
-        offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
-        idx = max(0, min(int(current_step) + int(offset), int(len(data.index)) - 1))
+        idx = max(0, min(int(row_index), int(len(data.index)) - 1))
         try:
             row = data.iloc[int(idx)]
         except RL_RUNTIME_DIAGNOSTIC_EXCEPTIONS:
@@ -1030,6 +1094,26 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         label, probability = max(probs.items(), key=lambda item: (float(item[1]), str(item[0])))
         return str(label) if float(probability) > 0.0 else "unknown"
 
+    def _resolve_market_env_label(
+        self,
+        *,
+        env: _SeatSymbolRuntimeView,
+        current_step: int,
+        for_trade: bool,
+    ) -> str:
+        env = self._prepare_symbol_env_fast_views(env)
+        data = getattr(env, "data", None)
+        if data is None:
+            return "unknown"
+        offset = int(self._window_size) if bool(for_trade) else int(self._window_size) - 1
+        idx = max(0, min(int(current_step) + int(offset), int(len(data.index)) - 1))
+        frozen_labels = self._frozen_training_market_env_labels
+        if frozen_labels is not None:
+            labels = frozen_labels.get(str(getattr(env, "symbol", "")))
+            if labels is not None and int(idx) < len(labels):
+                return str(labels[int(idx)])
+        return self._resolve_market_env_label_from_row(data=data, row_index=int(idx))
+
     def _resolve_risk_signal(
         self,
         *,
@@ -1040,6 +1124,20 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
         avg_cost: float,
         current_price: float,
     ) -> JsonDict:
+        cache_key = (
+            str(symbol),
+            int(current_step),
+            bool(for_trade),
+            float(avg_cost),
+            float(current_price),
+        )
+        cached = self._risk_signal_cache.get(cache_key)
+        if cached is not None:
+            return {
+                "signal": str(cached.get("signal") or "hold"),
+                "formal_stop_loss": _dict_or_empty(cached.get("formal_stop_loss")),
+                "risk_pressure_semantics": str(cached.get("risk_pressure_semantics") or ""),
+            }
         formal_stop_loss = _evaluate_trading_policy_stop_loss_signal(
             symbol=str(symbol),
             cost_price=float(avg_cost),
@@ -1056,11 +1154,18 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 lookback_days=60,
             ),
             plan_context="team",
+            policy_config_override=self._policy_config_override,
         )
-        return {
+        resolved: JsonDict = {
             "signal": "stop_loss" if str(formal_stop_loss.get("signal") or "") == "stop_loss" else "hold",
             "formal_stop_loss": dict(formal_stop_loss),
             "risk_pressure_semantics": str(self._risk_pressure_semantics),
+        }
+        self._risk_signal_cache[cache_key] = dict(resolved)
+        return {
+            "signal": str(resolved["signal"]),
+            "formal_stop_loss": _dict_or_empty(resolved["formal_stop_loss"]),
+            "risk_pressure_semantics": str(resolved["risk_pressure_semantics"]),
         }
 
     def _get_total_portfolio_value(self, *, current_step: int, for_trade: bool) -> float:
@@ -1232,7 +1337,7 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
     def reset(self, seed: int | None = None, options: JsonDict | None = None) -> tuple[np.ndarray, JsonDict]:
         super().reset(seed=seed)
         self._episode_count += 1
-        self._clear_runtime_observation_caches()
+        self._clear_episode_dynamic_caches()
         self._active_symbols = self._select_active_symbols(seed=seed, options=options)
         self._last_active_symbols_snapshot = list(self._active_symbols)
         _helper_reset_runtime_episode_state(
@@ -1282,6 +1387,8 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
             evaluate_stop_loss_signal_fn=_evaluate_trading_policy_stop_loss_signal,
             get_close_series_fn=self._get_close_series,
             get_market_env_label_fn=self._resolve_market_env_label,
+            policy_config_override=self._policy_config_override,
+            resolve_risk_signal_fn=self._resolve_risk_signal,
         )
 
     def _build_sell_priority_sort_key(
@@ -1699,35 +1806,40 @@ class _SeatPortfolioEnv(gym.Env[np.ndarray, object]):
                 self._avg_costs[sym] = 0.0
                 self._purchase_dates[sym] = []
 
-        info = _helper_build_step_info_payload(
-            env=self,
-            env_family=_SEAT_ENV_FAMILY_ID,
-            trades=trades,
-            invalid_count=int(invalid_count),
-            turnover_value=float(turnover_value),
-            estimated_fee_value=float(estimated_fee_value),
-            estimated_fee_ratio=float(estimated_fee_ratio),
-            fee_reward_model=str(fee_reward_model),
-            slot_action_plans=slot_action_plans,
-            allocation_scale=float(allocation_scale),
-            base_allocation_scale=float(base_allocation_scale),
-            buy_requests=buy_requests,
-            risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),
-            risk_buy_scale_cap_hint=float(risk_buy_scale_cap_hint),
-            reserved_cash_target=float(reserved_cash_target),
-            pre_buy_balance=float(pre_buy_balance),
-            buy_side_risk_controls=buy_side_risk_controls,
-            sell_requests_sorted=sell_requests_sorted,
-            risk_pressure_summary=dict(risk_pressure_summary),
-            risk_pressure_reward_adjustment_raw=float(risk_pressure_reward_adjustment_raw),
-            risk_pressure_reward_adjustment=float(risk_pressure_reward_adjustment),
-            reward_candidate_shaping=dict(reward_candidate_shaping),
-            reward_candidate_adjustment=float(reward_candidate_adjustment),
-            holding_style_summary=dict(holding_style_summary),
-            holding_count_penalty=float(holding_count_penalty),
-            done=bool(done),
-            episode_metrics_payload=episode_metrics_payload,
-        )
+        if self._emit_step_info:
+            info = _helper_build_step_info_payload(
+                env=self,
+                env_family=_SEAT_ENV_FAMILY_ID,
+                trades=trades,
+                invalid_count=int(invalid_count),
+                turnover_value=float(turnover_value),
+                estimated_fee_value=float(estimated_fee_value),
+                estimated_fee_ratio=float(estimated_fee_ratio),
+                fee_reward_model=str(fee_reward_model),
+                slot_action_plans=slot_action_plans,
+                allocation_scale=float(allocation_scale),
+                base_allocation_scale=float(base_allocation_scale),
+                buy_requests=buy_requests,
+                risk_cash_reserve_ratio=float(risk_cash_reserve_ratio),
+                risk_buy_scale_cap_hint=float(risk_buy_scale_cap_hint),
+                reserved_cash_target=float(reserved_cash_target),
+                pre_buy_balance=float(pre_buy_balance),
+                buy_side_risk_controls=buy_side_risk_controls,
+                sell_requests_sorted=sell_requests_sorted,
+                risk_pressure_summary=dict(risk_pressure_summary),
+                risk_pressure_reward_adjustment_raw=float(risk_pressure_reward_adjustment_raw),
+                risk_pressure_reward_adjustment=float(risk_pressure_reward_adjustment),
+                reward_candidate_shaping=dict(reward_candidate_shaping),
+                reward_candidate_adjustment=float(reward_candidate_adjustment),
+                holding_style_summary=dict(holding_style_summary),
+                holding_count_penalty=float(holding_count_penalty),
+                done=bool(done),
+                episode_metrics_payload=episode_metrics_payload,
+            )
+        elif done:
+            info = {"episode_metrics": dict(episode_metrics_payload)}
+        else:
+            info = {}
         return self._build_state(), float(reward), bool(done), False, info
 
     def get_performance_metrics(self) -> JsonDict:

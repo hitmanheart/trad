@@ -1,8 +1,7 @@
 """增强训练契约测试 - Phase 3 Step 3.1 契约测试增强
 
 验证扩展后的训练接口契约正确实现，确保参数统一化和向后兼容性。基于现有测试基础设施，扩展契约测试覆盖范围。
-测试覆盖：1. BaseEnvTrader 边界契约验证 2. UnifiedTrainingEvaluator 增强方法的契约验证
-3. 统一训练配置的验证契约 4. 参数转换工具的契约验证 5. 向后兼容性验证
+测试覆盖：UnifiedTrainingEvaluator 增强方法、统一训练配置、参数转换工具与向后兼容性验证。
 """
 
 from __future__ import annotations
@@ -22,7 +21,6 @@ from share.contracts.training_contracts import (
     TrainingMode,
     TrainingResult,
 )
-from strategies.ai_traders.ai_base_trader import BaseEnvTrader
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
 from tests.base.base_test_case import BaseTestCase
 
@@ -54,22 +52,6 @@ class TestEnhancedTrainingContracts(BaseTestCase):
                 "price": np.random.randn(100).cumsum() + 100,
                 "volume": np.random.randint(1000, 10000, 100),
             }
-        )
-
-    def test_base_env_trader_enhanced_methods(self) -> None:
-        """测试 BaseEnvTrader 历史兼容边界契约"""
-        # BaseEnvTrader 仅作为 legacy compatibility base，不再承载旧训练抽象壳。
-        assert not inspect.isabstract(BaseEnvTrader), "BaseEnvTrader 不应再作为正式训练抽象基类"
-
-        abstract_methods = BaseEnvTrader.__abstractmethods__
-        assert "train_model" not in abstract_methods
-        assert not hasattr(BaseEnvTrader, "train_model"), (
-            "BaseEnvTrader 不应再暴露 train_model 历史训练壳"
-        )
-
-        # 验证历史 coordinate_training 协调壳已退役，避免被误接回正式主链
-        assert not hasattr(BaseEnvTrader, "coordinate_training"), (
-            "BaseEnvTrader 不应再暴露 coordinate_training 历史协调壳"
         )
 
     def test_unified_evaluator_enhanced_methods(self) -> None:
@@ -394,18 +376,6 @@ class TestEnhancedTrainingContracts(BaseTestCase):
         assert expected_result_fields.issubset(result_fields), (
             f"TrainingResult 缺少字段: {expected_result_fields - result_fields}"
         )
-
-    def test_existing_ai_trader_compatibility(self) -> None:
-        """确保现有 AI 交易员子类功能不受影响"""
-        # 这个测试验证现有的交易员实现仍然可以正常工作
-        # 由于我们采用扩展而非破坏性修改的方式，现有功能应该保持不变
-
-        # 验证 BaseEnvTrader 的基本结构没有被破坏
-        assert hasattr(BaseEnvTrader, "__abstractmethods__")
-        assert "train_model" not in BaseEnvTrader.__abstractmethods__
-
-        # 验证已退役的 coordinate_training 没有以抽象方法形式残留
-        assert "coordinate_training" not in BaseEnvTrader.__abstractmethods__
 
     def test_configuration_service_integration(self) -> None:
         """验证现有配置和服务注册正常工作"""

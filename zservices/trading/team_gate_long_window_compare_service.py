@@ -30,11 +30,13 @@ import json
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex
+from typing import TYPE_CHECKING, Protocol, SupportsFloat, SupportsIndex, cast
 
+from zinfra.di.bootstrap import initialize_services
 from zinfra.logging import get_logger
 from zservices.trading.team_gate_long_window_compare_summary.index_service import (
     UpdateSchedule,
@@ -54,6 +56,7 @@ from zservices.trading.trading_plan_generation_shared import (
 if TYPE_CHECKING:
     from pandas import DataFrame
 
+    from share.contracts.symbol_service_contracts import IUnifiedSymbolService
     from trad_data.stock_pool_factory import StockPoolManagerFactoryLike
 
 logger = get_logger(__name__)
@@ -64,6 +67,12 @@ JsonList = list[object]
 
 class _MarketDataManager(Protocol):
     def load_equity_market_data(self, *, as_of_date: str, universe: list[str]) -> object: ...
+
+
+class _InitializableSymbolService(Protocol):
+    is_initialized: bool
+
+    def initialize(self) -> None: ...
 
 
 RECOVERABLE_TEAM_GATE_COMPARE_EXCEPTIONS = (
@@ -276,16 +285,17 @@ def _get_stock_pool_factory(
 def _build_selection_runner_context(
     *,
     trace_id: str,
+    symbol_service_provider: Callable[[], IUnifiedSymbolService],
     stock_pool_factory: StockPoolManagerFactoryLike | None = None,
 ) -> _SelectionRunnerContext:
     from config import get_config_value
     from share.contracts.symbol_service_contracts import SymbolServiceConfig, SymbolSource
     from zinfra.persistence.unified_data_manager_factory import resolve_unified_data_manager_factory
-    from zservices.data.unified_symbol_service import UnifiedSymbolService
 
-    symbol_service = UnifiedSymbolService()
-    if hasattr(symbol_service, "is_initialized") and not symbol_service.is_initialized:
-        symbol_service.initialize()
+    symbol_service = symbol_service_provider()
+    initializable_symbol_service = cast(_InitializableSymbolService, symbol_service)
+    if not initializable_symbol_service.is_initialized:
+        initializable_symbol_service.initialize()
     cfg = SymbolServiceConfig(
         source=SymbolSource.STOCK_POOL_MANAGER,
         filter_st_stocks=True,
@@ -386,6 +396,7 @@ def _run_sl_selection(
     trader_type: str,
     trace_id: str,
     runner_ctx: _SelectionRunnerContext | None = None,
+    symbol_service_provider: Callable[[], IUnifiedSymbolService] | None = None,
 ) -> JsonDict:
     """复用正式 SL 选股链生成可回放快照，避免 Team Gate 继续依赖退役 MOE service。"""
     try:
@@ -401,7 +412,15 @@ def _run_sl_selection(
     except ImportError as exc:  # pragma: no cover
         return {"success": False, "error": f"import_error:{exc}", "selected_symbols": []}
 
-    ctx = runner_ctx or _build_selection_runner_context(trace_id=str(trace_id))
+    if runner_ctx is None:
+        if symbol_service_provider is None:
+            return {"success": False, "error": "symbol_service_provider_required", "selected_symbols": []}
+        ctx = _build_selection_runner_context(
+            trace_id=str(trace_id),
+            symbol_service_provider=symbol_service_provider,
+        )
+    else:
+        ctx = runner_ctx
     universe = list(ctx.universe or [])
     if not universe:
         return {"success": False, "error": "empty_universe", "selected_symbols": []}
@@ -551,13 +570,17 @@ def _replay_stock_selection_history_for_days(
     snapshot_out_dir: Path,
     overwrite: bool,
     progress_path: Path | None,
+    symbol_service_provider: Callable[[], IUnifiedSymbolService],
     stage_input_fingerprint: str | None = None,
 ) -> JsonDict:
     """在 Team Gate 内部复用正式 SL 选股链写历史快照，避免继续依赖退役 MOE service。"""
     t0 = time.perf_counter()
     trace_id = f"team_gate_apply_18m:{utc_now_iso()}"
     snapshot_out_dir.mkdir(parents=True, exist_ok=True)
-    runner_ctx = _build_selection_runner_context(trace_id=trace_id)
+    runner_ctx = _build_selection_runner_context(
+        trace_id=trace_id,
+        symbol_service_provider=symbol_service_provider,
+    )
     selector_version_id = str(getattr(runner_ctx, "selector_version_id", "") or "")
     errors: list[JsonDict] = []
     res: JsonDict = {
@@ -1951,7 +1974,15 @@ def generate_team_gate_long_window_compare_report(
     request_source: str | None = None,
     request_purpose: str | None = None,
     request_preset: str | None = None,
+    symbol_service_provider: Callable[[], IUnifiedSymbolService] | None = None,
 ) -> JsonDict:
+    resolved_symbol_service_provider: Callable[[], IUnifiedSymbolService]
+    if symbol_service_provider is None:
+        from zservices.data.unified_symbol_service import get_unified_symbol_service
+
+        resolved_symbol_service_provider = get_unified_symbol_service
+    else:
+        resolved_symbol_service_provider = symbol_service_provider
     sandbox_validation = _validate_team_gate_long_window_sandbox_root(sandbox_root)
     if sandbox_validation.get("ok") is not True:
         return {
@@ -2130,6 +2161,7 @@ def generate_team_gate_long_window_compare_report(
                 snapshot_out_dir=snapshot_dir,
                 overwrite=not bool(effective_resume or effective_reuse_existing_artifacts),
                 progress_path=replay_progress_path,
+                symbol_service_provider=resolved_symbol_service_provider,
                 stage_input_fingerprint=replay_stage_fingerprint,
             )
             if bool(missing_snapshot_days):
@@ -2801,6 +2833,8 @@ def main_cli() -> None:
     parser.add_argument("--reuse-existing-artifacts", action="store_true")
     parser.add_argument("--stop-after-stage", default=None)
     args = parser.parse_args()
+
+    initialize_services()
 
     traders = [x.strip() for x in str(args.traders).split(",") if x.strip()]
     summary = generate_team_gate_long_window_compare_report(

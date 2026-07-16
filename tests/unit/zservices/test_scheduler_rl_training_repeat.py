@@ -14,6 +14,8 @@ from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
 
 class _DummyScheduler(DataUpdateSchedulerTrainingMixin):
+    market_env_judge: object | None = None
+
     def _should_skip_training_failure(self, *, error_message: str) -> tuple[bool, str]:
         return False, ""
 
@@ -77,6 +79,9 @@ def test_scheduler_rl_training_task_respects_repeat_plan(monkeypatch: pytest.Mon
     assert str(calls[0].get("repeat_selection_mode") or "") == "new_pool"
     assert str(calls[1].get("repeat_selection_mode") or "") == "same_pool"
     assert str(calls[1].get("selection_reuse_run_id") or "") == "rl_stable_sched_1"
+    assert "force_continue_artifact_id" not in calls[1]
+    assert "force_continue_manifest_path" not in calls[1]
+    assert "force_continue_source" not in calls[1]
     assert calls[0].get("market_env_judge") is market_env_judge
     assert calls[1].get("market_env_judge") is market_env_judge
     repeats = task.metadata.get("rl_training_repeats")

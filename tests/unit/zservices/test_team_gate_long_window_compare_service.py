@@ -105,10 +105,6 @@ def test_team_gate_long_window_compare_context_uses_injected_stock_pool_factory(
 
     with (
         patch(
-            "zservices.data.unified_symbol_service.UnifiedSymbolService",
-            return_value=symbol_service,
-        ),
-        patch(
             "zinfra.persistence.unified_data_manager_factory.get_unified_data_manager_factory",
             return_value=data_manager_factory,
         ),
@@ -116,6 +112,7 @@ def test_team_gate_long_window_compare_context_uses_injected_stock_pool_factory(
     ):
         ctx = m._build_selection_runner_context(
             trace_id="unit-trace",
+            symbol_service_provider=lambda: symbol_service,
             stock_pool_factory=stock_pool_factory,
         )
 
@@ -160,6 +157,7 @@ def test_team_gate_long_window_compare_service_replay_writes_snapshots_without_m
         snapshot_out_dir=snapshot_dir,
         overwrite=False,
         progress_path=progress_path,
+        symbol_service_provider=lambda: Mock(),
         stage_input_fingerprint="fp_team_gate_replay",
     )
 
@@ -280,9 +278,12 @@ def test_team_gate_long_window_compare_main_cli_writes_stdout(
         "generate_team_gate_long_window_compare_report",
         lambda **_kwargs: {"status": "ok", "window_end": "2026-05-08"},
     )
+    initialize_services = Mock()
+    monkeypatch.setattr(m, "initialize_services", initialize_services)
 
     m.main_cli()
 
+    initialize_services.assert_called_once_with()
     out = capsys.readouterr().out
     assert '"status": "ok"' in out
     assert '"window_end": "2026-05-08"' in out

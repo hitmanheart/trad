@@ -101,6 +101,41 @@ def test_evaluate_stop_loss_signal_uses_formal_ladder_threshold() -> None:
     assert abs(float(sell_fraction) - (1.0 / 3.0)) < 1e-9
 
 
+def test_evaluate_stop_loss_signal_uses_frozen_override_without_derived_params(monkeypatch) -> None:
+    policy_override = {
+        'stop_loss_policy': {
+            'enabled': True,
+            'lookback_days': 60,
+            'min_bars': 20,
+            'trend_windows': {'short_ma_days': 5, 'long_ma_days': 20},
+            'severity_ladders': [
+                {'name': 'mild', 'loss_pct': 0.05, 'sell_fraction': 1.0 / 3.0},
+                {'name': 'medium', 'loss_pct': 0.08, 'sell_fraction': 2.0 / 3.0},
+            ],
+            'thresholds_by_context': {'team': {'default': {'loss_pct_multiplier': 1.0}}},
+        }
+    }
+    kwargs = {
+        'symbol': 'AAA',
+        'cost_price': 10.0,
+        'current_price': 9.49,
+        'market_env': 'unknown',
+        'closes': [10.0] * 60,
+        'plan_context': 'team',
+        'policy_config_override': policy_override,
+    }
+    baseline = evaluate_stop_loss_signal(**kwargs)
+
+    def _unexpected_derive_policy_params(**_kwargs: object) -> object:
+        raise AssertionError('frozen override must not derive unrelated policy diagnostics')
+
+    monkeypatch.setattr(
+        'zservices.trading.trading_policy_service.derive_policy_params',
+        _unexpected_derive_policy_params,
+    )
+    assert evaluate_stop_loss_signal(**kwargs) == baseline
+
+
 def _held_keep_signal(*, owner_trader: str = 'stable', policy_entry_score: float = 0.70) -> DiagMap:
     return {
         'signal_action': 'hold',

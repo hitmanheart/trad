@@ -105,6 +105,7 @@ def test_readout_cache_returns_fallback_when_redis_operation_fails(
     getattr(client, operation).side_effect = service.REDIS_ERROR_TYPE("redis operation timed out")
     monkeypatch.setattr(service, "_client", lambda: client)
 
+    actual: dict[str, object] | bool | None
     if operation == "get":
         actual = service.readout_cache_get_json("k")
     elif operation == "setex":

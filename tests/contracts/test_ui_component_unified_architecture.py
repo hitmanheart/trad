@@ -8,12 +8,18 @@
 - 依赖注入支持
 """
 
+from collections.abc import Generator
 from typing import TypeAlias
 
 import pytest
 
 from share.interfaces.i_ui_component import IUIComponent
 from share.types.ui_types import ComponentMetadata, ComponentStatus, RenderContext
+from zinfra.di.container import Container
+from zinfra.web_performance.di_lifecycle import (
+    clear_configured_web_performance_container_for_tests,
+    configure_web_performance_container,
+)
 from zui.base.ui_base import BaseUIComponent
 from zui.components.catalog_data_status_display import CatalogDataStatusDisplay
 from zui.components.data_management.data_operations import DataOperationsComponent
@@ -26,6 +32,17 @@ ComponentClass: TypeAlias = (
     | type[DataStatisticsComponent]
     | type[CatalogDataStatusDisplay]
 )
+
+
+@pytest.fixture(autouse=True)
+def _configure_component_di_container() -> Generator[None, None, None]:
+    """Provide the explicit composition root required by UI component construction."""
+    container = Container()
+    configure_web_performance_container(lambda: container)
+    try:
+        yield
+    finally:
+        clear_configured_web_performance_container_for_tests()
 
 
 class TestUIComponentUnifiedArchitecture:

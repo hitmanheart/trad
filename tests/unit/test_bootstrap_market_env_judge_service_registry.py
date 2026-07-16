@@ -11,6 +11,7 @@ import pytest
 from bootstrap_app_services import build_data_update_scheduler, register_market_env_judge
 from share.interfaces import IMarketEnvJudge, IMarketEnvJudgeFactory
 from zinfra.di.container import Container
+from zservices.market_env.market_env_judge_service import MarketEnvJudgeService
 
 
 def test_register_market_env_judge_bootstraps_container() -> None:
@@ -28,6 +29,8 @@ def test_register_market_env_judge_bootstraps_container() -> None:
     factory = container.resolve(IMarketEnvJudgeFactory)
     first_versioned = factory.create_market_env_judge(config={"model_version": "v-test-a"})
     second_versioned = factory.create_market_env_judge(config={"model_version": "v-test-b"})
+    assert isinstance(first_versioned, MarketEnvJudgeService)
+    assert isinstance(second_versioned, MarketEnvJudgeService)
     assert first_versioned is not second_versioned
     assert first_versioned.config.model_version == "v-test-a"
     assert second_versioned.config.model_version == "v-test-b"

@@ -346,6 +346,7 @@ def test_compare_baseline_current_window_preflight_blocks_stale_baseline(tmp_pat
 
     out = mod._build_compare_baseline_current_window_preflight(
         compare_baseline_map={"stable": "rl_stable_old_001"},
+        sched={"stable": {}},
         traders=["stable"],
         as_of_date="2026-06-22",
         diagnostic_only=False,

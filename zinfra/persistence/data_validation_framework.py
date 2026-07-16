@@ -38,7 +38,7 @@ class DataValidationFramework:
         不在此处假定 OHLC 字段；DataFrame 业务语义由共享 Pandera 契约层负责。
         """
         if not data_dir.exists():
-            issues = [
+            missing_directory_issues = [
                 ValidationIssue(
                     severity=ValidationSeverity.ERROR,
                     message="数据目录不存在",
@@ -50,7 +50,7 @@ class DataValidationFramework:
                 passed_files=0,
                 warning_files=0,
                 error_files=1,
-                issues=issues,
+                issues=missing_directory_issues,
             )
 
         files = sorted(data_dir.rglob("*.csv"))

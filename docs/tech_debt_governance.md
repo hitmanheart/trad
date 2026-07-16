@@ -6918,7 +6918,7 @@
 - 我们想做什么
   - 在不改变正式 `generate_trading_plan_for_date` 主编排、订单构建、仓位、资金、risk hard limits 或 plan artifact 字段的前提下，收窄 plan-input helper 文件内部已稳定的返回类型外壳。
 - 治理内容
-  - 将 `with_plan_input_seat_state_snapshot()`、`without_held_add_experiment_flag_for_trader()`、`_build_generation_payload_for_target()`、`_prepare_payload_snapshot_context()`、`_build_local_market_data_preflight_team_diagnostics()`、`_extract_plan_input_seat_state_snapshot()`、`_build_order_builder_seat_state_snapshot()`、`_build_default_order_builder_plan_inputs_with_live_team_budget()`、`_maybe_preseed_plan_inputs_with_preview_seat_state_snapshot()` 的返回标注从显式 `dict[str, Any]` 收敛为 `JsonDict` / `JsonDict | None`。
+  - 将 `with_plan_input_seat_state_snapshot()`、`without_held_add_experiment_flag_for_trader()`、`_build_generation_payload_for_target()`、`_prepare_payload_snapshot_context()`、`_build_local_market_data_preflight_team_diagnostics()`、`_extract_plan_input_seat_state_snapshot()`、`_build_order_builder_seat_state_snapshot()`、`_build_order_builder_plan_inputs_with_live_team_budget()`、`_maybe_preseed_plan_inputs_with_preview_seat_state_snapshot()` 的返回标注从显式 `dict[str, Any]` 收敛为 `JsonDict` / `JsonDict | None`。
   - 没有改变 seat_state_snapshot、portfolio_context、local market preflight、auto exclusions、live team budget 或 held-add flag 的字段生成逻辑。
 - 验证结果
   - Docker/app：`mypy zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_generate_plan_inputs.py` 通过。
@@ -10353,6 +10353,8 @@
 
 ### TraderRuntimeBase 类型边界专项（2026-07-08，北京时间）
 
+> 2026-07-15 更新：以下五个小节仅保留为当时的类型治理记录。`trader_runtime_base.py` 与四个具体确定性 trader 文件已退役删除；当前正式链固定为 `RL incumbent serving -> team fusion -> final plan`，不得将这些历史记录解读为现存实现或回退路径。
+
 - 我们想做什么
   - 在不改变 4 个正式 trader 的 runtime 基座职责、held add/reduce/exit/keep 信号构造、seat budget 限制、learning-fields shadow 读取或状态摘要语义的前提下，继续收窄 trader runtime 主基类中的 `Any`。
 - 治理内容
@@ -11619,6 +11621,8 @@
 
 ### `ai_base_trader.py` 模型元数据 / artifact store 类型边界专项（2026-07-09，北京时间）
 
+> 2026-07-15 更新：`ai_base_trader.py` 已随无消费者的 `BaseEnvTrader` 兼容链退役删除。本节保留为历史类型治理记录；`IModelArtifactStore`、其 DI 注册和持久化实现仍是正式模型产物管理链，未受本次删除影响。
+
 - 我们想做什么
   - 在不改变正式 RL 训练入口、预测兼容面、reward/observation/action、模型产物 latest/history/manifest 或正式 scheduler 消费语义的前提下，收窄 BaseEnvTrader 的配置、模型元数据和 artifact store 列表边界。
 - 治理内容
@@ -12092,6 +12096,8 @@
   - 备注：`tests/test_rl_mainline_boundary_guard.py` 全文件失败点是 docs marker：`PROJECT_CONTRACTS.md` 缺少 “当前正式周训只认 4 个 trader 的 RL/LGBM 主链”；该问题与本批 lazy import 类型收口无关，若治理需单独走文档契约专项。
 
 ### expert contracts / BaseEnvTrader 预测契约类型边界专项（2026-07-09，北京时间）
+
+> 2026-07-15 更新：`expert_contracts.py` 与 `BaseEnvTrader` 同属无消费者兼容链，已退役删除；以下内容仅为历史记录，不得恢复为正式或兼容预测入口。
 
 - 我们想做什么
   - 在不改变 ExpertPrediction 字段、动作枚举、置信度裁剪、BaseEnvTrader 预测分支、模型选择或模型持久化语义的前提下，治理专家预测契约与实现之间的 `Any` 逃逸。

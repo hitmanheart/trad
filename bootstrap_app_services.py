@@ -458,7 +458,10 @@ def register_indicator_calculator(container: Container, config: dict[str, Any] |
 def register_zservices_adapters(container: Container) -> None:
     """在唯一跨层组合根注册 zservices adapter 实现。"""
 
+    from share.interfaces import ICatalogService
     from zinfra.di.container import LifecycleScope
+    from zservices.governance.interfaces import IServiceOrchestrator
+    from zservices.monitoring.data_status_checker import DataStatusChecker
 
     def create_catalog_service() -> object | None:
         try:
@@ -512,11 +515,22 @@ def register_zservices_adapters(container: Container) -> None:
         except (ImportError, RuntimeError, TypeError, ValueError, AttributeError):
             return None
 
+    def create_service_orchestrator() -> object:
+        from zservices.governance.service_factory import resolve_service_factory
+        from zservices.governance.service_orchestrator import ServiceOrchestrator
+
+        return ServiceOrchestrator(service_factory=resolve_service_factory())
+
+    def create_data_status_checker() -> object:
+        return DataStatusChecker()
+
     for key, factory in (
-        ("ICatalogService", create_catalog_service),
+        (ICatalogService, create_catalog_service),
         ("IDataIntegrityService", create_data_integrity_service),
         ("IMarketDataProvider", create_market_data_provider),
         ("IValidationCacheManager", create_validation_cache_manager),
+        (IServiceOrchestrator, create_service_orchestrator),
+        (DataStatusChecker, create_data_status_checker),
         ("evolution_monitor", create_evolution_monitor),
     ):
         if not container.is_registered(key):

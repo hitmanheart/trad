@@ -637,13 +637,28 @@ def _build_canonical_order_builder_plan_inputs(
     risk_hard_limits: Mapping[str, object] | None,
     load_json: Callable[..., object],
 ) -> JsonDict | None:
-    if not _is_canonical_default_team_plan(trader_type):
-        return dict(plan_inputs_payload) if isinstance(plan_inputs_payload, Mapping) else None
-    result = _plan_inputs_helper("_build_default_order_builder_plan_inputs_with_live_team_budget")(
+    order_builder_signals = dict(signals or {})
+    trader_label = str(trader_type or "").strip()
+    if trader_label and not _is_canonical_default_team_plan(trader_type):
+        # Per-trader plans have a single known owner. Preserve that ownership in
+        # the budget-only view even when serving rows have not materialized it yet.
+        order_builder_signals = {
+            str(symbol): {
+                **dict(row),
+                "owner_trader": trader_label,
+                "seat_id": trader_label,
+            }
+            for symbol, row in order_builder_signals.items()
+            if str(symbol).strip()
+        }
+    result = _plan_inputs_helper("_build_order_builder_plan_inputs_with_live_team_budget")(
         plan_inputs_payload=plan_inputs_payload,
         as_of_date=str(as_of_date),
-        trader_types=list(trader_types) if isinstance(trader_types, list) else None,
-        signals=dict(signals or {}),
+        # A per-trader replay is one constrained seat of the same team account,
+        # never a single-seat replacement account. The helper's None default
+        # therefore preserves the complete formal seat universe.
+        trader_types=None,
+        signals=order_builder_signals,
         account_config=account_config if isinstance(account_config, dict) else None,
         cfg=cfg_effective,
         risk_hard_limits=dict(risk_hard_limits or {}),

@@ -5,6 +5,11 @@
 
 from inspect import signature
 
+from zinfra.di.container import Container
+from zinfra.web_performance.di_lifecycle import (
+    clear_configured_web_performance_container_for_tests,
+    configure_web_performance_container,
+)
 from zinfra.web_performance.unified_performance_engine.performance_coordinator import (
     ComponentPriority,
     ComponentType,
@@ -123,12 +128,17 @@ def test_unified_performance_report_annotations_do_not_regress_to_dynamic_any() 
 
 
 def test_unified_performance_engine_update_stats_uses_component_property_contracts() -> None:
-    engine = UnifiedPerformanceEngine()
-    engine.coordinator = PerformanceCoordinator()
-    engine.monitor = PerformanceMonitor()
+    container = Container()
+    configure_web_performance_container(lambda: container)
+    try:
+        engine = UnifiedPerformanceEngine()
+        engine.coordinator = PerformanceCoordinator()
+        engine.monitor = PerformanceMonitor()
 
-    engine._update_stats()
+        engine._update_stats()
 
-    assert engine.stats.coordinator_active is False
-    assert engine.stats.monitor_active is False
-    assert isinstance(engine.stats.memory_usage, float)
+        assert engine.stats.coordinator_active is False
+        assert engine.stats.monitor_active is False
+        assert isinstance(engine.stats.memory_usage, float)
+    finally:
+        clear_configured_web_performance_container_for_tests()

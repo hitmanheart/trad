@@ -570,6 +570,9 @@ def _build_order_builder_seat_state_snapshot(
     diagnostics: Mapping[str, object] | None,
     load_json: Callable[[str], Mapping[str, object] | None],
 ) -> JsonDict | None:
+    existing_snapshot = _extract_plan_input_seat_state_snapshot(plan_inputs_payload, str(trader_type or "default"))
+    if isinstance(existing_snapshot, dict):
+        return existing_snapshot
     enriched = with_plan_input_seat_state_snapshot(
         plan_inputs=plan_inputs_payload,
         as_of_date=str(as_of_date),
@@ -581,7 +584,7 @@ def _build_order_builder_seat_state_snapshot(
     return _extract_plan_input_seat_state_snapshot(enriched, str(trader_type or "default"))
 
 
-def _build_default_order_builder_plan_inputs_with_live_team_budget(
+def _build_order_builder_plan_inputs_with_live_team_budget(
     *,
     plan_inputs_payload: Mapping[str, object] | None,
     as_of_date: str,

@@ -618,6 +618,12 @@ class DataUpdateSchedulerSelectionMixin:
 
         return execute_trading_account_reset(cast("_TradingAccountResetScheduler", self), task, trace_id)
 
+    def _execute_trading_account_cash_event(self, task: DataUpdateTask, trace_id: str) -> bool:
+        """执行人工出入金任务（账本仅由 scheduler 写入）。"""
+        from .scheduler_trading_account_cash_event import execute_trading_account_cash_event
+
+        return execute_trading_account_cash_event(task, trace_id)
+
     def _execute_d1d2_evidence_check(self, task: DataUpdateTask, trace_id: str) -> bool:
         """执行 D1/D2 证据链护栏任务（facts-only）。
 

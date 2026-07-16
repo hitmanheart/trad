@@ -13,6 +13,7 @@ import pytest
 from zservices.jobs.data_update_scheduler.scheduler_training_mixin import (
     DataUpdateSchedulerTrainingMixin,
 )
+from zservices.jobs.data_update_scheduler.scheduler_config import DataUpdateSchedulerConfig
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType
 
@@ -23,17 +24,10 @@ def _require_json_dict(value: object) -> dict[str, object]:
     return {key: item for key, item in value.items() if isinstance(key, str)}
 
 
-class _Config:
-    history_dir: str
-
-    def __init__(self) -> None:
-        self.history_dir = "runtime_data/history"
-
-
 class _Host(DataUpdateSchedulerTrainingMixin):
 
     def __init__(self) -> None:
-        self.config = _Config()
+        self.config = DataUpdateSchedulerConfig(history_dir="runtime_data/history")
 
 
 @dataclass(frozen=True)

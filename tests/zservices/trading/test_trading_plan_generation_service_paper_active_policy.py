@@ -347,7 +347,7 @@ def test_default_team_live_budget_uses_post_policy_signals_and_surfaces_mainline
 
     monkeypatch.setattr(policy_mod, "apply_trading_policy", _fake_apply_trading_policy)
 
-    original_live_budget_builder = plan_inputs_mod._build_default_order_builder_plan_inputs_with_live_team_budget
+    original_live_budget_builder = plan_inputs_mod._build_order_builder_plan_inputs_with_live_team_budget
 
     def _capture_live_budget_builder(**kwargs: Any) -> dict[str, Any] | None:
         captured["signals"] = dict(kwargs.get("signals") or {})
@@ -355,7 +355,7 @@ def test_default_team_live_budget_uses_post_policy_signals_and_surfaces_mainline
 
     monkeypatch.setattr(
         plan_inputs_mod,
-        "_build_default_order_builder_plan_inputs_with_live_team_budget",
+        "_build_order_builder_plan_inputs_with_live_team_budget",
         _capture_live_budget_builder,
     )
 

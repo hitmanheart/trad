@@ -142,7 +142,6 @@ def _load_offline_eval_performance_evidence(
     trader_types: list[str] | None,
     report_path: str | None = None,
     horizons: tuple[int, ...] = (25,),
-    allow_legacy_research_coverage: bool = False,
 ) -> tuple[JsonDict, str | None]:
     target_path = Path(str(report_path or "").strip() or "runtime_data/trading_plan_offline_eval_last.json")
     payload = _read_json_dict(target_path)
@@ -168,24 +167,7 @@ def _load_offline_eval_performance_evidence(
             if int(horizon) == 25:
                 effective_gate = _dict_at(item, "effective_25d_evidence")
                 effective_status = str(effective_gate.get("status") or "").strip().lower()
-                legacy_research_ok = False
-                if not effective_status and bool(allow_legacy_research_coverage):
-                    try:
-                        expected = int(item.get("plan_days_expected") or 0)
-                        present = int(item.get("plan_days_present") or 0)
-                        coverage = float(item.get("plan_coverage_ratio") or 0.0)
-                        missing_count = int(item.get("plan_missing_days_count") or 0)
-                        legacy_research_ok = (
-                            expected >= 25
-                            and present >= 20
-                            and coverage >= 0.999
-                            and missing_count == 0
-                        )
-                    except (TypeError, ValueError, OverflowError):
-                        legacy_research_ok = False
-                    if legacy_research_ok:
-                        effective_status = "legacy_research_coverage_ok"
-                if effective_status not in {"ok", "legacy_research_coverage_ok"}:
+                if effective_status != "ok":
                     continue
             cand = _dict_at(item, "candidate")
             metrics = _dict_at(cand, "metrics")
@@ -226,7 +208,6 @@ def _load_offline_eval_performance_evidence(
         "generated_at": payload.get("generated_at"),
         "by_trader": by_trader,
         "horizons_requested": [int(h) for h in horizons],
-        "allow_legacy_research_coverage": bool(allow_legacy_research_coverage),
     }, str(target_path.as_posix())
 
 
@@ -502,7 +483,6 @@ def build_team_seat_budget_snapshot(
     )
 
     performance_report_path = str(offline_eval_report_path or "").strip() or None
-    allow_legacy_research_coverage = False
     weights_payload_meta = _dict_at(weights_diag, "payload_meta")
     weights_source_meta = _dict_at(weights_payload_meta, "source_meta")
     if str(weights_payload_meta.get("evidence_source") or "") == "research_current_incumbents_fair25d":
@@ -513,12 +493,10 @@ def build_team_seat_budget_snapshot(
         ).strip()
         if research_report_path:
             performance_report_path = research_report_path
-            allow_legacy_research_coverage = True
 
     performance_evidence, offline_eval_report_path = _load_offline_eval_performance_evidence(
         trader_types=list(seat_ids),
         report_path=performance_report_path,
-        allow_legacy_research_coverage=allow_legacy_research_coverage,
     )
 
     seats_out: JsonDict = {}

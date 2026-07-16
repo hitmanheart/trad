@@ -1424,6 +1424,7 @@ def test_team_seat_budget_performance_evidence_follows_research_arbitration_sour
             "plan_days_present": 25,
             "plan_missing_days_count": 0,
             "plan_coverage_ratio": 1.0,
+            "effective_25d_evidence": {"status": "ok"},
         }
     research_report.write_text(
         json.dumps(
@@ -1490,11 +1491,10 @@ def test_team_seat_budget_performance_evidence_follows_research_arbitration_sour
 
     perf = _as_dict(out.get("performance_evidence"))
     assert perf.get("window_end") == "2026-07-03"
-    assert perf.get("allow_legacy_research_coverage") is True
     stable_perf = _as_dict(_as_dict(perf.get("by_trader")).get("stable"))
     assert stable_perf.get("status") == "ok"
     stable_h25 = _as_dict(_as_dict(stable_perf.get("horizons")).get("25"))
-    assert stable_h25.get("effective_25d_evidence_status") == "legacy_research_coverage_ok"
+    assert stable_h25.get("effective_25d_evidence_status") == "ok"
     evidence_source_summary = _as_dict(out.get("evidence_source_summary"))
     performance_evidence = _as_dict(evidence_source_summary.get("performance_evidence"))
     assert performance_evidence.get("report_path") == str(

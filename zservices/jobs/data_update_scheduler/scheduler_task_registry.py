@@ -182,6 +182,9 @@ class SchedulerTaskRegistry:
         handlers[DataUpdateTaskType.TRADING_ACCOUNT_RESET] = self._make_business_handler(
             self._host_business_executor("_execute_trading_account_reset")
         )
+        handlers[DataUpdateTaskType.TRADING_ACCOUNT_CASH_EVENT] = self._make_business_handler(
+            self._host_business_executor("_execute_trading_account_cash_event")
+        )
 
         return handlers
 

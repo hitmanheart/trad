@@ -14,7 +14,7 @@ from config.unified_writeback import is_persistable_path, write_json_atomic
 
 def test_is_persistable_path_rejects_overlay_and_accepts_main_default_keys() -> None:
     main_config = {"risk_management": {"max_daily_loss": 0.05}}
-    defaults = {"risk_management": {}, "training": {}}
+    defaults: dict[str, dict[str, object]] = {"risk_management": {}, "training": {}}
     overlays = ("visualization", "strategies.definitions")
 
     assert is_persistable_path(

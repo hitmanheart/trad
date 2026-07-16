@@ -22,6 +22,14 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
+def _bootstrap_cli_services() -> None:
+    """Initialize the standard DI composition root for standalone sandbox runs."""
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.service_bootstrap import bootstrap_services
+
+    bootstrap_services(get_container())
+
+
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="运行隔离 held_action replay sandbox")
     parser.add_argument("--start-date", required=True)
@@ -47,6 +55,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
+    _bootstrap_cli_services()
     trader_types = [item.strip() for item in str(args.trader_types or "").split(",") if item.strip()]
     payload = run_held_action_replay_sandbox(
         start_date=str(args.start_date),

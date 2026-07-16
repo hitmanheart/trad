@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Protocol, SupportsFloat, SupportsIndex
+from typing import Protocol
 
 JsonDict = dict[str, object]
 
@@ -22,9 +22,12 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 def _float_or_zero(value: object) -> float:
     raw = value or 0.0
-    if isinstance(raw, str | SupportsFloat | SupportsIndex):
+    try:
         return float(raw)
-    raise TypeError(f"expected numeric reward shaping value, got {type(value).__name__}")
+    except (TypeError, ValueError, OverflowError) as exc:
+        if isinstance(raw, (str, bytes, bytearray)):
+            raise
+        raise TypeError(f"expected numeric reward shaping value, got {type(value).__name__}") from exc
 
 
 def build_reward_candidate_shaping(

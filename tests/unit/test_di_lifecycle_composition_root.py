@@ -113,7 +113,9 @@ def test_composition_root_owns_lifecycle_service_registration() -> None:
     assert get_service_factory() is container.resolve(SERVICE_GOVERNANCE_FACTORY_KEY)
     assert get_visualization_service_factory() is container.resolve(VISUALIZATION_SERVICE_FACTORY_KEY)
     assert get_visualization_manager_factory() is container.resolve(VISUALIZATION_MANAGER_FACTORY_KEY)
-    trade_gate_factory = container.resolve("zservices.trading.TradeGateServiceFactory")
+    trade_gate_factory: TradeGateServiceFactory = container.resolve(
+        "zservices.trading.TradeGateServiceFactory"
+    )
     assert isinstance(trade_gate_factory, TradeGateServiceFactory)
     assert trade_gate_factory.create(gate_version_id="gate_v1_preview") is not trade_gate_factory.create(
         gate_version_id="gate_v1_preview"

@@ -194,6 +194,10 @@ def _split_broad_symbols_for_training(
 
 
 def _extract_runtime_risk_meta_from_env(env: object) -> JsonDict:
+    frozen_view = getattr(env, "_seat_frozen_runtime_risk_meta_view", None)
+    if isinstance(frozen_view, dict):
+        # Keep the established copy-on-read boundary for callers.
+        return dict(frozen_view)
     cached = getattr(env, "_seat_runtime_risk_meta", None)
     if isinstance(cached, dict):
         return _build_runtime_risk_metadata_view(

@@ -20,7 +20,9 @@ from zservices.accounting.seat_ledger_service import SeatLedgerPaths, SeatLedger
 from zservices.preflight.held_action_formal_candidate_evidence_service import (
     generate_held_action_formal_candidate_evidence,
 )
+from zservices.trading.max_position_size_offline_compare_service import build_research_account_snapshots
 from zservices.trading.production_aligned_replay_service import (
+    _load_trading_days,
     generate_production_aligned_replay_report,
 )
 from zservices.trading.trading_plan_offline_evaluation_service import (
@@ -525,6 +527,21 @@ def run_held_action_replay_sandbox(
     round2_dir = sandbox_root / "round2"
     paper_dir = sandbox_root / "paper"
     snapshots_dir = sandbox_root / "accounting" / "account_snapshot_history"
+    round1_account_snapshot_root = ""
+    round1_research_account: JsonDict = {}
+    if round1_alignment_mode == "formal-current":
+        round1_days = _load_trading_days(start_date=str(start_date), end_date=str(end_date))
+        if not round1_days:
+            raise RuntimeError("held_action_replay_round1_trading_days_missing")
+        round1_research_account = build_research_account_snapshots(
+            days=list(round1_days),
+            initial_cash=200000.0,
+            fp_sha12=f"held_round1_{normalized_trace_id[:24]}",
+            base_dir=round1_dir / "research_accounts",
+        )
+        round1_account_snapshot_root = str(round1_research_account.get("account_snapshot_root") or "")
+        if not round1_account_snapshot_root:
+            raise RuntimeError("held_action_replay_round1_account_snapshot_root_missing")
 
     round1 = generate_production_aligned_replay_report(
         start_date=str(start_date),
@@ -535,6 +552,7 @@ def run_held_action_replay_sandbox(
         window_sampling="latest_only",
         plan_root=str(plan_root),
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=round1_account_snapshot_root or None,
         generated_plan_root_base=str(round1_dir / "generated_plans"),
         prepare_only=True,
         write_reports=False,
@@ -627,6 +645,7 @@ def run_held_action_replay_sandbox(
             "trader_types": list(trader_types_resolved),
             "plan_root": str(plan_root),
             "round1_replay_mode": str(round1_replay_mode_resolved),
+            "round1_account_snapshot_root": round1_account_snapshot_root,
             "snapshot_root": str(snapshot_root),
             "runtime_input_root": runtime_input_root_path.as_posix(),
             "paper_horizon": int(paper_horizon),
@@ -642,10 +661,12 @@ def run_held_action_replay_sandbox(
             "paper_payload_path": paper_payload_path.as_posix(),
             "paper_history_path": paper_history_path.as_posix(),
             "account_snapshot_root": snapshots_dir.as_posix(),
+            "round1_research_account_snapshot_root": round1_account_snapshot_root,
             "round2_plan_root": round2_plan_root.as_posix(),
             "evidence_last_path": str(evidence_artifacts.get("last_path") or ""),
         },
         "round1": round1,
+        "round1_research_account": dict(round1_research_account),
         "paper_trading": {
             **paper_summary,
             "paper_trader_type": str(paper_trader_type_resolved),

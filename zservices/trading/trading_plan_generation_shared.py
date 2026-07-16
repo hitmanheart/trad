@@ -719,7 +719,14 @@ def load_recent_account_recovery_evidence(
     lookback_days: int = 5,
     max_calendar_gap_days: int = 10,
 ) -> JsonDict:
-    history_dir = Path("runtime_data") / "accounting" / "account_snapshot_history"
+    configured_history_dir = str(
+        dict_or_empty(account_config).get("account_recovery_evidence_history_dir") or ""
+    ).strip()
+    history_dir = (
+        Path(configured_history_dir)
+        if configured_history_dir
+        else Path("runtime_data") / "accounting" / "account_snapshot_history"
+    )
     try:
         cutoff_date = datetime.fromisoformat(str(as_of_date)).date() - timedelta(days=max(1, int(max_calendar_gap_days)))
     except (TypeError, ValueError, OverflowError):
@@ -783,8 +790,13 @@ def load_recent_account_recovery_evidence(
         return {
             "status": "missing",
             "tier": "weak",
-            "reason": "account_snapshot_history_missing",
+            "reason": (
+                "isolated_account_snapshot_history_missing"
+                if configured_history_dir
+                else "account_snapshot_history_missing"
+            ),
             "rows_used": 0,
+            "history_dir": str(history_dir).replace("\\", "/"),
         }
 
     current_row = rows[-1]

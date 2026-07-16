@@ -24,6 +24,32 @@ def _write_csv(path: Path, df: pd.DataFrame) -> None:
     df.to_csv(path, index=False, encoding="utf-8")
 
 
+def test_local_unified_data_manager_uses_explicit_writable_cache_root(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    import zinfra.persistence.unified_data_manager as module
+
+    captured: dict[str, object] = {}
+    expected_manager = object()
+
+    def _fake_get_unified_data_manager(**kwargs: object) -> object:
+        captured.update(kwargs)
+        return expected_manager
+
+    monkeypatch.setenv("TEST_DATA_DIR", str(tmp_path / "data_root"))
+    monkeypatch.setenv("LOCAL_UNIFIED_DATA_MANAGER_CACHE_ROOT", str(tmp_path / "writable_cache"))
+    monkeypatch.setattr(module, "get_unified_data_manager", _fake_get_unified_data_manager)
+
+    manager = module.get_local_unified_data_manager(force_new=True)
+
+    assert manager is expected_manager
+    assert captured["cache_dir"] == str(tmp_path / "writable_cache")
+    assert str(tmp_path / "writable_cache").replace("\\", "_").replace("/", "_") in str(
+        captured["instance_key"]
+    )
+
+
 def test_sector_date_based_snapshots_use_data_type_contract() -> None:
     signature = inspect.signature(
         UnifiedDataManagerLoadFundIndexMixin._load_sector_date_based_snapshots

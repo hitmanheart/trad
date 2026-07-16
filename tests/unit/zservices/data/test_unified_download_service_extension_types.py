@@ -15,8 +15,18 @@ from zservices.data.core.download_types import DownloadStatus
 from zservices.data.unified_download_service import UnifiedDataDownloadService
 
 
-def _build_service(**kwargs: object) -> UnifiedDataDownloadService:
-    return UnifiedDataDownloadService(gap_analysis_service=Mock(), **kwargs)
+def _build_service(
+    *,
+    enable_task_management: bool = False,
+    enable_progress_tracking: bool = False,
+    enable_async: bool = False,
+) -> UnifiedDataDownloadService:
+    return UnifiedDataDownloadService(
+        gap_analysis_service=Mock(),
+        enable_task_management=enable_task_management,
+        enable_progress_tracking=enable_progress_tracking,
+        enable_async=enable_async,
+    )
 
 
 def test_task_management_and_progress_extensions_delegate_to_typed_extensions() -> None:

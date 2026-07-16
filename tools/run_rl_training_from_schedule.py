@@ -107,6 +107,7 @@ from zservices.training.rl_training_runtime_schedule import (
     build_repeat_candidate_report_from_training_result as build_repeat_candidate_report_from_training_result_runtime,
     build_repeat_search_reuse_diagnostics as build_repeat_search_reuse_diagnostics_runtime,
     build_repeat_search_signature as build_repeat_search_signature_runtime,
+    build_repeat_selection_reuse_overrides_from_candidate_reports as build_repeat_selection_reuse_overrides_from_candidate_reports_runtime,
     build_training_repeat_plan as _build_training_repeat_plan,
     merge_best_repeat_candidate_reports as merge_best_repeat_candidate_reports_runtime,
     summarize_training_repeat_results as _summarize_training_repeat_results_runtime,
@@ -707,6 +708,11 @@ def _diff_num(a: float | None, b: float | None) -> float | None:
         return None
 
 
+def _formal_candidate_history_snapshot_path(*, as_of_date: str) -> Path:
+    normalized = str(as_of_date or "").strip()
+    return Path("runtime_data") / "candidate_history" / f"{normalized}_candidate_symbols_by_trader.json"
+
+
 def _build_trader_plan_context(
     *,
     trader_type: str,
@@ -725,6 +731,15 @@ def _build_trader_plan_context(
     meta.setdefault("seed", int(args.seed))
     meta["mode"] = str(mode)
     meta["schedule_mode"] = str(mode)
+    if str(mode) == "formal":
+        candidate_snapshot_path = _formal_candidate_history_snapshot_path(as_of_date=str(as_of_date))
+        meta["candidate_snapshot_path"] = str(candidate_snapshot_path.as_posix())
+        meta["formal_candidate_snapshot_binding"] = {
+            "status": "required",
+            "source": "candidate_history_canonical_by_as_of_date",
+            "candidate_snapshot_path": str(candidate_snapshot_path.as_posix()),
+            "expected_as_of_date": str(as_of_date),
+        }
     if bool(getattr(args, "new_standard_precheck", False)):
         meta["new_standard_precheck"] = True
         meta["new_standard_precheck_summary_line"] = (
@@ -966,6 +981,7 @@ _summarize_training_repeat_results = _summarize_training_repeat_results_runtime
 run_scheduled_trader_rl_training_job = run_scheduled_trader_rl_training_job_runtime
 build_continue_overrides_from_candidate_reports = build_continue_overrides_from_candidate_reports_runtime
 build_repeat_candidate_report_from_training_result = build_repeat_candidate_report_from_training_result_runtime
+build_repeat_selection_reuse_overrides_from_candidate_reports = build_repeat_selection_reuse_overrides_from_candidate_reports_runtime
 build_repeat_search_reuse_diagnostics = build_repeat_search_reuse_diagnostics_runtime
 build_repeat_search_signature = build_repeat_search_signature_runtime
 merge_best_repeat_candidate_reports = merge_best_repeat_candidate_reports_runtime

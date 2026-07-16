@@ -78,6 +78,7 @@ class _Scheduler:
             "legacy_stock_selection": _CompletedTask()
         }
         self.config = _SchedulerConfig()
+        self.market_env_judge: object | None = None
 
     def _execute_signal_generation(self, task: object, trace_id: str) -> object:
         del task, trace_id

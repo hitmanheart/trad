@@ -660,6 +660,7 @@ def _build_training_env_kwargs(
     trader_id: str,
     seed: int,
     risk_params_override: Mapping[str, object] | None = None,
+    policy_config_override: Mapping[str, object] | None = None,
     disable_dynamic_risk_scaling: bool = False,
     risk_manager: object | None = None,
     enable_fundamental: bool = False,
@@ -686,6 +687,7 @@ def _build_training_env_kwargs(
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
     reward_shaping_config: Mapping[str, object] | None = None,
+    emit_step_info: bool = True,
 ) -> tuple[str, JsonDict]:
     return _env_build_training_env_kwargs(
         env_family=env_family,
@@ -697,6 +699,7 @@ def _build_training_env_kwargs(
         trader_id=trader_id,
         seed=seed,
         risk_params_override=risk_params_override,
+        policy_config_override=policy_config_override,
         disable_dynamic_risk_scaling=disable_dynamic_risk_scaling,
         risk_manager=risk_manager,
         enable_fundamental=enable_fundamental,
@@ -723,6 +726,7 @@ def _build_training_env_kwargs(
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
         reward_shaping_config=reward_shaping_config,
+        emit_step_info=emit_step_info,
         normalize_env_family_id_fn=_normalize_env_family_id,
         normalize_reward_mode_fn=_normalize_reward_mode,
     )
@@ -764,6 +768,7 @@ def _build_training_env(
     trader_id: str,
     seed: int,
     risk_params_override: Mapping[str, object] | None = None,
+    policy_config_override: Mapping[str, object] | None = None,
     disable_dynamic_risk_scaling: bool = False,
     risk_manager: object | None = None,
     enable_fundamental: bool = False,
@@ -790,6 +795,7 @@ def _build_training_env(
     target_position_buckets: list[float] | tuple[float, ...] | None = None,
     state_standardization_mode: str = "window",
     reward_shaping_config: Mapping[str, object] | None = None,
+    emit_step_info: bool = True,
     instantiate_env_from_factory_config_fn: Callable[[TrainingEnvFactoryConfig], TrainingGymEnv] | None = None,
     build_training_env_kwargs_fn: Callable[..., tuple[str, JsonDict]] | None = None,
     build_training_env_factory_config_fn: Callable[..., TrainingEnvFactoryConfig] | None = None,
@@ -809,6 +815,7 @@ def _build_training_env(
         trader_id=trader_id,
         seed=seed,
         risk_params_override=risk_params_override,
+        policy_config_override=policy_config_override,
         disable_dynamic_risk_scaling=disable_dynamic_risk_scaling,
         risk_manager=risk_manager,
         enable_fundamental=enable_fundamental,
@@ -835,6 +842,7 @@ def _build_training_env(
         target_position_buckets=target_position_buckets,
         state_standardization_mode=state_standardization_mode,
         reward_shaping_config=reward_shaping_config,
+        emit_step_info=emit_step_info,
     )
 
 
@@ -910,6 +918,45 @@ def _detach_env(model: BaseAlgorithm) -> None:
         pass
 
 
+def _build_formal_candidate_snapshot_alignment(
+    *,
+    meta: Mapping[str, object],
+    runtime_dir: Path,
+    as_of_date: str,
+) -> JsonDict:
+    mode = str(meta.get("mode") or meta.get("schedule_mode") or "").strip().lower()
+    if mode != "formal":
+        return {"status": "skipped", "reason": "non_formal_mode"}
+    expected_date = str(as_of_date or "").strip()
+    candidate_path_raw = meta.get("candidate_snapshot_path")
+    candidate_path = candidate_path_raw if isinstance(candidate_path_raw, str | Path) else None
+    facts = _load_candidate_snapshot_facts(
+        runtime_dir=runtime_dir,
+        explicit_path=candidate_path,
+    )
+    selection_artifact_path = _resolve_selection_artifact_path(
+        selection_artifact_hint=str(meta.get("selection_artifact_path") or "").strip(),
+        selection_reuse_run_id=str(meta.get("selection_reuse_run_id") or "").strip(),
+        runtime_dir=runtime_dir,
+    )
+    facts = _inherit_candidate_snapshot_facts_from_selection_artifact(
+        candidate_snapshot_facts=facts,
+        selection_reuse_effective_path=selection_artifact_path,
+    )
+    actual_date = str(facts.get("candidate_snapshot_as_of_date") or "").strip()
+    status = "ready" if expected_date and actual_date == expected_date else "blocked"
+    reason = "" if status == "ready" else "candidate_snapshot_as_of_date_mismatch"
+    return {
+        "status": status,
+        "reason": reason,
+        "expected_as_of_date": str(expected_date),
+        "candidate_snapshot_as_of_date": str(actual_date),
+        "candidate_snapshot_path": str(facts.get("candidate_snapshot_path") or ""),
+        "selection_artifact_path": str(selection_artifact_path or ""),
+        "selection_source": "selection_artifact" if selection_artifact_path is not None else "candidate_snapshot",
+    }
+
+
 @dataclass
 class TraderRLTrainingRunManifest:
     run_id: str
@@ -968,6 +1015,22 @@ def run_scheduled_trader_rl_training_job(
     )
     seed = int(basic_params["seed"])
     as_of_date = str(basic_params["as_of_date"])
+    candidate_snapshot_alignment = _build_formal_candidate_snapshot_alignment(
+        meta=meta,
+        runtime_dir=runtime_dir,
+        as_of_date=str(as_of_date),
+    )
+    meta["formal_candidate_snapshot_alignment"] = dict(candidate_snapshot_alignment)
+    if str(candidate_snapshot_alignment.get("status") or "") == "blocked":
+        return {
+            "success": False,
+            "error": "formal_candidate_snapshot_alignment_blocked:"
+            f"{str(candidate_snapshot_alignment.get('reason') or 'unknown')}",
+            "trader_type": str(tt),
+            "trigger_source": str(trigger),
+            "as_of_date": str(as_of_date),
+            "metadata": dict(meta),
+        }
 
     max_broad = int(basic_params["max_broad"])
     max_fine = int(basic_params["max_fine"])

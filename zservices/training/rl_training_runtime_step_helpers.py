@@ -94,7 +94,11 @@ def _as_list(value: object) -> list[object]:
 def _float_or_default(value: object, default: float = 0.0) -> float:
     if not value:
         return float(default)
-    if isinstance(value, str | bytes | bytearray | SupportsFloat | SupportsIndex):
+    # Hot path: RL steps pass native/Pandas numeric scalars far more often than
+    # generic numeric-compatible objects. Avoid runtime Protocol checks for them.
+    if isinstance(value, int | float | np.integer | np.floating | str | bytes | bytearray):
+        return float(value)
+    if isinstance(value, SupportsFloat | SupportsIndex):
         return float(value)
     raise TypeError(f"expected numeric-compatible value, got {type(value).__name__}")
 
@@ -102,7 +106,10 @@ def _float_or_default(value: object, default: float = 0.0) -> float:
 def _int_or_default(value: object, default: int = 0) -> int:
     if not value:
         return int(default)
-    if isinstance(value, str | bytes | bytearray | SupportsIndex):
+    # See _float_or_default: retain the generic fallback for compatibility.
+    if isinstance(value, int | float | np.integer | np.floating | str | bytes | bytearray):
+        return int(value)
+    if isinstance(value, SupportsIndex):
         return int(value)
     if isinstance(value, SupportsFloat):
         return int(float(value))

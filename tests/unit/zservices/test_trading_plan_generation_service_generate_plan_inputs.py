@@ -123,6 +123,32 @@ def test_build_order_builder_seat_state_snapshot_wraps_enriched_snapshot(tmp_pat
     assert out == {"as_of_date": "2026-01-08", "trader_type": "stable"}
 
 
+def test_build_order_builder_seat_state_snapshot_preserves_existing_live_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate_plan_inputs as mod,
+    )
+
+    def _unexpected_snapshot_rebuild(**_kwargs: object) -> None:
+        raise AssertionError("existing live snapshot must not be replaced by preview diagnostics")
+
+    monkeypatch.setattr(mod, "with_plan_input_seat_state_snapshot", _unexpected_snapshot_rebuild)
+    existing = {"as_of_date": "2026-07-14", "seats": {"opportunistic": {"assigned_signal_count": 4}}}
+
+    out = mod._build_order_builder_seat_state_snapshot(
+        plan_inputs_payload={"default": {"portfolio_context": {"seat_state_snapshot": existing}}},
+        as_of_date="2026-07-14",
+        trader_type="opportunistic",
+        account_config={"seat_ledger": {"path": str(tmp_path / "ledger.json")}},
+        diagnostics={"team_seat_budget": {"seats": {"opportunistic": {"owned_signal_count": 0}}}},
+        load_json=lambda _path: {},
+    )
+
+    assert out == existing
+
+
 def test_build_generation_payload_for_target_merges_default_and_trader_payload() -> None:
     from zservices.trading.trading_plan_generation_service_modules import (
         trading_plan_generation_service_generate_plan_inputs as mod,
@@ -237,7 +263,7 @@ def test_maybe_preseed_plan_inputs_with_preview_seat_state_snapshot_returns_exis
     assert out == plan_inputs
 
 
-def test_build_default_order_builder_plan_inputs_with_live_team_budget_adds_snapshot(tmp_path: Path, monkeypatch) -> None:
+def test_build_order_builder_plan_inputs_with_live_team_budget_adds_snapshot(tmp_path: Path, monkeypatch) -> None:
     import zservices.trading.team_account_exposure_service as exposure_mod
     import zservices.trading.team_seat_budget_snapshot_service as budget_mod
     from zservices.trading.trading_plan_generation_service_modules import (
@@ -249,11 +275,13 @@ def test_build_default_order_builder_plan_inputs_with_live_team_budget_adds_snap
         "build_team_account_exposure_snapshot",
         lambda **kwargs: {"status": "ok", "kwargs": kwargs},
     )
-    monkeypatch.setattr(
-        budget_mod,
-        "build_team_seat_budget_snapshot",
-        lambda **kwargs: {"status": "ok", "kwargs": kwargs, "seats": {"stable": {}}},
-    )
+    captured_budget: dict[str, object] = {}
+
+    def _build_team_seat_budget_snapshot(**kwargs: object) -> dict[str, object]:
+        captured_budget.update(kwargs)
+        return {"status": "ok", "kwargs": kwargs, "seats": {"stable": {}}}
+
+    monkeypatch.setattr(budget_mod, "build_team_seat_budget_snapshot", _build_team_seat_budget_snapshot)
     ledger_path = tmp_path / "ledger.json"
     _write_json(
         ledger_path,
@@ -269,10 +297,10 @@ def test_build_default_order_builder_plan_inputs_with_live_team_budget_adds_snap
         },
     )
 
-    out = mod._build_default_order_builder_plan_inputs_with_live_team_budget(
+    out = mod._build_order_builder_plan_inputs_with_live_team_budget(
         plan_inputs_payload={"default": {}},
         as_of_date="2026-01-08",
-        trader_types=["stable"],
+        trader_types=None,
         signals={"000001.SZ": {"signal_action": "buy"}},
         account_config={"seat_ledger": {"path": str(ledger_path)}},
         cfg=None,
@@ -285,6 +313,46 @@ def test_build_default_order_builder_plan_inputs_with_live_team_budget_adds_snap
     portfolio_context = _object_dict(default_inputs.get("portfolio_context"))
     snapshot = _object_dict(portfolio_context.get("seat_state_snapshot"))
     assert snapshot["as_of_date"] == "2026-01-08"
+    assert set(captured_budget["trader_types"]) == {"stable", "trend", "opportunistic", "explorer"}
+
+
+def test_canonical_order_builder_refreshes_live_budget_for_per_trader_plan(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from zservices.trading.trading_plan_generation_service_modules import (
+        trading_plan_generation_service_generate as generate_mod,
+        trading_plan_generation_service_generate_plan_inputs as plan_inputs_mod,
+    )
+
+    captured: dict[str, object] = {}
+
+    def _live_budget_builder(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {"default": {"portfolio_context": {"seat_state_snapshot": {"seats": {"trend": {}}}}}}
+
+    monkeypatch.setattr(
+        plan_inputs_mod,
+        "_build_order_builder_plan_inputs_with_live_team_budget",
+        _live_budget_builder,
+    )
+
+    out = generate_mod._build_canonical_order_builder_plan_inputs(
+        trader_type="trend",
+        plan_inputs_payload={"default": {"portfolio_context": {"seat_state_snapshot": {"preview": True}}}},
+        as_of_date="2026-07-14",
+        trader_types=["trend"],
+        signals={"000001.SZ": {"signal_action": "buy"}},
+        account_config={"total_value": 200000.0},
+        cfg_effective=object(),
+        risk_hard_limits={},
+        load_json=lambda _path: {},
+    )
+
+    assert isinstance(out, dict)
+    assert captured["trader_types"] is None
+    assert captured["signals"] == {
+        "000001.SZ": {"owner_trader": "trend", "seat_id": "trend", "signal_action": "buy"}
+    }
 
 
 def test_build_local_market_data_preflight_team_diagnostics_returns_trimmed_payload() -> None:

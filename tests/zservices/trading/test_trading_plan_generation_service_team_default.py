@@ -754,6 +754,9 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     import pandas as pd
 
     import zservices.trading.trading_plan_generation_service as tpg
+    import zservices.trading.trade_gate_service as trade_gate_service
+    from bootstrap_app_services import register_di_lifecycle_services
+    from zinfra.di.container import Container
     rl_mod = importlib.import_module(
         "zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_trader_rl_serving"
     )
@@ -761,6 +764,8 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     df = pd.DataFrame({"close": pd.Series(range(1, 81), dtype="float64"), "volume": 1000.0})
 
     monkeypatch.setattr(tpg, "get_unified_data_manager", lambda: object())
+    monkeypatch.setattr(trade_gate_service, "_configured_trade_gate_factory", None)
+    register_di_lifecycle_services(Container())
     monkeypatch.setattr(tpg, "try_load_local_ohlcv", lambda **kwargs: df)
     monkeypatch.setattr(
         tpg,
@@ -938,11 +943,11 @@ def test_default_team_plan_formal_mainline_uses_rl_incumbent_only(
     assert (full_plan.get("plan_metadata") or {}).get("trader_type") == "default"
     assert baseline_plan == full_plan
 
-    trade_gate = full_plan.get("trade_gate")
+    diag = full_plan.get("diagnostics") or {}
+    trade_gate = diag.get("trade_gate")
     assert isinstance(trade_gate, dict)
     assert trade_gate.get("gate_version_id") == "gate_v0"
 
-    diag = full_plan.get("diagnostics") or {}
     assert (diag.get("arbitration_weights") or {}).get("reason") == "offline_eval_missing"
     tg = diag.get("team_gate") or {}
     assert tg.get("scope") == "default_team_only"

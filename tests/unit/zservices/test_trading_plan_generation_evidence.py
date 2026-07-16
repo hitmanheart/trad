@@ -829,9 +829,14 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import zinfra.persistence.unified_data_manager as udm
+    import zservices.trading.trade_gate_service as trade_gate_service
+    from bootstrap_app_services import register_di_lifecycle_services
+    from zinfra.di.container import Container
     from zservices.trading import trading_plan_generation_service as m
 
     monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(trade_gate_service, "_configured_trade_gate_factory", None)
+    register_di_lifecycle_services(Container())
     (tmp_path / "runtime_data").mkdir(parents=True, exist_ok=True)
     (tmp_path / "runtime_data" / "market_env_daily_facts_last.json").write_text(
         json.dumps(
@@ -1025,7 +1030,7 @@ def test_trading_plan_has_market_env_and_freshness_and_governed_artifact(
         "skipped",
     }
 
-    gate = _dict_at(payload, "trade_gate")
+    gate = _dict_at(diag, "trade_gate")
     assert str(gate.get("gate_version_id") or "") == "gate_v0"
     trader_evidence = _dict_at(payload, "trader_evidence")
     assert trader_evidence.get("seat_state_snapshot_summary") is None or trader_evidence.get("seat_state_snapshot_summary") == {}

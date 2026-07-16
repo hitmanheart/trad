@@ -74,9 +74,7 @@ try:
 except ImportError:
     pass
 else:
-    _SCHEDULER_DEFAULT_SCHEDULE_CONFIG = cast(
-        dict[str, str], _scheduler_default_schedule_config
-    )
+    _SCHEDULER_DEFAULT_SCHEDULE_CONFIG = _scheduler_default_schedule_config
     _resolve_scheduler_history_dir = _scheduler_resolve_history_dir
 
 class _BackgroundServiceManagerLike(Protocol):

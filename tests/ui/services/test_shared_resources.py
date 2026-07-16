@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from share.interfaces import ICatalogService
+
 
 class _CountingFactory:
     """Helper factory that counts instantiations."""
@@ -117,7 +119,7 @@ def shared_resources_module(monkeypatch):
     catalog_service = DummyCatalogService()
     gap_service = DummyGapService()
     download_service = DummyUnifiedDataDownloadService()
-    container._registry["ICatalogService"] = catalog_service
+    container._registry[ICatalogService] = catalog_service
     monkeypatch.setattr(gap_module, "get_gap_analysis_service", lambda: gap_service)
     monkeypatch.setattr(catalog_ui_module, "CatalogUIDataService", DummyCatalogUIService)
     monkeypatch.setattr(catalog_display_module, "CatalogDataStatusDisplay", DummyCatalogDisplay)

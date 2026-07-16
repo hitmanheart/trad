@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal, SupportsFloat, SupportsIndex
 
 import pandas as pd
@@ -16,6 +17,7 @@ from share.contracts.tradability_contracts import TradabilityCheck
 
 _EPS = 1e-8
 JsonDict = dict[str, object]
+MarketSnapshotInput = pd.DataFrame | Mapping[str, object]
 
 
 def _safe_float(v: object) -> float | None:
@@ -28,76 +30,58 @@ def _safe_float(v: object) -> float | None:
     return x if x == x else None
 
 
-def check_tradability_from_snapshot(
+def _check_tradability_from_row(
     *,
     symbol: str,
     as_of_date: str,
-    market_snapshot: pd.DataFrame,
-    suspended: set[str] | None = None,
-    stk_limit: dict[str, dict[str, float]] | None = None,
-    side: Literal["buy", "sell"] = "buy",
-    price_field: str = "open",
-    require_bar_date_match: bool = True,
+    row: object,
+    columns: set[str],
+    suspended: set[str] | None,
+    stk_limit: dict[str, dict[str, float]] | None,
+    side: Literal["buy", "sell"],
+    price_field: str,
+    require_bar_date_match: bool,
 ) -> TradabilityCheck:
-    """基于本地 market_snapshot +（可选）停牌/涨跌停快照的可交易性检查。
-
-    约束：
-    - facts-only：不下载、不模拟；
-    - 只做"最小、保守"的可交易性约束：缺 bar、停牌、价格<=0、涨停不可买、跌停不可卖。
-    """
+    """Apply the canonical facts-only rule to one already-resolved market row."""
     sym = str(symbol).strip()
     dt = str(as_of_date).strip()
     reasons: list[str] = []
     details: JsonDict = {"side": str(side), "price_field": str(price_field)}
+    row_get = getattr(row, "get", None)
+    if not callable(row_get):
+        return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=["missing_bar_as_of"])
 
-    if not sym:
-        return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=["empty_symbol"])
-
-    if not isinstance(market_snapshot, pd.DataFrame) or market_snapshot.empty:
-        return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=True, reasons=["snapshot_empty_skipped"])
-
-    cols = set(str(c) for c in market_snapshot.columns)
-    if sym not in market_snapshot.index:
-        reasons.append("missing_bar_as_of")
-        return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=reasons, details=details)
-
-    try:
-        row = market_snapshot.loc[sym]
-    except (KeyError, TypeError, ValueError, AttributeError):
-        reasons.append("row_access_error")
-        return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=reasons, details=details)
-
-    # 1) bar_date 对齐（防 stale）
-    if require_bar_date_match and "bar_date" in cols:
+    # 1) bar_date alignment (avoid stale facts)
+    if require_bar_date_match and "bar_date" in columns:
         try:
-            bd = row.get("bar_date") if hasattr(row, "get") else None
+            bd = row_get("bar_date")
             bd_s = str(bd or "").strip()
             if bd_s and bd_s != dt:
                 reasons.append("stale_bar_date")
                 return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=reasons, details=details)
         except (TypeError, ValueError, AttributeError):
-            # 防御：bar_date 读失败不做 mass-exclude
+            # Defensive: a failed bar-date read must not mass-exclude symbols.
             pass
 
-    # 2) 停牌（快照优先，其次 volume<=0 作为弱判据）
+    # 2) suspension (snapshot first; volume<=0 is the conservative fallback)
     if suspended is not None and sym in set(str(s) for s in suspended):
         reasons.append("suspended_snapshot")
         return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=reasons, details=details)
 
-    vol = _safe_float(row.get("volume", 0.0) if hasattr(row, "get") else 0.0)
+    vol = _safe_float(row_get("volume", 0.0))
     if vol is not None and vol <= 0.0:
         reasons.append("non_positive_volume")
         return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=reasons, details=details)
 
-    # 3) 价格有效性
-    px_col = price_field if price_field in cols else ("close" if "close" in cols else price_field)
-    px = _safe_float(row.get(px_col, 0.0) if hasattr(row, "get") else 0.0)
+    # 3) valid price
+    px_col = price_field if price_field in columns else ("close" if "close" in columns else price_field)
+    px = _safe_float(row_get(px_col, 0.0))
     details["price_col_used"] = str(px_col)
     if px is None or px <= 0.0:
         reasons.append("non_positive_price")
         return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=reasons, details=details)
 
-    # 4) 涨跌停（保守语义：涨停不可买、跌停不可卖）
+    # 4) price limits
     if stk_limit is not None:
         lim = stk_limit.get(sym)
         if isinstance(lim, dict):
@@ -114,6 +98,68 @@ def check_tradability_from_snapshot(
                 return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=reasons, details=details)
 
     return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=True, reasons=reasons, details=details)
+
+
+def check_tradability_from_snapshot(
+    *,
+    symbol: str,
+    as_of_date: str,
+    market_snapshot: MarketSnapshotInput,
+    suspended: set[str] | None = None,
+    stk_limit: dict[str, dict[str, float]] | None = None,
+    side: Literal["buy", "sell"] = "buy",
+    price_field: str = "open",
+    require_bar_date_match: bool = True,
+) -> TradabilityCheck:
+    """基于本地 market_snapshot +（可选）停牌/涨跌停快照的可交易性检查。
+
+    约束：
+    - facts-only：不下载、不模拟；
+    - 只做"最小、保守"的可交易性约束：缺 bar、停牌、价格<=0、涨停不可买、跌停不可卖。
+    """
+    sym = str(symbol).strip()
+    dt = str(as_of_date).strip()
+    if not sym:
+        return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=["empty_symbol"])
+
+    if isinstance(market_snapshot, Mapping):
+        snapshot_symbol = str(market_snapshot.get("symbol") or "").strip()
+        if snapshot_symbol != sym:
+            return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=["missing_bar_as_of"])
+        return _check_tradability_from_row(
+            symbol=sym,
+            as_of_date=dt,
+            row=market_snapshot,
+            columns={str(column) for column in market_snapshot},
+            suspended=suspended,
+            stk_limit=stk_limit,
+            side=side,
+            price_field=price_field,
+            require_bar_date_match=require_bar_date_match,
+        )
+
+    if not isinstance(market_snapshot, pd.DataFrame) or market_snapshot.empty:
+        return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=True, reasons=["snapshot_empty_skipped"])
+
+    columns = set(str(c) for c in market_snapshot.columns)
+    if sym not in market_snapshot.index:
+        return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=["missing_bar_as_of"])
+
+    try:
+        row = market_snapshot.loc[sym]
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return TradabilityCheck(symbol=sym, as_of_date=dt, is_tradable=False, reasons=["row_access_error"])
+    return _check_tradability_from_row(
+        symbol=sym,
+        as_of_date=dt,
+        row=row,
+        columns=columns,
+        suspended=suspended,
+        stk_limit=stk_limit,
+        side=side,
+        price_field=price_field,
+        require_bar_date_match=require_bar_date_match,
+    )
 
 
 __all__ = ["check_tradability_from_snapshot"]

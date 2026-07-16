@@ -82,6 +82,7 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
     "trading_policy_tuning_batch",
     "weekly_governance_review",
     "trading_account_reset",
+    "trading_account_cash_event",
 }
 
 _DATA_DOWNLOAD_MODES: set[str] = {"daily", "initial_download", "weekly_redownload"}
@@ -1411,6 +1412,50 @@ def process_task_request_inbox(
                         DataUpdateTaskType.TRADING_ACCOUNT_RESET,
                         priority=TaskPriority.EMERGENCY,
                         metadata=md6,
+                    )
+                )
+
+            elif rtype == "trading_account_cash_event":
+                cash_event_type = str(payload.get("event_type") or "").strip().lower()
+                if cash_event_type not in {"deposit", "withdraw"}:
+                    raise RuntimeError("trading_account_cash_event_type_invalid")
+                amount = _float_or_default(payload.get("amount"), 0.0)
+                if amount <= 0.0:
+                    raise RuntimeError("trading_account_cash_event_amount_must_be_positive")
+                event_time = str(payload.get("event_time") or "").strip()
+                try:
+                    event_at = datetime.fromisoformat(event_time.replace("Z", "+00:00"))
+                except ValueError as exc:
+                    raise RuntimeError("trading_account_cash_event_time_invalid") from exc
+                if event_at.tzinfo is None:
+                    raise RuntimeError("trading_account_cash_event_time_timezone_missing")
+                timezone_name = str(payload.get("timezone") or "").strip()
+                if not timezone_name:
+                    raise RuntimeError("trading_account_cash_event_timezone_missing")
+                submission_nonce = str(payload.get("submission_nonce") or "").strip()
+                if submission_nonce != rid:
+                    raise RuntimeError("trading_account_cash_event_nonce_mismatch")
+
+                cash_event_metadata: JsonDict = {
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                    "event_type": cash_event_type,
+                    "amount": amount,
+                    "event_time": event_time,
+                    "timezone": timezone_name,
+                }
+                resolved.update(
+                    {
+                        "event_id": f"manual_cash:{rid}",
+                        "event_type": cash_event_type,
+                        "event_time": event_time,
+                    }
+                )
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.TRADING_ACCOUNT_CASH_EVENT,
+                        priority=TaskPriority.HIGH,
+                        metadata=cash_event_metadata,
                     )
                 )
 

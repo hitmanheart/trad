@@ -11,11 +11,13 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+import os
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, cast
+from typing import Literal, TextIO, cast
 
 AccountEventType = Literal["deposit", "withdraw", "fill"]
 JsonDict = dict[str, object]
@@ -41,13 +43,37 @@ class AccountLedger:
         self.paths = paths or AccountLedgerPaths.default()
 
     def append_event(self, event: Mapping[str, object]) -> None:
-        """Append one event as a JSON line (UTF-8, no BOM)."""
+        """Durably append one idempotent event as a JSON line (UTF-8, no BOM)."""
         norm = self._normalize_event(event)
         self.paths.base_dir.mkdir(parents=True, exist_ok=True)
-        line = json.dumps(norm, ensure_ascii=False)
-        with self.paths.events_path.open("a", encoding="utf-8") as f:
+        line = json.dumps(norm, ensure_ascii=False, sort_keys=True)
+        with self._locked_events_file() as f:
+            for existing in self.load_events():
+                if existing.get("event_id") != norm["event_id"]:
+                    continue
+                if existing != norm:
+                    raise ValueError(f"event_id collision with different content: {norm['event_id']}")
+                os.fsync(f.fileno())
+                return
             f.write(line)
             f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+
+    @contextmanager
+    def _locked_events_file(self) -> Iterator[TextIO]:
+        """Serialize official ledger writes in the Linux container runtime."""
+        try:
+            import fcntl
+        except ImportError as exc:
+            raise RuntimeError("account ledger writes require the Linux scheduler container") from exc
+
+        with self.paths.events_path.open("a+", encoding="utf-8") as f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+            try:
+                yield f
+            finally:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
     def load_events(self) -> list[JsonDict]:
         """Load all events (strict)."""

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import fields, is_dataclass, replace
+from functools import partial
 
 
 def test_runtime_fields_cover_current_facade_runtime_dependencies() -> None:
@@ -72,7 +73,9 @@ def test_default_runtime_factory_reads_current_facade_bindings(monkeypatch) -> N
     assert runtime.build_trader_signals_from_stock_selection_snapshot is (
         m.build_trader_signals_from_stock_selection_snapshot
     )
-    assert runtime.try_get_market_env_evidence is m.try_get_market_env_evidence
+    assert isinstance(runtime.try_get_market_env_evidence, partial)
+    assert runtime.try_get_market_env_evidence.func is m.try_get_market_env_evidence
+    assert runtime.try_get_market_env_evidence.keywords == {"market_env_judge": None}
     assert runtime.apply_position_sizing is m.apply_position_sizing_to_signals
     assert runtime.get_unified_data_manager is m.get_unified_data_manager
     assert runtime.build_executable_orders(
@@ -130,7 +133,14 @@ def test_default_runtime_factory_binds_all_facade_runtime_dependencies() -> None
     }
 
     for runtime_field, facade_attr in expected_facade_bindings.items():
-        assert getattr(runtime, runtime_field) is getattr(m, facade_attr)
+        binding = getattr(runtime, runtime_field)
+        facade = getattr(m, facade_attr)
+        if runtime_field == "try_get_market_env_evidence":
+            assert isinstance(binding, partial)
+            assert binding.func is facade
+            assert binding.keywords == {"market_env_judge": None}
+        else:
+            assert binding is facade
 
 
 def test_generate_runtime_helper_resolves_migrated_dependencies_through_runtime() -> None:

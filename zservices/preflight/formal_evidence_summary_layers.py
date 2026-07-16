@@ -1904,7 +1904,6 @@ def build_responsibility_layer_5_completion_summary(
         "owner_modules": [
             "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_rl_serving.py",
             "zservices/trading/trading_plan_generation_service_modules/trading_plan_generation_service_trader_signals_snapshot.py",
-            "strategies/ai_traders/trader_runtime_base.py",
             "zservices/training/rl_training_runtime.py",
         ],
         "completion_scope": "current_phase_rl_retention_boundary_readonly_no_mainline_change",

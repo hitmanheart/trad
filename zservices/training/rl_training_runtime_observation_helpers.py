@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
-from typing import SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -23,9 +22,12 @@ SlotPositionContextBuilder = Callable[..., np.ndarray]
 
 def _float_or_zero(value: object) -> float:
     raw = value or 0.0
-    if isinstance(raw, str | SupportsFloat | SupportsIndex):
+    try:
         return float(raw)
-    raise TypeError(f"expected numeric observation value, got {type(value).__name__}")
+    except (TypeError, ValueError, OverflowError) as exc:
+        if isinstance(raw, (str, bytes, bytearray)):
+            raise
+        raise TypeError(f"expected numeric observation value, got {type(value).__name__}") from exc
 
 
 def _mapping_or_empty(value: object) -> Mapping[str, object]:
@@ -220,28 +222,48 @@ def build_symbol_block(
     market_state = market_state_cache.get(cache_key)
     if market_state is None:
         try:
-            row_idx = int(max(0, current_step)) + int(window_size) - 1
-            fundamental_values = get_symbol_env_fundamental_values_fn(env, row_idx)
-            market_view = build_symbol_market_observation_view_fn(
-                data=getattr(env, "data", symbol_to_df.get(str(symbol), pd.DataFrame())),
-                current_step=int(max(0, current_step)),
-                window_size=int(window_size),
-                fundamental_features=list(getattr(env, "fundamental_features", []) or []),
-                fundamental_values=fundamental_values,
-                enable_sector_features=bool(enable_sector_features),
-                enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
-                enable_sector_raw_facts=bool(enable_sector_raw_facts),
-                enable_cyq_features=bool(enable_cyq_features),
-                enable_market_env_features=bool(enable_market_env_features),
-                enable_market_env_probe_features=bool(enable_market_env_probe_features),
-                enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
-                enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
-                enable_stock_behavior_features=bool(enable_stock_behavior_features),
-                enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
-                state_standardization_mode=str(state_standardization_mode),
-                precomputed_market_state_matrix=getattr(env, "_seat_cached_market_state_matrix", None),
-            )
-            market_state = np.asarray(market_view.get("market_state"), dtype=np.float32)
+            fundamental_features = list(getattr(env, "fundamental_features", []) or [])
+            precomputed_market_state_matrix = getattr(env, "_seat_cached_market_state_matrix", None)
+            if (
+                isinstance(precomputed_market_state_matrix, np.ndarray)
+                and len(precomputed_market_state_matrix) > 0
+                and not fundamental_features
+            ):
+                row_idx = int(max(0, current_step)) + int(window_size) - 1
+                matrix_row_idx = int(max(0, min(row_idx, len(precomputed_market_state_matrix) - 1)))
+                # The generic builder reads this exact row when no fundamentals are appended.
+                market_state = np.asarray(
+                    np.nan_to_num(
+                        np.asarray(precomputed_market_state_matrix[matrix_row_idx], dtype=float),
+                        nan=0.0,
+                        posinf=0.0,
+                        neginf=0.0,
+                    ),
+                    dtype=np.float32,
+                )
+            else:
+                row_idx = int(max(0, current_step)) + int(window_size) - 1
+                fundamental_values = get_symbol_env_fundamental_values_fn(env, row_idx)
+                market_view = build_symbol_market_observation_view_fn(
+                    data=getattr(env, "data", symbol_to_df.get(str(symbol), pd.DataFrame())),
+                    current_step=int(max(0, current_step)),
+                    window_size=int(window_size),
+                    fundamental_features=fundamental_features,
+                    fundamental_values=fundamental_values,
+                    enable_sector_features=bool(enable_sector_features),
+                    enable_sector_weak_moneyflow_features=bool(enable_sector_weak_moneyflow_features),
+                    enable_sector_raw_facts=bool(enable_sector_raw_facts),
+                    enable_cyq_features=bool(enable_cyq_features),
+                    enable_market_env_features=bool(enable_market_env_features),
+                    enable_market_env_probe_features=bool(enable_market_env_probe_features),
+                    enable_market_env_raw_facts=bool(enable_market_env_raw_facts),
+                    enable_market_env_raw_breadth=bool(enable_market_env_raw_breadth),
+                    enable_stock_behavior_features=bool(enable_stock_behavior_features),
+                    enable_distribution_risk_candidate_features=bool(enable_distribution_risk_candidate_features),
+                    state_standardization_mode=str(state_standardization_mode),
+                    precomputed_market_state_matrix=precomputed_market_state_matrix,
+                )
+                market_state = np.asarray(market_view.get("market_state"), dtype=np.float32)
         except diagnostic_exceptions as exc:
             raise RuntimeError(f"rl_market_observation_build_failed:{symbol}:{exc}") from exc
         market_state_cache[cache_key] = market_state.copy()

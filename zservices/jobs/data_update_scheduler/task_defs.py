@@ -191,6 +191,11 @@ _TASK_TYPE_PARAMS: dict[DataUpdateTaskType, TaskParams] = {
         "use_full_market": False,
         "description": "纸面账户完整重置（高危维护任务）",
     },
+    DataUpdateTaskType.TRADING_ACCOUNT_CASH_EVENT: {
+        "data_type": "accounting",
+        "use_full_market": False,
+        "description": "纸面账户人工出入金（scheduler 单写账本）",
+    },
 }
 
 __all__ = [

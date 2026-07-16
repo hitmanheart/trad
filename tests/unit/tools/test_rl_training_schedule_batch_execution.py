@@ -13,6 +13,7 @@ from tools.rl_training_schedule_audit_helpers import _latest_snapshot_trade_date
 from tools.run_rl_training_from_schedule import (
     _build_active_task_payload_from_parallel_event,
     _build_parallel_child_command,
+    _build_trader_plan_context,
 )
 
 
@@ -68,6 +69,25 @@ def test_build_parallel_child_command_forces_single_trader_inner_run() -> None:
     idx = out.index("--max-parallel-traders")
     assert out[idx + 1] == "1"
     assert "--compare-baseline-run-id" in out
+
+
+def test_formal_context_binds_canonical_candidate_history_snapshot(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    meta, _planned, _repeat_plan = _build_trader_plan_context(
+        trader_type="stable",
+        cfg={},
+        args=_build_args(),
+        mode="formal",
+        batch_id="batch",
+        as_of_date="2026-07-14",
+        reuse_selection_map={},
+        compare_baseline_map={},
+    )
+
+    assert meta["candidate_snapshot_path"] == "runtime_data/candidate_history/2026-07-14_candidate_symbols_by_trader.json"
+    binding = _as_str_object_dict(meta.get("formal_candidate_snapshot_binding"))
+    assert binding["expected_as_of_date"] == "2026-07-14"
 
 
 def test_build_parallel_child_command_propagates_allow_diagnostic_schedule() -> None:
@@ -671,7 +691,10 @@ def test_run_serial_trader_training_batches_uses_best_repeat_as_canonical_result
 
     run_ids = ["rl_stable_repeat_1", "rl_stable_repeat_2"]
 
+    call_log: list[dict[str, object]] = []
+
     def _fake_run_scheduled_trader_rl_training_job(**kwargs):
+        call_log.append(dict(kwargs))
         run_id = run_ids.pop(0)
         return {
             "success": True,
@@ -699,11 +722,6 @@ def test_run_serial_trader_training_batches_uses_best_repeat_as_canonical_result
             "quality_gate_passed": True,
             "evidence_gate_passed": True,
         },
-    )
-    monkeypatch.setattr(
-        helpers,
-        "merge_best_repeat_candidate_reports",
-        lambda **kwargs: dict(kwargs.get("candidate_reports") or {}),
     )
     monkeypatch.setattr(
         helpers,
@@ -758,9 +776,16 @@ def test_run_serial_trader_training_batches_uses_best_repeat_as_canonical_result
     node = _as_str_object_dict(results_by_trader_type.get("stable"))
     result = _as_str_object_dict(node.get("result"))
     assert str(result.get("run_id") or "") == "rl_stable_repeat_2"
+    assert len(call_log) == 2
+    second_meta = _as_str_object_dict(call_log[1].get("extra_metadata"))
+    assert second_meta["selection_artifact_path"] == "runtime_data/selection/reused_pool.json"
+    assert second_meta["selection_reuse_run_id"] == "rl_stable_repeat_1"
+    assert "force_continue_artifact_id" not in second_meta
+    assert "force_continue_manifest_path" not in second_meta
+    assert "force_continue_source" not in second_meta
 
 
-def test_run_serial_trader_training_batches_skips_same_pool_repeat_without_reuse_source(monkeypatch) -> None:
+def test_run_serial_trader_training_batches_skips_same_pool_repeat_without_verified_selection_source(monkeypatch) -> None:
     from tools import rl_training_schedule_batch_helpers as helpers
 
     call_log: list[dict[str, object]] = []
@@ -799,8 +824,6 @@ def test_run_serial_trader_training_batches_skips_same_pool_repeat_without_reuse
             "evidence_gate_passed": True,
         },
     )
-    monkeypatch.setattr(helpers, "merge_best_repeat_candidate_reports", lambda **kwargs: {})
-
     results = {"results_by_trader_type": {"stable": {"status": "planned"}}}
     trader_plan_contexts = {
         "stable": {

@@ -35,6 +35,10 @@ def test_data_direct_service_consumers_stay_explicitly_allowlisted() -> None:
             "zservices.data.gap_analysis_service",
         ),
         (
+            "tools/replay_weekly_stock_selection_history.py",
+            "zservices.data.unified_symbol_service",
+        ),
+        (
             "zui/components/data_status_display.py",
             "zservices.data.unified_data_status_service",
         ),

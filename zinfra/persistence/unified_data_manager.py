@@ -6,7 +6,9 @@
 4. 数据预处理和验证
 """
 
+import os
 from datetime import datetime
+from pathlib import Path
 from typing import Protocol, cast
 
 import pandas as pd
@@ -19,6 +21,8 @@ from config.path_manager import PathManager
 from share.interfaces.i_unified_data_manager import IUnifiedDataManager
 from zinfra.base.unified_base_manager import UnifiedManager as UnifiedBaseManager
 from zinfra.config.path_settings import resolve_data_dir
+
+_LOCAL_UNIFIED_DATA_MANAGER_CACHE_ROOT_ENV = "LOCAL_UNIFIED_DATA_MANAGER_CACHE_ROOT"
 
 
 def _normalize_date_arg(value: str | datetime | None) -> str | None:
@@ -196,13 +200,14 @@ def get_local_unified_data_manager(
     # key, we can accidentally reuse a manager bound to a different data root,
     # which breaks "local SSOT only" semantics and makes tests flaky.
     data_root = resolve_data_dir(default=DEFAULT_DATA_DIR).replace("\\", "/").rstrip("/")
-    safe_suffix = data_root.replace("/", "_")
-    effective_key = f"{instance_key}:{safe_suffix}"
-
     pm = PathManager()
     unified_root = pm.get_data_dir()  # /trad_data_root/{unified|test_unified}
     raw_root = pm.get_data_dir("raw")
-    cache_root = unified_root / "_cache" / "unified_data_manager"
+    configured_cache_root = str(os.getenv(_LOCAL_UNIFIED_DATA_MANAGER_CACHE_ROOT_ENV, "") or "").strip()
+    cache_root = Path(configured_cache_root) if configured_cache_root else unified_root / "_cache" / "unified_data_manager"
+    safe_suffix = data_root.replace("/", "_")
+    safe_cache_suffix = str(cache_root).replace("\\", "_").replace("/", "_")
+    effective_key = f"{instance_key}:{safe_suffix}:{safe_cache_suffix}"
 
     return get_unified_data_manager(
         instance_key=str(effective_key),

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -230,6 +231,11 @@ def build_accounting_health_report(root: Path) -> JsonObject:
     priced_holding = _holding_value_from_snapshot(snapshot)
     duplicates = _find_duplicate_official_fills(events)
     oversells = _find_official_fill_oversells(events)
+    event_ids = [str(event.get("event_id") or "").strip() for event in events]
+    missing_event_id_count = sum(1 for event_id in event_ids if not event_id)
+    duplicate_event_id_count = sum(
+        int(count) - 1 for count in Counter(event_id for event_id in event_ids if event_id).values() if count > 1
+    )
     snapshot_seat_cash_by_id = _as_json_object(snapshot.get("seat_cash_by_id"))
     negative_formal_seat_cash_streaks = _formal_seat_negative_cash_streaks(
         accounting_dir=accounting_dir,
@@ -253,6 +259,10 @@ def build_accounting_health_report(root: Path) -> JsonObject:
 
     if events and any(bool(row.get("_invalid_jsonl")) for row in events):
         failures.append("account_events_jsonl_invalid")
+    if missing_event_id_count:
+        failures.append("account_events_event_id_missing")
+    if duplicate_event_id_count:
+        failures.append("account_events_event_id_duplicate")
 
     if cash < -TOLERANCE:
         failures.append("cash_negative")
@@ -324,6 +334,8 @@ def build_accounting_health_report(root: Path) -> JsonObject:
             "derived_holding_value": derived_holding,
             "priced_holding_value": priced_holding,
             "event_count": len([row for row in events if not row.get("_invalid_jsonl")]),
+            "missing_event_id_count": missing_event_id_count,
+            "duplicate_event_id_count": duplicate_event_id_count,
             "duplicate_official_physical_fill_count": len(duplicates),
             "official_fill_oversell_count": len(oversells),
             "epoch_initial_capital": epoch_initial_capital,

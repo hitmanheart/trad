@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -96,6 +98,39 @@ def _resolve_risk_params_override(
     return risk_params_override
 
 
+def _resolve_training_policy_config_snapshot() -> tuple[JsonDict, JsonDict]:
+    """Freeze the formal stop-loss config once for one training run."""
+    from zservices.trading.trading_policy_service import load_policy_config_snapshot
+
+    raw_config, config_diag = load_policy_config_snapshot()
+    config = dict(raw_config) if isinstance(raw_config, Mapping) else {}
+    canonical = json.dumps(config, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    config_diag = dict(config_diag) if isinstance(config_diag, Mapping) else {}
+    load_diag = config_diag.get("load_diag")
+    load_diag = dict(load_diag) if isinstance(load_diag, Mapping) else {}
+    raw_schema_version = config.get("schema_version")
+    try:
+        policy_schema_version = (
+            int(raw_schema_version)
+            if isinstance(raw_schema_version, int | float | str | bytes | bytearray)
+            else 1
+        )
+    except (TypeError, ValueError, OverflowError):
+        policy_schema_version = 1
+    snapshot: JsonDict = {
+        "schema_version": 1,
+        "status": "ready",
+        "source": str(config_diag.get("source") or "built_in_baseline_defaults"),
+        "load_status": str(load_diag.get("status") or "unknown"),
+        "load_reason": str(load_diag.get("reason") or ""),
+        "policy_version": str(config.get("policy_version") or ""),
+        "policy_schema_version": int(policy_schema_version),
+        "config_sha256": hashlib.sha256(canonical).hexdigest(),
+        "config": dict(config),
+    }
+    return config, snapshot
+
+
 def run_training_flow(
     *,
     tt: str,
@@ -166,6 +201,8 @@ def run_training_flow(
     copy_policy_state_fn: Callable[[BaseAlgorithm, BaseAlgorithm], None],
 ) -> TrainingFlowResult:
     risk_params_override = _resolve_risk_params_override(tt, meta=meta)
+    policy_config_override, policy_config_snapshot = _resolve_training_policy_config_snapshot()
+    meta["training_policy_config_snapshot"] = dict(policy_config_snapshot)
     training_env_common_kwargs = build_training_env_common_kwargs_fn(
         env_family=str(env_family),
         seat_symbol_count=int(seat_symbol_count),
@@ -174,6 +211,7 @@ def run_training_flow(
         initial_balance=float(initial_balance),
         trader_id=f"{tt}_rl_trainer",
         risk_params_override=dict(risk_params_override),
+        policy_config_override=dict(policy_config_override),
         disable_dynamic_risk_scaling=bool(disable_dynamic_risk_scaling),
         enable_fundamental=bool(enable_fundamental),
         enable_sector_features=bool(enable_sector_features),

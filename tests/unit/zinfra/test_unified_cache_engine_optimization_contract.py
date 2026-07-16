@@ -8,7 +8,15 @@ from __future__ import annotations
 
 import inspect
 import json
+from collections.abc import Generator
 
+import pytest
+
+from zinfra.di.container import Container
+from zinfra.web_performance.di_lifecycle import (
+    clear_configured_web_performance_container_for_tests,
+    configure_web_performance_container,
+)
 from zinfra.web_performance.unified_cache_engine.cache_monitor import CacheMetric, CacheMonitor
 from zinfra.web_performance.unified_cache_engine.cache_optimizer import (
     CacheOptimizer,
@@ -17,6 +25,17 @@ from zinfra.web_performance.unified_cache_engine.cache_optimizer import (
 )
 from zinfra.web_performance.unified_cache_engine.cache_strategy_manager import CacheEntry
 from zinfra.web_performance.unified_cache_engine.unified_cache_engine import UnifiedCacheEngine
+
+
+@pytest.fixture(autouse=True)
+def _configure_web_performance_container() -> Generator[None, None, None]:
+    """Provide the explicit DI composition root required by the cache engine."""
+    container = Container()
+    configure_web_performance_container(lambda: container)
+    try:
+        yield
+    finally:
+        clear_configured_web_performance_container_for_tests()
 
 
 def test_unified_cache_engine_apply_optimization_uses_result_contract() -> None:

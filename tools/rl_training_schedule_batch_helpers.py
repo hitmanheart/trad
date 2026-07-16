@@ -213,6 +213,10 @@ def build_continue_overrides_from_candidate_reports(*args: Any, **kwargs: Any) -
     return {}
 
 
+def build_repeat_selection_reuse_overrides_from_candidate_reports(*args: Any, **kwargs: Any) -> dict[str, dict[str, Any]]:
+    return {}
+
+
 def build_repeat_candidate_report_from_training_result(*args: Any, **kwargs: Any) -> dict[str, Any]:
     return {}
 
@@ -285,6 +289,7 @@ def configure_main_module(main_module: object) -> None:
         '_build_style_divergence_report',
         'build_continue_overrides_from_candidate_reports',
         'build_repeat_candidate_report_from_training_result',
+        'build_repeat_selection_reuse_overrides_from_candidate_reports',
         'build_repeat_search_reuse_diagnostics',
         'build_repeat_search_signature',
         'merge_best_repeat_candidate_reports',
@@ -458,16 +463,6 @@ def _build_batch_success_payload(*, batch_id: str, results: dict[str, Any]) -> d
     )
 
 
-def _repeat_continue_allowed_for_repeat_meta(repeat_meta: dict[str, Any]) -> bool:
-    request_source = str(repeat_meta.get("request_source") or "").strip().lower()
-    request_purpose = str(repeat_meta.get("request_purpose") or "").strip().lower()
-    if request_source == "goal_current_formal_baseline_align":
-        return False
-    if request_purpose.endswith("_same_day_current_formal_baseline_evidence"):
-        return False
-    return True
-
-
 def _repeat_has_same_pool_reuse_source(
     *,
     trader_type: str,
@@ -478,10 +473,8 @@ def _repeat_has_same_pool_reuse_source(
     return bool(
         str(trader_overrides.get("selection_artifact_path") or "").strip()
         or str(trader_overrides.get("selection_reuse_run_id") or "").strip()
-        or str(trader_overrides.get("force_continue_artifact_id") or "").strip()
         or str(repeat_meta.get("selection_artifact_path") or "").strip()
         or str(repeat_meta.get("selection_reuse_run_id") or "").strip()
-        or str(repeat_meta.get("force_continue_artifact_id") or "").strip()
     )
 
 
@@ -618,7 +611,10 @@ def _run_serial_trader_training_batches(
             )
 
         repeat_results: list[dict[str, Any]] = []
-        best_repeat_candidate_reports: dict[str, dict[str, Any]] = {}
+        # Formal repeats share only the selection identity.  The incumbent
+        # snapshot was fixed before this loop and remains each repeat's model
+        # start point; do not chain challenger weights between seeds.
+        repeat_selection_reports: dict[str, dict[str, Any]] = {}
         primary_result: dict[str, Any] | None = None
         for repeat_item in repeat_plan:
             raw_repeat_meta = repeat_item.get("extra_metadata")
@@ -644,9 +640,18 @@ def _run_serial_trader_training_batches(
                     },
                 )
             continue_overrides: dict[str, dict[str, Any]] = {}
-            if repeat_index > 1 and _repeat_continue_allowed_for_repeat_meta(repeat_meta):
-                continue_overrides = build_continue_overrides_from_candidate_reports(
-                    trader_reports=best_repeat_candidate_reports,
+            has_explicit_selection_source = _repeat_has_same_pool_reuse_source(
+                trader_type=str(tt),
+                repeat_meta=repeat_meta,
+                continue_overrides=continue_overrides,
+            )
+            if (
+                repeat_index > 1
+                and normalize_repeat_selection_mode(repeat_item.get("repeat_selection_mode")) == "same_pool"
+                and not has_explicit_selection_source
+            ):
+                continue_overrides = build_repeat_selection_reuse_overrides_from_candidate_reports(
+                    trader_reports=repeat_selection_reports,
                     repeat_selection_mode=str(repeat_item.get("repeat_selection_mode") or ""),
                 )
                 repeat_meta.update(dict(continue_overrides.get(str(tt)) or {}))
@@ -658,7 +663,6 @@ def _run_serial_trader_training_batches(
             if (
                 repeat_index > 1
                 and normalize_repeat_selection_mode(repeat_item.get("repeat_selection_mode")) == "same_pool"
-                and _repeat_continue_allowed_for_repeat_meta(repeat_meta)
                 and not _repeat_has_same_pool_reuse_source(
                     trader_type=str(tt),
                     repeat_meta=repeat_meta,
@@ -721,16 +725,13 @@ def _run_serial_trader_training_batches(
             )
             if isinstance(res, dict) and res.get("success") is False:
                 raise RuntimeError(str(res.get("error") or "scheduled_rl_training_job_failed"))
-            best_repeat_candidate_reports = merge_best_repeat_candidate_reports(
-                current_best=best_repeat_candidate_reports,
-                candidate_reports={
-                    str(tt): build_repeat_candidate_report_from_training_result(
-                        trader_type=str(tt),
-                        result=res,
-                        continue_source_label="formal_repeat_previous_result",
-                    )
-                },
-                best_source_label="formal_repeat_best_so_far",
+            repeat_selection_reports.setdefault(
+                str(tt),
+                build_repeat_candidate_report_from_training_result(
+                    trader_type=str(tt),
+                    result=res,
+                    continue_source_label="formal_repeat_selection_source",
+                ),
             )
             repeat_results.append(
                 _build_repeat_result_entry(

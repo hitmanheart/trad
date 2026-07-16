@@ -49,7 +49,7 @@
     - 两者必须由同一个 `plan_root` 对上；只看到单边文件时，不得口头称为“current-incumbent 25d 公平基线已完整可读”。
   - 开跑前最小核对项只有 3 个：
     - 训练 `as_of_date` 是否已固定
-    - 候选池 / selection artifact `as_of_date` 是否与训练日一致
+    - formal 候选池是否已显式绑定同日 canonical history 快照；候选池 / selection artifact `as_of_date` 是否与训练日一致
     - compare baseline / fairness replay 的 `as_of_date` 与 `window_end` 是否与本轮公平确认口径一致
   - 这 3 项只要有 1 项没对齐，本轮最多只能叫 discovery / wide-search 结果，不能叫“已完成同窗公平打赢 incumbent”。
 - 规则 3：research objective 默认先贴真钱 after-fee 语义。
@@ -112,8 +112,8 @@
 
 - 历史已晋级冠军普遍保留 `selection_mode=reused_artifact` 与 same-pool 语义。
   - 经验含义：固定候选池、减少票池抖动，通常更有利于公平 compare 和 challenger 判断。
-- same-pool repeat 的 `best-so-far` 续训父模型只能来自 `quality_gate_passed=true` 且 `evidence_gate_passed=true` 的 repeat。
-  - 经验含义：失败 repeat 可以保留为诊断证据，但不能被当成下一轮续训起点继续放大。
+- 显式人工阶段续训的 `best-so-far` 父模型只能来自 `quality_gate_passed=true` 且 `evidence_gate_passed=true` 的已确认候选；formal same-pool repeat 用于独立 seed confirm 时不得采用该续训路径，只能复用候选池身份。
+  - 经验含义：失败 repeat 可以保留为诊断证据，但不能被当成下一轮续训起点继续放大；独立 confirm 也不能把前一 confirm 变成父模型。
 - 当 4 个 trader 里只有 1 个 trader 明显偏弱时，优先策略通常是 weakest-trader-first。
   - 经验含义：研究资源应先打主矛盾，不要平均摊薄。
 - 能稳定产出强冠军的 trader，通常不是靠“更多随机搜索”赢出来的，而是靠“共享课程正确 + 个性参数贴合 trader 风格”。

@@ -29,6 +29,9 @@ def test_build_held_action_replay_sandbox_cli_defaults_and_output(
 ) -> None:
     module = cast(Any, _load_module())
     captured_kwargs: dict[str, Any] = {}
+    bootstrap_called = {"value": False}
+
+    monkeypatch.setattr(module, "_bootstrap_cli_services", lambda: bootstrap_called.__setitem__("value", True))
 
     monkeypatch.setattr(
         module,
@@ -57,6 +60,7 @@ def test_build_held_action_replay_sandbox_cli_defaults_and_output(
     captured = capsys.readouterr().out
 
     assert rc == 0
+    assert bootstrap_called["value"] is True
     assert captured_kwargs["plan_root"] == "reports/trader_plans"
     assert captured_kwargs["round1_replay_mode"] == "rebuild_all_with_current_incumbents"
     assert captured_kwargs["paper_trader_type"] == "trend"
@@ -69,6 +73,7 @@ def test_build_held_action_replay_sandbox_cli_defaults_and_output(
 def test_build_held_action_replay_sandbox_cli_can_enable_candidate_a(monkeypatch: pytest.MonkeyPatch) -> None:
     module = cast(Any, _load_module())
     captured_kwargs: dict[str, Any] = {}
+    monkeypatch.setattr(module, "_bootstrap_cli_services", lambda: None)
 
     monkeypatch.setattr(
         module,

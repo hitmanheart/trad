@@ -124,6 +124,9 @@ class _Host:
     def _execute_trading_account_reset(self, task: object, trace_id: str) -> bool:
         return True
 
+    def _execute_trading_account_cash_event(self, task: object, trace_id: str) -> bool:
+        return True
+
 
 def test_task_registry_builds_cognitive_task_handlers() -> None:
     registry = SchedulerTaskRegistry(host=_Host())
@@ -133,6 +136,7 @@ def test_task_registry_builds_cognitive_task_handlers() -> None:
         DataUpdateTaskType.MARKET_ENV_REGIME_SIMILARITY,
         DataUpdateTaskType.TRADING_PLAN_BRIEFING,
         DataUpdateTaskType.REVIEW_CASE_PACK,
+        DataUpdateTaskType.TRADING_ACCOUNT_CASH_EVENT,
     }
     for task_type in expected_task_types:
         assert task_type in handlers

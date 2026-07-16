@@ -10,7 +10,16 @@ from zservices.trading.trading_plan_generation_service import generate_trading_p
 
 def test_generate_trading_plan_for_date_no_candidates_writes_no_signals_plan(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import zservices.trading.trade_gate_service as trade_gate_service
+
+    monkeypatch.setattr(
+        trade_gate_service,
+        "_configured_trade_gate_factory",
+        trade_gate_service.TradeGateServiceFactory(),
+    )
+
     out_dir = tmp_path / "plans"
     generate_trading_plan_for_date(
         as_of_date="2025-01-01",

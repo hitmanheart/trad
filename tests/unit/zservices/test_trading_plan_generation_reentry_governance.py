@@ -350,6 +350,42 @@ def test_account_recovery_evidence_uses_shared_helper_and_preserves_rebound_payl
     assert sources[-1] == "account_config.risk_inputs"
 
 
+def test_account_recovery_evidence_uses_explicit_isolated_history_without_formal_fallback(tmp_path, monkeypatch) -> None:
+    from zservices.trading import trading_plan_generation_shared as shared
+
+    monkeypatch.chdir(tmp_path)
+    formal_history = tmp_path / "runtime_data" / "accounting" / "account_snapshot_history"
+    isolated_history = tmp_path / "research" / "account_snapshot_history"
+    _write_json(
+        formal_history / "2026-01-07_account_snapshot.json",
+        {"current_portfolio_value": 120.0, "positions": {"FORMAL.SZ": 100}},
+    )
+    _write_json(
+        isolated_history / "2026-01-06_account_snapshot.json",
+        {"current_portfolio_value": 76.0, "positions": {"RESEARCH.SZ": 100}},
+    )
+    _write_json(
+        isolated_history / "2026-01-07_account_snapshot.json",
+        {"current_portfolio_value": 79.0, "positions": {"RESEARCH.SZ": 100}},
+    )
+
+    out = shared.load_recent_account_recovery_evidence(
+        as_of_date="2026-01-08",
+        account_config={
+            "risk_inputs": {"current_portfolio_value": 80.0, "positions_symbol_count": 1},
+            "account_recovery_evidence_history_dir": str(isolated_history),
+        },
+        base_risk_hard_limits=_base_risk_capped(),
+    )
+
+    assert out["status"] == "success"
+    assert out["recent_low_portfolio_value"] == 76.0
+    sources = out["sources"]
+    assert isinstance(sources, list)
+    assert all("runtime_data/accounting" not in str(source).replace("\\", "/") for source in sources)
+    assert any("research/account_snapshot_history" in str(source).replace("\\", "/") for source in sources)
+
+
 def test_sector_reentry_evidence_uses_shared_helper_and_preserves_default_aggregation() -> None:
     from zservices.trading import trading_plan_generation_shared as shared
 

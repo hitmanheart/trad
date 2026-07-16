@@ -6,6 +6,7 @@ from zservices.training.rl_training_runtime_schedule import (
     build_repeat_candidate_report_from_training_result,
     build_repeat_search_reuse_diagnostics,
     build_repeat_search_signature,
+    build_repeat_selection_reuse_overrides_from_candidate_reports,
     merge_best_repeat_candidate_reports,
     resolve_canonical_repeat_result,
     resolve_training_repeat_selection_mode,
@@ -225,6 +226,30 @@ def test_build_continue_overrides_from_candidate_reports_requires_quality_and_ev
     )
 
     assert overrides == {}
+
+
+def test_build_repeat_selection_reuse_overrides_keeps_pool_but_never_model_weights() -> None:
+    overrides = build_repeat_selection_reuse_overrides_from_candidate_reports(
+        trader_reports={
+            "trend": {
+                "run_id": "rl_trend_repeat_1",
+                "artifact_id": "challenger_artifact_must_not_propagate",
+                "manifest_path": "/tmp/challenger.json",
+                "selection_artifact_path": "/tmp/fixed_selection.json",
+                "selection_reuse_run_id": "rl_selection_source",
+                "quality_gate_passed": False,
+                "evidence_gate_passed": False,
+            }
+        },
+        repeat_selection_mode="same_pool",
+    )
+
+    assert overrides["trend"]["selection_artifact_path"] == "/tmp/fixed_selection.json"
+    assert overrides["trend"]["selection_reuse_run_id"] == "rl_selection_source"
+    assert overrides["trend"]["selection_reuse_required"] is True
+    assert "force_continue_artifact_id" not in overrides["trend"]
+    assert "force_continue_manifest_path" not in overrides["trend"]
+    assert "force_continue_source" not in overrides["trend"]
 
 
 def test_build_repeat_search_reuse_diagnostics_flags_duplicate_signature() -> None:

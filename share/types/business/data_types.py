@@ -458,6 +458,7 @@ class DataUpdateTaskType(Enum):
     TRADING_PLAN_BRIEFING = "trading_plan_briefing"  # 认知层：每日结构化简报（facts-only）
     REVIEW_CASE_PACK = "review_case_pack"  # 认知层：统一复盘案卷（facts-only）
     TRADING_ACCOUNT_RESET = "trading_account_reset"  # 高危维护：纸面账户完整重置
+    TRADING_ACCOUNT_CASH_EVENT = "trading_account_cash_event"  # 人工出入金：由 scheduler 单写账户事件账本
 
     # ✅ 每日工作流业务任务（2025-10-20新增）
     STOCK_POOL_UPDATE = "stock_pool_update"  # 股票池更新

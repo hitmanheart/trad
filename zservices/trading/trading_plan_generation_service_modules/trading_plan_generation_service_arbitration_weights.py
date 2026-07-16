@@ -425,6 +425,14 @@ def _load_trader_weights_from_offline_eval(
             if str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
                 continue
             results = _dict_or_empty(replay_payload.get("results"))
+            backfill = _dict_or_empty(results.get("backfill"))
+            rolling_account = _dict_or_empty(backfill.get("rolling_research_account"))
+            required_execution_days = max(0, int(preferred_h) - 1)
+            if (
+                str(rolling_account.get("status") or "").strip().lower() != "ok"
+                or int(rolling_account.get("execution_day_count") or 0) < required_execution_days
+            ):
+                continue
             offline_replay = _dict_or_empty(results.get("offline_eval_replay"))
             items = offline_replay.get("items")
             if not isinstance(items, list):
@@ -442,6 +450,20 @@ def _load_trader_weights_from_offline_eval(
                 history_path = str(artifacts.get("history") or "").strip()
                 if not history_path or not Path(history_path).exists():
                     continue
+                offline_eval_payload = _safe_read_json_dict(Path(history_path))
+                offline_results = _dict_or_empty(
+                    offline_eval_payload.get("results") if isinstance(offline_eval_payload, dict) else None
+                )
+                if any(
+                    str(
+                        _dict_or_empty(_dict_or_empty(offline_results.get(f"{trader}__{preferred_h}")).get("candidate"))
+                        .get("replay_mode")
+                        or ""
+                    ).strip()
+                    != "formal_current_order_based_v1"
+                    for trader in trader_types
+                ):
+                    continue
                 return {
                     "status": "ok",
                     "primary_reason": str(primary_reason or ""),
@@ -450,7 +472,9 @@ def _load_trader_weights_from_offline_eval(
                     "offline_eval_report_path": str(Path(history_path).as_posix()),
                     "window_end": str(window_end),
                     "alignment_mode": str(alignment_mode),
-                    "account_snapshot_root": account_root,
+                    "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or account_root),
+                    "rolling_execution_day_count": int(rolling_account.get("execution_day_count") or 0),
+                    "replay_mode": "formal_current_order_based_v1",
                     "account_hint": "200kacct" if "200000" in account_root or "200kacct" in runtime_path.name else "",
                 }
         return None
@@ -599,22 +623,11 @@ def _load_trader_weights_from_offline_eval(
         if isinstance(gate, dict):
             status = str(gate.get("status") or "").strip().lower()
             return status or "missing_status"
-        if str(_evidence_source or "") != "research_current_incumbents_fair25d":
-            return "legacy_missing"
-        try:
-            expected = int(per.get("plan_days_expected") or 0)
-            present = int(per.get("plan_days_present") or 0)
-            coverage = float(per.get("plan_coverage_ratio") or 0.0)
-            missing_count = int(per.get("plan_missing_days_count") or 0)
-        except (TypeError, ValueError, OverflowError):
-            return "legacy_research_coverage_invalid"
-        if expected >= 25 and present >= 20 and coverage >= 0.999 and missing_count == 0:
-            return "legacy_research_coverage_ok"
-        return "legacy_research_coverage_insufficient"
+        return "missing_status"
 
     def _effective_25d_ok(per: object) -> bool:
         status = _effective_25d_status(per)
-        return status == "ok" or status == "legacy_research_coverage_ok"
+        return status == "ok"
 
     # MarketEnv suggestions are still recorded for explainability.
     # NOTE: applying any MarketEnv->weight bias must be evidence-driven and gated.

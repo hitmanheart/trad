@@ -75,6 +75,8 @@ class _SeatSymbolRuntimeView:
         self.risk_manager_runtime_state_status = "unknown"
         self.risk_manager_runtime_state_error: object | None = None
         self._seat_runtime_risk_meta: JsonDict = {}
+        self._seat_frozen_runtime_risk_meta_view: JsonDict | None = None
+        self._seat_frozen_runtime_risk_snapshot_applied = False
         self._seat_cached_open_values: object = None
         self._seat_cached_high_values: object = None
         self._seat_cached_low_values: object = None

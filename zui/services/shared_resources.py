@@ -7,14 +7,16 @@ from typing import Protocol, TypeVar, cast
 
 import streamlit as st
 
+from share.interfaces import ICatalogService, IConfigManager
+
 R = TypeVar("R")
 R_co = TypeVar("R_co", covariant=True)
 
 
 class _ContainerLike(Protocol):
-    def get(self, key: str) -> object: ...
+    def resolve(self, key: type[object] | str, name: str | None = None) -> object: ...
 
-    def try_resolve(self, key: object) -> object | None: ...
+    def try_resolve(self, key: type[object] | str, name: str | None = None) -> object | None: ...
 
 
 class _CacheDecorator(Protocol):
@@ -86,7 +88,7 @@ def get_unified_config_manager() -> object:
     container = _get_container()
     try:
         # 尝试从DI容器获取
-        return container.get("IConfigManager")
+        return container.resolve(IConfigManager)
     except (ValueError, KeyError):
         # 降级到直接导入
         from config.unified_config_v2 import _unified_config_manager
@@ -98,7 +100,7 @@ def get_unified_config_manager() -> object:
 def get_catalog_service() -> object:
     """Return a shared CatalogService instance via DI container."""
     container = _get_container()
-    return container.get("ICatalogService")
+    return container.resolve(ICatalogService)
 
 
 @cache_resource(show_spinner=False)
@@ -129,29 +131,19 @@ def get_catalog_display() -> object:
 @cache_resource(show_spinner=False)
 def get_service_orchestrator() -> object:
     """Return a shared ServiceOrchestrator instance via DI container."""
+    from zservices.governance.interfaces import IServiceOrchestrator
+
     container = _get_container()
-    try:
-        # 尝试从DI容器获取
-        return container.get("ISystemStatus")
-    except (ValueError, KeyError):
-        # 降级到直接创建
-        from zservices.governance.service_factory import resolve_service_factory
-        from zservices.governance.service_orchestrator import ServiceOrchestrator
-    return ServiceOrchestrator(service_factory=resolve_service_factory())
+    return container.resolve(IServiceOrchestrator)
 
 
 @cache_resource(show_spinner=False)
 def get_data_status_checker_service() -> object:
     """Return a shared DataStatusChecker instance via DI container."""
-    container = _get_container()
-    try:
-        # 尝试从DI容器获取
-        return container.get("IDataStatusChecker")
-    except (ValueError, KeyError):
-        # 降级到直接创建
-        from zservices.monitoring.data_status_checker import DataStatusChecker
+    from zservices.monitoring.data_status_checker import DataStatusChecker
 
-        return DataStatusChecker()
+    container = _get_container()
+    return container.resolve(DataStatusChecker)
 
 
 @cache_resource(show_spinner=False)

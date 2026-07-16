@@ -10,6 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol, cast
 
+from zservices.accounting.account_ledger import AccountLedger
+
 JsonDict = dict[str, object]
 
 
@@ -19,13 +21,6 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 class _CalendarServiceLike(Protocol):
     def get_trading_dates(self, *args: object, **kwargs: object) -> list[str]: ...
-
-
-def AccountLedger(*args: object, **kwargs: object) -> object:
-    from zservices.accounting.account_ledger import AccountLedger as _AccountLedger
-
-    factory = cast(Callable[..., object], _AccountLedger)
-    return factory(*args, **kwargs)
 
 
 def derive_policy_params(*args: object, **kwargs: object) -> object:

@@ -43,6 +43,76 @@
   - 容器边界：`scheduler_iofast` 负责 RL 长任务，`scheduler` 继续负责正式下载与常规写盘型调度。
   - 人话：以后 RL 正式长训 / 手工正式训练兼容长训默认都按 4 人一起跑理解，但不要把"快训练容器"和"正式下载容器"混用。
 
+### 3.1 训练期 TradingPolicy 配置快照
+
+- 训练环境使用 `TradingPolicy.stop_loss_policy` 时，必须在一个 RL run 启动后只读取一次正式策略配置，并将同一份内存快照传给 stage1、stage2 与训练内 eval 环境的全部止损调用路径，包括动作执行、状态构造和风险压力汇总。
+- `manifest.metadata.training_policy_config_snapshot` 必须留痕：配置来源、读取状态、`schema_version`、`policy_version`、规范化内容哈希及完整配置快照。这样历史模型可以说明训练时实际使用了哪套止损规则，而不是依赖后来被改写的配置文件。
+- 该快照只属于训练环境，不改变正式交易计划、formal-current replay、offline eval 或生产 TradingPolicy 的配置读取方式；这些正式消费者继续按各自运行时的正式配置执行，并由成对公平 compare 检验模型在当前正式规则下的实际能力。
+- 若配置文件缺失或读取失败，训练沿用 TradingPolicy 既有内置默认配置的 fail-safe 语义，并把降级原因和默认快照写入 manifest；不得静默清空或跳过止损判断。
+- 不允许为此新增持久化缓存目录、环境开关或第二条训练链。该措施的目标是消除同一训练中重复文件 I/O 和输入漂移，不改变 action、reward、observation、交易或风险规则语义。
+
+### 3.2 只读训练快照的本地数据缓存
+
+- `scheduler_iofast` 的统一行情快照必须保持只读；`LOCAL_UNIFIED_DATA_MANAGER_CACHE_ROOT` 仅把 UnifiedDataManager 的可重建缓存迁到容器可写临时目录。
+- 该变量未设置时，保持既有 `unified/_cache/unified_data_manager` 默认路径；设置时不得改变数据根、数据读取、特征、action、reward、交易或风控语义。
+- 缓存根必须进入数据管理器实例身份，避免同一进程在不同缓存根之间复用错误实例；缓存不落盘为模型或公平比较证据。
+
+### 3.3 单环境静态 observation 取行快路径
+
+- SeatPortfolioEnv 已为每个 symbol 构建内存市场状态矩阵时，训练期 observation 只允许直接读取同一矩阵对应行；不得在每个 environment step 重复复制 DataFrame、重跑技术扩展检查或重组特征名。
+- 快路径只在预计算矩阵存在且不启用旧 FundamentalAnalyzer 兼容输入时生效；其他情形必须回退既有通用 observation 构造，避免把基本面拼接或异常降级语义偷换成缓存语义。
+- 快路径的验收是与既有通用路径逐元素等价，并保持 observation 维度、action、reward、交易执行、风险规则、训练 seed、manifest/history/latest 与 formal compare 语义不变；它不新增配置、持久化缓存、环境开关或第二条训练链。
+
+### 3.4 单环境正式止损单步结果缓存
+
+- SeatPortfolioEnv 对同一 episode 内相同 `symbol + step + for_trade + avg_cost + current_price` 的正式止损结果只计算一次，供订单决策和 risk-pressure reward 共同读取；缓存必须在 `reset()` 与 serving live-state 注入时清空。
+- 缓存只复用 TradingPolicy 的确定性只读结果，不缓存跨 step、跨价格、跨成本、跨 episode 或跨策略配置的结果；不得落盘、不得新增开关、不得改变止损阈值、action、reward、订单、风控或正式消费者语义。
+- 验收必须证明：相同输入只调用一次正式止损计算；reset 后重新计算；risk-pressure 汇总、动作、订单、reward 和 observation 既有契约保持一致。
+
+### 3.5 学习阶段最小 step 信息
+
+- 单环境 PPO/A2C 学习阶段的非终局 `step()` 不得重复构造交易、执行摩擦、风险压力和持仓风格的完整诊断 `info`；Stable-Baselines 的 rollout 只消费 observation、reward、done 与超时语义，这些诊断不参与梯度、成交、reward 或 observation。
+- 学习环境非终局只返回空 `info`；终局保留 `episode_metrics`，保证训练汇总和早停读数完整。评估、formal-current compare、replay 和生产相关环境继续返回完整 `info`，以保留逐日轨迹、交易和风险诊断。
+- 这是学习构造器的固定职责，不暴露为用户配置、调度开关或第二条环境链；不得改变市场数据、action、订单、费用、止损、reward、seed、episode 边界或模型产物。
+- 验收必须证明：相同输入/seed/actions 下完整与学习最小模式的 observation、reward、done 和最终 `episode_metrics` 等价；评估路径的逐 step 完整 `info` 保持不变；正式 Docker 回归通过。
+
+### 3.6 单环境可交易性市场快照复用
+
+- SeatPortfolioEnv 对每个已激活 symbol 复用一行、仅在当前 `step` 内传给既有 `check_tradability_from_snapshot` 的市场快照 DataFrame；每次检查仍以当前行的日期、OHLCV 覆盖该对象，不复用上一个 step 的市场事实或可交易结论。
+- 该优化只消除训练环境反复创建一行 DataFrame 与索引的临时对象；停牌 / 涨跌停 SSOT loader、共享可交易性判断函数、日期对齐、订单可否成交、reward、observation 与 formal compare 语义不变，不新增开关、持久化缓存或第二条环境链。
+- 验收必须证明：复用前后的快照逐元素相同，跨 step 更新后不遗留旧日期或 OHLCV；原有涨跌停、停牌和训练环境回归测试均通过。真实长训仅在 manifest 的 `steps_per_sec` 上记录收益，不承诺微基准比例直接外推。
+
+### 3.7 formal 候选池日期绑定
+
+- formal schedule run 的 `as_of_date` 必须显式绑定 `runtime_data/candidate_history/<as_of_date>_candidate_symbols_by_trader.json` 这一 canonical 历史快照；不得把可变的 `runtime_data/candidate_symbols_by_trader.json` 当作 formal 默认输入。
+- 训练 runtime 的 formal pre-training guard 必须在启动特征加载、训练或生成候选产物前核对：输入快照的内嵌 `request.as_of_date` 必须等于训练 `as_of_date`。任一条件不满足必须 fail-closed，并说明缺失或错配事实；外层 dry-run、诊断和受父进程保护的 child 不另建重复硬门。
+- runtime 保留同一 formal 对齐校验作为纵深防御，防止直接调用训练内核或将来入口漏接 preflight；已有 post-training formal sidecar 日期校验继续保留，不得以此取代前置阻断。
+- 本约束只收紧 formal schedule；research / smoke 的显式实验输入与既有 latest fallback 语义不改变。复用 selection artifact 时仍以 artifact 已留痕的候选池身份为准，并在 formal compare 前要求其 `as_of_date` 同日。
+
+### 3.8 单环境可交易性结果缓存
+
+- SeatPortfolioEnv 在同一 episode 内，对完全相同的 `symbol + step + side + for_trade` 复用既有可交易性判断结果；缓存命中返回值副本，避免消费者修改缓存事实。
+- 缓存必须在 `reset()` 时清空，不得跨 episode、不同市场日期、不同方向或不同交易语义复用；它只复用已有正式可交易性 SSOT 的确定性只读结果，不得改变停牌、涨跌停、T+1、订单、reward、observation 或 formal compare 语义。
+- 不新增配置、开关、持久化目录或第二条训练链。验收必须证明固定 action / seed 下缓存前后的 observation、reward、done、成交与 episode 指标等价，并用真实 run 的 `steps_per_sec` 留痕收益。
+
+### 3.9 学习环境基础风险快照
+
+- 仅 `_build_learning_env` 构造的训练环境在启动学习前冻结一次基础风险参数、运行状态与派生风险元数据；同一 run 内后续 symbol view 直接复用该只读快照，不再重复调用 `RiskManager.get_trader_risk_params` 或重建相同元数据。
+- 该快照不包含价格、均价、持仓、日期、asset-specific risk、可交易性或 TradingPolicy 止损结论；这些仍按每一步既有路径计算。评估环境和 `rl_serving_runtime` 不触发冻结，继续使用既有动态读取语义。
+- 不新增用户配置、调度开关、持久化目录或第二环境实现。验收必须证明固定 seed / action 下学习环境冻结前后的 observation、reward、done、成交与 episode 指标等价；serving 构造不具备该快照；真实长训只以 manifest `steps_per_sec` 记录实际收益。
+
+### 3.10 学习环境 market-env 标签快照
+
+- 仅 `_build_learning_env` 构造的训练环境在启动学习前，从已加载且在本 run 内只读的训练行情 DataFrame 预计算每一行的离散 `market_env` 标签；后续风险信号和风险压力仍按当前 step、原有窗口偏移与边界裁剪读取对应标签，不再重复执行 DataFrame 行访问与概率比较。
+- 快照只包含由训练输入行静态推导的标签；不包含价格、均价、持仓、日期、止损结论、可交易性、订单或 reward。评估环境、formal-current replay 和 `rl_serving_runtime` 不触发该快照，继续保持既有运行时读取语义。
+- 不新增用户配置、调度开关、持久化目录或第二环境实现。验收必须证明固定 seed / action 下快照前后的 observation、reward、done、info 与 episode 指标逐元素等价；真实长训只以 manifest `steps_per_sec` 记录实际收益。
+
+### 3.11 学习环境可交易性事实快路径
+
+- 仅 `_build_learning_env` 构造的训练环境，可将已经由本 run 的只读 OHLCV 行确定的 `symbol / bar_date / open / high / low / close / volume` 作为单行事实对象传给正式 `check_tradability_from_snapshot`。该函数必须继续是停牌、成交日对齐、涨跌停与 `volume<=0` 判断的唯一业务规则；DataFrame 消费者继续使用既有接口并收敛到同一判断核心。
+- 该快路径只消除每个 step 为单个 symbol 重复构造和读取 pandas 单行 DataFrame 的临时对象；不得缓存跨 step、跨日期、跨方向或跨 episode 的可交易性结论。停牌 / 涨跌停快照仍按当前交易日读取，T+1、订单、reward、observation、风险信号与 formal compare 语义不变。
+- 不新增用户配置、调度开关、持久化目录或第二条可交易性主链。验收必须覆盖 DataFrame 与事实对象在正常、缺 bar、日期不对齐、停牌、无量、涨停买入和跌停卖出下的完全相同结果，并证明固定 seed / action 下训练环境的 observation、reward、done、info、成交与 episode 指标等价；只有真实 8 席位无写基准的 `steps_per_sec` 有可重复改善时才保留。
+
 ## 4）吸收范围
 
 - 本文已吸收并替代：
@@ -103,6 +173,7 @@
     - `stage1_timesteps=400000`
     - `stage2_timesteps=160000`
     - `formal_repeat_runs=2`
+    - formal repeat 的第 2 轮只允许复用第 1 轮已固定的候选池身份；不得加载第 1 轮 challenger 的模型权重。调度层只可传递 `selection_artifact_path / selection_reuse_run_id`，不得写入 `force_continue_*`。两个 seed 必须从同一个训练开始时已登记的 incumbent 起步，且不得彼此串接。
   - 人话：
     - 这是正式 schedule 参数基线，不再是每周自动给冠军续训/重训的固定任务；需要训练时必须明确启动，且不能和诊断入口混用。
 

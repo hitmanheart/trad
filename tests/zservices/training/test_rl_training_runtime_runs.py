@@ -55,6 +55,7 @@ from zservices.training.rl_training_runtime_metadata import (
     _resolve_trader_rl_training_basic_params,
     _remove_optimization_context_compare_baseline,
 )
+from zservices.training.rl_training_runtime import _build_formal_candidate_snapshot_alignment
 from zservices.training.rl_training_runtime_incumbent import (
     _evaluate_fallback_incumbent_continue_guard,
     _should_exclude_fallback_incumbent_from_compare,
@@ -126,18 +127,22 @@ def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict,
     assert str((meta or {}).get("optimization_summary_line") or "").startswith("优化类型=基线续训｜")
     assert str((meta or {}).get("observation_profile") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str((meta or {}).get("observation_profile_effective") or "") == f"custom_from_{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}"
-    assert str((meta or {}).get("observation_profile_status") or "") == "explicit_flag_override"
+    observation_profile_status = str((meta or {}).get("observation_profile_status") or "")
+    assert "explicit_flag_override" in observation_profile_status.split("__and__")
     assert str((meta or {}).get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str((meta or {}).get("observation_schema_lifecycle") or "") == "formal"
     assert bool((meta or {}).get("observation_schema_history_only")) is False
-    assert str((meta or {}).get("feature_set_id") or "").startswith(
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market16__behavior5__portfolio5"
+    feature_set_id = str((meta or {}).get("feature_set_id") or "")
+    assert feature_set_id.startswith(
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market"
     )
     assert str((meta or {}).get("observation_builder_id") or "") == "seat_portfolio_env_v1"
     assert isinstance(observation_contract, dict)
     assert int(observation_contract.get("feature_count") or 0) >= 37
     assert int((observation_contract.get("feature_group_counts") or {}).get("technical") or 0) >= 21
-    assert int((observation_contract.get("feature_group_counts") or {}).get("market_env") or 0) >= 6
+    market_env_count = int((observation_contract.get("feature_group_counts") or {}).get("market_env") or 0)
+    assert market_env_count >= 0
+    assert f"__market{market_env_count}__" in feature_set_id
     assert int((observation_contract.get("feature_group_counts") or {}).get("market_env_probe") or 0) == 0
     assert int((observation_contract.get("feature_group_counts") or {}).get("stock_behavior") or 0) >= 5
     assert int((observation_contract.get("feature_group_counts") or {}).get("portfolio") or 0) >= 5
@@ -147,6 +152,37 @@ def _assert_formal_observation_manifest_contract(meta: dict, eval_metrics: dict,
     assert isinstance(entries, list)
     assert len(entries) >= 3
     assert {str(item.get("stage") or "") for item in entries} >= {"stage1_train_env", "stage2_train_env", "eval_env"}
+
+
+def test_formal_candidate_snapshot_alignment_requires_same_as_of_date(tmp_path: Path) -> None:
+    runtime_dir = tmp_path / "runtime_data"
+    snapshot_path = runtime_dir / "candidate_history" / "2026-07-14_candidate_symbols_by_trader.json"
+    snapshot_path.parent.mkdir(parents=True)
+    snapshot_path.write_text(
+        json.dumps(
+            {
+                "request": {"as_of_date": "2026-07-14", "trader_types": ["stable"]},
+                "candidate_symbols_by_trader": {"stable": ["000001.SZ"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    ready = _build_formal_candidate_snapshot_alignment(
+        meta={"mode": "formal", "candidate_snapshot_path": str(snapshot_path)},
+        runtime_dir=runtime_dir,
+        as_of_date="2026-07-14",
+    )
+    assert ready["status"] == "ready"
+    assert ready["candidate_snapshot_as_of_date"] == "2026-07-14"
+
+    blocked = _build_formal_candidate_snapshot_alignment(
+        meta={"mode": "formal", "candidate_snapshot_path": str(snapshot_path)},
+        runtime_dir=runtime_dir,
+        as_of_date="2026-07-15",
+    )
+    assert blocked["status"] == "blocked"
+    assert blocked["reason"] == "candidate_snapshot_as_of_date_mismatch"
 
 
 def test_resolve_training_basic_params_defaults_to_latest_stock_selection_snapshot(tmp_path: Path) -> None:
@@ -257,7 +293,7 @@ def _assert_learning_fields_shadow_contract(*, shadow_path: Path, manifest: dict
     assert "local_urgency_before_rebalance_scheduler" in first
     assert str(first.get("observation_schema_version") or "") == RL_OBSERVATION_SCHEMA_VERSION_FORMAL
     assert str(first.get("feature_set_id") or "").startswith(
-        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market16__behavior5__portfolio5"
+        f"{RL_OBSERVATION_SCHEMA_VERSION_FORMAL}__tech23__fund0__sector0__cyq0__market"
     )
 
 

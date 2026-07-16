@@ -1,12 +1,23 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Generator
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+from zservices.trading.calendar_service import clear_configured_calendar_service_for_tests
+
+
+@pytest.fixture(autouse=True)
+def _clear_calendar_facade_between_cases() -> Generator[None, None, None]:
+    """离线评估测试不继承其他测试留下的 calendar compatibility provider。"""
+    clear_configured_calendar_service_for_tests()
+    yield
+    clear_configured_calendar_service_for_tests()
 
 
 def _write_json(path: Path, obj: dict[str, Any]) -> None:
@@ -270,6 +281,86 @@ def test_trading_plan_offline_eval_writes_candidate_trajectory_only_when_report_
     assert len(payload["portfolio_history"]) == 2
     assert len(payload["trade_history"]) == 1
     assert len(payload["order_history"]) == 1
+
+
+def test_formal_current_production_aligned_candidate_replays_orders_not_signals(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from share.contracts.evaluation_contracts import EvaluationResult
+    from share.contracts.unified_evaluator_schema import PerformanceMetrics
+    from zservices.trading import trading_plan_offline_evaluation_service as svc
+
+    monkeypatch.setattr(svc, "get_calendar_service", lambda: (_ for _ in ()).throw(RuntimeError("no cal")))
+    monkeypatch.setattr(svc, "_filter_universe_for_calendar_alignment", lambda **kwargs: (kwargs["universe"], []))
+    captured: dict[str, object] = {}
+
+    def _fake_order_replay(**kwargs: object) -> dict[str, object]:
+        captured.update(kwargs)
+        return {
+            "status": "ok",
+            "portfolio_history": [
+                {"date": "2026-01-02", "portfolio_value": 200_000.0, "cash": 200_000.0, "positions": {}},
+                {"date": "2026-01-03", "portfolio_value": 200_000.0, "cash": 200_000.0, "positions": {}},
+            ],
+            "trade_history": [],
+            "order_history": [],
+            "daily_returns": [0.0],
+            "blocked_order_count": 0,
+            "blocked_orders": [],
+        }
+
+    def _fake_run_backtest_via_unified(*_a: object, config: Any, strategy_instance: Any, **_kw: object) -> EvaluationResult:
+        assert getattr(strategy_instance, "name", "") != "TradingPlanSignals"
+        return EvaluationResult(
+            evaluator_type=config.evaluator_type,
+            evaluation_mode=config.evaluation_mode,
+            symbol=str(config.symbol or ""),
+            start_date=str(config.start_date or ""),
+            end_date=str(config.end_date or ""),
+            success=True,
+            performance_metrics=PerformanceMetrics(total_return=0.0),
+            portfolio_history=[{"portfolio_value": 200_000.0}, {"portfolio_value": 200_000.0}],
+            trade_history=[],
+            metadata={"engine_facts": {"daily_returns": [0.0], "order_history": []}},
+        )
+
+    monkeypatch.setattr(svc, "_build_official_order_based_paper_replay", _fake_order_replay)
+    monkeypatch.setattr(svc, "_run_backtest_via_unified", _fake_run_backtest_via_unified)
+    plan_root = tmp_path / "production_aligned_generated_plans"
+    for day in ["2026-01-02", "2026-01-03"]:
+        _write_json(
+            plan_root / day / "trading_plan_stable.json",
+            {
+                "signals": [{"symbol": "000001.SZ", "target_position": 1.0}],
+                "trading_plan": {"orders": []},
+            },
+        )
+
+    trajectory_dir = tmp_path / "formal_reference_eval" / "trajectories" / "challenger"
+    report = svc.generate_trading_plan_offline_evaluation_report(
+        plan_root=str(plan_root),
+        trader_types=["stable"],
+        horizons=[2],
+        index_symbol=None,
+        write=True,
+        write_last=False,
+        write_history=False,
+        cleanup_history=False,
+        evidence_mode="production_aligned_replay",
+        alignment_mode="formal-current",
+        trajectory_output_dir=str(trajectory_dir),
+    )
+
+    candidate = _require_json_path(report["results"], "stable__2", "candidate")
+    assert candidate["replay_mode"] == "formal_current_order_based_v1"
+    assert _require_json_dict(candidate["raw"])["daily_returns"] == [0.0]
+    execution_meta = _require_json_dict(captured["execution_meta_by_date"])
+    assert _require_json_dict(execution_meta["2026-01-03"])["orders"] == []
+    assert _require_json_dict(execution_meta["2026-01-03"])["plan_day"] == "2026-01-02"
+    trajectory_path = Path(str(_require_json_path(candidate, "trajectory_artifact")["path"]))
+    trajectory = _require_json_dict(json.loads(trajectory_path.read_text(encoding="utf-8")))
+    assert trajectory["replay_mode"] == "formal_current_order_based_v1"
 
 
 def test_trading_plan_offline_eval_disables_equal_weight_by_default(

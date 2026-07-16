@@ -6,12 +6,22 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+from zinfra.di.container import Container
+from zinfra.web_performance.di_lifecycle import (
+    clear_configured_web_performance_container_for_tests,
+    configure_web_performance_container,
+)
 from zui.components.data_management.data_operations import DataOperationsComponent
 from zui.components.data_management.data_overview import DataOverviewComponent
 
 
 def test_data_operations_component_no_longer_renders_fake_action_tabs() -> None:
-    component = DataOperationsComponent()
+    container = Container()
+    configure_web_performance_container(lambda: container)
+    try:
+        component = DataOperationsComponent()
+    finally:
+        clear_configured_web_performance_container_for_tests()
 
     with (
         patch("zui.components.data_management.data_operations.st.subheader"),
@@ -26,7 +36,12 @@ def test_data_operations_component_no_longer_renders_fake_action_tabs() -> None:
 
 
 def test_data_overview_component_hides_unimplemented_refresh_buttons() -> None:
-    component = DataOverviewComponent()
+    container = Container()
+    configure_web_performance_container(lambda: container)
+    try:
+        component = DataOverviewComponent()
+    finally:
+        clear_configured_web_performance_container_for_tests()
 
     button_labels: list[str] = []
 

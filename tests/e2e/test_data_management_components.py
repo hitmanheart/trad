@@ -11,6 +11,11 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from share.contracts.ui_components import RenderContext
+from bootstrap_app_services import register_di_lifecycle_services
+from zinfra.di.container import Container
+from zinfra.web_performance.di_lifecycle import (
+    clear_configured_web_performance_container_for_tests,
+)
 from zui.components.data_management.data_operations import DataOperationsComponent
 from zui.components.data_management.data_overview import DataOverviewComponent
 from zui.components.data_management.data_statistics import DataStatisticsComponent
@@ -22,6 +27,16 @@ def _set_seed(seed: int) -> None:
     import numpy as np
 
     np.random.seed(seed)  # noqa: NPY002
+
+
+@pytest.fixture(autouse=True)
+def configure_component_composition_root() -> object:
+    """Provide the production composition root required by component construction."""
+    register_di_lifecycle_services(Container())
+    try:
+        yield
+    finally:
+        clear_configured_web_performance_container_for_tests()
 
 
 class TestDataManagementComponentsE2E:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Mapping
+from typing import cast
 from unittest.mock import Mock
 
 import pandas as pd
@@ -133,7 +134,7 @@ def test_add_technical_indicators_keeps_empty_data_fast_path() -> None:
 
 
 def test_add_technical_indicators_uses_explicit_calculator() -> None:
-    harness = _IndicatorHarness(_FakeIndicatorCalculator())
+    harness = _IndicatorHarness(cast(IIndicatorCalculator, _FakeIndicatorCalculator()))
     data = pd.DataFrame({"close": [1.0, 2.0]})
 
     out = harness.add_technical_indicators(data)

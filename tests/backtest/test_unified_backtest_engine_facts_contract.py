@@ -15,11 +15,15 @@ from dataclasses import dataclass
 from datetime import datetime
 
 import pandas as pd
+import pytest
 
 from backtest.engine.real_daily_backtest import RealDailyBacktestEngine
+from bootstrap_app_services import register_di_lifecycle_services
 from share.contracts.evaluation_contracts import EvaluationConfig, EvaluationRequest, EvaluationResponse
 from share.contracts.evaluation_enums import EvaluationMode, EvaluatorType
 from strategies.ai_traders.unified_training_evaluator import UnifiedTrainingEvaluator
+from zinfra.di.container import Container
+from zservices.trading.calendar_service import clear_configured_calendar_service_for_tests
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,16 @@ def _make_market_data() -> pd.DataFrame:
             "volume": [1000, 1100, 1200],
         }
     )
+
+
+@pytest.fixture(autouse=True)
+def configure_backtest_composition_root() -> object:
+    """Supply the DI-owned trading calendar required by the evaluator."""
+    register_di_lifecycle_services(Container())
+    try:
+        yield
+    finally:
+        clear_configured_calendar_service_for_tests()
 
 
 def test_unified_backtest_engine_facts_min_keys_present() -> None:

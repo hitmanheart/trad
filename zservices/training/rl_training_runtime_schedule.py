@@ -601,6 +601,41 @@ def build_continue_overrides_from_candidate_reports(
     return overrides
 
 
+def build_repeat_selection_reuse_overrides_from_candidate_reports(
+    *,
+    trader_reports: Mapping[str, Mapping[str, object]],
+    repeat_selection_mode: str | None = None,
+) -> dict[str, JsonDict]:
+    """Return only the immutable selection identity needed by a paired repeat.
+
+    A formal repeat validates seed stability.  It may reuse the first run's
+    selection artifact, but must never inherit that run's challenger weights.
+    Selection availability is intentionally independent of quality/promotion
+    gates: a poor candidate is still a valid fixed pool for the paired run.
+    """
+    if normalize_repeat_selection_mode(repeat_selection_mode) != "same_pool":
+        return {}
+
+    overrides: dict[str, JsonDict] = {}
+    for trader, node in trader_reports.items():
+        if not isinstance(node, Mapping):
+            continue
+        selection_artifact_path = str(node.get("selection_artifact_path") or "").strip()
+        selection_reuse_run_id = str(node.get("selection_reuse_run_id") or "").strip()
+        if not selection_artifact_path and not selection_reuse_run_id:
+            continue
+        override: JsonDict = {
+            "repeat_selection_mode": "same_pool",
+            "selection_reuse_required": True,
+        }
+        if selection_artifact_path:
+            override["selection_artifact_path"] = selection_artifact_path
+        if selection_reuse_run_id:
+            override["selection_reuse_run_id"] = selection_reuse_run_id
+        overrides[str(trader)] = override
+    return overrides
+
+
 def build_repeat_search_signature(
     *,
     repeat_seed: int,

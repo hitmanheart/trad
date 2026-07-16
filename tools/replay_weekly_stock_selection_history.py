@@ -109,7 +109,12 @@ def main() -> int:
         return 0
 
     # --- Snapshot replay (offline) ---
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.service_bootstrap import bootstrap_services
+    from zservices.data.unified_symbol_service import get_unified_symbol_service
     from zservices.trading.team_gate_long_window_compare_service import _replay_stock_selection_history_for_days
+
+    bootstrap_services(get_container())
 
     res: dict[str, Any] = _replay_stock_selection_history_for_days(
         trading_days=list(picked),
@@ -117,6 +122,7 @@ def main() -> int:
         snapshot_out_dir=Path("runtime_data") / "stock_selection_history",
         overwrite=bool(args.overwrite),
         progress_path=None,
+        symbol_service_provider=get_unified_symbol_service,
     )
     ok = bool(res.get("success", False))
     failed = int(res.get("failed_days") or 0)

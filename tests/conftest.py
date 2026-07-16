@@ -293,6 +293,8 @@ def isolated_test_environment(request: pytest.FixtureRequest) -> Iterator[object
     state_manager = get_test_state_manager()
 
     with state_manager.isolate_test_environment(test_name) as context:
+        from bootstrap_app_services import register_di_lifecycle_services
+        from zinfra.di.container import Container
         from zinfra.persistence.unified_data_manager_factory import (
             UnifiedDataManagerFactory,
             clear_configured_unified_data_manager_factory_for_tests,
@@ -301,6 +303,7 @@ def isolated_test_environment(request: pytest.FixtureRequest) -> Iterator[object
 
         # Tests are a separate composition root: production must still fail fast
         # when its provider has not been configured by bootstrap_app_services.
+        register_di_lifecycle_services(Container())
         factory = UnifiedDataManagerFactory()
         configure_unified_data_manager_factory(lambda: factory)
         try:

@@ -9,6 +9,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from zservices.data.data_baseline_service import clear_configured_data_baseline_service_for_tests
 from zservices.data.gap_analysis_service import GapAnalysisService
 
 
@@ -28,8 +29,12 @@ class TestCoverageFieldConsistency:
 
     def setup_method(self) -> None:
         """Setup test environment"""
+        clear_configured_data_baseline_service_for_tests()
         self.service = GapAnalysisService()
         self.service.logger = Mock()
+
+    def teardown_method(self) -> None:
+        clear_configured_data_baseline_service_for_tests()
 
     def test_field_format_consistency(self) -> None:
         """Test field format consistency: converted format should be correctly processed by parsing function"""

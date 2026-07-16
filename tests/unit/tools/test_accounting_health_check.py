@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/tools/test_accounting_health_check.py
 文件名：test_accounting_health_check.py
-文件职责：验证 accounting health check 对 formal seat 持续负现金的显式诊断规则。
+文件职责：验证 accounting health check 对事件账本与 formal seat 的显式诊断规则。
 """
 
 from __future__ import annotations
@@ -97,3 +97,29 @@ def test_build_accounting_health_report_warns_when_formal_seat_cash_is_negative_
     assert report["summary"]["formal_seat_negative_cash_count"] == 1
     assert report["summary"]["formal_seat_persistently_negative_cash_count"] == 0
     assert report["formal_seat_negative_cash_streaks"] == {"stable": 1}
+
+
+def test_build_accounting_health_report_fails_on_missing_or_duplicate_event_id(tmp_path: Path) -> None:
+    accounting_dir = tmp_path / "runtime_data" / "accounting"
+    _write_json(accounting_dir / "account_snapshot_last.json", _base_snapshot(as_of_date="2026-06-26", stable_cash=100.0))
+    _write_json(accounting_dir / "seat_ledger_last.json", _base_seat_ledger("2026-06-26"))
+    _write_json(accounting_dir / "account_epoch.json", {})
+    (accounting_dir / "account_events.jsonl").write_text(
+        "\n".join(
+            [
+                json.dumps({"event_id": "duplicate", "event_time": "2026-06-26T09:00:00", "type": "deposit", "payload": {"amount": 100.0}}),
+                json.dumps({"event_id": "duplicate", "event_time": "2026-06-26T09:01:00", "type": "deposit", "payload": {"amount": 100.0}}),
+                json.dumps({"event_time": "2026-06-26T09:02:00", "type": "deposit", "payload": {"amount": 100.0}}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    report = build_accounting_health_report(tmp_path)
+
+    assert report["status"] == "fail"
+    assert "account_events_event_id_duplicate" in report["failures"]
+    assert "account_events_event_id_missing" in report["failures"]
+    assert report["summary"]["duplicate_event_id_count"] == 1
+    assert report["summary"]["missing_event_id_count"] == 1

@@ -28,7 +28,7 @@ SymbolEnvGetter = Callable[[str], _SymbolEnvLike]
 StepDateGetter = Callable[..., pd.Timestamp | None]
 SuspendSnapshotLoader = Callable[[str], set[str] | None]
 StkLimitSnapshotLoader = Callable[[str], dict[str, dict[str, float]] | None]
-MarketSnapshotBuilder = Callable[..., pd.DataFrame]
+MarketSnapshotBuilder = Callable[..., pd.DataFrame | Mapping[str, object]]
 TradabilityBundleGetter = Callable[..., Mapping[str, object]]
 TradabilitySnapshotChecker = Callable[..., object]
 
@@ -37,7 +37,7 @@ def _dict_or_empty(value: object) -> JsonDict:
     return dict(value) if isinstance(value, Mapping) else {}
 
 
-def build_tradability_market_snapshot(
+def _build_tradability_market_facts(
     *,
     symbol: str,
     current_step: int,
@@ -46,12 +46,12 @@ def build_tradability_market_snapshot(
     get_or_create_symbol_env_fn: SymbolEnvGetter,
     get_step_date_fn: StepDateGetter,
     diagnostic_exceptions: tuple[type[BaseException], ...],
-) -> pd.DataFrame:
+ ) -> JsonDict:
     sym = str(symbol)
     env = get_or_create_symbol_env_fn(sym)
     data = getattr(env, "data", None)
     if data is None or len(getattr(data, "index", [])) <= 0:
-        return pd.DataFrame()
+        return {}
     offset = int(window_size) if bool(for_trade) else int(window_size) - 1
     idx = max(0, min(int(current_step) + int(offset), int(len(data.index)) - 1))
     bar_date = get_step_date_fn(env=env, current_step=int(current_step), for_trade=bool(for_trade))
@@ -69,7 +69,7 @@ def build_tradability_market_snapshot(
             and isinstance(volume_values, np.ndarray)
             and int(idx) < int(len(close_values))
         ):
-            payload = {
+            return {
                 "symbol": sym,
                 "bar_date": pd.Timestamp(bar_date).strftime("%Y%m%d") if bar_date is not None else "",
                 "open": float(open_values[int(idx)] or 0.0),
@@ -78,14 +78,13 @@ def build_tradability_market_snapshot(
                 "close": float(close_values[int(idx)] or 0.0),
                 "volume": float(volume_values[int(idx)] or 0.0),
             }
-            return pd.DataFrame([payload]).set_index("symbol")
     except diagnostic_exceptions:
         pass
     try:
         row = data.iloc[idx]
     except diagnostic_exceptions:
-        return pd.DataFrame()
-    payload = {
+        return {}
+    return {
         "symbol": sym,
         "bar_date": pd.Timestamp(bar_date).strftime("%Y%m%d") if bar_date is not None else "",
         "open": float(row.get("open", 0.0) or 0.0),
@@ -94,7 +93,67 @@ def build_tradability_market_snapshot(
         "close": float(row.get("close", 0.0) or 0.0),
         "volume": float(row.get("volume", 0.0) or 0.0),
     }
-    return pd.DataFrame([payload]).set_index("symbol")
+
+
+def build_tradability_market_facts(
+    *,
+    symbol: str,
+    current_step: int,
+    for_trade: bool,
+    window_size: int,
+    get_or_create_symbol_env_fn: SymbolEnvGetter,
+    get_step_date_fn: StepDateGetter,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+) -> JsonDict:
+    """Build one canonical tradability fact row without a pandas allocation."""
+    return _build_tradability_market_facts(
+        symbol=symbol,
+        current_step=current_step,
+        for_trade=for_trade,
+        window_size=window_size,
+        get_or_create_symbol_env_fn=get_or_create_symbol_env_fn,
+        get_step_date_fn=get_step_date_fn,
+        diagnostic_exceptions=diagnostic_exceptions,
+    )
+
+
+def build_tradability_market_snapshot(
+    *,
+    symbol: str,
+    current_step: int,
+    for_trade: bool,
+    window_size: int,
+    get_or_create_symbol_env_fn: SymbolEnvGetter,
+    get_step_date_fn: StepDateGetter,
+    diagnostic_exceptions: tuple[type[BaseException], ...],
+    market_snapshot_cache: dict[str, pd.DataFrame] | None = None,
+) -> pd.DataFrame:
+    """Build the legacy single-row DataFrame view from the canonical fact row."""
+    sym = str(symbol)
+    payload = build_tradability_market_facts(
+        symbol=sym,
+        current_step=current_step,
+        for_trade=for_trade,
+        window_size=window_size,
+        get_or_create_symbol_env_fn=get_or_create_symbol_env_fn,
+        get_step_date_fn=get_step_date_fn,
+        diagnostic_exceptions=diagnostic_exceptions,
+    )
+    if not payload:
+        return pd.DataFrame()
+    columns = ("bar_date", "open", "high", "low", "close", "volume")
+    if market_snapshot_cache is not None:
+        cached = market_snapshot_cache.get(sym)
+        if cached is None:
+            cached = pd.DataFrame(
+                {column: [0.0 if column != "bar_date" else ""] for column in columns},
+                index=pd.Index([sym], name="symbol"),
+            )
+            market_snapshot_cache[sym] = cached
+        for column in columns:
+            cached.at[sym, column] = payload.get(column, "" if column == "bar_date" else 0.0)
+        return cached
+    return pd.DataFrame([{column: payload.get(column, "" if column == "bar_date" else 0.0) for column in columns}], index=pd.Index([sym], name="symbol"))
 
 
 def get_tradability_snapshot_bundle(

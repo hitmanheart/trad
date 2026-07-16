@@ -342,6 +342,22 @@ def _load_policy_config() -> tuple[JsonDict, JsonDict]:
     except TRADING_POLICY_READONLY_EXCEPTIONS as exc:
         diag["reason"] = f"load_error:{exc}"
         return _default_policy_config(), diag
+
+
+def load_policy_config_snapshot() -> tuple[JsonDict, JsonDict]:
+    """Return the policy SSOT and read-only provenance without deriving trading limits."""
+    config, load_diag = _load_policy_config()
+    source = (
+        str(SSOT_POLICY_CONFIG_PATH).replace("\\", "/")
+        if load_diag.get("status") == "success"
+        else "built_in_baseline_defaults"
+    )
+    return dict(config), {
+        "source": source,
+        "load_diag": dict(load_diag),
+    }
+
+
 def _infer_risk_level_from_market_regime(
     market_regime_evidence: Mapping[str, object] | None,
 ) -> tuple[str | None, str | None, JsonDict]:
@@ -1258,10 +1274,15 @@ def evaluate_stop_loss_signal(
         if effective_plan_context != "team":
             out["reason"] = "unsupported_plan_context_formal_boundary"
             return out
-        _params, _params_diag, raw_cfg = derive_policy_params(
-            market_env_evidence={"environment": str(market_env or "unknown")},
-            policy_config_override=dict(policy_config_override) if policy_config_override is not None else None,
-        )
+        # RL supplies an immutable per-run policy snapshot. Stop-loss evaluation only
+        # consumes that raw configuration, not the derived portfolio policy diagnostics.
+        if isinstance(policy_config_override, Mapping) and policy_config_override:
+            raw_cfg = _safe_dict(policy_config_override)
+        else:
+            _params, _params_diag, raw_cfg = derive_policy_params(
+                market_env_evidence={"environment": str(market_env or "unknown")},
+                policy_config_override=None,
+            )
         sl_raw = raw_cfg.get("stop_loss_policy") if isinstance(raw_cfg, dict) else None
         if not isinstance(sl_raw, dict) or not bool(sl_raw.get("enabled", False)):
             out["reason"] = "disabled"

@@ -114,9 +114,14 @@ def test_unified_backtest_uses_real_daily_engine_by_default() -> None:
 
     ue = UnifiedTrainingEvaluator()
     health = ue.health_check()
-    assert health["components"]["backtest"] is True
+    assert isinstance(health, dict)
+    components = health.get("components")
+    assert isinstance(components, dict)
+    assert components.get("backtest") is True
 
     response = ue.evaluate(request)
     assert isinstance(response, EvaluationResponse)
     assert response.is_success(), f"unified backtest failed: {response.result.error_message}"
-    assert response.result.metadata["engine"] == "real_daily_backtest"
+    metadata = response.result.metadata
+    assert isinstance(metadata, dict)
+    assert metadata.get("engine") == "real_daily_backtest"

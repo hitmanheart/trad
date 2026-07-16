@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from datetime import date, datetime
-from typing import SupportsFloat, SupportsIndex
 
 import numpy as np
 import pandas as pd
@@ -28,9 +27,12 @@ def _dict_or_empty(value: object) -> JsonDict:
 
 def _float_or_zero(value: object) -> float:
     raw = value or 0.0
-    if isinstance(raw, str | SupportsFloat | SupportsIndex):
+    try:
         return float(raw)
-    raise TypeError(f"expected numeric state view value, got {type(value).__name__}")
+    except (TypeError, ValueError, OverflowError) as exc:
+        if isinstance(raw, (str, bytes, bytearray)):
+            raise
+        raise TypeError(f"expected numeric state view value, got {type(value).__name__}") from exc
 
 
 def _timestamp_or_none(value: object) -> pd.Timestamp | None:

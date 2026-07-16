@@ -2185,6 +2185,13 @@ def _evaluate_registry_write_gate(
     formal_reference_status = str(formal_reference_eval.get("status") or "").strip().lower()
     formal_reference_source = str(formal_reference_eval.get("evidence_source") or "").strip().lower()
     paired_incumbent = _as_dict(formal_reference_eval.get("incumbent_compare_candidate"))
+    paired_incumbent_summary = _as_dict(paired_incumbent.get("summary"))
+    challenger_effective_evidence_status = str(
+        challenger_summary.get("effective_25d_evidence_status") or "missing"
+    ).strip().lower()
+    incumbent_effective_evidence_status = str(
+        paired_incumbent_summary.get("effective_25d_evidence_status") or "missing"
+    ).strip().lower()
     periodic_scratch_challenger = training_release_lane == _PERIODIC_SCRATCH_CHALLENGER_LANE
     if training_release_lane == "research_only":
         return {
@@ -2212,6 +2219,20 @@ def _evaluate_registry_write_gate(
             "status": "blocked",
             "reason": "compare_summary_not_ready",
             "compare_summary_status": str(compare_status or "unknown"),
+            "training_release_lane": str(training_release_lane),
+            "request_purpose": str(request_purpose),
+            "diagnostic_only": bool(diagnostic_only),
+        }
+    if formal_reference_status == "executed" and (
+        challenger_effective_evidence_status != "ok" or incumbent_effective_evidence_status != "ok"
+    ):
+        return {
+            "allowed": False,
+            "status": "blocked",
+            "reason": "paired_formal_effective_25d_evidence_not_ok",
+            "compare_summary_status": str(compare_status or "unknown"),
+            "challenger_effective_25d_evidence_status": str(challenger_effective_evidence_status),
+            "incumbent_effective_25d_evidence_status": str(incumbent_effective_evidence_status),
             "training_release_lane": str(training_release_lane),
             "request_purpose": str(request_purpose),
             "diagnostic_only": bool(diagnostic_only),

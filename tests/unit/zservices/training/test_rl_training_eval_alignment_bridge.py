@@ -654,6 +654,7 @@ def test_execute_formal_reference_eval_sidecar_returns_compare_summary(
                     "window_end": "2026-06-22",
                     "horizon": 25,
                     "plan_coverage_ratio": 1.0,
+                    "effective_25d_evidence": {"status": "ok"},
                     "candidate": {
                         "metrics": {
                             "total_return": 0.12,
@@ -1326,6 +1327,7 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
                 "window_end": "2026-06-22",
                 "horizon": 25,
                 "plan_coverage_ratio": 1.0,
+                "effective_25d_evidence": {"status": "ok"},
                 "candidate": {
                     "metrics": {
                         "total_return": 0.12,
@@ -1368,6 +1370,43 @@ def test_build_formal_reference_compare_summary_reads_results_wrapped_payload() 
         summary["turnover_cost_ratio_source"]
         == "offline_eval.candidate.execution_diagnostics.cost.fees_total/final_value"
     )
+
+
+def test_formal_reference_compare_summary_fails_closed_when_effective_evidence_is_insufficient() -> None:
+    summary = _build_formal_reference_compare_summary(
+        offline_eval_payload={
+            "results": {
+                "trend__25": {
+                    "horizon": 25,
+                    "plan_coverage_ratio": 1.0,
+                    "effective_25d_evidence": {
+                        "status": "insufficient",
+                        "reason": "insufficient_effective_25d_evidence",
+                    },
+                    "candidate": {
+                        "metrics": {
+                            "success": False,
+                            "reason": "insufficient_effective_25d_evidence",
+                        },
+                    },
+                }
+            }
+        },
+        trader_type="trend",
+        artifact_id="candidate_artifact",
+        fairness_window_qualification={
+            "status": "ok",
+            "can_be_used_for_replace_decision": True,
+            "required_for_replace_decision": True,
+        },
+        replay_report={"results": {"effective_plan_root": "runtime_data/generated/demo/abc"}},
+        formal_reference_eval={"status": "executed"},
+    )
+
+    assert summary["status"] == "degraded"
+    assert summary["quality_gate_passed"] is False
+    assert summary["evidence_gate_passed"] is False
+    assert summary["effective_25d_evidence_status"] == "insufficient"
 
 
 def test_formal_current_compare_summary_can_drive_promote_decision() -> None:
@@ -1553,6 +1592,15 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
         "artifact_id": "challenger_artifact",
         "rolling_20d_profitability_after_fee_p50": 0.1036,
         "recent_profitability_after_fee": 0.1213,
+        "effective_25d_evidence_status": "ok",
+        "formal_reference_eval": {
+            "status": "executed",
+            "evidence_source": "research_paired_fair25d_fallback",
+            "incumbent_compare_candidate": {
+                "artifact_id": "incumbent_artifact",
+                "summary": {"effective_25d_evidence_status": "ok"},
+            },
+        },
     }
     promotion_decision = {
         "decision": "promote",
@@ -1581,6 +1629,29 @@ def test_registry_write_gate_allows_formal_current_fair_winner() -> None:
     assert str(gate.get("reason") or "") == "promotion_and_compare_summary_ready"
     assert str(gate.get("training_release_lane") or "") == "periodic_scratch_challenger"
     assert bool(gate.get("diagnostic_only")) is False
+
+
+def test_registry_write_gate_blocks_paired_formal_evidence_with_insufficient_incumbent() -> None:
+    gate = _evaluate_registry_write_gate(
+        promotion_decision={"promoted": True, "reason": "promote"},
+        challenger_summary={
+            "status": "ready",
+            "effective_25d_evidence_status": "ok",
+            "formal_reference_eval": {
+                "status": "executed",
+                "evidence_source": "research_paired_fair25d_fallback",
+                "incumbent_compare_candidate": {
+                    "artifact_id": "incumbent_artifact",
+                    "summary": {"effective_25d_evidence_status": "insufficient"},
+                },
+            },
+        },
+        runtime_metadata={},
+    )
+
+    assert bool(gate.get("allowed")) is False
+    assert str(gate.get("reason") or "") == "paired_formal_effective_25d_evidence_not_ok"
+    assert str(gate.get("incumbent_effective_25d_evidence_status") or "") == "insufficient"
 
 
 def test_registry_write_gate_blocks_diagnostic_only_even_when_promoted() -> None:

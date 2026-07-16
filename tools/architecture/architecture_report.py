@@ -424,6 +424,7 @@ def main() -> None:
 
     reporter = ArchitectureReporter(args.project_root, output_dir=args.output_dir)
 
+    report: dict[str, Any]
     if args.governance_only:
         report = {
             "timestamp": datetime.now().isoformat(),

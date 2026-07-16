@@ -12,6 +12,7 @@
 import os
 import re
 from datetime import datetime
+import logging
 from pathlib import Path
 from typing import Callable, NotRequired, SupportsFloat, SupportsIndex, TypedDict
 
@@ -117,7 +118,7 @@ class UnifiedDataDownloadCore(UnifiedManager):
         manager_name: str | None = None,
         config: object | None = None,
         config_manager: object | None = None,
-        logger: object | None = None,
+        logger: logging.Logger | None = None,
         logger_name: str | None = None,
         auto_initialize: bool = True,
         *,

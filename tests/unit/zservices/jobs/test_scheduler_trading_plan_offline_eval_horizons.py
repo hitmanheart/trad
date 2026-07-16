@@ -38,7 +38,10 @@ def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok")
     for trader in ["stable", "trend", "opportunistic", "explorer"]:
         results[f"{trader}__{int(horizon)}"] = {
             "effective_25d_evidence": {"status": str(effective_status)},
-            "candidate": {"metrics": {"success": True, "total_return": 0.01}},
+            "candidate": {
+                "metrics": {"success": True, "total_return": 0.01},
+                "replay_mode": "formal_current_order_based_v1",
+            },
         }
     return results
 

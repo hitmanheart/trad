@@ -7,6 +7,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+import pytest
 
 from zui.pages.trading_plan_page import (
     _build_explicit_sell_readout,
@@ -22,6 +25,15 @@ from zui.pages.trading_plan_page import (
     _build_team_trader_held_reasoning_comparison_summary_line,
     _build_team_trader_seat_state_action_evidence_rows,
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_stock_name_catalog(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Keep text-rule tests independent from the local stock-name catalog."""
+    monkeypatch.chdir(tmp_path)
 
 
 def _required_mapping_rows(value: object, key: str = "rows") -> list[Mapping[str, object]]:

@@ -684,7 +684,13 @@ def _build_formal_reference_compare_summary(
     window_end = str(result_payload.get("window_end") or offline_eval_payload.get("window_end") or "")
     plan_coverage_ratio = result_payload.get("plan_coverage_ratio")
     fairness = dict(fairness_window_qualification or {})
-    can_replace = bool(fairness.get("can_be_used_for_replace_decision"))
+    effective_evidence = _dict_value(result_payload, "effective_25d_evidence")
+    effective_evidence_status = str(effective_evidence.get("status") or "missing").strip().lower()
+    effective_evidence_ok = effective_evidence_status == "ok"
+    # Full plan-file coverage is necessary but not sufficient. The offline evaluator
+    # intentionally removes return metrics when the 25d signal evidence is weak;
+    # never turn that diagnostic placeholder into a zero-return promotion baseline.
+    can_replace = bool(fairness.get("can_be_used_for_replace_decision")) and effective_evidence_ok
     trade_count = candidate_metrics.get("trade_count")
     turnover_cost_ratio: float | None = None
     try:
@@ -711,6 +717,8 @@ def _build_formal_reference_compare_summary(
         "status": "ready" if can_replace else "degraded",
         "quality_gate_passed": bool(can_replace),
         "evidence_gate_passed": bool(can_replace),
+        "effective_25d_evidence_status": str(effective_evidence_status),
+        "effective_25d_evidence": dict(effective_evidence),
         "profitability_mean": (
             float(total_return) if isinstance(total_return, (int, float)) else 0.0
         ),

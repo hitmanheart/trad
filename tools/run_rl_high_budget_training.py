@@ -11,6 +11,8 @@ import sys
 
 from tools import run_rl_manual_compat_training as _impl
 
+main = _impl.main
+
 sys.modules[__name__] = _impl
 
 

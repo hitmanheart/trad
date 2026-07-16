@@ -20,6 +20,12 @@ from pathlib import Path
 
 from zinfra.utils.process_lock import try_acquire_process_lock
 from zservices.trading.calendar_service import get_calendar_service
+from zservices.trading.production_aligned_replay_account_timeline import (
+    append_prior_plan_fills_and_build_next_account_config,
+    build_account_config_from_rolling_snapshot,
+    inspect_static_research_seed_account_root,
+    prepare_rolling_research_account,
+)
 from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
 from zservices.trading.trading_plan_backfill_service import (
     DEFAULT_BACKFILL_TRADER_TYPES,
@@ -982,6 +988,7 @@ def _rebuild_all_plans_with_current_incumbents(
     trader_rl_serving_registry_path: str | None = None,
     offline_eval_report_override: Mapping[str, object] | None = None,
     offline_eval_horizon_override: int | None = None,
+    rolling_research_seed_account_root: Path | None = None,
 ) -> JsonDict:
     files_written = 0
     days_with_missing_snapshot = 0
@@ -992,6 +999,8 @@ def _rebuild_all_plans_with_current_incumbents(
     missing_files_by_trader: dict[str, int] = {str(trader): 0 for trader in trader_types}
     error_type_counts: dict[str, int] = {}
     error_samples: JsonRows = []
+    rolling_account: JsonDict = {}
+    rolling_execution_days: JsonRows = []
     replay_plan_generation_config = _build_replay_plan_generation_config(
         readonly_candidate_shadow_field=readonly_candidate_shadow_field,
         offline_eval_horizon_override=offline_eval_horizon_override,
@@ -1005,6 +1014,17 @@ def _rebuild_all_plans_with_current_incumbents(
     )
 
     total_days = int(len(trading_days))
+    rolling_account_root: Path | None = None
+    if rolling_research_seed_account_root is not None:
+        if not trading_days:
+            raise ValueError("rolling_research_account_requires_trading_days")
+        rolling_account_root = plan_root / "research_accounting"
+        rolling_account = prepare_rolling_research_account(
+            seed_account_root=rolling_research_seed_account_root,
+            output_root=rolling_account_root,
+            first_day=str(trading_days[0]),
+        )
+
     for index, trading_day in enumerate(trading_days, start=1):
         day = date.fromisoformat(str(trading_day))
         day_dir = plan_root / day.isoformat()
@@ -1043,10 +1063,30 @@ def _rebuild_all_plans_with_current_incumbents(
             continue
 
         try:
-            account_config = build_historical_account_config_for_replay_day(
-                as_of_date=day.isoformat(),
-                account_snapshot_root=account_snapshot_root,
-            )
+            account_config: JsonDict | None
+            if rolling_account_root is not None:
+                if index == 1:
+                    account_config = build_account_config_from_rolling_snapshot(
+                        account_root=rolling_account_root,
+                        as_of_date=day.isoformat(),
+                    )
+                else:
+                    prior_day = str(trading_days[index - 2])
+                    account_config, execution_summary = (
+                        append_prior_plan_fills_and_build_next_account_config(
+                            account_root=rolling_account_root,
+                            prior_plan_day_root=plan_root / prior_day,
+                            prior_snapshot_date=prior_day,
+                            execution_date=day.isoformat(),
+                            trader_types=trader_types,
+                        )
+                    )
+                    rolling_execution_days.append(dict(execution_summary))
+            else:
+                account_config = build_historical_account_config_for_replay_day(
+                    as_of_date=day.isoformat(),
+                    account_snapshot_root=account_snapshot_root,
+                )
             if not isinstance(account_config, dict):
                 days_with_missing_account_snapshot += 1
                 for trader_type in trader_types:
@@ -1141,6 +1181,13 @@ def _rebuild_all_plans_with_current_incumbents(
         ),
         "offline_eval_horizon_override": offline_eval_horizon_override,
         "offline_eval_seed": dict(offline_eval_seed),
+        "rolling_research_account": {
+            **dict(rolling_account),
+            "execution_days": list(rolling_execution_days),
+            "execution_day_count": int(len(rolling_execution_days)),
+        }
+        if rolling_account_root is not None
+        else {"status": "not_requested", "facts_only": True},
         "facts_only": True,
     }
 
@@ -1396,6 +1443,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         _write_report_artifacts(report=out, request=request)
         return out
 
+    rolling_research_seed_account_root: Path | None = None
     if replay_mode == "rebuild_all_with_current_incumbents" and alignment_mode == "formal-current":
         account_snapshot_root_raw = str(request.account_snapshot_root or "").strip()
         if not account_snapshot_root_raw:
@@ -1410,6 +1458,12 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             }
             _write_report_artifacts(report=out, request=request)
             return out
+        account_snapshot_guard = inspect_static_research_seed_account_root(
+            account_root=Path(account_snapshot_root_raw)
+        )
+        results_payload["account_snapshot_temporal_integrity_guard"] = account_snapshot_guard
+        if str(account_snapshot_guard.get("status") or "").strip().lower() == "requires_rolling_reconstruction":
+            rolling_research_seed_account_root = Path(account_snapshot_root_raw)
         current_incumbents_snapshot = (
             dict(current_incumbents_snapshot_override)
             if isinstance(current_incumbents_snapshot_override, dict)
@@ -1568,6 +1622,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         else None
                     ),
                     offline_eval_horizon_override=request.offline_eval_horizon_override,
+                    rolling_research_seed_account_root=rolling_research_seed_account_root,
                 )
         else:
             backfill_summary = _summarize_backfill_result(
@@ -1695,6 +1750,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                         write_history=bool(request.write_history),
                         cleanup_history=bool(request.cleanup_history),
                         evidence_mode="production_aligned_replay",
+                        alignment_mode=str(alignment_mode),
                         trajectory_output_dir=trajectory_output_dir or None,
                     )
                     replay_items.append(

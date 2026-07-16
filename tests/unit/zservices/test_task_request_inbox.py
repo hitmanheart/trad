@@ -1020,6 +1020,116 @@ def test_task_request_inbox_trading_account_reset_creates_emergency_task(
     assert receipt.get("created_task_ids") == ["task_1"]
 
 
+def test_task_request_inbox_manual_cash_event_creates_high_priority_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    request_id = "req_cash_event_unit"
+    req = submit_task_request(
+        request_type="trading_account_cash_event",
+        payload={
+            "event_type": "deposit",
+            "amount": 1234.5,
+            "event_time": "2026-07-15T00:00:00+08:00",
+            "timezone": "Asia/Shanghai",
+            "submission_nonce": request_id,
+        },
+        source="ui:trading_plan",
+        request_id=request_id,
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=600,
+    )
+
+    assert summary["accepted"] == 1
+    task_type, priority, metadata = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.TRADING_ACCOUNT_CASH_EVENT
+    assert priority == TaskPriority.HIGH
+    assert metadata["request_id"] == request_id
+    assert metadata["event_type"] == "deposit"
+    assert metadata["amount"] == 1234.5
+    receipt = try_read_task_request_receipt(request_id=str(req.get("request_id") or ""), paths=paths)
+    assert isinstance(receipt, dict)
+    assert receipt.get("status") == "accepted"
+    resolved = receipt.get("resolved")
+    assert isinstance(resolved, dict)
+    assert resolved.get("event_id") == f"manual_cash:{request_id}"
+
+
+def test_task_request_inbox_manual_cash_event_rejects_wrong_submission_nonce(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="trading_account_cash_event",
+        payload={
+            "event_type": "withdraw",
+            "amount": 100.0,
+            "event_time": "2026-07-15T00:00:00+08:00",
+            "timezone": "Asia/Shanghai",
+            "submission_nonce": "different-request",
+        },
+        source="ui:trading_plan",
+        request_id="req_cash_nonce_mismatch",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(scheduler=scheduler, paths=paths, max_per_tick=10)
+
+    assert summary["rejected"] == 1
+    assert scheduler.created == []
+    receipt = try_read_task_request_receipt(request_id=str(req.get("request_id") or ""), paths=paths)
+    assert isinstance(receipt, dict)
+    assert "trading_account_cash_event_nonce_mismatch" in str(receipt.get("reasons"))
+
+
+def test_task_request_inbox_manual_cash_events_keep_two_identical_business_operations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    for request_id in ("req_cash_same_1", "req_cash_same_2"):
+        submit_task_request(
+            request_type="trading_account_cash_event",
+            payload={
+                "event_type": "deposit",
+                "amount": 500.0,
+                "event_time": "2026-07-15T00:00:00+08:00",
+                "timezone": "Asia/Shanghai",
+                "submission_nonce": request_id,
+            },
+            source="ui:trading_plan",
+            request_id=request_id,
+            paths=paths,
+        )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=600,
+    )
+
+    assert summary["accepted"] == 2
+    assert [task[0] for task in scheduler.created] == [
+        DataUpdateTaskType.TRADING_ACCOUNT_CASH_EVENT,
+        DataUpdateTaskType.TRADING_ACCOUNT_CASH_EVENT,
+    ]
+
+
 def test_task_request_inbox_trading_account_reset_defaults_to_current_initial_capital(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

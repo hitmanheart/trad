@@ -22,7 +22,7 @@ import importlib.util
 import json
 import os
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Protocol, SupportsFloat, SupportsIndex, cast
@@ -74,10 +74,6 @@ class _TradingPlanMarketEnvJudge(Protocol):
     def identify_market_environment(self, data: pd.DataFrame, window: int = 20) -> object: ...
 
     def get_environment_features(self, data: pd.DataFrame, window: int = 20) -> dict[str, float]: ...
-
-
-class _AccountLedgerLike(Protocol):
-    def append_event(self, event: Mapping[str, object]) -> None: ...
 
 
 class _StylerApplyMap(Protocol):
@@ -2082,24 +2078,69 @@ class TradingPlanPage(ZBasePage):
                         event_time = datetime.combine(event_day, datetime.min.time()).replace(
                             tzinfo=ZoneInfo(tz_name)
                         )
-                        try:
-                            from zui.services.trading_plan_operations import AccountLedger
-                        except ImportError as exc:
-                            raise RuntimeError(f"account_ledger_import_error:{exc}") from exc
+                        from zui.services.trading_plan_operations import submit_task_request
 
-                        ledger = cast(_AccountLedgerLike, AccountLedger())
-                        ledger.append_event(
-                            {
-                                "event_id": uuid.uuid4().hex,
+                        request_id = uuid.uuid4().hex
+                        req = submit_task_request(
+                            request_type="trading_account_cash_event",
+                            payload={
+                                "event_type": str(cash_action),
+                                "amount": float(cash_amount),
                                 "event_time": event_time.isoformat(),
-                                "type": str(cash_action),
-                                "payload": {"amount": float(cash_amount)},
                                 "timezone": tz_name,
-                            }
+                                "submission_nonce": request_id,
+                            },
+                            source="ui:trading_plan",
+                            request_id=request_id,
                         )
-                        st.success("✅ 已追加出入金事件（下次计划生成/模拟盘回放会纳入）")
+                        rid = str(req.get("request_id") or "").strip()
+                        if rid:
+                            st.session_state["trading_account_cash_event_request_id"] = rid
+                        st.success(f"✅ 已提交人工出入金请求（request_id={rid}）")
+                        st.info("请等待 scheduler receipt 和任务完成状态；完成后下次计划生成/模拟盘回放会纳入。")
+                        st.rerun()
                 except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS as exc:
-                    st.error(f"❌ 记录失败：{exc}")
+                    st.error(f"❌ 提交人工出入金请求失败：{exc}")
+
+            cash_request_id = str(st.session_state.get("trading_account_cash_event_request_id") or "").strip()
+            if cash_request_id:
+                try:
+                    from zui.services.trading_plan_operations import try_read_task_request_receipt
+
+                    cash_receipt = try_read_task_request_receipt(request_id=cash_request_id)
+                except TRADING_PLAN_UI_RECOVERABLE_EXCEPTIONS as exc:
+                    cash_receipt = {"status": "error", "error": str(exc)}
+                with st.expander("最近一次人工出入金请求回执", expanded=True):
+                    st.write(
+                        {
+                            "request_id": cash_request_id,
+                            "receipt_status": cash_receipt.get("status") if isinstance(cash_receipt, dict) else None,
+                            "created_task_ids": cash_receipt.get("created_task_ids") if isinstance(cash_receipt, dict) else None,
+                            "reasons": cash_receipt.get("reasons") if isinstance(cash_receipt, dict) else None,
+                            "resolved": cash_receipt.get("resolved") if isinstance(cash_receipt, dict) else None,
+                        }
+                    )
+                    created_task_ids = _as_list(cash_receipt.get("created_task_ids")) if isinstance(cash_receipt, dict) else []
+                    cash_task_id = str(created_task_ids[0] if created_task_ids else "").strip()
+                    if cash_task_id:
+                        task_history = _load_data_update_task_history(cash_task_id)
+                        if isinstance(task_history, dict):
+                            st.write(
+                                {
+                                    "task_id": cash_task_id,
+                                    "task_status": task_history.get("status"),
+                                    "completed_at": task_history.get("completed_at"),
+                                    "error_message": task_history.get("error_message"),
+                                }
+                            )
+                            if (
+                                str(task_history.get("status") or "") == "completed"
+                                and str(st.session_state.get("trading_account_cash_event_done_rerun") or "") != cash_task_id
+                            ):
+                                st.session_state["trading_account_cash_event_done_rerun"] = cash_task_id
+                                st.rerun()
+                        else:
+                            st.info("后台任务已创建，但任务历史尚未完成落盘；稍后刷新页面查看。")
 
         # Return a display-only portfolio dict; production plan sizing uses scheduler/account_config.
         try:

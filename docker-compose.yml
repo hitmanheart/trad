@@ -12,6 +12,7 @@ services:
     volumes:
       - .:/app
       - ./docker_data:/app/docker_data
+      - ./runtime_data/accounting:/app/runtime_data/accounting:ro
     depends_on:
       mongo:
         condition: service_healthy
@@ -181,6 +182,7 @@ services:
     volumes:
       - .:/app
       - ./docker_data:/app/docker_data
+      - ./runtime_data/accounting:/app/runtime_data/accounting:ro
       - trad_data_unified_snapshot:/app/trad_data/unified:ro
     tmpfs:
       - /tmp/selector_quality_repair/shared_dataset_build_cache:size=4294967296
@@ -201,6 +203,7 @@ services:
       - LC_ALL=zh_CN.UTF-8
       - NVIDIA_VISIBLE_DEVICES=all
       - RL_TRAINING_PREPARED_CACHE_ROOT=/tmp/rl_training_prepared
+      - LOCAL_UNIFIED_DATA_MANAGER_CACHE_ROOT=/tmp/local_unified_data_manager
       - STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT=/tmp/selector_quality_repair/shared_dataset_build_cache
       - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
       - POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT=/tmp/position_sizing_mode_offline_compare/off_eval_cache
@@ -257,6 +260,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - .:/app
+      - ./runtime_data/accounting:/app/runtime_data/accounting:ro
     environment:
       - PYTHONPATH=/app
       - PYTHONDONTWRITEBYTECODE=1
