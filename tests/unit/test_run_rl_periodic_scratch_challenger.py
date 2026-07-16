@@ -344,11 +344,10 @@ def test_resolve_explicit_compare_baseline_by_trader_reads_optuna_trial_manifest
     run_dir = (
         repo_root
         / "runtime_data"
-        / "experiments"
+        / "research"
         / "optuna"
-        / "study_a"
-        / "trial_runtime"
-        / "trial_000"
+        / "s_study_a"
+        / "t000"
         / "training_runs"
         / "rl_trend_trial"
     )
@@ -377,7 +376,7 @@ def test_resolve_explicit_compare_baseline_by_trader_reads_optuna_trial_manifest
 
     assert run_map == {"trend": "rl_trend_trial"}
     assert manifest_map == {
-        "trend": "/app/runtime_data/experiments/optuna/study_a/trial_runtime/trial_000/training_runs/rl_trend_trial/manifest.json"
+        "trend": "/app/runtime_data/research/optuna/s_study_a/t000/training_runs/rl_trend_trial/manifest.json"
     }
     assert artifact_map == {"trend": "artifact_trend_trial"}
     assert as_of_date_map == {"trend": "2026-07-03"}
@@ -407,11 +406,10 @@ def test_resolve_selection_artifact_path_from_run_id_by_trader_reads_optuna_tria
     run_dir = (
         repo_root
         / "runtime_data"
-        / "experiments"
+        / "research"
         / "optuna"
-        / "study_a"
-        / "trial_runtime"
-        / "trial_000"
+        / "s_study_a"
+        / "t000"
         / "training_runs"
         / "rl_trend_trial"
     )
@@ -426,7 +424,7 @@ def test_resolve_selection_artifact_path_from_run_id_by_trader_reads_optuna_tria
     )
 
     assert out == {
-        "trend": "/app/runtime_data/experiments/optuna/study_a/trial_runtime/trial_000/training_runs/rl_trend_trial/selection_symbols.json"
+        "trend": "/app/runtime_data/research/optuna/s_study_a/t000/training_runs/rl_trend_trial/selection_symbols.json"
     }
 
 

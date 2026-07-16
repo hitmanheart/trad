@@ -2,9 +2,9 @@
 文件路径：zservices/trading/stock_selector_auto_promotion_service.py
 文件名：stock_selector_auto_promotion_service.py
 文件职责：
-- 在 LGBM 正式周训成功后，自动把 manifest 绑定进 stock selector registry；
-- 落盘“已生效、待人工知悉”的通知快照；
-- 只做最小旧模型清理，避免正式链路长期堆满历史残留。
+- 在固定配方的 LGBM 正式周训成功后，自动把最新 manifest 绑定进 stock selector registry；
+- 落盘可追溯的“已生效、待人工知悉”回执；
+- 保留 current、registry history 与模型资产留存索引的职责边界，绝不在周训路径直接删除旧模型。
 """
 
 from __future__ import annotations
@@ -13,12 +13,14 @@ import json
 from collections.abc import Mapping
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from uuid import uuid4
 
 from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
 
 REQUIRED_TRADERS: tuple[str, ...] = ("stable", "trend", "opportunistic", "explorer")
 OUT_LAST = Path("runtime_data/stock_selector_auto_promotion_last.json")
 OUT_HISTORY_DIR = Path("runtime_data/stock_selector_auto_promotion_history")
+MAX_HISTORY_REPORTS = 52
 
 JsonDict = dict[str, object]
 JsonMap = dict[str, JsonDict]
@@ -74,19 +76,6 @@ def _successful_models(manifest: Mapping[str, object]) -> JsonMap:
     return out
 
 
-def _extract_model_basenames(entry: Mapping[str, object] | None) -> set[str]:
-    if entry is None:
-        return set()
-    cfg = _dict_at(entry, "config")
-    raw_paths = _dict_at(cfg, "lgbm_ranker_model_paths")
-    keep: set[str] = set()
-    for path in raw_paths.values():
-        name = Path(str(path or "")).name
-        if name:
-            keep.add(name)
-    return keep
-
-
 def _summarize_recent_window(*, runtime_dir: Path, end_date: str, recent_weeks: int) -> JsonDict:
     hist_dir = runtime_dir / "stock_selection_history"
     end_dt = _safe_date(end_date)
@@ -124,34 +113,74 @@ def _summarize_recent_window(*, runtime_dir: Path, end_date: str, recent_weeks: 
     }
 
 
-def _cleanup_model_artifacts(*, model_dir: Path, keep_basenames: set[str]) -> JsonDict:
-    target_dir = model_dir / "stock_selection_lgbm_ranker"
-    if not target_dir.exists():
-        return {
-            "status": "skipped",
-            "reason": "model_dir_missing",
-            "kept_model_basenames": sorted(keep_basenames),
-            "deleted_model_files": [],
-        }
+def _safe_event_component(value: object, *, fallback: str) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return fallback
+    return "".join(char if char.isalnum() or char in {"-", "_"} else "_" for char in raw)
 
-    deleted: list[str] = []
-    kept: list[str] = []
+
+def _manifest_version_id(manifest: Mapping[str, object]) -> str:
+    version_id = str(manifest.get("version_id") or "").strip()
+    if version_id:
+        return version_id
+    as_of_date = str(manifest.get("as_of_date") or "unknown").strip() or "unknown"
+    job_id = str(manifest.get("job_id") or "manual").strip() or "manual"
+    return f"lgbm_ranker__{as_of_date}__{job_id}"
+
+
+def _build_event_id(manifest: Mapping[str, object]) -> str:
+    as_of_date = _safe_event_component(manifest.get("as_of_date"), fallback="unknown_date")
+    job_id = _safe_event_component(manifest.get("job_id"), fallback="unknown_job")
+    return f"selector_weekly_auto_adopt__{as_of_date}__{job_id}"
+
+
+def _build_report_id(*, event_id: str) -> str:
+    return f"{event_id}__receipt_{uuid4().hex[:12]}"
+
+
+def _build_training_lineage(manifest: Mapping[str, object], *, manifest_path: str) -> JsonDict:
+    return {
+        "training_job_id": str(manifest.get("job_id") or ""),
+        "version_id": _manifest_version_id(manifest),
+        "as_of_date": str(manifest.get("as_of_date") or ""),
+        "manifest_path": str(manifest_path or ""),
+        "generated_at": str(manifest.get("timestamp") or manifest.get("generated_at") or ""),
+        "training_profile_id": str(manifest.get("training_profile_id") or ""),
+        "design_version": str(manifest.get("design_version") or ""),
+        "feature_set_version": str(manifest.get("feature_set_version") or ""),
+        "label_family_version": str(manifest.get("label_family_version") or ""),
+        "train_window_months": manifest.get("train_window_months"),
+        "sample_time_decay_enabled": bool(manifest.get("sample_time_decay_enabled", False)),
+        "market_state_weight_enabled": bool(manifest.get("market_state_weight_enabled", False)),
+    }
+
+
+def _prune_history_reports(*, event_id: str) -> JsonDict:
+    """只裁剪本服务自有回执，模型和 manifest 仍由资产留存索引治理。"""
+    if not OUT_HISTORY_DIR.exists():
+        return {"status": "skipped", "reason": "history_dir_missing", "kept_count": 0}
+    reports = sorted(
+        OUT_HISTORY_DIR.glob("*_stock_selector_auto_promotion.json"),
+        key=lambda path: (path.stat().st_mtime, path.name),
+        reverse=True,
+    )
+    retained = reports[:MAX_HISTORY_REPORTS]
+    removed: list[str] = []
     failed: list[JsonDict] = []
-    for path in sorted(target_dir.glob("*.pkl")):
-        if path.name in keep_basenames:
-            kept.append(path.as_posix())
-            continue
+    for path in reports[MAX_HISTORY_REPORTS:]:
         try:
             path.unlink()
-            deleted.append(path.as_posix())
-        except (OSError, PermissionError, FileNotFoundError, TypeError, AttributeError) as exc:
+            removed.append(path.as_posix())
+        except (OSError, PermissionError, FileNotFoundError) as exc:
             failed.append({"path": path.as_posix(), "error": str(exc)})
     return {
         "status": "success" if not failed else "partial",
-        "kept_model_basenames": sorted(keep_basenames),
-        "kept_model_files": kept,
-        "deleted_model_files": deleted,
-        "failed_deletions": failed,
+        "event_id": event_id,
+        "max_history_reports": MAX_HISTORY_REPORTS,
+        "kept_count": len(retained),
+        "removed_report_files": removed,
+        "failed_removals": failed,
     }
 
 
@@ -165,9 +194,11 @@ def auto_promote_stock_selector_manifest(
     recent_weeks: int = 8,
 ) -> JsonDict:
     runtime_root = Path(runtime_dir)
-    model_root = Path(model_dir)
     generated_at = _utc_now_iso()
     manifest_payload: JsonDict = dict(manifest)
+    event_id = _build_event_id(manifest_payload)
+    report_id = _build_report_id(event_id=event_id)
+    training_lineage = _build_training_lineage(manifest_payload, manifest_path=manifest_path)
     registry = get_stock_selector_config_registry(bootstrap=True)
     registry.ensure_bootstrap_defaults(env_tag=env_tag)
 
@@ -189,10 +220,12 @@ def auto_promote_stock_selector_manifest(
         recent_weeks=recent_weeks,
     )
     current_after: JsonDict | None = None
-    cleanup: JsonDict = {
-        "status": "skipped",
-        "reason": "not_adopted",
-        "deleted_model_files": [],
+    artifact_retention: JsonDict = {
+        "status": "protected",
+        "policy": "model_asset_retention_index_v1",
+        "weekly_auto_delete_allowed": False,
+        "reason": "weekly_training_must_not_delete_current_previous_or_unreviewed_history_models",
+        "model_dir_argument": str(model_dir),
     }
 
     if not gate["structural_ready"]:
@@ -203,6 +236,7 @@ def auto_promote_stock_selector_manifest(
             "compare_window_policy": "recent_8w_primary",
             "long_window_compare_policy": "research_only_12m",
             "auto_adopted": False,
+            "event_id": event_id,
             "version_id_before": str(current_before.get("version_id") or ""),
             "version_id_after": str(current_before.get("version_id") or ""),
             "notice_ack_required": False,
@@ -226,19 +260,14 @@ def auto_promote_stock_selector_manifest(
         )
         changed_fields = [field for field in tracked_fields if before_meta.get(field) != after_meta.get(field)]
 
-        keep_basenames = _extract_model_basenames(current_after)
-        history = [_as_dict(item) for item in registry.get_history(env_tag)]
-        previous_entry = history[-1] if history else current_before
-        keep_basenames |= _extract_model_basenames(previous_entry)
-        cleanup = _cleanup_model_artifacts(model_dir=model_root, keep_basenames=keep_basenames)
-
         decision = {
             "status": "success",
-            "reason": "auto_promoted_after_weekly_training",
+            "reason": "fixed_recipe_weekly_auto_adoption",
             "recent_weeks": int(recent_weeks),
             "compare_window_policy": "recent_8w_primary",
             "long_window_compare_policy": "research_only_12m",
             "auto_adopted": True,
+            "event_id": event_id,
             "version_id_before": str(current_before.get("version_id") or ""),
             "version_id_after": str(current_after.get("version_id") or ""),
             "notice_ack_required": True,
@@ -266,22 +295,29 @@ def auto_promote_stock_selector_manifest(
         "ack_semantics": "已阅/已知悉，不阻塞生效",
     }
     report: JsonDict = {
+        "schema_version": "stock_selector_weekly_auto_adoption_v2",
+        "event_id": event_id,
+        "report_id": report_id,
         "generated_at": generated_at,
         "status": str(decision.get("status") or "unknown"),
         "manifest_path": str(manifest_path or ""),
         "manifest_as_of_date": str(manifest.get("as_of_date") or ""),
+        "training_lineage": training_lineage,
         "decision": decision,
         "gate": gate,
         "recent_window": recent_window,
         "version_change": version_change,
         "current_before": current_before,
         "current_after": after_effective,
-        "artifact_cleanup": cleanup,
+        "artifact_retention": artifact_retention,
         "notice": notice,
     }
 
     _write_json(OUT_LAST, report)
-    hist_name = f"{str(manifest.get('as_of_date') or 'unknown')}_stock_selector_auto_promotion.json"
+    hist_name = f"{report_id}_stock_selector_auto_promotion.json"
+    _write_json(OUT_HISTORY_DIR / hist_name, report)
+    report["report_retention"] = _prune_history_reports(event_id=event_id)
+    _write_json(OUT_LAST, report)
     _write_json(OUT_HISTORY_DIR / hist_name, report)
     return report
 

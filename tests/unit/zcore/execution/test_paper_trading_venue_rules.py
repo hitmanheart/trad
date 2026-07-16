@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import date, datetime
 
 import pytest
@@ -20,6 +21,12 @@ from zcore.execution.paper_trading import (
     RealisticFeeModel,
     VolumeBasedSlippageModel,
 )
+
+
+@pytest.fixture(autouse=True)
+def isolated_test_environment() -> Iterator[None]:
+    """PaperTradingVenue is pure in-memory state and needs no application DI reset."""
+    yield
 
 
 def _mk_order(*, symbol: str, qty: float, price: float, side: str) -> PaperTradingOrder:

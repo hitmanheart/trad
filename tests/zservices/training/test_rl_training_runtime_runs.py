@@ -91,6 +91,40 @@ def _fake_model_store() -> ModelArtifactStore:
     return ModelArtifactStore(persistence_type="filesystem")
 
 
+def test_rl_training_runtime_marks_manifest_failed_before_reraising_keyboard_interrupt(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    data_root, runtime_dir, symbols = _prepare_training_runtime_fixture(
+        tmp_path,
+        candidate_symbols_by_trader={"stable": ["000001.SZ", "000002.SZ"]},
+    )
+
+    def _raise_keyboard_interrupt(**_kwargs: object) -> object:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        "zservices.training.rl_training_runtime._helper_run_training_flow",
+        _raise_keyboard_interrupt,
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        _run_training_runtime_job(
+            trader_type="stable",
+            runtime_dir=runtime_dir,
+            data_root=data_root,
+            universe_symbols=symbols,
+        )
+
+    manifests = list((runtime_dir / "training_runs").glob("*/manifest.json"))
+    assert len(manifests) == 1
+    manifest = json.loads(manifests[0].read_text(encoding="utf-8"))
+    assert manifest["status"] == "failed"
+    assert manifest["finished_at_utc"]
+    assert manifest["error"] == "training_interrupted:KeyboardInterrupt"
+    assert not (runtime_dir / "trader_rl_incumbent_registry.json").exists()
+
+
 @pytest.fixture(autouse=True)
 def _fast_training_runtime(monkeypatch, tmp_path: Path) -> None:
     _install_fast_training_stub(monkeypatch)
@@ -335,12 +369,14 @@ def _run_training_fixture(
     candidate_map = candidate_symbols_by_trader
     if candidate_map is None and write_default_candidate_symbols:
         candidate_map = {trader_type: symbols_eff}
+    metadata_extra = dict(extra_metadata or {})
+    candidate_snapshot_as_of_date = str(metadata_extra.get("as_of_date") or "2026-04-18")
     data_root, runtime_dir, symbols_eff = _prepare_training_runtime_fixture(
         tmp_path,
         symbols=symbols_eff,
         candidate_symbols_by_trader=candidate_map,
+        candidate_snapshot_as_of_date=candidate_snapshot_as_of_date,
     )
-    metadata_extra = dict(extra_metadata or {})
     if candidate_snapshot_payload is not None:
         runtime_dir.mkdir(parents=True, exist_ok=True)
         candidate_snapshot_path = runtime_dir / candidate_snapshot_name

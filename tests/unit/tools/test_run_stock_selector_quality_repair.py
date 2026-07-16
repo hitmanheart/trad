@@ -1645,6 +1645,75 @@ def test_priority_repair_plan_marks_negative_pending_scope_as_do_not_adopt(tmp_p
     assert "标签新方案待复核=explorer" in plan["summary_line"]
 
 
+def test_priority_repair_plan_current_label_pair_negative_overrides_stale_positive_history(tmp_path: Path) -> None:
+    repair_tool = _repair_tool()
+    runtime_dir = tmp_path / "runtime_data"
+    rootcause_payload = _write_priority_rootcause(
+        runtime_dir,
+        trader_type="explorer",
+        weighted_top10_avg_return=-0.06,
+        reason="explorer 前排真钱层转弱",
+    )
+    baseline_path = _write_quality_history(
+        runtime_dir,
+        "baseline_explorer.json",
+        trader_type="explorer",
+        returns={"5d": 0.01, "10d": 0.03, "20d": 0.08, "60d": 0.14},
+    )
+    historical_candidate_path = _write_quality_history(
+        runtime_dir,
+        "historical_positive_explorer.json",
+        trader_type="explorer",
+        returns={"5d": 0.02, "10d": 0.05, "20d": 0.12, "60d": 0.20},
+    )
+    historical_candidate = _paired_quality_record(
+        run_id="explorer_historical_positive",
+        generated_at="2026-07-02T05:21:49+00:00",
+        label_domain_experiment="selector_explorer_repair_horizon_confirmation_v1",
+        paired_control_run_id="pair_historical",
+        paired_control_role="explorer_label_only_delta",
+        trader_type="explorer",
+        quality_history_path=historical_candidate_path,
+        weighted_total_score=0.04,
+        record_status="tested_success_pending_review",
+        reference_kind="paired_control_formal_reference",
+        can_support_formal_adopt=True,
+    )
+    matrix = _priority_repair_matrix(
+        trader_type="explorer",
+        pending=[historical_candidate],
+        records=[
+            _paired_quality_record(
+                run_id="explorer_historical_baseline",
+                generated_at="2026-07-02T05:00:00+00:00",
+                paired_control_run_id="pair_historical",
+                paired_control_role="baseline_shared",
+                trader_type="explorer",
+                quality_history_path=baseline_path,
+                weighted_total_score=0.02,
+            ),
+            historical_candidate,
+        ],
+    )
+
+    plan = repair_tool._build_priority_repair_plan(
+        runtime_dir=runtime_dir,
+        as_of_date="2026-07-15",
+        rootcause_payload=rootcause_payload,
+        factor_matrix_payload=matrix,
+        current_label_domain_experiment="selector_explorer_repair_horizon_confirmation_v1",
+        current_adopt_readiness={
+            "status": "observe_or_blocked_by_pair_delta",
+            "target_traders": ["explorer"],
+        },
+    )
+
+    row = plan["recommendations"][0]
+    assert row["recommendation_status"] == "pending_review_negative_do_not_adopt"
+    assert row["current_pair_adopt_readiness_status"] == "observe_or_blocked_by_pair_delta"
+    assert row["next_action"] == "do_not_adopt_same_preset_review_alternative_label_hypothesis"
+
+
 def test_priority_repair_plan_marks_old_explorer_scope_insufficient_and_observes_weak_label_evidence(tmp_path: Path) -> None:
     repair_tool = _repair_tool()
     runtime_dir = tmp_path / "runtime_data"

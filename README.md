@@ -81,7 +81,7 @@
     - 统一人话口径：
       - `pytest -q` = 正式默认验收（保留 coverage / branch 数据采集，不在本地默认枚举全仓生成报告）
       - `pytest -q -o addopts='' <tests>` = 小批量快速验证（关闭默认 coverage 总账，只适合局部改动）
-      - `python tools/checks/run_test_profile.py <smoke|unit-core|unit-fast|service-heavy|full-collect|all-no-cov>` = 分层快速反馈入口；默认关闭 coverage，不能冒充正式全量质量门禁
+      - `python tools/checks/run_test_profile.py <smoke|next-day-plan|unit-core|unit-fast|service-heavy|full-collect|all-no-cov>` = 分层快速反馈入口；其中 `next-day-plan` 固定覆盖数据就绪、计划产物、T+1 开盘回测、费用/滑点执行诊断和产物契约。默认关闭 coverage，不能冒充正式全量质量门禁
       - `pytest -m unit/integration/e2e` = 辅助筛选：marker 由 `tests/conftest.py` 按测试文件目录自动派生，只用于快速缩小范围；`unit` 覆盖 `tests/unit` 和 contracts/core/tools/ui/strategies/news/services 以及部分 zservices 白名单目录，正式默认验收和推荐分层入口仍以上面两条为准
   - `market12 / market4_probe` 决策结论、当前 LGBM 阶段收口与相关历史追溯，统一看上面的"归档追溯入口"；这里仅保留当前正式口径与版本纪律
   - 当前交易能力增强与 RL 职责收口入口：`docs/architecture/RL_MAINLINE_GUIDE.md` 中的 `RL 职责迁移当前唯一读法`
@@ -136,7 +136,7 @@
     - manifest 路径：`trad_data/unified/derived/stock_behavior/manifest/<YYYYMMDD>_stock_behavior_manifest.json`
     - 最新指针：`runtime_data/stock_behavior_last.json`
     - 刷新时机：`stock_price_update` 成功后、`trad_data snapshot` 同步前刷新当天股性文件
-    - 周度准备：周六 `01:30` 的 `stock_selection_lgbm_weekly_workflow` 会先做 `stock_behavior_weekly_prepare`，只补最近训练窗口缺口，再串行触发 `lgbm_weekly_training`
+    - 周度准备：周六 `01:30` 的 `stock_selection_lgbm_weekly_workflow` 会先做 `stock_behavior_weekly_prepare`，只补最近训练窗口缺口，再串行触发固定配方的 `lgbm_weekly_training`。四个 trader 均训练成功时自动更新 selector current；每次回执都带训练批次/版本/时间标识，周训不删除旧模型。
     - 共用约束：`LGBM` 训练/推理、`RL observation`、后续 compare 诊断必须优先消费这份正式派生层，禁止各端临时各算一套
 - 正式账户快照（`paper_trading_last.json -> account_snapshot_last.json -> seat_ledger_last.json`）语义补充
   - `TRADER_PLAN_EXPORT` 读取 `account_config` 时，优先消费目标日同日账户快照；若同日快照尚未形成，只允许在"最近正式账户快照之后到目标日之间没有新的正式账户事件"前提下，沿用最近一份正式账户快照到目标日，并显式留下 `carry_forward_from_latest_account_snapshot` 留痕。
@@ -392,7 +392,7 @@
 ## 5) 质量闸门（容器内执行）
 - 正式默认验收：Docker/app 内 `pytest -q`，保留 `pytest.ini` 的 timeout / coverage / branch 数据采集；完整 coverage 报告与 baseline 门禁由 CI 显式生成。小改动可先跑目标 ruff、目标 pytest 子集与 diff-check，但不能把子集冒充全量质量闸门。
 - GitHub 主 CI 使用独立 compose project `trad-ci-test` + `docker-compose.test.yml` 的 `app-test / mongo-test / redis-test` 跑质量门禁，隔离测试数据与测试 Mongo/Redis；人工本地正式验收仍优先使用 Docker/app 口径，避免把测试容器误当正式业务入口。
-- 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈，正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
+- 分层快速反馈：Docker/app 内 `python tools/checks/run_test_profile.py --list` 查看可用 profile；`smoke / next-day-plan / unit-core / unit-fast / service-heavy / full-collect / all-no-cov` 默认关闭 coverage，只用于提速定位和日常反馈。`next-day-plan` 是次日计划核心回归，不替代 `pytest -q`；正式结论仍以 `pytest -q` 或明确的目标测试组合为准。
 - marker 辅助筛选：`pytest -m unit/integration/e2e` 由测试目录自动标记提供，不要求手工给每个测试文件打标；`tests/zservices` 只允许白名单子目录/文件归 unit，整体仍以 `service-heavy` profile 为推荐入口。该能力只解决临时筛选，不替代 profile 或正式全量验收。
 - 代码卫生：语法、ruff、changed-files hygiene、mypy 迁移期口径和 coverage/shadow 细则以 `docs/quality/quality_gates.md`、`docs/architecture/PROJECT_CONTRACTS.md` 与 `tools/readme-tools.md` 为准；README 不再重复维护长命令。
 - mypy 当前已取消全局 `ignore_errors` 和迁移期错误码屏蔽，默认全仓扫描会真实检查；两文件 strict island 与 621 文件 production true-strict 均为 CI 硬门禁。这里的 621 文件是显式治理清单，不冒充全仓 `mypy --strict .`。

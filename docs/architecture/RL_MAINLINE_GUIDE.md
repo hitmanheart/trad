@@ -120,6 +120,7 @@
   - `20d total_return` 已退出主读法，不再把 incumbent 历史 `20d` 结果当永久公平基线。
   - `explorer` 是当前 4 个 trader 里的最弱项，恢复 `/goal` 时默认优先聚焦 `explorer challenger-first` 研究。
 - 当前 active run 若已处于 `stale_running_without_active_task` 或等价悬挂状态，只能作为中断事实，不得再当作有效进行中的 active evidence。
+- 训练运行已创建 manifest 后，如收到 Python 可处理的 `KeyboardInterrupt` 或 `SystemExit`，runtime 必须先将该 manifest 收敛为 `failed`，写明 `training_interrupted:<interrupt_type>`，随后继续向调用方抛出原中断；`SIGKILL`、宿主机断电等不可处理终止仍可能留下 `running` 残留，只能按上述中断事实处置，不能作为可晋级产物。
 - 恢复 `/goal` 时，若仍要开长跑，开跑前必须先说明：
   - 本轮目的；
   - 为什么现在跑；

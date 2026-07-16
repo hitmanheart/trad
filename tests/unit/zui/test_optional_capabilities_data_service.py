@@ -47,51 +47,48 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
     runtime_root = repo_root / "runtime_data"
     optuna_batch_last = runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last.json"
     optuna_batch_last_completed = runtime_root / "experiments" / "optuna_batch" / "optuna_batch_last_completed.json"
-    optuna_last = runtime_root / "experiments" / "optuna" / "optuna_research_last.json"
+    optuna_last = runtime_root / "research" / "optuna" / "optuna_research_last.json"
     optuna_lgbm_last = runtime_root / "experiments" / "optuna_lgbm" / "optuna_lgbm_research_last.json"
     quantstats_last = runtime_root / "experiments" / "quantstats" / "quantstats_readonly_last.json"
     readiness_last = runtime_root / "tmp" / "rl_optuna_batch_readiness.json"
     rl_registry_path = runtime_root / "trader_rl_incumbent_registry.json"
     optuna_manifest = (
         runtime_root
-        / "experiments"
+        / "research"
         / "optuna"
-        / "optuna_stable_demo"
-        / "trial_runtime"
-        / "trial_000"
+        / "s_demo_stable"
+        / "t000"
         / "training_runs"
         / "demo"
         / "manifest.json"
     )
-    optuna_batch_stable_summary = runtime_root / "experiments" / "optuna" / "optuna_batch_stable_demo" / "summary.json"
+    optuna_batch_stable_summary = runtime_root / "research" / "optuna" / "s_batch_stable" / "summary.json"
     optuna_batch_stable_manifest = (
         runtime_root
-        / "experiments"
+        / "research"
         / "optuna"
-        / "optuna_batch_stable_demo"
-        / "trial_runtime"
-        / "trial_000"
+        / "s_batch_stable"
+        / "t000"
         / "training_runs"
         / "stable_demo"
         / "manifest.json"
     )
-    optuna_batch_trend_summary = runtime_root / "experiments" / "optuna" / "optuna_batch_trend_demo" / "summary.json"
+    optuna_batch_trend_summary = runtime_root / "research" / "optuna" / "s_batch_trend" / "summary.json"
     optuna_batch_trend_manifest = (
         runtime_root
-        / "experiments"
+        / "research"
         / "optuna"
-        / "optuna_batch_trend_demo"
-        / "trial_runtime"
-        / "trial_000"
+        / "s_batch_trend"
+        / "t000"
         / "training_runs"
         / "trend_demo"
         / "manifest.json"
     )
-    optuna_manifest_container_path = "/app/runtime_data/experiments/optuna/optuna_stable_demo/trial_runtime/trial_000/training_runs/demo/manifest.json"
-    optuna_batch_stable_summary_container_path = "/app/runtime_data/experiments/optuna/optuna_batch_stable_demo/summary.json"
-    optuna_batch_stable_manifest_container_path = "/app/runtime_data/experiments/optuna/optuna_batch_stable_demo/trial_runtime/trial_000/training_runs/stable_demo/manifest.json"
-    optuna_batch_trend_summary_container_path = "/app/runtime_data/experiments/optuna/optuna_batch_trend_demo/summary.json"
-    optuna_batch_trend_manifest_container_path = "/app/runtime_data/experiments/optuna/optuna_batch_trend_demo/trial_runtime/trial_000/training_runs/trend_demo/manifest.json"
+    optuna_manifest_container_path = "/app/runtime_data/research/optuna/s_demo_stable/t000/training_runs/demo/manifest.json"
+    optuna_batch_stable_summary_container_path = "/app/runtime_data/research/optuna/s_batch_stable/summary.json"
+    optuna_batch_stable_manifest_container_path = "/app/runtime_data/research/optuna/s_batch_stable/t000/training_runs/stable_demo/manifest.json"
+    optuna_batch_trend_summary_container_path = "/app/runtime_data/research/optuna/s_batch_trend/summary.json"
+    optuna_batch_trend_manifest_container_path = "/app/runtime_data/research/optuna/s_batch_trend/t000/training_runs/trend_demo/manifest.json"
     lgbm_training_manifest = (
         runtime_root
         / "experiments"
@@ -307,9 +304,9 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
             "best_params": {"learning_rate": 0.0003},
             "generated_at_utc": "2026-06-03T01:00:00+00:00",
             "artifacts": {
-                "summary_path": "runtime_data/experiments/optuna/optuna_stable_demo/summary.json",
-                "manifest_path": "runtime_data/experiments/optuna/optuna_stable_demo/manifest.json",
-                "trials_path": "runtime_data/experiments/optuna/optuna_stable_demo/trials.json",
+                "summary_path": "runtime_data/research/optuna/s_demo_stable/summary.json",
+                "manifest_path": "runtime_data/research/optuna/s_demo_stable/manifest.json",
+                "trials_path": "runtime_data/research/optuna/s_demo_stable/trials.json",
                 "report_summary_path": "reports/research/optuna/optuna_stable_demo/summary.json",
             },
             "best_trial": {
@@ -337,7 +334,7 @@ def test_build_optional_capabilities_view_model_reads_latest_artifacts(tmp_path:
         {
             "metadata": {
                 "incumbent_candidate_source": "registry_signature_mismatch_fallback_best_eligible",
-                "seeded_incumbent_registry_path": str(runtime_root / "experiments" / "optuna" / "optuna_stable_demo" / "trial_runtime" / "trial_000" / "trader_rl_incumbent_registry.json"),
+                    "seeded_incumbent_registry_path": str(runtime_root / "research" / "optuna" / "s_demo_stable" / "t000" / "trader_rl_incumbent_registry.json"),
                 "schedule_source": "training_schedule.json",
                 "model_compatibility_signature": {
                     "trader_type": "stable",

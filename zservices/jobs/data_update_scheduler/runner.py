@@ -206,6 +206,9 @@ def get_runnable_tasks(scheduler: _LegacySchedulerRunnerHost) -> list[DataUpdate
         while queue and len(runnable_tasks) < scheduler.config.max_concurrent_tasks:
             task = queue.popleft()
             if _should_skip_task_for_execution_lane(scheduler, task):
+                metadata = getattr(task, "metadata", None) or {}
+                if isinstance(metadata, dict) and bool(metadata.get("lane_guard_remove_from_formal_queue")):
+                    continue
                 queue.append(task)
                 break
             if _are_dependencies_met(scheduler, task):
@@ -234,6 +237,19 @@ def _should_skip_task_for_execution_lane(
     current_lane = _current_execution_lane()
     if current_lane == required_lane:
         return False
+
+    if required_lane == "research_iofast":
+        try:
+            from .research_iofast_runner import ResearchJobStore
+
+            job_result = ResearchJobStore().submit(task)
+            metadata["research_runner"] = dict(job_result)
+            metadata["lane_guard_status"] = "research_runner_enqueued"
+            metadata["lane_guard_remove_from_formal_queue"] = True
+            _persist_task_history(scheduler, task)
+            return True
+        except (RuntimeError, OSError, TypeError, ValueError, KeyError, AttributeError) as exc:
+            metadata["lane_guard_handoff_error"] = str(exc)
 
     metadata["lane_guard_status"] = "deferred"
     metadata["lane_guard_reason"] = "execution_lane_mismatch"

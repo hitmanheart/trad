@@ -163,7 +163,7 @@
 - **周度严格重放**
   - 入口：`tools/replay_weekly_offline_eval_history.py`
   - 适用场景：已有历史计划工件较完整时，按周生成 governed-safe 的 `offline_eval_history`
-  - 关键边界：它更适合长期证据积累，不替代"按历史日期重走正式计划主链"的生产对齐回放。
+  - 关键边界：它更适合长期证据积累，不替代"按历史日期重走正式计划主链"的生产对齐回放；实际回放在调用正式 offline evaluator 前会初始化既有 DI 组合根，避免独立 CLI 写入未初始化依赖导致的失败报告。`--dry-run` 只检查计划周连续性，不初始化评估器也不写入 history。
 
 - **Team Gate 长窗 compare**
   - 入口：
@@ -621,6 +621,7 @@
 
 - 稳定入口：
   - 离线评估：`zservices/trading/trading_plan_offline_evaluation_service.py`
+  - 成本敏感性与流动性诊断（facts-only、stdout JSON）：`tools/diagnostics/trading_plan_cost_sensitivity.py`
   - 周治理聚合：`tools/diagnostics/weekly_governance_review.py`
   - S1/S3 临时诊断探针：`tools/diagnostics/build_weekly_s1_s3_readonly_probe.py`（暂停推进；仅排查 brief 与 weekly 是否对齐）
   - Walk-forward 摘要：`tools/diagnostics/walk_forward_governance_report.py`
@@ -629,6 +630,9 @@
   - `runtime_data/trading_plan_offline_eval_last.json`（+ history）
   - `runtime_data/tmp/weekly_s1_s3_readonly_probe_last.json`（+ history；临时诊断，不替代 `trading_plan_brief_last.json` 或 weekly 正式 latest）
 - 口径边界：
+  - 可复现入口：`docker compose exec -T app sh -lc "cd /app && python tools/diagnostics/trading_plan_cost_sensitivity.py --window-end <YYYY-MM-DD>"`。该命令只读 `reports/trader_plans`、交易日历与日线行情；结果只写 stdout，调用方需要留档时自行重定向到隔离位置，不得写入正式 `runtime_data` latest/history。
+  - 成本敏感性与流动性诊断固定复用正式 offline evaluator，调用时必须为 `write=False`、`pandera_enabled=False`，且不请求 trajectory 输出；因此不写 `trading_plan_offline_eval_last.json`、offline_eval history 或 Pandera 告警文件。它只在 stdout 输出当前假设（2 bps）、保守压力（5 bps）与数据不足压力（10 bps）的可比结果，以及计划订单相对 T+1 日线成交量/成交额的覆盖与分层事实。
+  - 该诊断不是成交校准：日线 OHLCV 只能说明订单相对日线流动性的量级，不能证明真实成交偏差、盘口深度或冲击成本；5/10 bps 是压力情景，不得作为已校准滑点接入正式 offline_eval。
   - "off vs shadow/apply"的对照应从 SSOT 报告读取，而不是手工截图/口头结论
   - team gate 的 diagnostics：resolved current formal team plan 的 `diagnostics.team_gate`（常见文件名固定优先读 `trading_plan_final.json`；历史目录若仍看到 `default`，只表示已退役历史物理文件事实，见 `docs/howto/team_gate_replay.md`）
   - 正式赚钱结论只认：`offline_eval` 的 `total_return / sharpe_ratio / max_drawdown / volatility / trade_count / win_rate / profit_factor`，再配合 `execution_diagnostics.cost.turnover` 读代价；缺值允许透传为 `None`，禁止在证据/UI 层自己再算一份。

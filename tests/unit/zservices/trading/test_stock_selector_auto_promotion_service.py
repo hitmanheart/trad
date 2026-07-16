@@ -41,6 +41,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
 
     import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
     from zservices.trading.stock_selector_auto_promotion_service import (
+        OUT_HISTORY_DIR,
         OUT_LAST,
         auto_promote_stock_selector_manifest,
     )
@@ -112,6 +113,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
     assert report["status"] == "success"
     decision = _require_object(report["decision"])
     assert decision["auto_adopted"] is True
+    assert str(decision["event_id"]).startswith("selector_weekly_auto_adopt__2026-03-27__job_new")
     version_change = _require_object(report["version_change"])
     assert "label_family_version" in _require_texts(version_change["changed_fields"])
     assert OUT_LAST.exists()
@@ -123,9 +125,17 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
     assert feature_scope_by_trader.get("stable") == "shared_scope_all_traders"
     assert metadata.get("style_fit_source_mode") == "supervised"
     assert metadata.get("style_fit_shadow_version_id") == "supervised_shadow::lgbm_ranker__2026-03-27__job_new"
-    assert (model_subdir / "stale_unused.pkl").exists() is False
+    lineage = _require_object(report["training_lineage"])
+    assert lineage["training_job_id"] == "job_new"
+    assert lineage["version_id"] == "lgbm_ranker__2026-03-27__job_new"
+    retention = _require_object(report["artifact_retention"])
+    assert retention["weekly_auto_delete_allowed"] is False
+    assert (model_subdir / "stale_unused.pkl").exists() is True
     assert (model_subdir / "stable__old.pkl").exists() is True
     assert (model_subdir / "stable__new.pkl").exists() is True
+    history_reports = list((tmp_path / OUT_HISTORY_DIR).glob("*_stock_selector_auto_promotion.json"))
+    assert len(history_reports) == 1
+    assert "job_new" in history_reports[0].name
 
 
 def test_auto_promote_manifest_blocks_when_trader_missing(
@@ -172,3 +182,27 @@ def test_auto_promote_manifest_blocks_when_trader_missing(
     assert "trend" in _require_texts(gate["missing_traders"])
     current = _require_object(reg.get_current("global"))
     assert current.get("version_id") == "lgbm_ranker__old"
+
+
+def test_auto_promotion_report_history_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    from zservices.trading.stock_selector_auto_promotion_service import (
+        MAX_HISTORY_REPORTS,
+        OUT_HISTORY_DIR,
+        _prune_history_reports,
+    )
+
+    history_dir = tmp_path / OUT_HISTORY_DIR
+    history_dir.mkdir(parents=True, exist_ok=True)
+    for index in range(MAX_HISTORY_REPORTS + 1):
+        (history_dir / f"old_{index:03d}_stock_selector_auto_promotion.json").write_text(
+            "{}", encoding="utf-8"
+        )
+
+    retention = _require_object(_prune_history_reports(event_id="selector_weekly_auto_adopt__test"))
+
+    assert retention["status"] == "success"
+    assert retention["max_history_reports"] == MAX_HISTORY_REPORTS
+    assert len(_require_texts(retention["removed_report_files"])) == 1
+    assert len(list(history_dir.glob("*_stock_selector_auto_promotion.json"))) == MAX_HISTORY_REPORTS

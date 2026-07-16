@@ -32,6 +32,18 @@ PROFILES: dict[str, TestProfile] = {
             "tests/unit/zservices/jobs/test_scheduler_execution_lane_guard.py",
         ),
     ),
+    "next-day-plan": TestProfile(
+        name="next-day-plan",
+        description="核心次日计划链：数据就绪、计划契约、T+1 开盘回测、费用/滑点执行诊断。",
+        paths=(
+            "tests/unit/zservices/jobs/test_scheduler_startup_plan_gap_reconcile.py",
+            "tests/unit/zservices/trading/test_trading_plan_artifact_contracts.py",
+            "tests/zservices/trading/test_trading_plan_offline_evaluation_service.py",
+            "tests/backtest/test_real_daily_backtest_engine.py",
+            "tests/unit/zcore/execution/test_paper_trading_venue_rules.py",
+            "tests/unit/zservices/test_offline_eval_execution_diagnostics_orders.py",
+        ),
+    ),
     "unit-fast": TestProfile(
         name="unit-fast",
         description="中等单测：跳过当前收集最重的 unit 子树，覆盖面大于 unit-core。",

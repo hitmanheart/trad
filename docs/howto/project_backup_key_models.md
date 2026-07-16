@@ -77,6 +77,7 @@
 ## 5）恢复口径
 
 - 代码仍按原方式解压恢复。
+- 完整项目备份与 RL serving snapshot 是两类东西：前者保留当前 registry 指向的 artifact / metadata / manifest，用于整项目迁移或灾难恢复；后者只保留最近两代的瘦身 recovery bundle，用于短期 serving 恢复锚点与人工审计。两者都不能成为正常 serving 的第二个读取路径，也不能互相替代。
 - 关键模型恢复后，应至少核对 3 件事：
   - RL 正式冠军注册表是否指向存在的 `artifact_id`
   - `models/models/` 与 `models/metadata/` 是否成对存在

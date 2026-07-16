@@ -2,7 +2,7 @@
 文件路径：tests/tools/test_run_optuna_research_once.py
 文件名：test_run_optuna_research_once.py
 文件职责：
-- 验证 Optuna research-only runner 会把 trial 运行态隔离到 runtime_data/experiments/optuna；
+- 验证 Optuna research-only runner 会把 trial 运行态隔离到 runtime_data/research/optuna；
 - 验证 runner 会把 algo_overrides 传给现有 RL smoke 训练入口；
 - 验证 summary / trials / manifest / history / last 会正确落盘，且不写正式 latest/history/manifest。
 """
@@ -266,10 +266,9 @@ def test_run_optuna_research_once_writes_isolated_artifacts(tmp_path: Path, monk
     assert recorded_overrides[0]["n_epochs"] == 5
     assert "learning_rate" in recorded_overrides[0]
     assert "rl_band" in summary["study_id"]
-    assert recorded_runtime_dirs[0].endswith("/runtime_data/experiments/optuna/" + summary["study_id"] + "/trial_runtime/trial_000")
-    assert recorded_seeded_registry_paths[0].endswith(
-        "/runtime_data/experiments/optuna/" + summary["study_id"] + "/trial_runtime/trial_000/trader_rl_incumbent_registry.json"
-    )
+    expected_study_root = m._build_optuna_study_root(base_runtime_root=runtime_root, study_id=str(summary["study_id"]))
+    assert recorded_runtime_dirs[0] == (expected_study_root / "t000").as_posix()
+    assert recorded_seeded_registry_paths[0] == (expected_study_root / "t000" / "trader_rl_incumbent_registry.json").as_posix()
     assert Path(recorded_seeded_registry_paths[0]).exists() is True
     assert recorded_action_space_families == ["continuous_target_position", "continuous_target_position"]
     assert recorded_schedule_sources == ["training_schedule.json", "training_schedule.json"]
@@ -453,7 +452,7 @@ def test_run_optuna_research_once_writes_running_summary_during_active_study(tmp
         meta = dict(extra_metadata or {})
         trial_number = int(meta.get("optuna_trial_number") or 0)
         trial_runtime_root = Path(str(meta.get("runtime_dir") or ""))
-        study_root = trial_runtime_root.parents[1]
+        study_root = trial_runtime_root.parent
         summary_path = study_root / "summary.json"
         if summary_path.exists():
             observed_running_summaries.append(json.loads(summary_path.read_text(encoding="utf-8")))
@@ -1002,7 +1001,7 @@ def test_run_optuna_research_once_materializes_selection_artifact_from_candidate
     assert recorded_meta[0]["selection_artifact_from_candidate_order"] == "top24top48_holdout4_currentcg_v1"
     artifact_path = Path(str(recorded_meta[0]["selection_artifact_path"]))
     assert artifact_path.name == "explorer_selection_symbols.json"
-    assert "trial_runtime/trial_000/selection_artifacts" in artifact_path.as_posix()
+    assert "/t000/selection_artifacts" in artifact_path.as_posix()
     payload = artifact_payloads[0]
     assert payload["selection_mode"] == "fixed_from_candidate_order_currentcg_v1"
     assert payload["source_candidate_count"] == 50
@@ -1992,7 +1991,7 @@ def test_run_optuna_research_once_skip_last_pointer_does_not_overwrite_global_la
 
 def test_seed_trial_runtime_registry_files_copies_formal_incumbent_inputs(tmp_path: Path) -> None:
     base_runtime_root = tmp_path / "runtime_data"
-    trial_runtime_root = base_runtime_root / "experiments" / "optuna" / "demo" / "trial_runtime" / "trial_000"
+    trial_runtime_root = base_runtime_root / "research" / "optuna" / "s_demo" / "t000"
     base_runtime_root.mkdir(parents=True, exist_ok=True)
     trial_runtime_root.mkdir(parents=True, exist_ok=True)
 

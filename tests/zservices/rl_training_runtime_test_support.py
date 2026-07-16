@@ -178,12 +178,20 @@ def _write_stock_daily_csv(path: Path, symbol: str, *, n: int = 220) -> None:
 def _write_candidate_symbols_by_trader(
     runtime_dir: Path,
     candidate_symbols_by_trader: dict[str, list[str]],
+    *,
+    as_of_date: str = "2026-04-18",
 ) -> Path:
     runtime_dir.mkdir(parents=True, exist_ok=True)
     path = runtime_dir / "candidate_symbols_by_trader.json"
     path.write_text(
         json.dumps(
-            {"candidate_symbols_by_trader": candidate_symbols_by_trader},
+            {
+                "request": {
+                    "as_of_date": str(as_of_date),
+                    "trader_types": sorted(candidate_symbols_by_trader),
+                },
+                "candidate_symbols_by_trader": candidate_symbols_by_trader,
+            },
             ensure_ascii=False,
         )
         + "\n",
@@ -197,6 +205,7 @@ def _prepare_training_runtime_fixture(
     *,
     symbols: list[str] | None = None,
     candidate_symbols_by_trader: dict[str, list[str]] | None = None,
+    candidate_snapshot_as_of_date: str = "2026-04-18",
 ) -> tuple[Path, Path, list[str]]:
     symbols_eff = list(symbols or ["000001.SZ", "000002.SZ"])
     data_root = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "daily"
@@ -204,7 +213,11 @@ def _prepare_training_runtime_fixture(
     for sym in symbols_eff:
         _write_stock_daily_csv(data_root / f"{sym}_daily.csv", sym)
     if candidate_symbols_by_trader is not None:
-        _write_candidate_symbols_by_trader(runtime_dir, candidate_symbols_by_trader)
+        _write_candidate_symbols_by_trader(
+            runtime_dir,
+            candidate_symbols_by_trader,
+            as_of_date=candidate_snapshot_as_of_date,
+        )
     return data_root, runtime_dir, symbols_eff
 
 

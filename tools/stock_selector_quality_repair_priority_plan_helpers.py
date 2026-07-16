@@ -113,6 +113,8 @@ def _build_priority_repair_plan(
     as_of_date: str,
     rootcause_payload: dict[str, Any] | None,
     factor_matrix_payload: dict[str, Any] | None,
+    current_label_domain_experiment: str = "",
+    current_adopt_readiness: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     quality_section = _as_dict(_as_dict(rootcause_payload).get("quality_section"))
     priority_payload = _as_dict(quality_section.get("upstream_selection_repair_priority"))
@@ -138,6 +140,8 @@ def _build_priority_repair_plan(
             current_label_versions=current_label_versions,
             pending_rows=pending_rows,
             experiment_rows=experiment_rows,
+            current_label_domain_experiment=current_label_domain_experiment,
+            current_adopt_readiness=current_adopt_readiness,
         )
         if recommendation is None:
             continue
@@ -482,6 +486,8 @@ def _build_priority_repair_recommendation_from_priority_row(
     current_label_versions: dict[str, str],
     pending_rows: list[dict[str, Any]],
     experiment_rows: list[dict[str, Any]],
+    current_label_domain_experiment: str = "",
+    current_adopt_readiness: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, str | None]:
     trader_type = _normalize_trader_key(str(priority_row.get("trader_type") or ""))
     if not trader_type:
@@ -505,6 +511,7 @@ def _build_priority_repair_recommendation_from_priority_row(
     label_context = dict(context.get("label_context") or {})
     current_label_version = str(label_context.get("current_label_version") or "")
     research_label_preset_code = str(label_context.get("research_label_preset_code") or "")
+    priority_label_preset_code = str(label_context.get("priority_label_preset_code") or "")
     priority_label_family = str(label_context.get("priority_label_family") or "")
     review_context = dict(context.get("review_context") or {})
     matching_review_records = list(review_context.get("matching_review_records") or [])
@@ -518,6 +525,14 @@ def _build_priority_repair_recommendation_from_priority_row(
             review_context=review_context,
         )
     )
+    current_pair_adopt_readiness_status = _resolve_current_label_pair_adopt_readiness_status(
+        trader_type=trader_type,
+        priority_label_preset_code=priority_label_preset_code,
+        current_label_domain_experiment=current_label_domain_experiment,
+        current_adopt_readiness=current_adopt_readiness,
+    )
+    if current_pair_adopt_readiness_status and current_pair_adopt_readiness_status != "manual_adopt_candidate":
+        recommendation_status = "pending_review_negative_do_not_adopt"
     suggested_run_id, suggested_command = _build_priority_repair_command(
         as_of_date=as_of_date,
         arg_name="retrain-feature-scope-experiment",
@@ -549,6 +564,7 @@ def _build_priority_repair_recommendation_from_priority_row(
         suggested_command=suggested_command,
         followup_fields=followup_fields,
         has_alternative_label_preset=has_alternative_label_preset,
+        current_pair_adopt_readiness_status=current_pair_adopt_readiness_status,
     )
     focus_trader = trader_type if _priority_repair_should_focus_row(recommendation_status) else None
     return recommendation, focus_trader
@@ -584,6 +600,26 @@ def _resolve_priority_repair_recommendation_status(
     if matching_pending or matching_label_domain_pending:
         return "pending_review"
     return "ready_to_run"
+
+
+def _resolve_current_label_pair_adopt_readiness_status(
+    *,
+    trader_type: str,
+    priority_label_preset_code: str,
+    current_label_domain_experiment: str,
+    current_adopt_readiness: dict[str, Any] | None,
+) -> str:
+    if not priority_label_preset_code or priority_label_preset_code != str(current_label_domain_experiment or "").strip():
+        return ""
+    readiness = _as_dict(current_adopt_readiness)
+    target_traders = {
+        _normalize_trader_key(str(item))
+        for item in _as_list(readiness.get("target_traders"))
+        if _normalize_trader_key(str(item))
+    }
+    if trader_type not in target_traders:
+        return ""
+    return str(readiness.get("status") or "").strip()
 
 
 def _build_priority_repair_command(
@@ -871,11 +907,13 @@ def _build_priority_repair_recommendation_row(
     suggested_command: str,
     followup_fields: dict[str, Any],
     has_alternative_label_preset: bool,
+    current_pair_adopt_readiness_status: str,
 ) -> dict[str, Any]:
     return {
         "trader_type": trader_type,
         "priority_tier": str(priority_row.get("priority_tier") or ""),
         "recommendation_status": recommendation_status,
+        "current_pair_adopt_readiness_status": current_pair_adopt_readiness_status,
         "feature_scope_experiment": preset_code,
         "paired_control_role": str(preset.get("paired_control_role") or ""),
         "current_scope_id": current_scope_id,

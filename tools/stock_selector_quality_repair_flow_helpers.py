@@ -3940,6 +3940,7 @@ def _build_selector_quality_repair_report_analysis_fields(
     retrain_context_parts: dict[str, Any],
     rootcause_payload: dict[str, Any] | None,
     factor_matrix_payload: dict[str, Any] | None,
+    adopt_readiness: dict[str, Any] | None,
 ) -> dict[str, Any]:
     from tools.stock_selector_quality_repair_priority_plan_helpers import _build_priority_repair_plan
 
@@ -3972,6 +3973,8 @@ def _build_selector_quality_repair_report_analysis_fields(
             as_of_date=str(as_of_date),
             rootcause_payload=rootcause_payload,
             factor_matrix_payload=factor_matrix_payload,
+            current_label_domain_experiment=str(resolved_label_domain.get("experiment_code") or ""),
+            current_adopt_readiness=adopt_readiness,
         ),
     }
 
@@ -3992,6 +3995,7 @@ def _build_selector_quality_repair_report_decision_context(
     profitability_gate: dict[str, Any] | None,
     weak_traders: list[dict[str, Any]],
     group_candidates: dict[str, list[dict[str, Any]]],
+    adopt_readiness: dict[str, Any] | None,
 ) -> dict[str, Any]:
     intervention_summary = _build_intervention_summary(
         profitability_gate=profitability_gate,
@@ -4009,6 +4013,7 @@ def _build_selector_quality_repair_report_decision_context(
             refresh_result=refresh_result,
             profitability_gate=profitability_gate,
             weak_traders=weak_traders,
+            adopt_readiness=adopt_readiness,
         ),
         **_build_selector_quality_repair_report_analysis_fields(
             runtime_dir=runtime_dir,
@@ -4019,6 +4024,7 @@ def _build_selector_quality_repair_report_decision_context(
             retrain_context_parts=retrain_context_parts,
             rootcause_payload=rootcause_payload,
             factor_matrix_payload=factor_matrix_payload,
+            adopt_readiness=adopt_readiness,
         ),
     }
 
@@ -4395,6 +4401,18 @@ def _build_selector_quality_repair_report(
     profitability_gate: dict[str, Any] | None,
 ) -> dict[str, Any]:
     retrain_context_parts = _resolve_selector_quality_repair_retrain_context_parts(retrain_context)
+    paired_control_plan = dict(retrain_context_parts["paired_control_plan"])
+    adopt_section = _build_selector_quality_repair_adopt_section(
+        runtime_dir=runtime_dir,
+        manifest_path=manifest_path,
+        refresh_result=refresh_result,
+        retrain_result=retrain_result,
+        quality_payload=quality_payload,
+        profitability_gate=profitability_gate,
+        run_retrain=bool(run_retrain),
+        factor_matrix_payload=factor_matrix_payload,
+        paired_control_plan=paired_control_plan,
+    )
     decision_context = _build_selector_quality_repair_report_decision_context(
         runtime_dir=runtime_dir,
         as_of_date=str(as_of_date),
@@ -4410,17 +4428,7 @@ def _build_selector_quality_repair_report(
         profitability_gate=profitability_gate,
         weak_traders=weak_traders,
         group_candidates=group_candidates,
-    )
-    adopt_section = _build_selector_quality_repair_adopt_section(
-        runtime_dir=runtime_dir,
-        manifest_path=manifest_path,
-        refresh_result=refresh_result,
-        retrain_result=retrain_result,
-        quality_payload=quality_payload,
-        profitability_gate=profitability_gate,
-        run_retrain=bool(run_retrain),
-        factor_matrix_payload=factor_matrix_payload,
-        paired_control_plan=decision_context["paired_control_plan"],
+        adopt_readiness=dict(adopt_section["adopt_readiness"]),
     )
     report_inputs = _build_selector_quality_repair_report_inputs(
         runtime_dir=runtime_dir,

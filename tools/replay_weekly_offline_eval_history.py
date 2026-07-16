@@ -255,6 +255,13 @@ def main() -> int:
     if bool(args.dry_run):
         return 0
 
+    # Standalone CLI must use the same composition root as scheduler before calling
+    # the formal evaluator; otherwise failures can be serialized as false evidence.
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.service_bootstrap import bootstrap_services
+
+    bootstrap_services(get_container())
+
     from zservices.trading.trading_plan_offline_evaluation_service import generate_trading_plan_offline_evaluation_report
 
     ok = 0

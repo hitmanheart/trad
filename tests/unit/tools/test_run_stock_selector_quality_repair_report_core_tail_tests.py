@@ -246,6 +246,7 @@ def test_build_selector_quality_repair_report_analysis_fields_groups_summary_out
         retrain_context_parts=context_parts,
         rootcause_payload=rootcause_payload,
         factor_matrix_payload=factor_matrix_payload,
+        adopt_readiness=None,
     )
 
     assert "reference_classification" in out

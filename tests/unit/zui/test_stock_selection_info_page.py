@@ -41,6 +41,7 @@ class _FakeStreamlit:
         self.dataframes: list[_RecordsTableLike] = []
         self.json_payloads: list[dict[str, object]] = []
         self.info_messages: list[str] = []
+        self.warning_messages: list[str] = []
         self.captions: list[str] = []
         self.write_messages: list[str] = []
 
@@ -62,11 +63,17 @@ class _FakeStreamlit:
     def info(self, message: str) -> None:
         self.info_messages.append(message)
 
+    def warning(self, message: str) -> None:
+        self.warning_messages.append(message)
+
     def write(self, message: object, *_args: object, **_kwargs: object) -> None:
         self.write_messages.append(str(message))
 
     def expander(self, *_args: object, **_kwargs: object) -> AbstractContextManager[None]:
         return nullcontext()
+
+    def divider(self) -> None:
+        return None
 
     def json(self, payload: dict[str, object], **_kwargs: object) -> None:
         self.json_payloads.append(payload)

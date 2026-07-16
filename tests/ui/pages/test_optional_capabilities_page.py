@@ -138,9 +138,9 @@ def test_optional_capabilities_page_renders_key_sections() -> None:
             "trader_type": "stable",
             "param_section": "ppo_train_config",
             "best_params": {"learning_rate": 0.0003},
-            "summary_path": "runtime_data/experiments/optuna/optuna_stable_demo/summary.json",
-            "manifest_path": "runtime_data/experiments/optuna/optuna_stable_demo/manifest.json",
-            "trials_path": "runtime_data/experiments/optuna/optuna_stable_demo/trials.json",
+            "summary_path": "runtime_data/research/optuna/s_demo_stable/summary.json",
+            "manifest_path": "runtime_data/research/optuna/s_demo_stable/manifest.json",
+            "trials_path": "runtime_data/research/optuna/s_demo_stable/trials.json",
             "diagnostics": {
                 "objective_mode": "formal_delta_anchor_v1",
                 "secondary_acceptance_mode": "holding_drawdown_guard_v1",

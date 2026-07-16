@@ -1,0 +1,345 @@
+"""
+文件路径：zservices/jobs/data_update_scheduler/research_iofast_runner.py
+文件名：research_iofast_runner.py
+文件职责：持久化并显式执行 scheduler 已创建的 research_iofast 任务，避免 formal scheduler 重复延后写历史。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import uuid
+from collections.abc import Callable, Mapping
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import cast
+
+from share.types import TaskStatus
+
+from .state_store import DataUpdateTask
+from .task_defs import DataUpdateTaskType, TaskPriority
+
+JsonDict = dict[str, object]
+
+_JOB_SCHEMA_VERSION = 1
+_DEFAULT_ROOT = Path("runtime_data/research_runner/jobs")
+_LEASE_SECONDS = 6 * 60 * 60
+_MAX_RETRY_ATTEMPTS = 3
+_RETRY_DELAYS_SECONDS = (5 * 60, 15 * 60, 60 * 60)
+_IDEMPOTENCY_EXCLUDED_METADATA_KEYS = {
+    "request_id",
+    "request_source",
+    "scheduler_boot_id",
+    "scheduler_started_at_utc",
+    "lane_guard_status",
+    "lane_guard_reason",
+    "lane_guard_required",
+    "lane_guard_current",
+    "lane_guard_preferred_container",
+    "lane_guard_checked_at",
+    "research_runner",
+}
+
+
+def _utc_now() -> datetime:
+    return datetime.now(tz=timezone.utc)
+
+
+def _utc_iso(value: datetime | None = None) -> str:
+    return (value or _utc_now()).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _parse_utc(value: object) -> datetime | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+
+def is_research_iofast_task(metadata: Mapping[str, object] | None) -> bool:
+    return str((metadata or {}).get("execution_lane") or "").strip() == "research_iofast"
+
+
+def _json_dict(value: object) -> JsonDict:
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _string_list(value: object) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(item) for item in value if str(item).strip()]
+
+
+def _int_or_default(value: object, default: int) -> int:
+    if isinstance(value, bool):
+        return default
+    if not isinstance(value, int | float | str):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _task_metadata_for_key(metadata: Mapping[str, object]) -> JsonDict:
+    return {
+        str(key): value
+        for key, value in metadata.items()
+        if str(key) not in _IDEMPOTENCY_EXCLUDED_METADATA_KEYS
+    }
+
+
+def build_research_idempotency_key(task: DataUpdateTask) -> str:
+    payload = {
+        "task_type": str(task.task_type.value),
+        "metadata": _task_metadata_for_key(task.metadata),
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _task_to_payload(task: DataUpdateTask) -> JsonDict:
+    return {
+        "task_id": str(task.task_id),
+        "task_type": str(task.task_type.value),
+        "priority": str(task.priority.value),
+        "created_at": task.created_at.isoformat(),
+        "metadata": dict(task.metadata),
+        "depends_on": list(task.depends_on),
+        "dependent_tasks": list(task.dependent_tasks),
+        "max_retries": int(task.max_retries),
+    }
+
+
+def task_from_research_job(payload: Mapping[str, object]) -> DataUpdateTask:
+    task_payload = _json_dict(payload.get("task"))
+    created_at = _parse_utc(task_payload.get("created_at")) or _utc_now()
+    task_type = DataUpdateTaskType(str(task_payload.get("task_type") or ""))
+    priority = TaskPriority(str(task_payload.get("priority") or TaskPriority.LOW.value))
+    return DataUpdateTask(
+        task_id=str(task_payload.get("task_id") or payload.get("job_id") or ""),
+        task_type=task_type,
+        priority=priority,
+        created_at=created_at.replace(tzinfo=None),
+        metadata=_json_dict(task_payload.get("metadata")),
+        depends_on=_string_list(task_payload.get("depends_on")),
+        dependent_tasks=_string_list(task_payload.get("dependent_tasks")),
+        max_retries=_int_or_default(task_payload.get("max_retries"), _MAX_RETRY_ATTEMPTS),
+    )
+
+
+class ResearchJobStore:
+    """Small durable job store for explicit research runners; it is not a request inbox."""
+
+    def __init__(self, root: Path = _DEFAULT_ROOT) -> None:
+        self._root = Path(root)
+
+    def _path(self, job_id: str) -> Path:
+        return self._root / f"{job_id}.json"
+
+    def _read(self, job_id: str) -> JsonDict | None:
+        try:
+            payload = json.loads(self._path(job_id).read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, TypeError, ValueError):
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def _write(self, payload: Mapping[str, object]) -> None:
+        job_id = str(payload.get("job_id") or "").strip()
+        if not job_id:
+            raise ValueError("research_job_missing_job_id")
+        path = self._path(job_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(dict(payload), ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+
+    def _find_by_key(self, key: str) -> JsonDict | None:
+        try:
+            paths = sorted(self._root.glob("*.json"))
+        except OSError:
+            return None
+        for path in paths:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if str(payload.get("idempotency_key") or "") != key:
+                continue
+            if str(payload.get("status") or "") in {"ready", "leased", "retry_wait", "succeeded"}:
+                return payload
+        return None
+
+    def submit(self, task: DataUpdateTask) -> JsonDict:
+        if not is_research_iofast_task(task.metadata):
+            raise ValueError("research_job_requires_research_iofast_lane")
+        key = build_research_idempotency_key(task)
+        matched = self._find_by_key(key)
+        if matched is not None:
+            return {
+                "job_id": str(matched.get("job_id") or ""),
+                "created": False,
+                "status": str(matched.get("status") or ""),
+                "idempotency_key": key,
+            }
+        job_id = str(task.task_id or uuid.uuid4().hex)
+        now = _utc_iso()
+        payload: JsonDict = {
+            "schema_version": _JOB_SCHEMA_VERSION,
+            "job_id": job_id,
+            "status": "ready",
+            "idempotency_key": key,
+            "task": _task_to_payload(task),
+            "attempt_count": 0,
+            "created_at_utc": now,
+            "updated_at_utc": now,
+            "next_attempt_at_utc": now,
+        }
+        self._write(payload)
+        return {"job_id": job_id, "created": True, "status": "ready", "idempotency_key": key}
+
+    def claim(self, *, job_id: str, runner_id: str, now: datetime | None = None) -> JsonDict | None:
+        payload = self._read(job_id)
+        if payload is None:
+            return None
+        current = now or _utc_now()
+        status = str(payload.get("status") or "")
+        if status == "leased":
+            lease_expires = _parse_utc(payload.get("lease_expires_at_utc"))
+            if lease_expires is not None and lease_expires > current:
+                return None
+            payload["status"] = "retry_wait"
+            payload["lease_recovered_at_utc"] = _utc_iso(current)
+            payload["next_attempt_at_utc"] = _utc_iso(current)
+            status = "retry_wait"
+        if status == "retry_wait":
+            next_attempt = _parse_utc(payload.get("next_attempt_at_utc"))
+            if next_attempt is not None and next_attempt > current:
+                return None
+        elif status != "ready":
+            return None
+        payload["status"] = "leased"
+        payload["attempt_count"] = _int_or_default(payload.get("attempt_count"), 0) + 1
+        payload["lease_owner"] = str(runner_id)
+        payload["leased_at_utc"] = _utc_iso(current)
+        payload["lease_expires_at_utc"] = _utc_iso(current + timedelta(seconds=_LEASE_SECONDS))
+        payload["updated_at_utc"] = _utc_iso(current)
+        self._write(payload)
+        return payload
+
+    def next_claimable_job_id(self, *, now: datetime | None = None) -> str | None:
+        current = now or _utc_now()
+        try:
+            paths = sorted(self._root.glob("*.json"))
+        except OSError:
+            return None
+        for path in paths:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            status = str(payload.get("status") or "")
+            if status == "ready":
+                return str(payload.get("job_id") or "") or None
+            if status == "retry_wait":
+                next_attempt = _parse_utc(payload.get("next_attempt_at_utc"))
+                if next_attempt is None or next_attempt <= current:
+                    return str(payload.get("job_id") or "") or None
+            if status == "leased":
+                lease_expires = _parse_utc(payload.get("lease_expires_at_utc"))
+                if lease_expires is not None and lease_expires <= current:
+                    return str(payload.get("job_id") or "") or None
+        return None
+
+    def finish(self, *, job_id: str, task: DataUpdateTask, now: datetime | None = None) -> JsonDict:
+        payload = self._read(job_id)
+        if payload is None:
+            raise ValueError("research_job_not_found")
+        current = now or _utc_now()
+        completed = task.status == TaskStatus.COMPLETED
+        task_payload = _task_to_payload(task)
+        task_payload["status"] = str(task.status.value)
+        task_payload["error_message"] = str(task.error_message or "")
+        payload["task"] = task_payload
+        payload["updated_at_utc"] = _utc_iso(current)
+        payload.pop("lease_owner", None)
+        payload.pop("lease_expires_at_utc", None)
+        if completed:
+            payload["status"] = "succeeded"
+            payload["completed_at_utc"] = _utc_iso(current)
+        elif bool(task.metadata.get("research_retryable_failure")) and _int_or_default(payload.get("attempt_count"), 0) < _MAX_RETRY_ATTEMPTS:
+            attempt = max(_int_or_default(payload.get("attempt_count"), 1), 1)
+            delay = _RETRY_DELAYS_SECONDS[min(attempt - 1, len(_RETRY_DELAYS_SECONDS) - 1)]
+            payload["status"] = "retry_wait"
+            payload["next_attempt_at_utc"] = _utc_iso(current + timedelta(seconds=delay))
+            payload["retry_reason"] = str(task.error_message or "retryable_research_failure")
+        else:
+            payload["status"] = "failed"
+            payload["completed_at_utc"] = _utc_iso(current)
+        self._write(payload)
+        return payload
+
+    def rerun(self, *, job_id: str) -> JsonDict:
+        payload = self._read(job_id)
+        if payload is None:
+            raise ValueError("research_job_not_found")
+        task = task_from_research_job(payload)
+        task.task_id = uuid.uuid4().hex
+        task.metadata["research_rerun_nonce"] = uuid.uuid4().hex
+        return self.submit(task)
+
+
+def run_research_job_once(
+    *,
+    job_id: str,
+    runner_id: str,
+    store: ResearchJobStore | None = None,
+    scheduler_factory: Callable[[], object] | None = None,
+) -> JsonDict:
+    active_store = store or ResearchJobStore()
+    claimed = active_store.claim(job_id=job_id, runner_id=runner_id)
+    if claimed is None:
+        return {"status": "skipped", "reason": "job_not_claimable", "job_id": str(job_id)}
+    if scheduler_factory is None:
+        from .scheduler import DataUpdateScheduler
+
+        scheduler_factory = DataUpdateScheduler
+    scheduler = scheduler_factory()
+    task = task_from_research_job(claimed)
+    try:
+        config = getattr(scheduler, "config", None)
+        if config is not None:
+            config.enable_retry = False
+        task.status = TaskStatus.RUNNING
+        task.started_at = datetime.now()
+        running = getattr(scheduler, "running_tasks", None)
+        if isinstance(running, dict):
+            running[task.task_id] = task
+        from .runner import _LegacySchedulerRunnerHost, execute_task
+
+        execute_task(cast(_LegacySchedulerRunnerHost, scheduler), task)
+        result = active_store.finish(job_id=job_id, task=task)
+        return {"status": str(result.get("status") or "failed"), "job_id": str(job_id)}
+    finally:
+        executor = getattr(scheduler, "executor", None)
+        shutdown = getattr(executor, "shutdown", None)
+        if callable(shutdown):
+            shutdown(wait=True)
+
+
+__all__ = [
+    "ResearchJobStore",
+    "build_research_idempotency_key",
+    "is_research_iofast_task",
+    "run_research_job_once",
+    "task_from_research_job",
+]

@@ -433,10 +433,12 @@
       - `disable_incumbent_continue=True`
       - `training_release_lane=research_only`
   - 当前产物路径：
-    - `runtime_data/experiments/optuna/...`
+    - `runtime_data/research/optuna/s_<study_hash>/...`
     - `reports/research/optuna/...`
   - 当前最小产物契约：
-    - study 级目录固定按 `runtime_data/experiments/optuna/<study_id>/` 隔离；`study_id` 必须继续带 `trader + study_tag + 时间戳`，避免不同批次研究互相污染。
+    - study 级目录固定按 `runtime_data/research/optuna/s_<study_hash>/` 隔离；`s_<study_hash>` 是完整 `study_id` 的确定性短标识。完整 `study_id` 必须继续写入 manifest / summary / trials，且继续带 `trader + study_tag + 时间戳`，避免不同批次研究互相污染。
+    - trial runtime 固定按 `tNNN/` 隔离，禁止恢复 `experiments/optuna/<长 study_id>/trial_runtime/trial_NNN/` 的旧布局；新旧路径不做双兼容读取。
+    - 历史 `runtime_data/experiments/optuna/` 属于已退役 research 运行态：在清掉 training history 的无消费者路径引用后整体删除，不保留同内容副本或路径兼容层；正式 serving recovery 只依赖已验证的 slim recovery bundle。
     - trial 级运行目录固定落在对应 `study_id` 目录内。
     - batch 级目录固定按 `runtime_data/experiments/optuna_batch/<batch_id>/` 隔离；`batch_id` 必须继续作为目录名的一部分，避免不同批次研究互相污染。
     - `optuna/` 与 `optuna_batch/` 都属于 research-only 研究根；二者都不得写入正式 `training_runs/` 冠军链。

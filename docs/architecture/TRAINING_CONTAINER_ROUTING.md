@@ -23,7 +23,7 @@
     - 角色：唯一正式调度器 + 正式可写数据容器。
     - 特点：可写 `trad_data/unified`，负责数据更新、正式周期任务、当前 `LGBM` 正式训练主链。
   - `scheduler_iofast`
-    - 角色：长跑 / 长测 / 重 I/O 的推荐 runner。
+    - 角色：长跑 / 长测 / 重 I/O 的推荐 runner；带 `execution_lane=research_iofast` 的 scheduler task 只能通过显式 research runner 领取，不能直接消费正式 request inbox。
     - 特点：`/app/trad_data/unified` 挂载为只读快照，读稳定、I/O 更友好，但不负责正式写数据。
   - `snapshotter`
     - 角色：把正式 `unified` 数据复制到快照卷。
@@ -109,6 +109,11 @@
 
 - `LGBM` 正式选股 smoke / 注册表验收
   - `docker compose exec -T scheduler sh -lc "cd /app && python <正式 smoke 脚本或 one-off 验证命令>"`
+
+- `research_iofast` 显式任务领取
+  - 前提：任务必须已由正式 `scheduler` 从 `runtime_data/task_requests/inbox/` 创建；不得向 `runtime_data/research_runner/jobs/` 直接写入 job。
+  - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_research_iofast_runner.py --job-id <job_id>"`
+  - `--next` 只领取一个当前可领取 job；`--rerun-job-id <job_id>` 只创建带新 nonce 的显式重跑 job，不直接执行。
 
 - `RL` / 长跑训练
   - `docker compose exec -T scheduler_iofast sh -lc "cd /app && <RL正式命令>"`

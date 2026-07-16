@@ -276,7 +276,11 @@
 - 正式消费者只能通过正式 registry / snapshot / manifest 找模型：
   - selector：`runtime_data/stock_selector_registry__global.json`
   - RL incumbent：`runtime_data/trader_rl_incumbent_registry.json`
-  - serving/model snapshot：`serving_model_snapshots`、`runtime_data/model_snapshots`
+  - RL serving 运行时：`runtime_data/trader_rl_incumbent_registry.json` 指向的 manifest 与 artifact persistence；不得把 snapshot 当作第二个运行时读取源。
+  - serving/model snapshot：`serving_model_snapshots`、`runtime_data/model_snapshots`，只作为最近两代的恢复锚点与人工审计导出。
+- 新生成的 RL recovery bundle 固定只包含：模型 artifact、artifact metadata、`manifest.json`、存在时的 `selection_symbols.json`、`recovery_bundle.json`（其中记录当次原始 registry entry、来源路径、文件大小与 SHA-256）。不得复制整棵 `training_run`，尤其不得把 `formal_reference_eval`、replay、Optuna trial 或其他 research 目录混入 recovery bundle。
+- recovery bundle 的恢复流程必须先把 artifact / metadata 恢复到 persistence，再由 bundle 内原始 registry entry 与 manifest 恢复或核验 registry；它不改变正常 serving 的读取路径。
+- 既有整棵 `training_run` snapshot 是历史恢复锚点：在完成 index、registry、训练历史和文档引用的只读盘点，并获得用户单独确认前，不得自动迁移、覆盖或删除。获批迁移时，历史 bundle 必须额外记录旧 snapshot index 行与由 manifest 兼容签名重建的最小 registry 输入；后续清理只能按“先新增瘦身 bundle、再隔离恢复验证、最后分批删除”的方式进行，避免恢复锚点断链或形成两套 current。
 - RL 训练产物清理必须先保护 `runtime_data/trader_rl_incumbent_registry.json` 当前引用的 `runtime_data/training_runs/*`，并保护 `runtime_data/training_history.json` 仍引用的历史 run，再按最近 formal / smoke / 时间窗口判断清理候选；不得把当前 serving / 回滚锚点或训练历史断链成普通过期 run 删除。
 - RL `run_receipts` 只允许先做人工复核分类；普通训练 `rl_training_runtime__trader_rl_training__start/finish` 可用窄范围 review 单独列候选，但 `exception`、`rl_reward_regression`、`rl_training_batch` 以及命中 incumbent/history/active/high-budget/docs/stable pointer 的 receipt 不得混入第一批删除口径；本清理脚本 `--apply` 默认仍不删除 `run_receipts`。
 - 测试产物不得长期堆积在 `models/test/models` 与 `models/test/metadata`。

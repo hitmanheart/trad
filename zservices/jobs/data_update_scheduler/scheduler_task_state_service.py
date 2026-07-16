@@ -15,6 +15,7 @@ from collections import deque
 from dataclasses import fields
 from typing import Protocol
 
+from .research_iofast_runner import ResearchJobStore, is_research_iofast_task
 from .runner import enqueue_task
 from .state_store import DataUpdateTask
 from .task_defs import _DEFAULT_TASK_PARAMS, _TASK_TYPE_PARAMS, DataUpdateTaskType, TaskPriority
@@ -146,6 +147,18 @@ class SchedulerTaskStateService:
         )
         for key, value in task_field_overrides.items():
             setattr(task, key, value)
+        if is_research_iofast_task(task.metadata):
+            job_result = ResearchJobStore().submit(task)
+            task.metadata["research_runner"] = dict(job_result)
+            if bool(job_result.get("created")):
+                self.persist_task_history(task)
+            host.logger.info(
+                "研究任务已交给显式 runner: task=%s job=%s created=%s",
+                task.task_id,
+                job_result.get("job_id"),
+                job_result.get("created"),
+            )
+            return str(job_result.get("job_id") or task.task_id)
         with host.lock:
             enqueue_task(host, task)
             if task.depends_on:

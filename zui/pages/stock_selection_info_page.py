@@ -17,6 +17,7 @@ import streamlit as st
 
 from share.contracts.model_version_contracts import get_stock_selection_feature_set_lifecycle
 from share.utils.structure_intent_runtime_resolver import load_structure_intent_live_latest
+from zservices.governance.manual_review_item_ids import stock_selector_auto_promotion_item_id
 from zui.base import ZBasePage
 from zui.pages.stock_selection_info_loaders import (
     load_latest_stock_selection_snapshot as _load_latest_stock_selection_snapshot,
@@ -25,9 +26,17 @@ from zui.pages.stock_selection_info_loaders import (
     try_read_json_dict as _try_read_json_dict,
 )
 from zui.pages.structure_intent_display import render_structure_intent_summary
+from zui.services.manual_review_data_service import (
+    acknowledge,
+    format_ack_status_caption,
+    get_ack_info,
+    is_acknowledged,
+)
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
+
+STOCK_SELECTOR_AUTO_PROMOTION_LAST = Path("runtime_data/stock_selector_auto_promotion_last.json")
 
 
 def _safe_metric_text(value: object, *, default: str = "N/A") -> str:
@@ -45,6 +54,177 @@ def _as_list(value: object) -> list[object]:
     if not isinstance(value, list):
         return []
     return [item for item in value]
+
+
+def _resolve_project_path(raw_path: object) -> Path:
+    value = str(raw_path or "").strip().replace("\\", "/")
+    if value.startswith("/app/"):
+        value = value[len("/app/") :]
+    return Path(value)
+
+
+def _pct_text(value: object) -> str:
+    try:
+        if not isinstance(value, (int, float)):
+            return "未产出"
+        return f"{float(value):.2%}"
+    except (TypeError, ValueError, OverflowError):
+        return "未产出"
+
+
+def _select_quality_horizon_key(
+    *,
+    topk_by_horizon: JsonDict,
+    rank_ic_by_horizon: JsonDict,
+    target_horizon: object,
+) -> str:
+    """优先目标持有期；未落盘时选最接近且两类指标完整的标准评估窗。"""
+    target_days = _safe_int(target_horizon, default=0)
+    candidates: list[tuple[int, str]] = []
+    for raw_key in set(topk_by_horizon).intersection(rank_ic_by_horizon):
+        key = str(raw_key)
+        normalized = key.lower().removesuffix("d")
+        days = _safe_int(normalized, default=0)
+        if days > 0:
+            candidates.append((days, key))
+    if not candidates:
+        return ""
+    exact = next((key for days, key in candidates if days == target_days), "")
+    if exact:
+        return exact
+    return min(candidates, key=lambda item: (abs(item[0] - target_days), item[0]))[1]
+
+
+def _load_current_selector_training_readout(registry: JsonDict | None = None) -> JsonDict:
+    """只读聚合 current registry 对应 manifest 的固定验证集指标。"""
+    registry_payload = registry or _as_json_dict(_load_stock_selector_registry(env_tag="global"))
+    current = _as_json_dict(registry_payload.get("current"))
+    history = _as_list(registry_payload.get("history"))
+    metadata = _as_json_dict(current.get("metadata"))
+    manifest_path = _resolve_project_path(metadata.get("manifest_path"))
+    manifest = _as_json_dict(_try_read_json_dict(manifest_path)) if manifest_path.exists() else {}
+    if not current or not manifest:
+        return {
+            "status": "missing",
+            "current_version_id": str(current.get("version_id") or ""),
+            "manifest_path": manifest_path.as_posix(),
+            "rows": [],
+        }
+
+    previous = _as_json_dict(history[-1]) if history else {}
+    rows: JsonRows = []
+    for raw_model in _as_list(manifest.get("models")):
+        model = _as_json_dict(raw_model)
+        if not model:
+            continue
+        horizon = model.get("horizon_days")
+        horizon_key = str(int(horizon)) if isinstance(horizon, (int, float)) else str(horizon or "")
+        quality = _as_json_dict(model.get("stock_selection_quality_summary"))
+        topk_by_horizon = _as_json_dict(quality.get("topk_quality_by_horizon"))
+        rank_ic_by_horizon = _as_json_dict(quality.get("rank_ic_by_horizon"))
+        quality_horizon_key = _select_quality_horizon_key(
+            topk_by_horizon=topk_by_horizon,
+            rank_ic_by_horizon=rank_ic_by_horizon,
+            target_horizon=horizon,
+        )
+        topk = _as_json_dict(topk_by_horizon.get(quality_horizon_key))
+        rank_ic = _as_json_dict(rank_ic_by_horizon.get(quality_horizon_key))
+        rank_ic_text = (
+            f"{_safe_float_text(rank_ic.get('rank_ic_mean'), digits=4)} / "
+            f"{_safe_float_text(rank_ic.get('ic_ir'), digits=4)}"
+            if rank_ic
+            else "未产出"
+        )
+        rows.append(
+            {
+                "Trader": str(model.get("trader_type") or "-"),
+                "模型产物": "成功" if bool(model.get("success")) else "失败",
+                "模型目标持有期（未来）": f"{horizon_key}d" if horizon_key else "未记录",
+                "实际评估窗口": quality_horizon_key or "未产出",
+                "Top10 平均收益": _pct_text(topk.get("avg_return")),
+                "正收益率": _pct_text(topk.get("positive_rate")),
+                "平均最大回撤幅度": _pct_text(topk.get("avg_max_drawdown")),
+                "Rank IC / IR": rank_ic_text,
+                "验证样本日": str(rank_ic.get("sample_days") or "未产出"),
+            }
+        )
+    return {
+        "status": "ready" if rows else "missing_metrics",
+        "current_version_id": str(current.get("version_id") or ""),
+        "previous_version_id": str(previous.get("version_id") or ""),
+        "registry_updated_at": str(current.get("updated_at") or ""),
+        "manifest_path": manifest_path.as_posix(),
+        "training_timestamp": str(manifest.get("timestamp") or manifest.get("generated_at") or ""),
+        "training_as_of_date": str(manifest.get("as_of_date") or ""),
+        "training_job_id": str(manifest.get("job_id") or ""),
+        "training_profile_id": str(manifest.get("training_profile_id") or ""),
+        "success_trader_count": sum(1 for row in rows if row.get("模型产物") == "成功"),
+        "trader_count": len(rows),
+        "rows": rows,
+    }
+
+
+def _render_current_selector_training_readout(*, registry: JsonDict, auto_promotion: JsonDict) -> None:
+    """渲染可导航的正式 selector 当前事实，不混入 TradingPlan/Paper 证据。"""
+    readout = _load_current_selector_training_readout(registry)
+    st.subheader("当前 LGBM 选股模型（正式 current）")
+    if str(readout.get("status") or "") != "ready":
+        st.warning("当前 selector manifest 或同版本训练验证指标暂缺，不能展示收益/回撤结论。")
+        st.caption(f"期望来源：`{str(readout.get('manifest_path') or '-')}`")
+        return
+
+    decision = _as_json_dict(auto_promotion.get("decision"))
+    current_after = _as_json_dict(auto_promotion.get("current_after"))
+    current_version = str(readout.get("current_version_id") or "")
+    receipt_version = str(decision.get("version_id_after") or current_after.get("version_id") or "")
+    replaced_by_latest_receipt = bool(decision.get("auto_adopted")) and receipt_version == current_version
+    cols = st.columns(3)
+    cols[0].metric("最后训练时间", _safe_metric_text(readout.get("training_timestamp")))
+    cols[1].metric(
+        "训练结果",
+        f"{readout.get('success_trader_count', 0)}/{readout.get('trader_count', 0)} 成功",
+    )
+    cols[2].metric("训练数据截止", _safe_metric_text(readout.get("training_as_of_date")))
+    st.caption(
+        "下表是 current registry 精确指向 manifest 的固定验证集 raw selector 指标。"
+        "实际评估窗口优先使用模型目标持有期；未落盘时使用最接近的标准评估窗。"
+        "它不含 RL、风控、席位或订单，不等同于替换后的独立市场收益。"
+    )
+    rows: JsonRows = []
+    for raw_row in _as_list(readout.get("rows")):
+        row = _as_json_dict(raw_row)
+        rows.append(
+            {
+                "Trader": row.get("Trader"),
+                "模型产物": row.get("模型产物"),
+                "最后训练后晋级新模型": _yes_no_text(replaced_by_latest_receipt),
+                "模型目标持有期（未来）": row.get("模型目标持有期（未来）"),
+                "实际评估窗口": row.get("实际评估窗口"),
+                "Top10 平均收益": row.get("Top10 平均收益"),
+                "正收益率": row.get("正收益率"),
+                "平均最大回撤幅度": row.get("平均最大回撤幅度"),
+                "Rank IC / IR": row.get("Rank IC / IR"),
+                "验证样本日": row.get("验证样本日"),
+            }
+        )
+    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+
+    if not auto_promotion:
+        return
+    notice = _as_json_dict(auto_promotion.get("notice"))
+    item_id = stock_selector_auto_promotion_item_id(auto_promotion)
+    acked = bool(is_acknowledged(item_id=item_id))
+    ack_info = get_ack_info(item_id=item_id) or {}
+    with st.expander("LGBM 自动更新回执（已生效）", expanded=False):
+        st.write(str(notice.get("summary") or "当前回执未提供摘要。"))
+        st.caption(f"记录ID：`{item_id}`；{format_ack_status_caption(acked=acked, ack_at=str(ack_info.get('ack_at') or ''))}")
+        note = st.text_input("备注(可选)-LGBM 自动更新", value="", key="ack_note_stock_selector_auto_promotion")
+        if st.button("记录为已知悉", type="primary", use_container_width=True, key="ack_btn_stock_selector_auto_promotion"):
+            if acknowledge(item_id=item_id, note=note):
+                st.success("已记录 LGBM 自动更新通知为已知悉。")
+            else:
+                st.error("写入知悉记录失败（请检查 runtime_data 是否可写）。")
+        st.json(auto_promotion)
 
 
 def _style_fit_source_human(value: object) -> str:
@@ -284,6 +464,10 @@ class StockSelectionInfoPage(ZBasePage):
         reg = _as_json_dict(_load_stock_selector_registry(env_tag="global"))
         current = _as_json_dict(reg.get("current"))
         current_meta = _as_json_dict(current.get("metadata"))
+        auto_promotion = _as_json_dict(_try_read_json_dict(STOCK_SELECTOR_AUTO_PROMOTION_LAST))
+
+        _render_current_selector_training_readout(registry=reg, auto_promotion=auto_promotion)
+        st.divider()
 
         st.subheader("🎯 选股链路摘要（运行态事实）")
         c1, c2, c3, c4 = st.columns(4)

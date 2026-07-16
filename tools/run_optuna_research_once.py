@@ -4,7 +4,7 @@
 文件名：run_optuna_research_once.py
 文件职责：
 - 以 research-only 方式运行 Optuna 参数搜索，支持 `config/optuna_research_config.json::param_space.*` 下的 algo / schedule 搜索 section；
-- 每个 trial 复用现有 RL smoke 训练入口，但把运行态隔离到 `runtime_data/experiments/optuna/...`；
+- 每个 trial 复用现有 RL smoke 训练入口，但把运行态隔离到 `runtime_data/research/optuna/s_<study_hash>/tNNN/...`；
 - 产出 summary / trials / manifest / history / last，供新人或新 AI 复核，不写正式 latest/history/manifest。
 """
 
@@ -27,6 +27,8 @@ if str(_REPO_ROOT) not in sys.path:
 from tools.optuna_research_runtime_helpers import (
     OptunaResearchAbort as _OptunaResearchAbort,
     build_curriculum_alignment as _build_curriculum_alignment,
+    build_optuna_research_root as _build_optuna_research_root,
+    build_optuna_study_root as _build_optuna_study_root,
     build_trial_runtime_root as _build_trial_runtime_root,
     copy_base_candidate_file as _copy_base_candidate_file,
     copy_explicit_candidate_file as _copy_explicit_candidate_file,
@@ -2117,14 +2119,16 @@ def run_optuna_research_once(
     if normalized_study_tag:
         study_prefix = f"{study_prefix}_{normalized_study_tag}"
     study_id = f"{study_prefix}_{study_ts}"
-    experiment_root = base_runtime_root / "experiments" / "optuna" / study_id
+    optuna_root = _build_optuna_research_root(base_runtime_root)
+    experiment_root = _build_optuna_study_root(base_runtime_root=base_runtime_root, study_id=study_id)
     report_root = _REPO_ROOT / "reports" / "research" / "optuna" / study_id
     storage_path = experiment_root / "study.sqlite3"
     trials_path = experiment_root / "trials.json"
     summary_path = experiment_root / "summary.json"
     manifest_path = experiment_root / "manifest.json"
-    history_path = base_runtime_root / "experiments" / "optuna" / "history" / f"{study_id}.json"
-    last_path = base_runtime_root / "experiments" / "optuna" / "optuna_research_last.json"
+    study_key = experiment_root.name
+    history_path = optuna_root / "history" / f"{study_key}.json"
+    last_path = optuna_root / "optuna_research_last.json"
     report_summary_path = report_root / "summary.json"
     normalized_abort_reason = _normalize_abort_reason(abort_reason)
     abort_status = _derive_abort_status(normalized_abort_reason)
@@ -2653,7 +2657,7 @@ def main() -> int:
     parser.add_argument("--allowed-keys", default="learning_rate,batch_size,n_epochs", help="默认只开放训练域 learning_rate,batch_size,n_epochs")
     parser.add_argument("--n-trials", type=int, default=3, help="默认跑 3 个 research-only trial")
     parser.add_argument("--timeout-sec", type=int, default=0, help="可选 study timeout，0 表示不限制")
-    parser.add_argument("--runtime-root", default=str((_REPO_ROOT / "runtime_data").as_posix()), help="基础 runtime root；research 产物写到其 experiments/optuna 下")
+    parser.add_argument("--runtime-root", default=str((_REPO_ROOT / "runtime_data").as_posix()), help="基础 runtime root；research 产物写到其 research/optuna/s_<study_hash> 下")
     parser.add_argument("--data-root", default=str((_REPO_ROOT / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "symbol").as_posix()), help="默认读取本地 stock_daily/symbol SSOT")
     parser.add_argument("--window-days", type=int, default=80, help="训练窗口天数；默认贴近当前正式课程 base window")
     parser.add_argument("--stage1-timesteps", type=int, default=24, help="smoke/research 默认 stage1 步数")
@@ -2693,7 +2697,7 @@ def main() -> int:
     )
     parser.add_argument("--abort-reason", default="", help="可选：收到 SIGTERM/SIGINT 时写入的中止原因，例如 wall_clock_redesign")
     parser.add_argument("--study-tag", default="", help="可选 study tag；会写入 study_id，方便隔离正式研究目录")
-    parser.add_argument("--skip-last-pointer", action="store_true", help="只写本次 study 目录与 history，不覆盖 experiments/optuna/optuna_research_last.json")
+    parser.add_argument("--skip-last-pointer", action="store_true", help="只写本次 study 目录与 history，不覆盖 research/optuna/optuna_research_last.json")
     parser.add_argument("--symbols", default="", help="可选逗号分隔 symbols；会写入隔离 candidate_symbols_by_trader.json")
     parser.add_argument("--candidate-file", default="", help="可选：显式指定 candidate_symbols_by_trader.json；用于复用 candidate_history / candidate_shadow 快照")
     parser.add_argument("--selection-artifact-path", default="", help="可选：显式指定 selection_symbols.json；用于复用完整 broad/holdout/fine 选择结果")

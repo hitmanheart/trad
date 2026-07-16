@@ -8,13 +8,14 @@ from __future__ import annotations
 
 from collections import deque
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, TypeGuard, cast
 
 import pytest
 
 from share.types import TaskStatus
-from zservices.jobs.data_update_scheduler import runner
+from zservices.jobs.data_update_scheduler import research_iofast_runner, runner
 from zservices.jobs.data_update_scheduler.runner import execute_task, expire_timed_out_running_tasks, get_runnable_tasks
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
 from zservices.jobs.data_update_scheduler.task_defs import DataUpdateTaskType, TaskPriority
@@ -65,8 +66,11 @@ def _is_json_dict(value: object) -> TypeGuard[dict[str, object]]:
 
 def test_get_runnable_tasks_defers_research_iofast_task_on_formal_lane(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.delenv("SCHEDULER_EXECUTION_LANE", raising=False)
+    store = research_iofast_runner.ResearchJobStore(root=tmp_path / "research_jobs")
+    monkeypatch.setattr(research_iofast_runner, "ResearchJobStore", lambda: store)
     task = DataUpdateTask(
         task_id="task-research",
         task_type=DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE,
@@ -81,11 +85,11 @@ def test_get_runnable_tasks_defers_research_iofast_task_on_formal_lane(
     runnable = get_runnable_tasks(_runner_host(scheduler))
 
     assert runnable == []
-    assert list(scheduler.task_queues[TaskPriority.LOW]) == [task]
-    assert task.metadata["lane_guard_status"] == "deferred"
-    assert task.metadata["lane_guard_reason"] == "execution_lane_mismatch"
-    assert task.metadata["lane_guard_required"] == "research_iofast"
-    assert task.metadata["lane_guard_current"] == "formal"
+    assert list(scheduler.task_queues[TaskPriority.LOW]) == []
+    assert task.metadata["lane_guard_status"] == "research_runner_enqueued"
+    assert task.metadata["lane_guard_remove_from_formal_queue"] is True
+    assert task.metadata["research_runner"]["job_id"] == "task-research"
+    assert store.next_claimable_job_id() == "task-research"
     assert scheduler.persisted == 1
 
 

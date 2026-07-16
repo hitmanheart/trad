@@ -92,11 +92,11 @@ def _resolve_training_run_manifest_path_by_run_id(run_id: str) -> Path | None:
     if top_level_path.exists():
         return top_level_path
 
-    optuna_root = Path("runtime_data") / "experiments" / "optuna"
+    optuna_root = Path("runtime_data") / "research" / "optuna"
     if not optuna_root.exists():
         return None
     matches = sorted(
-        optuna_root.glob(f"*/trial_runtime/trial_*/training_runs/{run_id_text}/manifest.json")
+        optuna_root.glob(f"*/t*/training_runs/{run_id_text}/manifest.json")
     )
     if len(matches) > 1:
         joined = ",".join(str(path.as_posix()) for path in matches)

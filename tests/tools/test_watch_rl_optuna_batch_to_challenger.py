@@ -158,8 +158,8 @@ def test_extract_best_params_snapshot_from_completed_batch_summary() -> None:
                     "best_trial_selection_reason": "secondary_acceptance_preferred",
                     "completed_trial_count": 6,
                     "failed_trial_count": 0,
-                    "summary_path": "runtime_data/experiments/optuna/optuna_stable_demo/summary.json",
-                    "manifest_path": "runtime_data/experiments/optuna/optuna_stable_demo/manifest.json",
+                    "summary_path": "runtime_data/research/optuna/s_demo_stable/summary.json",
+                    "manifest_path": "runtime_data/research/optuna/s_demo_stable/manifest.json",
                 }
             ]
         }
@@ -181,8 +181,8 @@ def test_extract_best_params_snapshot_from_completed_batch_summary() -> None:
             "best_trial_selection_reason": "secondary_acceptance_preferred",
             "completed_trial_count": 6,
             "failed_trial_count": 0,
-            "summary_path": "runtime_data/experiments/optuna/optuna_stable_demo/summary.json",
-            "manifest_path": "runtime_data/experiments/optuna/optuna_stable_demo/manifest.json",
+            "summary_path": "runtime_data/research/optuna/s_demo_stable/summary.json",
+            "manifest_path": "runtime_data/research/optuna/s_demo_stable/manifest.json",
         }
     ]
 

@@ -84,9 +84,9 @@ def _child_summary(
         "best_trial_selection_reason": "secondary_acceptance_preferred" if aligned else "objective_only_no_secondary_acceptance_pass",
         "selection_artifact_path": selection_artifact_path,
         "artifacts": {
-            "summary_path": f"runtime_data/experiments/optuna/optuna_{trader}_demo/summary.json",
-            "manifest_path": f"runtime_data/experiments/optuna/optuna_{trader}_demo/manifest.json",
-            "trials_path": f"runtime_data/experiments/optuna/optuna_{trader}_demo/trials.json",
+            "summary_path": f"runtime_data/research/optuna/s_{trader}_demo/summary.json",
+            "manifest_path": f"runtime_data/research/optuna/s_{trader}_demo/manifest.json",
+            "trials_path": f"runtime_data/research/optuna/s_{trader}_demo/trials.json",
         },
         "best_trial": {
             "quality_gate_passed": quality_gate_passed,

@@ -1895,6 +1895,12 @@ def run_scheduled_trader_rl_training_job(
             ),
         )
 
+    except (KeyboardInterrupt, SystemExit) as exc:
+        _helper_finalize_failed_run_from_runtime_context(
+            runtime_context={**globals(), **locals()},
+            exc=RuntimeError(f"training_interrupted:{type(exc).__name__}"),
+        )
+        raise
     except Exception as exc:  # noqa: BLE001 - top-level finalizer must persist failed training manifests.
         return _helper_finalize_failed_run_from_runtime_context(
             runtime_context={**globals(), **locals()},

@@ -265,7 +265,7 @@ def _build_legacy_hpo_view(summary: JsonDict) -> JsonDict:
 
 
 def _build_latest_optuna_summary(runtime_root: Path, *, repo_root: Path) -> JsonDict:
-    last_path = runtime_root / "experiments" / "optuna" / "optuna_research_last.json"
+    last_path = runtime_root / "research" / "optuna" / "optuna_research_last.json"
     payload = _read_json_dict(last_path)
     if not payload:
         return {

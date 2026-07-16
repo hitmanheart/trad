@@ -585,6 +585,12 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
       - 默认窗口：最近 `60` 个交易日；默认 trader：`default/stable/trend/opportunistic/explorer`
       - 语义：周度离线评估前允许补齐"当天已有选股快照、但漏导出的计划文件"，避免把流程缺口误判成策略没赚钱。
   - 研究入口（正式口径）
+    - `research_iofast` 显式 runner（2026-07-16 起）：`scheduler` 仍是 `runtime_data/task_requests/inbox/` 的唯一消费者；它创建带 `execution_lane=research_iofast` 的 canonical task 时，只写一次 task history，并把可执行任务事实落入 `runtime_data/research_runner/jobs/{job_id}.json`。该目录不是第二个 request inbox，不接受 UI/CLI 直接投递。
+    - `scheduler_iofast` 只允许通过显式 runner 按 `job_id` 或 ready job 领取上述事实；它不得消费 `task_requests/inbox`、不得启动正式 scheduler 主循环、不得执行会写 `trad_data/unified` 的正式数据任务。
+    - research job 稳定状态仅为 `ready / leased / retry_wait / succeeded / failed`。`leased` 必须带 owner 与 expiry；runner 重启后只能在 lease 超时后重领，禁止并发重复执行。
+    - 幂等键固定由 `task_type + 去除 request/boot/guard 瞬态字段后的标准化 metadata` 计算。相同 key 的 `ready / leased / retry_wait / succeeded` job 必须复用既有 `job_id`；需要同语义重跑时只能由显式 runner 生成新的 rerun nonce，禁止借 scheduler 每轮重建。
+    - 自动退避只适用于显式标记的可重试研究失败，最多 `3` 次尝试，固定为 `5m -> 15m -> 60m`；输入校验、契约、数据缺失或业务失败必须直接 `failed`，不得盲目重跑。job 状态和 task history 都是可观测事实，不能把 `leased` 写成已完成。
+    - 兼容迁移：已滞留在 formal 内存队列的 research task 首次遇到 lane 不匹配时，必须一次性转存为 research job 并从 formal queue 移除；不得继续每个 tick 重写 history。
     - 长窗 Team Gate 研究已统一纳入 `DataUpdateTaskType.TEAM_GATE_LONG_WINDOW_COMPARE` + `team_gate_long_window_compare`；历史脚本不得恢复为第二套研究或门禁入口。
     - 同一正式入口允许模式参数（强约束：不新增第二入口）：
       - `payload.mode`：`full_research | decision_fast | summary_only`
@@ -610,9 +616,11 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
 - 当前正式语义
   - `LGBM` 周度正式训练成功后，允许自动把新 manifest 绑定进 `stock_selector_registry`，避免正式候选池、RL 训练、正式计划生成继续吃旧股票池。
   - 正式选股主链固定为当前 `stock_selector_registry` 指向的 LGBM ranker；若 `lgbm_ranker_enabled=True` 但模型、registry、as_of_date、data_manager 或 stock pool 不可用，必须 fail-fast，禁止回旧规则继续产正式选股。旧规则选股 fallback 入口已退役，旧 `allow_legacy_traditional_fallback` 口径不得恢复或接入 scheduler 正式 `STOCK_SELECTION`。
-  - 验收锚点：周训任务 metadata 包含 `auto_promotion`；`runtime_data/stock_selector_registry__global.json` 指向最新正式 manifest；`runtime_data/stock_selector_auto_promotion_last.json` 留下"已生效、待人工知悉"的通知快照。
+  - 验收锚点：周训任务 metadata 包含 `auto_promotion`；`runtime_data/stock_selector_registry__global.json` 指向最新固定配方周训 manifest；`runtime_data/stock_selector_auto_promotion_last.json` 留下"已生效、待人工知悉"的可追溯回执，必须带 `event_id / report_id / training_job_id / version_id / as_of_date / training_profile_id`。`event_id` 识别训练批次，`report_id` 识别不可覆盖的单次回执。
 - 业务语义
-  - 只要是覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的正式 LGBM 周训，并且四个 trader 都成功产出模型，就允许自动晋级；RL 自动周训默认已暂停，RL 候选仍必须走统一冠军替换门。
+  - 覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的固定配方正式 LGBM 周训，只要四个 trader 都成功产出模型，就自动更新 selector current，以最新训练数据适应市场；这不是参数自动搜索。周训不得删除旧模型，registry 保留 current 与有界 history，模型物理清理只能由 `tools/build_model_asset_retention_index.py` 先行判定为无引用候选后单独治理。RL 自动周训默认已暂停，RL 候选仍必须走统一冠军替换门。
+  - selector 自身 alpha 的主评估是同日期、同 universe、同 TopK、同持有期和同成本的 raw selector 成对后验；收益差是主判断，最大回撤/尾部损失为安全底线，胜率、夏普、覆盖率、换手和集中度只作辅助诊断。该评估服务周训健康检查和回退研究，不改变固定配方周训的即时自动更新语义。`fair25d` 端到端回放继续服务 RL 晋级、trader 实盘链路诊断和资金裁决，不作为日常 selector 周训选模门禁；只有 feature、label、candidate pool 或输出契约发生实质变化时，才可额外用于集成回归检查。
+  - UI 统一在“晋升证据审核”页展示当前 LGBM selector：必须从 `stock_selector_registry__global.json::current` 解析精确 manifest，再读取 manifest 内逐 trader 的固定验证集 raw selector 指标。页面必须同时展示最后训练时间、训练成功数、是否由最新自动更新回执替换、当前/前一版本和训练批次；`Top10` 收益、正收益率、回撤幅度、IC/IR 只能标为训练验证指标，替换后的独立市场后验尚未成熟时必须明确显示“尚未形成”，不得混读 `stock_selection_quality_last.json` 或冒充实盘收益。
   - 跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须在 UI 给出"已知悉"通知。
   - UI 的 ack 仅表示"人已看到"，不阻塞已生效版本，也不回退已生效版本。
   - `style_fit shadow` 当前只保留监督式路线；版本、训练、metadata、失败回退和读板细节统一看 `docs/architecture/MODEL_VERSION_REGISTRY.md`，动态实验结论统一看 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。

@@ -411,10 +411,10 @@ def list_pending_manual_reviews() -> list[ManualReviewItem]:
                     status="pending",
                     severity="info",
                     updated_at_utc=updated,
-                    page_key="promotion_review",
+                    page_key="stock_selection_info",
                     summary=summary,
                     detail_hint=str(STOCK_SELECTOR_AUTO_PROMOTION_LAST).replace("\\", "/"),
-                    action_hint="建议：进入「晋升证据审核详情」查看已生效版本；确认后仅记录已知悉，不会阻塞或回退当前正式模型。",
+                    action_hint="建议：进入「选股总览」查看当前正式版本、训练验证指标和已生效回执；确认后仅记录已知悉，不会阻塞或回退当前正式模型。",
                 )
             )
 

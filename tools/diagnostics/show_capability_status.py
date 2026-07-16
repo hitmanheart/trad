@@ -402,7 +402,7 @@ def _build_capabilities(repo_root: Path, runtime_root: Path) -> list[dict[str, A
                 "直接影响资金/订单/仓位/晋级裁决",
             ],
             "artifact_paths": [
-                "runtime_data/experiments/optuna/...",
+                "runtime_data/research/optuna/s_<study_hash>/...",
                 "runtime_data/experiments/optuna_batch/...",
                 "reports/research/optuna/...",
                 "reports/research/optuna_batch/...",

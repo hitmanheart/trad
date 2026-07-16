@@ -918,10 +918,14 @@ def test_evaluate_registry_write_gate_allows_periodic_scratch_only_with_paired_f
         promotion_decision={"promoted": True, "reason": "model_gate_passed"},
         challenger_summary={
             "status": "ready",
+            "effective_25d_evidence_status": "ok",
             "formal_reference_eval": {
                 "status": "executed",
                 "evidence_source": "research_paired_fair25d_fallback",
-                "incumbent_compare_candidate": {"artifact_id": "incumbent_artifact"},
+                "incumbent_compare_candidate": {
+                    "artifact_id": "incumbent_artifact",
+                    "summary": {"effective_25d_evidence_status": "ok"},
+                },
             },
         },
         runtime_metadata={

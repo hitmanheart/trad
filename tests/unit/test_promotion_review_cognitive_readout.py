@@ -23,6 +23,10 @@ from zui.pages.promotion_review_page import (
     _load_strategy_quality_snapshot,
     _status_text,
 )
+from zui.pages.stock_selection_info_page import (
+    _load_current_selector_training_readout,
+    _select_quality_horizon_key,
+)
 
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
@@ -35,6 +39,69 @@ def test_promotion_review_status_text_humanizes_common_codes() -> None:
     assert _status_text("pending_review") == "等待人工审核"
     assert _status_text("fail") == "失败"
     assert _status_text("") == "暂缺"
+
+
+def test_current_selector_training_readout_uses_registry_manifest_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    manifest_path = tmp_path / "runtime_data" / "stock_selection_lgbm_ranker" / "demo.json"
+    _write_json(
+        tmp_path / "runtime_data" / "stock_selector_registry__global.json",
+        {
+            "current": {
+                "version_id": "lgbm_ranker__demo",
+                "updated_at": "2026-07-16T15:00:00+08:00",
+                "metadata": {"manifest_path": "/app/runtime_data/stock_selection_lgbm_ranker/demo.json"},
+            },
+            "history": [{"version_id": "lgbm_ranker__previous"}],
+        },
+    )
+    _write_json(
+        manifest_path,
+        {
+            "timestamp": "2026-07-16T14:00:00+08:00",
+            "as_of_date": "2026-07-15",
+            "job_id": "weekly_lgbm__demo",
+            "training_profile_id": "profile_demo",
+            "models": [
+                {
+                    "trader_type": "trend",
+                    "success": True,
+                    "horizon_days": 10,
+                    "stock_selection_quality_summary": {
+                        "topk_quality_by_horizon": {
+                            "10": {"avg_return": 0.12, "positive_rate": 0.6, "avg_max_drawdown": 0.08}
+                        },
+                        "rank_ic_by_horizon": {"10": {"rank_ic_mean": 0.2, "ic_ir": 1.5, "sample_days": 40}},
+                    },
+                }
+            ],
+        },
+    )
+
+    readout = _load_current_selector_training_readout()
+
+    assert readout["status"] == "ready"
+    assert readout["current_version_id"] == "lgbm_ranker__demo"
+    assert readout["previous_version_id"] == "lgbm_ranker__previous"
+    assert readout["success_trader_count"] == 1
+    rows = readout["rows"]
+    assert isinstance(rows, list)
+    assert rows[0]["实际评估窗口"] == "10"
+    assert rows[0]["Top10 平均收益"] == "12.00%"
+    assert rows[0]["平均最大回撤幅度"] == "8.00%"
+
+
+def test_current_selector_training_readout_uses_nearest_standard_window_when_needed() -> None:
+    window = _select_quality_horizon_key(
+        topk_by_horizon={"5d": {}, "10d": {}, "20d": {}},
+        rank_ic_by_horizon={"5d": {}, "10d": {}, "20d": {}},
+        target_horizon=12,
+    )
+
+    assert window == "10d"
 
 
 def test_promotion_review_formats_backtest_validity_with_symbol_samples() -> None:

@@ -213,6 +213,7 @@ def _build_selector_quality_repair_decision(
     refresh_result: dict[str, Any],
     profitability_gate: dict[str, Any] | None,
     weak_traders: list[dict[str, Any]],
+    adopt_readiness: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     intervention_status = str(intervention_summary.get("status") or "unknown")
     return {
@@ -225,5 +226,8 @@ def _build_selector_quality_repair_decision(
             str((profitability_gate or {}).get("status") or "") == "fail"
             or any(str(item.get("status") or "") == "weak" for item in weak_traders)
         ),
-        "should_adopt_new_version": bool(intervention_status == "retrained_pending_adopt"),
+        "should_adopt_new_version": bool(
+            isinstance(adopt_readiness, dict)
+            and str(adopt_readiness.get("status") or "") == "manual_adopt_candidate"
+        ),
     }

@@ -33,6 +33,12 @@ def _write_candidate(runtime_dir: Path, *, artifact_id: str, updated_at: str, ru
         },
     )
     _write_json(
+        manifest_path.parent / "selection_symbols.json",
+        {"symbols": ["000001.SZ"], "artifact_id": artifact_id},
+    )
+    (manifest_path.parent / "formal_reference_eval" / "replay.txt").parent.mkdir(parents=True, exist_ok=True)
+    (manifest_path.parent / "formal_reference_eval" / "replay.txt").write_text("not a recovery input", encoding="utf-8")
+    _write_json(
         runtime_dir / "trader_rl_incumbent_registry.json",
         {
             "schema_version": 1,
@@ -109,6 +115,25 @@ def test_sync_rl_serving_model_snapshots_keeps_latest_two(
     git_rows = git_index["traders"]["stable"]
     assert [row["artifact_id"] for row in local_rows] == ["art3", "art2"]
     assert [row["artifact_id"] for row in git_rows] == ["art3", "art2"]
+
+    for snapshot_root in (local_root, git_root):
+        art3_snapshot = next(path for path in snapshot_root.rglob("*") if path.is_dir() and path.name.endswith("__art3"))
+        bundle = json.loads((art3_snapshot / "recovery_bundle.json").read_text(encoding="utf-8"))
+        assert (art3_snapshot / "artifact" / "art3.zip").exists()
+        assert (art3_snapshot / "artifact" / "art3.json").exists()
+        assert (art3_snapshot / "manifest.json").exists()
+        assert (art3_snapshot / "selection_symbols.json").exists()
+        assert bundle["schema_version"] == 1
+        assert bundle["artifact_id"] == "art3"
+        assert bundle["source_registry_entry"]["artifact_id"] == "art3"
+        assert {file_row["relative_path"] for file_row in bundle["files"]} == {
+            "artifact/art3.zip",
+            "artifact/art3.json",
+            "manifest.json",
+            "selection_symbols.json",
+        }
+        assert not (art3_snapshot / "training_run").exists()
+        assert not any(path.name == "formal_reference_eval" for path in art3_snapshot.rglob("*"))
 
     assert not any("art1" in str(p) for p in local_root.rglob("*"))
     assert not any("art1" in str(p) for p in git_root.rglob("*"))

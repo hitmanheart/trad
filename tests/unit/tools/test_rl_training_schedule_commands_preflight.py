@@ -237,7 +237,7 @@ def test_build_trader_plan_context_single_repeat_with_explicit_reuse_marks_same_
 def test_build_trader_plan_context_marks_selection_artifact_path_as_reuse() -> None:
     args = _build_args(observation_schema_version=RL_OBSERVATION_SCHEMA_VERSION_FORMAL)
     selection_path = (
-        "/app/runtime_data/experiments/optuna/study/trial_runtime/trial_000/"
+        "/app/runtime_data/research/optuna/s_study/t000/"
         "training_runs/rl_trend_trial/selection_symbols.json"
     )
     cfg = {
@@ -367,11 +367,10 @@ def test_resolve_compare_baseline_manifest_metadata_reads_optuna_trial_run_id(
     baseline_manifest = (
         tmp_path
         / "runtime_data"
-        / "experiments"
+        / "research"
         / "optuna"
-        / "study_a"
-        / "trial_runtime"
-        / "trial_000"
+        / "s_study_a"
+        / "t000"
         / "training_runs"
         / "rl_trend_trial"
         / "manifest.json"
@@ -395,7 +394,7 @@ def test_resolve_compare_baseline_manifest_metadata_reads_optuna_trial_run_id(
 
     assert (
         manifest_path
-        == "/app/runtime_data/experiments/optuna/study_a/trial_runtime/trial_000/training_runs/rl_trend_trial/manifest.json"
+        == "/app/runtime_data/research/optuna/s_study_a/t000/training_runs/rl_trend_trial/manifest.json"
     )
     assert as_of_date == "2026-07-03"
 

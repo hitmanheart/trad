@@ -562,6 +562,71 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
     return new_parts, new_stats
 
 
+def _try_project_cached_features_with_existing_labels(
+    *,
+    request: _SharedDatasetRequestLike,
+    cached_parts: JsonDict,
+    cached_stats: JsonDict,
+    output_feature_cols: list[str] | tuple[str, ...] | None = None,
+) -> tuple[JsonDict, JsonDict] | None:
+    """Project a feature-only delta when the cached labels are provably unchanged."""
+    cfg = getattr(request, "cfg", None)
+    if str(getattr(request.encode_relevance, "__name__", "")) != "_encode_rank_labels_0_4":
+        return None
+
+    cached_config = _as_dict(cached_stats.get("config"))
+    label_semantic_fields = (
+        "label_version",
+        "label_family",
+        "entry_delay_days",
+        "horizon_days",
+        "risk_adjusted_label",
+        "risk_adjusted_epsilon",
+        "industry_neutral_label",
+        "tail_risk_threshold",
+        "allow_experimental_multi_horizon_label",
+        "embargo_trading_days",
+    )
+    if any(cached_config.get(field) != getattr(cfg, field, None) for field in label_semantic_fields):
+        return None
+
+    cached_feature_cols = [str(col) for col in _as_list(cached_parts.get("feature_cols")) if str(col).strip()]
+    requested_feature_cols = [
+        str(col)
+        for col in list(output_feature_cols if output_feature_cols is not None else getattr(cfg, "feature_cols", []) or [])
+        if str(col).strip()
+    ]
+    feature_index = {str(col): int(index) for index, col in enumerate(cached_feature_cols)}
+    if not requested_feature_cols or any(col not in feature_index for col in requested_feature_cols):
+        return None
+
+    projected_x: JsonDict = {}
+    feature_indices = [feature_index[col] for col in requested_feature_cols]
+    for split, groups in _as_dict(cached_parts.get("parts_X")).items():
+        projected_groups: list[np.ndarray] = []
+        for group in _as_list(groups):
+            try:
+                matrix = np.asarray(group)
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if matrix.ndim != 2:
+                return None
+            projected_groups.append(np.asarray(matrix[:, feature_indices]).copy())
+        projected_x[str(split)] = projected_groups
+
+    projected_parts = dict(cached_parts)
+    projected_parts["feature_cols"] = list(requested_feature_cols)
+    projected_parts["parts_X"] = projected_x
+    projected_stats = dict(cached_stats)
+    projected_config = dict(cached_config)
+    projected_config["feature_cols"] = list(requested_feature_cols)
+    projected_config["feature_set_version"] = str(getattr(cfg, "feature_set_version", "") or "")
+    projected_stats["feature_cols"] = list(requested_feature_cols)
+    projected_stats["config"] = projected_config
+    projected_stats["cache_projected_features_with_existing_labels"] = True
+    return projected_parts, projected_stats
+
+
 def _shared_dataset_cache_payload_compatible_except_features(
     *,
     cached_key_payload: JsonDict,
@@ -734,6 +799,13 @@ def _try_resolve_paired_control_shared_dataset_cache_payload(
             cached_stats=_as_dict(cached_stats_by_trader.get(trader_type)),
             output_feature_cols=list(getattr(request_by_trader[trader_type].cfg, "feature_cols", []) or []),
         )
+        if reencoded is None and not exact_key_match:
+            reencoded = _try_project_cached_features_with_existing_labels(
+                request=request_by_trader[trader_type],
+                cached_parts=_as_dict(cached_parts_by_trader.get(trader_type)),
+                cached_stats=_as_dict(cached_stats_by_trader.get(trader_type)),
+                output_feature_cols=list(getattr(request_by_trader[trader_type].cfg, "feature_cols", []) or []),
+            )
         if reencoded is None:
             return None
         resolved_parts_by_trader[trader_type], resolved_stats_by_trader[trader_type] = reencoded

@@ -2444,6 +2444,111 @@ def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_
     assert _require_dict(stable_stats["config"])["feature_set_version"] == "narrow_feature_set"
 
 
+def test_paired_control_shared_dataset_cache_projects_non_multi_label_without_rebuild(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        SharedTraderDatasetRequest,
+        SSOTRankerDatasetConfig,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+
+    def _cfg(feature_cols: tuple[str, ...]) -> SSOTRankerDatasetConfig:
+        return SSOTRankerDatasetConfig(
+            label_version="label_v7_quality_guard_v2_h12",
+            label_family="quality_guard_v2",
+            entry_delay_days=1,
+            horizon_days=12,
+            industry_neutral_label=True,
+            risk_adjusted_label=False,
+            risk_adjusted_epsilon=0.005,
+            tail_risk_threshold=0.05,
+            feature_set_version="feature_set_demo",
+            feature_cols=feature_cols,
+            train_month_start=202501,
+            train_month_end=202501,
+            val_month_start=202502,
+            val_month_end=202502,
+            test_month_start=202503,
+            test_month_end=202503,
+            embargo_trading_days=13,
+            start_yyyymmdd="20250101",
+            end_yyyymmdd="20250331",
+        )
+
+    wide_request = SharedTraderDatasetRequest(
+        trader_type="stable",
+        cfg=_cfg(("return_5d", "total_mv_log", "crash_tail_ratio_20d")),
+        encode_relevance=runtime_mod._encode_rank_labels_0_4,
+    )
+    narrow_request = SharedTraderDatasetRequest(
+        trader_type="stable",
+        cfg=_cfg(("return_5d", "total_mv_log")),
+        encode_relevance=runtime_mod._encode_rank_labels_0_4,
+    )
+    parts_by_trader: dict[str, object] = {
+        "stable": {
+            "feature_cols": ["return_5d", "total_mv_log", "crash_tail_ratio_20d"],
+            "parts_X": {
+                "train": [np.asarray([[0.01, 10.0, 0.8], [0.02, 20.0, 0.4]], dtype=float)],
+                "val": [],
+                "test": [],
+            },
+            "parts_y": {"train": [np.asarray([4, 0], dtype=int)], "val": [], "test": []},
+            "group_symbols": {"train": [["000001.SZ", "000002.SZ"]], "val": [], "test": []},
+            "group_sizes": {"train": [2], "val": [], "test": []},
+            "group_as_of_dates": {"train": ["2025-01-20"], "val": [], "test": []},
+        }
+    }
+    stats_by_trader: dict[str, object] = {
+        "stable": {
+            "success": True,
+            "config": {
+                "label_version": wide_request.cfg.label_version,
+                "label_family": wide_request.cfg.label_family,
+                "entry_delay_days": wide_request.cfg.entry_delay_days,
+                "horizon_days": wide_request.cfg.horizon_days,
+                "risk_adjusted_label": wide_request.cfg.risk_adjusted_label,
+                "risk_adjusted_epsilon": wide_request.cfg.risk_adjusted_epsilon,
+                "industry_neutral_label": wide_request.cfg.industry_neutral_label,
+                "tail_risk_threshold": wide_request.cfg.tail_risk_threshold,
+                "allow_experimental_multi_horizon_label": wide_request.cfg.allow_experimental_multi_horizon_label,
+                "embargo_trading_days": wide_request.cfg.embargo_trading_days,
+                "feature_cols": list(wide_request.cfg.feature_cols),
+            },
+            "splits": {"train": 1, "val": 0, "test": 0},
+            "industry_by_symbol": {},
+        }
+    }
+
+    runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="pair_non_multi_feature_projection",
+        requests=[wide_request],
+        parts_by_trader=parts_by_trader,
+        stats_by_trader=stats_by_trader,
+    )
+    loaded = runtime_mod._try_load_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="pair_non_multi_feature_projection",
+        requests=[narrow_request],
+    )
+
+    assert loaded is not None
+    loaded_parts, loaded_stats, event = loaded
+    assert event["status"] == "hit_projected_feature_view"
+    stable_parts = _require_dict(loaded_parts["stable"])
+    stable_stats = _require_dict(loaded_stats["stable"])
+    cached_labels = _require_list(_require_dict(_require_dict(parts_by_trader["stable"])["parts_y"])["train"])
+    loaded_labels = _require_list(_require_dict(stable_parts["parts_y"])["train"])
+    np.testing.assert_array_equal(_require_array(loaded_labels[0]), _require_array(cached_labels[0]))
+    assert stable_stats["cache_projected_features_with_existing_labels"] is True
+    train_parts = _require_list(_require_dict(stable_parts["parts_X"])["train"])
+    np.testing.assert_allclose(_require_array(train_parts[0]), np.asarray([[0.01, 10.0], [0.02, 20.0]]))
+
+
 def test_paired_control_shared_dataset_cache_reuses_global_content_across_pair_ids(tmp_path, monkeypatch) -> None:
     import zservices.training.lgbm_training_runtime as runtime_mod
     from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (

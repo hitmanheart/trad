@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -113,7 +114,7 @@ def mark_latest_runtime_artifacts_aborted(
     abort_reason: str,
     stopped_at_utc: str,
 ) -> None:
-    progress_files = sorted(experiment_root.glob("trial_runtime/trial_*/tmp/rl_training_progress/*.json"))
+    progress_files = sorted(experiment_root.glob("t*/tmp/rl_training_progress/*.json"))
     if progress_files:
         latest_progress = max(progress_files, key=lambda path: path.stat().st_mtime)
         payload = read_json(latest_progress)
@@ -122,7 +123,7 @@ def mark_latest_runtime_artifacts_aborted(
             payload["stop_reason"] = abort_reason
             payload["stopped_at_utc"] = stopped_at_utc
             write_json(latest_progress, payload)
-    manifest_files = sorted(experiment_root.glob("trial_runtime/trial_*/training_runs/*/manifest.json"))
+    manifest_files = sorted(experiment_root.glob("t*/training_runs/*/manifest.json"))
     if manifest_files:
         latest_manifest = max(manifest_files, key=lambda path: path.stat().st_mtime)
         payload = read_json(latest_manifest)
@@ -238,8 +239,23 @@ def seed_trial_runtime_registry_files(*, base_runtime_root: Path, trial_runtime_
     return copied
 
 
+def build_optuna_research_root(base_runtime_root: Path) -> Path:
+    return base_runtime_root / "research" / "optuna"
+
+
+def compact_study_key(study_id: str) -> str:
+    normalized = str(study_id or "").strip()
+    if not normalized:
+        raise ValueError("study_id_required")
+    return f"s_{hashlib.sha256(normalized.encode('utf-8')).hexdigest()[:16]}"
+
+
+def build_optuna_study_root(*, base_runtime_root: Path, study_id: str) -> Path:
+    return build_optuna_research_root(base_runtime_root) / compact_study_key(study_id)
+
+
 def build_trial_runtime_root(experiment_root: Path, trial_number: int) -> Path:
-    return experiment_root / "trial_runtime" / f"trial_{int(trial_number):03d}"
+    return experiment_root / f"t{int(trial_number):03d}"
 
 
 def parse_extra_metadata(path_str: str) -> dict[str, Any]:

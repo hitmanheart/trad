@@ -93,6 +93,7 @@ def test_jobs_direct_consumers_stay_explicitly_allowlisted() -> None:
     allowed_direct_imports = {
         ("tools/diagnostics/daily_workflow_smoke.py", "zservices.jobs.data_update_scheduler"),
         ("tools/run_distribution_t_track_adjustment_once.py", "zservices.jobs.data_update_scheduler"),
+        ("tools/run_research_iofast_runner.py", "zservices.jobs.data_update_scheduler.research_iofast_runner"),
         ("tools/run_distribution_t_track_adjustment_once.py", "zservices.jobs.data_update_scheduler.task_defs"),
         ("tools/run_trader_plan_export_once.py", "zservices.jobs.data_update_scheduler"),
         ("tools/run_weekend_offline_eval_once.py", "zservices.jobs.data_update_scheduler"),

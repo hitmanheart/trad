@@ -46,5 +46,5 @@ def test_manual_review_pending_items_include_stock_selector_auto_promotion(
     matched = [it for it in items if getattr(it, "title", "") == "LGBM 自动晋级通知"]
     assert matched
     item = matched[0]
-    assert item.page_key == "promotion_review"
+    assert item.page_key == "stock_selection_info"
     assert "已自动晋级到 lgbm_ranker__2026-03-27__job_new" in item.summary

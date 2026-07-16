@@ -68,7 +68,7 @@ _EXPECTED_SERVICE_CALL_CATEGORIES: Counter[str] = Counter(
         "composition_root": 16,
         "factory_internal": 5,
         "presentation_adapter": 3,
-        "short_lived_candidate": 5,
+        "short_lived_candidate": 7,
         "long_lived_candidate": 10,
     }
 )
@@ -106,6 +106,8 @@ _EXPECTED_SERVICE_CONSTRUCTOR_CALLS: Counter[_ServiceConstructorKey] = Counter(
         ("zservices/trading/max_position_size_offline_compare_service.py", "AccountSnapshotService"): 1,
         ("zservices/trading/phase0_offline_compare_service.py", "AccountSnapshotService"): 1,
         ("zservices/trading/position_sizing_mode_offline_compare_service.py", "AccountSnapshotService"): 1,
+        ("zservices/trading/production_aligned_replay_account_timeline.py", "SeatLedgerService"): 1,
+        ("zservices/trading/production_aligned_replay_account_timeline.py", "AccountSnapshotService"): 1,
         ("zservices/trading/trade_gate_service.py", "TradeGateService"): 1,
         ("zservices/validation/validation_service_factory.py", "UnifiedDataValidationService"): 1,
         ("zservices/visualization/visualization_manager.py", "VisualizationService"): 1,

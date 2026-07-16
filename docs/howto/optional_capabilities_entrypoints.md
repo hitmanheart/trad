@@ -193,24 +193,24 @@
       - `docker compose exec -T scheduler_iofast sh -lc "cd /app && python tools/run_optuna_research_batch.py --trader-types stable,trend,opportunistic,explorer --max-parallel-traders 4 --n-trials 2 --window-days 80 --stage1-timesteps 400000 --stage2-timesteps 160000 --eval-episodes 25 --max-broad-symbols 240 --max-fine-symbols 360 --schedule-mode formal --allowed-keys learning_rate,batch_size,n_epochs,gamma,ent_coef,gae_lambda,vf_coef,max_grad_norm,clip_range,n_steps --study-tag rl4trader_formal_80d_course --json"`
     - 人话：如果要让 Optuna 研究更贴近当前正式课程，就把训练量、股票池和评估轮次先拉到与正式主线接近；`schedule_mode=formal` 会继续从 base schedule 继承 `recent/current=30`、`window_size=20` 和 `min_rows_required=30`。当前正式读法要按 `80+30` 两阶段训练主课程理解，其中 `current_market_window_days=30` 只负责 current-eval/current-market 切片，避免研究链又退回旧 `365/120/60` 课表，也避免把 `current=30` 误读成第三段训练。
   - 当前产物路径：
-    - `runtime_data/experiments/optuna/...`
+    - `runtime_data/research/optuna/s_<study_hash>/...`
     - `reports/research/optuna/...`
     - `runtime_data/experiments/optuna_batch/<batch_id>/algo_overrides_by_trader.json`
     - `runtime_data/experiments/optuna_batch/<batch_id>/research_overrides_by_trader.json`
     - `runtime_data/experiments/optuna_batch/<batch_id>/algo_overrides_export_report.json`
   - 典型产物包括：
-    - `runtime_data/experiments/optuna/<study_id>/manifest.json`
-    - `runtime_data/experiments/optuna/<study_id>/summary.json`
-    - `runtime_data/experiments/optuna/<study_id>/trials.json`
-    - `runtime_data/experiments/optuna/history/<study_id>.json`
-    - `runtime_data/experiments/optuna/optuna_research_last.json`
+    - `runtime_data/research/optuna/s_<study_hash>/manifest.json`
+    - `runtime_data/research/optuna/s_<study_hash>/summary.json`
+    - `runtime_data/research/optuna/s_<study_hash>/trials.json`
+    - `runtime_data/research/optuna/history/s_<study_hash>.json`
+    - `runtime_data/research/optuna/optuna_research_last.json`
   - 课程对齐读法补充：
     - study `summary.json / manifest.json` 现在会额外写 `curriculum_alignment`
     - batch `summary.json / manifest.json` 现在会额外写 `curriculum_alignment.by_trader`
     - 人话：先看这轮 research 是不是还贴着当前正式课程；如果已经偏到旧 `365d` 训练窗（不是当前 `40d` P50 口径）或其他专项窗口，就先按“偏离研究”降权解读，不要直接拿去和新课程 confirm 混读
 - 当前真实 smoke 结论（2026-06-02 复核口径）：
   - `app` 容器里已完成一次 `1 trial` 的 research-only smoke；
-  - trial 产物已确认写入 `runtime_data/experiments/optuna/...` 与 `reports/research/optuna/...`；
+  - trial 产物已确认写入 `runtime_data/research/optuna/s_<study_hash>/...` 与 `reports/research/optuna/...`；完整 `study_id` 位于 manifest / summary / trials，旧 `runtime_data/experiments/optuna` 不再读取。
   - 共享训练内核会额外留下：
     - `models/models/trader_rl_*.zip`
     - `models/metadata/trader_rl_*.json`

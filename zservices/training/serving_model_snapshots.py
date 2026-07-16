@@ -2,12 +2,14 @@
 文件路径：zservices/training/serving_model_snapshots.py
 文件名：serving_model_snapshots.py
 文件职责：
-- 为 RL trader 的正式冠军 / bootstrap 起点生成"最近两代可恢复模型"快照。
-- 同步维护本地 runtime 快照与 Git 导出目录快照，各自最多保留 2 代。
+- 为 RL trader 的正式冠军 / bootstrap 起点生成最近两代的最小 recovery bundle。
+- bundle 仅复制恢复必需 artifact、metadata、manifest 与选择输入；不复制整棵 training_run。
+- 同步维护本地 runtime 快照与 Git 导出目录快照；它们只用于恢复/审计，serving 不从此读取。
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from datetime import datetime, timezone
@@ -18,6 +20,8 @@ from zinfra.persistence.model_persistence_factory import resolve_model_persisten
 _LOCAL_ROOT = Path("runtime_data/model_snapshots/rl_trader")
 _GIT_EXPORT_ROOT = Path("serving_model_snapshots/rl_trader")
 _INDEX_FILE = "index.json"
+_RECOVERY_BUNDLE_FILE = "recovery_bundle.json"
+_RECOVERY_BUNDLE_SCHEMA_VERSION = 1
 
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
@@ -134,10 +138,71 @@ def _copy_file(src: Path, dst: Path) -> None:
     shutil.copy2(src, dst)
 
 
-def _copy_tree(src: Path, dst: Path) -> None:
-    if dst.exists():
-        shutil.rmtree(dst, ignore_errors=True)
-    shutil.copytree(src, dst)
+def _file_recovery_record(*, source_path: Path, bundled_path: Path, relative_path: str) -> JsonDict:
+    digest = hashlib.sha256()
+    with bundled_path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return {
+        "relative_path": str(relative_path),
+        "source_path": str(source_path.as_posix()),
+        "size_bytes": int(bundled_path.stat().st_size),
+        "sha256": digest.hexdigest(),
+    }
+
+
+def _copy_recovery_file(*, source_path: Path, bundle_root: Path, relative_path: str) -> JsonDict | None:
+    if not source_path.exists():
+        return None
+    bundled_path = bundle_root / relative_path
+    _copy_file(source_path, bundled_path)
+    return _file_recovery_record(
+        source_path=source_path,
+        bundled_path=bundled_path,
+        relative_path=relative_path,
+    )
+
+
+def _write_recovery_bundle(
+    *,
+    bundle_root: Path,
+    snapshot_id: str,
+    trader_type: str,
+    artifact_id: str,
+    candidate: JsonDict,
+    run_dir: Path,
+    manifest_path: Path,
+    model_path: Path,
+    metadata_path: Path,
+) -> None:
+    files: JsonRows = []
+    for source_path, relative_path in (
+        (model_path, f"artifact/{model_path.name}"),
+        (metadata_path, f"artifact/{metadata_path.name}"),
+        (manifest_path, "manifest.json"),
+        (run_dir / "selection_symbols.json", "selection_symbols.json"),
+    ):
+        record = _copy_recovery_file(
+            source_path=source_path,
+            bundle_root=bundle_root,
+            relative_path=relative_path,
+        )
+        if record is not None:
+            files.append(record)
+    _write_json_dict(
+        bundle_root / _RECOVERY_BUNDLE_FILE,
+        {
+            "schema_version": _RECOVERY_BUNDLE_SCHEMA_VERSION,
+            "snapshot_id": str(snapshot_id),
+            "trader_type": str(trader_type),
+            "artifact_id": str(artifact_id),
+            "source_registry_entry": dict(candidate),
+            "source_run_path": str(run_dir.as_posix()),
+            "source_manifest_path": str(manifest_path.as_posix()),
+            "files": list(files),
+            "created_at_utc": _utc_now_iso(),
+        },
+    )
 
 
 def _resolve_host_path(path: Path) -> Path:
@@ -186,13 +251,17 @@ def _build_snapshot_entry(
     git_dir = git_root / str(trader_type) / snapshot_id
 
     for root in (local_dir, git_dir):
-        (root / "artifact").mkdir(parents=True, exist_ok=True)
-        if model_path.exists():
-            _copy_file(model_path, root / "artifact" / model_path.name)
-        if metadata_path.exists():
-            _copy_file(metadata_path, root / "artifact" / metadata_path.name)
-        if run_dir.exists():
-            _copy_tree(run_dir, root / "training_run")
+        _write_recovery_bundle(
+            bundle_root=root,
+            snapshot_id=snapshot_id,
+            trader_type=str(trader_type),
+            artifact_id=artifact_id,
+            candidate=candidate,
+            run_dir=run_dir,
+            manifest_path=manifest_path,
+            model_path=model_path,
+            metadata_path=metadata_path,
+        )
 
     metadata = _dict_or_empty(manifest.get("metadata"))
     return {

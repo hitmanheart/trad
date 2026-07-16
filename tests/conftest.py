@@ -22,6 +22,15 @@ from _pytest.warning_types import PytestReturnNotNoneWarning, PytestUnknownMarkW
 # Set project root path
 PROJECT_ROOT = Path(__file__).parent.parent
 sys.path.insert(0, str(PROJECT_ROOT))
+_IN_DOCKER = os.path.exists("/.dockerenv") or os.getenv("IN_DOCKER") == "1"
+
+# Hypothesis persists examples while generating tests.  Keep that I/O off the
+# Docker Desktop /app bind mount so health checks measure the test, not 9p latency.
+if _IN_DOCKER:
+    from hypothesis.configuration import set_hypothesis_home_dir
+
+    set_hypothesis_home_dir(Path("/tmp/trad_pytest_hypothesis"))
+
 # Ensure coverage output dir exists when coverage is enabled.
 # Note: coverage data/xml paths are configured under reports/coverage (see .coveragerc / CI).
 try:
@@ -38,8 +47,7 @@ except OSError:
 # - Respect explicit user/env settings (TRAD_DATA_DIR / TEST_DATA_DIR / DATA_DIR).
 # - Otherwise route to temp/trad_data (container: /app/temp/trad_data; local: <repo>/temp/trad_data).
 if not any(os.getenv(name) for name in ("TRAD_DATA_DIR", "TEST_DATA_DIR", "DATA_DIR")):
-    in_docker = os.path.exists("/.dockerenv") or os.getenv("IN_DOCKER") == "1"
-    if in_docker:
+    if _IN_DOCKER:
         os.environ["TEST_DATA_DIR"] = "/app/temp/trad_data"
     else:
         os.environ["TEST_DATA_DIR"] = str(PROJECT_ROOT / "temp" / "trad_data")

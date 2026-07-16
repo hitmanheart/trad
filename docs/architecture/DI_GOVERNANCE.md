@@ -133,6 +133,8 @@
 | 显式短生命周期 | `zservices/trading/max_position_size_offline_compare_service.py:507 AccountSnapshotService` | offline compare -> 报告 | compare transient；保留。 |
 | 显式短生命周期 | `zservices/trading/phase0_offline_compare_service.py:265 AccountSnapshotService` | offline compare -> 报告 | compare transient；保留。 |
 | 显式短生命周期 | `zservices/trading/position_sizing_mode_offline_compare_service.py:273 AccountSnapshotService` | offline compare -> 报告 | compare transient；保留。 |
+| 显式短生命周期 | `zservices/trading/production_aligned_replay_account_timeline.py:101 SeatLedgerService` | formal-current research replay -> 隔离账户根 | 只使用调用方提供的 `output_root`，首日播种隔离 seat ledger；不得读取或写入正式 accounting。 |
+| 显式短生命周期 | `zservices/trading/production_aligned_replay_account_timeline.py:222 AccountSnapshotService` | formal-current research replay -> 隔离账户根 | 只使用调用方提供的 `account_root` 由隔离账本推导 T+1 快照；不得复用正式 singleton。 |
 | P4.2 已收口 | `zui/components/data_status_display.py` | UI display -> UnifiedDataStatusService facade | 默认展示路径复用组合根 singleton；不再直接构造。 |
 | P4.3 已收口 | `zui/pages/data_management_page_modules/download_business_logic.py` | UI 页面 -> DataDownloadWebService facade | 复用组合根 singleton；下载业务语义不变。 |
 | D 已收口 | `zui/pages/data_management_page_modules/download_business_logic.py` | UI 页面 -> `IDataOperationService` facade | 只复用组合根 singleton；兼容 shim 待旧 import 消失后移除。 |

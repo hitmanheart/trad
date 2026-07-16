@@ -25,7 +25,6 @@ from zui.services.manual_review_data_service import (
     is_acknowledged,
     paper_auto_evolution_item_id,
     promotion_evidence_item_id,
-    stock_selector_auto_promotion_item_id,
 )
 from zui.services.promotion_review_read_model import (
     OUT_LAST,
@@ -37,7 +36,6 @@ JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
 PAPER_AUTO_EVOLUTION_LAST = Path("runtime_data/paper_active/paper_auto_evolution_last.json")
-STOCK_SELECTOR_AUTO_PROMOTION_LAST = Path("runtime_data/stock_selector_auto_promotion_last.json")
 TRADING_PLAN_OFFLINE_EVAL_LAST = Path("runtime_data/trading_plan_offline_eval_last.json")
 REVIEW_ROOT = Path("runtime_data") / "review"
 
@@ -759,74 +757,6 @@ def _fmt_float(x: object) -> str:
         return "-"
 
 
-def _yes_no_text(value: object) -> str:
-    return "是" if bool(value) else "否"
-
-
-def _render_stock_selector_auto_promotion_notice(payload: JsonDict | None) -> None:
-    st.subheader("LGBM 自动晋级通知（已生效）")
-    if not isinstance(payload, dict) or not payload:
-        st.info("尚未生成 LGBM 自动晋级通知。")
-        st.caption(f"期望文件：`{STOCK_SELECTOR_AUTO_PROMOTION_LAST.as_posix()}`")
-        return
-
-    decision = _dict_field(payload, "decision")
-    current_after = _dict_field(payload, "current_after")
-    gate = _dict_field(payload, "gate")
-    recent_window = _dict_field(payload, "recent_window")
-    version_change = _dict_field(payload, "version_change")
-    notice = _dict_field(payload, "notice")
-    cleanup = _dict_field(payload, "artifact_cleanup")
-
-    cols = st.columns(4)
-    cols[0].metric("通知状态", _status_text(payload.get("status")))
-    cols[1].metric("是否已自动采用", _yes_no_text(decision.get("auto_adopted")))
-    cols[2].metric("采用后版本", _text_or_dash(decision.get("version_id_after") or current_after.get("version_id")))
-    cols[3].metric("最近8周样本天数", str(recent_window.get("history_days_found") or 0))
-
-    if notice.get("summary"):
-        st.caption(str(notice.get("summary") or ""))
-    changed_fields = _list_field(version_change, "changed_fields")
-    if changed_fields:
-        st.write("- 版本变化：" + "、".join([str(x) for x in changed_fields if str(x).strip()]))
-    st.write(
-        "- 结构门禁："
-        f"要求覆盖 Trader 数={len(_list_field(gate, 'required_traders'))}，"
-        f"已成功={len(_list_field(gate, 'successful_traders'))}，"
-        f"缺失={len(_list_field(gate, 'missing_traders'))}"
-    )
-    if recent_window:
-        st.caption(
-            "最近 8 周上下文："
-            f"状态={_status_text(recent_window.get('status'))}，"
-            f"样本天数={recent_window.get('history_days_found')}，"
-            f"最新日期={recent_window.get('latest_history_as_of_date')}"
-        )
-    if cleanup:
-        st.caption(
-            "旧模型清理："
-            f"状态={_status_text(cleanup.get('status'))}，"
-            f"已删文件数={len(_list_field(cleanup, 'deleted_model_files'))}"
-        )
-
-    item_id = stock_selector_auto_promotion_item_id(payload)
-    acked = bool(is_acknowledged(item_id=item_id))
-    ack_info = get_ack_info(item_id=item_id) or {}
-    ack_at = str(ack_info.get("ack_at") or "").strip()
-    st.write(f"记录ID：`{item_id}`")
-    st.caption(format_ack_status_caption(acked=acked, ack_at=ack_at))
-    note = st.text_input("备注(可选)-LGBM 自动晋级", value="", key="ack_note_stock_selector_auto_promotion")
-    if st.button("记录 LGBM 自动晋级通知为已知悉", type="primary", use_container_width=True, key="ack_btn_stock_selector_auto_promotion"):
-        ok = acknowledge(item_id=item_id, note=note)
-        if ok:
-            st.success("已记录 LGBM 自动晋级通知为已知悉。")
-        else:
-            st.error("写入知悉记录失败（请检查 runtime_data 是否可写）。")
-
-    with st.expander("查看 LGBM 自动晋级通知全文（只读）", expanded=False):
-        st.json(payload)
-
-
 def _render_execution_sanity_summary(payload: JsonDict) -> None:
     ex = _dict_field(payload, "execution_sanity")
     if not ex:
@@ -866,6 +796,13 @@ def _render_execution_sanity_summary(payload: JsonDict) -> None:
             info = _dict_field(by_trader, str(tt))
             orders = _dict_field(info, "orders")
             cost = _dict_field(info, "cost")
+            has_trader_detail = (
+                any(key in info for key in ("status", "reason", "backtest_validity"))
+                or any(key in orders for key in ("total", "rejected", "rejected_ratio", "cash_constrained_partial_fill"))
+                or any(key in cost for key in ("turnover", "fees_total", "slippage_cost_abs"))
+            )
+            if not has_trader_detail:
+                continue
             top_reasons = _list_field(orders, "top_rejection_reasons")
             top_reason = ""
             if top_reasons and isinstance(top_reasons[0], dict):
@@ -894,6 +831,8 @@ def _render_execution_sanity_summary(payload: JsonDict) -> None:
         if rows:
             st.caption("分 Trader 摘要（只读）")
             st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        else:
+            st.info("本次晋升证据未提供分 Trader 执行/成本明细，因此不展示空表。")
 
     calib = (
         _dict_field(payload, "execution_sanity_calibration")
@@ -986,11 +925,9 @@ class PromotionReviewPage(ZBasePage):
             st.rerun()
 
         payload = _read_json(Path(OUT_LAST))
-        auto_promotion_payload = _read_json(STOCK_SELECTOR_AUTO_PROMOTION_LAST)
         if payload is None:
             st.info("尚未生成晋升证据。")
             st.caption(f"期望文件：`{Path(OUT_LAST).as_posix()}`")
-            _render_stock_selector_auto_promotion_notice(auto_promotion_payload)
             return
 
         # Contract: keep item_id generation aligned with zservices consumers.
@@ -1364,9 +1301,6 @@ class PromotionReviewPage(ZBasePage):
 
         with c2:
             st.info("本次仅保留主线晋升证据审核。")
-
-        st.divider()
-        _render_stock_selector_auto_promotion_notice(auto_promotion_payload)
 
         # Paper lane: TradingPolicy 自动进化需要独立 ack（强流程）。
         st.divider()
