@@ -568,3 +568,59 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
     assert replay_kwargs["runtime_channel"] == "research_current_incumbents_fair25d_20260706_200kacct"
     refresh = _require_mapping(task.metadata["trading_plan_fair25d_baseline_refresh"])
     assert refresh["generated"] is True
+
+
+def test_fair25d_baseline_refresh_busy_does_not_refresh_weights(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A replay lock is not evidence and must not downgrade an existing weight SSOT."""
+    monkeypatch.chdir(tmp_path)
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            del start_date, end_date
+            return [f"2026-06-{day:02d}" for day in range(1, 31)] + [
+                "2026-07-01",
+                "2026-07-02",
+                "2026-07-03",
+                "2026-07-06",
+            ]
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        "zservices.trading.max_position_size_offline_compare_service.build_research_account_snapshots",
+        lambda **kwargs: {
+            "account_snapshot_root": "runtime_data/research_accounts/cash_200000_f25d20260706",
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.trading.replay.index_service.generate_production_aligned_replay_report",
+        lambda **kwargs: {"status": "busy", "reason": "replay_lock_held"},
+    )
+
+    def _unexpected_refresh(**kwargs: object) -> NoReturn:
+        raise AssertionError("busy replay must not refresh arbitration weights")
+
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_trading_plan_offline_eval."
+        "_refresh_arbitration_weights_after_offline_eval",
+        _unexpected_refresh,
+    )
+    task = DataUpdateTask(
+        task_id="fair25d-busy",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={"as_of_date": "2026-07-06"},
+    )
+
+    out = _scheduler()._execute_trading_plan_fair25d_baseline_refresh(
+        task=task,
+        trace_id="trace-fair25d-busy",
+    )
+
+    assert out["generated"] is False
+    assert out["status"] == "busy"
+    refresh = _require_mapping(out["arbitration_weights_refresh"])
+    assert refresh["reason"] == "replay_not_successful:busy"

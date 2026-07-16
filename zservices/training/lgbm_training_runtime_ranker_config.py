@@ -1551,6 +1551,7 @@ def _build_lgbm_ranker_model_artifact_payload(
     data_quality: Mapping[str, object],
     dataset_weight_summary: Mapping[str, object],
 ) -> JsonDict:
+    dataset_config = _json_dict((ds_stats or {}).get("config"))
     return {
         "model": model,
         "trader_type": str(trader_type),
@@ -1561,6 +1562,11 @@ def _build_lgbm_ranker_model_artifact_payload(
         "training_profile_id": str(resolved_training_profile_id),
         "training_profile_source": str(training_profile_source),
         "training_parameter_snapshot": dict(training_parameter_snapshot),
+        # Universe membership is a separate training-recipe axis. Keep it out
+        # of the feature contract so a pool threshold change cannot masquerade
+        # as a feature-set change when this artifact is inspected later.
+        "universe_policy_id": str(dataset_config.get("universe_policy_id") or "all_tradable_v1"),
+        "stock_pool_thresholds": _json_dict(dataset_config.get("stock_pool_thresholds")),
         "industry_code_map": (ds_stats or {}).get("industry_code_map", {}),
         "trained_at": datetime.now().isoformat(),
         "label_version": str(label_version),

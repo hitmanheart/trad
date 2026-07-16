@@ -530,6 +530,112 @@ def _append_unique_reason(reasons: list[str], reason: str) -> None:
         reasons.append(value)
 
 
+def _relative_consensus_summary_identity(summary: object) -> JsonDict:
+    node = _as_dict(summary)
+    formal = _as_dict(node.get("formal_reference_eval"))
+    diagnostics = _as_dict(node.get("diagnostics_state"))
+    evidence = _as_dict(node.get("effective_25d_evidence"))
+    return {
+        "formal_reference_status": str(formal.get("status") or ""),
+        "effective_25d_evidence_status": str(node.get("effective_25d_evidence_status") or ""),
+        "plan_coverage_ratio": _safe_float(evidence.get("plan_coverage_ratio"), 0.0),
+        "window_start": str(diagnostics.get("window_start") or ""),
+        "window_end": str(diagnostics.get("window_end") or ""),
+        "account_snapshot_root": str(formal.get("account_snapshot_root") or ""),
+    }
+
+
+def _evaluate_relative_cross_seed_consensus(
+    *,
+    context: Mapping[str, object] | None,
+    challenger_summary: Mapping[str, object],
+    incumbent_candidate: Mapping[str, object] | None,
+    current_hard_failures: list[str],
+    current_drawdown_gate: Mapping[str, object],
+) -> JsonDict:
+    """Allow only two independently confirmed formal relative wins to cover an absolute-score miss."""
+    raw = _as_dict(context)
+    prior = _as_dict(raw.get("prior"))
+    current = _as_dict(raw.get("current"))
+    reasons: list[str] = []
+    if str(prior.get("provenance") or "") != "batch_formal_repeat_result_v1":
+        _append_unique_reason(reasons, "prior_repeat_provenance_missing")
+    prior_identity = _as_dict(prior.get("identity"))
+    current_identity = _as_dict(current)
+    prior_summary = _as_dict(prior.get("challenger_compare_summary"))
+    prior_decision = _as_dict(prior.get("promotion_decision"))
+    prior_breakdown = _as_dict(prior_decision.get("model_gate_metric_breakdown"))
+    prior_hard_failures = [str(item) for item in _list_or_empty(prior_breakdown.get("hard_failures")) if str(item)]
+    prior_drawdown_gate = _as_dict(prior_breakdown.get("max_drawdown_gate"))
+    incumbent_summary = _as_dict((incumbent_candidate or {}).get("summary"))
+    prior_incumbent_summary = _as_dict(prior_decision.get("incumbent_compare_summary"))
+    incumbent_artifact_id = str((incumbent_candidate or {}).get("artifact_id") or "")
+
+    for key in ("trader_type", "repeat_group_id", "as_of_date", "candidate_snapshot_path", "candidate_snapshot_as_of_date"):
+        prior_value = str(prior_identity.get(key) or "")
+        current_value = str(current_identity.get(key) or "")
+        if not prior_value or prior_value != current_value:
+            _append_unique_reason(reasons, f"{key}_mismatch")
+    if str(current_identity.get("schedule_mode") or "") != "formal":
+        _append_unique_reason(reasons, "current_repeat_not_formal")
+    if int(_safe_float(prior_identity.get("seed"), -1.0)) == int(_safe_float(current_identity.get("seed"), -1.0)):
+        _append_unique_reason(reasons, "repeat_seed_not_independent")
+    if int(_safe_float(prior_identity.get("repeat_index"), 0.0)) < 1 or int(
+        _safe_float(current_identity.get("repeat_index"), 0.0)
+    ) < 2:
+        _append_unique_reason(reasons, "repeat_index_not_confirmed")
+    if str(prior_identity.get("incumbent_artifact_id") or "") != incumbent_artifact_id or not incumbent_artifact_id:
+        _append_unique_reason(reasons, "incumbent_artifact_mismatch")
+
+    prior_formal = _relative_consensus_summary_identity(prior_summary)
+    current_formal = _relative_consensus_summary_identity(challenger_summary)
+    for key in ("formal_reference_status", "effective_25d_evidence_status", "window_start", "window_end"):
+        prior_value = str(prior_formal.get(key) or "")
+        current_value = str(current_formal.get(key) or "")
+        if not prior_value or prior_value != current_value:
+            _append_unique_reason(reasons, f"formal_{key}_mismatch")
+    for identity in (prior_formal, current_formal):
+        if str(identity.get("formal_reference_status") or "") != "executed":
+            _append_unique_reason(reasons, "formal_reference_not_executed")
+        if str(identity.get("effective_25d_evidence_status") or "") != "ok":
+            _append_unique_reason(reasons, "effective_25d_evidence_not_ok")
+        if _safe_float(identity.get("plan_coverage_ratio"), 0.0) < 1.0:
+            _append_unique_reason(reasons, "formal_plan_coverage_incomplete")
+    prior_account = str(prior_formal.get("account_snapshot_root") or "")
+    current_account = str(current_formal.get("account_snapshot_root") or "")
+    if not prior_account or not current_account or prior_account == current_account:
+        _append_unique_reason(reasons, "isolated_account_identity_not_independent")
+    if prior_hard_failures or current_hard_failures:
+        _append_unique_reason(reasons, "repeat_hard_failure_present")
+    if not bool(prior_drawdown_gate.get("passed")) or not bool(current_drawdown_gate.get("passed")):
+        _append_unique_reason(reasons, "repeat_drawdown_gate_failed")
+
+    for candidate_summary, reference_summary, label in (
+        (prior_summary, prior_incumbent_summary, "prior"),
+        (_as_dict(challenger_summary), incumbent_summary, "current"),
+    ):
+        candidate_return, _ = _resolve_compare_profitability_metric(candidate_summary)
+        incumbent_return, _ = _resolve_compare_profitability_metric(reference_summary)
+        candidate_p50, _ = _resolve_gate_rolling_20d_profitability_after_fee(candidate_summary)
+        incumbent_p50, _ = _resolve_gate_rolling_20d_profitability_after_fee(reference_summary)
+        if candidate_return < incumbent_return:
+            _append_unique_reason(reasons, f"{label}_total_return_delta_negative")
+        if not isinstance(candidate_p50, (int, float)) or not isinstance(incumbent_p50, (int, float)):
+            _append_unique_reason(reasons, f"{label}_rolling20_p50_missing")
+        elif float(candidate_p50) < float(incumbent_p50):
+            _append_unique_reason(reasons, f"{label}_rolling20_p50_delta_negative")
+
+    return {
+        "passed": not reasons,
+        "reason": "relative_cross_seed_consensus_passed" if not reasons else str(reasons[0]),
+        "reasons": list(reasons),
+        "prior_run_id": str(prior.get("run_id") or ""),
+        "prior_artifact_id": str(prior.get("artifact_id") or ""),
+        "current_repeat_index": int(_safe_float(current_identity.get("repeat_index"), 0.0)),
+        "prior_repeat_index": int(_safe_float(prior_identity.get("repeat_index"), 0.0)),
+    }
+
+
 def _resolve_model_gate_profile(
     *,
     challenger_summary: Mapping[str, object],
@@ -1470,6 +1576,7 @@ def _apply_training_model_gate(
     compare_cfg: Mapping[str, object],
     training_release_lane: str | None,
     release_gate_version: str | None = None,
+    relative_cross_seed_context: Mapping[str, object] | None = None,
 ) -> JsonDict:
     lane = _normalize_training_release_lane(training_release_lane)
     decision = dict(promotion_decision or {})
@@ -1793,15 +1900,27 @@ def _apply_training_model_gate(
             or model_gate_score_delta >= _safe_float(thresholds.get("score_delta_min"), 2.0)
         )
     )
-    model_gate_passed = bool(hard_passed and model_gate_score_passed)
+    relative_cross_seed_consensus = _evaluate_relative_cross_seed_consensus(
+        context=relative_cross_seed_context,
+        challenger_summary=challenger_summary,
+        incumbent_candidate=incumbent_candidate,
+        current_hard_failures=list(hard_failures),
+        current_drawdown_gate=dict(drawdown_gate),
+    )
+    relative_cross_seed_passed = bool(relative_cross_seed_consensus.get("passed"))
+    model_gate_passed = bool(hard_passed and (model_gate_score_passed or relative_cross_seed_passed))
     model_gate_reason = (
-        "model_gate_passed"
+        "relative_cross_seed_consensus_passed"
+        if hard_passed and relative_cross_seed_passed and not model_gate_score_passed
+        else "model_gate_passed"
         if model_gate_passed
         else str(
             hard_failures[0]
             if hard_failures
             else (
-                "model_gate_score_below_threshold"
+                "relative_cross_seed_consensus_passed"
+                if relative_cross_seed_passed
+                else "model_gate_score_below_threshold"
                 if not model_gate_score_passed
                 else str(decision.get("reason") or "keep_incumbent")
             )
@@ -1875,6 +1994,7 @@ def _apply_training_model_gate(
                 "max_drawdown_compensation": _as_dict(model_gate_profile.get("max_drawdown_compensation")),
             },
             "max_drawdown_gate": dict(drawdown_gate),
+            "relative_cross_seed_consensus": dict(relative_cross_seed_consensus),
         },
         "business_advisory_version": str(
             business_advisory_payload.get("business_advisory_version") or _BUSINESS_ADVISORY_VERSION_V1
@@ -1891,8 +2011,8 @@ def _apply_training_model_gate(
             updated["decision_reasons"] = ["model_gate_passed", "no_incumbent_available"]
         else:
             updated["decision"] = "promote"
-            updated["reason"] = "model_gate_passed"
-            updated["decision_reasons"] = ["model_gate_passed"]
+            updated["reason"] = str(model_gate_reason)
+            updated["decision_reasons"] = [str(model_gate_reason)]
         updated["promoted"] = True
     else:
         updated["decision"] = "keep_incumbent"
@@ -1913,6 +2033,7 @@ def _evaluate_promotion_decision(
     compare_cfg: Mapping[str, object],
     training_release_lane: str | None = None,
     release_gate_version: str | None = None,
+    relative_cross_seed_context: Mapping[str, object] | None = None,
 ) -> JsonDict:
     compare_formula = _build_compare_formula_payload(compare_cfg)
     challenger_score, challenger_profitability_metric_used = _compute_compare_score_with_details(
@@ -1944,6 +2065,7 @@ def _evaluate_promotion_decision(
             compare_cfg=compare_cfg,
             training_release_lane=training_release_lane,
             release_gate_version=release_gate_version,
+            relative_cross_seed_context=relative_cross_seed_context,
         )
 
     if not bool(challenger_summary.get("quality_gate_passed")):
@@ -1970,6 +2092,7 @@ def _evaluate_promotion_decision(
             compare_cfg=compare_cfg,
             training_release_lane=training_release_lane,
             release_gate_version=release_gate_version,
+            relative_cross_seed_context=relative_cross_seed_context,
         )
     if not bool(challenger_summary.get("evidence_gate_passed")):
         return _apply_training_model_gate(
@@ -1995,6 +2118,7 @@ def _evaluate_promotion_decision(
             compare_cfg=compare_cfg,
             training_release_lane=training_release_lane,
             release_gate_version=release_gate_version,
+            relative_cross_seed_context=relative_cross_seed_context,
         )
 
     if not isinstance(incumbent_candidate, Mapping):
@@ -2016,6 +2140,7 @@ def _evaluate_promotion_decision(
             compare_cfg=compare_cfg,
             training_release_lane=training_release_lane,
             release_gate_version=release_gate_version,
+            relative_cross_seed_context=relative_cross_seed_context,
         )
 
     incumbent_summary = _as_dict(incumbent_candidate.get("summary"))
@@ -2126,6 +2251,7 @@ def _evaluate_promotion_decision(
         compare_cfg=compare_cfg,
         training_release_lane=training_release_lane,
         release_gate_version=release_gate_version,
+        relative_cross_seed_context=relative_cross_seed_context,
     )
 
 

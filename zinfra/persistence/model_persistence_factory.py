@@ -324,13 +324,15 @@ class ModelPersistenceFactory:
     @classmethod
     def get_filesystem_persistence(cls, **kwargs) -> FileSystemModelPersistence:
         """获取文件系统持久化实例"""
-        config = {"filesystem": kwargs} if kwargs else None
+        filesystem_kwargs = dict(kwargs)
+        instance_name = str(filesystem_kwargs.pop("instance_name", "filesystem") or "filesystem")
+        config = {"filesystem": filesystem_kwargs} if filesystem_kwargs else None
         return cast(
             FileSystemModelPersistence,
             cls.create_persistence(
                 config=config,
                 persistence_type=PersistenceType.FILESYSTEM,
-                instance_name="filesystem",
+                instance_name=instance_name,
             ),
         )
 

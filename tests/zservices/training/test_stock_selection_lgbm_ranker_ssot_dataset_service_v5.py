@@ -42,6 +42,7 @@ def test_ssot_ranker_dataset_config_default_feature_version_matches_formal_contr
 
     cfg = SSOTRankerDatasetConfig()
     assert str(cfg.feature_set_version) == str(STOCK_SELECTION_LGBM_FEATURE_SET_VERSION)
+    assert str(cfg.universe_policy_id) == "all_tradable_v1"
 
 
 def test_load_structure_intent_symbol_readout_by_date_reads_same_day_scores(tmp_path: Path) -> None:
@@ -150,6 +151,92 @@ def test_load_structure_intent_symbol_readout_ignores_legacy_root_for_lgbm(monke
 def _write_csv(path: Path, df: pd.DataFrame) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     df.to_csv(path, index=False)
+
+
+def test_historical_stock_pool_uses_raw_amount_without_changing_model_feature_contract(tmp_path: Path) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    share_capital_dir = tmp_path / "share_capital"
+    _write_csv(
+        share_capital_dir / "20250102_share_capital.csv",
+        pd.DataFrame(
+            [
+                {"symbol": "LIQUID.SZ", "float_market_value": 200000.0},
+                {"symbol": "TINY.SZ", "float_market_value": 1000.0},
+                {"symbol": "ILLQ.SZ", "float_market_value": 200000.0},
+                {"symbol": "CHEAP.SZ", "float_market_value": 200000.0},
+                {"symbol": "ST.SZ", "float_market_value": 200000.0},
+            ]
+        ),
+    )
+    evaluator = ds._HistoricalStockPoolEvaluator(
+        st_intervals_by_symbol={"ST.SZ": [("20240101", "99991231", "20240101")]},
+        namechange_covered_symbols={"LIQUID.SZ", "TINY.SZ", "ILLQ.SZ", "CHEAP.SZ", "ST.SZ"},
+        share_capital_dir=share_capital_dir,
+        float_cap_threshold_billion=12.0,
+        avg_amount_threshold_wan=5000.0,
+        price_threshold_yuan=1.0,
+        amount_history_by_symbol={},
+    )
+    day = pd.DataFrame(
+        [
+            # Synthetic close * volume is only 100. The pool must use raw amount=6000 instead.
+            {"symbol": "LIQUID.SZ", "close": 10.0, "volume": 10.0, "amount": 6000.0},
+            {"symbol": "TINY.SZ", "close": 10.0, "volume": 1000.0, "amount": 6000.0},
+            {"symbol": "ILLQ.SZ", "close": 10.0, "volume": 1000.0, "amount": 100.0},
+            {"symbol": "CHEAP.SZ", "close": 0.8, "volume": 1000.0, "amount": 6000.0},
+            {"symbol": "ST.SZ", "close": 10.0, "volume": 1000.0, "amount": 6000.0},
+        ]
+    )
+
+    eligible, diag = evaluator.eligible_symbols(df_day=day, as_of_yyyymmdd="20250102")
+
+    assert eligible == {"LIQUID.SZ"}
+    assert diag["excluded_by_reason"] == {
+        "missing_namechange_coverage": 0,
+        "st": 1,
+        "float_cap": 1,
+        "avg_amount": 1,
+        "price": 1,
+    }
+    # The evaluator maintains its own raw-amount state and never has access to model feature columns.
+    assert list(evaluator.amount_history_by_symbol["LIQUID.SZ"]) == [6000.0]
+
+
+def test_historical_stock_pool_requires_share_capital_coverage(monkeypatch, tmp_path: Path) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    namechange_dir = tmp_path / "namechange"
+    share_capital_dir = tmp_path / "share_capital"
+    _write_csv(
+        namechange_dir / "stock_namechange_20250102.csv",
+        pd.DataFrame(
+            [
+                {
+                    "ts_code": "LIQUID.SZ",
+                    "name": "Liquid",
+                    "start_date": "20240101",
+                    "end_date": "",
+                    "ann_date": "20240101",
+                }
+            ]
+        ),
+    )
+    daily_path = tmp_path / "20250102_stock_daily.csv"
+    _write_csv(daily_path, pd.DataFrame([{"symbol": "LIQUID.SZ", "amount": 6000.0}]))
+    monkeypatch.setattr(ds, "_resolve_stock_namechange_dir", lambda: namechange_dir)
+    monkeypatch.setattr(ds, "_resolve_share_capital_daily_snapshot_dir", lambda: share_capital_dir)
+
+    evaluator, diag = ds._build_historical_stock_pool_evaluator(
+        cfg=ds.SSOTRankerDatasetConfig(universe_policy_id="historical_stock_pool_v1"),
+        daily_paths_before_window=[],
+        daily_paths_in_window=[daily_path],
+    )
+
+    assert evaluator is None
+    assert diag["status"] == "not_ready"
+    assert diag["reason"] == "historical_share_capital_snapshot_missing"
+    assert diag["missing_snapshot_dates"] == ["20250102"]
 
 
 def _prepare_minimal_ranker_raw_fixture(tmp_path: Path) -> tuple[Path, Path, Path, Path, list[str], list[str]]:

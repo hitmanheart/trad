@@ -224,6 +224,13 @@ def _finalize_successful_periodic_scratch_challenger_report(
 ) -> dict[str, Any]:
     batch_path = resolve_batch_path_from_report_payload(report=report, repo_root=repo_root)
     if not isinstance(batch_path, Path):
+        requested_traders = [str(item).strip() for item in report.get("traders", []) if str(item).strip()]
+        if requested_traders and len(requested_traders) != len(_FORMAL_TRADERS):
+            return {
+                "status": "not_applicable",
+                "reason": "subset_batch_has_embedded_per_trader_formal_results",
+                "traders": requested_traders,
+            }
         return {
             "status": "skipped",
             "reason": "final_formal_four_trader_batch_not_found",
@@ -353,6 +360,27 @@ def _resolve_selection_artifact_path_from_run_id_by_trader(
     raw_mapping: str,
     traders: list[str],
 ) -> dict[str, str]:
+    selection_run_id_by_trader = _parse_selection_artifact_run_id_mapping(
+        raw_mapping=raw_mapping,
+        traders=traders,
+    )
+    out: dict[str, str] = {}
+    for trader in traders:
+        run_id = str(selection_run_id_by_trader.get(str(trader)) or "").strip()
+        if not run_id:
+            continue
+        selection_path = _resolve_training_run_selection_symbols_path_by_run_id(run_id)
+        if selection_path is None:
+            raise ValueError(f"selection_artifact_from_run_id_not_found:{trader}:{run_id}")
+        out[str(trader)] = f"/app/{selection_path.as_posix()}"
+    return out
+
+
+def _parse_selection_artifact_run_id_mapping(
+    *,
+    raw_mapping: str,
+    traders: list[str],
+) -> dict[str, str]:
     text = str(raw_mapping or "").strip()
     if not text:
         return {}
@@ -377,16 +405,11 @@ def _resolve_selection_artifact_path_from_run_id_by_trader(
                 raise ValueError(f"invalid_selection_artifact_from_run_id_by_trader_entry:{item}")
             selection_run_id_by_trader[trader] = run_id
 
-    out: dict[str, str] = {}
-    for trader in traders:
-        run_id = str(selection_run_id_by_trader.get(str(trader)) or "").strip()
-        if not run_id:
-            continue
-        selection_path = _resolve_training_run_selection_symbols_path_by_run_id(run_id)
-        if selection_path is None:
-            raise ValueError(f"selection_artifact_from_run_id_not_found:{trader}:{run_id}")
-        out[str(trader)] = f"/app/{selection_path.as_posix()}"
-    return out
+    return {
+        str(trader): str(selection_run_id_by_trader[str(trader)]).strip()
+        for trader in traders
+        if str(selection_run_id_by_trader.get(str(trader)) or "").strip()
+    }
 
 
 def _resolve_continue_overrides_from_run_id_by_trader(
@@ -824,6 +847,7 @@ def _build_periodic_scratch_challenger_schedule(
     algo_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
     schedule_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
     selection_artifact_path_by_trader: dict[str, str] | None = None,
+    selection_reuse_run_id_by_trader: dict[str, str] | None = None,
     continue_overrides_by_trader: dict[str, dict[str, Any]] | None = None,
     compare_baseline_run_id_by_trader: dict[str, str] | None = None,
     compare_baseline_manifest_path_by_trader: dict[str, str] | None = None,
@@ -837,6 +861,7 @@ def _build_periodic_scratch_challenger_schedule(
     overrides_map = dict(algo_overrides_by_trader or {})
     schedule_map = dict(schedule_overrides_by_trader or {})
     selection_artifact_map = dict(selection_artifact_path_by_trader or {})
+    selection_reuse_run_id_map = dict(selection_reuse_run_id_by_trader or {})
     continue_overrides_map = dict(continue_overrides_by_trader or {})
     baseline_run_map = dict(compare_baseline_run_id_by_trader or {})
     baseline_manifest_map = dict(compare_baseline_manifest_path_by_trader or {})
@@ -883,6 +908,9 @@ def _build_periodic_scratch_challenger_schedule(
         selection_artifact_path = str(selection_artifact_map.get(str(trader)) or "").strip()
         if selection_artifact_path:
             node["selection_artifact_path"] = selection_artifact_path
+        selection_reuse_run_id = str(selection_reuse_run_id_map.get(str(trader)) or "").strip()
+        if selection_reuse_run_id:
+            node["selection_reuse_run_id"] = selection_reuse_run_id
         continue_override = (
             continue_overrides_map.get(str(trader))
             if isinstance(continue_overrides_map.get(str(trader)), dict)
@@ -1001,7 +1029,12 @@ def main() -> int:
         traders=traders,
     )
     explicit_selection_artifact_raw = str(args.selection_artifact_from_run_id_by_trader or "").strip()
+    selection_reuse_run_id_by_trader: dict[str, str] = {}
     if explicit_selection_artifact_raw:
+        selection_reuse_run_id_by_trader = _parse_selection_artifact_run_id_mapping(
+            raw_mapping=explicit_selection_artifact_raw,
+            traders=traders,
+        )
         selection_artifact_path_by_trader.update(
             _resolve_selection_artifact_path_from_run_id_by_trader(
                 raw_mapping=explicit_selection_artifact_raw,
@@ -1067,6 +1100,7 @@ def main() -> int:
         algo_overrides_by_trader=algo_overrides_by_trader,
         schedule_overrides_by_trader=schedule_overrides_by_trader,
         selection_artifact_path_by_trader=selection_artifact_path_by_trader,
+        selection_reuse_run_id_by_trader=selection_reuse_run_id_by_trader,
         continue_overrides_by_trader=continue_overrides_by_trader,
         compare_baseline_run_id_by_trader=compare_baseline_run_id_by_trader,
         compare_baseline_manifest_path_by_trader=compare_baseline_manifest_path_by_trader,

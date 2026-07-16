@@ -55,6 +55,7 @@ def _child_summary(
     aligned: bool,
     quality_gate_passed: bool = True,
     selection_artifact_path: str = "",
+    best_trial_selection_artifact_path: str = "",
 ) -> dict:
     holding_status = "aligned" if aligned else "shorter_than_style_band"
     failure_breakdown = (
@@ -91,6 +92,7 @@ def _child_summary(
         "best_trial": {
             "quality_gate_passed": quality_gate_passed,
             "evidence_gate_passed": True,
+            "selection_artifact_path": best_trial_selection_artifact_path,
             "holding_alignment": {
                 "status": holding_status,
                 "primary_style_band": "band_20d",
@@ -108,6 +110,30 @@ def _child_summary(
             "trader_type": trader,
         },
     }
+
+
+def test_extract_trader_run_recovers_best_trial_materialized_selection_artifact(tmp_path: Path) -> None:
+    selection_path = "/app/runtime_data/research/optuna/s_demo/t000/training_runs/rl_explorer_demo/selection_symbols.json"
+    out = m._extract_trader_run(
+        trader_type="explorer",
+        result={
+            "returncode": 0,
+            "stdout": json.dumps(
+                _child_summary(
+                    trader="explorer",
+                    best_value=0.1,
+                    aligned=True,
+                    best_trial_selection_artifact_path=selection_path,
+                ),
+                ensure_ascii=False,
+            ),
+            "stderr": "",
+        },
+        logs_root=tmp_path,
+    )
+
+    assert out["status"] == "completed"
+    assert out["selection_artifact_path"] == selection_path
 
 
 def test_run_optuna_research_batch_writes_summary_and_aggregates(tmp_path: Path, monkeypatch) -> None:
@@ -912,6 +938,23 @@ def test_run_optuna_research_batch_skip_last_pointer_and_failure_trace(tmp_path:
     assert Path(str(summary["artifacts"]["last_path"])).exists() is False
     assert Path(str(summary["artifacts"]["last_completed_path"])).exists() is False
     assert Path(str(summary["trader_runs"][0]["stderr_path"])).read_text(encoding="utf-8") == "training_failed"
+
+
+def test_extract_trader_run_rejects_zero_trial_child_runtime_error(tmp_path: Path) -> None:
+    child_summary = _child_summary(trader="explorer", best_value=0.0, aligned=False)
+    child_summary["completed_trial_count"] = 0
+    child_summary["failed_trial_count"] = 1
+    child_summary["caught_error"] = "UnifiedDataManagerFactory 未初始化"
+
+    out = m._extract_trader_run(
+        trader_type="explorer",
+        result={"returncode": 0, "stdout": json.dumps(child_summary, ensure_ascii=False), "stderr": ""},
+        logs_root=tmp_path,
+    )
+
+    assert out["status"] == "failed"
+    assert out["reported_child_status"] == "completed"
+    assert out["terminal_failure_reason"] == "child_caught_error"
 
 
 def test_run_optuna_research_batch_supports_candidate_file_overrides(tmp_path: Path, monkeypatch) -> None:

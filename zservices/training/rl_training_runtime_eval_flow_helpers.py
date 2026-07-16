@@ -164,6 +164,33 @@ def _list_value(payload: Mapping[str, object], key: str) -> list[object]:
     return list(value) if isinstance(value, list) else []
 
 
+def _build_relative_cross_seed_context(
+    *,
+    meta: Mapping[str, object],
+    trader_type: str,
+    as_of_date: str,
+    seed: int,
+    incumbent_candidate: Mapping[str, object] | None,
+) -> JsonDict:
+    prior = _dict_value(meta, "relative_cross_seed_prior")
+    if not prior:
+        return {}
+    return {
+        "prior": prior,
+        "current": {
+            "trader_type": str(trader_type),
+            "schedule_mode": str(meta.get("schedule_mode") or meta.get("mode") or ""),
+            "as_of_date": str(as_of_date),
+            "seed": int(seed),
+            "repeat_group_id": str(meta.get("repeat_group_id") or ""),
+            "repeat_index": int(_int_or_default(meta.get("repeat_index"), 0)),
+            "candidate_snapshot_path": str(meta.get("candidate_snapshot_path") or ""),
+            "candidate_snapshot_as_of_date": str(meta.get("candidate_snapshot_as_of_date") or ""),
+            "incumbent_artifact_id": str((incumbent_candidate or {}).get("artifact_id") or ""),
+        },
+    }
+
+
 def _int_or_default(value: object, default: int) -> int:
     if isinstance(value, int):
         return int(value)
@@ -392,6 +419,7 @@ def _build_formal_reference_eval_sidecar_contract(
     compatibility_signature: Mapping[str, object],
     selection_as_of_date: str = "",
     fair25d_trading_days: Sequence[str] | None = None,
+    model_artifact_store_base_dir: str = "",
 ) -> JsonDict:
     runtime_dir = run_dir.parent.parent if len(run_dir.parents) >= 2 else Path("runtime_data")
     current_registry_path = runtime_dir / "trader_rl_incumbent_registry.json"
@@ -511,7 +539,7 @@ def _build_formal_reference_eval_sidecar_contract(
     registry_payload = dict(current_registry_payload)
     registry_payload["schema_version"] = _int_or_default(registry_payload.get("schema_version"), 1)
     registry_incumbents = _dict_value(current_registry_payload, "incumbents")
-    registry_incumbents[str(trader_type)] = {
+    challenger_registry_entry: JsonDict = {
         "artifact_id": str(artifact_id),
         "trader_type": str(trader_type),
         "as_of_date": str(as_of_date),
@@ -522,6 +550,11 @@ def _build_formal_reference_eval_sidecar_contract(
         "promotion_decision": dict(promotion_decision),
         "updated_at_utc": str(promotion_decision.get("generated_at_utc") or ""),
     }
+    normalized_artifact_store_base_dir = str(model_artifact_store_base_dir or "").strip()
+    if normalized_artifact_store_base_dir:
+        challenger_registry_entry["model_artifact_store_base_dir"] = normalized_artifact_store_base_dir
+        challenger_registry_entry["model_artifact_store_scope"] = "run_isolated_research"
+    registry_incumbents[str(trader_type)] = challenger_registry_entry
     registry_payload["incumbents"] = dict(registry_incumbents)
     registry_payload["updated_at_utc"] = str(promotion_decision.get("generated_at_utc") or "")
     _write_json(incumbent_registry_override_path, current_registry_payload)
@@ -1758,6 +1791,13 @@ def run_post_training_eval_flow(
     effective_compare_incumbent_candidate = (
         dict(compare_incumbent_candidate or {}) if isinstance(compare_incumbent_candidate, dict) else None
     )
+    relative_cross_seed_context = _build_relative_cross_seed_context(
+        meta=meta,
+        trader_type=str(tt),
+        as_of_date=str(as_of_date),
+        seed=int(seed),
+        incumbent_candidate=effective_compare_incumbent_candidate,
+    )
     promotion_decision = _evaluate_promotion_decision(
         challenger_artifact_id=str(model_key),
         challenger_summary=challenger_compare_summary,
@@ -1765,6 +1805,7 @@ def run_post_training_eval_flow(
         compare_cfg=compare_cfg,
         training_release_lane=str(meta.get("training_release_lane") or ""),
         release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
+        relative_cross_seed_context=relative_cross_seed_context,
     )
     if str(training_mode) == "shadow_reset_candidate":
         shadow_would_promote = bool(promotion_decision.get("promoted"))
@@ -1848,6 +1889,7 @@ def run_post_training_eval_flow(
         promotion_decision=dict(promotion_decision),
         compatibility_signature=dict(compatibility_signature),
         selection_as_of_date=str(meta.get("candidate_snapshot_as_of_date") or ""),
+        model_artifact_store_base_dir=str(meta.get("model_artifact_store_base_dir") or ""),
     )
     sidecar_request_path = _resolve_existing_path(str(formal_reference_eval_sidecar.get("request_path") or ""))
     if isinstance(sidecar_request_path, Path):
@@ -1909,6 +1951,13 @@ def run_post_training_eval_flow(
                 compare_cfg=compare_cfg,
                 training_release_lane=str(meta.get("training_release_lane") or ""),
                 release_gate_version=str(meta.get("scratch_challenger_replace_gate_version") or ""),
+                relative_cross_seed_context=_build_relative_cross_seed_context(
+                    meta=meta,
+                    trader_type=str(tt),
+                    as_of_date=str(as_of_date),
+                    seed=int(seed),
+                    incumbent_candidate=effective_compare_incumbent_candidate,
+                ),
             )
             promotion_decision["formal_reference_eval_recomputed"] = True
             promotion_decision["formal_reference_eval_compare_window_end"] = str(

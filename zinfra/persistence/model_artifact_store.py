@@ -42,7 +42,9 @@ class ModelArtifactStore(IModelArtifactStore):
         factory = resolve_model_persistence_factory()
 
         if self._persistence_type in ("filesystem", "fs"):
-            self._persistence = factory.get_filesystem_persistence()
+            filesystem_config = dict(self._persistence_config or {})
+            filesystem_config["instance_name"] = self._instance_name
+            self._persistence = factory.get_filesystem_persistence(**filesystem_config)
             return self._persistence
 
         if self._persistence_type in ("mongodb", "mongo"):

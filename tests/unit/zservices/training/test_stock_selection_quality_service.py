@@ -372,3 +372,89 @@ def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path,
     assert stable["feature_group_ic_by_horizon"]["60d"]["ungrouped"]["feature_count"] == 2
     assert stable["topk_quality_by_horizon"]["20d"]["avg_max_drawdown"] > 0.0
     assert stable["topk_quality_by_horizon"]["60d"]["worst_max_drawdown"] > stable["topk_quality_by_horizon"]["20d"]["worst_max_drawdown"]
+
+
+def test_quality_rebuild_restores_universe_policy_without_changing_feature_contract() -> None:
+    from zservices.training.stock_selection_quality_service import _build_shared_requests_from_manifest
+
+    manifest = {
+        "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+        "feature_cols": ["return_5d", "avg_amount_60d"],
+        "universe_policy": {
+            "policy_id": "historical_stock_pool_v1",
+            "thresholds": {
+                "float_cap_threshold_billion": 12.0,
+                "avg_amount_threshold_wan": 5000.0,
+                "price_threshold_yuan": 1.0,
+            },
+        },
+        "train_window_bounds": {
+            "train_month_start": 202601,
+            "train_month_end": 202604,
+            "val_month_start": 202605,
+            "val_month_end": 202605,
+            "test_month_start": 202606,
+            "test_month_end": 202606,
+            "start_yyyymmdd": "20260101",
+            "end_yyyymmdd": "20260630",
+        },
+        "label_version_by_trader": {"trend": "label_demo"},
+        "label_family_by_trader": {"trend": "raw_return_v1"},
+        "horizon_days_by_trader": {"trend": 10},
+        "models": [{"trader_type": "trend", "success": True, "entry_delay_days": 1}],
+    }
+
+    requests, _models, feature_cols = _build_shared_requests_from_manifest(
+        manifest=manifest,
+        trader_filter={"trend"},
+    )
+
+    cfg = requests[0].cfg
+    assert feature_cols == ["return_5d", "avg_amount_60d"]
+    assert cfg.feature_set_version == "stock_selection_features_v11_1_energy_profile_trader_specific"
+    assert cfg.feature_cols == ("return_5d", "avg_amount_60d")
+    assert cfg.universe_policy_id == "historical_stock_pool_v1"
+    assert cfg.stock_pool_avg_amount_threshold_wan == 5000.0
+
+
+def test_manifest_universe_policy_is_separate_from_feature_columns() -> None:
+    from zservices.training.lgbm_training_runtime_output_helpers import _build_manifest_universe_policy
+
+    policy = _build_manifest_universe_policy(
+        ds_by_trader={
+            "stable": {
+                "config": {
+                    "feature_cols": ["return_5d", "avg_amount_60d"],
+                    "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+                    "universe_policy_id": "historical_stock_pool_v1",
+                    "stock_pool_thresholds": {
+                        "float_cap_threshold_billion": 12.0,
+                        "avg_amount_threshold_wan": 5000.0,
+                        "price_threshold_yuan": 1.0,
+                    },
+                }
+            },
+            "trend": {
+                "config": {
+                    "feature_cols": ["return_5d", "avg_amount_60d"],
+                    "feature_set_version": "stock_selection_features_v11_1_energy_profile_trader_specific",
+                    "universe_policy_id": "historical_stock_pool_v1",
+                    "stock_pool_thresholds": {
+                        "float_cap_threshold_billion": 12.0,
+                        "avg_amount_threshold_wan": 5000.0,
+                        "price_threshold_yuan": 1.0,
+                    },
+                }
+            },
+        },
+        trader_types=["stable", "trend"],
+    )
+
+    assert policy == {
+        "policy_id": "historical_stock_pool_v1",
+        "thresholds": {
+            "float_cap_threshold_billion": 12.0,
+            "avg_amount_threshold_wan": 5000.0,
+            "price_threshold_yuan": 1.0,
+        },
+    }

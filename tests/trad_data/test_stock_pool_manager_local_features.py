@@ -204,3 +204,43 @@ def test_compute_local_market_features_adds_trend_pullback_and_structure_fields(
     assert abs(float(row["pullback_from_20d_high"]) - (28.0 / 30.0 - 1.0)) < 1e-9
     assert row["structure_pullback_quality"] == 0.74
     assert row["structure_distribution_risk_score"] == 0.18
+
+
+def test_compute_local_market_features_merges_ready_stock_behavior_fields(tmp_path: Path) -> None:
+    stock_pool_cfg = {"st_threshold": True}
+    spm = _make_spm(stock_pool_cfg)
+
+    daily_dir = tmp_path / "stock_daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    for idx in range(1, 23):
+        ymd = f"202601{idx:02d}"
+        pd.DataFrame(
+            {"symbol": ["000001.SZ"], "close": [10.0 + idx], "amount": [1000.0 + idx]}
+        ).to_csv(daily_dir / f"{ymd}_stock_daily.csv", index=False)
+
+    behavior = pd.DataFrame(
+        {
+            "symbol": ["000001.SZ"],
+            "relative_strength_20d": [0.12],
+            "amount_ratio_10v10": [1.3],
+            "energy_confirm_uptrend": [0.7],
+        }
+    )
+    with (
+        patch.object(spm, "_get_unified_stock_daily_dir", return_value=daily_dir),
+        patch.object(spm, "_get_unified_share_capital_daily_dir", return_value=tmp_path / "share_capital"),
+        patch.object(spm, "_get_structure_intent_fullscope_dir", return_value=tmp_path / "structure_intent_fullscope"),
+        patch(
+            "zservices.data.stock_behavior_runtime.load_stock_behavior_daily_frame",
+            return_value=(behavior, {"ready_ratio": 1.0}),
+        ),
+    ):
+        feats = spm._compute_local_market_features(
+            symbols=["000001.SZ"],
+            as_of_yyyymmdd="20260122",
+        )
+
+    row = feats.iloc[0]
+    assert row["relative_strength_20d"] == 0.12
+    assert row["amount_ratio_10v10"] == 1.3
+    assert row["energy_confirm_uptrend"] == 0.7

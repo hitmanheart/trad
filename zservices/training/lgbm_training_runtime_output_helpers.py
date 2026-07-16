@@ -27,6 +27,32 @@ def _int_value(value: object) -> int:
     return int(value) if isinstance(value, int | float | str) and str(value).strip() else 0
 
 
+def _build_manifest_universe_policy(*, ds_by_trader: JsonDict, trader_types: list[str]) -> JsonDict:
+    """Extract the pool recipe without coupling it to the model feature contract."""
+    policies: list[JsonDict] = []
+    for trader_type in trader_types:
+        stats = _as_dict(ds_by_trader.get(str(trader_type)))
+        config = _as_dict(stats.get("config"))
+        policy_id = str(config.get("universe_policy_id") or "all_tradable_v1")
+        thresholds = _as_dict(config.get("stock_pool_thresholds"))
+        policies.append(
+            {
+                "policy_id": policy_id,
+                "thresholds": {
+                    "float_cap_threshold_billion": thresholds.get("float_cap_threshold_billion"),
+                    "avg_amount_threshold_wan": thresholds.get("avg_amount_threshold_wan"),
+                    "price_threshold_yuan": thresholds.get("price_threshold_yuan"),
+                },
+            }
+        )
+    if not policies:
+        return {"policy_id": "all_tradable_v1", "thresholds": {}}
+    first = policies[0]
+    if any(policy != first for policy in policies[1:]):
+        raise ValueError("manifest_requires_one_shared_universe_policy")
+    return dict(first)
+
+
 def _write_json_payload(*, path: Path, payload: JsonDict, trailing_newline: bool = True) -> str:
     text = json.dumps(payload, ensure_ascii=False, indent=2)
     if trailing_newline:
@@ -191,6 +217,13 @@ def finalize_ssot_ranker_training_outputs(
     manifest_industry_neutral_label = bool(industry_neutral_label)
     if manifest_industry_neutral_flags and len(set(manifest_industry_neutral_flags)) == 1:
         manifest_industry_neutral_label = bool(manifest_industry_neutral_flags[0])
+    manifest_universe_policy = _build_manifest_universe_policy(
+        ds_by_trader=ds_by_trader,
+        trader_types=list(trader_types),
+    )
+    for model_entry in models:
+        if isinstance(model_entry, dict):
+            model_entry["universe_policy_id"] = str(manifest_universe_policy["policy_id"])
 
     resolved_selector_version_id = f"lgbm_ranker__{as_of_date}__{job_id}"
     style_fit_shadow_trained_at = datetime.now().isoformat()
@@ -224,6 +257,7 @@ def finalize_ssot_ranker_training_outputs(
         "paired_control_run_id": str(feature_scope_tracking.get("paired_control_run_id") or ""),
         "paired_control_role": str(feature_scope_tracking.get("paired_control_role") or ""),
         "feature_cols": list(manifest_feature_cols),
+        "universe_policy": dict(manifest_universe_policy),
         "risk_adjusted_label": bool(risk_adjusted_label),
         "risk_adjusted_epsilon": float(risk_adjusted_epsilon),
         "industry_neutral_label": bool(manifest_industry_neutral_label),
@@ -322,6 +356,7 @@ def finalize_ssot_ranker_training_outputs(
         "feature_set_version": feature_set_version,
         "feature_contract_source": str(feature_contract_source),
         "feature_cols": list(manifest_feature_cols),
+        "universe_policy": dict(manifest_universe_policy),
         "label_family_version": label_family_version,
         "training_profile_id": str(resolved_training_profile_id),
         "training_profile_source": str(training_profile_source),

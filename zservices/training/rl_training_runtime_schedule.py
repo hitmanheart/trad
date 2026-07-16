@@ -622,6 +622,10 @@ def build_repeat_selection_reuse_overrides_from_candidate_reports(
             continue
         selection_artifact_path = str(node.get("selection_artifact_path") or "").strip()
         selection_reuse_run_id = str(node.get("selection_reuse_run_id") or "").strip()
+        if not selection_reuse_run_id:
+            # The first repeat owns the fixed-pool artifact. Preserve that run as
+            # the immutable selection lineage for the independent-seed repeat.
+            selection_reuse_run_id = str(node.get("run_id") or "").strip()
         if not selection_artifact_path and not selection_reuse_run_id:
             continue
         override: JsonDict = {

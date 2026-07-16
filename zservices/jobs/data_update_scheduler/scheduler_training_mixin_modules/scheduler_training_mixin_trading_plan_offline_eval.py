@@ -580,9 +580,10 @@ def _execute_trading_plan_fair25d_baseline_refresh(
             trace_id=str(trace_id),
         )
         status = str(replay.get("status") or "").strip().lower()
+        replay_succeeded = status in {"ok", "success"}
         out.update(
             {
-                "generated": status not in {"error"},
+                "generated": replay_succeeded,
                 "status": str(replay.get("status") or ""),
                 "reason": str(replay.get("reason") or ""),
                 "window_end": window_end,
@@ -592,12 +593,21 @@ def _execute_trading_plan_fair25d_baseline_refresh(
                 "replay_summary": str(replay.get("summary") or ""),
             }
         )
-        _refresh_arbitration_weights_after_offline_eval(
-            task=task,
-            report=_try_read_json_dict(OUT_LAST),
-            trace_id=trace_id,
-            trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
-        )
+        if replay_succeeded:
+            _refresh_arbitration_weights_after_offline_eval(
+                task=task,
+                report=_try_read_json_dict(OUT_LAST),
+                trace_id=trace_id,
+                trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
+            )
+        else:
+            # A locked or failed replay produced no fresh fair25d evidence. Keep the
+            # existing weight SSOT intact instead of triggering an equal-weight fallback.
+            out["arbitration_weights_refresh"] = {
+                "generated": False,
+                "reason": f"replay_not_successful:{status or 'unknown'}",
+                "facts_only": True,
+            }
         task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
         return out
     except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS as exc:

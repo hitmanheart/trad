@@ -152,6 +152,7 @@ def test_used_fields_only_reports_actual_scored_columns_and_missing_columns_degr
     assert "energy_confirm_uptrend" in decision.used_fields
     assert "relative_strength_20d" not in decision.used_fields
     assert "missing_column_for_weight:relative_strength_20d" in decision.degrade_reason
+    assert decision.degraded is True
 
 
 def test_contextual_zero_weight_gate_zeroes_target_component_in_right_side_zone() -> None:

@@ -167,6 +167,16 @@ _RL_STYLE_BAND_RANGES = {
     "band_20d": (18, 22),
     "band_60d": (55, 65),
 }
+
+
+def _bootstrap_research_runtime_dependencies() -> None:
+    """Register the existing DI lifecycle services at the standalone CLI boundary."""
+    from bootstrap_app_services import register_di_lifecycle_services
+    from zinfra.di.bootstrap import get_container
+
+    register_di_lifecycle_services(get_container())
+
+
 class _OptunaTrialLike(Protocol):
     number: int
 
@@ -2299,6 +2309,10 @@ def run_optuna_research_once(
         meta.update(
             {
                 "runtime_dir": str(trial_runtime_root),
+                "model_artifact_store_base_dir": str((trial_runtime_root / "model_artifacts").as_posix()),
+                "model_artifact_store_instance_name": (
+                    f"optuna_research:{str(study_id)}:t{int(getattr(trial, 'number', 0) or 0):03d}"
+                ),
                 "data_root": str(data_root),
                 "schedule_mode": str(schedule_mode),
                 "registry_write_enabled": False,
@@ -2479,6 +2493,11 @@ def run_optuna_research_once(
             "training_run_id": str(result.get("run_id") or ""),
             "training_manifest_path": str(result.get("manifest_path") or ""),
             "training_history_path": str(result.get("history_path") or ""),
+            "selection_artifact_path": (
+                str(effective_selection_artifact_path.as_posix())
+                if effective_selection_artifact_path is not None
+                else ""
+            ),
             "quality_metrics": dict(quality_metrics),
             "holding_alignment": dict(holding_alignment_snapshot),
             "drawdown_guard": dict(drawdown_guard_snapshot),
@@ -2716,6 +2735,8 @@ def main() -> int:
 
     if int(args.n_trials) < 1:
         parser.error("--n-trials must be >= 1; use JSON parsing or config validation commands for no-train checks")
+
+    _bootstrap_research_runtime_dependencies()
 
     symbols = [str(item).strip() for item in str(args.symbols or "").split(",") if str(item).strip()]
     summary = run_optuna_research_once(

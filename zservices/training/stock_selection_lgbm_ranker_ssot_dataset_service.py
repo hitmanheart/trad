@@ -102,6 +102,9 @@ _V10_2B_STRUCTURE_CANDIDATE = "stock_selection_features_v10_2b_structure_candida
 _V11_STRUCTURE_STABLE_HEAT = "stock_selection_features_v11_structure_stable_heat"
 _V11_1_ENERGY_PROFILE_CANDIDATE = "stock_selection_features_v11_1_energy_profile_candidate"
 _V11_1_ENERGY_PROFILE_TRADER_SPECIFIC = "stock_selection_features_v11_1_energy_profile_trader_specific"
+_UNIVERSE_POLICY_ALL_TRADABLE_V1 = "all_tradable_v1"
+_UNIVERSE_POLICY_HISTORICAL_STOCK_POOL_V1 = "historical_stock_pool_v1"
+_HISTORICAL_POOL_RAW_AMOUNT_WINDOW_DAYS = 60
 READONLY_DATASET_EXCEPTIONS = (
     RuntimeError,
     OSError,
@@ -451,6 +454,175 @@ def _resolve_stock_basic_dir() -> Path:
     return raw_root / "stock" / "basic"
 
 
+def _resolve_share_capital_daily_snapshot_dir() -> Path:
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    return raw_root / "stock" / "share_capital" / "daily"
+
+
+def _resolve_stock_namechange_dir() -> Path:
+    pm = PathManager()
+    raw_root = pm.get_data_dir("raw")
+    return raw_root / "stock" / "namechange"
+
+
+def _normalize_yyyymmdd(value: object, *, default: str) -> str:
+    text = str(value or "").strip().replace("-", "")
+    return text[:8] if len(text) >= 8 and text[:8].isdigit() else str(default)
+
+
+def _load_historical_st_intervals(
+    *,
+    namechange_dir: Path,
+    as_of_yyyymmdd: str,
+) -> tuple[dict[str, list[tuple[str, str, str]]], set[str], JsonDict]:
+    """Load the latest full-history snapshot; each interval is later gated by its announcement date."""
+    diag: JsonDict = {"status": "missing", "path": "", "snapshot_yyyymmdd": ""}
+    if not namechange_dir.exists():
+        return {}, set(), diag
+    candidates = [
+        path
+        for path in namechange_dir.glob("stock_namechange_*.csv")
+        if len(path.stem) >= len("stock_namechange_") + 8
+        and path.stem[len("stock_namechange_") : len("stock_namechange_") + 8].isdigit()
+    ]
+    if not candidates:
+        return {}, set(), diag
+    path = max(candidates, key=lambda item: item.name)
+    snapshot_yyyymmdd = path.stem[len("stock_namechange_") : len("stock_namechange_") + 8]
+    try:
+        frame = pd.read_csv(path, usecols=["ts_code", "name", "start_date", "end_date", "ann_date"])
+    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+        return {}, set(), diag
+    if frame.empty:
+        return {}, set(), diag
+    intervals: dict[str, list[tuple[str, str, str]]] = {}
+    covered_symbols: set[str] = set()
+    for row in frame.itertuples(index=False):
+        symbol = str(getattr(row, "ts_code", "") or "").strip()
+        name = str(getattr(row, "name", "") or "").upper()
+        if not symbol:
+            continue
+        covered_symbols.add(symbol)
+        if "ST" not in name:
+            continue
+        start = _normalize_yyyymmdd(getattr(row, "start_date", ""), default="00000000")
+        end = _normalize_yyyymmdd(getattr(row, "end_date", ""), default="99991231")
+        announced = _normalize_yyyymmdd(getattr(row, "ann_date", ""), default=start)
+        intervals.setdefault(symbol, []).append((start, end, announced))
+    for values in intervals.values():
+        values.sort()
+    diag.update(
+        {
+            "status": "ok",
+            "path": str(path).replace("\\", "/"),
+            "snapshot_yyyymmdd": str(snapshot_yyyymmdd),
+            "row_count": int(len(frame)),
+            "covered_symbol_count": int(len(covered_symbols)),
+            "st_symbol_count": int(len(intervals)),
+        }
+    )
+    return intervals, covered_symbols, diag
+
+
+@dataclass
+class _HistoricalStockPoolEvaluator:
+    """Rebuild only stock-pool membership. It never writes or transforms model features."""
+
+    st_intervals_by_symbol: dict[str, list[tuple[str, str, str]]]
+    namechange_covered_symbols: set[str]
+    share_capital_dir: Path
+    float_cap_threshold_billion: float
+    avg_amount_threshold_wan: float
+    price_threshold_yuan: float
+    amount_history_by_symbol: dict[str, deque[float]]
+
+    def prime_amount_history(self, paths: list[Path]) -> None:
+        for path in paths[-_HISTORICAL_POOL_RAW_AMOUNT_WINDOW_DAYS:]:
+            try:
+                frame = pd.read_csv(path, usecols=["symbol", "amount"])
+            except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+                continue
+            self._append_raw_amounts(frame)
+
+    def _append_raw_amounts(self, frame: pd.DataFrame) -> None:
+        for row in frame.itertuples(index=False):
+            symbol = str(getattr(row, "symbol", "") or "").strip()
+            amount = _safe_float(getattr(row, "amount", None))
+            if not symbol or not math.isfinite(amount):
+                continue
+            history = self.amount_history_by_symbol.setdefault(
+                symbol,
+                deque(maxlen=_HISTORICAL_POOL_RAW_AMOUNT_WINDOW_DAYS),
+            )
+            history.append(float(amount))
+
+    def eligible_symbols(self, *, df_day: pd.DataFrame, as_of_yyyymmdd: str) -> tuple[set[str], JsonDict]:
+        self._append_raw_amounts(df_day)
+        try:
+            share_path = self.share_capital_dir / f"{as_of_yyyymmdd}_share_capital.csv"
+            share_frame = pd.read_csv(share_path, usecols=["symbol", "float_market_value"])
+            float_mv_by_symbol = {
+                str(row.symbol): _safe_float(getattr(row, "float_market_value", None))
+                for row in share_frame.itertuples(index=False)
+                if str(getattr(row, "symbol", "") or "").strip()
+            }
+            share_status = "ok"
+        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+            float_mv_by_symbol = {}
+            share_status = "missing"
+
+        eligible: set[str] = set()
+        excluded: dict[str, int] = {
+            "missing_namechange_coverage": 0,
+            "st": 0,
+            "float_cap": 0,
+            "avg_amount": 0,
+            "price": 0,
+        }
+        for row in df_day.itertuples(index=False):
+            symbol = str(getattr(row, "symbol", "") or "").strip()
+            if not symbol:
+                continue
+            if symbol not in self.namechange_covered_symbols:
+                excluded["missing_namechange_coverage"] += 1
+                continue
+            if any(
+                announced <= as_of_yyyymmdd and start <= as_of_yyyymmdd <= end
+                for start, end, announced in self.st_intervals_by_symbol.get(symbol, [])
+            ):
+                excluded["st"] += 1
+                continue
+            raw_float_mv = float_mv_by_symbol.get(symbol, float("nan"))
+            if math.isfinite(raw_float_mv) and raw_float_mv / 10000.0 < self.float_cap_threshold_billion:
+                excluded["float_cap"] += 1
+                continue
+            amounts = self.amount_history_by_symbol.get(symbol)
+            avg_amount = float(sum(amounts) / len(amounts)) if amounts else float("nan")
+            if math.isfinite(avg_amount) and avg_amount < self.avg_amount_threshold_wan:
+                excluded["avg_amount"] += 1
+                continue
+            close = _safe_float(getattr(row, "close", None))
+            if math.isfinite(close) and close < self.price_threshold_yuan:
+                excluded["price"] += 1
+                continue
+            eligible.add(symbol)
+        return eligible, {
+            "policy_id": _UNIVERSE_POLICY_HISTORICAL_STOCK_POOL_V1,
+            "source": "historical_namechange_plus_raw_amount_plus_share_capital",
+            "share_capital_snapshot_status": share_status,
+            "input_count": int(len(df_day)),
+            "eligible_count": int(len(eligible)),
+            "excluded_by_reason": excluded,
+            "thresholds": {
+                "float_cap_threshold_billion": float(self.float_cap_threshold_billion),
+                "avg_amount_threshold_wan": float(self.avg_amount_threshold_wan),
+                "price_threshold_yuan": float(self.price_threshold_yuan),
+                "raw_amount_window_days": int(_HISTORICAL_POOL_RAW_AMOUNT_WINDOW_DAYS),
+            },
+        }
+
+
 def _load_latest_stock_basic_snapshot(*, as_of_yyyymmdd: str) -> tuple[pd.DataFrame, JsonDict]:
     """Load the latest stock_basic snapshot <= as_of_yyyymmdd (global_versioned)."""
     d = _resolve_stock_basic_dir()
@@ -541,6 +713,14 @@ class SSOTRankerDatasetConfig:
     # Snapshot day window (tight bounds are enforced by caller)
     start_yyyymmdd: str = "20221101"
     end_yyyymmdd: str = "20260209"
+
+    # Universe is independent from feature_set_version. Production continues
+    # to use all_tradable_v1 until a pool-policy candidate has its own
+    # prequential OOS evidence.
+    universe_policy_id: str = _UNIVERSE_POLICY_ALL_TRADABLE_V1
+    stock_pool_float_cap_threshold_billion: float = 12.0
+    stock_pool_avg_amount_threshold_wan: float = 5000.0
+    stock_pool_price_threshold_yuan: float = 1.0
 
 
 @dataclass(frozen=True)
@@ -1303,7 +1483,68 @@ def _init_ranker_dataset_stats(
             "start_yyyymmdd": str(cfg.start_yyyymmdd),
             "end_yyyymmdd": str(cfg.end_yyyymmdd),
             "embargo_trading_days": int(cfg.embargo_trading_days),
+            "universe_policy_id": str(getattr(cfg, "universe_policy_id", _UNIVERSE_POLICY_ALL_TRADABLE_V1)),
+            "stock_pool_thresholds": {
+                "float_cap_threshold_billion": float(getattr(cfg, "stock_pool_float_cap_threshold_billion", 12.0)),
+                "avg_amount_threshold_wan": float(getattr(cfg, "stock_pool_avg_amount_threshold_wan", 5000.0)),
+                "price_threshold_yuan": float(getattr(cfg, "stock_pool_price_threshold_yuan", 1.0)),
+            },
         },
+    }
+
+
+def _build_historical_stock_pool_evaluator(
+    *,
+    cfg: SSOTRankerDatasetConfig,
+    daily_paths_before_window: list[Path],
+    daily_paths_in_window: list[Path],
+) -> tuple[_HistoricalStockPoolEvaluator | None, JsonDict]:
+    policy_id = str(getattr(cfg, "universe_policy_id", _UNIVERSE_POLICY_ALL_TRADABLE_V1) or "").strip()
+    if policy_id == _UNIVERSE_POLICY_ALL_TRADABLE_V1:
+        return None, {"status": "disabled", "policy_id": _UNIVERSE_POLICY_ALL_TRADABLE_V1}
+    if policy_id != _UNIVERSE_POLICY_HISTORICAL_STOCK_POOL_V1:
+        return None, {"status": "invalid", "policy_id": policy_id}
+    intervals, covered_symbols, namechange_diag = _load_historical_st_intervals(
+        namechange_dir=_resolve_stock_namechange_dir(),
+        as_of_yyyymmdd=str(cfg.end_yyyymmdd),
+    )
+    if str(namechange_diag.get("status") or "") != "ok":
+        return None, {
+            "status": "not_ready",
+            "policy_id": _UNIVERSE_POLICY_HISTORICAL_STOCK_POOL_V1,
+            "reason": "historical_namechange_snapshot_missing",
+            "namechange_snapshot": namechange_diag,
+        }
+    share_capital_dir = _resolve_share_capital_daily_snapshot_dir()
+    missing_share_capital_dates = [
+        path.name[:8]
+        for path in daily_paths_in_window
+        if not (share_capital_dir / f"{path.name[:8]}_share_capital.csv").is_file()
+    ]
+    if missing_share_capital_dates:
+        return None, {
+            "status": "not_ready",
+            "policy_id": _UNIVERSE_POLICY_HISTORICAL_STOCK_POOL_V1,
+            "reason": "historical_share_capital_snapshot_missing",
+            "missing_snapshot_count": int(len(missing_share_capital_dates)),
+            "missing_snapshot_dates": missing_share_capital_dates[:20],
+            "namechange_snapshot": namechange_diag,
+        }
+    evaluator = _HistoricalStockPoolEvaluator(
+        st_intervals_by_symbol=intervals,
+        namechange_covered_symbols=covered_symbols,
+        share_capital_dir=share_capital_dir,
+        float_cap_threshold_billion=float(getattr(cfg, "stock_pool_float_cap_threshold_billion", 12.0)),
+        avg_amount_threshold_wan=float(getattr(cfg, "stock_pool_avg_amount_threshold_wan", 5000.0)),
+        price_threshold_yuan=float(getattr(cfg, "stock_pool_price_threshold_yuan", 1.0)),
+        amount_history_by_symbol={},
+    )
+    evaluator.prime_amount_history(daily_paths_before_window)
+    return evaluator, {
+        "status": "ready",
+        "policy_id": _UNIVERSE_POLICY_HISTORICAL_STOCK_POOL_V1,
+        "namechange_snapshot": namechange_diag,
+        "raw_amount_prewarm_days": int(min(len(daily_paths_before_window), _HISTORICAL_POOL_RAW_AMOUNT_WINDOW_DAYS)),
     }
 
 
@@ -1583,6 +1824,8 @@ def build_ssot_ranker_datasets_shared_scan(
             raise ValueError("shared_scan_requires_same_feature_set_version")
         if str(cfg.start_yyyymmdd) != start_ref or str(cfg.end_yyyymmdd) != end_ref:
             raise ValueError("shared_scan_requires_same_date_window")
+        if str(cfg.universe_policy_id) != str(first_cfg.universe_policy_id):
+            raise ValueError("shared_scan_requires_same_universe_policy_id")
 
     fundamental_dir = _resolve_fundamental_daily_snapshot_dir()
     margin_dir = _resolve_margin_daily_snapshot_dir()
@@ -1605,6 +1848,35 @@ def build_ssot_ranker_datasets_shared_scan(
             s["success"] = False
             s["error"] = "no_stock_daily_daily_snapshots"
             out_stats[str(req.trader_type)] = s
+        return {}, out_stats
+
+    historical_pool_history_paths = sorted(
+        [
+            path
+            for path in daily_dir.glob("*_stock_daily.csv")
+            if len(path.name) >= 8 and path.name[:8].isdigit() and path.name[:8] < paths[0].name[:8]
+        ],
+        key=lambda path: path.name,
+    )
+    historical_pool, historical_pool_diag = _build_historical_stock_pool_evaluator(
+        cfg=first_cfg,
+        daily_paths_before_window=historical_pool_history_paths,
+        daily_paths_in_window=paths,
+    )
+    if str(historical_pool_diag.get("status") or "") in {"invalid", "not_ready"}:
+        out_stats = {}
+        for req in reqs:
+            stats = _init_ranker_dataset_stats(
+                cfg=req.cfg,
+                daily_dir=daily_dir,
+                snapshot_days=len(paths),
+                lookahead=int(req.cfg.entry_delay_days) + int(req.cfg.horizon_days),
+                purge_set_days=0,
+            )
+            stats["success"] = False
+            stats["error"] = str(historical_pool_diag.get("reason") or "historical_stock_pool_not_ready")
+            stats["historical_stock_pool"] = dict(historical_pool_diag)
+            out_stats[str(req.trader_type)] = stats
         return {}, out_stats
 
     calendar_iso = [_yyyymmdd_to_iso(p.name[:8]) for p in paths]
@@ -1661,6 +1933,7 @@ def build_ssot_ranker_datasets_shared_scan(
         )
         stats["stock_basic_snapshot"] = dict(stock_basic_diag)
         stats["industry_code_map"] = dict(industry_code_map)
+        stats["historical_stock_pool"] = dict(historical_pool_diag)
         stats["industry_by_symbol"] = dict(industry_by_symbol)
         stats_by_trader[tt] = stats
         parts_by_trader[tt] = {
@@ -1814,6 +2087,15 @@ def build_ssot_ranker_datasets_shared_scan(
         sector_summary_row = daily_aux["sector_summary_row"]
         sector_feature_map = daily_aux["sector_feature_map"]
         kept_set = daily_aux["kept_set"]
+        if historical_pool is not None:
+            pool_eligible, pool_day_diag = historical_pool.eligible_symbols(
+                df_day=df_day,
+                as_of_yyyymmdd=as_of_yyyymmdd,
+            )
+            kept_set = set(kept_set) & set(pool_eligible)
+            for stats in stats_by_trader.values():
+                if isinstance(stats, dict):
+                    stats["historical_stock_pool_last_day"] = dict(pool_day_diag)
         market_env_row: Mapping[str, object] | None = market_env_row_by_date.get(str(as_of_date))
         structure_intent_map_for_date = structure_intent_by_date.get(str(as_of_date)) or {}
         fund_map_get = fund_map.get
@@ -2355,6 +2637,25 @@ def iter_ssot_cross_section_ranker_groups(
         stats["error"] = "no_stock_daily_daily_snapshots"
         return iter(()), stats
 
+    historical_pool_history_paths = sorted(
+        [
+            path
+            for path in daily_dir.glob("*_stock_daily.csv")
+            if len(path.name) >= 8 and path.name[:8].isdigit() and path.name[:8] < paths[0].name[:8]
+        ],
+        key=lambda path: path.name,
+    )
+    historical_pool, historical_pool_diag = _build_historical_stock_pool_evaluator(
+        cfg=cfg,
+        daily_paths_before_window=historical_pool_history_paths,
+        daily_paths_in_window=paths,
+    )
+    stats["historical_stock_pool"] = dict(historical_pool_diag)
+    if str(historical_pool_diag.get("status") or "") in {"invalid", "not_ready"}:
+        stats["success"] = False
+        stats["error"] = str(historical_pool_diag.get("reason") or "historical_stock_pool_not_ready")
+        return iter(()), stats
+
     # Industry snapshot (global_versioned): use latest <= end_yyyymmdd for a stable mapping in this build.
     stock_basic_df, stock_basic_diag = load_latest_stock_basic_snapshot(
         as_of_yyyymmdd=str(cfg.end_yyyymmdd),
@@ -2504,6 +2805,13 @@ def iter_ssot_cross_section_ranker_groups(
             sector_summary_row = daily_aux["sector_summary_row"]
             sector_feature_map = daily_aux["sector_feature_map"]
             kept_set = daily_aux["kept_set"]
+            if historical_pool is not None:
+                pool_eligible, pool_day_diag = historical_pool.eligible_symbols(
+                    df_day=df_day,
+                    as_of_yyyymmdd=as_of_yyyymmdd,
+                )
+                kept_set = set(kept_set) & set(pool_eligible)
+                stats["historical_stock_pool_last_day"] = dict(pool_day_diag)
 
             # Emit group for day_idx - lookahead (label becomes available today).
             emit_date = calendar_iso[day_idx - lookahead] if day_idx >= lookahead else None

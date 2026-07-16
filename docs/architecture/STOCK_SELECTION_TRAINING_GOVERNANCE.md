@@ -37,11 +37,13 @@
 - 生产选股调度只能通过：
   - `StockPoolManager -> UnifiedSymbolService -> StockSelectionService`
 - 不得在调度器里手写 symbol 列表
-- 训练侧若要覆盖 universe：
+  - 训练侧若要覆盖 universe：
   - 必须通过上游配置或 contract 显式传入
   - 必须按历史日期重建正式股票池过滤，不得用当前股票池过滤历史数据，不得用模型自身最终小候选池回灌训练。
   - 历史 ST/名称状态唯一来源为版本化 `STOCK_NAMECHANGE` 全历史快照；下载必须分页完整，训练侧缺少覆盖时只允许报数据未就绪，不得回退当前 `stock_basic` 名称。
   - 股票池阈值口径修正与模型特征升级必须严格拆开：前者仅决定训练横截面成员，不得改变 current 模型的 feature columns、feature set、模型文件或 registry；后者只能作为独立候选 feature set，经预序 OOS 对照后单独晋级。
+  - `historical_stock_pool_v1` 是独立的训练 universe 候选：仅按历史 `namechange`（按 `ann_date` 截断，不得使用尚未公告的记录）、同日 `share_capital`、原始日线 `amount` 的 60 日均值和价格判定成员；原始 `amount` 不得回写或替换模型特征 `avg_amount_60d`。当前模型继续使用其既有 `universe_policy_id`，只有该候选池自身通过同窗预序 OOS 后，才允许作为后续训练配方的一部分。
+  - `namechange` 覆盖缺失的 symbol 必须显式剔除并留痕；禁止用当前 `stock_basic` 名称、默认“非 ST”或静默放行补数。`historical_stock_pool_v1` 所需任一训练日 `share_capital` 快照缺失时，候选训练必须标记数据未就绪，禁止跳过市值阈值后继续构建。
 
 ## 5. 评估与留痕
 
@@ -50,6 +52,7 @@
 - 可选包含沪深 300 等市场基线
 - manifest 至少应记录：
   - feature_set_version
+  - `universe_policy`（独立记录 policy id 与阈值；质量重建必须原样恢复，禁止从 feature set 或当前运行配置猜测）
   - label_version
   - split 规则
   - group_count

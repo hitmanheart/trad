@@ -9,9 +9,29 @@ import json
 from pathlib import Path
 from unittest.mock import MagicMock
 
+from zinfra.persistence.model_artifact_store import ModelArtifactStore
 from zinfra.persistence.model_artifact_utils import find_best_incumbent_model, find_latest_rl_model
 
 ModelMetadata = dict[str, object]
+
+
+def test_model_artifact_store_honors_isolated_filesystem_base_dir(tmp_path: Path) -> None:
+    base_dir = tmp_path / "research" / "trial_000" / "model_artifacts"
+    store = ModelArtifactStore(
+        persistence_type="filesystem",
+        persistence_config={"base_dir": str(base_dir)},
+        instance_name="test_research_artifact_store",
+    )
+
+    artifact_id = store.save_model(
+        model_key="trader_rl_explorer_test",
+        model_obj={"test": True},
+        metadata={"scope": "research_only"},
+    )
+
+    assert artifact_id == "trader_rl_explorer_test"
+    assert (base_dir / "models" / "trader_rl_explorer_test.zip").exists()
+    assert (base_dir / "metadata" / "trader_rl_explorer_test.json").exists()
 
 
 def _make_model_entry(

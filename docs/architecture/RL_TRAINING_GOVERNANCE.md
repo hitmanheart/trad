@@ -88,6 +88,7 @@
 - 训练 runtime 的 formal pre-training guard 必须在启动特征加载、训练或生成候选产物前核对：输入快照的内嵌 `request.as_of_date` 必须等于训练 `as_of_date`。任一条件不满足必须 fail-closed，并说明缺失或错配事实；外层 dry-run、诊断和受父进程保护的 child 不另建重复硬门。
 - runtime 保留同一 formal 对齐校验作为纵深防御，防止直接调用训练内核或将来入口漏接 preflight；已有 post-training formal sidecar 日期校验继续保留，不得以此取代前置阻断。
 - 本约束只收紧 formal schedule；research / smoke 的显式实验输入与既有 latest fallback 语义不改变。复用 selection artifact 时仍以 artifact 已留痕的候选池身份为准，并在 formal compare 前要求其 `as_of_date` 同日。
+  - research-only 的 RL 模型文件必须落在本次 study / trial 的运行目录内；其 `model_artifact_store_base_dir` 必须同时留在 run manifest 与 formal sidecar registry override。仅 sidecar 的隔离 serving 可读取该路径，正式 serving / registry / latest 不得引用研究模型目录。
 
 ### 3.8 单环境可交易性结果缓存
 
@@ -296,6 +297,7 @@
   - 仅当当前 run 与一份先前 formal repeat 同属一个 `repeat_group_id`、种子不同、均未加载对方模型权重、复用同一候选池，并在同一 incumbent / `as_of_date` / recent fair25d 窗口上成对比较时，允许这两个已确认的相对优势结果共同覆盖绝对分不足。
   - 两个 run 都必须使主指标 `rolling_20d_profitability_after_fee_p50` 与辅助 `25d total_return` 不低于同窗 incumbent，且继续通过既有证据、回撤、费用、成交和暴露保护；任一项缺失、退化或未确认时，仍按默认绝对分门保留 incumbent。
   - 这不是第二条 promotion pipeline，也不引入 shadow / apply 开关；它是同一个 `model_gate` 内对已确认相对优势的单一裁决语义。
+  - 实现纪律：batch 只把前一独立 seed 的压缩 formal 证据传给同组第二个 repeat；第二个 repeat 仍由原有 `model_gate -> registry_write_gate -> registry` 完成唯一一次写入。证据必须逐项核对 trader、`repeat_group_id`、不同 seed、`as_of_date`、canonical candidate snapshot、incumbent artifact、25d 起止日、隔离 20 万账户和有效证据状态；不得从训练侧总分、历史 latest 或人工摘要补齐。
 
 - 正式裁决语义：
   - `promotion_decision.promoted = model_gate_passed`

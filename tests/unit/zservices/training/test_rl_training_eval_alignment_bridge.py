@@ -319,6 +319,7 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
         promotion_decision={"decision": "keep_incumbent"},
         compatibility_signature={"observation": "v1"},
         fair25d_trading_days=_fair25_days("2026-06-22"),
+        model_artifact_store_base_dir="runtime_data/research/optuna/s_demo/t000/model_artifacts",
     )
 
     assert result["status"] == "planned"
@@ -347,6 +348,9 @@ def test_formal_reference_sidecar_contract_generates_registry_override_and_reque
         registry_override_path.as_posix()
     )
     assert registry_override_payload["incumbents"]["explorer"]["artifact_id"] == "explorer_candidate_artifact"
+    assert registry_override_payload["incumbents"]["explorer"]["model_artifact_store_base_dir"] == (
+        "runtime_data/research/optuna/s_demo/t000/model_artifacts"
+    )
     incumbent_registry_payload = json.loads(
         Path(str(result["incumbent_registry_override_path"])).read_text(encoding="utf-8")
     )

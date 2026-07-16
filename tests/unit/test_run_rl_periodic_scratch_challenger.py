@@ -12,6 +12,7 @@ from tools.run_rl_periodic_scratch_challenger import (
     _build_explicit_compare_baseline_forbidden_payload,
     _build_periodic_scratch_challenger_schedule,
     _build_selection_artifact_preflight_payload,
+    _parse_selection_artifact_run_id_mapping,
     _resolve_algo_overrides_input,
     _resolve_compare_baseline_by_trader,
     _resolve_continue_overrides_from_run_id_by_trader,
@@ -397,6 +398,18 @@ def test_resolve_selection_artifact_path_from_run_id_by_trader_reads_selection_f
     )
 
     assert out == {"stable": "/app/runtime_data/training_runs/rl_stable_same_day/selection_symbols.json"}
+
+
+def test_parse_selection_artifact_run_id_mapping_preserves_lineage() -> None:
+    out = _parse_selection_artifact_run_id_mapping(
+        raw_mapping="stable=rl_stable_same_day,trend=rl_trend_same_day",
+        traders=["stable", "trend"],
+    )
+
+    assert out == {
+        "stable": "rl_stable_same_day",
+        "trend": "rl_trend_same_day",
+    }
 
 
 def test_resolve_selection_artifact_path_from_run_id_by_trader_reads_optuna_trial_selection(
@@ -1230,6 +1243,28 @@ def test_main_real_run_generates_summary_and_handoff_when_final_batch_is_reporte
     assert last_payload["post_run_finalize"]["status"] == "generated"
     assert last_payload["post_run_finalize"]["batch_path"] == str(final_batch_path)
     assert last_payload["post_run_finalize"]["handoff_stdout"] == "ok"
+
+
+def test_finalize_subset_batch_does_not_claim_four_trader_batch_missing(monkeypatch, tmp_path: Path) -> None:
+    seen: dict[str, object] = {}
+
+    def _unexpected_resolver(**kwargs):
+        seen["resolver_called"] = True
+        return None
+
+    monkeypatch.setattr(m, "resolve_batch_path_from_report_payload", _unexpected_resolver)
+
+    out = m._finalize_successful_periodic_scratch_challenger_report(
+        report={"traders": ["explorer"]},
+        repo_root=tmp_path,
+    )
+
+    assert out == {
+        "status": "not_applicable",
+        "reason": "subset_batch_has_embedded_per_trader_formal_results",
+        "traders": ["explorer"],
+    }
+    assert seen["resolver_called"] is True
 
 
 def test_main_keeps_registry_incumbent_when_its_training_date_is_older(tmp_path: Path, monkeypatch) -> None:

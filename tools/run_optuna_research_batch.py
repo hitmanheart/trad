@@ -451,13 +451,34 @@ def _extract_trader_run(
     child_summary = _load_child_summary(stdout_text)
     artifacts = _as_json_dict(child_summary.get("artifacts"))
     best_trial = _as_json_dict(child_summary.get("best_trial"))
+    selection_artifact_path = str(
+        child_summary.get("selection_artifact_path") or best_trial.get("selection_artifact_path") or ""
+    ).strip()
     holding_alignment = _as_json_dict(best_trial.get("holding_alignment"))
+    returncode = int(result.get("returncode") or 0)
+    reported_status = str(child_summary.get("status") or "").strip()
+    completed_trial_count = int(child_summary.get("completed_trial_count") or 0)
+    failed_trial_count = int(child_summary.get("failed_trial_count") or 0)
+    pruned_trial_count = int(child_summary.get("pruned_trial_count") or 0)
+    caught_error = str(child_summary.get("caught_error") or "").strip()
+    terminal_failure_reason = ""
+    if returncode != 0:
+        terminal_failure_reason = "child_returncode_nonzero"
+    elif caught_error:
+        terminal_failure_reason = "child_caught_error"
+    elif reported_status != "completed":
+        terminal_failure_reason = "child_status_not_completed"
+    elif completed_trial_count + pruned_trial_count <= 0:
+        terminal_failure_reason = "child_completed_without_terminal_trial"
+    effective_status = "completed" if not terminal_failure_reason else "failed"
 
     return {
         "trader_type": str(trader_type),
-        "returncode": int(result.get("returncode") or 0),
+        "returncode": returncode,
         "study_id": str(child_summary.get("study_id") or ""),
-        "status": str(child_summary.get("status") or ("failed" if int(result.get("returncode") or 0) != 0 else "")),
+        "status": effective_status,
+        "reported_child_status": reported_status,
+        "terminal_failure_reason": terminal_failure_reason,
         "summary_path": str(artifacts.get("summary_path") or ""),
         "manifest_path": str(artifacts.get("manifest_path") or ""),
         "trials_path": str(artifacts.get("trials_path") or ""),
@@ -466,7 +487,7 @@ def _extract_trader_run(
         "best_params": dict(_as_json_dict(child_summary.get("best_params"))),
         "best_algo_overrides": dict(_as_json_dict(child_summary.get("best_algo_overrides"))),
         "best_schedule_overrides": dict(_as_json_dict(child_summary.get("best_schedule_overrides"))),
-        "selection_artifact_path": str(child_summary.get("selection_artifact_path") or ""),
+        "selection_artifact_path": selection_artifact_path,
         "selection_artifact_from_candidate_order": str(child_summary.get("selection_artifact_from_candidate_order") or ""),
         "objective_mode": str(child_summary.get("objective_mode") or ""),
         "secondary_acceptance_mode": str(child_summary.get("secondary_acceptance_mode") or ""),
@@ -478,8 +499,9 @@ def _extract_trader_run(
         "best_trial_failure_breakdown": dict(_as_json_dict(child_summary.get("best_trial_failure_breakdown"))),
         "compare_contract": dict(_as_json_dict(child_summary.get("compare_contract"))),
         "artifact_namespace": dict(_as_json_dict(child_summary.get("artifact_namespace"))),
-        "completed_trial_count": int(child_summary.get("completed_trial_count") or 0),
-        "failed_trial_count": int(child_summary.get("failed_trial_count") or 0),
+        "completed_trial_count": completed_trial_count,
+        "failed_trial_count": failed_trial_count,
+        "pruned_trial_count": pruned_trial_count,
         "stdout_path": _normalize_path(stdout_path),
         "stderr_path": _normalize_path(stderr_path),
         "stdout_parse_ok": bool(child_summary),
@@ -1262,8 +1284,8 @@ def run_optuna_research_batch(
         trader_run["requested_child_study_tag"] = str(resolved_study_tag)
         trader_runs.append(trader_run)
 
-    completed_runs = [item for item in trader_runs if int(item.get("returncode") or 0) == 0]
-    failed_runs = [item for item in trader_runs if int(item.get("returncode") or 0) != 0]
+    completed_runs = [item for item in trader_runs if str(item.get("status") or "") == "completed"]
+    failed_runs = [item for item in trader_runs if str(item.get("status") or "") != "completed"]
     aligned_runs = [item for item in completed_runs if str(item.get("holding_alignment_status") or "") == "aligned"]
     quality_pass_runs = [item for item in completed_runs if bool(item.get("quality_gate_passed"))]
     accepted_best_runs = [

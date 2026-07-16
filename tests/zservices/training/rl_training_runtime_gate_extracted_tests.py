@@ -30,6 +30,122 @@ def _require_float(value: object) -> float:
     return float(value)
 
 
+def _relative_consensus_summary(*, total_return: float, rolling20: float, max_drawdown: float) -> dict[str, object]:
+    return {
+        "trader_type": "trend",
+        "status": "ready",
+        "quality_gate_passed": True,
+        "evidence_gate_passed": True,
+        "effective_25d_evidence_status": "ok",
+        "effective_25d_evidence": {"plan_coverage_ratio": 1.0},
+        "profitability_after_fee": total_return,
+        "recent_profitability_after_fee": total_return,
+        "rolling_20d_profitability_after_fee_p50": rolling20,
+        "max_drawdown_mean": max_drawdown,
+        "risk_adjusted_return_mean": -0.5,
+        "win_rate_mean": 0.45,
+        "turnover_cost_ratio": 0.001,
+        "formal_reference_eval": {
+            "status": "executed",
+            "account_snapshot_root": "",
+        },
+        "diagnostics_state": {"window_start": "2026-06-11", "window_end": "2026-07-16"},
+    }
+
+
+def _relative_consensus_context(*, prior_seed: int = 101, current_seed: int = 102) -> dict[str, object]:
+    prior = _relative_consensus_summary(total_return=-0.04, rolling20=-0.03, max_drawdown=-0.10)
+    prior["formal_reference_eval"] = {
+        "status": "executed",
+        "account_snapshot_root": "/tmp/prior-account",
+    }
+    return {
+        "prior": {
+            "provenance": "batch_formal_repeat_result_v1",
+            "run_id": "prior-run",
+            "artifact_id": "prior-artifact",
+            "identity": {
+                "trader_type": "trend",
+                "as_of_date": "2026-07-16",
+                "seed": prior_seed,
+                "repeat_group_id": "batch:trend:formal",
+                "repeat_index": 1,
+                "candidate_snapshot_path": "runtime_data/candidate_history/2026-07-16_candidate_symbols_by_trader.json",
+                "candidate_snapshot_as_of_date": "2026-07-16",
+                "incumbent_artifact_id": "incumbent-artifact",
+            },
+            "challenger_compare_summary": prior,
+            "promotion_decision": {
+                "incumbent_compare_summary": _relative_consensus_summary(
+                    total_return=-0.05,
+                    rolling20=-0.05,
+                    max_drawdown=-0.09,
+                ),
+                "model_gate_metric_breakdown": {
+                    "hard_failures": [],
+                    "max_drawdown_gate": {"passed": True},
+                },
+            },
+        },
+        "current": {
+            "trader_type": "trend",
+            "schedule_mode": "formal",
+            "as_of_date": "2026-07-16",
+            "seed": current_seed,
+            "repeat_group_id": "batch:trend:formal",
+            "repeat_index": 2,
+            "candidate_snapshot_path": "runtime_data/candidate_history/2026-07-16_candidate_symbols_by_trader.json",
+            "candidate_snapshot_as_of_date": "2026-07-16",
+            "incumbent_artifact_id": "incumbent-artifact",
+        },
+    }
+
+
+def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_score_is_low() -> None:
+    challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
+    challenger["formal_reference_eval"] = {
+        "status": "executed",
+        "account_snapshot_root": "/tmp/current-account",
+    }
+    incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
+    decision = _apply_training_model_gate(
+        promotion_decision={"decision": "keep_incumbent", "promoted": False, "reason": "model_gate_score_below_threshold"},
+        challenger_summary=challenger,
+        incumbent_candidate={"artifact_id": "incumbent-artifact", "summary": incumbent},
+        compare_cfg={"max_drawdown_degrade_tolerance": 0.03, "turnover_cost_degrade_tolerance": 0.003},
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+        relative_cross_seed_context=_relative_consensus_context(),
+    )
+
+    assert bool(decision.get("promoted")) is True
+    assert str(decision.get("reason") or "") == "relative_cross_seed_consensus_passed"
+    consensus = ((decision.get("model_gate_metric_breakdown") or {}).get("relative_cross_seed_consensus") or {})
+    assert bool(consensus.get("passed")) is True
+
+
+def test_model_gate_rejects_relative_consensus_when_repeat_seed_is_not_independent() -> None:
+    challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
+    challenger["formal_reference_eval"] = {
+        "status": "executed",
+        "account_snapshot_root": "/tmp/current-account",
+    }
+    incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
+    decision = _apply_training_model_gate(
+        promotion_decision={"decision": "keep_incumbent", "promoted": False, "reason": "model_gate_score_below_threshold"},
+        challenger_summary=challenger,
+        incumbent_candidate={"artifact_id": "incumbent-artifact", "summary": incumbent},
+        compare_cfg={"max_drawdown_degrade_tolerance": 0.03, "turnover_cost_degrade_tolerance": 0.003},
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+        relative_cross_seed_context=_relative_consensus_context(prior_seed=101, current_seed=101),
+    )
+
+    assert bool(decision.get("promoted")) is False
+    consensus = ((decision.get("model_gate_metric_breakdown") or {}).get("relative_cross_seed_consensus") or {})
+    assert "repeat_seed_not_independent" in list(consensus.get("reasons") or [])
+
+
 def test_apply_training_release_gate_keeps_normal_formal_training_unchanged() -> None:
     decision = _apply_training_release_gate(
         promotion_decision={"decision": "promote", "promoted": True, "reason": "challenger_outperforms_incumbent"},

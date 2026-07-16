@@ -430,16 +430,20 @@ def rank_universe_for_trader(
 
     scored["_policy_score"] = pd.to_numeric(score, errors="coerce")
 
-    degraded = bool(scored["_policy_score"].isna().all())
     degrade_reason = "; ".join([r for r in degrade_reasons if r])
+    # A policy can still produce a numeric score after silently losing part of
+    # its configured inputs. Surface that partial loss to callers; only the
+    # all-NaN branch below changes the fallback ranking behavior.
+    degraded = bool(degrade_reasons) or bool(scored["_policy_score"].isna().all())
     if degraded:
-        if degrade_reason:
-            degrade_reason = f"{degrade_reason}; policy_score_all_nan"
-        else:
-            degrade_reason = "policy_score_all_nan"
-        scored["_policy_score"] = pd.to_numeric(scored["avg_amount_60d"], errors="coerce")
-        score_field = "avg_amount_60d"
-        actual_used_fields = ["avg_amount_60d"]
+        if bool(scored["_policy_score"].isna().all()):
+            if degrade_reason:
+                degrade_reason = f"{degrade_reason}; policy_score_all_nan"
+            else:
+                degrade_reason = "policy_score_all_nan"
+            scored["_policy_score"] = pd.to_numeric(scored["avg_amount_60d"], errors="coerce")
+            score_field = "avg_amount_60d"
+            actual_used_fields = ["avg_amount_60d"]
 
     scored = scored.sort_values(
         by=["_policy_score", "symbol"],

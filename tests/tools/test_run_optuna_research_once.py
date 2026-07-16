@@ -1843,7 +1843,9 @@ def test_main_supports_json_output(tmp_path: Path, monkeypatch, capsys) -> None:
         captured.update(kwargs)
         return out_payload
 
+    bootstrap_calls: list[bool] = []
     monkeypatch.setattr(m, "run_optuna_research_once", _fake_run_optuna_research_once)
+    monkeypatch.setattr(m, "_bootstrap_research_runtime_dependencies", lambda: bootstrap_calls.append(True))
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -1858,6 +1860,7 @@ def test_main_supports_json_output(tmp_path: Path, monkeypatch, capsys) -> None:
     payload = json.loads(capsys.readouterr().out)
 
     assert rc == 0
+    assert bootstrap_calls == [True]
     assert payload["study_id"] == "optuna_stable_demo"
     assert str(captured["config_path"]) == str(Path("/tmp/optuna-config.json").resolve())
 

@@ -74,7 +74,7 @@ def test_build_parallel_child_command_forces_single_trader_inner_run() -> None:
 def test_formal_context_binds_canonical_candidate_history_snapshot(monkeypatch, tmp_path: Path) -> None:
     monkeypatch.chdir(tmp_path)
 
-    meta, _planned, _repeat_plan = _build_trader_plan_context(
+    meta, _planned, repeat_plan = _build_trader_plan_context(
         trader_type="stable",
         cfg={},
         args=_build_args(),
@@ -88,6 +88,11 @@ def test_formal_context_binds_canonical_candidate_history_snapshot(monkeypatch, 
     assert meta["candidate_snapshot_path"] == "runtime_data/candidate_history/2026-07-14_candidate_symbols_by_trader.json"
     binding = _as_str_object_dict(meta.get("formal_candidate_snapshot_binding"))
     assert binding["expected_as_of_date"] == "2026-07-14"
+    assert repeat_plan
+    for repeat in repeat_plan:
+        repeat_meta = _as_str_object_dict(repeat.get("extra_metadata"))
+        assert repeat_meta["candidate_snapshot_path"] == meta["candidate_snapshot_path"]
+        assert repeat_meta["as_of_date"] == "2026-07-14"
 
 
 def test_build_parallel_child_command_propagates_allow_diagnostic_schedule() -> None:

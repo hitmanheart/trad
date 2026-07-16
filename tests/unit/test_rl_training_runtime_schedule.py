@@ -252,6 +252,21 @@ def test_build_repeat_selection_reuse_overrides_keeps_pool_but_never_model_weigh
     assert "force_continue_source" not in overrides["trend"]
 
 
+def test_build_repeat_selection_reuse_overrides_uses_first_repeat_as_lineage_when_missing() -> None:
+    overrides = build_repeat_selection_reuse_overrides_from_candidate_reports(
+        trader_reports={
+            "trend": {
+                "run_id": "rl_trend_repeat_1",
+                "selection_artifact_path": "/tmp/fixed_selection.json",
+            }
+        },
+        repeat_selection_mode="same_pool",
+    )
+
+    assert overrides["trend"]["selection_artifact_path"] == "/tmp/fixed_selection.json"
+    assert overrides["trend"]["selection_reuse_run_id"] == "rl_trend_repeat_1"
+
+
 def test_build_repeat_search_reuse_diagnostics_flags_duplicate_signature() -> None:
     signature = build_repeat_search_signature(
         repeat_seed=42,

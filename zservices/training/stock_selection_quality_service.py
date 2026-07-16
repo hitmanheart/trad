@@ -633,6 +633,14 @@ def _build_shared_requests_from_manifest(
     label_family_by_trader = _dict_or_empty(manifest.get("label_family_by_trader"))
     horizon_days_by_trader = _dict_or_empty(manifest.get("horizon_days_by_trader"))
     feature_set_version = str(manifest.get("feature_set_version") or "")
+    universe_policy = _dict_or_empty(manifest.get("universe_policy"))
+    if not universe_policy:
+        # Older manifests predate the explicit policy field. Their formal
+        # dataset contract was all_tradable_v1, so preserve that exact legacy
+        # meaning instead of guessing from today's stock-pool settings.
+        universe_policy = {"policy_id": "all_tradable_v1", "thresholds": {}}
+    universe_policy_id = str(universe_policy.get("policy_id") or "all_tradable_v1")
+    universe_thresholds = _dict_or_empty(universe_policy.get("thresholds"))
 
     requests: list[SharedTraderDatasetRequest] = []
     model_entry_by_trader: dict[str, JsonDict] = {}
@@ -672,6 +680,16 @@ def _build_shared_requests_from_manifest(
             embargo_trading_days=int(entry_delay_days + horizon_days),
             start_yyyymmdd=str(bounds.get("start_yyyymmdd") or ""),
             end_yyyymmdd=str(bounds.get("end_yyyymmdd") or ""),
+            universe_policy_id=universe_policy_id,
+            stock_pool_float_cap_threshold_billion=float(
+                _safe_float(universe_thresholds.get("float_cap_threshold_billion")) or 12.0
+            ),
+            stock_pool_avg_amount_threshold_wan=float(
+                _safe_float(universe_thresholds.get("avg_amount_threshold_wan")) or 5000.0
+            ),
+            stock_pool_price_threshold_yuan=float(
+                _safe_float(universe_thresholds.get("price_threshold_yuan")) or 1.0
+            ),
         )
         requests.append(
             SharedTraderDatasetRequest(

@@ -576,6 +576,54 @@ def _select_canonical_repeat_result(
     return {}
 
 
+def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any]:
+    """Keep only verified first-repeat facts needed by the second formal repeat's model gate."""
+    manifest_path = str(result.get("manifest_path") or "").strip()
+    host_manifest_path = _host_path_from_container_path(manifest_path)
+    resolved_manifest_path = Path(host_manifest_path) if host_manifest_path else None
+    raw_manifest = _read_json(resolved_manifest_path) if resolved_manifest_path and resolved_manifest_path.exists() else {}
+    manifest: dict[str, Any] = dict(raw_manifest) if isinstance(raw_manifest, dict) else {}
+    raw_metadata = manifest.get("metadata")
+    metadata: dict[str, Any] = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+    raw_promotion = result.get("promotion_decision")
+    promotion: dict[str, Any] = dict(raw_promotion) if isinstance(raw_promotion, dict) else {}
+    raw_summary = promotion.get("challenger_compare_summary")
+    summary: dict[str, Any] = dict(raw_summary) if isinstance(raw_summary, dict) else {}
+    if not manifest_path or not promotion or not summary:
+        return {}
+    identity = {
+        "trader_type": str(result.get("trader_type") or metadata.get("trader_type") or ""),
+        "as_of_date": str(metadata.get("as_of_date") or ""),
+        "seed": metadata.get("seed"),
+        "repeat_group_id": str(metadata.get("repeat_group_id") or ""),
+        "repeat_index": metadata.get("repeat_index"),
+        "candidate_snapshot_path": str(metadata.get("candidate_snapshot_path") or ""),
+        "candidate_snapshot_as_of_date": str(metadata.get("candidate_snapshot_as_of_date") or ""),
+        "incumbent_artifact_id": str(promotion.get("incumbent_artifact_id") or ""),
+    }
+    if not all(
+        str(identity.get(key) or "")
+        for key in ("trader_type", "as_of_date", "repeat_group_id", "candidate_snapshot_path", "candidate_snapshot_as_of_date", "incumbent_artifact_id")
+    ):
+        return {}
+    raw_incumbent_summary = promotion.get("incumbent_compare_summary")
+    incumbent_summary = dict(raw_incumbent_summary) if isinstance(raw_incumbent_summary, dict) else {}
+    raw_model_gate_breakdown = promotion.get("model_gate_metric_breakdown")
+    model_gate_breakdown = dict(raw_model_gate_breakdown) if isinstance(raw_model_gate_breakdown, dict) else {}
+    return {
+        "provenance": "batch_formal_repeat_result_v1",
+        "run_id": str(result.get("run_id") or ""),
+        "artifact_id": str(result.get("artifact_id") or ""),
+        "manifest_path": manifest_path,
+        "identity": identity,
+        "challenger_compare_summary": dict(summary),
+        "promotion_decision": {
+            "incumbent_compare_summary": incumbent_summary,
+            "model_gate_metric_breakdown": model_gate_breakdown,
+        },
+    }
+
+
 def _run_serial_trader_training_batches(
     *,
     traders: list[str],
@@ -620,6 +668,21 @@ def _run_serial_trader_training_batches(
             raw_repeat_meta = repeat_item.get("extra_metadata")
             repeat_meta = dict(raw_repeat_meta) if isinstance(raw_repeat_meta, dict) else {}
             repeat_index = int(repeat_item.get("repeat_index") or 0)
+            if (
+                str(repeat_meta.get("schedule_mode") or "") == "formal"
+                and repeat_index >= 2
+                and normalize_repeat_selection_mode(repeat_item.get("repeat_selection_mode")) == "same_pool"
+                and repeat_results
+            ):
+                first_result: dict[str, Any] = {}
+                for item in repeat_results:
+                    raw_result = item.get("result") if isinstance(item, dict) else None
+                    if isinstance(raw_result, dict):
+                        first_result = dict(raw_result)
+                        break
+                prior = _build_relative_cross_seed_prior(result=first_result) if first_result else {}
+                if prior:
+                    repeat_meta["relative_cross_seed_prior"] = prior
             if callable(publish_active_training_task_update):
                 publish_active_training_task_update(
                     status="running",

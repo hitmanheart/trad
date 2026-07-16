@@ -1660,7 +1660,24 @@ def run_scheduled_trader_rl_training_job(
         )
         meta["policy_arch"] = "MlpPolicy"
         meta["model_compatibility_signature"] = dict(compatibility_signature)
-        store = ModelArtifactStore()
+        artifact_store_base_dir = str(meta.get("model_artifact_store_base_dir") or "").strip()
+        artifact_store_instance_name = str(meta.get("model_artifact_store_instance_name") or "").strip()
+        if not artifact_store_instance_name:
+            artifact_store_instance_name = f"rl_training:{run_id}"
+        artifact_store_config: JsonDict | None = None
+        if artifact_store_base_dir:
+            artifact_store_config = {"base_dir": artifact_store_base_dir}
+        meta["model_artifact_store"] = {
+            "persistence_type": "filesystem",
+            "base_dir": artifact_store_base_dir,
+            "instance_name": artifact_store_instance_name,
+            "scope": "run_isolated" if artifact_store_base_dir else "formal_default",
+        }
+        store = ModelArtifactStore(
+            persistence_type="filesystem",
+            persistence_config=artifact_store_config,
+            instance_name=artifact_store_instance_name,
+        )
         disable_incumbent_resolution = bool(meta.get("disable_incumbent_resolution", False))
         if bool(disable_incumbent_resolution):
             incumbent_candidate, incumbent_source = (None, "disabled_by_metadata")

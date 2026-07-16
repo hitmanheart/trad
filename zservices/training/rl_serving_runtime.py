@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping
 from copy import deepcopy
@@ -21,6 +22,7 @@ from share.contracts.model_version_contracts import (
     RL_OBSERVATION_SCHEMA_VERSION_FORMAL,
     get_rl_observation_schema_lifecycle,
 )
+from zinfra.persistence.filesystem_model_persistence import FileSystemModelPersistence
 from zinfra.persistence.model_persistence_factory import resolve_model_persistence_factory
 from zservices.training.rl_serving_runtime_observation import (
     apply_live_state_to_seat_env,
@@ -467,8 +469,19 @@ def _path_fingerprint(path: Path) -> tuple[str, int, int] | tuple[str, str]:
         return (str(resolved.as_posix()), "missing")
 
 
-def _resolve_filesystem_model_path(*, artifact_id: str) -> Path:
-    persistence = resolve_model_persistence_factory().get_filesystem_persistence()
+def _resolve_filesystem_persistence_for_entry(*, entry: Mapping[str, object]) -> FileSystemModelPersistence:
+    base_dir = str(entry.get("model_artifact_store_base_dir") or "").strip()
+    if not base_dir:
+        return resolve_model_persistence_factory().get_filesystem_persistence()
+    instance_suffix = hashlib.sha256(base_dir.encode("utf-8")).hexdigest()[:16]
+    return resolve_model_persistence_factory().get_filesystem_persistence(
+        base_dir=base_dir,
+        instance_name=f"rl_serving:{instance_suffix}",
+    )
+
+
+def _resolve_filesystem_model_path(*, artifact_id: str, entry: Mapping[str, object]) -> Path:
+    persistence = _resolve_filesystem_persistence_for_entry(entry=entry)
     if hasattr(persistence, "_get_model_path"):
         return persistence._get_model_path(str(artifact_id))  # noqa: SLF001
     return Path("models") / f"{str(artifact_id)}.zip"
@@ -664,7 +677,8 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> JsonDict:
     artifact_id = str(entry.get("artifact_id") or "").strip()
     if not artifact_id:
         raise TraderRlServingRuntimeError(f"missing_artifact_id:{trader_type}")
-    model_path = _resolve_filesystem_model_path(artifact_id=artifact_id)
+    persistence = _resolve_filesystem_persistence_for_entry(entry=entry)
+    model_path = _resolve_filesystem_model_path(artifact_id=artifact_id, entry=entry)
     cache_key = (
         str(trader_type),
         _path_fingerprint(Path(registry_path)),
@@ -675,7 +689,7 @@ def _load_serving_bundle(*, trader_type: str, registry_path: Path) -> JsonDict:
     cached = _SERVING_BUNDLE_CACHE.get(cache_key)
     if isinstance(cached, dict):
         return _clone_serving_bundle_for_use(cached, cache_hit=True)
-    model = resolve_model_persistence_factory().get_filesystem_persistence().load_model(artifact_id)
+    model = persistence.load_model(artifact_id)
     observation_contract = _resolve_observation_contract(meta=dict(meta), signature=dict(signature))
     if signature.get("seat_symbol_count") is not None:
         seat_symbol_count = _safe_int_or_default(signature.get("seat_symbol_count"), _DEFAULT_SEAT_SYMBOL_COUNT)
