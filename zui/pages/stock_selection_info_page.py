@@ -72,6 +72,23 @@ def _pct_text(value: object) -> str:
         return "未产出"
 
 
+def _optional_pct_text(payload: JsonDict, key: str) -> str:
+    return _pct_text(payload.get(key)) if key in payload else "未产出"
+
+
+def _selection_quality_text(
+    *,
+    avg_return: str,
+    positive_rate: str,
+    avg_drawdown: str,
+    turnover: str,
+    excess: str,
+) -> str:
+    if all(value == "未产出" for value in (avg_return, positive_rate, avg_drawdown, turnover, excess)):
+        return "未产出"
+    return f"收益 {avg_return}；胜率 {positive_rate}；回撤 {avg_drawdown}；换手 {turnover}；超额 {excess}"
+
+
 def _select_quality_horizon_key(
     *,
     topk_by_horizon: JsonDict,
@@ -122,6 +139,8 @@ def _load_current_selector_training_readout(registry: JsonDict | None = None) ->
         quality = _as_json_dict(model.get("stock_selection_quality_summary"))
         topk_by_horizon = _as_json_dict(quality.get("topk_quality_by_horizon"))
         rank_ic_by_horizon = _as_json_dict(quality.get("rank_ic_by_horizon"))
+        decile_by_horizon = _as_json_dict(quality.get("decile_spread_by_horizon"))
+        candidate_pool = _as_json_dict(quality.get("candidate_pool_stats"))
         quality_horizon_key = _select_quality_horizon_key(
             topk_by_horizon=topk_by_horizon,
             rank_ic_by_horizon=rank_ic_by_horizon,
@@ -129,6 +148,7 @@ def _load_current_selector_training_readout(registry: JsonDict | None = None) ->
         )
         topk = _as_json_dict(topk_by_horizon.get(quality_horizon_key))
         rank_ic = _as_json_dict(rank_ic_by_horizon.get(quality_horizon_key))
+        decile = _as_json_dict(decile_by_horizon.get(quality_horizon_key))
         rank_ic_text = (
             f"{_safe_float_text(rank_ic.get('rank_ic_mean'), digits=4)} / "
             f"{_safe_float_text(rank_ic.get('ic_ir'), digits=4)}"
@@ -141,9 +161,23 @@ def _load_current_selector_training_readout(registry: JsonDict | None = None) ->
                 "模型产物": "成功" if bool(model.get("success")) else "失败",
                 "模型目标持有期（未来）": f"{horizon_key}d" if horizon_key else "未记录",
                 "实际评估窗口": quality_horizon_key or "未产出",
+                "可交易候选池（模型评估）": (
+                    f"{_safe_float_text(candidate_pool.get('avg_candidate_count'), digits=0)} 只/日"
+                    if candidate_pool
+                    else "未产出"
+                ),
+                "Top10% 业务表现": _selection_quality_text(
+                    avg_return=_optional_pct_text(decile, "top_decile_avg_return"),
+                    positive_rate=_optional_pct_text(decile, "top_decile_positive_rate"),
+                    avg_drawdown=_optional_pct_text(decile, "top_decile_avg_max_drawdown"),
+                    turnover=_optional_pct_text(decile, "top_decile_turnover_rate"),
+                    excess=_optional_pct_text(decile, "top_decile_excess_vs_candidate_pool"),
+                ),
                 "Top10 平均收益": _pct_text(topk.get("avg_return")),
                 "正收益率": _pct_text(topk.get("positive_rate")),
                 "平均最大回撤幅度": _pct_text(topk.get("avg_max_drawdown")),
+                "TopK 换手率": _optional_pct_text(topk, "turnover_rate"),
+                "TopK 相对候选池超额": _optional_pct_text(topk, "excess_vs_candidate_pool"),
                 "Rank IC / IR": rank_ic_text,
                 "验证样本日": str(rank_ic.get("sample_days") or "未产出"),
             }
@@ -188,7 +222,7 @@ def _render_current_selector_training_readout(*, registry: JsonDict, auto_promot
     st.caption(
         "下表是 current registry 精确指向 manifest 的固定验证集 raw selector 指标。"
         "实际评估窗口优先使用模型目标持有期；未落盘时使用最接近的标准评估窗。"
-        "它不含 RL、风控、席位或订单，不等同于替换后的独立市场收益。"
+        "候选池、Top10% 与 TopK 均不含 RL、风控、席位或订单，不等同于替换后的独立市场收益。"
     )
     rows: JsonRows = []
     for raw_row in _as_list(readout.get("rows")):
@@ -200,9 +234,13 @@ def _render_current_selector_training_readout(*, registry: JsonDict, auto_promot
                 "最后训练后晋级新模型": _yes_no_text(replaced_by_latest_receipt),
                 "模型目标持有期（未来）": row.get("模型目标持有期（未来）"),
                 "实际评估窗口": row.get("实际评估窗口"),
+                "可交易候选池（模型评估）": row.get("可交易候选池（模型评估）"),
+                "Top10% 业务表现": row.get("Top10% 业务表现"),
                 "Top10 平均收益": row.get("Top10 平均收益"),
                 "正收益率": row.get("正收益率"),
                 "平均最大回撤幅度": row.get("平均最大回撤幅度"),
+                "TopK 换手率": row.get("TopK 换手率"),
+                "TopK 相对候选池超额": row.get("TopK 相对候选池超额"),
                 "Rank IC / IR": row.get("Rank IC / IR"),
                 "验证样本日": row.get("验证样本日"),
             }

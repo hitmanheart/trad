@@ -78,6 +78,9 @@
 
 - 代码仍按原方式解压恢复。
 - 完整项目备份与 RL serving snapshot 是两类东西：前者保留当前 registry 指向的 artifact / metadata / manifest，用于整项目迁移或灾难恢复；后者只保留最近两代的瘦身 recovery bundle，用于短期 serving 恢复锚点与人工审计。两者都不能成为正常 serving 的第二个读取路径，也不能互相替代。
+- recovery bundle 固定只含模型 artifact、artifact metadata、`manifest.json`、存在时的 `selection_symbols.json`，以及记录来源、文件大小和 SHA-256 的 `recovery_bundle.json`；不复制整棵 `training_run`、回放、Optuna trial 或其他研究目录。
+- 使用 recovery bundle 前，先在隔离目录按 `recovery_bundle.json` 核验文件名、大小和 SHA-256，再把 artifact / metadata 恢复到 persistence，并用 bundle 内原始 registry entry 与 manifest 恢复或核验 registry。恢复演练不得让 serving 从 bundle 直接读取，也不得覆盖当前 registry。
+- 索引、旧 fat snapshot 的清理前提和分批删除纪律，以 `docs/architecture/MODEL_VERSION_REGISTRY.md` 的 recovery bundle 条款为准；本文件只保留日常备份与恢复入口，避免两份文档维护两套操作流程。
 - 关键模型恢复后，应至少核对 3 件事：
   - RL 正式冠军注册表是否指向存在的 `artifact_id`
   - `models/models/` 与 `models/metadata/` 是否成对存在

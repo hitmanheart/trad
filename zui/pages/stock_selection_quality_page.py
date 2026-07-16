@@ -39,8 +39,18 @@ DISPLAY_COLUMN_MAP = {
     "positive_rate": "正向占比",
     "coverage": "覆盖率",
     "sample_days": "样本天数",
+    "candidate_pool_avg_return": "候选池平均收益",
+    "top_decile_avg_return": "Top10%平均收益",
+    "top_decile_positive_rate": "Top10%正收益率",
+    "top_decile_avg_max_drawdown": "Top10%平均最大回撤",
+    "top_decile_excess_vs_candidate_pool": "Top10%相对候选池超额",
+    "top_decile_turnover_rate": "Top10%换手率",
     "decile_spread": "十档收益差",
     "topk_avg_return": "TopK平均收益",
+    "topk_positive_rate": "TopK正收益率",
+    "topk_avg_max_drawdown": "TopK平均最大回撤",
+    "topk_excess_vs_candidate_pool": "TopK相对候选池超额",
+    "topk_turnover_rate": "TopK换手率",
     "topk_q10_return": "TopK较差分位收益",
     "topk_max_loss": "TopK最大亏损",
     "group_name": "特征组",
@@ -203,6 +213,7 @@ class StockSelectionQualityPage(ZBasePage):
         canonical_horizons = _as_json_list(view.get("canonical_horizons"))
         available_horizons = _as_json_list(view.get("available_horizons"))
         missing_horizons = _as_json_list(view.get("missing_horizons"))
+        metadata = _as_json_dict(view.get("metadata"))
         if source_human_summary:
             st.info(
                 "这份快照怎么读："
@@ -212,6 +223,38 @@ class StockSelectionQualityPage(ZBasePage):
                 f"\n- 特征组说明：{str(source_human_summary.get('feature_group_hint') or '')}"
                 f"\n- Horizon 边界：{str(source_human_summary.get('horizon_hint') or '')}"
             )
+        if str(view.get("source") or "") == "candidate_history_live_scores":
+            st.markdown("### 当前模型近期成熟后验")
+            lineage_status = str(metadata.get("lineage_status") or "mixed_or_unqualified")
+            selected_versions = [str(item) for item in _as_json_list(metadata.get("selector_version_ids_observed")) if str(item)]
+            recent_windows = _as_json_dict(metadata.get("recent_mature_window_by_trader"))
+            if lineage_status != "qualified_current_selector":
+                st.warning(
+                    "近期候选历史缺少完整模型血缘或混入多个版本，不能把这份结果当作当前模型近期表现。"
+                    "等待同版本候选快照积累后再读。"
+                )
+            else:
+                st.write(
+                    "- **模型版本**：`"
+                    + ", ".join(selected_versions)
+                    + "`；近期窗口只统计标签已成熟的同版本候选信号。"
+                )
+                recent_rows: list[dict[str, object]] = []
+                for trader_type, raw_window in recent_windows.items():
+                    window = _as_json_dict(raw_window)
+                    recent_rows.append(
+                        {
+                            "Trader": str(trader_type),
+                            "标签持有期": f"{_int_or_zero(window.get('horizon_days'))}d",
+                            "成熟信号日": _int_or_zero(window.get("mature_signal_days")),
+                            "窗口开始": str(window.get("window_start") or "等待成熟"),
+                            "窗口结束": str(window.get("window_end") or "等待成熟"),
+                        }
+                    )
+                if recent_rows:
+                    st.dataframe(pd.DataFrame(recent_rows), use_container_width=True, hide_index=True)
+                else:
+                    st.info("当前尚无足够同版本、已成熟的候选信号；这不是零收益。")
         if canonical_horizons:
             st.write(f"- **正式持有窗口**：`{', '.join(str(x) for x in canonical_horizons)}`")
         if available_horizons:
@@ -245,7 +288,6 @@ class StockSelectionQualityPage(ZBasePage):
         selector_cache_summary = _as_json_dict(view.get("selector_cache_summary"))
         intervention_summary = _as_json_dict(view.get("intervention_summary"))
         homogeneity_summary = _as_json_dict(view.get("homogeneity_summary"))
-        metadata = _as_json_dict(view.get("metadata"))
 
         if intervention_summary:
             st.markdown("### 人工介入提示")
@@ -432,8 +474,18 @@ class StockSelectionQualityPage(ZBasePage):
                 "positive_rate",
                 "coverage",
                 "sample_days",
+                "candidate_pool_avg_return",
+                "top_decile_avg_return",
+                "top_decile_positive_rate",
+                "top_decile_avg_max_drawdown",
+                "top_decile_excess_vs_candidate_pool",
+                "top_decile_turnover_rate",
                 "decile_spread",
                 "topk_avg_return",
+                "topk_positive_rate",
+                "topk_avg_max_drawdown",
+                "topk_excess_vs_candidate_pool",
+                "topk_turnover_rate",
                 "topk_q10_return",
                 "topk_max_loss",
             ]

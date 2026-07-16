@@ -949,6 +949,9 @@ def _try_run_candidate_generation(
     write_candidate_generation_snapshot: _WriteCandidateGenerationSnapshotFn,
     get_candidate_generation_config_registry: _GetCandidateGenerationConfigRegistryFn,
     load_effective_candidate_generation_config: _LoadEffectiveCandidateGenerationConfigFn,
+    stock_selector_version_id: str | None = None,
+    stock_selector_manifest_path: str | None = None,
+    feature_set_id: str | None = None,
 ) -> CandidateGenerationOutputs:
     try:
         from share.contracts.candidate_generation_contracts import CandidateGenerationRequest
@@ -1014,6 +1017,10 @@ def _try_run_candidate_generation(
             max_candidates_by_trader=max_candidates_by_trader,
             market_env=None,
             trace_id=trace_id,
+            stock_selector_version_id=stock_selector_version_id,
+            stock_selector_manifest_path=stock_selector_manifest_path,
+            feature_set_id=feature_set_id,
+            prediction_run_id=trace_id,
         )
         cg_res = _candidate_generation_result(
             generate_candidates_by_trader(cg_req, stock_pool=stock_pool, config=cg_cfg)
@@ -1061,6 +1068,10 @@ def _try_run_candidate_generation(
                 max_candidates_by_trader=max_candidates_by_trader,
                 market_env=None,
                 trace_id=trace_id,
+                stock_selector_version_id=stock_selector_version_id,
+                stock_selector_manifest_path=stock_selector_manifest_path,
+                feature_set_id=feature_set_id,
+                prediction_run_id=trace_id,
             )
             challenger_res = _candidate_generation_result(
                 generate_candidates_by_trader(
@@ -1955,6 +1966,9 @@ def execute_stock_selection(scheduler: object, task: DataUpdateTask, trace_id: s
             write_candidate_generation_snapshot=write_candidate_generation_snapshot_fn,
             get_candidate_generation_config_registry=get_candidate_generation_config_registry,
             load_effective_candidate_generation_config=load_effective_candidate_generation_config,
+            stock_selector_version_id=selector_version_id,
+            stock_selector_manifest_path=str(_dict_or_empty(task.metadata.get("stock_selector_config")).get("manifest_path") or ""),
+            feature_set_id=str(_dict_or_empty(task.metadata.get("stock_selector_config")).get("feature_set_version") or ""),
         )
         candidate_universe_by_trader = cg_outputs.universe_by_trader
         candidate_generation_result = cg_outputs.result

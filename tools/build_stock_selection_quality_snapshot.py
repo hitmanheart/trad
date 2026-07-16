@@ -25,6 +25,17 @@ def _build_parser() -> argparse.ArgumentParser:
         help="快照来源：candidate_history_live（推荐，快）或 training_manifest（全特征解释）。",
     )
     parser.add_argument("--as-of-date", default="", help="可选：截至日期（YYYY-MM-DD）")
+    parser.add_argument(
+        "--selector-version-id",
+        default="",
+        help="仅 candidate_history_live 使用：指定 selector 版本；默认读取正式 current。",
+    )
+    parser.add_argument(
+        "--recent-mature-signal-days",
+        type=int,
+        default=20,
+        help="仅 candidate_history_live 使用：每个 trader 最近成熟信号日数量；0 表示不截断。",
+    )
     parser.add_argument("--manifest-path", default="", help="仅 training_manifest 使用：指定 manifest 路径")
     parser.add_argument(
         "--trader-types",
@@ -43,6 +54,37 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def _split_csv(text: str) -> list[str]:
     return [item.strip().lower() for item in str(text or "").split(",") if item.strip()]
+
+
+def _resolve_current_selector_lineage(runtime_dir: Path) -> tuple[str, dict[str, int]]:
+    registry_path = runtime_dir / "stock_selector_registry__global.json"
+    if not registry_path.exists():
+        return "", {}
+    registry = json.loads(registry_path.read_text(encoding="utf-8"))
+    current = registry.get("current") if isinstance(registry, dict) else None
+    if not isinstance(current, dict):
+        return "", {}
+    version_id = str(current.get("version_id") or "").strip()
+    metadata = current.get("metadata")
+    manifest_raw = metadata.get("manifest_path") if isinstance(metadata, dict) else ""
+    manifest_text = str(manifest_raw or "").strip().replace("\\", "/")
+    if manifest_text.startswith("/app/"):
+        manifest_text = manifest_text[len("/app/") :]
+    manifest_path = Path(manifest_text)
+    if not manifest_path.exists():
+        return version_id, {}
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    models = manifest.get("models") if isinstance(manifest, dict) else []
+    horizons: dict[str, int] = {}
+    if isinstance(models, list):
+        for model in models:
+            if not isinstance(model, dict):
+                continue
+            trader = str(model.get("trader_type") or "").strip().lower()
+            horizon = model.get("horizon_days")
+            if trader and isinstance(horizon, int | float) and int(horizon) > 0:
+                horizons[trader] = int(horizon)
+    return version_id, horizons
 
 
 def main() -> int:
@@ -70,9 +112,16 @@ def main() -> int:
     job_id = str(args.job_id or "").strip()
 
     if source == "candidate_history_live":
+        current_selector_version, mature_horizons = _resolve_current_selector_lineage(runtime_dir)
+        requested_selector_version = str(args.selector_version_id or current_selector_version).strip()
+        if not requested_selector_version:
+            raise RuntimeError("candidate_history_live_requires_current_selector_version")
         snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
             runtime_dir=runtime_dir,
             as_of_date=(args.as_of_date or None),
+            selector_version_id=requested_selector_version,
+            mature_horizon_days_by_trader=mature_horizons,
+            recent_mature_signal_days=int(args.recent_mature_signal_days),
             topk=int(args.topk),
             quality_run_id=(job_id or "candidate_history_live_scores"),
         )
@@ -109,6 +158,7 @@ def main() -> int:
         "window_end": str(payload.get("window_end") or ""),
         "execution_mode": str(payload.get("execution_mode") or ""),
         "snapshot_source": str(payload.get("source") or ""),
+        "lineage": payload.get("metadata", {}),
         "traders": summary,
     }
     weekly_rollup = generate_stock_selection_quality_weekly_rollup(runtime_dir=runtime_dir, write=True)

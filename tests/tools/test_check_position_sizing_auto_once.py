@@ -87,7 +87,7 @@ def test_allows_default_isolated_out_root(tmp_path: Path, monkeypatch: pytest.Mo
         out_dir = tmp_path / str(kwargs["output_dir"])
         out_dir.mkdir(parents=True, exist_ok=True)
         write_json_test_file(
-            out_dir / "trading_plan_default.json",
+            out_dir / "trading_plan_final.json",
             {
                 "diagnostics": {
                     "position_sizing": {

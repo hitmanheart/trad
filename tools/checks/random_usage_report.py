@@ -68,8 +68,6 @@ def _bucket_for_path(rel_path: str) -> str:
         return "news"
     if rel_path.startswith("backtest/"):
         return "backtest"
-    if rel_path.startswith("evaluation_results/"):
-        return "backtest"
     # Training-related strategy modules (randomness allowed with seed/audit).
     if rel_path == "strategies/evolutionary_optimizer.py":
         return "training"

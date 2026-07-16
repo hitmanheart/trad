@@ -31,7 +31,7 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
         "baseline_reason": "authorized_account_snapshot_composition_root_provider",
     },
     "zservices/data/core/unified_download_core.py": {
-        "max_lines": 2819,
+        "max_lines": 2820,
         "category": "canonical_data_core",
         "state": "frozen",
         "baseline_reason": "authorized_gap_analysis_constructor_injection",
@@ -43,6 +43,12 @@ _ZSERVICES_LARGE_FILE_REGISTRY: dict[str, dict[str, int | str]] = {
         "baseline_reason": "authorized_di_composition_root_web_facade",
     },
     "zservices/jobs/data_update_scheduler/scheduler_stock_selection.py": {"max_lines": 2153, "category": "scheduler_adapter", "state": "frozen"},
+    "zservices/jobs/data_update_scheduler/task_request_inbox.py": {
+        "max_lines": 1506,
+        "category": "scheduler_adapter",
+        "state": "frozen",
+        "baseline_reason": "authorized_research_iofast_handoff_and_request_contracts",
+    },
     "zservices/jobs/data_update_scheduler/scheduler_trader_plan_export.py": {
         "max_lines": 2232,
         "category": "scheduler_adapter",

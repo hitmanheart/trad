@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 class _CandidateHistoryTraderPayload(TypedDict):
     feature_cols: list[str]
     parts_X: dict[str, list[np.ndarray]]
+    group_symbols: dict[str, list[list[str]]]
     group_sizes: dict[str, list[int]]
     group_as_of_dates: dict[str, list[str]]
     future_return_parts: dict[str, dict[str, list[np.ndarray]]]
@@ -228,19 +229,38 @@ def _calc_topk_returns(
     future_returns: np.ndarray,
     topk: int,
 ) -> np.ndarray:
+    selected = _select_top_indices(scores=scores, future_returns=future_returns, count=int(topk))
+    return np.asarray(future_returns[selected], dtype=float) if selected.size > 0 else np.asarray([], dtype=float)
+
+
+def _select_top_indices(
+    *,
+    scores: np.ndarray,
+    future_returns: np.ndarray,
+    count: int,
+) -> np.ndarray:
     if scores.size <= 0 or scores.size != future_returns.size:
-        return np.asarray([], dtype=float)
+        return np.asarray([], dtype=int)
     mask = np.isfinite(scores) & np.isfinite(future_returns)
-    if int(mask.sum()) <= 0:
-        return np.asarray([], dtype=float)
-    x = np.asarray(scores[mask], dtype=float)
-    y = np.asarray(future_returns[mask], dtype=float)
-    if x.size <= 0:
-        return np.asarray([], dtype=float)
-    keep = int(min(max(1, int(topk)), int(x.size)))
-    order = np.argsort(x)
-    selected = order[-keep:]
-    return np.asarray(y[selected], dtype=float)
+    valid_indices = np.flatnonzero(mask)
+    if valid_indices.size <= 0:
+        return np.asarray([], dtype=int)
+    keep = int(min(max(1, int(count)), int(valid_indices.size)))
+    ordered_valid = valid_indices[np.argsort(np.asarray(scores[valid_indices], dtype=float))]
+    return np.asarray(ordered_valid[-keep:], dtype=int)
+
+
+def _mean_selection_turnover(selections: list[tuple[str, set[str]]]) -> float:
+    ordered = sorted((date, symbols) for date, symbols in selections if date and symbols)
+    if len(ordered) <= 1:
+        return 0.0
+    values: list[float] = []
+    previous = ordered[0][1]
+    for _date, current in ordered[1:]:
+        denominator = max(1, len(previous), len(current))
+        values.append(float(1.0 - len(previous.intersection(current)) / denominator))
+        previous = current
+    return float(np.mean(np.asarray(values, dtype=float))) if values else 0.0
 
 
 def _build_ic_decay_summary(rank_ic_by_horizon: dict[str, HorizonICSummary]) -> str:
@@ -299,6 +319,20 @@ def _resolve_candidate_history_files(
     return files
 
 
+def _candidate_history_lineage(payload: Mapping[str, object]) -> JsonDict:
+    request = _dict_or_empty(payload.get("request"))
+    return {
+        "stock_selector_version_id": str(
+            payload.get("stock_selector_version_id") or request.get("stock_selector_version_id") or ""
+        ),
+        "stock_selector_manifest_path": str(
+            payload.get("stock_selector_manifest_path") or request.get("stock_selector_manifest_path") or ""
+        ),
+        "feature_set_id": str(payload.get("feature_set_id") or request.get("feature_set_id") or ""),
+        "prediction_run_id": str(payload.get("prediction_run_id") or request.get("prediction_run_id") or ""),
+    }
+
+
 def _collect_trading_days_from_unified(*, raw_daily_dir: Path) -> list[str]:
     return sorted(
         p.name[:8]
@@ -337,6 +371,9 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
     runtime_dir: Path,
     unified_root: Path | None = None,
     as_of_date: str | None = None,
+    selector_version_id: str | None = None,
+    mature_horizon_days_by_trader: Mapping[str, int] | None = None,
+    recent_mature_signal_days: int | None = None,
     topk: int = 10,
     quality_run_id: str = "candidate_history_live_scores",
 ) -> StockSelectionQualitySnapshot:
@@ -357,8 +394,11 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
         raise ValueError("no_stock_daily_snapshots")
     day_to_index = {str(day): idx for idx, day in enumerate(trading_days)}
 
-    candidate_rows: list[tuple[JsonDict, str, int]] = []
+    target_selector_version = str(selector_version_id or "").strip()
+    candidate_rows: list[tuple[JsonDict, JsonDict, str, int]] = []
     required_days: set[str] = set()
+    lineage_missing_file_count = 0
+    lineage_rejected_file_count = 0
     for path in candidate_files:
         iso_date = str(path.name[:10])
         idx = day_to_index.get(iso_date.replace("-", ""))
@@ -368,7 +408,14 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
         if not isinstance(raw_payload, Mapping):
             raise ValueError(f"invalid_candidate_history_payload:{path.as_posix()}")
         payload = dict(raw_payload)
-        candidate_rows.append((payload, iso_date, idx))
+        lineage = _candidate_history_lineage(payload)
+        snapshot_selector_version = str(lineage.get("stock_selector_version_id") or "")
+        if not snapshot_selector_version:
+            lineage_missing_file_count += 1
+        if target_selector_version and snapshot_selector_version != target_selector_version:
+            lineage_rejected_file_count += 1
+            continue
+        candidate_rows.append((payload, lineage, iso_date, idx))
         for horizon in _CANONICAL_HORIZONS:
             entry_idx = int(idx + 1)
             exit_idx = int(idx + 1 + int(horizon))
@@ -379,14 +426,49 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
     if not candidate_rows:
         raise ValueError("candidate_history_has_no_rows_on_trading_calendar")
 
+    mature_dates_by_trader: dict[str, set[str]] = {}
+    mature_window_by_trader: JsonDict = {}
+    requested_recent_days = max(0, int(recent_mature_signal_days or 0))
+    for raw_trader, raw_horizon in dict(mature_horizon_days_by_trader or {}).items():
+        trader_key = str(raw_trader or "").strip().lower()
+        horizon_days = _safe_int(raw_horizon, default=0)
+        if not trader_key or horizon_days <= 0 or requested_recent_days <= 0:
+            continue
+        eligible_dates = [
+            iso_date
+            for _payload, _lineage, iso_date, idx in candidate_rows
+            if int(idx + 1 + horizon_days) < len(trading_days)
+        ]
+        selected_dates = sorted(set(eligible_dates))[-requested_recent_days:]
+        mature_dates_by_trader[trader_key] = set(selected_dates)
+        mature_window_by_trader[trader_key] = {
+            "horizon_days": int(horizon_days),
+            "requested_signal_days": int(requested_recent_days),
+            "mature_signal_days": int(len(selected_dates)),
+            "window_start": str(selected_dates[0]) if selected_dates else "",
+            "window_end": str(selected_dates[-1]) if selected_dates else "",
+        }
+
     open_by_day = _load_open_price_map_by_day(raw_daily_dir=raw_daily_dir, required_days=required_days)
     trader_payloads: dict[str, _CandidateHistoryTraderPayload] = {}
     latest_stock_selector_version = ""
     latest_candidate_generation_version = ""
 
-    for payload, iso_date, idx in candidate_rows:
-        latest_stock_selector_version = str(payload.get("stock_selector_version_id") or latest_stock_selector_version)
+    lineage_selector_versions: set[str] = set()
+    lineage_manifest_paths: set[str] = set()
+    lineage_feature_set_ids: set[str] = set()
+    lineage_prediction_run_ids: set[str] = set()
+    for payload, lineage, iso_date, idx in candidate_rows:
+        latest_stock_selector_version = str(lineage.get("stock_selector_version_id") or latest_stock_selector_version)
         latest_candidate_generation_version = str(payload.get("candidate_generation_version_id") or latest_candidate_generation_version)
+        for value, collector in (
+            (lineage.get("stock_selector_version_id"), lineage_selector_versions),
+            (lineage.get("stock_selector_manifest_path"), lineage_manifest_paths),
+            (lineage.get("feature_set_id"), lineage_feature_set_ids),
+            (lineage.get("prediction_run_id"), lineage_prediction_run_ids),
+        ):
+            if str(value or ""):
+                collector.add(str(value))
         scores_by_trader = _dict_or_empty(payload.get("candidate_scores_by_trader"))
         for trader_type, rows in scores_by_trader.items():
             if not isinstance(rows, list) or not rows:
@@ -403,11 +485,15 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
             if len(parsed_rows) <= 1:
                 continue
             trader_key = str(trader_type or "")
+            selected_mature_dates = mature_dates_by_trader.get(trader_key.lower())
+            if selected_mature_dates is not None and iso_date not in selected_mature_dates:
+                continue
             state = trader_payloads.get(trader_key)
             if state is None:
                 state = {
                     "feature_cols": [],
                     "parts_X": {"val": []},
+                    "group_symbols": {"val": []},
                     "group_sizes": {"val": []},
                     "group_as_of_dates": {"val": []},
                     "future_return_parts": {"val": {f"{int(h)}d": [] for h in _CANONICAL_HORIZONS}},
@@ -418,6 +504,7 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
             scores = np.asarray([score for _symbol, score in parsed_rows], dtype=float)
             group_size = int(scores.size)
             state["parts_X"]["val"].append(np.zeros((group_size, 0), dtype=float))
+            state["group_symbols"]["val"].append(list(symbols))
             state["group_sizes"]["val"].append(group_size)
             state["group_as_of_dates"]["val"].append(str(iso_date))
             state["score_parts"]["val"].append(scores)
@@ -445,7 +532,7 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
     if not trader_payloads:
         raise ValueError("candidate_history_has_no_trader_scores")
 
-    latest_as_of = max(str(iso_date) for _payload, iso_date, _idx in candidate_rows)
+    latest_as_of = max(str(iso_date) for _payload, _lineage, iso_date, _idx in candidate_rows)
     return build_stock_selection_quality_snapshot_from_ranker_parts(
         quality_run_id=str(quality_run_id or "candidate_history_live_scores"),
         as_of_date=str(latest_as_of),
@@ -462,6 +549,20 @@ def build_stock_selection_quality_snapshot_from_candidate_history(
             "score_file_count": int(len(candidate_rows)),
             "latest_stock_selector_version_id": str(latest_stock_selector_version),
             "latest_candidate_generation_version_id": str(latest_candidate_generation_version),
+            "selector_version_id_filter": target_selector_version,
+            "selector_version_ids_observed": sorted(lineage_selector_versions),
+            "stock_selector_manifest_paths_observed": sorted(lineage_manifest_paths),
+            "feature_set_ids_observed": sorted(lineage_feature_set_ids),
+            "prediction_run_ids_observed": sorted(lineage_prediction_run_ids),
+            "lineage_missing_file_count": int(lineage_missing_file_count),
+            "lineage_rejected_file_count": int(lineage_rejected_file_count),
+            "lineage_status": (
+                "qualified_current_selector"
+                if target_selector_version and len(lineage_selector_versions) == 1 and lineage_missing_file_count == 0
+                else "mixed_or_unqualified"
+            ),
+            "recent_mature_signal_days_requested": int(requested_recent_days),
+            "recent_mature_window_by_trader": mature_window_by_trader,
             "feature_group_ic_unavailable_reason": "candidate_history_has_scores_but_not_full_feature_matrix",
         },
         topk=int(topk),
@@ -641,6 +742,7 @@ def build_stock_selection_quality_snapshot_from_training_manifest(
         trader_payloads[str(trader_type)] = {
             "feature_cols": list(feature_cols),
             "parts_X": shared_parts.get("parts_X"),
+            "group_symbols": shared_parts.get("group_symbols"),
             "group_sizes": shared_parts.get("group_sizes"),
             "group_as_of_dates": shared_parts.get("group_as_of_dates"),
             "future_return_parts": shared_parts.get("future_return_parts"),
@@ -774,6 +876,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
         future_return_parts = _dict_or_empty(payload.get("future_return_parts"))
         future_max_drawdown_parts = _dict_or_empty(payload.get("future_max_drawdown_parts"))
         score_parts = _dict_or_empty(payload.get("score_parts"))
+        group_symbols_parts = _dict_or_empty(payload.get("group_symbols"))
 
         included_group_sizes: list[int] = []
         included_dates: list[str] = []
@@ -781,8 +884,13 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
         top_decile_returns: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
         bottom_decile_returns: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
         decile_monotonicity: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
+        candidate_pool_returns: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
+        top_decile_positive_returns: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
+        top_decile_max_drawdowns: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
         topk_returns_by_horizon: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
         topk_max_drawdown_by_horizon: dict[int, list[float]] = {int(h): [] for h in _CANONICAL_HORIZONS}
+        top_decile_selections: dict[int, list[tuple[str, set[str]]]] = {int(h): [] for h in _CANONICAL_HORIZONS}
+        topk_selections: dict[int, list[tuple[str, set[str]]]] = {int(h): [] for h in _CANONICAL_HORIZONS}
         feature_group_ic_lists: dict[int, dict[str, list[float]]] = {int(h): {} for h in _CANONICAL_HORIZONS}
         feature_groups = _build_feature_group_indices(
             feature_cols=feature_cols,
@@ -798,6 +906,7 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
             split_score_groups = _list_or_empty(score_parts.get(split_key))
             split_future_parts = _dict_or_empty(future_return_parts.get(split_key))
             split_future_max_drawdown_parts = _dict_or_empty(future_max_drawdown_parts.get(split_key))
+            split_group_symbols = _list_or_empty(group_symbols_parts.get(split_key))
             group_count = min(len(split_dates), len(split_sizes), len(split_X_groups), len(split_score_groups))
             for group_index in range(group_count):
                 emit_date = str(split_dates[group_index] or "")
@@ -818,6 +927,9 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
                     future_group = np.asarray(split_horizon_groups[group_index], dtype=float)
                     if int(future_group.size) != int(score_group.size):
                         continue
+                    finite_future = future_group[np.isfinite(future_group)]
+                    if finite_future.size > 0:
+                        candidate_pool_returns[int(horizon)].extend(float(value) for value in finite_future.tolist())
                     ic = _calc_spearman_rank_ic(score_group, future_group)
                     if ic is not None:
                         horizon_daily_ic[int(horizon)].append(float(ic))
@@ -827,19 +939,50 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
                         top_decile_returns[int(horizon)].append(float(top_ret))
                         bottom_decile_returns[int(horizon)].append(float(bottom_ret))
                         decile_monotonicity[int(horizon)].append(float(mono))
-                    topk_returns = _calc_topk_returns(scores=score_group, future_returns=future_group, topk=int(topk))
+                    valid_count = int((np.isfinite(score_group) & np.isfinite(future_group)).sum())
+                    top_decile_count = max(1, int(math.ceil(valid_count / 10.0)))
+                    top_decile_indices = _select_top_indices(
+                        scores=score_group,
+                        future_returns=future_group,
+                        count=top_decile_count,
+                    )
+                    if top_decile_indices.size > 0:
+                        selected_decile_returns = np.asarray(future_group[top_decile_indices], dtype=float)
+                        top_decile_positive_returns[int(horizon)].extend(
+                            float(value) for value in selected_decile_returns.tolist()
+                        )
+                    topk_indices = _select_top_indices(
+                        scores=score_group,
+                        future_returns=future_group,
+                        count=int(topk),
+                    )
+                    topk_returns = np.asarray(future_group[topk_indices], dtype=float)
                     if topk_returns.size > 0:
                         topk_returns_by_horizon[int(horizon)].extend(float(x) for x in topk_returns.tolist())
                     split_dd_groups = _list_or_empty(split_future_max_drawdown_parts.get(horizon_key))
                     if group_index < len(split_dd_groups):
                         dd_group = np.asarray(split_dd_groups[group_index], dtype=float)
                         if int(dd_group.size) == int(score_group.size):
-                            top_n = max(1, min(int(topk), int(score_group.size)))
-                            top_idx = np.argsort(-score_group)[:top_n]
-                            selected_dd = dd_group[top_idx]
+                            selected_decile_dd = dd_group[top_decile_indices]
+                            selected_decile_dd = selected_decile_dd[np.isfinite(selected_decile_dd)]
+                            if selected_decile_dd.size > 0:
+                                top_decile_max_drawdowns[int(horizon)].extend(
+                                    float(value) for value in selected_decile_dd.tolist()
+                                )
+                            selected_dd = dd_group[topk_indices]
                             selected_dd = selected_dd[np.isfinite(selected_dd)]
                             if selected_dd.size > 0:
                                 topk_max_drawdown_by_horizon[int(horizon)].extend(float(x) for x in selected_dd.tolist())
+                    if group_index < len(split_group_symbols):
+                        raw_symbols = _list_or_empty(split_group_symbols[group_index])
+                        if len(raw_symbols) == int(score_group.size):
+                            symbols = [str(symbol) for symbol in raw_symbols]
+                            top_decile_selections[int(horizon)].append(
+                                (emit_date, {symbols[int(index)] for index in top_decile_indices.tolist()})
+                            )
+                            topk_selections[int(horizon)].append(
+                                (emit_date, {symbols[int(index)] for index in topk_indices.tolist()})
+                            )
                     for group_name, feature_indices in feature_groups.items():
                         proxy_scores = _calc_group_proxy_scores(X_group, feature_indices)
                         if proxy_scores is None or int(proxy_scores.size) != int(future_group.size):
@@ -887,9 +1030,19 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
             top_decile = np.asarray(top_decile_returns[int(horizon)], dtype=float)
             bottom_decile = np.asarray(bottom_decile_returns[int(horizon)], dtype=float)
             mono_list = np.asarray(decile_monotonicity[int(horizon)], dtype=float)
+            candidate_pool_values = np.asarray(candidate_pool_returns[int(horizon)], dtype=float)
+            top_decile_values = np.asarray(top_decile_positive_returns[int(horizon)], dtype=float)
+            top_decile_drawdowns = np.asarray(top_decile_max_drawdowns[int(horizon)], dtype=float)
+            candidate_pool_avg_return = float(np.mean(candidate_pool_values)) if candidate_pool_values.size > 0 else 0.0
+            top_decile_avg_return = float(np.mean(top_decile)) if top_decile.size > 0 else 0.0
             decile_spread_by_horizon[f"{int(horizon)}d"] = DecileSpreadSummary(
                 horizon_days=int(horizon),
-                top_decile_avg_return=float(np.mean(top_decile)) if top_decile.size > 0 else 0.0,
+                candidate_pool_avg_return=candidate_pool_avg_return,
+                top_decile_avg_return=top_decile_avg_return,
+                top_decile_positive_rate=float(np.mean(top_decile_values > 0.0)) if top_decile_values.size > 0 else 0.0,
+                top_decile_avg_max_drawdown=float(np.mean(top_decile_drawdowns)) if top_decile_drawdowns.size > 0 else 0.0,
+                top_decile_excess_vs_candidate_pool=float(top_decile_avg_return - candidate_pool_avg_return),
+                top_decile_turnover_rate=_mean_selection_turnover(top_decile_selections[int(horizon)]),
                 bottom_decile_avg_return=float(np.mean(bottom_decile)) if bottom_decile.size > 0 else 0.0,
                 spread=float(np.mean(top_decile - bottom_decile)) if top_decile.size > 0 and bottom_decile.size > 0 else 0.0,
                 monotonicity=float(np.mean(mono_list)) if mono_list.size > 0 else 0.0,
@@ -906,6 +1059,10 @@ def build_stock_selection_quality_snapshot_from_ranker_parts(
                 max_loss=float(np.min(topk_values)) if topk_values.size > 0 else 0.0,
                 avg_max_drawdown=float(np.mean(topk_drawdowns)) if topk_drawdowns.size > 0 else 0.0,
                 worst_max_drawdown=float(np.max(topk_drawdowns)) if topk_drawdowns.size > 0 else 0.0,
+                excess_vs_candidate_pool=float(
+                    (float(np.mean(topk_values)) if topk_values.size > 0 else 0.0) - candidate_pool_avg_return
+                ),
+                turnover_rate=_mean_selection_turnover(topk_selections[int(horizon)]),
             )
 
             group_summary: dict[str, FeatureGroupICSummary] = {}

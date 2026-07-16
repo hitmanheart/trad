@@ -36,7 +36,6 @@ EXCLUDED_DIR_NAMES: set[str] = {
     "cache",
     "data_cache",
     "docker_data",
-    "evaluation_results",
     "logs",
     "reports",
     "results",
@@ -44,6 +43,8 @@ EXCLUDED_DIR_NAMES: set[str] = {
     "temp",
     "tests",
 }
+
+RETIRED_ROOT_DIR_NAMES: tuple[str, ...] = ("evaluation_results",)
 
 
 DISALLOWED_ABS_DATA_ROOT = "/app/data"
@@ -184,9 +185,21 @@ def _scan_python_for_env_bypass(path: Path) -> list[Violation]:
     ]
 
 
+def _retired_root_dir_violations(root: Path) -> list[Violation]:
+    return [
+        Violation(
+            path=root / name,
+            lineno=1,
+            message=f"检测到已退役根目录 '{name}/'（正式评估产物只允许写入 runtime_data/ 或 reports/）",
+        )
+        for name in RETIRED_ROOT_DIR_NAMES
+        if (root / name).exists()
+    ]
+
+
 def main() -> int:
     files = _iter_candidate_files(PROJECT_ROOT)
-    violations: list[Violation] = []
+    violations = _retired_root_dir_violations(PROJECT_ROOT)
 
     for p in files:
         # 文档中允许出现历史说明，避免误伤：只对可执行/配置做检查（已通过后缀筛选）

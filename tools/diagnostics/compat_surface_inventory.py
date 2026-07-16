@@ -75,7 +75,6 @@ EXCLUDE_DIRS = {
     "data_cache",
     "reports",
     "results",
-    "evaluation_results",
     "hpo_results",
     ".benchmarks",
     "temp",

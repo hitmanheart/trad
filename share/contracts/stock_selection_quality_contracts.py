@@ -70,7 +70,12 @@ class HorizonICSummaryDict(TypedDict, total=False):
 
 class DecileSpreadSummaryDict(TypedDict, total=False):
     horizon_days: int
+    candidate_pool_avg_return: float
     top_decile_avg_return: float
+    top_decile_positive_rate: float
+    top_decile_avg_max_drawdown: float
+    top_decile_excess_vs_candidate_pool: float
+    top_decile_turnover_rate: float
     bottom_decile_avg_return: float
     spread: float
     monotonicity: float
@@ -85,6 +90,8 @@ class TopKQualitySummaryDict(TypedDict, total=False):
     max_loss: float
     avg_max_drawdown: float
     worst_max_drawdown: float
+    excess_vs_candidate_pool: float
+    turnover_rate: float
 
 
 class FeatureGroupICSummaryDict(TypedDict, total=False):
@@ -195,7 +202,12 @@ class HorizonICSummary:
 class DecileSpreadSummary:
     """单一预测周期的分位组合收益差统计。"""
     horizon_days: int
+    candidate_pool_avg_return: float = 0.0
     top_decile_avg_return: float = 0.0
+    top_decile_positive_rate: float = 0.0
+    top_decile_avg_max_drawdown: float = 0.0
+    top_decile_excess_vs_candidate_pool: float = 0.0
+    top_decile_turnover_rate: float = 0.0
     bottom_decile_avg_return: float = 0.0
     spread: float = 0.0
     monotonicity: float = 0.0
@@ -203,7 +215,12 @@ class DecileSpreadSummary:
     def to_dict(self) -> DecileSpreadSummaryDict:
         return {
             "horizon_days": int(self.horizon_days),
+            "candidate_pool_avg_return": float(self.candidate_pool_avg_return),
             "top_decile_avg_return": float(self.top_decile_avg_return),
+            "top_decile_positive_rate": float(self.top_decile_positive_rate),
+            "top_decile_avg_max_drawdown": float(self.top_decile_avg_max_drawdown),
+            "top_decile_excess_vs_candidate_pool": float(self.top_decile_excess_vs_candidate_pool),
+            "top_decile_turnover_rate": float(self.top_decile_turnover_rate),
             "bottom_decile_avg_return": float(self.bottom_decile_avg_return),
             "spread": float(self.spread),
             "monotonicity": float(self.monotonicity),
@@ -214,7 +231,12 @@ class DecileSpreadSummary:
         payload = _object_dict(data)
         return cls(
             horizon_days=_coerce_int(payload.get("horizon_days"), default=0),
+            candidate_pool_avg_return=_coerce_float(payload.get("candidate_pool_avg_return"), default=0.0),
             top_decile_avg_return=_coerce_float(payload.get("top_decile_avg_return"), default=0.0),
+            top_decile_positive_rate=_coerce_float(payload.get("top_decile_positive_rate"), default=0.0),
+            top_decile_avg_max_drawdown=_coerce_float(payload.get("top_decile_avg_max_drawdown"), default=0.0),
+            top_decile_excess_vs_candidate_pool=_coerce_float(payload.get("top_decile_excess_vs_candidate_pool"), default=0.0),
+            top_decile_turnover_rate=_coerce_float(payload.get("top_decile_turnover_rate"), default=0.0),
             bottom_decile_avg_return=_coerce_float(payload.get("bottom_decile_avg_return"), default=0.0),
             spread=_coerce_float(payload.get("spread"), default=0.0),
             monotonicity=_coerce_float(payload.get("monotonicity"), default=0.0),
@@ -232,6 +254,8 @@ class TopKQualitySummary:
     max_loss: float = 0.0
     avg_max_drawdown: float = 0.0
     worst_max_drawdown: float = 0.0
+    excess_vs_candidate_pool: float = 0.0
+    turnover_rate: float = 0.0
 
     def to_dict(self) -> TopKQualitySummaryDict:
         return {
@@ -243,6 +267,8 @@ class TopKQualitySummary:
             "max_loss": float(self.max_loss),
             "avg_max_drawdown": float(self.avg_max_drawdown),
             "worst_max_drawdown": float(self.worst_max_drawdown),
+            "excess_vs_candidate_pool": float(self.excess_vs_candidate_pool),
+            "turnover_rate": float(self.turnover_rate),
         }
 
     @classmethod
@@ -257,6 +283,8 @@ class TopKQualitySummary:
             max_loss=_coerce_float(payload.get("max_loss"), default=0.0),
             avg_max_drawdown=_coerce_float(payload.get("avg_max_drawdown"), default=0.0),
             worst_max_drawdown=_coerce_float(payload.get("worst_max_drawdown"), default=0.0),
+            excess_vs_candidate_pool=_coerce_float(payload.get("excess_vs_candidate_pool"), default=0.0),
+            turnover_rate=_coerce_float(payload.get("turnover_rate"), default=0.0),
         )
 
 

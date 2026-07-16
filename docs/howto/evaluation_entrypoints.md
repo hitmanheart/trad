@@ -16,6 +16,12 @@
 - **统一评估器（训练域）**：`strategies/ai_traders/unified_training_evaluator.py`
 - **禁止静默降级**：缺依赖/缺数据必须显式失败或输出 facts-only diagnostics（见 `docs/architecture/PROJECT_CONTRACTS.md`）
 
+## 0.1 评估产物目录（避免重建旧根目录）
+
+- 当前正式评估事实、latest/history 和运行态落在 `runtime_data/`；正式计划及其可审阅报告落在 `reports/`。每个稳定入口在本文相应条目中列出具体子路径。
+- 仓库根目录 `evaluation_results/` 已退役，不是当前评估器的读写目标；不得为新工具、脚本或任务重新创建该目录。
+- 历史 schema 中出现的 `data_cache/evaluation_results` 仅是旧配置默认值，不是正式评估产物入口；新增正式消费者必须使用本文登记的 `runtime_data/` 或 `reports/` 路径。
+
 ## 0.2 现状 -> 目标（避免把"统一评估器"误解为又一套评估体系）
 
 - 现状（Current）
@@ -140,6 +146,7 @@
     - 默认通道：`official`，继续使用上面的正式运行态与锁文件；
     - 研究通道示例：`research_demo`，使用独立运行态 / 独立锁 / 独立 last / 独立 history；
     - 人话：正式回放和研究回放不能再抢同一条车道，避免把"研究任务占锁"误判成"正式任务异常"。
+  - 重研究交接：由 `scheduler` 创建的 `research_iofast` job 只能由显式 runner 领取；命令、领取方式与重跑规则见 `docs/architecture/TRAINING_CONTAINER_ROUTING.md`。不得直接写入 `runtime_data/research_runner/jobs/`，也不得让 `scheduler_iofast` 消费正式 request inbox。
   - 研究 override（仅非 `official` 通道允许）：
     - `--current-incumbents-snapshot-override-path <json>`：显式指定 frozen current-incumbents snapshot；
     - `--trader-rl-serving-registry-override-path <json>`：显式指定 RL serving registry；
@@ -520,7 +527,9 @@
     - 当前 horizon 固定为 `5d / 10d / 20d / 60d`
     - latest 若来自 `candidate_history_live`，最近一版可能暂时缺少 `60d`；这通常表示未来收益窗口还没走满、`sample_days` 不足，不表示 `60d` 被废弃。人话：先看样本窗口，再判断是不是能力缺失。
     - 周度汇总必须区分 `real_weekly` 与 `replay_weekly`，不能混成一个总分
-    - `candidate_history_live` 来源更适合回答"线上候选排序最近有没有用"；`training_manifest` 来源更适合回答"训练域哪组特征更有解释力"
+    - `candidate_history_live` 来源更适合回答"当前模型的线上候选排序最近有没有用"；前提是每个候选快照已记录 `stock_selector_version_id / manifest / feature_set_id / prediction_run_id`，且读板严格筛选 current selector 的同版本成熟样本。缺血缘、跨版本混读或样本未成熟时只能显示证据不足。
+    - `training_manifest` 来源更适合回答"训练域哪组特征更有解释力"。固定 validation 是版本回归基线；近期成熟后验是当前市场诊断，二者不得混成一个收益结论。
+    - 选股质量主读法分三层：全候选池 IC/IR 只用于发现整体排序反向；可交易候选池上的 IC/IR 是主要排序健康指标；Top10% 与 TopK 的收益、胜率、回撤、相对候选池超额和换手才回答候选是否具有可交易价值。TopK 样本过小，不得单独计算或解释 IC/IR。
     - `candidate_history_live` 若没有完整特征矩阵，`feature_group_ic` 为空是正常边界；要看特征组解释，应改看 `training_manifest` 来源。人话：线上最近候选质量和训练域特征解释，本来就是两种证据，不要强求一份快照同时回答全部问题。
 
 - 第 3 层：认知层复盘资产（帮助长期积累与复盘）

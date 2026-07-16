@@ -1481,6 +1481,9 @@ def _compute_lgbm_ranker_post_fit_diagnostics(
     quality_payload: JsonDict = {
         "feature_cols": list(effective_feature_cols),
         "parts_X": effective_parts_X,
+        "group_symbols": (
+            shared_parts.get("group_symbols") if isinstance(shared_parts.get("group_symbols"), Mapping) else {}
+        ),
         "group_sizes": group_sizes,
         "group_as_of_dates": group_as_of_dates,
         "future_return_parts": future_return_parts,

@@ -1570,8 +1570,20 @@ def build_stock_selection_quality_view_model() -> JsonDict:
                     "positive_rate": _safe_float(ic_payload.get("positive_rate")) or 0.0,
                     "coverage": _safe_float(ic_payload.get("coverage")) or 0.0,
                     "sample_days": _safe_int(ic_payload.get("sample_days")),
+                    "candidate_pool_avg_return": _safe_float(decile_payload.get("candidate_pool_avg_return")),
+                    "top_decile_avg_return": _safe_float(decile_payload.get("top_decile_avg_return")),
+                    "top_decile_positive_rate": _safe_float(decile_payload.get("top_decile_positive_rate")),
+                    "top_decile_avg_max_drawdown": _safe_float(decile_payload.get("top_decile_avg_max_drawdown")),
+                    "top_decile_excess_vs_candidate_pool": _safe_float(
+                        decile_payload.get("top_decile_excess_vs_candidate_pool")
+                    ),
+                    "top_decile_turnover_rate": _safe_float(decile_payload.get("top_decile_turnover_rate")),
                     "decile_spread": _safe_float(decile_payload.get("spread")) or 0.0,
                     "topk_avg_return": _safe_float(topk_payload.get("avg_return")) or 0.0,
+                    "topk_positive_rate": _safe_float(topk_payload.get("positive_rate")),
+                    "topk_avg_max_drawdown": _safe_float(topk_payload.get("avg_max_drawdown")),
+                    "topk_excess_vs_candidate_pool": _safe_float(topk_payload.get("excess_vs_candidate_pool")),
+                    "topk_turnover_rate": _safe_float(topk_payload.get("turnover_rate")),
                     "topk_q10_return": _safe_float(topk_payload.get("q10_return")) or 0.0,
                     "topk_max_loss": _safe_float(topk_payload.get("max_loss")) or 0.0,
                 }

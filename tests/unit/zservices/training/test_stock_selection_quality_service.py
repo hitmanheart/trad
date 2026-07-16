@@ -55,6 +55,12 @@ def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
             "stable": {
                 "feature_cols": ["return_5d", "return_10d", "pe_ttm", "pb"],
                 "parts_X": {"val": [x_a, x_b]},
+                "group_symbols": {
+                    "val": [
+                        [f"A{idx:02d}" for idx in range(10)],
+                        [f"B{idx:02d}" for idx in range(10)],
+                    ]
+                },
                 "group_sizes": {"val": [10, 10]},
                 "group_as_of_dates": {"val": ["2026-03-28", "2026-04-04"]},
                 "future_return_parts": {
@@ -94,10 +100,15 @@ def test_build_stock_selection_quality_snapshot_and_persist(tmp_path) -> None:
     assert stable["rank_ic_by_horizon"]["60d"]["sample_days"] == 2
     assert stable["rank_ic_by_horizon"]["60d"]["rank_ic_mean"] > 0.99
     assert stable["decile_spread_by_horizon"]["5d"]["spread"] > 0.0
+    assert stable["decile_spread_by_horizon"]["5d"]["candidate_pool_avg_return"] > 0.0
+    assert stable["decile_spread_by_horizon"]["5d"]["top_decile_positive_rate"] == 1.0
+    assert stable["decile_spread_by_horizon"]["5d"]["top_decile_turnover_rate"] == 1.0
     assert stable["decile_spread_by_horizon"]["60d"]["spread"] > 0.0
     assert stable["topk_quality_by_horizon"]["5d"]["avg_return"] > 0.0
     assert stable["topk_quality_by_horizon"]["60d"]["avg_return"] > 0.0
     assert stable["topk_quality_by_horizon"]["5d"]["avg_max_drawdown"] > 0.0
+    assert stable["topk_quality_by_horizon"]["5d"]["excess_vs_candidate_pool"] > 0.0
+    assert stable["topk_quality_by_horizon"]["5d"]["turnover_rate"] == 1.0
     assert np.isclose(stable["topk_quality_by_horizon"]["5d"]["worst_max_drawdown"], 0.11)
     assert stable["topk_quality_by_horizon"]["60d"]["avg_max_drawdown"] > stable["topk_quality_by_horizon"]["5d"]["avg_max_drawdown"]
     assert stable["feature_group_ic_by_horizon"]["5d"]["ungrouped"]["feature_count"] == 4
@@ -217,6 +228,9 @@ def test_build_stock_selection_quality_snapshot_from_candidate_history(tmp_path)
     snapshot = build_stock_selection_quality_snapshot_from_candidate_history(
         runtime_dir=runtime_dir,
         unified_root=tmp_path / "trad_data" / "unified",
+        selector_version_id="lgbm_ranker__demo",
+        mature_horizon_days_by_trader={"stable": 5},
+        recent_mature_signal_days=2,
         topk=1,
     )
     stable = snapshot.to_dict()["by_trader"]["stable"]
@@ -228,6 +242,8 @@ def test_build_stock_selection_quality_snapshot_from_candidate_history(tmp_path)
     assert stable["rank_ic_by_horizon"]["60d"]["sample_days"] == 0
     assert stable["feature_group_ic_by_horizon"]["5d"] == {}
     assert snapshot.metadata["feature_group_ic_unavailable_reason"] == "candidate_history_has_scores_but_not_full_feature_matrix"
+    assert snapshot.metadata["lineage_status"] == "qualified_current_selector"
+    assert snapshot.metadata["recent_mature_window_by_trader"]["stable"]["mature_signal_days"] == 2
 
 
 def test_build_stock_selection_quality_snapshot_from_training_manifest(tmp_path, monkeypatch) -> None:

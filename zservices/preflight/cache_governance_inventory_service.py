@@ -35,7 +35,6 @@ _SKIP_DIR_NAMES = {
     "backups",
     "cache",
     "data_cache",
-    "evaluation_results",
     "hpo_results",
     "logs",
     "models",

@@ -77,6 +77,9 @@ def test_candidate_generation_uses_injected_stock_pool_factory_without_global_lo
             write_candidate_generation_snapshot=_write_snapshot,
             get_candidate_generation_config_registry=lambda *, bootstrap: _CandidateGenerationConfigRegistry(),
             load_effective_candidate_generation_config=lambda base_config, *, env_tag: ({}, "cg_v1"),
+            stock_selector_version_id="selector_demo",
+            stock_selector_manifest_path="runtime_data/stock_selection_lgbm_ranker/demo.json",
+            feature_set_id="features_demo",
         )
 
     assert outputs.universe_by_trader == {"stable": ["000001.SZ"]}
@@ -84,3 +87,6 @@ def test_candidate_generation_uses_injected_stock_pool_factory_without_global_lo
     stock_pool_factory.get_stock_pool_manager.assert_called_once_with(config_manager=None)
     stock_pool_manager.initialize.assert_called_once_with()
     global_getter.assert_not_called()
+    request = captured["request"]
+    assert getattr(request, "stock_selector_version_id") == "selector_demo"
+    assert getattr(request, "prediction_run_id") == "unit-trace"

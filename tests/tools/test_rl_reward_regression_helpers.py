@@ -452,15 +452,29 @@ def test_formal_run_writes_repeat_results_when_schedule_requests_multiple_runs(t
         window_days: int | None = None,
         trigger_source: str | None = None,
         extra_metadata: dict[str, object] | None = None,
+        market_env_judge: object | None = None,
     ) -> dict[str, object]:
+        _ = market_env_judge
         payload = dict(extra_metadata or {})
         calls.append(payload)
         idx = len(calls)
+        manifest_path = Path(f"runtime_data/training_runs/run_{idx}/manifest.json")
+        manifest_path.parent.mkdir(parents=True, exist_ok=True)
+        manifest_path.write_text(
+            json.dumps(
+                {
+                    "metadata": {
+                        "selection_reuse_run_id": "rl_stable_repeat_1",
+                    }
+                }
+            ),
+            encoding="utf-8",
+        )
         return {
             "success": True,
             "run_id": f"rl_stable_repeat_{idx}",
             "artifact_id": f"artifact_stable_repeat_{idx}",
-            "manifest_path": f"runtime_data/training_runs/run_{idx}/manifest.json",
+            "manifest_path": manifest_path.as_posix(),
             "metrics": {"eval": {}, "compare": {"challenger_summary": {"quality_gate_passed": True}}},
             "evidence_gate": {"passed": True},
             "promotion_decision": {"decision": "promote"},

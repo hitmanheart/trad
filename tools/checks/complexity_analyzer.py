@@ -41,7 +41,6 @@ _SKIP_DIR_NAMES = {
     "cache",
     "results",
     "reports",
-    "evaluation_results",
     "hpo_results",
     "test-results",
     "tests",

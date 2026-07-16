@@ -620,7 +620,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
 - 业务语义
   - 覆盖 `stable / trend / opportunistic / explorer` 四个 trader 的固定配方正式 LGBM 周训，只要四个 trader 都成功产出模型，就自动更新 selector current，以最新训练数据适应市场；这不是参数自动搜索。周训不得删除旧模型，registry 保留 current 与有界 history，模型物理清理只能由 `tools/build_model_asset_retention_index.py` 先行判定为无引用候选后单独治理。RL 自动周训默认已暂停，RL 候选仍必须走统一冠军替换门。
   - selector 自身 alpha 的主评估是同日期、同 universe、同 TopK、同持有期和同成本的 raw selector 成对后验；收益差是主判断，最大回撤/尾部损失为安全底线，胜率、夏普、覆盖率、换手和集中度只作辅助诊断。该评估服务周训健康检查和回退研究，不改变固定配方周训的即时自动更新语义。`fair25d` 端到端回放继续服务 RL 晋级、trader 实盘链路诊断和资金裁决，不作为日常 selector 周训选模门禁；只有 feature、label、candidate pool 或输出契约发生实质变化时，才可额外用于集成回归检查。
-  - UI 统一在“晋升证据审核”页展示当前 LGBM selector：必须从 `stock_selector_registry__global.json::current` 解析精确 manifest，再读取 manifest 内逐 trader 的固定验证集 raw selector 指标。页面必须同时展示最后训练时间、训练成功数、是否由最新自动更新回执替换、当前/前一版本和训练批次；`Top10` 收益、正收益率、回撤幅度、IC/IR 只能标为训练验证指标，替换后的独立市场后验尚未成熟时必须明确显示“尚未形成”，不得混读 `stock_selection_quality_last.json` 或冒充实盘收益。
+  - UI 在“选股与模型 -> 选股总览”展示当前 LGBM selector：必须从 `stock_selector_registry__global.json::current` 解析精确 manifest，再读取 manifest 内逐 trader 的固定验证集 raw selector 指标。页面必须同时展示最后训练时间、训练成功数、是否由最新自动更新回执替换；固定验证基线与近期成熟后验必须分开显示，禁止混读。固定验证基线可展示可交易候选池规模、Top10%、TopK 的收益/胜率/回撤、相对候选池超额、换手和 IC/IR，但只能标为训练验证指标，不得冒充实盘收益。
+  - `candidate_history` 的正式 canonical 快照必须随生成记录 `stock_selector_version_id`、`stock_selector_manifest_path`、`feature_set_id` 与 `prediction_run_id`。近期成熟后验只允许读取与 current selector 精确同版本、同血缘且标签已成熟的候选快照；旧快照缺血缘、跨版本混合或样本日不足时，必须显示“证据不足/等待成熟”，不得用旧模型补数。该读板只用于诊断 selector 当前排序是否仍有信息含量，不得直接自动 adopt、改订单、仓位或资金权重。
   - 跨 `design_version / feature_set_version / label_family_version / training_profile_id` 也允许自动晋级，但必须在 UI 给出"已知悉"通知。
   - UI 的 ack 仅表示"人已看到"，不阻塞已生效版本，也不回退已生效版本。
   - `style_fit shadow` 当前只保留监督式路线；版本、训练、metadata、失败回退和读板细节统一看 `docs/architecture/MODEL_VERSION_REGISTRY.md`，动态实验结论统一看 `docs/architecture/STOCK_SELECTOR_FACTOR_EXPERIMENT_LEDGER.md`。

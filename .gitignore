@@ -80,7 +80,6 @@ hpo_results/
 # Runtime outputs (must not be committed; historical tracked files require `git rm --cached`)
 data_cache/
 runtime_data/
-evaluation_results/
 .reports/
 !/serving_model_snapshots/
 !/serving_model_snapshots/rl_trader/

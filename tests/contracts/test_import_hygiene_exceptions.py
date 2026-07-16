@@ -27,7 +27,6 @@ SKIP_DIR_NAMES = {
     "logs",
     "backups",
     "runtime_data",
-    "evaluation_results",
     "hpo_results",
     "results",
     "reports",

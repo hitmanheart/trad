@@ -25,6 +25,10 @@ def test_candidate_generation_contract_accepts_readonly_mapping_inputs() -> None
         universe_symbols=["000001.SZ"],
         trader_types=["stable"],
         market_env=MappingProxyType({"regime": "trend_up", "confidence": 0.7}),
+        stock_selector_version_id="selector_demo",
+        stock_selector_manifest_path="runtime_data/stock_selection_lgbm_ranker/demo.json",
+        feature_set_id="features_demo",
+        prediction_run_id="prediction_demo",
     )
     result = CandidateGenerationResult(
         request=request,
@@ -35,6 +39,8 @@ def test_candidate_generation_contract_accepts_readonly_mapping_inputs() -> None
     assert hints["market_env"] == Mapping[str, object] | None
     assert result_hints["diagnostics"] == Mapping[str, object]
     assert request.to_dict()["market_env"] == {"regime": "trend_up", "confidence": 0.7}
+    assert request.to_dict()["stock_selector_version_id"] == "selector_demo"
+    assert request.to_dict()["prediction_run_id"] == "prediction_demo"
     assert result.to_dict()["diagnostics"] == {"status": "ready"}
 
 

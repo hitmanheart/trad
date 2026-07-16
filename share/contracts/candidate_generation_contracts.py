@@ -28,6 +28,10 @@ class CandidateGenerationRequestDict(TypedDict, total=False):
     market_env: JsonDict | None
     max_candidates_by_trader: dict[str, int]
     trace_id: str | None
+    stock_selector_version_id: str | None
+    stock_selector_manifest_path: str | None
+    feature_set_id: str | None
+    prediction_run_id: str | None
 
 
 class CandidateScoreDict(TypedDict, total=False):
@@ -54,6 +58,10 @@ class CandidateGenerationRequest:
     max_candidates_by_trader: dict[str, int] = field(default_factory=dict)
     market_env: Mapping[str, object] | None = None
     trace_id: str | None = None
+    stock_selector_version_id: str | None = None
+    stock_selector_manifest_path: str | None = None
+    feature_set_id: str | None = None
+    prediction_run_id: str | None = None
 
     def to_dict(self) -> CandidateGenerationRequestDict:
         data: CandidateGenerationRequestDict = {
@@ -66,6 +74,14 @@ class CandidateGenerationRequest:
             data["market_env"] = _json_dict(self.market_env)
         if self.trace_id is not None:
             data["trace_id"] = self.trace_id
+        if self.stock_selector_version_id is not None:
+            data["stock_selector_version_id"] = self.stock_selector_version_id
+        if self.stock_selector_manifest_path is not None:
+            data["stock_selector_manifest_path"] = self.stock_selector_manifest_path
+        if self.feature_set_id is not None:
+            data["feature_set_id"] = self.feature_set_id
+        if self.prediction_run_id is not None:
+            data["prediction_run_id"] = self.prediction_run_id
         return data
 
 

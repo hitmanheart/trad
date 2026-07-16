@@ -40,7 +40,6 @@ exclude = [
   "logs",
   "results",
   "reports",
-  "evaluation_results",
   "hpo_results",
   "backups",
   "temp",
