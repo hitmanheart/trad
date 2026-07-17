@@ -734,6 +734,10 @@ def _build_trader_plan_context(
     if str(mode) == "formal":
         candidate_snapshot_path = _formal_candidate_history_snapshot_path(as_of_date=str(as_of_date))
         meta["candidate_snapshot_path"] = str(candidate_snapshot_path.as_posix())
+        # Repeat identity must carry the candidate snapshot date into every
+        # formal seed. Runtime selection also records it, but the promotion
+        # gate evaluates the repeat metadata before using selection output.
+        meta["candidate_snapshot_as_of_date"] = str(as_of_date)
         meta["formal_candidate_snapshot_binding"] = {
             "status": "required",
             "source": "candidate_history_canonical_by_as_of_date",

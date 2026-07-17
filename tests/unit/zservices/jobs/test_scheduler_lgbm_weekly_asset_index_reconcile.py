@@ -1,7 +1,7 @@
 """
 文件路径：tests/unit/zservices/jobs/test_scheduler_lgbm_weekly_asset_index_reconcile.py
 文件名：test_scheduler_lgbm_weekly_asset_index_reconcile.py
-文件职责：验证周度 stock_behavior prepare 成功后会 best-effort 校验 trad_data Mongo 资产索引。
+文件职责：验证周度 stock_behavior prepare 不再阻塞式全量重建 trad_data Mongo 资产索引。
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ class _DummyScheduler(DataUpdateSchedulerTrainingMixin):
     pass
 
 
-def test_stock_behavior_weekly_prepare_records_asset_index_reconcile(
+def test_stock_behavior_weekly_prepare_skips_full_asset_index_reconcile(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
@@ -33,10 +33,6 @@ def test_stock_behavior_weekly_prepare_records_asset_index_reconcile(
     monkeypatch.setattr(
         "zservices.data.stock_behavior_runtime.ensure_stock_behavior_range_ready",
         lambda **kwargs: {"status": "ready", "success": True, "refreshed_days": 1, "missing_days": 0},
-    )
-    monkeypatch.setattr(
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training._reconcile_trad_data_asset_index_best_effort",
-        lambda: {"status": "ok", "file_asset_count": 2, "mongo_asset_count": 2},
     )
     task = DataUpdateTask(
         task_id="weekly_prepare",
@@ -53,4 +49,5 @@ def test_stock_behavior_weekly_prepare_records_asset_index_reconcile(
     assert _is_json_dict(stock_behavior_weekly_prepare)
     assert _is_json_dict(trad_data_asset_index_reconcile)
     assert stock_behavior_weekly_prepare["success"] is True
-    assert trad_data_asset_index_reconcile["status"] == "ok"
+    assert trad_data_asset_index_reconcile["status"] == "skipped_not_required"
+    assert trad_data_asset_index_reconcile["formal_consumer_changed"] is False

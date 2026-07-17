@@ -72,6 +72,7 @@ _STEP_C_SHADOW_ROW_COMPARE_FIELDS = (
     "budget_block_reason",
     "approved_buying_power",
     "deployable_cash",
+    "cash_reserve_ratio_hint",
     "confidence",
     "local_urgency_before_rebalance_scheduler",
     "local_urgency_source",
@@ -931,6 +932,18 @@ def predict_trader_rl_target_rows(
     bundle_signature = _as_dict(bundle.get("signature"))
     bundle_signature_summary = _as_dict(bundle.get("signature_summary"))
     position_rows = _as_dict(live_state.get("position_rows"))
+    seat_state = _as_dict(live_state.get("seat_state"))
+    seat_feature_snapshot = _as_dict(seat_state.get("feature_snapshot"))
+    reserved_cash = _safe_float(live_state.get("reserved_cash"), 0.0)
+    total_capital_estimate = max(1.0, _safe_float(live_state.get("total_capital_estimate"), 1.0))
+    cash_reserve_ratio_hint = float(
+        _clamp01(
+            seat_feature_snapshot.get(
+                "reserved_cash_ratio",
+                reserved_cash / total_capital_estimate,
+            )
+        )
+    )
     for slot_row_raw in _list_or_empty(prediction.get("slot_rows")):
         slot_row = _as_dict(slot_row_raw)
         sym = str(slot_row.get("symbol") or "")
@@ -1055,6 +1068,7 @@ def predict_trader_rl_target_rows(
                 "budget_block_reason": str(budget_block_reason) if budget_block_reason else None,
                 "approved_buying_power": float(approved_buying_power),
                 "deployable_cash": float(deployable_cash),
+                "cash_reserve_ratio_hint": float(cash_reserve_ratio_hint),
                 "confidence": float(confidence),
                 "local_urgency_before_rebalance_scheduler": float(urgency),
                 "local_urgency_source": "rl_target_gap_v1",

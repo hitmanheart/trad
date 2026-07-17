@@ -781,6 +781,9 @@ class StockSelectorConfigRegistry:
             current_metadata=current_metadata,
         )
         training_parameter_snapshot = _as_dict(manifest.get("training_parameter_snapshot"))
+        universe_policy = _as_dict(manifest.get("universe_policy"))
+        if not universe_policy:
+            universe_policy = {"policy_id": "all_tradable_v1", "thresholds": {}}
         metadata = {
             "selector_engine": "lgbm_ranker",
             "manifest_path": str(manifest_path or ""),
@@ -790,6 +793,7 @@ class StockSelectorConfigRegistry:
             "feature_set_version": str(manifest.get("feature_set_version") or ""),
             "label_family_version": str(manifest.get("label_family_version") or ""),
             "training_profile_id": str(manifest.get("training_profile_id") or ""),
+            "universe_policy": dict(universe_policy),
             "train_window_months": training_parameter_snapshot.get(
                 "train_window_months", manifest.get("train_window_months")
             ),

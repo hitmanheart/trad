@@ -100,6 +100,7 @@ def finalize_ssot_ranker_training_outputs(
     shared_dataset_build_reuse: JsonDict,
     normalized_label_spec_overrides_by_trader: JsonDict,
     quality_inputs_by_trader: JsonDict,
+    quality_include_splits: tuple[str, ...],
     baseline_quality_by_trader: JsonDict,
     baseline_quality_payload: JsonDict | None,
     data_quality_alerts: JsonRows,
@@ -131,11 +132,13 @@ def finalize_ssot_ranker_training_outputs(
                     training_profile_id=str(resolved_training_profile_id),
                     execution_mode="training_runtime",
                     source="ssot_cross_section_ranker_groups",
-                    include_splits=("val",),
+                    include_splits=quality_include_splits,
                     metadata={
-                        "quality_window_sample_splits": ["val"],
+                        "quality_window_sample_splits": list(quality_include_splits),
                         "source_manifest_family": "stock_selection_lgbm_ranker",
-                        "quality_run_scope": "lgbm_validation_snapshot",
+                        "quality_run_scope": "lgbm_test_snapshot"
+                        if tuple(quality_include_splits) == ("test",)
+                        else "lgbm_validation_snapshot",
                     },
                     topk=10,
                 )

@@ -294,6 +294,8 @@ def test_create_weekly_lgbm_training_workflow_is_serialized() -> None:
     assert lgbm_task.task_type == DataUpdateTaskType.LGBM_WEEKLY_TRAINING
     assert lgbm_task.depends_on == [root_task.task_id]
     assert str(lgbm_task.metadata.get("training_chain_source") or "") == "stock_selection_lgbm_weekly_workflow"
+    assert lgbm_task.metadata.get("estimated_duration_minutes") == 1440
+    assert lgbm_task.metadata.get("task_timeout_seconds") == 86400
 
 
 def test_create_scheduled_task_periodic_scratch_challenger_enqueues_unified_runner(monkeypatch) -> None:

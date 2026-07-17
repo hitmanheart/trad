@@ -166,6 +166,7 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
                     "seat_budget_ok": True,
                     "approved_buying_power": 100000.0,
                     "deployable_cash": 80000.0,
+                    "cash_reserve_ratio_hint": 0.15,
                     "current_position": 0.0,
                     "delta_target_position": 0.05,
                     "sellable_shares": 0.0,
@@ -219,6 +220,7 @@ def test_trader_rl_serving_success_surfaces_top_level_diagnostics(monkeypatch) -
     assert str(diag.get("rl_manifest_path") or "") == "runtime_data/training_runs/rl_demo_001/manifest.json"
     assert str(diag.get("rl_artifact_id") or "") == "artifact-demo-001"
     assert str(((diag.get("rl_serving_summary") or {}).get("decision_source")) or "") == "trader_rl_incumbent_serving"
+    assert float(signals["AAA.SZ"]["cash_reserve_ratio_hint"]) == 0.15
 
 
 def test_trader_rl_serving_preserves_held_position_snapshot_from_seat_ledger(monkeypatch) -> None:

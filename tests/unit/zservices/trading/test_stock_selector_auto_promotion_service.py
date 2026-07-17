@@ -85,6 +85,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
         "feature_set_version": "stock_selection_features_v5",
         "label_family_version": "label_v7",
         "training_profile_id": "stock_selection_lgbm_profile_18m_td84_msw_soft_v1",
+        "universe_policy": {"policy_id": "all_tradable_v1", "thresholds": {}},
         "style_fit_source_mode": "supervised",
         "style_fit_shadow_version_id": "supervised_shadow::lgbm_ranker__2026-03-27__job_new",
         "style_fit_shadow_label_version": "style_fit_shadow_label_trader_aligned_v1",
@@ -126,6 +127,7 @@ def test_auto_promote_manifest_updates_registry_and_cleanup(
     assert feature_scope_by_trader.get("stable") == "shared_scope_all_traders"
     assert metadata.get("style_fit_source_mode") == "supervised"
     assert metadata.get("style_fit_shadow_version_id") == "supervised_shadow::lgbm_ranker__2026-03-27__job_new"
+    assert _require_object(metadata["universe_policy"])["policy_id"] == "all_tradable_v1"
     lineage = _require_object(report["training_lineage"])
     assert lineage["training_job_id"] == "job_new"
     assert lineage["version_id"] == "lgbm_ranker__2026-03-27__job_new"
@@ -169,6 +171,139 @@ def test_auto_promotion_blocks_without_prequential_oos_evidence(
     assert _require_object(report["decision"])["reason"] == "prequential_oos_evidence_not_ready"
     assert _require_object(report["prequential_oos_gate"])["status"] == "missing"
     assert _require_object(reg.get_current("global"))["version_id"] == "lgbm_ranker__old"
+
+
+def test_auto_promotion_blocks_mixed_universe_and_feature_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
+    from zservices.trading.stock_selector_auto_promotion_service import auto_promote_stock_selector_manifest
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    monkeypatch.setattr(auto_promotion_service, "get_stock_selector_config_registry", lambda **kwargs: reg)
+    feature_cols = {trader: ["return_5d"] for trader in ("stable", "trend", "opportunistic", "explorer")}
+    reg.set_current(
+        env_tag="global",
+        version_id="lgbm_ranker__old",
+        config={},
+        metadata={
+            "feature_set_version": "stock_selection_features_v11",
+            "effective_feature_cols_by_trader": feature_cols,
+            "universe_policy": {"policy_id": "all_tradable_v1", "thresholds": {}},
+        },
+    )
+    models = [
+        {"trader_type": trader, "success": True, "model_path": f"/app/models/{trader}.pkl"}
+        for trader in feature_cols
+    ]
+
+    report = auto_promote_stock_selector_manifest(
+        manifest={
+            "as_of_date": "2026-07-16",
+            "job_id": "mixed_change",
+            "feature_set_version": "stock_selection_features_v12_candidate",
+            "effective_feature_cols_by_trader": feature_cols,
+            "universe_policy": {"policy_id": "historical_stock_pool_v1", "thresholds": {}},
+            "models": models,
+        },
+        manifest_path="runtime_data/stock_selection_lgbm_ranker/mixed_change.json",
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        prequential_oos_evidence={
+            "status": "passed",
+            "fold_count": 4,
+            "evidence_id": "preq_mixed",
+            "change_axis": "universe_policy_only",
+        },
+    )
+
+    assert report["status"] == "blocked"
+    assert _require_object(report["decision"])["reason"] == "universe_policy_change_must_not_mix_feature_contract"
+    gate = _require_object(report["universe_policy_gate"])
+    assert gate["feature_contract_unchanged"] is False
+    assert _require_object(reg.get_current("global"))["version_id"] == "lgbm_ranker__old"
+
+
+def test_universe_policy_gate_requires_explicit_isolated_evidence() -> None:
+    from zservices.trading.stock_selector_auto_promotion_service import _universe_policy_change_gate
+
+    feature_cols = {trader: ["return_5d"] for trader in ("stable", "trend", "opportunistic", "explorer")}
+    gate = _universe_policy_change_gate(
+        manifest={
+            "feature_set_version": "stock_selection_features_v11",
+            "effective_feature_cols_by_trader": feature_cols,
+            "universe_policy": {"policy_id": "historical_stock_pool_v1", "thresholds": {}},
+        },
+        current_metadata={
+            "feature_set_version": "stock_selection_features_v11",
+            "effective_feature_cols_by_trader": feature_cols,
+            "universe_policy": {"policy_id": "all_tradable_v1", "thresholds": {}},
+        },
+        prequential_oos_evidence={"status": "passed", "fold_count": 4},
+    )
+
+    assert gate["ready"] is False
+    assert gate["feature_contract_unchanged"] is True
+    assert gate["reason"] == "universe_policy_change_requires_isolated_prequential_oos"
+
+
+def test_auto_promotion_allows_isolated_universe_policy_change(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
+    from zservices.trading.stock_selector_auto_promotion_service import auto_promote_stock_selector_manifest
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    monkeypatch.setattr(auto_promotion_service, "get_stock_selector_config_registry", lambda **kwargs: reg)
+    feature_cols = {trader: ["return_5d"] for trader in ("stable", "trend", "opportunistic", "explorer")}
+    reg.set_current(
+        env_tag="global",
+        version_id="lgbm_ranker__old",
+        config={},
+        metadata={
+            "feature_set_version": "stock_selection_features_v11",
+            "effective_feature_cols_by_trader": feature_cols,
+            "universe_policy": {"policy_id": "all_tradable_v1", "thresholds": {}},
+        },
+    )
+    models = [
+        {"trader_type": trader, "success": True, "model_path": f"/app/models/{trader}.pkl"}
+        for trader in feature_cols
+    ]
+
+    report = auto_promote_stock_selector_manifest(
+        manifest={
+            "as_of_date": "2026-07-16",
+            "job_id": "universe_only",
+            "feature_set_version": "stock_selection_features_v11",
+            "effective_feature_cols_by_trader": feature_cols,
+            "universe_policy": {"policy_id": "historical_stock_pool_v1", "thresholds": {"min_price": 5}},
+            "models": models,
+        },
+        manifest_path="runtime_data/stock_selection_lgbm_ranker/universe_only.json",
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        prequential_oos_evidence={
+            "status": "passed",
+            "fold_count": 4,
+            "evidence_id": "preq_universe_only",
+            "change_axis": "universe_policy_only",
+        },
+    )
+
+    assert report["status"] == "success"
+    assert _require_object(report["universe_policy_gate"])["reason"] == "isolated_universe_policy_change_ready"
+    assert _require_object(reg.get_current("global"))["version_id"] == "lgbm_ranker__2026-07-16__universe_only"
 
 
 def test_auto_promotion_lineage_reads_nested_training_parameters() -> None:

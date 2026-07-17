@@ -15,6 +15,7 @@ import json
 import math
 import pickle
 import time
+from calendar import monthrange
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -658,6 +659,396 @@ def _build_lgbm_ranker_formal_context() -> JsonDict:
     }
 
 
+def _normalize_exact_split_date_ranges(value: Mapping[str, object] | None) -> JsonDict:
+    if value is None:
+        return {}
+    raw = _dict_or_empty(value)
+    if not raw:
+        return {}
+    normalized: JsonDict = {}
+    for split in ("train", "val", "test"):
+        section = _dict_or_empty(raw.get(split))
+        start = str(section.get("start") or "").strip()
+        end = str(section.get("end") or "").strip()
+        if not start or not end:
+            raise ValueError("exact_split_date_ranges_require_train_val_test_start_end")
+        try:
+            start_date = date.fromisoformat(start)
+            end_date = date.fromisoformat(end)
+        except ValueError as exc:
+            raise ValueError("exact_split_date_ranges_require_iso_dates") from exc
+        if start_date > end_date:
+            raise ValueError("exact_split_date_ranges_start_after_end")
+        normalized[split] = {"start": start_date.isoformat(), "end": end_date.isoformat()}
+    train = _dict_or_empty(normalized.get("train"))
+    val = _dict_or_empty(normalized.get("val"))
+    test = _dict_or_empty(normalized.get("test"))
+    if str(train.get("end") or "") >= str(val.get("start") or "") or str(val.get("end") or "") >= str(test.get("start") or ""):
+        raise ValueError("exact_split_date_ranges_must_be_strictly_ordered")
+    return normalized
+
+
+def _apply_exact_split_date_ranges_to_window(
+    *,
+    window_cfg: Mapping[str, object],
+    exact_split_date_ranges: Mapping[str, object],
+) -> JsonDict:
+    out = _dict_or_empty(window_cfg)
+    normalized = _normalize_exact_split_date_ranges(exact_split_date_ranges)
+    if not normalized:
+        return out
+    for split in ("train", "val", "test"):
+        section = _dict_or_empty(normalized.get(split))
+        start = str(section.get("start") or "")
+        end = str(section.get("end") or "")
+        out[f"{split}_month_start"] = int(start[:7].replace("-", ""))
+        out[f"{split}_month_end"] = int(end[:7].replace("-", ""))
+    train = _dict_or_empty(normalized.get("train"))
+    out["start_yyyymmdd"] = str(train.get("start") or "").replace("-", "")
+    # Keep the source-data end at the local latest date so labels for the
+    # exact test split can consume their required forward trading days.
+    return out
+
+
+def _shift_calendar_months(value: date, months: int) -> date:
+    month_index = int(value.year * 12 + value.month - 1 + months)
+    year = month_index // 12
+    month = month_index % 12 + 1
+    return date(year, month, min(value.day, monthrange(year, month)[1]))
+
+
+def _parse_trading_day(value: str) -> date:
+    raw = str(value or "").strip()
+    if len(raw) == 8 and raw.isdigit():
+        return datetime.strptime(raw, "%Y%m%d").date()
+    return date.fromisoformat(raw)
+
+
+def _build_prequential_weekly_fold_plan(
+    *,
+    trading_days: Sequence[str],
+    label_lookahead_trading_days: int,
+    train_window_months: int,
+    validation_trading_days: int = 5,
+    fold_count: int = 4,
+    embargo_trading_days: int | None = None,
+) -> list[JsonDict]:
+    """Build purged weekly OOS folds without assuming Friday is a trading day."""
+    parsed_days = sorted({_parse_trading_day(value) for value in trading_days})
+    lookahead = int(label_lookahead_trading_days)
+    required_validation_days = int(validation_trading_days)
+    required_folds = int(fold_count)
+    embargo = int(embargo_trading_days) if embargo_trading_days is not None else lookahead
+    if lookahead <= 0 or required_validation_days <= 0 or required_folds <= 0 or embargo <= 0:
+        raise ValueError("prequential_fold_plan_invalid_positive_parameters")
+    if len(parsed_days) <= lookahead:
+        raise ValueError("prequential_fold_plan_insufficient_mature_calendar")
+
+    mature_cutoff = parsed_days[-1 - lookahead]
+    weeks: dict[tuple[int, int], list[date]] = {}
+    for day in parsed_days:
+        iso = day.isocalendar()
+        weeks.setdefault((int(iso.year), int(iso.week)), []).append(day)
+    completed_weeks = [days for days in weeks.values() if days and days[-1] <= mature_cutoff]
+    selected_weeks = sorted(completed_weeks, key=lambda days: days[-1])[-required_folds:]
+    if len(selected_weeks) < required_folds:
+        raise ValueError("prequential_fold_plan_insufficient_completed_weeks")
+
+    day_index = {day: idx for idx, day in enumerate(parsed_days)}
+    folds: list[JsonDict] = []
+    for fold_number, test_days in enumerate(selected_weeks, start=1):
+        test_start = test_days[0]
+        test_end = test_days[-1]
+        test_start_index = day_index[test_start]
+        val_end_index = test_start_index - embargo - 1
+        val_start_index = val_end_index - required_validation_days + 1
+        if val_start_index <= 0:
+            raise ValueError("prequential_fold_plan_insufficient_validation_history")
+        train_end_index = val_start_index - embargo - 1
+        if train_end_index < 0:
+            raise ValueError("prequential_fold_plan_insufficient_train_history")
+        train_end = parsed_days[train_end_index]
+        nominal_train_start = _shift_calendar_months(test_start, -int(train_window_months))
+        train_candidates = [day for day in parsed_days if nominal_train_start <= day <= train_end]
+        if not train_candidates:
+            raise ValueError("prequential_fold_plan_insufficient_train_history")
+        folds.append(
+            {
+                "fold_number": int(fold_number),
+                "label_mature_cutoff": mature_cutoff.isoformat(),
+                "embargo_trading_days": int(embargo),
+                "test_week": {
+                    "start": test_start.isoformat(),
+                    "end": test_end.isoformat(),
+                    "trading_days": [day.isoformat() for day in test_days],
+                },
+                "exact_split_date_ranges": {
+                    "train": {"start": train_candidates[0].isoformat(), "end": train_end.isoformat()},
+                    "val": {
+                        "start": parsed_days[val_start_index].isoformat(),
+                        "end": parsed_days[val_end_index].isoformat(),
+                    },
+                    "test": {"start": test_start.isoformat(), "end": test_end.isoformat()},
+                },
+            }
+        )
+    return folds
+
+
+_PREQUENTIAL_RECIPE_KEYS: tuple[str, ...] = (
+    "risk_adjusted_label",
+    "risk_adjusted_epsilon",
+    "industry_neutral_label",
+    "train_window_months",
+    "val_window_months",
+    "test_window_months",
+    "sample_time_decay_enabled",
+    "sample_time_decay_half_life_days",
+    "sample_time_decay_weight_min",
+    "sample_time_decay_weight_max",
+    "market_state_weight_enabled",
+    "market_state_weight_profile",
+    "training_profile_id",
+    "excluded_feature_groups",
+    "excluded_features",
+    "feature_scope_spec_by_trader",
+    "label_spec_overrides_by_trader",
+    "new_feature_coverage_gate_mode",
+    "allow_experimental_research_label_families",
+    "feature_set_version_override",
+    "feature_cols_override",
+    "lgbm_ranker_overrides",
+)
+
+
+def _prequential_recipe_from_snapshot(snapshot: Mapping[str, object] | None) -> JsonDict:
+    """Keep only runtime-supported recipe fields when replaying a historical recipe."""
+    raw = _dict_or_empty(snapshot)
+    return {key: raw[key] for key in _PREQUENTIAL_RECIPE_KEYS if key in raw}
+
+
+def _prequential_effective_recipe_signature(recipe: Mapping[str, object]) -> str:
+    """Canonicalize runtime-relevant defaults before deciding whether an OOS pair differs."""
+    raw = _dict_or_empty(recipe)
+    defaults: JsonDict = {
+        "risk_adjusted_label": False,
+        "risk_adjusted_epsilon": 0.005,
+        "industry_neutral_label": True,
+        "train_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
+        "val_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS),
+        "test_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS),
+        "sample_time_decay_enabled": bool(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED),
+        "sample_time_decay_half_life_days": int(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS),
+        "sample_time_decay_weight_min": float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN),
+        "sample_time_decay_weight_max": float(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX),
+        "market_state_weight_enabled": bool(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED),
+        "market_state_weight_profile": str(STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE),
+        "excluded_feature_groups": None,
+        "excluded_features": None,
+        "feature_scope_spec_by_trader": None,
+        "label_spec_overrides_by_trader": None,
+        "new_feature_coverage_gate_mode": "strict",
+        "allow_experimental_research_label_families": False,
+        "feature_set_version_override": None,
+        "feature_cols_override": None,
+        "lgbm_ranker_overrides": None,
+    }
+    # training_profile_id is audit metadata; the runner derives it from the effective inputs.
+    effective = {key: raw.get(key, default) for key, default in defaults.items()}
+    return json.dumps(effective, ensure_ascii=True, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _prequential_test_metric_by_trader(result: Mapping[str, object]) -> JsonDict:
+    """Extract the raw-selector OOS metric already emitted by the ranker runtime."""
+    metrics: JsonDict = {}
+    for raw_model in _list_or_empty(result.get("models")):
+        model = _dict_or_empty(raw_model)
+        trader_type = str(model.get("trader_type") or "").strip().lower()
+        if not trader_type or not bool(model.get("success")):
+            continue
+        horizon_key = f"{_int_or_default(model.get('horizon_days'), 0)}d"
+        test = _dict_or_empty(_dict_or_empty(model.get("future_return_diagnostics")).get("test"))
+        horizon = _dict_or_empty(test.get(horizon_key))
+        future_return = horizon.get("future_return_mean")
+        future_excess = horizon.get("future_excess_return_vs_equal_weight_mean")
+        count = _int_or_default(horizon.get("future_return_count"), 0)
+        groups = _int_or_default(horizon.get("valid_group_count"), 0)
+        if not isinstance(future_return, (int, float)) or not isinstance(future_excess, (int, float)):
+            continue
+        metrics[trader_type] = {
+            "horizon_days": _int_or_default(model.get("horizon_days"), 0),
+            "future_return_mean": float(future_return),
+            "future_excess_return_vs_equal_weight_mean": float(future_excess),
+            "future_return_count": int(count),
+            "valid_group_count": int(groups),
+        }
+    return metrics
+
+
+def build_prequential_weekly_oos_evidence(
+    *,
+    runtime_dir: Path,
+    model_dir: Path,
+    evidence_id: str,
+    trading_days: Sequence[str],
+    label_lookahead_trading_days: int,
+    candidate_recipe: Mapping[str, object],
+    incumbent_recipe: Mapping[str, object],
+    trader_types: Sequence[str],
+    max_date_yyyymmdd: str,
+    train_runner: Callable[..., JsonDict] | None = None,
+) -> JsonDict:
+    """Run isolated, paired weekly OOS recipe comparisons before deployment training.
+
+    This is a selector-only raw posterior check. It neither reads nor writes the
+    selector registry and cannot be presented as an end-to-end RL promotion.
+    """
+    requested_traders = [str(value).strip().lower() for value in trader_types if str(value).strip()]
+    if not requested_traders:
+        return {"status": "blocked", "reason": "prequential_oos_trader_scope_missing"}
+    candidate = _prequential_recipe_from_snapshot(candidate_recipe)
+    incumbent = _prequential_recipe_from_snapshot(incumbent_recipe)
+    if not incumbent:
+        return {"status": "blocked", "reason": "prequential_oos_incumbent_recipe_missing"}
+    if _prequential_effective_recipe_signature(candidate) == _prequential_effective_recipe_signature(incumbent):
+        return {
+            "status": "blocked",
+            "reason": "prequential_oos_recipe_identical",
+            "scope": "selector_raw_posterior_only",
+            "candidate_recipe": dict(candidate),
+            "incumbent_recipe": dict(incumbent),
+        }
+    train_months = _int_or_default(
+        candidate.get("train_window_months"),
+        int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
+    )
+    try:
+        fold_plan = _build_prequential_weekly_fold_plan(
+            trading_days=trading_days,
+            label_lookahead_trading_days=int(label_lookahead_trading_days),
+            train_window_months=int(train_months),
+        )
+    except (TypeError, ValueError) as exc:
+        return {"status": "blocked", "reason": f"prequential_oos_fold_plan_invalid:{exc}"}
+
+    runner = train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
+    evidence_root = Path(runtime_dir) / "stock_selector_prequential_oos" / str(evidence_id)
+    fold_rows: JsonRows = []
+    aggregate: dict[str, dict[str, float]] = {
+        trader: {
+            "candidate_return_sum": 0.0,
+            "incumbent_return_sum": 0.0,
+            "candidate_excess_sum": 0.0,
+            "incumbent_excess_sum": 0.0,
+            "fold_count": 0.0,
+        }
+        for trader in requested_traders
+    }
+    for fold in fold_plan:
+        fold_number = _int_or_default(fold.get("fold_number"), 0)
+        split_ranges = _dict_or_empty(fold.get("exact_split_date_ranges"))
+        test_week = _dict_or_empty(fold.get("test_week"))
+        test_end = str(test_week.get("end") or "")
+        if not test_end or not split_ranges:
+            return {"status": "blocked", "reason": "prequential_oos_fold_payload_invalid"}
+        fold_root = evidence_root / f"fold_{fold_number:02d}"
+        shared_dataset_cache_run_id = f"{evidence_id}__fold_{fold_number:02d}__shared_dataset"
+        shared = {
+            "as_of_date": test_end,
+            "trader_types": list(requested_traders),
+            "max_date_yyyymmdd_override": str(max_date_yyyymmdd),
+            "exact_split_date_ranges": dict(split_ranges),
+            "shared_dataset_cache_run_id": shared_dataset_cache_run_id,
+        }
+        candidate_result = runner(
+            runtime_dir=fold_root / "candidate_runtime",
+            model_dir=fold_root / "candidate_models",
+            job_id=f"{evidence_id}__fold_{fold_number:02d}__candidate",
+            **shared,
+            **candidate,
+        )
+        incumbent_result = runner(
+            runtime_dir=fold_root / "incumbent_runtime",
+            model_dir=fold_root / "incumbent_models",
+            job_id=f"{evidence_id}__fold_{fold_number:02d}__incumbent",
+            **shared,
+            **incumbent,
+        )
+        candidate_metrics = _prequential_test_metric_by_trader(candidate_result)
+        incumbent_metrics = _prequential_test_metric_by_trader(incumbent_result)
+        comparable = all(trader in candidate_metrics and trader in incumbent_metrics for trader in requested_traders)
+        fold_rows.append(
+            {
+                "fold_number": int(fold_number),
+                "shared_dataset_cache_run_id": shared_dataset_cache_run_id,
+                "test_week": dict(test_week),
+                "exact_split_date_ranges": dict(split_ranges),
+                "candidate_success": bool(candidate_result.get("success")),
+                "incumbent_success": bool(incumbent_result.get("success")),
+                "candidate_by_trader": dict(candidate_metrics),
+                "incumbent_by_trader": dict(incumbent_metrics),
+                "comparable": bool(comparable),
+            }
+        )
+        if not comparable:
+            continue
+        for trader in requested_traders:
+            candidate_metric = _dict_or_empty(candidate_metrics.get(trader))
+            incumbent_metric = _dict_or_empty(incumbent_metrics.get(trader))
+            bucket = aggregate[trader]
+            bucket["candidate_return_sum"] += float(candidate_metric["future_return_mean"])
+            bucket["incumbent_return_sum"] += float(incumbent_metric["future_return_mean"])
+            bucket["candidate_excess_sum"] += float(candidate_metric["future_excess_return_vs_equal_weight_mean"])
+            bucket["incumbent_excess_sum"] += float(incumbent_metric["future_excess_return_vs_equal_weight_mean"])
+            bucket["fold_count"] += 1.0
+
+    summary: JsonDict = {}
+    for trader in requested_traders:
+        bucket = aggregate[trader]
+        count = int(bucket["fold_count"])
+        if count <= 0:
+            summary[trader] = {"status": "missing"}
+            continue
+        candidate_return = bucket["candidate_return_sum"] / count
+        incumbent_return = bucket["incumbent_return_sum"] / count
+        candidate_excess = bucket["candidate_excess_sum"] / count
+        incumbent_excess = bucket["incumbent_excess_sum"] / count
+        summary[trader] = {
+            "status": "ready",
+            "fold_count": int(count),
+            "candidate_future_return_mean": float(candidate_return),
+            "incumbent_future_return_mean": float(incumbent_return),
+            "future_return_delta": float(candidate_return - incumbent_return),
+            "candidate_future_excess_return_mean": float(candidate_excess),
+            "incumbent_future_excess_return_mean": float(incumbent_excess),
+            "future_excess_delta": float(candidate_excess - incumbent_excess),
+        }
+    all_comparable = all(_dict_or_empty(summary.get(trader)).get("status") == "ready" for trader in requested_traders)
+    all_non_degraded = all(
+        float(_dict_or_empty(summary.get(trader)).get("future_return_delta") or 0.0) >= 0.0
+        and float(_dict_or_empty(summary.get(trader)).get("future_excess_delta") or 0.0) >= 0.0
+        for trader in requested_traders
+    ) if all_comparable else False
+    evidence: JsonDict = {
+        "schema_version": "stock_selector_prequential_oos_v1",
+        "evidence_id": str(evidence_id),
+        "status": "passed" if all_comparable and all_non_degraded else "failed",
+        "scope": "selector_raw_posterior_only",
+        "fold_count": int(len(fold_plan)),
+        "label_lookahead_trading_days": int(label_lookahead_trading_days),
+        "candidate_recipe": dict(candidate),
+        "incumbent_recipe": dict(incumbent),
+        "folds": list(fold_rows),
+        "summary_by_trader": dict(summary),
+        "pass_rule": "all_traders_candidate_return_and_excess_not_below_incumbent",
+    }
+    evidence_root.mkdir(parents=True, exist_ok=True)
+    evidence_path = evidence_root / "prequential_oos_evidence.json"
+    evidence_path.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    evidence["evidence_path"] = str(evidence_path.as_posix())
+    return evidence
+
+
 def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     *,
     runtime_dir: Path,
@@ -688,6 +1079,9 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     feature_set_version_override: str | None = None,
     feature_cols_override: list[str] | tuple[str, ...] | None = None,
     lgbm_ranker_overrides: Mapping[str, object] | None = None,
+    exact_split_date_ranges: Mapping[str, object] | None = None,
+    deployment_refit_all_mature_splits: bool = False,
+    shared_dataset_cache_run_id: str | None = None,
 ) -> JsonDict:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
     try:
@@ -761,6 +1155,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     if mx is None:
         return {"success": False, "error": "lgbm_training_max_date_missing", "models": []}
     try:
+        normalized_exact_split_ranges = _normalize_exact_split_date_ranges(exact_split_date_ranges)
         window_cfg = _resolve_lgbm_train_window(
             max_month=int(mx[:6]),
             max_date_yyyymmdd=str(mx),
@@ -768,6 +1163,11 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             val_window_months=int(val_window_months),
             test_window_months=int(test_window_months),
         )
+        if normalized_exact_split_ranges:
+            window_cfg = _apply_exact_split_date_ranges_to_window(
+                window_cfg=window_cfg,
+                exact_split_date_ranges=normalized_exact_split_ranges,
+            )
     except LGBM_RUNTIME_ARGUMENT_VALIDATION_EXCEPTIONS as exc:
         return {"success": False, "error": f"invalid_train_window:{exc}", "models": []}
     feature_supply_registry = get_stock_selection_feature_supply_registry(
@@ -838,6 +1238,14 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     training_parameter_snapshot["feature_set_version"] = str(feature_set_version)
     training_parameter_snapshot["feature_contract_source"] = str(feature_contract_source)
     training_parameter_snapshot["feature_cols"] = list(feature_cols)
+    training_parameter_snapshot["split_protocol"] = (
+        "exact_date_ranges_v1" if normalized_exact_split_ranges else "month_window_v1"
+    )
+    if normalized_exact_split_ranges:
+        training_parameter_snapshot["exact_split_date_ranges"] = dict(normalized_exact_split_ranges)
+    training_parameter_snapshot["deployment_refit_all_mature_splits"] = bool(
+        deployment_refit_all_mature_splits and not normalized_exact_split_ranges
+    )
 
     out_dir = model_dir / "stock_selection_lgbm_ranker"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -845,15 +1253,27 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     total_started_at = time.time()
     paired_control_run_id = str(feature_scope_tracking.get("paired_control_run_id") or "").strip()
     paired_control_role = str(feature_scope_tracking.get("paired_control_role") or "").strip()
+    resolved_shared_dataset_cache_run_id = (
+        str(shared_dataset_cache_run_id or "").strip() or paired_control_run_id
+    )
+    shared_dataset_cache_identity_source = (
+        "prequential_oos"
+        if str(shared_dataset_cache_run_id or "").strip()
+        else ("paired_control" if paired_control_run_id else "disabled")
+    )
+    training_parameter_snapshot["shared_dataset_cache_run_id"] = resolved_shared_dataset_cache_run_id
+    training_parameter_snapshot["shared_dataset_cache_identity_source"] = shared_dataset_cache_identity_source
     shared_dataset_group_hits: JsonRows = []
     shared_dataset_group_misses: JsonRows = []
     shared_dataset_group_writes: JsonRows = []
     shared_dataset_build_reuse: JsonDict = {
-        "enabled": bool(paired_control_run_id),
+        "enabled": bool(resolved_shared_dataset_cache_run_id),
         "paired_control_run_id": paired_control_run_id,
+        "cache_run_id": resolved_shared_dataset_cache_run_id,
+        "cache_identity_source": shared_dataset_cache_identity_source,
         "cache_root": (
             str(_paired_control_shared_dataset_cache_root(runtime_dir).as_posix())
-            if paired_control_run_id
+            if resolved_shared_dataset_cache_run_id
             else ""
         ),
         "group_hits": shared_dataset_group_hits,
@@ -1011,6 +1431,13 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             train_window_months=int(window_cfg["train_window_months"]),
             val_window_months=int(window_cfg["val_window_months"]),
             test_window_months=int(window_cfg["test_window_months"]),
+            train_date_start=str(_dict_or_empty(normalized_exact_split_ranges.get("train")).get("start") or ""),
+            train_date_end=str(_dict_or_empty(normalized_exact_split_ranges.get("train")).get("end") or ""),
+            val_date_start=str(_dict_or_empty(normalized_exact_split_ranges.get("val")).get("start") or ""),
+            val_date_end=str(_dict_or_empty(normalized_exact_split_ranges.get("val")).get("end") or ""),
+            test_date_start=str(_dict_or_empty(normalized_exact_split_ranges.get("test")).get("start") or ""),
+            test_date_end=str(_dict_or_empty(normalized_exact_split_ranges.get("test")).get("end") or ""),
+            feature_warmup_trading_days=80 if normalized_exact_split_ranges else 0,
             embargo_trading_days=int(embargo_days),
             start_yyyymmdd=str(window_cfg["start_yyyymmdd"]),
             end_yyyymmdd=str(window_cfg["end_yyyymmdd"]),
@@ -1133,7 +1560,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
 
         cache_hit = _try_load_paired_control_shared_dataset_cache(
             runtime_dir=Path(runtime_dir),
-            paired_control_run_id=paired_control_run_id,
+            paired_control_run_id=resolved_shared_dataset_cache_run_id,
             requests=group_requests,
         )
         group_parts: Mapping[str, object]
@@ -1177,18 +1604,19 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                     node["error"] = str(integrity.get("error") or "shared_dataset_build_incomplete")
                     node["shared_dataset_build_validation"] = dict(invalid_map.get(trader_key) or {})
                     group_stats[trader_key] = node
-            if paired_control_run_id:
+            if resolved_shared_dataset_cache_run_id:
                 shared_dataset_group_misses.append(
                     {
                         "status": "miss_rebuilt",
                         "paired_control_run_id": paired_control_run_id,
+                        "cache_run_id": resolved_shared_dataset_cache_run_id,
                         "requested_traders": [str(req.trader_type) for req in group_requests],
                     }
                 )
                 if not isinstance(integrity, dict):
                     cache_write = _persist_paired_control_shared_dataset_cache(
                         runtime_dir=Path(runtime_dir),
-                        paired_control_run_id=paired_control_run_id,
+                        paired_control_run_id=resolved_shared_dataset_cache_run_id,
                         requests=group_requests,
                         parts_by_trader=dict(group_parts),
                         stats_by_trader=dict(group_stats),
@@ -1271,6 +1699,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         effective_parts_X = _array_parts_or_empty(prepared_inputs.get("effective_parts_X"))
         w_train = prepared_inputs.get("w_train")
         w_val = prepared_inputs.get("w_val")
+        w_test = prepared_inputs.get("w_test")
         dataset_weight_summary = _dict_or_empty(prepared_inputs.get("dataset_weight_summary"))
         data_quality = _dict_or_empty(prepared_inputs.get("data_quality"))
 
@@ -1365,6 +1794,59 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         future_return_diagnostics = _dict_or_empty(diagnostics.get("future_return_diagnostics"))
         quality_payload = _dict_or_empty(diagnostics.get("quality_payload"))
 
+        deployment_refit_applied = False
+        deployment_refit_group_count = 0
+        if bool(deployment_refit_all_mature_splits) and not normalized_exact_split_ranges:
+            refit_parts_x = [
+                *list(effective_parts_X.get("train") or []),
+                *list(effective_parts_X.get("val") or []),
+                *list(effective_parts_X.get("test") or []),
+            ]
+            refit_parts_y = [
+                *list(parts_y.get("train") or []),
+                *list(parts_y.get("val") or []),
+                *list(parts_y.get("test") or []),
+            ]
+            refit_groups = [
+                *list(g_train),
+                *list(g_val),
+                *[_int_or_default(value, 0) for value in _list_or_empty(group_sizes.get("test"))],
+            ]
+            if refit_parts_x and refit_parts_y and refit_groups and all(size > 0 for size in refit_groups):
+                X_refit = np.vstack(refit_parts_x).astype(float, copy=False)
+                y_refit = np.concatenate(refit_parts_y).astype(int, copy=False)
+                raw_refit_weights = [w_train, w_val, w_test]
+                refit_weight_parts = [
+                    value
+                    for value in raw_refit_weights
+                    if isinstance(value, np.ndarray) and value.size > 0
+                ]
+                w_refit = (
+                    np.concatenate(refit_weight_parts).astype(float, copy=False)
+                    if len(refit_weight_parts) == 3 and sum(value.size for value in refit_weight_parts) == y_refit.size
+                    else None
+                )
+                deployment_model = LGBMRanker(
+                    objective=str(ranker_params.get("objective") or "lambdarank"),
+                    n_estimators=_int_or_default(ranker_params.get("n_estimators"), 400),
+                    learning_rate=_float_or_default(ranker_params.get("learning_rate"), 0.05),
+                    num_leaves=_int_or_default(ranker_params.get("num_leaves"), 63),
+                    subsample=_float_or_default(ranker_params.get("subsample"), 0.9),
+                    colsample_bytree=_float_or_default(ranker_params.get("colsample_bytree"), 0.9),
+                    random_state=_int_or_default(ranker_params.get("random_state"), 42),
+                    max_depth=_int_or_default(ranker_params.get("max_depth"), -1),
+                    min_child_samples=_int_or_default(ranker_params.get("min_child_samples"), 20),
+                )
+                deployment_model.fit(
+                    X_refit,
+                    y_refit,
+                    group=refit_groups,
+                    sample_weight=w_refit,
+                )
+                model = deployment_model
+                deployment_refit_applied = True
+                deployment_refit_group_count = int(len(refit_groups))
+
         model_path = out_dir / f"{tt}__{job_id}.pkl"
         artifact_payload = _build_lgbm_ranker_model_artifact_payload(
             model=model,
@@ -1396,6 +1878,12 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             data_quality=dict(data_quality) if isinstance(data_quality, Mapping) else {},
             dataset_weight_summary=dict(dataset_weight_summary),
         )
+        artifact_payload["deployment_refit"] = {
+            "requested": bool(deployment_refit_all_mature_splits),
+            "applied": bool(deployment_refit_applied),
+            "group_count": int(deployment_refit_group_count),
+            "evaluation_model_source": "pre_refit_internal_validation",
+        }
         with model_path.open("wb") as f:
             pickle.dump(artifact_payload, f)
 
@@ -1438,6 +1926,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             dataset_weight_summary=dict(dataset_weight_summary),
             effective_feature_cols=list(effective_feature_cols),
         )
+        model_result["deployment_refit"] = dict(artifact_payload["deployment_refit"])
         return (
             model_result,
             _dict_or_empty(ds_stats) if isinstance(ds_stats, Mapping) else None,
@@ -1524,6 +2013,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         shared_dataset_build_reuse=dict(shared_dataset_build_reuse),
         normalized_label_spec_overrides_by_trader=dict(normalized_label_spec_overrides_by_trader),
         quality_inputs_by_trader=cast(JsonDict, dict(quality_inputs_by_trader)),
+        quality_include_splits=("test",) if normalized_exact_split_ranges else ("val",),
         baseline_quality_by_trader=cast(JsonDict, dict(baseline_quality_by_trader)),
         baseline_quality_payload=baseline_quality_payload,
         data_quality_alerts=list(data_quality_alerts),

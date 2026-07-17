@@ -60,6 +60,19 @@ class _RegistryStub:
         return dict(self._current)
 
 
+@pytest.fixture(autouse=True)
+def _stub_prequential_oos_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
+        lambda **kwargs: {
+            "status": "passed",
+            "evidence_id": str(kwargs.get("evidence_id") or "preq_test"),
+            "fold_count": 4,
+            "scope": "selector_raw_posterior_only",
+        },
+    )
+
+
 def test_execute_stock_behavior_weekly_prepare_uses_recent_snapshot_window(tmp_path, monkeypatch) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
@@ -175,6 +188,11 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
 
     assert _Host()._execute_lgbm_weekly_training(task, "trace-2") is True
     assert captured["as_of_date"] == "2026-03-25"
+    assert captured["train_window_months"] == 6
+    assert captured["val_window_months"] == 1
+    assert captured["test_window_months"] == 1
+    assert captured["sample_time_decay_half_life_days"] == 42
+    assert captured["deployment_refit_all_mature_splits"] is True
     meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
     style_fit_shadow_maintenance = _require_json_dict(meta.get("style_fit_shadow_maintenance"))
     auto_promotion = _require_json_dict(meta.get("auto_promotion"))
@@ -586,10 +604,6 @@ def test_execute_stock_behavior_weekly_prepare_uses_default_lookback(
     monkeypatch.setattr(
         "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
         lambda: _PathManagerStub(tmp_path),
-    )
-    monkeypatch.setattr(
-        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training._reconcile_trad_data_asset_index_best_effort",
-        lambda: {"status": "skipped"},
     )
     captured: dict[str, object] = {}
 

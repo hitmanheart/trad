@@ -37,6 +37,7 @@ class _FakeScheduler:
     def __init__(self) -> None:
         self.created: list[tuple[object, object, dict[str, Any]]] = []
         self.daily_workflows: list[dict[str, Any]] = []
+        self.weekly_lgbm_workflows: list[str] = []
 
     def create_task(
         self,
@@ -60,6 +61,15 @@ class _FakeScheduler:
     ) -> str:
         resolved = str(workflow_id or f"daily_workflow_{len(self.daily_workflows) + 1}")
         self.daily_workflows.append({"as_of_date": as_of_date, "workflow_id": resolved})
+        return resolved
+
+    def _create_weekly_lgbm_training_workflow(
+        self,
+        *,
+        workflow_id: str | None = None,
+    ) -> str:
+        resolved = str(workflow_id or f"weekly_lgbm_training_{len(self.weekly_lgbm_workflows) + 1}")
+        self.weekly_lgbm_workflows.append(resolved)
         return resolved
 
 
@@ -150,6 +160,45 @@ def test_task_request_inbox_daily_workflow_creates_explicit_date_workflow(
     assert receipt and receipt.get("status") == "accepted"
     resolved = _require_object(receipt.get("resolved"))
     assert resolved.get("as_of_date") == "2026-06-01"
+
+
+def test_task_request_inbox_weekly_lgbm_workflow_uses_scheduler_dag(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="weekly_lgbm_training_workflow",
+        payload={},
+        source="test",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    expected_workflow_id = f"weekly_lgbm_training_manual_{str(req['request_id'])[:8]}"
+    assert summary["accepted"] == 1
+    assert scheduler.weekly_lgbm_workflows == [expected_workflow_id]
+
+    receipt = try_read_task_request_receipt(
+        request_id=str(req.get("request_id") or ""),
+        paths=paths,
+    )
+    assert receipt and receipt.get("status") == "accepted"
+    assert receipt.get("created_task_ids") == [expected_workflow_id]
+    resolved = _require_object(receipt.get("resolved"))
+    assert resolved == {
+        "workflow_id": expected_workflow_id,
+        "training_chain_source": "stock_selection_lgbm_weekly_workflow",
+    }
 
 
 def test_task_request_inbox_trader_plan_export_creates_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

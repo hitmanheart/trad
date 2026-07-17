@@ -71,6 +71,7 @@ class SchedulerRuntimeIdentity:
 _ALLOWED_REQUEST_TYPES: set[str] = {
     "data_download",
     "daily_workflow",
+    "weekly_lgbm_training_workflow",
     "trader_plan_export",
     "trading_plan_offline_eval",
     "trade_gate_offline_compare",
@@ -149,6 +150,12 @@ class _TaskRequestScheduler(Protocol):
         workflow_id: str | None = None,
     ) -> str: ...
 
+    def _create_weekly_lgbm_training_workflow(
+        self,
+        *,
+        workflow_id: str | None = None,
+    ) -> str: ...
+
 
 def _create_daily_workflow(
     scheduler: _TaskRequestScheduler,
@@ -160,6 +167,21 @@ def _create_daily_workflow(
     if callable(create_workflow):
         return str(create_workflow(as_of_date=as_of_date, workflow_id=workflow_id))
     return str(scheduler._create_daily_workflow(as_of_date=as_of_date, workflow_id=workflow_id))  # noqa: SLF001 - compatibility with existing scheduler fakes
+
+
+def _create_weekly_lgbm_training_workflow(
+    scheduler: _TaskRequestScheduler,
+    *,
+    workflow_id: str,
+) -> str:
+    """Create the existing formal weekly selector workflow in the scheduler process."""
+
+    create_workflow = getattr(scheduler, "create_weekly_lgbm_training_workflow", None)
+    if callable(create_workflow):
+        return str(create_workflow(workflow_id=workflow_id))
+    return str(
+        scheduler._create_weekly_lgbm_training_workflow(workflow_id=workflow_id)  # noqa: SLF001 - compatibility with existing scheduler fakes
+    )
 
 
 def _read_env_file_value(key: str, *, env_path: Path = Path(".env")) -> str:
@@ -928,6 +950,18 @@ def process_task_request_inbox(
                 created_task_ids.append(str(created_workflow_id or workflow_id))
                 resolved["as_of_date"] = as_of_date
                 resolved["workflow_id"] = str(created_workflow_id or workflow_id)
+
+            elif rtype == "weekly_lgbm_training_workflow":
+                workflow_id = str(payload.get("workflow_id") or "").strip()
+                if not workflow_id:
+                    workflow_id = f"weekly_lgbm_training_manual_{rid[:8]}"
+                created_workflow_id = _create_weekly_lgbm_training_workflow(
+                    scheduler,
+                    workflow_id=workflow_id,
+                )
+                created_task_ids.append(str(created_workflow_id or workflow_id))
+                resolved["workflow_id"] = str(created_workflow_id or workflow_id)
+                resolved["training_chain_source"] = "stock_selection_lgbm_weekly_workflow"
 
             elif rtype == "trader_plan_export":
                 as_of_mode = str(payload.get("as_of_date_mode") or "latest_snapshot").strip()

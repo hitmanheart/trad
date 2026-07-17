@@ -465,12 +465,14 @@ class SchedulerWorkflowFactory:
         with self._host.lock:
             pending[task_sector_env.task_id] = task_sector_env
 
-    def create_weekly_lgbm_training_workflow(self) -> None:
+    def create_weekly_lgbm_training_workflow(self, *, workflow_id: str | None = None) -> str:
         logger.info("=" * 60)
         logger.info("创建周度 LGBM 训练工作流")
         logger.info("=" * 60)
 
-        workflow_id = f"weekly_lgbm_training_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        workflow_id = str(workflow_id or "").strip() or (
+            f"weekly_lgbm_training_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        )
         as_of_date = datetime.date.today().isoformat()
         schedule_job_id = "stock_selection_lgbm_weekly_workflow"
 
@@ -503,7 +505,12 @@ class SchedulerWorkflowFactory:
                 "schedule_job_id": schedule_job_id,
                 "step": 2,
                 "step_name": "正式 LGBM 周训",
-                "estimated_duration_minutes": 30,
+                # Four paired OOS folds rebuild feature windows for candidate and
+                # incumbent before the final deployment fit. This is intentionally
+                # longer than the scheduler default and must not be falsely closed
+                # while a worker can still reach promotion code.
+                "estimated_duration_minutes": 1440,
+                "task_timeout_seconds": 86400,
                 "as_of_date": as_of_date,
                 "training_chain_source": "stock_selection_lgbm_weekly_workflow",
                 "risk_adjusted_label": True,
@@ -524,6 +531,7 @@ class SchedulerWorkflowFactory:
         logger.info("  - 任务1: MarketEnv训练（起点）")
         logger.info("  - 任务2: SectorEnv训练 [依赖: MarketEnv训练]")
         logger.info("  - 任务3: 训练计划执行器 [依赖: SectorEnv训练]")
+        return workflow_id
 
     def trigger_dependent_tasks(self, completed_task: DataUpdateTask) -> None:
         if not completed_task.dependent_tasks:

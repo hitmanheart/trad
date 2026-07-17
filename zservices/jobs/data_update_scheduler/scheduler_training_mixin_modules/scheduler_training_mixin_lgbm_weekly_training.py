@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -104,6 +105,30 @@ def _to_iso_date(yyyymmdd: str) -> str:
     return datetime.strptime(str(yyyymmdd), "%Y%m%d").date().isoformat()
 
 
+def _load_incumbent_training_recipe(*, runtime_dir: Path, registry_current: JsonDict) -> JsonDict:
+    metadata = _as_dict(registry_current.get("metadata"))
+    manifest_path = str(metadata.get("manifest_path") or "").strip()
+    if manifest_path.startswith("/app/runtime_data/"):
+        manifest_path = str(runtime_dir / manifest_path.removeprefix("/app/runtime_data/"))
+    if not manifest_path:
+        return {}
+    try:
+        with Path(manifest_path).open("r", encoding="utf-8") as handle:
+            manifest = json.load(handle)
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    if not isinstance(manifest, dict):
+        return {}
+    snapshot = manifest.get("training_parameter_snapshot")
+    if not isinstance(snapshot, dict):
+        return {}
+    recipe: JsonDict = dict(snapshot)
+    recipe["risk_adjusted_label"] = bool(manifest.get("risk_adjusted_label", False))
+    recipe["risk_adjusted_epsilon"] = manifest.get("risk_adjusted_epsilon", 0.005)
+    recipe["industry_neutral_label"] = bool(manifest.get("industry_neutral_label", True))
+    return recipe
+
+
 def _reconcile_trad_data_asset_index_best_effort() -> JsonDict:
     try:
         from zservices.data.trad_data_asset_index.index_service import (
@@ -171,7 +196,15 @@ def _execute_stock_behavior_weekly_prepare(
             )
             logger.error("[%s] %s", trace_id, task.error_message)
             return False
-        task.metadata["trad_data_asset_index_reconcile"] = _reconcile_trad_data_asset_index_best_effort()
+        # The refreshed stock-behavior writer already performs a targeted
+        # asset-index upsert. A full unified-root reconcile is diagnostic-only
+        # and can block the training DAG on slow mounted storage.
+        task.metadata["trad_data_asset_index_reconcile"] = {
+            "status": "skipped_not_required",
+            "reason": "stock_behavior_ready_and_targeted_index_upsert_owned_by_writer",
+            "source_of_truth": "stock_behavior_range_ready",
+            "formal_consumer_changed": False,
+        }
         logger.info(
             "[%s] stock_behavior_weekly_prepare 完成: %s~%s refreshed=%s missing=%s",
             trace_id,
@@ -195,8 +228,10 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         )
         from zservices.trading.stock_selector_config_registry import get_stock_selector_config_registry
         from zservices.training.lgbm_training_runtime import (
+            _build_lgbm_ranker_formal_context,
             _new_lgbm_job_id,
             _train_lgbm_ranker_models_from_ssot_daily_snapshots,
+            build_prequential_weekly_oos_evidence,
         )
         from zservices.training.style_fit_shadow_training_service import (
             train_style_fit_shadow_supervised,
@@ -222,14 +257,64 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             if isinstance(trader_types, list)
             else None
         )
+        requested_trader_scope = sorted(trader_list) if trader_list else list(REQUIRED_TRADERS)
+        is_full_formal_scope = sorted(requested_trader_scope) == sorted(REQUIRED_TRADERS)
+        prequential_oos_evidence: JsonDict | None = None
+        candidate_recipe: JsonDict = {
+            "risk_adjusted_label": bool(task.metadata.get("risk_adjusted_label", True)),
+            "industry_neutral_label": bool(task.metadata.get("industry_neutral_label", True)),
+            "train_window_months": 6,
+            "val_window_months": 1,
+            "test_window_months": 1,
+            "sample_time_decay_half_life_days": 42,
+            "deployment_refit_all_mature_splits": True,
+        }
+        explicit_recipe = task.metadata.get("lgbm_recipe")
+        if isinstance(explicit_recipe, dict):
+            candidate_recipe.update(dict(explicit_recipe))
+        if is_full_formal_scope:
+            registry = get_stock_selector_config_registry(bootstrap=True)
+            current_registry = registry.get_current("global") or {}
+            incumbent_recipe = _load_incumbent_training_recipe(
+                runtime_dir=runtime_dir,
+                registry_current=_as_dict(current_registry),
+            )
+            formal_context = _build_lgbm_ranker_formal_context()
+            trader_horizons = _as_dict(formal_context.get("trader_horizon_days"))
+            label_lookahead = int(formal_context.get("entry_delay_days") or 1) + max(
+                [_int_metadata_or_default(trader_horizons.get(trader), 1) for trader in requested_trader_scope],
+                default=1,
+            )
+            daily_dir = pm.get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+            prequential_oos_evidence = build_prequential_weekly_oos_evidence(
+                runtime_dir=runtime_dir,
+                model_dir=model_dir,
+                evidence_id=f"{job_id}__prequential_oos",
+                trading_days=_list_stock_daily_snapshot_days(daily_dir=daily_dir),
+                label_lookahead_trading_days=int(label_lookahead),
+                candidate_recipe=candidate_recipe,
+                incumbent_recipe=incumbent_recipe,
+                trader_types=requested_trader_scope,
+                max_date_yyyymmdd=str(end_ymd),
+            )
+            if str(prequential_oos_evidence.get("status") or "") != "passed":
+                task.metadata["lgbm_weekly_training"] = {
+                    "success": False,
+                    "job_id": str(job_id),
+                    "as_of_date": str(as_of_date),
+                    "prequential_oos_evidence": dict(prequential_oos_evidence),
+                    "status": "blocked_before_deployment_training",
+                }
+                task.error_message = str(prequential_oos_evidence.get("reason") or "prequential_oos_evidence_not_passed")
+                logger.error("[%s] LGBM 周训未通过预序 OOS: %s", trace_id, task.error_message)
+                return False
         result = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             runtime_dir=runtime_dir,
             model_dir=model_dir,
             as_of_date=as_of_date,
             job_id=job_id,
             trader_types=trader_list,
-            risk_adjusted_label=bool(task.metadata.get("risk_adjusted_label", True)),
-            industry_neutral_label=bool(task.metadata.get("industry_neutral_label", True)),
+            **candidate_recipe,
         )
         models = _as_list(result.get("models"))
         success_trader_count = sum(1 for model in models if isinstance(model, dict) and bool(model.get("success")))
@@ -256,8 +341,6 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             "stock_behavior_preflight": _as_dict(result.get("stock_behavior_preflight")),
         }
         auto_promotion_meta: JsonDict | None = None
-        requested_trader_scope = sorted(trader_list) if trader_list else list(REQUIRED_TRADERS)
-        is_full_formal_scope = sorted(requested_trader_scope) == sorted(REQUIRED_TRADERS)
         style_fit_shadow_maintenance: JsonDict | None = None
         full_successful_traders_ready = int(success_trader_count) >= int(len(REQUIRED_TRADERS))
         if (
@@ -303,11 +386,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                     model_dir=model_dir,
                     env_tag="global",
                     recent_weeks=8,
-                    prequential_oos_evidence=(
-                        task.metadata.get("prequential_oos_evidence")
-                        if isinstance(task.metadata.get("prequential_oos_evidence"), dict)
-                        else None
-                    ),
+                    prequential_oos_evidence=prequential_oos_evidence,
                 )
             else:
                 auto_promotion_meta = {
@@ -318,6 +397,8 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                 }
         if auto_promotion_meta is not None:
             train_meta["auto_promotion"] = auto_promotion_meta
+        if prequential_oos_evidence is not None:
+            train_meta["prequential_oos_evidence"] = prequential_oos_evidence
         style_fit_source_mode = str(train_meta.get("style_fit_source_mode") or "").strip()
         if is_full_formal_scope and bool(result.get("success")) and str(train_meta.get("manifest_path") or "").strip():
             if isinstance(style_fit_shadow_maintenance, dict) and style_fit_shadow_maintenance:

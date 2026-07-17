@@ -326,6 +326,7 @@ def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
                         "reserved_cash": 0.0,
                         "approved_buying_power": 90_000.0,
                         "committed_capital": 10_000.0,
+                        "feature_snapshot": {"reserved_cash_ratio": 0.15},
                     }
                 }
             }
@@ -350,6 +351,7 @@ def test_rl_serving_runtime_builds_live_target_rows(monkeypatch) -> None:
     assert abs(_require_float(by_symbol["AAA.SZ"]["delta_target_position"]) - 0.03) < 1e-9
     assert bool(by_symbol["AAA.SZ"]["seat_budget_ok"]) is True
     assert str(by_symbol["AAA.SZ"]["seat_action_mode"]) == "active_buy"
+    assert _require_float(by_symbol["AAA.SZ"]["cash_reserve_ratio_hint"]) == 0.15
     assert abs(_require_float(by_symbol["AAA.SZ"]["local_urgency_before_rebalance_scheduler"]) - 0.655) < 1e-9
     assert str(by_symbol["AAA.SZ"]["local_urgency_source"]) == "rl_target_gap_v1"
     assert "urgency" not in by_symbol["AAA.SZ"]

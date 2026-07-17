@@ -10,6 +10,7 @@ import errno
 import json
 import pickle
 from dataclasses import dataclass
+from datetime import date, timedelta
 from pathlib import Path
 
 import lightgbm.sklearn as lightgbm_sklearn
@@ -58,6 +59,7 @@ def _set_market_probability_state(
 class _PickleableDummyRanker:
     last_fit_kwargs: dict[str, object] = {}
     last_init_kwargs: dict[str, object] = {}
+    fit_calls: list[dict[str, object]] = []
 
     def __init__(self, *args, **kwargs):  # noqa: ANN002, ANN003
         _PickleableDummyRanker.last_init_kwargs = dict(kwargs)
@@ -65,6 +67,13 @@ class _PickleableDummyRanker:
 
     def fit(self, *args, **kwargs):  # noqa: ANN002, ANN003
         _PickleableDummyRanker.last_fit_kwargs = dict(kwargs)
+        _PickleableDummyRanker.fit_calls.append(
+            {
+                "row_count": int(len(args[0])) if args else 0,
+                "group_count": int(len(kwargs.get("group") or [])),
+                "has_eval_set": bool(kwargs.get("eval_set")),
+            }
+        )
         return self
 
     def predict(self, X):  # noqa: N803
@@ -107,6 +116,9 @@ def _prepare_lgbm_runtime_dirs(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def _install_dummy_lightgbm(monkeypatch) -> None:
+    _PickleableDummyRanker.last_fit_kwargs = {}
+    _PickleableDummyRanker.last_init_kwargs = {}
+    _PickleableDummyRanker.fit_calls = []
     monkeypatch.setattr(lightgbm_sklearn, "LGBMRanker", _PickleableDummyRanker)
 
 
@@ -167,6 +179,205 @@ def test_resolve_lgbm_train_window_uses_single_training_entrypoint() -> None:
     assert out["test_month_start"] == 202512
     assert out["test_month_end"] == 202603
     assert out["start_yyyymmdd"] == "20241001"
+
+
+def test_exact_split_date_ranges_replace_month_window_dates() -> None:
+    from zservices.training.lgbm_training_runtime import (
+        _apply_exact_split_date_ranges_to_window,
+        _normalize_exact_split_date_ranges,
+        _resolve_lgbm_train_window,
+    )
+
+    exact_ranges = _normalize_exact_split_date_ranges(
+        {
+            "train": {"start": "2026-01-02", "end": "2026-06-30"},
+            "val": {"start": "2026-07-01", "end": "2026-07-03"},
+            "test": {"start": "2026-07-06", "end": "2026-07-10"},
+        }
+    )
+    out = _apply_exact_split_date_ranges_to_window(
+        window_cfg=_resolve_lgbm_train_window(
+            max_month=202607,
+            max_date_yyyymmdd="20260720",
+            train_window_months=6,
+            val_window_months=0,
+            test_window_months=0,
+        ),
+        exact_split_date_ranges=exact_ranges,
+    )
+
+    assert out["train_month_start"] == 202601
+    assert out["train_month_end"] == 202606
+    assert out["val_month_start"] == 202607
+    assert out["test_month_end"] == 202607
+    assert out["start_yyyymmdd"] == "20260102"
+    assert out["end_yyyymmdd"] == "20260720"
+
+
+def test_exact_split_date_ranges_reject_missing_or_nonsequential_sections() -> None:
+    from zservices.training.lgbm_training_runtime import _normalize_exact_split_date_ranges
+
+    with pytest.raises(ValueError, match="require_train_val_test_start_end"):
+        _normalize_exact_split_date_ranges({"train": {"start": "2026-01-02", "end": "2026-06-30"}})
+    with pytest.raises(ValueError, match="must_be_strictly_ordered"):
+        _normalize_exact_split_date_ranges(
+            {
+                "train": {"start": "2026-01-02", "end": "2026-06-30"},
+                "val": {"start": "2026-06-30", "end": "2026-07-03"},
+                "test": {"start": "2026-07-06", "end": "2026-07-10"},
+            }
+        )
+
+
+def test_prequential_weekly_fold_plan_uses_last_actual_trading_day() -> None:
+    from zservices.training.lgbm_training_runtime import _build_prequential_weekly_fold_plan
+
+    trading_days = [
+        "2026-05-25", "2026-05-26", "2026-05-27", "2026-05-28", "2026-05-29",
+        "2026-06-01", "2026-06-02", "2026-06-03", "2026-06-04", "2026-06-05",
+        "2026-06-08", "2026-06-09", "2026-06-10", "2026-06-11", "2026-06-12",
+        "2026-06-15", "2026-06-16", "2026-06-17", "2026-06-18",
+        "2026-06-22", "2026-06-23", "2026-06-24", "2026-06-25", "2026-06-26",
+        "2026-06-29", "2026-06-30", "2026-07-01", "2026-07-02", "2026-07-03",
+        "2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10",
+    ]
+
+    folds = _build_prequential_weekly_fold_plan(
+        trading_days=trading_days,
+        label_lookahead_trading_days=1,
+        train_window_months=1,
+        validation_trading_days=2,
+        fold_count=4,
+    )
+
+    assert [fold["test_week"]["end"] for fold in folds] == [
+        "2026-06-12",
+        "2026-06-18",
+        "2026-06-26",
+        "2026-07-03",
+    ]
+    assert folds[1]["test_week"]["trading_days"][-1] == "2026-06-18"
+    assert folds[-1]["label_mature_cutoff"] == "2026-07-09"
+    assert folds[0]["embargo_trading_days"] == 1
+    assert folds[0]["exact_split_date_ranges"] == {
+        "train": {"start": "2026-05-25", "end": "2026-06-01"},
+        "val": {"start": "2026-06-03", "end": "2026-06-04"},
+        "test": {"start": "2026-06-08", "end": "2026-06-12"},
+    }
+
+
+def test_prequential_weekly_oos_evidence_requires_all_traders_to_be_non_degraded(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    trading_days: list[str] = []
+    cursor = date(2025, 10, 1)
+    while cursor <= date(2026, 7, 17):
+        if cursor.weekday() < 5:
+            trading_days.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+    traders = ("stable", "trend", "opportunistic", "explorer")
+    seen_cache_run_ids: dict[str, str] = {}
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        job_id = str(kwargs["job_id"])
+        seen_cache_run_ids[job_id] = str(kwargs["shared_dataset_cache_run_id"])
+        is_candidate = job_id.endswith("candidate")
+        models: list[dict[str, object]] = []
+        for trader in traders:
+            base = 0.01
+            delta = 0.002 if is_candidate else 0.0
+            if is_candidate and trader == "explorer":
+                delta = -0.002
+            models.append(
+                {
+                    "trader_type": trader,
+                    "success": True,
+                    "horizon_days": 5,
+                    "future_return_diagnostics": {
+                        "test": {
+                            "5d": {
+                                "future_return_mean": base + delta,
+                                "future_excess_return_vs_equal_weight_mean": 0.001 + delta,
+                                "future_return_count": 40,
+                                "valid_group_count": 5,
+                            }
+                        }
+                    },
+                }
+            )
+        return {"success": True, "models": models}
+
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_test",
+        trading_days=trading_days,
+        label_lookahead_trading_days=5,
+        candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
+        incumbent_recipe={"train_window_months": 6},
+        trader_types=traders,
+        max_date_yyyymmdd="20260717",
+        train_runner=_fake_train,
+    )
+
+    assert evidence["status"] == "failed"
+    assert evidence["fold_count"] == 4
+    summary = _require_dict(evidence["summary_by_trader"])
+    assert float(_require_dict(summary["stable"])["future_return_delta"]) > 0.0
+    assert float(_require_dict(summary["explorer"])["future_return_delta"]) < 0.0
+    fold_rows = evidence["folds"]
+    assert isinstance(fold_rows, list)
+    assert len(fold_rows) == 4
+    cache_run_ids = [str(_require_dict(row)["shared_dataset_cache_run_id"]) for row in fold_rows]
+    assert len(set(cache_run_ids)) == 4
+    assert all(cache_run_id.startswith("preq_test__fold_") for cache_run_id in cache_run_ids)
+    for fold_number, cache_run_id in enumerate(cache_run_ids, start=1):
+        prefix = f"preq_test__fold_{fold_number:02d}"
+        assert seen_cache_run_ids[f"{prefix}__candidate"] == cache_run_id
+        assert seen_cache_run_ids[f"{prefix}__incumbent"] == cache_run_id
+    assert Path(str(evidence["evidence_path"])).is_file()
+
+
+def test_prequential_weekly_oos_evidence_blocks_identical_effective_recipe(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    calls = 0
+
+    def _unexpected_train(**kwargs: object) -> dict[str, object]:
+        nonlocal calls
+        calls += 1
+        return {"success": True, "models": []}
+
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_identical",
+        trading_days=["2026-07-01", "2026-07-02"],
+        label_lookahead_trading_days=1,
+        candidate_recipe={"risk_adjusted_label": True, "industry_neutral_label": True},
+        incumbent_recipe={
+            "risk_adjusted_label": True,
+            "risk_adjusted_epsilon": 0.005,
+            "industry_neutral_label": True,
+            "train_window_months": 18,
+            "val_window_months": 4,
+            "test_window_months": 4,
+            "sample_time_decay_enabled": True,
+            "sample_time_decay_half_life_days": 84,
+            "sample_time_decay_weight_min": 0.35,
+            "sample_time_decay_weight_max": 2.0,
+            "market_state_weight_enabled": True,
+            "market_state_weight_profile": "market_state_soft_v1",
+        },
+        trader_types=("stable",),
+        max_date_yyyymmdd="20260702",
+        train_runner=_unexpected_train,
+    )
+
+    assert evidence["status"] == "blocked"
+    assert evidence["reason"] == "prequential_oos_recipe_identical"
+    assert calls == 0
+    assert not (tmp_path / "runtime" / "stock_selector_prequential_oos").exists()
 
 
 def test_resolve_lgbm_ranker_hyperparams_accepts_research_overrides() -> None:
@@ -457,6 +668,7 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
         as_of_date="2026-03-26",
         job_id="demo_job",
         trader_types=["stable"],
+        deployment_refit_all_mature_splits=True,
     )
 
     assert res["success"] is True
@@ -467,7 +679,11 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     assert res["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-26__demo_job"
     fit_sample_weight = _PickleableDummyRanker.last_fit_kwargs.get("sample_weight")
     assert isinstance(fit_sample_weight, np.ndarray)
-    assert float(fit_sample_weight[0]) > float(fit_sample_weight[-1])
+    assert float(fit_sample_weight[0]) > float(fit_sample_weight[2])
+    assert _PickleableDummyRanker.fit_calls == [
+        {"row_count": 4, "group_count": 2, "has_eval_set": True},
+        {"row_count": 8, "group_count": 4, "has_eval_set": False},
+    ]
 
     manifest_path = Path(str(res["manifest_path"]))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -492,6 +708,12 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
     ]
     assert "formal_v11_1" in str(manifest["scope_decision_note"])
     assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 84
+    assert manifest["models"][0]["deployment_refit"] == {
+        "requested": True,
+        "applied": True,
+        "group_count": 4,
+        "evaluation_model_source": "pre_refit_internal_validation",
+    }
 
 
 def test_train_lgbm_runtime_accepts_research_ranker_overrides(tmp_path, monkeypatch) -> None:
@@ -2320,6 +2542,112 @@ def test_paired_control_shared_dataset_cache_reencodes_multi_horizon_label_witho
     assert stable_stats["cache_reencoded_from_feature_parts"] is True
     assert group_symbols["val"] == [["000003.SZ", "000004.SZ"]]
     assert _require_array(_require_list(parts_y["val"])[0]).shape == (2,)
+
+
+def test_shared_dataset_cache_exact_oos_ignores_nominal_month_windows(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        SharedTraderDatasetRequest,
+        SSOTRankerDatasetConfig,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+
+    def _cfg(train_months: int) -> SSOTRankerDatasetConfig:
+        return SSOTRankerDatasetConfig(
+            label_version="label_v7_industry_neutral_trend_retention_v2_h10",
+            label_family="trend_retention_v2",
+            entry_delay_days=1,
+            horizon_days=10,
+            industry_neutral_label=True,
+            feature_set_version="feature_set_demo",
+            feature_cols=("return_5d", "total_mv_log"),
+            train_month_start=202401 if train_months == 18 else 202501,
+            train_month_end=202505,
+            val_month_start=202506,
+            val_month_end=202506,
+            test_month_start=202507,
+            test_month_end=202507,
+            train_window_months=train_months,
+            val_window_months=4 if train_months == 18 else 1,
+            test_window_months=4 if train_months == 18 else 1,
+            train_date_start="2025-12-01",
+            train_date_end="2026-04-13",
+            val_date_start="2026-05-06",
+            val_date_end="2026-05-12",
+            test_date_start="2026-06-01",
+            test_date_end="2026-06-05",
+            feature_warmup_trading_days=80,
+            embargo_trading_days=11,
+            start_yyyymmdd="20251201",
+            end_yyyymmdd="20260716",
+        )
+
+    def _encode(values):  # noqa: ANN001
+        return [4 if float(value) > 0.0 else 0 for value in values]
+
+    candidate_request = SharedTraderDatasetRequest(
+        trader_type="trend", cfg=_cfg(6), encode_relevance=_encode
+    )
+    incumbent_request = SharedTraderDatasetRequest(
+        trader_type="trend", cfg=_cfg(18), encode_relevance=_encode
+    )
+    parts_by_trader: dict[str, object] = {
+        "trend": {
+            "feature_cols": ["return_5d", "total_mv_log"],
+            "parts_X": {"train": [np.asarray([[0.01, 10.0], [0.02, 20.0]], dtype=float)], "val": [], "test": []},
+            "parts_y": {"train": [np.asarray([4, 4], dtype=int)], "val": [], "test": []},
+            "group_symbols": {"train": [["000001.SZ", "000002.SZ"]], "val": [], "test": []},
+            "group_sizes": {"train": [2], "val": [], "test": []},
+            "group_as_of_dates": {"train": ["2026-01-02"], "val": [], "test": []},
+            "future_return_parts": {
+                "train": {
+                    "5d": [np.asarray([0.01, 0.02], dtype=float)],
+                    "10d": [np.asarray([0.01, 0.02], dtype=float)],
+                    "20d": [np.asarray([0.01, 0.02], dtype=float)],
+                    "60d": [np.asarray([0.01, 0.02], dtype=float)],
+                },
+                "val": {},
+                "test": {},
+            },
+            "future_max_drawdown_parts": {
+                "train": {
+                    "5d": [np.asarray([-0.01, -0.02], dtype=float)],
+                    "10d": [np.asarray([-0.01, -0.02], dtype=float)],
+                    "20d": [np.asarray([-0.01, -0.02], dtype=float)],
+                    "60d": [np.asarray([-0.01, -0.02], dtype=float)],
+                },
+                "val": {},
+                "test": {},
+            },
+        }
+    }
+    stats_by_trader: dict[str, object] = {
+        "trend": {
+            "success": True,
+            "industry_by_symbol": {"000001.SZ": "银行", "000002.SZ": "银行"},
+            "config": {"feature_set_version": "feature_set_demo"},
+        }
+    }
+
+    written = runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="prequential_fold_01",
+        requests=[candidate_request],
+        parts_by_trader=parts_by_trader,
+        stats_by_trader=stats_by_trader,
+    )
+    assert written is not None
+    reused = runtime_mod._try_load_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="prequential_fold_01",
+        requests=[incumbent_request],
+    )
+    assert reused is not None
+    _parts, _stats, event = reused
+    assert event["status"] == "hit"
 
 
 def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_rebuild(tmp_path, monkeypatch) -> None:

@@ -585,6 +585,10 @@ def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any
     manifest: dict[str, Any] = dict(raw_manifest) if isinstance(raw_manifest, dict) else {}
     raw_metadata = manifest.get("metadata")
     metadata: dict[str, Any] = dict(raw_metadata) if isinstance(raw_metadata, dict) else {}
+    raw_selection = manifest.get("selection")
+    selection: dict[str, Any] = dict(raw_selection) if isinstance(raw_selection, dict) else {}
+    raw_binding = metadata.get("formal_candidate_snapshot_alignment")
+    binding: dict[str, Any] = dict(raw_binding) if isinstance(raw_binding, dict) else {}
     raw_promotion = result.get("promotion_decision")
     promotion: dict[str, Any] = dict(raw_promotion) if isinstance(raw_promotion, dict) else {}
     raw_summary = promotion.get("challenger_compare_summary")
@@ -597,8 +601,18 @@ def _build_relative_cross_seed_prior(*, result: dict[str, Any]) -> dict[str, Any
         "seed": metadata.get("seed"),
         "repeat_group_id": str(metadata.get("repeat_group_id") or ""),
         "repeat_index": metadata.get("repeat_index"),
-        "candidate_snapshot_path": str(metadata.get("candidate_snapshot_path") or ""),
-        "candidate_snapshot_as_of_date": str(metadata.get("candidate_snapshot_as_of_date") or ""),
+        "candidate_snapshot_path": str(
+            metadata.get("candidate_snapshot_path")
+            or selection.get("candidate_snapshot_path")
+            or binding.get("candidate_snapshot_path")
+            or ""
+        ),
+        "candidate_snapshot_as_of_date": str(
+            metadata.get("candidate_snapshot_as_of_date")
+            or selection.get("candidate_snapshot_as_of_date")
+            or binding.get("candidate_snapshot_as_of_date")
+            or ""
+        ),
         "incumbent_artifact_id": str(promotion.get("incumbent_artifact_id") or ""),
     }
     if not all(

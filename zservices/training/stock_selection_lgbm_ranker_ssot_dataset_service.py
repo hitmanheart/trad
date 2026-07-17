@@ -359,6 +359,22 @@ def _iter_stock_daily_snapshot_paths(
     return out
 
 
+def _prepend_feature_warmup_paths(*, daily_dir: Path, paths: list[Path], warmup_trading_days: int) -> list[Path]:
+    requested = max(0, int(warmup_trading_days))
+    if requested == 0 or not paths or not daily_dir.exists():
+        return list(paths)
+    first_name = paths[0].name[:8]
+    prior = sorted(
+        [
+            path
+            for path in daily_dir.glob("*_stock_daily.csv")
+            if len(path.name) >= 8 and path.name[:8].isdigit() and path.name[:8] < first_name
+        ],
+        key=lambda path: path.name,
+    )
+    return [*prior[-requested:], *paths]
+
+
 def _read_daily_snapshot_csv_with_retry(path: Path) -> tuple[pd.DataFrame | None, JsonDict | None]:
     last_error: Exception | None = None
     for attempt in range(1, int(_DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS) + 1):
@@ -706,6 +722,17 @@ class SSOTRankerDatasetConfig:
     train_window_months: int | None = None
     val_window_months: int | None = None
     test_window_months: int | None = None
+
+    # Exact date ranges are reserved for rolling prequential OOS. When any
+    # boundary is supplied, all six must be supplied; month splits must not
+    # silently reinterpret a weekly examination window.
+    train_date_start: str = ""
+    train_date_end: str = ""
+    val_date_start: str = ""
+    val_date_end: str = ""
+    test_date_start: str = ""
+    test_date_end: str = ""
+    feature_warmup_trading_days: int = 0
 
     # Purge/embargo around split boundaries (derived from max forward horizon/holding period)
     embargo_trading_days: int = 6  # default = entry_delay_days + horizon_days
@@ -1384,7 +1411,32 @@ def _calc_open_to_open_label(
     return y if math.isfinite(y) else None
 
 
+def _explicit_split_date_ranges(cfg: SSOTRankerDatasetConfig) -> dict[str, tuple[str, str]] | None:
+    ranges = {
+        "train": (str(cfg.train_date_start or ""), str(cfg.train_date_end or "")),
+        "val": (str(cfg.val_date_start or ""), str(cfg.val_date_end or "")),
+        "test": (str(cfg.test_date_start or ""), str(cfg.test_date_end or "")),
+    }
+    populated = [bool(start or end) for start, end in ranges.values()]
+    if not any(populated):
+        return None
+    if not all(start and end and start <= end for start, end in ranges.values()):
+        raise ValueError("explicit_split_dates_require_complete_non_overlapping_ranges")
+    ordered = ("train", "val", "test")
+    for left, right in zip(ordered[:-1], ordered[1:], strict=True):
+        if ranges[left][1] >= ranges[right][0]:
+            raise ValueError("explicit_split_dates_must_be_strictly_ordered")
+    return ranges
+
+
 def _split_of_as_of_date(cfg: SSOTRankerDatasetConfig, as_of_date: str) -> str | None:
+    exact_ranges = _explicit_split_date_ranges(cfg)
+    if exact_ranges is not None:
+        value = str(as_of_date or "")
+        for split, (start, end) in exact_ranges.items():
+            if start <= value <= end:
+                return split
+        return None
     m = _month_yyyymm(as_of_date)
     if cfg.train_month_start <= m <= cfg.train_month_end:
         return "train"
@@ -1398,15 +1450,21 @@ def _split_of_as_of_date(cfg: SSOTRankerDatasetConfig, as_of_date: str) -> str |
 def _build_purge_set(
     *,
     calendar_iso: list[str],
-    boundary_month: int,
+    boundary_month: int | None,
+    boundary_date: str | None = None,
     embargo_trading_days: int,
 ) -> set[str]:
-    """Purge/embargo days around the first trading day whose YYYYMM >= boundary_month."""
+    """Purge/embargo days around an exact split boundary, or its legacy month equivalent."""
     if not calendar_iso:
         return set()
     idx = None
     for i, d in enumerate(calendar_iso):
-        if _month_yyyymm(d) >= int(boundary_month):
+        is_on_or_after_boundary = (
+            str(d) >= str(boundary_date)
+            if str(boundary_date or "")
+            else (boundary_month is not None and _month_yyyymm(d) >= int(boundary_month))
+        )
+        if is_on_or_after_boundary:
             idx = i
             break
     if idx is None:
@@ -1437,6 +1495,7 @@ def _init_ranker_dataset_stats(
         "snapshot_read_failed_days": 0,
         "snapshot_read_failure_samples": [],
         "snapshot_read_retry_attempts": int(_DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS),
+        "feature_warmup_trading_days_requested": int(cfg.feature_warmup_trading_days),
         "lookahead_trading_days": int(lookahead),
         "purge_set_days": int(purge_set_days),
         "splits": {"train": 0, "val": 0, "test": 0},
@@ -1480,6 +1539,11 @@ def _init_ranker_dataset_stats(
             "train_window_months": int(cfg.train_window_months) if cfg.train_window_months is not None else None,
             "val_window_months": int(cfg.val_window_months) if cfg.val_window_months is not None else None,
             "test_window_months": int(cfg.test_window_months) if cfg.test_window_months is not None else None,
+            "feature_warmup_trading_days": int(cfg.feature_warmup_trading_days),
+            "split_date_ranges": {
+                split: {"start": start, "end": end}
+                for split, (start, end) in (_explicit_split_date_ranges(cfg) or {}).items()
+            },
             "start_yyyymmdd": str(cfg.start_yyyymmdd),
             "end_yyyymmdd": str(cfg.end_yyyymmdd),
             "embargo_trading_days": int(cfg.embargo_trading_days),
@@ -1835,6 +1899,11 @@ def build_ssot_ranker_datasets_shared_scan(
         start_yyyymmdd=start_ref,
         end_yyyymmdd=end_ref,
     )
+    paths = _prepend_feature_warmup_paths(
+        daily_dir=daily_dir,
+        paths=paths,
+        warmup_trading_days=max(int(req.cfg.feature_warmup_trading_days) for req in reqs),
+    )
     if not paths:
         out_stats: dict[str, JsonDict] = {}
         for req in reqs:
@@ -1915,11 +1984,13 @@ def build_ssot_ranker_datasets_shared_scan(
         purge1 = _build_purge_set(
             calendar_iso=calendar_iso,
             boundary_month=int(cfg.val_month_start),
+            boundary_date=str(cfg.val_date_start or "") or None,
             embargo_trading_days=int(cfg.embargo_trading_days),
         )
         purge2 = _build_purge_set(
             calendar_iso=calendar_iso,
             boundary_month=int(cfg.test_month_start),
+            boundary_date=str(cfg.test_date_start or "") or None,
             embargo_trading_days=int(cfg.embargo_trading_days),
         )
         purge_set = set(purge1) | set(purge2)
@@ -2612,10 +2683,25 @@ def iter_ssot_cross_section_ranker_groups(
         start_yyyymmdd=str(cfg.start_yyyymmdd),
         end_yyyymmdd=str(cfg.end_yyyymmdd),
     )
+    paths = _prepend_feature_warmup_paths(
+        daily_dir=daily_dir,
+        paths=paths,
+        warmup_trading_days=int(cfg.feature_warmup_trading_days),
+    )
 
     calendar_iso = [_yyyymmdd_to_iso(p.name[:8]) for p in paths]
-    purge1 = _build_purge_set(calendar_iso=calendar_iso, boundary_month=int(cfg.val_month_start), embargo_trading_days=int(cfg.embargo_trading_days))
-    purge2 = _build_purge_set(calendar_iso=calendar_iso, boundary_month=int(cfg.test_month_start), embargo_trading_days=int(cfg.embargo_trading_days))
+    purge1 = _build_purge_set(
+        calendar_iso=calendar_iso,
+        boundary_month=int(cfg.val_month_start),
+        boundary_date=str(cfg.val_date_start or "") or None,
+        embargo_trading_days=int(cfg.embargo_trading_days),
+    )
+    purge2 = _build_purge_set(
+        calendar_iso=calendar_iso,
+        boundary_month=int(cfg.test_month_start),
+        boundary_date=str(cfg.test_date_start or "") or None,
+        embargo_trading_days=int(cfg.embargo_trading_days),
+    )
     purge_set = set(purge1) | set(purge2)
 
     stats: JsonDict = _init_ranker_dataset_stats(

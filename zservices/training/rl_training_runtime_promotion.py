@@ -603,8 +603,11 @@ def _evaluate_relative_cross_seed_consensus(
             _append_unique_reason(reasons, "formal_plan_coverage_incomplete")
     prior_account = str(prior_formal.get("account_snapshot_root") or "")
     current_account = str(current_formal.get("account_snapshot_root") or "")
-    if not prior_account or not current_account or prior_account == current_account:
-        _append_unique_reason(reasons, "isolated_account_identity_not_independent")
+    # Seed independence is established by the training seed and repeat index.
+    # Reusing one rolling isolated account snapshot is required for a fair
+    # paired replay: different snapshots would change cash and holdings.
+    if not prior_account or not current_account or prior_account != current_account:
+        _append_unique_reason(reasons, "isolated_account_snapshot_mismatch")
     if prior_hard_failures or current_hard_failures:
         _append_unique_reason(reasons, "repeat_hard_failure_present")
     if not bool(prior_drawdown_gate.get("passed")) or not bool(current_drawdown_gate.get("passed")):

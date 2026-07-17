@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pytest
 from pandas.errors import ParserError
 
 _MARKET_ENV_PROBABILITY_JSON = (
@@ -43,6 +44,66 @@ def test_ssot_ranker_dataset_config_default_feature_version_matches_formal_contr
     cfg = SSOTRankerDatasetConfig()
     assert str(cfg.feature_set_version) == str(STOCK_SELECTION_LGBM_FEATURE_SET_VERSION)
     assert str(cfg.universe_policy_id) == "all_tradable_v1"
+
+
+def test_exact_split_dates_override_month_ranges_and_drive_embargo() -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    cfg = ds.SSOTRankerDatasetConfig(
+        train_date_start="2026-01-02",
+        train_date_end="2026-06-30",
+        val_date_start="2026-07-01",
+        val_date_end="2026-07-03",
+        test_date_start="2026-07-06",
+        test_date_end="2026-07-10",
+    )
+
+    assert ds._split_of_as_of_date(cfg, "2026-06-30") == "train"
+    assert ds._split_of_as_of_date(cfg, "2026-07-02") == "val"
+    assert ds._split_of_as_of_date(cfg, "2026-07-08") == "test"
+    assert ds._split_of_as_of_date(cfg, "2026-07-13") is None
+    assert ds._build_purge_set(
+        calendar_iso=["2026-06-29", "2026-06-30", "2026-07-01", "2026-07-02"],
+        boundary_month=202607,
+        boundary_date=cfg.val_date_start,
+        embargo_trading_days=1,
+    ) == {"2026-06-30", "2026-07-01"}
+
+
+def test_exact_split_dates_reject_incomplete_or_overlapping_ranges() -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    incomplete = ds.SSOTRankerDatasetConfig(train_date_start="2026-01-02")
+    with pytest.raises(ValueError, match="explicit_split_dates_require_complete"):
+        ds._split_of_as_of_date(incomplete, "2026-01-02")
+
+    overlapping = ds.SSOTRankerDatasetConfig(
+        train_date_start="2026-01-02",
+        train_date_end="2026-06-30",
+        val_date_start="2026-06-30",
+        val_date_end="2026-07-03",
+        test_date_start="2026-07-06",
+        test_date_end="2026-07-10",
+    )
+    with pytest.raises(ValueError, match="explicit_split_dates_must_be_strictly_ordered"):
+        ds._split_of_as_of_date(overlapping, "2026-06-30")
+
+
+def test_feature_warmup_prepends_only_recent_prior_trading_paths(tmp_path: Path) -> None:
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as ds
+
+    names = ["20260102", "20260105", "20260106", "20260107", "20260108"]
+    for day in names:
+        (tmp_path / f"{day}_stock_daily.csv").write_text("", encoding="utf-8")
+    target = [tmp_path / "20260108_stock_daily.csv"]
+
+    paths = ds._prepend_feature_warmup_paths(
+        daily_dir=tmp_path,
+        paths=target,
+        warmup_trading_days=2,
+    )
+
+    assert [path.name[:8] for path in paths] == ["20260106", "20260107", "20260108"]
 
 
 def test_load_structure_intent_symbol_readout_by_date_reads_same_day_scores(tmp_path: Path) -> None:

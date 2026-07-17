@@ -92,7 +92,48 @@ def test_formal_context_binds_canonical_candidate_history_snapshot(monkeypatch, 
     for repeat in repeat_plan:
         repeat_meta = _as_str_object_dict(repeat.get("extra_metadata"))
         assert repeat_meta["candidate_snapshot_path"] == meta["candidate_snapshot_path"]
+        assert repeat_meta["candidate_snapshot_as_of_date"] == "2026-07-14"
         assert repeat_meta["as_of_date"] == "2026-07-14"
+
+
+def test_relative_cross_seed_prior_recovers_legacy_candidate_snapshot_date_from_selection(tmp_path: Path) -> None:
+    from tools import rl_training_schedule_batch_helpers as helpers
+
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "metadata": {
+                    "as_of_date": "2026-07-16",
+                    "seed": 101,
+                    "repeat_group_id": "batch:explorer:formal",
+                    "repeat_index": 1,
+                },
+                "selection": {
+                    "candidate_snapshot_path": "runtime_data/candidate_history/2026-07-16_candidate_symbols_by_trader.json",
+                    "candidate_snapshot_as_of_date": "2026-07-16",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    prior = helpers._build_relative_cross_seed_prior(
+        result={
+            "run_id": "prior-run",
+            "artifact_id": "prior-artifact",
+            "trader_type": "explorer",
+            "manifest_path": str(manifest_path),
+            "promotion_decision": {
+                "incumbent_artifact_id": "incumbent-artifact",
+                "challenger_compare_summary": {"status": "ready"},
+            },
+        }
+    )
+
+    identity = _as_str_object_dict(prior.get("identity"))
+    assert identity["candidate_snapshot_path"] == "runtime_data/candidate_history/2026-07-16_candidate_symbols_by_trader.json"
+    assert identity["candidate_snapshot_as_of_date"] == "2026-07-16"
 
 
 def test_build_parallel_child_command_propagates_allow_diagnostic_schedule() -> None:
@@ -817,6 +858,7 @@ def test_run_serial_trader_training_batches_skips_same_pool_repeat_without_verif
 
     monkeypatch.setattr(helpers, "run_scheduled_trader_rl_training_job", _fake_run_scheduled_trader_rl_training_job)
     monkeypatch.setattr(helpers, "build_repeat_search_signature", lambda **kwargs: {"ok": True, **kwargs})
+    monkeypatch.setattr(helpers, "build_repeat_selection_reuse_overrides_from_candidate_reports", lambda **kwargs: {})
     monkeypatch.setattr(
         helpers,
         "build_repeat_candidate_report_from_training_result",

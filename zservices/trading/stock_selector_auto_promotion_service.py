@@ -129,6 +129,82 @@ def _manifest_version_id(manifest: Mapping[str, object]) -> str:
     return f"lgbm_ranker__{as_of_date}__{job_id}"
 
 
+def _normalized_universe_policy(value: object) -> JsonDict:
+    policy = _as_dict(value)
+    policy_id = str(policy.get("policy_id") or "").strip() or "all_tradable_v1"
+    return {
+        "policy_id": policy_id,
+        "thresholds": _as_dict(policy.get("thresholds")),
+    }
+
+
+def _feature_cols_by_trader(payload: Mapping[str, object]) -> JsonDict:
+    effective = _as_dict(payload.get("effective_feature_cols_by_trader"))
+    if effective:
+        return {
+            str(trader): [str(item) for item in value if str(item).strip()]
+            for trader, value in effective.items()
+            if isinstance(value, list)
+        }
+    details = _as_dict(payload.get("feature_scope_details_by_trader"))
+    from_details: JsonDict = {}
+    for trader, detail in details.items():
+        cols = _as_dict(detail).get("feature_cols")
+        if isinstance(cols, list):
+            from_details[str(trader)] = [str(item) for item in cols if str(item).strip()]
+    if from_details:
+        return from_details
+    cols = payload.get("feature_cols")
+    if isinstance(cols, list):
+        normalized = [str(item) for item in cols if str(item).strip()]
+        return {str(trader): list(normalized) for trader in REQUIRED_TRADERS}
+    return {}
+
+
+def _universe_policy_change_gate(
+    *,
+    manifest: Mapping[str, object],
+    current_metadata: Mapping[str, object],
+    prequential_oos_evidence: Mapping[str, object] | None,
+) -> JsonDict:
+    candidate_policy = _normalized_universe_policy(manifest.get("universe_policy"))
+    incumbent_policy = _normalized_universe_policy(current_metadata.get("universe_policy"))
+    changed = candidate_policy != incumbent_policy
+    if not changed:
+        return {
+            "ready": True,
+            "changed": False,
+            "incumbent_policy": incumbent_policy,
+            "candidate_policy": candidate_policy,
+            "reason": "unchanged",
+        }
+
+    candidate_feature_set = str(manifest.get("feature_set_version") or "").strip()
+    incumbent_feature_set = str(current_metadata.get("feature_set_version") or "").strip()
+    feature_contract_unchanged = bool(candidate_feature_set) and (
+        candidate_feature_set == incumbent_feature_set
+        and _feature_cols_by_trader(manifest) == _feature_cols_by_trader(current_metadata)
+    )
+    evidence = _as_dict(prequential_oos_evidence)
+    isolated_evidence = str(evidence.get("change_axis") or "").strip() == "universe_policy_only"
+    ready = bool(feature_contract_unchanged and isolated_evidence)
+    if not feature_contract_unchanged:
+        reason = "universe_policy_change_must_not_mix_feature_contract"
+    elif not isolated_evidence:
+        reason = "universe_policy_change_requires_isolated_prequential_oos"
+    else:
+        reason = "isolated_universe_policy_change_ready"
+    return {
+        "ready": ready,
+        "changed": True,
+        "incumbent_policy": incumbent_policy,
+        "candidate_policy": candidate_policy,
+        "feature_contract_unchanged": feature_contract_unchanged,
+        "prequential_change_axis": str(evidence.get("change_axis") or "").strip(),
+        "reason": reason,
+    }
+
+
 def _build_event_id(manifest: Mapping[str, object]) -> str:
     as_of_date = _safe_event_component(manifest.get("as_of_date"), fallback="unknown_date")
     job_id = _safe_event_component(manifest.get("job_id"), fallback="unknown_job")
@@ -151,6 +227,7 @@ def _build_training_lineage(manifest: Mapping[str, object], *, manifest_path: st
         "design_version": str(manifest.get("design_version") or ""),
         "feature_set_version": str(manifest.get("feature_set_version") or ""),
         "label_family_version": str(manifest.get("label_family_version") or ""),
+        "universe_policy": _normalized_universe_policy(manifest.get("universe_policy")),
         "train_window_months": parameter_snapshot.get("train_window_months", manifest.get("train_window_months")),
         "sample_time_decay_enabled": bool(
             parameter_snapshot.get("sample_time_decay_enabled", manifest.get("sample_time_decay_enabled", False))
@@ -231,9 +308,16 @@ def auto_promote_stock_selector_manifest(
     successful_traders = sorted(successful.keys())
     missing_traders = [x for x in REQUIRED_TRADERS if x not in successful]
     prequential_gate = _prequential_oos_gate(prequential_oos_evidence)
+    current_metadata = _dict_at(current_before, "metadata")
+    universe_policy_gate = _universe_policy_change_gate(
+        manifest=manifest_payload,
+        current_metadata=current_metadata,
+        prequential_oos_evidence=prequential_oos_evidence,
+    )
     gate = {
         "structural_ready": not missing_traders,
         "prequential_oos_ready": bool(prequential_gate["ready"]),
+        "universe_policy_ready": bool(universe_policy_gate["ready"]),
         "required_traders": list(REQUIRED_TRADERS),
         "successful_traders": successful_traders,
         "missing_traders": missing_traders,
@@ -254,8 +338,16 @@ def auto_promote_stock_selector_manifest(
         "model_dir_argument": str(model_dir),
     }
 
-    if not gate["structural_ready"] or not gate["prequential_oos_ready"]:
-        block_reason = "missing_successful_traders" if not gate["structural_ready"] else "prequential_oos_evidence_not_ready"
+    if not gate["structural_ready"] or not gate["prequential_oos_ready"] or not gate["universe_policy_ready"]:
+        block_reason = (
+            "missing_successful_traders"
+            if not gate["structural_ready"]
+            else (
+                "prequential_oos_evidence_not_ready"
+                if not gate["prequential_oos_ready"]
+                else str(universe_policy_gate["reason"])
+            )
+        )
         decision = {
             "status": "blocked",
             "reason": block_reason,
@@ -284,6 +376,7 @@ def auto_promote_stock_selector_manifest(
             "feature_set_version",
             "label_family_version",
             "training_profile_id",
+            "universe_policy",
         )
         changed_fields = [field for field in tracked_fields if before_meta.get(field) != after_meta.get(field)]
 
@@ -334,6 +427,7 @@ def auto_promote_stock_selector_manifest(
         "gate": gate,
         "prequential_oos_evidence": dict(prequential_oos_evidence or {}),
         "prequential_oos_gate": prequential_gate,
+        "universe_policy_gate": universe_policy_gate,
         "recent_window": recent_window,
         "version_change": version_change,
         "current_before": current_before,

@@ -325,6 +325,29 @@ def _shared_dataset_config_payload(cfg: object) -> JsonDict:
 
 def _serialize_shared_dataset_request_signature(req: _SharedDatasetRequestLike) -> JsonDict:
     cfg_payload = _shared_dataset_config_payload(req.cfg)
+    exact_range_fields = (
+        "train_date_start",
+        "train_date_end",
+        "val_date_start",
+        "val_date_end",
+        "test_date_start",
+        "test_date_end",
+    )
+    if all(str(cfg_payload.get(field) or "").strip() for field in exact_range_fields):
+        # OOS fixes these dates for both recipes. The nominal rolling-window
+        # knobs no longer affect the rows or label boundaries in this mode.
+        for field in (
+            "train_month_start",
+            "train_month_end",
+            "val_month_start",
+            "val_month_end",
+            "test_month_start",
+            "test_month_end",
+            "train_window_months",
+            "val_window_months",
+            "test_window_months",
+        ):
+            cfg_payload.pop(field, None)
     return {
         "trader_type": str(req.trader_type),
         "cfg": cfg_payload,
@@ -340,16 +363,38 @@ def _build_shared_dataset_cache_group_payload(
     key_payload: JsonDict = {
         "feature_set_version": str(getattr(first_cfg, "feature_set_version", "") or ""),
         "feature_cols": _as_list(getattr(first_cfg, "feature_cols", [])),
-        "train_month_start": _int_or_zero(getattr(first_cfg, "train_month_start", 0)),
-        "train_month_end": _int_or_zero(getattr(first_cfg, "train_month_end", 0)),
-        "val_month_start": _int_or_zero(getattr(first_cfg, "val_month_start", 0)),
-        "val_month_end": _int_or_zero(getattr(first_cfg, "val_month_end", 0)),
-        "test_month_start": _int_or_zero(getattr(first_cfg, "test_month_start", 0)),
-        "test_month_end": _int_or_zero(getattr(first_cfg, "test_month_end", 0)),
         "start_yyyymmdd": str(getattr(first_cfg, "start_yyyymmdd", "") or ""),
         "end_yyyymmdd": str(getattr(first_cfg, "end_yyyymmdd", "") or ""),
-        "cache_schema_version": "paired_control_shared_dataset_build_v2",
+        "feature_warmup_trading_days": _int_or_zero(
+            getattr(first_cfg, "feature_warmup_trading_days", 0)
+        ),
+        "cache_schema_version": "paired_control_shared_dataset_build_v3",
     }
+    exact_ranges = {
+        split: {
+            "start": str(getattr(first_cfg, f"{split}_date_start", "") or ""),
+            "end": str(getattr(first_cfg, f"{split}_date_end", "") or ""),
+        }
+        for split in ("train", "val", "test")
+    }
+    if all(bounds["start"] and bounds["end"] for bounds in exact_ranges.values()):
+        # OOS fixes these dates for both recipes. Their nominal 6/1/1 or 18/4/4
+        # window knobs no longer alter the rows read, so retaining them here
+        # would force a duplicate scan of an identical dataset.
+        key_payload["split_protocol"] = "exact_date_ranges_v1"
+        key_payload["exact_date_ranges"] = exact_ranges
+    else:
+        key_payload.update(
+            {
+                "split_protocol": "month_window_v1",
+                "train_month_start": _int_or_zero(getattr(first_cfg, "train_month_start", 0)),
+                "train_month_end": _int_or_zero(getattr(first_cfg, "train_month_end", 0)),
+                "val_month_start": _int_or_zero(getattr(first_cfg, "val_month_start", 0)),
+                "val_month_end": _int_or_zero(getattr(first_cfg, "val_month_end", 0)),
+                "test_month_start": _int_or_zero(getattr(first_cfg, "test_month_start", 0)),
+                "test_month_end": _int_or_zero(getattr(first_cfg, "test_month_end", 0)),
+            }
+        )
     request_signatures = {
         str(req.trader_type): _stable_payload_hash(_serialize_shared_dataset_request_signature(req))
         for req in requests

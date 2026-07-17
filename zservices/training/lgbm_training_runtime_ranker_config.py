@@ -1388,6 +1388,7 @@ def _prepare_lgbm_ranker_training_inputs(
         "effective_parts_X": effective_parts_x,
         "w_train": weights_by_split.get("train"),
         "w_val": weights_by_split.get("val"),
+        "w_test": weights_by_split.get("test"),
         "dataset_weight_summary": dict(dataset_weight_summary),
         "data_quality": dict(data_quality),
     }

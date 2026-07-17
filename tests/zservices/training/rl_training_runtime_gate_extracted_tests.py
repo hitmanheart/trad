@@ -53,11 +53,16 @@ def _relative_consensus_summary(*, total_return: float, rolling20: float, max_dr
     }
 
 
-def _relative_consensus_context(*, prior_seed: int = 101, current_seed: int = 102) -> dict[str, object]:
+def _relative_consensus_context(
+    *,
+    prior_seed: int = 101,
+    current_seed: int = 102,
+    account_snapshot_root: str = "/tmp/paired-account",
+) -> dict[str, object]:
     prior = _relative_consensus_summary(total_return=-0.04, rolling20=-0.03, max_drawdown=-0.10)
     prior["formal_reference_eval"] = {
         "status": "executed",
-        "account_snapshot_root": "/tmp/prior-account",
+        "account_snapshot_root": account_snapshot_root,
     }
     return {
         "prior": {
@@ -105,7 +110,7 @@ def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_scor
     challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
     challenger["formal_reference_eval"] = {
         "status": "executed",
-        "account_snapshot_root": "/tmp/current-account",
+        "account_snapshot_root": "/tmp/paired-account",
     }
     incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
     decision = _apply_training_model_gate(
@@ -124,11 +129,32 @@ def test_model_gate_allows_two_seed_formal_relative_consensus_when_absolute_scor
     assert bool(consensus.get("passed")) is True
 
 
+def test_model_gate_rejects_relative_consensus_when_paired_account_snapshot_differs() -> None:
+    challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
+    challenger["formal_reference_eval"] = {
+        "status": "executed",
+        "account_snapshot_root": "/tmp/different-account",
+    }
+    incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
+    decision = _apply_training_model_gate(
+        promotion_decision={"decision": "keep_incumbent", "promoted": False, "reason": "model_gate_score_below_threshold"},
+        challenger_summary=challenger,
+        incumbent_candidate={"artifact_id": "incumbent-artifact", "summary": incumbent},
+        compare_cfg={"max_drawdown_degrade_tolerance": 0.03, "turnover_cost_degrade_tolerance": 0.003},
+        training_release_lane="",
+        release_gate_version="unified_champion_replace_gate_v1",
+        relative_cross_seed_context=_relative_consensus_context(),
+    )
+
+    consensus = ((decision.get("model_gate_metric_breakdown") or {}).get("relative_cross_seed_consensus") or {})
+    assert "isolated_account_snapshot_mismatch" in list(consensus.get("reasons") or [])
+
+
 def test_model_gate_rejects_relative_consensus_when_repeat_seed_is_not_independent() -> None:
     challenger = _relative_consensus_summary(total_return=-0.035, rolling20=-0.04, max_drawdown=-0.10)
     challenger["formal_reference_eval"] = {
         "status": "executed",
-        "account_snapshot_root": "/tmp/current-account",
+        "account_snapshot_root": "/tmp/paired-account",
     }
     incumbent = _relative_consensus_summary(total_return=-0.05, rolling20=-0.05, max_drawdown=-0.09)
     decision = _apply_training_model_gate(
