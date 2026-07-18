@@ -109,7 +109,8 @@ def _validate_signal_seat_action_mode_minimal(signals: Sequence[object] | None) 
         return issues
 
     buy_modes = {"blocked", "limited_buy", "active_buy"}
-    held_modes = {"held_keep", "held_reduce", "held_exit"}
+    held_add_modes = {"held_add"}
+    held_modes = {"held_keep", "held_reduce", "held_exit"} | held_add_modes
     allowed_modes = buy_modes | held_modes
     for i, row in enumerate(signals[:10]):
         if not isinstance(row, Mapping):
@@ -126,12 +127,13 @@ def _validate_signal_seat_action_mode_minimal(signals: Sequence[object] | None) 
             issues.append(f"signals_invalid:seat_action_mode:{i}:{mode}")
             continue
 
-        if mode in buy_modes:
+        if mode in buy_modes | held_add_modes:
             if "approved_buying_power" not in row:
                 issues.append(f"signals_missing:approved_buying_power:{i}")
             if "cash_reserve_ratio_hint" not in row:
                 issues.append(f"signals_missing:cash_reserve_ratio_hint:{i}")
-            continue
+            if mode in buy_modes:
+                continue
 
         current_symbol_position = row.get("current_symbol_position")
         if current_symbol_position is None:

@@ -229,6 +229,25 @@ def test_exact_split_date_ranges_reject_missing_or_nonsequential_sections() -> N
         )
 
 
+def test_exact_prequential_split_does_not_repeat_fold_embargo_in_dataset() -> None:
+    from zservices.training.lgbm_training_runtime import _resolve_dataset_embargo_trading_days
+
+    exact_ranges = {
+        "train": {"start": "2026-01-02", "end": "2026-06-30"},
+        "val": {"start": "2026-07-15", "end": "2026-07-21"},
+        "test": {"start": "2026-08-10", "end": "2026-08-14"},
+    }
+
+    assert _resolve_dataset_embargo_trading_days(
+        embargo_days=13,
+        exact_split_date_ranges=exact_ranges,
+    ) == 0
+    assert _resolve_dataset_embargo_trading_days(
+        embargo_days=13,
+        exact_split_date_ranges={},
+    ) == 13
+
+
 def test_prequential_weekly_fold_plan_uses_last_actual_trading_day() -> None:
     from zservices.training.lgbm_training_runtime import _build_prequential_weekly_fold_plan
 
@@ -336,6 +355,105 @@ def test_prequential_weekly_oos_evidence_requires_all_traders_to_be_non_degraded
         assert seen_cache_run_ids[f"{prefix}__candidate"] == cache_run_id
         assert seen_cache_run_ids[f"{prefix}__incumbent"] == cache_run_id
     assert Path(str(evidence["evidence_path"])).is_file()
+
+
+def test_prequential_weekly_oos_evidence_marks_absent_test_metrics(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    trading_days: list[str] = []
+    cursor = date(2025, 10, 1)
+    while cursor <= date(2026, 7, 17):
+        if cursor.weekday() < 5:
+            trading_days.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        del kwargs
+        return {
+            "success": True,
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "success": True,
+                    "horizon_days": 5,
+                    "future_return_diagnostics": {"val": {"5d": {"future_return_mean": 0.01}}},
+                }
+            ],
+        }
+
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_missing_test",
+        trading_days=trading_days,
+        label_lookahead_trading_days=5,
+        candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
+        incumbent_recipe={"train_window_months": 6},
+        trader_types=("stable",),
+        max_date_yyyymmdd="20260717",
+        train_runner=_fake_train,
+    )
+
+    assert evidence["status"] == "failed"
+    summary = _require_dict(evidence["summary_by_trader"])
+    stable_summary = _require_dict(summary["stable"])
+    assert stable_summary["status"] == "missing_test_metrics"
+    assert stable_summary["candidate_missing_test_metric_reasons"] == ["missing_test_diagnostics"]
+    assert stable_summary["incumbent_missing_test_metric_reasons"] == ["missing_test_diagnostics"]
+    first_fold = _require_dict(evidence["folds"][0])
+    assert _require_dict(first_fold["candidate_missing_test_metrics_by_trader"])["stable"] == "missing_test_diagnostics"
+
+
+def test_prequential_weekly_oos_evidence_uses_exact_stable_12d_metric(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    trading_days: list[str] = []
+    cursor = date(2025, 10, 1)
+    while cursor <= date(2026, 7, 17):
+        if cursor.weekday() < 5:
+            trading_days.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        is_candidate = str(kwargs["job_id"]).endswith("candidate")
+        return {
+            "success": True,
+            "models": [
+                {
+                    "trader_type": "stable",
+                    "success": True,
+                    "horizon_days": 12,
+                    "future_return_diagnostics": {
+                        "test": {
+                            "12d": {
+                                "future_return_mean": 0.02 if is_candidate else 0.01,
+                                "future_excess_return_vs_equal_weight_mean": 0.01 if is_candidate else 0.005,
+                                "future_return_count": 40,
+                                "valid_group_count": 5,
+                            }
+                        }
+                    },
+                }
+            ],
+        }
+
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_stable_12d",
+        trading_days=trading_days,
+        label_lookahead_trading_days=13,
+        candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
+        incumbent_recipe={"train_window_months": 6},
+        trader_types=("stable",),
+        max_date_yyyymmdd="20260717",
+        train_runner=_fake_train,
+    )
+
+    assert evidence["status"] == "passed"
+    stable_summary = _require_dict(_require_dict(evidence["summary_by_trader"])["stable"])
+    assert stable_summary["status"] == "ready"
+    assert float(stable_summary["future_return_delta"]) > 0.0
 
 
 def test_prequential_weekly_oos_evidence_blocks_identical_effective_recipe(tmp_path) -> None:
@@ -1582,6 +1700,7 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     assert payload["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
     assert payload["dataset_weight_summary"]["split_summary"]["train"]["groups"] == 2
     assert payload["future_return_diagnostics"]["val"]["5d"]["future_return_count"] == 1
+    assert payload["future_return_diagnostics"]["test"]["5d"]["future_return_count"] == 1
     stock_selection_quality_snapshot_path = res["stock_selection_quality_snapshot_path"]
     assert isinstance(stock_selection_quality_snapshot_path, str)
     assert stock_selection_quality_snapshot_path.endswith("stock_selection_quality_last.json")
@@ -1775,10 +1894,14 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
 
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         requests = list(kwargs["requests"])
-        feature_cols = list(requests[0].cfg.feature_cols)
         trader_names = [str(req.trader_type) for req in requests]
-        build_calls.append({"traders": trader_names, "feature_cols": feature_cols})
-        def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
+        feature_cols_by_trader = {
+            str(req.trader_type): list(req.cfg.feature_cols)
+            for req in requests
+        }
+        build_calls.append({"traders": trader_names, "feature_cols_by_trader": feature_cols_by_trader})
+
+        def _group(feature_cols: list[str], env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
             _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
             return arr
@@ -1787,11 +1910,15 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
         shared_stats: dict[str, object] = {}
         for req in requests:
             trader_type = str(req.trader_type)
+            trader_feature_cols = feature_cols_by_trader[trader_type]
             shared_parts[trader_type] = {
                 "parts_X": {
-                    "train": [_group(1.0, 1.0, 1.0, 1.0), _group(3.0, 1.0, 3.0, -1.0)],
-                    "val": [_group(1.0, 1.0, 1.0, 1.0)],
-                    "test": [_group(1.0, 1.0, 1.0, 1.0)],
+                    "train": [
+                        _group(trader_feature_cols, 1.0, 1.0, 1.0, 1.0),
+                        _group(trader_feature_cols, 3.0, 1.0, 3.0, -1.0),
+                    ],
+                    "val": [_group(trader_feature_cols, 1.0, 1.0, 1.0, 1.0)],
+                    "test": [_group(trader_feature_cols, 1.0, 1.0, 1.0, 1.0)],
                 },
                 "parts_y": {
                     "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
@@ -1846,11 +1973,12 @@ def test_train_lgbm_runtime_supports_per_trader_feature_scope_groups(tmp_path, m
         )
 
     assert res["success"] is True
-    assert len(build_calls) == 2
-    stable_call = next(call for call in build_calls if call["traders"] == ["stable"])
-    trend_call = next(call for call in build_calls if call["traders"] == ["trend"])
-    stable_feature_cols = _require_str_list(stable_call["feature_cols"])
-    trend_feature_cols = _require_str_list(trend_call["feature_cols"])
+    assert len(build_calls) == 1
+    shared_call = build_calls[0]
+    assert shared_call["traders"] == ["stable", "trend"]
+    feature_cols_by_trader = _require_dict(shared_call["feature_cols_by_trader"])
+    stable_feature_cols = _require_str_list(feature_cols_by_trader["stable"])
+    trend_feature_cols = _require_str_list(feature_cols_by_trader["trend"])
     assert "crash_tail_ratio_20d" not in stable_feature_cols
     assert "crash_tail_ratio_20d" in trend_feature_cols
     feature_scope_by_trader = _require_dict(res["feature_scope_by_trader"])
@@ -1911,11 +2039,14 @@ def test_train_lgbm_runtime_defaults_v11_1_to_stable_heat_and_non_stable_energy(
 
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         requests = list(kwargs["requests"])
-        feature_cols = list(requests[0].cfg.feature_cols)
         trader_names = [str(req.trader_type) for req in requests]
-        build_calls.append({"traders": trader_names, "feature_cols": feature_cols})
+        feature_cols_by_trader = {
+            str(req.trader_type): list(req.cfg.feature_cols)
+            for req in requests
+        }
+        build_calls.append({"traders": trader_names, "feature_cols_by_trader": feature_cols_by_trader})
 
-        def _group() -> np.ndarray:
+        def _group(feature_cols: list[str]) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
             _set_market_probability_state(arr, feature_cols, env=1.0, conf=1.0, risk=1.0, trend=1.0)
             return arr
@@ -1924,8 +2055,13 @@ def test_train_lgbm_runtime_defaults_v11_1_to_stable_heat_and_non_stable_energy(
         shared_stats: dict[str, object] = {}
         for req in requests:
             trader_type = str(req.trader_type)
+            trader_feature_cols = feature_cols_by_trader[trader_type]
             shared_parts[trader_type] = {
-                "parts_X": {"train": [_group(), _group()], "val": [_group()], "test": [_group()]},
+                "parts_X": {
+                    "train": [_group(trader_feature_cols), _group(trader_feature_cols)],
+                    "val": [_group(trader_feature_cols)],
+                    "test": [_group(trader_feature_cols)],
+                },
                 "parts_y": {
                     "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
                     "val": [np.asarray([4, 1], dtype=int)],
@@ -1966,10 +2102,12 @@ def test_train_lgbm_runtime_defaults_v11_1_to_stable_heat_and_non_stable_energy(
     )
 
     assert res["success"] is True
-    stable_call = next(call for call in build_calls if call["traders"] == ["stable"])
-    trend_call = next(call for call in build_calls if call["traders"] == ["trend"])
-    stable_feature_cols = _require_str_list(stable_call["feature_cols"])
-    trend_feature_cols = _require_str_list(trend_call["feature_cols"])
+    assert len(build_calls) == 1
+    shared_call = build_calls[0]
+    assert shared_call["traders"] == ["stable", "trend"]
+    feature_cols_by_trader = _require_dict(shared_call["feature_cols_by_trader"])
+    stable_feature_cols = _require_str_list(feature_cols_by_trader["stable"])
+    trend_feature_cols = _require_str_list(feature_cols_by_trader["trend"])
     for name in ("structure_pullback_quality", "structure_distribution_risk_score"):
         assert name in stable_feature_cols
         assert name in trend_feature_cols
@@ -2301,6 +2439,7 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
         for req in requests:
             trader_type = str(req.trader_type)
             shared_parts[trader_type] = {
+                "feature_cols": list(req.cfg.feature_cols),
                 "parts_X": {
                     "train": [_group(1.0, 1.0, 1.0, 1.0), _group(3.0, 1.0, 3.0, -1.0)],
                     "val": [_group(1.0, 1.0, 1.0, 1.0)],
@@ -2326,7 +2465,19 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
             shared_stats[trader_type] = {
                 "success": True,
                 "industry_code_map": {},
-                "config": {},
+                "config": {
+                    "label_version": req.cfg.label_version,
+                    "label_family": req.cfg.label_family,
+                    "entry_delay_days": req.cfg.entry_delay_days,
+                    "horizon_days": req.cfg.horizon_days,
+                    "risk_adjusted_label": req.cfg.risk_adjusted_label,
+                    "risk_adjusted_epsilon": req.cfg.risk_adjusted_epsilon,
+                    "industry_neutral_label": req.cfg.industry_neutral_label,
+                    "tail_risk_threshold": req.cfg.tail_risk_threshold,
+                    "allow_experimental_multi_horizon_label": req.cfg.allow_experimental_multi_horizon_label,
+                    "embargo_trading_days": req.cfg.embargo_trading_days,
+                    "feature_cols": list(req.cfg.feature_cols),
+                },
                 "future_return_diagnostics": {
                     "train": {"5d": {"future_return_mean": 0.03, "future_return_count": 4}},
                     "val": {"5d": {"future_return_mean": 0.06, "future_return_count": 2}},
@@ -2368,7 +2519,7 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
 
     assert baseline_res["success"] is True
     assert delta_res["success"] is True
-    assert len(build_calls) == 2
+    assert len(build_calls) == 1
     baseline_reuse = _require_dict(baseline_res["shared_dataset_build_reuse"])
     delta_reuse = _require_dict(delta_res["shared_dataset_build_reuse"])
     assert baseline_reuse["enabled"] is True
@@ -2377,9 +2528,9 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
     assert baseline_reuse["written_group_count"] == 1
     assert delta_reuse["enabled"] is True
     assert delta_reuse["hit_group_count"] == 1
-    assert delta_reuse["miss_group_count"] == 1
+    assert delta_reuse["miss_group_count"] == 0
     hit = _require_dict_rows(delta_reuse["group_hits"])[0]
-    assert hit["requested_traders"] == ["trend"]
+    assert hit["requested_traders"] == ["stable", "trend"]
     cache_path = Path(str(hit["cache_path"]))
     assert cache_path.exists()
     assert str(local_cache_root.as_posix()) in str(cache_path.as_posix())
@@ -2985,8 +3136,12 @@ def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_pa
     def _fake_build_shared_scan(**kwargs):  # noqa: ANN003
         requests = list(kwargs["requests"])
         build_calls.append([str(req.trader_type) for req in requests])
-        feature_cols = list(requests[0].cfg.feature_cols)
-        def _group(env: float, conf: float, risk: float, trend: float) -> np.ndarray:
+        feature_cols_by_trader = {
+            str(req.trader_type): list(req.cfg.feature_cols)
+            for req in requests
+        }
+
+        def _group(feature_cols: list[str], env: float, conf: float, risk: float, trend: float) -> np.ndarray:
             arr = np.zeros((2, len(feature_cols)), dtype=float)
             _set_market_probability_state(arr, feature_cols, env=env, conf=conf, risk=risk, trend=trend)
             return arr
@@ -2995,11 +3150,15 @@ def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_pa
         shared_stats: dict[str, object] = {}
         for req in requests:
             trader_type = str(req.trader_type)
+            trader_feature_cols = feature_cols_by_trader[trader_type]
             shared_parts[trader_type] = {
                 "parts_X": {
-                    "train": [_group(1.0, 1.0, 1.0, 1.0), _group(3.0, 1.0, 3.0, -1.0)],
-                    "val": [_group(1.0, 1.0, 1.0, 1.0)],
-                    "test": [_group(1.0, 1.0, 1.0, 1.0)],
+                    "train": [
+                        _group(trader_feature_cols, 1.0, 1.0, 1.0, 1.0),
+                        _group(trader_feature_cols, 3.0, 1.0, 3.0, -1.0),
+                    ],
+                    "val": [_group(trader_feature_cols, 1.0, 1.0, 1.0, 1.0)],
+                    "test": [_group(trader_feature_cols, 1.0, 1.0, 1.0, 1.0)],
                 },
                 "parts_y": {
                     "train": [np.asarray([4, 1], dtype=int), np.asarray([3, 0], dtype=int)],
@@ -3082,7 +3241,7 @@ def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_pa
 
     assert baseline_res["success"] is True
     assert delta_res["success"] is True
-    assert build_calls == [["stable", "trend"], ["stable"]]
+    assert build_calls == [["stable", "trend"], ["stable", "trend"]]
     baseline_trend = next(item for item in _require_dict_rows(baseline_res["models"]) if item["trader_type"] == "trend")
     delta_trend = next(item for item in _require_dict_rows(delta_res["models"]) if item["trader_type"] == "trend")
     assert delta_trend["model_path"] == baseline_trend["model_path"]

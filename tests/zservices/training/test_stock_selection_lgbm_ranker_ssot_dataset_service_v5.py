@@ -1221,7 +1221,7 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
     cfg_trend = ds.SSOTRankerDatasetConfig(
         label_family="controlled_offensive_v1",
         feature_set_version="stock_selection_features_v5",
-        feature_cols=feature_cols,
+        feature_cols=feature_cols[:-2],
         horizon_days=5,
         train_month_start=202501,
         train_month_end=202503,
@@ -1260,6 +1260,8 @@ def test_build_ssot_ranker_datasets_shared_scan_reuses_shared_loads_for_two_trad
     trend_parts_x = _mapping_or_empty(trend_parts.get("parts_X"))
     assert len(_sequence_or_empty(stable_parts_x.get("train"))) >= 1
     assert len(_sequence_or_empty(trend_parts_x.get("train"))) >= 1
+    assert np.asarray(_sequence_or_empty(stable_parts_x.get("train"))[0]).shape[1] == len(feature_cols)
+    assert np.asarray(_sequence_or_empty(trend_parts_x.get("train"))[0]).shape[1] == len(feature_cols[:-2])
     assert _FakeFinaProvider.init_count == 1
     assert _FakeSectorFeatureProvider.init_count == 1
     assert _FakeSectorFeatureProvider.summary_count == 1

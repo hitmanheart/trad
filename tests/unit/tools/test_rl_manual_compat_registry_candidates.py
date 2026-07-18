@@ -696,6 +696,55 @@ def test_build_trader_report_omits_legacy_release_gate_fields_from_current_summa
     assert out["evaluation_p1"] == {"status": "patched"}
 
 
+def test_build_trader_report_does_not_attribute_later_repeat_registry_write_to_primary(
+    monkeypatch, tmp_path: Path
+) -> None:
+    manifest_path = tmp_path / "primary_manifest.json"
+    manifest_path.write_text(
+        json_dumps(
+            {
+                "metadata": {
+                    "training_mode": "formal",
+                    "registry_write_gate": {
+                        "allowed": False,
+                        "reason": "promotion_decision_not_promoted",
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(manual_runtime_helpers, "_load_monthly_return_summary_for_trader", lambda **kwargs: {})
+    monkeypatch.setattr(manual_runtime_helpers, "build_rl_evaluation_p1_facts", lambda **kwargs: {})
+
+    out = manual_runtime_helpers._build_trader_report(
+        trader="explorer",
+        batch_node={
+            "status": "done",
+            "result": {
+                "run_id": "primary_run",
+                "artifact_id": "primary_artifact",
+                "manifest_path": str(manifest_path),
+                "promotion_decision": {
+                    "promoted": False,
+                    "reason": "model_gate_score_below_threshold",
+                    "decision": "keep_incumbent",
+                    "challenger_compare_summary": {},
+                },
+                "metrics": {},
+            },
+        },
+        registry_before={"incumbents": {"explorer": {"artifact_id": "old_artifact"}}},
+        registry_after={"incumbents": {"explorer": {"artifact_id": "later_repeat_artifact"}}},
+        bootstrap_registry_before={},
+        bootstrap_registry_after={},
+    )
+
+    assert out["registry_updated"] is False
+    assert out["batch_registry_updated"] is True
+    assert out["batch_registry_update_artifact_id"] == "later_repeat_artifact"
+
+
 def test_build_trader_report_metrics_keeps_eval_and_monthly_contract() -> None:
     out = manual_runtime_helpers._build_trader_report_metrics(
         eval_metrics={

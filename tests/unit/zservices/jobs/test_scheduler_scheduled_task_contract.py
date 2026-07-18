@@ -121,6 +121,7 @@ def test_create_scheduled_task_fair25d_baseline_refresh_uses_offline_eval_task(
     assert task.metadata["schedule_job_id"] == "trading_plan_fair25d_baseline_refresh"
     assert task.metadata["horizons"] == [25]
     assert task.metadata["research_initial_cash"] == 200000.0
+    assert task.metadata["task_timeout_seconds"] == 7200
 
 
 def test_create_scheduled_task_distribution_t_track_pre_open_adjustment_enqueues_formal_active_export(

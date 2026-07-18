@@ -462,7 +462,7 @@
       - `RL_TRAINING_PREPARED_CACHE_ROOT`
       - `LOCAL_UNIFIED_DATA_MANAGER_CACHE_ROOT`（只读统一数据快照容器中的 UnifiedDataManager 可重建缓存；不得改变数据根或作为正式证据）
   - `STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT`
-    - 共享数据集缓存支持两层复用：第一层用内容寻址全局缓存保留完整扫描生成的宽特征矩阵；第二层允许把宽特征矩阵按请求特征列投影成窄特征视图并重算/复用标签。该能力只用于 paired-control / research training 加速，不改变正式 manifest、quality history 或 selector registry。
+    - 共享数据集缓存支持两层复用：第一层用内容寻址全局缓存保留完整扫描生成的宽特征矩阵；第二层允许把宽特征矩阵按请求特征列投影成窄特征视图并重算/复用标签。同一 shared scan 可同时服务不同 trader 的个性化特征列，但缓存读取必须逐 trader 完整校验特征列、标签、分割、股票池与成本语义。该能力只用于 paired-control / research training 加速，不改变正式 manifest、quality history 或 selector registry。
     - 复用方向必须是"宽到窄"：例如 v9/v10.1.1/v11 宽缓存可投影给 v6；v6 缓存不能反向生成 v9/v10.1.1/v11 缺失列。命中事件必须显式留痕 `hit_projected_feature_view` 或 `cache_scope=global_content`，正式 adopt 仍只能看 manifest / frozen quality snapshot / repair history。
       - `SECTOR_FEATURE_PROVIDER_CACHE_ROOT`
       - `POSITION_SIZING_MODE_OFFLINE_COMPARE_OFF_EVAL_CACHE_ROOT`
@@ -622,7 +622,11 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - 当 OOS 已明确固定 `train / val / test` 的精确日期范围时，缓存身份以精确日期、实际读取起止日、warmup、特征、标签、股票池与成本语义为准；`6/1/1`、`18/4/4` 等名义月窗仅是已被精确日期覆盖的配方元数据，不得单独导致重复扫描。标签或任一实际输入语义不同仍必须 miss 并重建。
   - `stock_behavior_weekly_prepare` 只负责最近窗口的行为数据就绪；行为数据写入器已对实际变更文件做定点 asset-index upsert。周训前不得同步全量扫描 `trad_data/unified` 重建可重建 Mongo asset index，以免非消费者的诊断索引阻塞 OOS；metadata 必须留 `skipped_not_required`，不把该跳过误读为数据不完整。
   - 非 cron 的正式 LGBM 周训只能通过 `runtime_data/task_requests/` 提交 `weekly_lgbm_training_workflow` 请求，并由常驻 `scheduler` 创建既有的 `stock_behavior_weekly_prepare -> lgbm_weekly_training` DAG；请求入口不得直接执行训练、不得创建第二个 scheduler，也不得绕过预序 OOS 或 auto-promotion。
+  - 同一时刻只能存在一个未终结的正式 LGBM 周训 DAG（包括 queued、pending、running 的补缺或训练阶段）。cron 触发时若已有这类 DAG，必须跳过本次创建并记录复用的 workflow_id；不得并发启动第二个四折 OOS，也不得依赖“取消任务记录”来中断已进入同步训练函数的 worker。该约束只防重复调度，不改变既有训练配方、OOS 比较或 auto-promotion 门。
+  - 预序 OOS 的时间隔离只由 fold plan 负责：它已在 train/val/test 之间显式留出基于最长标签期的 embargo。传入 exact split 的 dataset builder 不得对同一边界再次 purge，否则会清空周级验证集；常规月度训练仍由 dataset builder 保持原有 embargo。fold evidence 必须保留 `embargo_trading_days`，以便复核隔离事实。
+  - `prequential_oos_evidence_not_passed` 是确定性证据失败，不是瞬时基础设施故障；LGBM 周训必须直接失败，禁止进入通用 retry。若 scheduler 因受控重启终止 worker，下一次启动只将遗留 `running` task history 收口为 `scheduler_interrupted_before_task_completion`，保留原任务 ID、元数据和错误原因；不得让 UI 长期显示旧进程仍在运行。
   - selector 自身 alpha 的主评估是同日期、同历史重建正式 universe、同 TopK、同持有期和同成本的 raw selector 成对后验；收益差是主判断，最大回撤/尾部损失为安全底线，胜率、夏普、覆盖率、换手和集中度只作辅助诊断。等权候选池基线仅人工诊断触发。`fair25d` 端到端回放继续服务 RL 晋级、trader 实盘链路诊断和资金裁决，不作为日常 selector 周训选模门禁；只有 feature、label、candidate pool 或输出契约发生实质变化时，才可额外用于集成回归检查。
+  - raw selector 后验必须包含每个正式 trader 的精确标签持有期；当前 stable 为 12d，因此共享训练数据集与预序 OOS 必须保留 12d outcome，禁止以 10d 或 20d 近似替代。质量读板的固定 5/10/20/60d 展示仅用于跨期诊断，不改变该精确 OOS 比较口径。raw posterior horizon 集合变化属于缓存输入语义，必须提升 cache schema 并拒绝复用旧缓存。
   - 历史股票池阈值修正是数据 universe 治理，不得借机静默改变现有 `feature_set_version`、特征值、模型路径或 registry current；金额、流动性等模型特征升级必须以新 feature set、独立 manifest 和同窗预序 OOS 作为单独变更处理。
   - `historical_stock_pool_v1` 的成员判定只消费按 `ann_date` 截断的历史 `namechange`、同日 `share_capital`、原始日线 `amount` 60 日均值和价格；它与 LGBM `avg_amount_60d` 特征是两条独立链。所需任一训练日 `share_capital` 快照缺失时必须数据未就绪，禁止静默放松市值阈值。该 universe policy 必须在 manifest / dataset stats 留痕，未取得自身同窗预序 OOS 证据前不得改变 current selector 的训练配方或 registry。
   - UI 在“选股与模型 -> 选股总览”展示当前 LGBM selector：必须从 `stock_selector_registry__global.json::current` 解析精确 manifest，再读取 manifest 内逐 trader 的固定验证集 raw selector 指标。页面必须同时展示最后训练时间、训练成功数、是否由最新自动更新回执替换；固定验证基线与近期成熟后验必须分开显示，禁止混读。固定验证基线可展示可交易候选池规模、Top10%、TopK 的收益/胜率/回撤、相对候选池超额、换手和 IC/IR，但只能标为训练验证指标，不得冒充实盘收益。
@@ -1976,7 +1980,8 @@ TradeGate 的目标不是"预测"，而是把"是否允许交易/为何允许/�
   - Team Gate 权重计算采用 fair25d-only：只读取 `trading_plan_generation.offline_eval_horizon` 指定的公平对比窗口；scheduled offline-eval 默认也只持续跟踪该窗口。5/20/60 等其他窗口只有在显式诊断任务中才允许临时产出，且不得改变资金分配、席位预算或 trader 进入最终计划的机会。
   - Team Gate 资金/席位权重默认不再要求或消费同 universe `equal_weight` 结果；`equal_weight` 只允许人工显式诊断时生成，并作为 `diagnostic_only` 参照保存。
   - fair25d 有效证据门（强约束）：`plan_coverage_ratio=1.0` 只表示计划文件齐，不表示 25d 交易证据充分；正式/研究 fair25d 都必须写 `effective_25d_evidence`。当 `signals_window.days_total < 25`、`days_with_any_signal < 20`、有效信号天数比例 `< 0.80`，或 `effective_25d_evidence.status != ok` 时，该 25d 结果只能作为不足告警/诊断事实，不得用于 Team Gate 权重、席位预算、UI 强弱结论、RL compare baseline 或“是否达到目标”的赚钱结论。
-  - 权重证据读取优先级（强约束，避免生产样本不足误导）：先读生产链 `trading_plan_offline_eval_last/history` 的 fair25d；若生产 fair25d 因计划缺口、有效信号天数不足或 `effective_25d_evidence.status != ok` 不可用，则允许回退读取研究链 `research_current_incumbents_fair25d` 中 `formal-current + current incumbents + 20万账户 + latest_only + horizons=[25]` 的成对 replay/offline_eval；生产与研究均不可用时才等权保底。
+  - `research_current_incumbents_fair25d` 的 latest-only 重建必须生成 `25+1` 个连续交易日计划：末日仅用于使上一计划日成为可执行/可评估的成熟日，最终 fair25d 仍严格只读取其中最近连续 25 个成熟计划日。少生成这一个末日会固定缺首日、`plan_coverage_ratio=0.96`，不得降级为收益结论。
+  - 权重证据读取优先级（强约束，避免生产样本不足误导）：先读生产链 `trading_plan_offline_eval_last/history` 的 fair25d；若生产 fair25d 因计划缺口、有效信号天数不足或 `effective_25d_evidence.status != ok` 不可用，则允许回退读取研究链 `research_current_incumbents_fair25d` 中 `formal-current + current incumbents + 20万账户 + latest_only + horizons=[25]` 的成对 replay/offline_eval；研究回退还必须能从 replay 的 `effective_plan_root` 找到该 25d 四席 canonical 计划，且全部通过当前 `TradingPlanArtifact.validate_minimal()`。缺文件、日期不足或任一计划契约失败时，研究报告不可用于资金/席位权重；生产与研究均不可用时才等权保底。
   - `research_current_incumbents_fair25d` 的“新鲜”不仅看 `window_end` 滞后天数，还必须与当前 stock selector / RL incumbent fingerprint 对齐；若 `trader_rl_incumbent_registry.json` 已晋级新冠军导致 replay `request_fingerprint` 不再匹配，必须视为旧 baseline 过期并重建，避免权重继续消费旧冠军 25d 表现。
   - 若离线评估证据满足新鲜度门槛（默认：`<= 10` 交易日滞后）且质量门槛满足：从该证据源计算权重并写入 weights SSOT，`meta.evidence_source` 必须标明 `production_fair25d` 或 `research_current_incumbents_fair25d`；
     - 质量门槛：effective_25d_evidence / evidence_quality / data_quality / plan_coverage；

@@ -46,6 +46,27 @@ def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok")
     return results
 
 
+def _write_research_fair25d_plan_root(*, root: Path, invalid_first_plan: bool) -> None:
+    traders = ["stable", "trend", "opportunistic", "explorer"]
+    for day_index in range(25):
+        day = root / f"2026-06-{day_index + 1:02d}"
+        for trader in traders:
+            payload: dict[str, object] = {
+                "plan_metadata": {
+                    "as_of_date": day.name,
+                    "trader_type": trader,
+                    "generator_id": "unit_test",
+                },
+                "trading_plan": {"status": "success", "orders": []},
+                "signals": [],
+            }
+            if invalid_first_plan and day_index == 0 and trader == "stable":
+                payload = {"plan_metadata": {}, "trading_plan": {}, "signals": []}
+            path = day / f"trading_plan_{trader}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+
 def test_resolve_offline_eval_horizons_includes_formal_weight_horizon(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -493,6 +514,82 @@ def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprin
     assert plan["latest_research_current_incumbents_fair25d"] == {}
 
 
+def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_invalid(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A fresh research replay is unusable when its canonical plans fail the live contract."""
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    eval_dir = runtime_dir / "trading_plan_offline_eval_history"
+    eval_dir.mkdir(parents=True)
+    history_path = eval_dir / "2026-07-06_demo_trading_plan_offline_eval.json"
+    history_path.write_text(
+        json.dumps({"window_end": "2026-07-06", "results": _required_weight_results()}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    plan_root = runtime_dir / "research_plans"
+    _write_research_fair25d_plan_root(root=plan_root, invalid_first_plan=True)
+    replay_last = runtime_dir / "production_aligned_replay_last__research_current_incumbents_fair25d_20260706_200kacct.json"
+    replay_last.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "results": {
+                    "effective_plan_root": str(plan_root),
+                    "backfill": {"rolling_research_account": {"status": "ok", "execution_day_count": 24}},
+                    "offline_eval_replay": {
+                        "items": [{"status": "ok", "window_end": "2026-07-06", "artifacts": {"history": str(history_path)}}]
+                    },
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260706_200kacct.json"
+    runtime_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "phase": "finished",
+                "alignment_mode": "formal-current",
+                "report_last_path": str(replay_last),
+                "request": {
+                    "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                    "horizons": [25],
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "window_sampling": "latest_only",
+                    "alignment_mode": "formal-current",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            del start_date, end_date
+            return [f"2026-06-{day:02d}" for day in range(1, 31)] + ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-06"]
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    task = DataUpdateTask(
+        task_id="fair25d-plan-contract-invalid",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={"as_of_date": "2026-07-06", "max_stale_trading_days": 3},
+    )
+
+    plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
+
+    assert plan["should_generate"] is True
+    assert plan["reason"] == "fair25d_baseline_stale_or_missing"
+    latest = _require_mapping(plan["latest_research_current_incumbents_fair25d"])
+    assert latest["status"] == "rejected"
+    assert latest["reason"] == "research_plan_contract_invalid"
+
+
 def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_stale(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -558,7 +655,7 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
     assert out["window_end"] == "2026-07-06"
     account_kwargs = _require_mapping(account_calls["kwargs"])
     assert account_kwargs["initial_cash"] == 200000.0
-    assert len(_require_strings(account_kwargs["days"])) == 25
+    assert len(_require_strings(account_kwargs["days"])) == 26
     replay_kwargs = _require_mapping(replay_calls["kwargs"])
     assert replay_kwargs["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert replay_kwargs["alignment_mode"] == "formal-current"
@@ -624,3 +721,49 @@ def test_fair25d_baseline_refresh_busy_does_not_refresh_weights(
     assert out["status"] == "busy"
     refresh = _require_mapping(out["arbitration_weights_refresh"])
     assert refresh["reason"] == "replay_not_successful:busy"
+
+
+def test_fair25d_baseline_refresh_timeout_does_not_refresh_weights(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A replay may finish late, but a scheduler timeout must block downstream weights."""
+    monkeypatch.chdir(tmp_path)
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            del start_date, end_date
+            return [f"2026-06-{day:02d}" for day in range(1, 31)] + ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-06"]
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    monkeypatch.setattr(
+        "zservices.trading.max_position_size_offline_compare_service.build_research_account_snapshots",
+        lambda **kwargs: {"account_snapshot_root": "runtime_data/research_accounts/fair25d", "days": kwargs["days"]},
+    )
+    monkeypatch.setattr(
+        "zservices.trading.replay.index_service.generate_production_aligned_replay_report",
+        lambda **kwargs: {"status": "ok", "summary": "ok", "artifacts": {"last": "runtime_data/replay.json"}},
+    )
+    refresh_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_trading_plan_offline_eval."
+        "_refresh_arbitration_weights_after_offline_eval",
+        lambda **kwargs: refresh_calls.append(dict(kwargs)),
+    )
+    task = DataUpdateTask(
+        task_id="fair25d-timeout",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "as_of_date": "2026-07-06",
+            "research_initial_cash": 200000.0,
+            "scheduler_timeout": {"timed_out": True},
+        },
+    )
+
+    out = _scheduler()._execute_trading_plan_fair25d_baseline_refresh(task=task, trace_id="trace-timeout")
+
+    assert out["generated"] is True
+    assert _require_mapping(out["arbitration_weights_refresh"])["reason"] == "scheduler_timeout_before_downstream_refresh"
+    assert refresh_calls == []

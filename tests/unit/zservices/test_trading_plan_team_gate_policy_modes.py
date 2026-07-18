@@ -58,6 +58,29 @@ def _make_ok_metrics(*, total_return: float, max_drawdown: float) -> dict[str, o
     return {"success": True, "total_return": float(total_return), "max_drawdown": float(max_drawdown)}
 
 
+def _write_valid_research_fair25d_plan_root(
+    *,
+    root: Path,
+    traders: list[str],
+    invalid_plan: bool = False,
+) -> None:
+    for day_index in range(25):
+        day = root / f"2026-01-{day_index + 1:02d}"
+        for trader in traders:
+            payload: dict[str, object] = {
+                "plan_metadata": {
+                    "as_of_date": day.name,
+                    "trader_type": trader,
+                    "generator_id": "unit_test",
+                },
+                "trading_plan": {"status": "success", "orders": []},
+                "signals": [],
+            }
+            if invalid_plan and day_index == 0 and trader == traders[0]:
+                payload = {"plan_metadata": {}, "trading_plan": {}, "signals": []}
+            _write_json(day / f"trading_plan_{trader}.json", payload)
+
+
 def _make_policy_payload(
     *,
     env_key: str,
@@ -570,6 +593,11 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
         research_offline_path,
         _make_offline_eval_payload(window_end="2026-02-14", results=research_results),
     )
+    research_plan_root = tmp_path / "runtime_data" / "research_plans"
+    _write_valid_research_fair25d_plan_root(
+        root=research_plan_root,
+        traders=["stable", "trend", "opportunistic", "explorer"],
+    )
     replay_last_path = (
         tmp_path
         / "runtime_data"
@@ -580,6 +608,7 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
         {
             "status": "ok",
             "results": {
+                "effective_plan_root": str(research_plan_root.as_posix()),
                 "backfill": {
                     "rolling_research_account": {
                         "status": "ok",
@@ -656,6 +685,52 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
     assert persisted["mode"] == "offline_eval_applied"
     assert persisted["meta"]["evidence_source"] == "research_current_incumbents_fair25d"
     assert persisted["meta"]["source_meta"]["offline_eval_report_path"] == str(research_offline_path.as_posix())
+
+
+def test_research_fair25d_plan_contract_rejects_invalid_canonical_plan(tmp_path: Path) -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        validate_research_fair25d_plan_contracts,
+    )
+
+    plan_root = tmp_path / "plans"
+    traders = ["stable", "trend", "opportunistic", "explorer"]
+    _write_valid_research_fair25d_plan_root(root=plan_root, traders=traders, invalid_plan=True)
+
+    result = validate_research_fair25d_plan_contracts(
+        plan_root=plan_root,
+        trader_types=traders,
+        horizon=25,
+        window_end="2026-02-14",
+    )
+
+    assert result["status"] == "rejected"
+    assert result["reason"] == "research_plan_contract_invalid"
+    assert result["expected_plan_count"] == 100
+    assert result["invalid_plan_count"] == 1
+
+
+def test_research_fair25d_plan_contract_accepts_historical_minimal_signal(tmp_path: Path) -> None:
+    from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+        validate_research_fair25d_plan_contracts,
+    )
+
+    plan_root = tmp_path / "plans"
+    traders = ["stable", "trend", "opportunistic", "explorer"]
+    _write_valid_research_fair25d_plan_root(root=plan_root, traders=traders)
+    plan_path = plan_root / "2026-01-01" / "trading_plan_stable.json"
+    payload = _require_mapping(json.loads(plan_path.read_text(encoding="utf-8")))
+    payload["signals"] = [{"symbol": "000001.SZ", "target_position": 0.2}]
+    _write_json(plan_path, payload)
+
+    result = validate_research_fair25d_plan_contracts(
+        plan_root=plan_root,
+        trader_types=traders,
+        horizon=25,
+        window_end="2026-02-14",
+    )
+
+    assert result["status"] == "ok"
+    assert result["validated_plan_count"] == 100
 
 
 def test_fair25d_research_fallback_rejects_static_seed_replay(

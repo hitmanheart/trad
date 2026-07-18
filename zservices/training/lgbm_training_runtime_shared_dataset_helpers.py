@@ -368,7 +368,10 @@ def _build_shared_dataset_cache_group_payload(
         "feature_warmup_trading_days": _int_or_zero(
             getattr(first_cfg, "feature_warmup_trading_days", 0)
         ),
-        "cache_schema_version": "paired_control_shared_dataset_build_v3",
+        # v4 adds the formal stable 12d raw-posterior diagnostic. It must not
+        # reuse older cached parts which only retained 5/10/20/60d outcomes.
+        "cache_schema_version": "paired_control_shared_dataset_build_v4",
+        "raw_posterior_horizons": [5, 10, 12, 20, 60],
     }
     exact_ranges = {
         split: {

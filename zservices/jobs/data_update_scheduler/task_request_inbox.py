@@ -74,6 +74,7 @@ _ALLOWED_REQUEST_TYPES: set[str] = {
     "weekly_lgbm_training_workflow",
     "trader_plan_export",
     "trading_plan_offline_eval",
+    "trading_plan_fair25d_baseline_refresh",
     "trade_gate_offline_compare",
     "team_gate_long_window_compare",
     "position_sizing_mode_offline_compare",
@@ -1110,6 +1111,25 @@ def process_task_request_inbox(
                         DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
                         priority=TaskPriority.LOW,
                         metadata=md3,
+                    )
+                )
+
+            elif rtype == "trading_plan_fair25d_baseline_refresh":
+                md_fair25d: JsonDict = {
+                    "schedule_job_id": "trading_plan_fair25d_baseline_refresh",
+                    "horizons": [25],
+                    "max_stale_trading_days": 3,
+                    "research_initial_cash": 200000.0,
+                    "runtime_channel_prefix": "research_current_incumbents_fair25d",
+                    "task_timeout_seconds": 7200,
+                    "request_id": rid,
+                    "request_source": str(norm.get("source") or ""),
+                }
+                created_task_ids.append(
+                    scheduler.create_task(
+                        DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+                        priority=TaskPriority.NORMAL,
+                        metadata=md_fair25d,
                     )
                 )
 

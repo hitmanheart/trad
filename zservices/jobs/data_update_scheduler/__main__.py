@@ -23,6 +23,7 @@ from zinfra.utils.atomic_file_writer import AtomicFileWriter
 from zservices.governance.alerting.alert_ssot import purge_alerts_older_than, write_alert_fact
 
 from . import DataUpdateSchedulerConfig
+from .defaults import resolve_history_dir
 from .scheduler import DataUpdateScheduler
 
 configure_logging()
@@ -132,12 +133,54 @@ def _purge_workspace_artifacts(*, retention_days: int) -> None:
         logger.info("workspace artifacts purged: removed=%d retention_days=%d", removed, retention_days)
 
 
+def _recover_interrupted_task_histories(*, history_dir: Path, recovered_at_utc: str) -> int:
+    """Close formal task records whose in-memory workers died with the prior scheduler."""
+    if not history_dir.is_dir():
+        return 0
+    recovered = 0
+    for path in history_dir.glob("*.json"):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict) or str(payload.get("status") or "") != "running":
+                continue
+            metadata = payload.get("metadata")
+            metadata_dict = dict(metadata) if isinstance(metadata, dict) else {}
+            if str(metadata_dict.get("execution_lane") or "").strip() == "research_iofast":
+                # This task is owned by the independent scheduler_iofast runner.
+                continue
+            metadata_dict["scheduler_restart_recovery"] = {
+                "status": "interrupted",
+                "recovered_at_utc": str(recovered_at_utc),
+            }
+            payload["metadata"] = metadata_dict
+            payload["status"] = "failed"
+            payload["completed_at"] = str(recovered_at_utc)
+            payload["error_message"] = "scheduler_interrupted_before_task_completion"
+            AtomicFileWriter.write_text(
+                path,
+                json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                backup=False,
+            )
+            recovered += 1
+        except SCHEDULER_WORKSPACE_PURGE_EXCEPTIONS:
+            continue
+    return recovered
+
+
 def main() -> int:
     from bootstrap_app_services import build_data_update_scheduler
 
+    config = DataUpdateSchedulerConfig()
+    recovered = _recover_interrupted_task_histories(
+        history_dir=Path(resolve_history_dir(history_dir=config.history_dir)),
+        recovered_at_utc=_iso_utc_now(),
+    )
+    if recovered:
+        logger.warning("scheduler restart recovered interrupted task histories: count=%d", recovered)
     scheduler = cast(
         DataUpdateScheduler,
-        build_data_update_scheduler(config=DataUpdateSchedulerConfig()),
+        build_data_update_scheduler(config=config),
     )
     scheduler.initialize()
 

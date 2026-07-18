@@ -17,6 +17,12 @@ import pytest
 from share.types import ValidationIssue, ValidationReport, ValidationSeverity
 
 
+def test_raw_selector_diagnostics_include_formal_stable_12d_horizon() -> None:
+    import zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+
+    assert 12 in dataset_service._R1_FUTURE_RETURN_HORIZONS  # noqa: SLF001
+
+
 def test_feature_matrix_pandera_alert_is_readonly_warning(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,

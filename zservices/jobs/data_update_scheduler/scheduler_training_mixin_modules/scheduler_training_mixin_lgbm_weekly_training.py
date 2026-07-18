@@ -306,6 +306,11 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                     "status": "blocked_before_deployment_training",
                 }
                 task.error_message = str(prequential_oos_evidence.get("reason") or "prequential_oos_evidence_not_passed")
+                task.max_retries = 0
+                task.metadata["retry_policy"] = {
+                    "status": "disabled",
+                    "reason": "prequential_oos_evidence_not_passed",
+                }
                 logger.error("[%s] LGBM 周训未通过预序 OOS: %s", trace_id, task.error_message)
                 return False
         result = _train_lgbm_ranker_models_from_ssot_daily_snapshots(

@@ -75,6 +75,36 @@ class SchedulerWorkflowFactory:
             return
         self._host._queue_task(task)  # noqa: SLF001 - compatibility with existing workflow factory fakes
 
+    def _active_lgbm_weekly_workflow_id(self) -> str | None:
+        """Return the existing weekly LGBM workflow that owns the formal lane."""
+        task_candidates: list[object] = []
+        for attr_name in ("running_tasks", "pending_workflow_tasks"):
+            tasks = getattr(self._host, attr_name, None)
+            if isinstance(tasks, dict):
+                task_candidates.extend(tasks.values())
+
+        task_queues = getattr(self._host, "task_queues", None)
+        if isinstance(task_queues, dict):
+            for queue in task_queues.values():
+                if isinstance(queue, list):
+                    task_candidates.extend(queue)
+
+        for task in task_candidates:
+            if not isinstance(task, DataUpdateTask):
+                continue
+            if task.task_type not in {
+                DataUpdateTaskType.STOCK_BEHAVIOR_WEEKLY_PREPARE,
+                DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+            }:
+                continue
+            metadata = task.metadata if isinstance(task.metadata, dict) else {}
+            if str(metadata.get("schedule_job_id") or "") != "stock_selection_lgbm_weekly_workflow":
+                continue
+            workflow_id = str(metadata.get("workflow_id") or "").strip()
+            if workflow_id:
+                return workflow_id
+        return None
+
     def create_daily_workflow(
         self,
         *,
@@ -466,6 +496,14 @@ class SchedulerWorkflowFactory:
             pending[task_sector_env.task_id] = task_sector_env
 
     def create_weekly_lgbm_training_workflow(self, *, workflow_id: str | None = None) -> str:
+        active_workflow_id = self._active_lgbm_weekly_workflow_id()
+        if active_workflow_id:
+            logger.warning(
+                "已有未终结的周度 LGBM 工作流，跳过重复创建: workflow_id=%s",
+                active_workflow_id,
+            )
+            return active_workflow_id
+
         logger.info("=" * 60)
         logger.info("创建周度 LGBM 训练工作流")
         logger.info("=" * 60)
@@ -527,10 +565,9 @@ class SchedulerWorkflowFactory:
         with self._host.lock:
             pending[task_lgbm_training.task_id] = task_lgbm_training
 
-        logger.info("周度环境训练工作流已创建: %s", workflow_id)
-        logger.info("  - 任务1: MarketEnv训练（起点）")
-        logger.info("  - 任务2: SectorEnv训练 [依赖: MarketEnv训练]")
-        logger.info("  - 任务3: 训练计划执行器 [依赖: SectorEnv训练]")
+        logger.info("周度 LGBM 训练工作流已创建: %s", workflow_id)
+        logger.info("  - 任务1: 周训前股性补缺（起点）")
+        logger.info("  - 任务2: 正式 LGBM 周训 [依赖: 周训前股性补缺]")
         return workflow_id
 
     def trigger_dependent_tasks(self, completed_task: DataUpdateTask) -> None:

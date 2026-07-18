@@ -104,6 +104,11 @@ def _int_or_default(value: object, default: int = 0) -> int:
         return int(default)
 
 
+def _task_was_timed_out(task: DataUpdateTask) -> bool:
+    timeout = _dict_or_empty(_dict_or_empty(task.metadata).get("scheduler_timeout"))
+    return bool(timeout.get("timed_out"))
+
+
 def _float_or_default(value: object, default: float = 0.0) -> float:
     try:
         if value is None:
@@ -310,7 +315,12 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
     try:
         from pathlib import Path
 
+        from zservices.trading.trading_plan_generation_service_modules.trading_plan_generation_service_arbitration_weights import (
+            validate_research_fair25d_plan_contracts,
+        )
+
         runtime_root = Path("runtime_data")
+        first_rejection: JsonDict | None = None
         candidates: list[Path] = []
         for pattern in (
             "production_aligned_replay_runtime__research_current_incumbents_fair25d_*_200kacct.json",
@@ -347,6 +357,9 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
             if str(replay_payload.get("status") or "").strip().lower() not in {"ok", "success"}:
                 continue
             replay_results = _dict_or_empty(replay_payload.get("results"))
+            effective_plan_root = str(replay_results.get("effective_plan_root") or "").strip()
+            if not effective_plan_root:
+                continue
             rolling_account = _dict_or_empty(_dict_or_empty(replay_results.get("backfill")).get("rolling_research_account"))
             if (
                 str(rolling_account.get("status") or "").strip().lower() != "ok"
@@ -369,6 +382,22 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                 offline_payload = _try_read_json_dict(history_path)
                 if not _research_fair25d_payload_has_effective_evidence(offline_payload):
                     continue
+                plan_contract = validate_research_fair25d_plan_contracts(
+                    plan_root=Path(effective_plan_root),
+                    trader_types=list(_FORMAL_TEAM_TRADER_TYPES),
+                    horizon=25,
+                    window_end=str(item.get("window_end") or offline_payload.get("window_end") or ""),
+                )
+                if str(plan_contract.get("status") or "") != "ok":
+                    if first_rejection is None:
+                        first_rejection = {
+                            "status": "rejected",
+                            "reason": str(plan_contract.get("reason") or "research_plan_contract_invalid"),
+                            "runtime_path": str(runtime_path).replace("\\", "/"),
+                            "offline_eval_report_path": str(Path(history_path)).replace("\\", "/"),
+                            "plan_contract": dict(plan_contract),
+                        }
+                    continue
                 return {
                     "status": "ok",
                     "window_end": str(item.get("window_end") or offline_payload.get("window_end") or ""),
@@ -379,10 +408,11 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
                         rolling_account.get("account_snapshot_root") or request.get("account_snapshot_root") or ""
                     ),
                     "replay_mode": "formal_current_order_based_v1",
+                    "plan_contract": dict(plan_contract),
                 }
     except TRADING_PLAN_OFFLINE_EVAL_EXCEPTIONS:
         return {}
-    return {}
+    return first_rejection or {}
 
 
 def _build_fair25d_generate_plan_payload(
@@ -438,15 +468,19 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
             start_day.isoformat(),
             upper_day.isoformat(),
         )
-        if len(trading_days) < 25:
+        # latest_only evaluates the latest fully executable plan day, one day
+        # before the replay request end. Generate one extra plan day so the
+        # mature fair25d window still has 25 canonical plan artifacts.
+        required_generation_days = 26
+        if len(trading_days) < required_generation_days:
             return {
                 "should_generate": False,
-                "reason": "trading_calendar_insufficient_for_25d",
+                "reason": "trading_calendar_insufficient_for_fair25d_generation",
                 "trading_days_count": int(len(trading_days)),
                 "facts_only": True,
             }
         latest_completed_day = str(trading_days[-1])
-        selected_days = list(trading_days[-25:])
+        selected_days = list(trading_days[-required_generation_days:])
         max_stale = _int_or_default(task.metadata.get("max_stale_trading_days"), 3)
 
         production_payload = _try_read_json_dict(OUT_LAST)
@@ -473,13 +507,14 @@ def _build_fair25d_baseline_refresh_plan(*, task: DataUpdateTask) -> JsonDict:
             }
 
         research = _find_latest_research_current_incumbents_fair25d()
+        research_usable = str(research.get("status") or "") == "ok"
         research_window_end = str(research.get("window_end") or "")
         research_lag = _evidence_window_lag_trading_days(
             trading_days=trading_days,
             latest_completed_day=latest_completed_day,
             window_end=research_window_end,
         )
-        if research and research_lag is not None and research_lag <= max_stale:
+        if research_usable and research_lag is not None and research_lag <= max_stale:
             return {
                 "should_generate": False,
                 "reason": "research_current_incumbents_fair25d_current_enough",
@@ -594,6 +629,14 @@ def _execute_trading_plan_fair25d_baseline_refresh(
             }
         )
         if replay_succeeded:
+            if _task_was_timed_out(task):
+                out["arbitration_weights_refresh"] = {
+                    "generated": False,
+                    "reason": "scheduler_timeout_before_downstream_refresh",
+                    "facts_only": True,
+                }
+                task.metadata["trading_plan_fair25d_baseline_refresh"] = dict(out)
+                return out
             _refresh_arbitration_weights_after_offline_eval(
                 task=task,
                 report=_try_read_json_dict(OUT_LAST),

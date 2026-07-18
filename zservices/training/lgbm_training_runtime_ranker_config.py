@@ -1477,6 +1477,23 @@ def _compute_lgbm_ranker_post_fit_diagnostics(
         )
     except model_diagnostic_exceptions:
         future_return_diagnostics = {}
+    try:
+        test_group_sizes = list(group_sizes.get("test") or [])
+        test_parts_x = list(effective_parts_X.get("test") or [])
+        if test_group_sizes and test_parts_x:
+            x_test = np.vstack(test_parts_x).astype(float, copy=False)
+            test_scores = np.asarray(model.predict(x_test), dtype=float)
+            future_return_diagnostics["test"] = compute_future_return_diagnostics_fn(
+                scores=test_scores,
+                group_sizes=test_group_sizes,
+                future_return_parts=_array_list_parts_or_none(future_return_parts.get("test")),
+                group_as_of_dates=list((group_as_of_dates or {}).get("test") or []),
+                runtime_dir=runtime_dir,
+            )
+    except model_diagnostic_exceptions:
+        # Keep validation evidence intact. Prequential OOS will explicitly report
+        # a missing test metric instead of treating it as a return regression.
+        pass
 
     score_parts: JsonDict = {}
     quality_payload: JsonDict = {

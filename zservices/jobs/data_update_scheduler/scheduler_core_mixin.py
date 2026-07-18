@@ -833,6 +833,10 @@ class DataUpdateSchedulerCoreMixin:
                     "max_stale_trading_days": 3,
                     "research_initial_cash": 200000.0,
                     "runtime_channel_prefix": "research_current_incumbents_fair25d",
+                    # Full 25d formal-current replay is a heavy research rebuild.
+                    # The global 30-minute timeout marks it failed without cancelling
+                    # the worker, so leave enough room for normal I/O contention.
+                    "task_timeout_seconds": 7200,
                 },
             )
         elif job_id == "weekly_governance_review":

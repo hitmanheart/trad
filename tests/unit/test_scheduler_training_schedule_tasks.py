@@ -22,6 +22,8 @@ class _Scheduler(DataUpdateSchedulerCoreMixin):
         self.created: list[dict[str, object]] = []
         self.queued: list[DataUpdateTask] = []
         self.pending_workflow_tasks: dict[str, DataUpdateTask] = {}
+        self.running_tasks: dict[str, DataUpdateTask] = {}
+        self.task_queues: dict[TaskPriority, list[DataUpdateTask]] = {}
         self.lock = threading.Lock()
         self.config = DataUpdateSchedulerConfig(schedule_config={})
 
@@ -296,6 +298,26 @@ def test_create_weekly_lgbm_training_workflow_is_serialized() -> None:
     assert str(lgbm_task.metadata.get("training_chain_source") or "") == "stock_selection_lgbm_weekly_workflow"
     assert lgbm_task.metadata.get("estimated_duration_minutes") == 1440
     assert lgbm_task.metadata.get("task_timeout_seconds") == 86400
+
+
+def test_create_weekly_lgbm_training_workflow_reuses_active_workflow() -> None:
+    scheduler = _Scheduler()
+    active = DataUpdateTask(
+        task_id="existing_lgbm_training",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "workflow_id": "weekly_lgbm_training_manual_existing",
+            "schedule_job_id": "stock_selection_lgbm_weekly_workflow",
+        },
+    )
+    scheduler.running_tasks[active.task_id] = active
+
+    workflow_id = scheduler._create_weekly_lgbm_training_workflow()
+
+    assert workflow_id == "weekly_lgbm_training_manual_existing"
+    assert scheduler.queued == []
+    assert scheduler.pending_workflow_tasks == {}
 
 
 def test_create_scheduled_task_periodic_scratch_challenger_enqueues_unified_runner(monkeypatch) -> None:

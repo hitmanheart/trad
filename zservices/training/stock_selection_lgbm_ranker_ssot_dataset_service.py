@@ -87,7 +87,9 @@ _load_structure_intent_symbol_readout_by_date = _bind_service_export(
     cast(FunctionType, _scan_helpers._load_structure_intent_symbol_readout_by_date)
 )
 
-_R1_FUTURE_RETURN_HORIZONS = (5, 10, 20, 60)
+# Raw selector diagnostics must include every formal trader label horizon. The
+# stable label is 12d, while the quality board keeps its coarser 5/10/20/60d view.
+_R1_FUTURE_RETURN_HORIZONS = (5, 10, 12, 20, 60)
 _DAILY_SNAPSHOT_READ_RETRY_ATTEMPTS = 3
 _DAILY_SNAPSHOT_READ_RETRY_SLEEP_SECONDS = 0.15
 _DAILY_SNAPSHOT_READ_FAILURE_SAMPLE_LIMIT = 12
@@ -1849,6 +1851,7 @@ def build_ssot_ranker_datasets_shared_scan(
     """单次扫描全历史，为多个 trader 同步构建 ranker 数据集。
 
     人话：共享一次最重的数据读取和滚动特征拼装，避免 4 个 trader 各自重扫整段历史。
+    每个 trader 仍可在同一完整特征行上选择自己的列、标签和时间切分。
     """
     reqs = [r for r in list(requests or []) if isinstance(r, SharedTraderDatasetRequest)]
     if not reqs:
@@ -1876,14 +1879,11 @@ def build_ssot_ranker_datasets_shared_scan(
         return {}, preflight_stats
 
     first_cfg = reqs[0].cfg
-    feature_cols_ref = tuple(first_cfg.feature_cols)
     feature_set_version_ref = str(first_cfg.feature_set_version)
     start_ref = str(first_cfg.start_yyyymmdd)
     end_ref = str(first_cfg.end_yyyymmdd)
     for req in reqs[1:]:
         cfg = req.cfg
-        if tuple(cfg.feature_cols) != feature_cols_ref:
-            raise ValueError("shared_scan_requires_same_feature_cols")
         if str(cfg.feature_set_version) != feature_set_version_ref:
             raise ValueError("shared_scan_requires_same_feature_set_version")
         if str(cfg.start_yyyymmdd) != start_ref or str(cfg.end_yyyymmdd) != end_ref:

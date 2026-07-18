@@ -710,6 +710,15 @@ def _apply_exact_split_date_ranges_to_window(
     return out
 
 
+def _resolve_dataset_embargo_trading_days(
+    *,
+    embargo_days: int,
+    exact_split_date_ranges: Mapping[str, object],
+) -> int:
+    """Avoid purging the already-separated validation week a second time."""
+    return 0 if _normalize_exact_split_date_ranges(exact_split_date_ranges) else max(0, int(embargo_days))
+
+
 def _shift_calendar_months(value: date, months: int) -> date:
     month_index = int(value.year * 12 + value.month - 1 + months)
     year = month_index // 12
@@ -885,6 +894,45 @@ def _prequential_test_metric_by_trader(result: Mapping[str, object]) -> JsonDict
     return metrics
 
 
+def _prequential_missing_test_metric_reasons(
+    result: Mapping[str, object],
+    *,
+    trader_types: Sequence[str],
+) -> JsonDict:
+    """Describe absent raw-selector test metrics without inventing a performance result."""
+    models_by_trader = {
+        str(model.get("trader_type") or "").strip().lower(): model
+        for raw_model in _list_or_empty(result.get("models"))
+        for model in [_dict_or_empty(raw_model)]
+        if str(model.get("trader_type") or "").strip()
+    }
+    missing: JsonDict = {}
+    for raw_trader_type in trader_types:
+        trader_type = str(raw_trader_type).strip().lower()
+        if not trader_type:
+            continue
+        model = _dict_or_empty(models_by_trader.get(trader_type))
+        if not model or not bool(model.get("success")):
+            missing[trader_type] = "model_not_successful"
+            continue
+        diagnostics = _dict_or_empty(model.get("future_return_diagnostics"))
+        test = _dict_or_empty(diagnostics.get("test"))
+        if not test:
+            missing[trader_type] = "missing_test_diagnostics"
+            continue
+        horizon_key = f"{_int_or_default(model.get('horizon_days'), 0)}d"
+        horizon = _dict_or_empty(test.get(horizon_key))
+        if not horizon:
+            missing[trader_type] = "missing_test_horizon_diagnostics"
+            continue
+        if not isinstance(horizon.get("future_return_mean"), (int, float)) or not isinstance(
+            horizon.get("future_excess_return_vs_equal_weight_mean"),
+            (int, float),
+        ):
+            missing[trader_type] = "missing_test_metrics"
+    return missing
+
+
 def build_prequential_weekly_oos_evidence(
     *,
     runtime_dir: Path,
@@ -976,6 +1024,14 @@ def build_prequential_weekly_oos_evidence(
         )
         candidate_metrics = _prequential_test_metric_by_trader(candidate_result)
         incumbent_metrics = _prequential_test_metric_by_trader(incumbent_result)
+        candidate_missing_test_metrics = _prequential_missing_test_metric_reasons(
+            candidate_result,
+            trader_types=requested_traders,
+        )
+        incumbent_missing_test_metrics = _prequential_missing_test_metric_reasons(
+            incumbent_result,
+            trader_types=requested_traders,
+        )
         comparable = all(trader in candidate_metrics and trader in incumbent_metrics for trader in requested_traders)
         fold_rows.append(
             {
@@ -987,6 +1043,8 @@ def build_prequential_weekly_oos_evidence(
                 "incumbent_success": bool(incumbent_result.get("success")),
                 "candidate_by_trader": dict(candidate_metrics),
                 "incumbent_by_trader": dict(incumbent_metrics),
+                "candidate_missing_test_metrics_by_trader": dict(candidate_missing_test_metrics),
+                "incumbent_missing_test_metrics_by_trader": dict(incumbent_missing_test_metrics),
                 "comparable": bool(comparable),
             }
         )
@@ -1007,7 +1065,25 @@ def build_prequential_weekly_oos_evidence(
         bucket = aggregate[trader]
         count = int(bucket["fold_count"])
         if count <= 0:
-            summary[trader] = {"status": "missing"}
+            candidate_reasons = sorted(
+                {
+                    str(_dict_or_empty(row.get("candidate_missing_test_metrics_by_trader")).get(trader) or "")
+                    for row in fold_rows
+                    if str(_dict_or_empty(row.get("candidate_missing_test_metrics_by_trader")).get(trader) or "")
+                }
+            )
+            incumbent_reasons = sorted(
+                {
+                    str(_dict_or_empty(row.get("incumbent_missing_test_metrics_by_trader")).get(trader) or "")
+                    for row in fold_rows
+                    if str(_dict_or_empty(row.get("incumbent_missing_test_metrics_by_trader")).get(trader) or "")
+                }
+            )
+            summary[trader] = {
+                "status": "missing_test_metrics",
+                "candidate_missing_test_metric_reasons": candidate_reasons,
+                "incumbent_missing_test_metric_reasons": incumbent_reasons,
+            }
             continue
         candidate_return = bucket["candidate_return_sum"] / count
         incumbent_return = bucket["incumbent_return_sum"] / count
@@ -1349,7 +1425,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         return _failure_payload(f"paired_control_baseline_incomplete:{','.join(missing_frozen_traders)}")
 
     trader_runtime_specs: dict[str, JsonDict] = {}
-    shared_request_groups: dict[tuple[str, ...], JsonDict] = {}
+    shared_request_groups: dict[tuple[str, str, str, str, int], JsonDict] = {}
     for tt in list(trader_types):
         tt = str(tt or "").lower().strip() or "stable"
         horizon_days = int(TRADER_HORIZON.get(tt, 5))
@@ -1396,7 +1472,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 },
             )
 
-        # Gate TS1: embargo derived from max forward horizon / holding period.
+        # Gate TS1: the prequential fold plan already leaves this gap for exact splits.
         embargo_days = int(entry_delay_days + horizon_days)
 
         # K7 windows (month-based) + test end clamped to local max date.
@@ -1438,7 +1514,10 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             test_date_start=str(_dict_or_empty(normalized_exact_split_ranges.get("test")).get("start") or ""),
             test_date_end=str(_dict_or_empty(normalized_exact_split_ranges.get("test")).get("end") or ""),
             feature_warmup_trading_days=80 if normalized_exact_split_ranges else 0,
-            embargo_trading_days=int(embargo_days),
+            embargo_trading_days=_resolve_dataset_embargo_trading_days(
+                embargo_days=int(embargo_days),
+                exact_split_date_ranges=normalized_exact_split_ranges,
+            ),
             start_yyyymmdd=str(window_cfg["start_yyyymmdd"]),
             end_yyyymmdd=str(window_cfg["end_yyyymmdd"]),
         )
@@ -1454,11 +1533,19 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             "label_spec": dict(label_spec),
             "feature_scope": dict(trader_scope),
         }
-        group_key = tuple(trader_feature_cols)
+        # Feature scopes only select columns from the same point-in-time row.
+        # Group by the shared fact-build boundary so per-trader scopes do not
+        # trigger duplicate historical scans.
+        group_key = (
+            str(cfg.feature_set_version),
+            str(cfg.start_yyyymmdd),
+            str(cfg.end_yyyymmdd),
+            str(cfg.universe_policy_id),
+            int(cfg.feature_warmup_trading_days),
+        )
         group_payload = shared_request_groups.setdefault(
             group_key,
             {
-                "feature_cols": list(trader_feature_cols),
                 "requests": [],
             },
         )

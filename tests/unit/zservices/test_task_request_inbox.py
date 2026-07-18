@@ -201,6 +201,38 @@ def test_task_request_inbox_weekly_lgbm_workflow_uses_scheduler_dag(
     }
 
 
+def test_task_request_inbox_fair25d_baseline_refresh_uses_existing_scheduler_task(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    req = submit_task_request(
+        request_type="trading_plan_fair25d_baseline_refresh",
+        payload={},
+        source="goal-test",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    task_type, priority, metadata = scheduler.created[0]
+    assert task_type == DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL
+    assert priority == TaskPriority.NORMAL
+    assert metadata["schedule_job_id"] == "trading_plan_fair25d_baseline_refresh"
+    assert metadata["horizons"] == [25]
+    assert metadata["research_initial_cash"] == 200000.0
+    assert metadata["task_timeout_seconds"] == 7200
+    assert metadata["request_id"] == str(req["request_id"])
+
+
 def test_task_request_inbox_trader_plan_export_creates_task(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
 

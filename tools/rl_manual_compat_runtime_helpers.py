@@ -3602,6 +3602,15 @@ def _build_trader_report(
 
     registry_before_artifact = _extract_registry_incumbent_artifact_id(registry_before, trader)
     registry_after_artifact = _extract_registry_incumbent_artifact_id(registry_after, trader)
+    registry_updated_by_this_run = bool(
+        registry_after_artifact
+        and registry_after_artifact != registry_before_artifact
+        and registry_after_artifact == str(result.get("artifact_id") or "")
+        and bool(registry_write_gate.get("allowed"))
+    )
+    batch_registry_updated = bool(
+        registry_after_artifact and registry_after_artifact != registry_before_artifact
+    )
     bootstrap_before_artifact = _extract_bootstrap_incumbent_artifact_id(bootstrap_registry_before, trader)
     bootstrap_after_artifact = _extract_bootstrap_incumbent_artifact_id(bootstrap_registry_after, trader)
     quality_gate = _as_dict(metrics.get("quality_gate"))
@@ -3651,7 +3660,11 @@ def _build_trader_report(
         "incumbent_artifact_id_before_run": str(manifest_meta.get("incumbent_artifact_id_before_run") or ""),
         "registry_incumbent_artifact_id_before_run": registry_before_artifact,
         "registry_incumbent_artifact_id_after_run": registry_after_artifact,
-        "registry_updated": bool(registry_after_artifact) and registry_after_artifact != registry_before_artifact,
+        # A repeat batch can promote a later seed. Do not attribute that write to
+        # the primary result merely because it observes the final registry state.
+        "registry_updated": bool(registry_updated_by_this_run),
+        "batch_registry_updated": bool(batch_registry_updated),
+        "batch_registry_update_artifact_id": registry_after_artifact if batch_registry_updated else "",
         "registry_write_gate_allowed": (
             bool(registry_write_gate.get("allowed"))
             if isinstance(registry_write_gate.get("allowed"), bool)

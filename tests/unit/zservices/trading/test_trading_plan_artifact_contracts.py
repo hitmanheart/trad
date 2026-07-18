@@ -90,6 +90,29 @@ def test_batch02_held_signal_contract_rejects_position_breakdown_over_total() ->
     assert "signals_current_symbol_position_invalid:share_breakdown_exceeds_total:0" in issues
 
 
+def test_batch02a_held_add_signal_contract_requires_position_and_budget_facts() -> None:
+    artifact = _artifact(
+        signals=[
+            {
+                "symbol": "000001.SZ",
+                "target_position": 0.2,
+                "owner_trader": "stable",
+                "seat_id": "stable",
+                "seat_action_mode": "held_add",
+                "seat_state_applied": True,
+                "approved_buying_power": 50000.0,
+                "cash_reserve_ratio_hint": 0.2,
+                "current_symbol_position": _valid_current_symbol_position(),
+                "reasoning": "add to an existing position within the seat budget",
+                "local_intended_target_position_before_position_sizing": 0.2,
+                "training_run_id": "run-held-add-1",
+            }
+        ]
+    )
+
+    assert artifact.validate_minimal() == []
+
+
 def test_batch03_rl_mainline_signal_contract_requires_manifest_and_budget_reason() -> None:
     artifact = _artifact(
         signals=[

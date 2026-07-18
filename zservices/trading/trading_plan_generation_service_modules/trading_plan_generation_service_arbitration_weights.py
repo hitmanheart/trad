@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections import Counter
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Protocol, cast
@@ -80,6 +81,135 @@ def _as_yyyymmdd(v: object) -> str:
         return s[:10].replace("-", "")
     except (TypeError, ValueError):
         return ""
+
+
+def _int_or_default(value: object, default: int = 0) -> int:
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
+
+
+def validate_research_fair25d_plan_contracts(
+    *,
+    plan_root: Path,
+    trader_types: list[str],
+    horizon: int,
+    window_end: str,
+) -> JsonDict:
+    """Validate the durable plan facts required to reuse a fair25d research window.
+
+    This is deliberately narrower than ``TradingPlanArtifact.validate_minimal``.
+    A fair25d window is historical evidence, so it must not become unusable merely
+    because a later live-plan/UI contract adds an explanatory field.  Financial
+    evidence, coverage and replay-mode checks remain enforced by the paired
+    replay/offline-eval readers.
+    """
+    required_days = max(1, int(horizon))
+    window_end_ymd = _as_yyyymmdd(window_end)
+    if not plan_root.is_dir():
+        return {"status": "rejected", "reason": "research_plan_root_missing"}
+    try:
+        plan_days = sorted(
+            day.name
+            for day in plan_root.iterdir()
+            if day.is_dir()
+            and len(day.name) == 10
+            and _as_yyyymmdd(day.name)
+            and (not window_end_ymd or _as_yyyymmdd(day.name) <= window_end_ymd)
+        )
+    except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
+        return {"status": "rejected", "reason": f"research_plan_contract_read_error:{type(exc).__name__}"}
+    selected_days = plan_days[-required_days:]
+    if len(selected_days) != required_days:
+        return {
+            "status": "rejected",
+            "reason": "research_plan_contract_days_insufficient",
+            "expected_days": int(required_days),
+            "found_days": int(len(selected_days)),
+        }
+
+    issue_counts: Counter[str] = Counter()
+    invalid_plan_count = 0
+    for day in selected_days:
+        for trader_type in trader_types:
+            plan_path = plan_root / day / f"trading_plan_{trader_type}.json"
+            try:
+                payload = json.loads(plan_path.read_text(encoding="utf-8"))
+                issues = _validate_research_fair25d_plan_payload(
+                    payload=payload,
+                    expected_day=day,
+                    expected_trader_type=trader_type,
+                )
+            except ARBITRATION_WEIGHTS_READONLY_EXCEPTIONS as exc:
+                issues = [f"plan_contract_read_error:{type(exc).__name__}"]
+            if issues:
+                invalid_plan_count += 1
+                issue_counts.update(str(issue) for issue in issues)
+    expected_plan_count = int(len(selected_days) * len(trader_types))
+    if invalid_plan_count:
+        return {
+            "status": "rejected",
+            "reason": "research_plan_contract_invalid",
+            "expected_plan_count": expected_plan_count,
+            "invalid_plan_count": int(invalid_plan_count),
+            "issue_counts": dict(issue_counts),
+        }
+    return {
+        "status": "ok",
+        "expected_plan_count": expected_plan_count,
+        "validated_plan_count": expected_plan_count,
+    }
+
+
+def _validate_research_fair25d_plan_payload(
+    *, payload: object, expected_day: str, expected_trader_type: str
+) -> list[str]:
+    """Check only immutable plan identity and replayable order/signal containers."""
+    if not isinstance(payload, Mapping):
+        return ["plan_payload_missing_or_invalid"]
+
+    issues: list[str] = []
+    metadata = payload.get("plan_metadata")
+    if not isinstance(metadata, Mapping):
+        return ["missing_plan_metadata"]
+    if str(metadata.get("as_of_date") or "") != expected_day:
+        issues.append("plan_metadata_as_of_date_mismatch")
+    if str(metadata.get("trader_type") or "") != expected_trader_type:
+        issues.append("plan_metadata_trader_type_mismatch")
+    if not str(metadata.get("generator_id") or "").strip():
+        issues.append("plan_metadata_missing:generator_id")
+
+    trading_plan = payload.get("trading_plan")
+    if not isinstance(trading_plan, Mapping):
+        issues.append("trading_plan_not_dict")
+    else:
+        if "status" not in trading_plan:
+            issues.append("trading_plan_missing:status")
+        if not isinstance(trading_plan.get("orders"), list):
+            issues.append("trading_plan_orders_not_list")
+
+    signals = payload.get("signals")
+    if not isinstance(signals, list):
+        issues.append("signals_not_list")
+    else:
+        for index, signal in enumerate(signals):
+            if not isinstance(signal, Mapping):
+                issues.append(f"signals_row_not_dict:{index}")
+                continue
+            if not str(signal.get("symbol") or "").strip():
+                issues.append(f"signals_missing:symbol:{index}")
+            if "target_position" not in signal:
+                issues.append(f"signals_missing:target_position:{index}")
+    return issues
 
 
 def _load_trader_weights_from_offline_eval(
@@ -283,7 +413,7 @@ def _load_trader_weights_from_offline_eval(
             research_meta = _find_research_current_incumbents_fair25d_report(
                 primary_reason=str(reason or out_diag.get("reason") or "offline_eval_unusable"),
             )
-            if research_meta:
+            if research_meta and str(research_meta.get("status") or "") == "ok":
                 research_cfg = _clone_cfg_with_offline_eval_report_path(
                     cfg=cfg,
                     offline_eval_report_path=str(research_meta["offline_eval_report_path"]),
@@ -315,6 +445,12 @@ def _load_trader_weights_from_offline_eval(
                     "status": "unusable",
                     "reason": str((research_diag or {}).get("reason") or ""),
                     "mode": str((research_diag or {}).get("mode") or ""),
+                    "source_meta": dict(research_meta),
+                }
+            elif research_meta:
+                out_diag["research_fair25d_fallback_attempt"] = {
+                    "status": "unusable",
+                    "reason": str(research_meta.get("reason") or "research_current_incumbents_fair25d_unusable"),
                     "source_meta": dict(research_meta),
                 }
             else:
@@ -398,6 +534,7 @@ def _load_trader_weights_from_offline_eval(
                 continue
 
         as_of_ymd_local = _as_yyyymmdd(as_of_date)
+        first_rejection: JsonDict | None = None
         for runtime_path in candidates:
             runtime_payload = _safe_read_json_dict(runtime_path)
             if not isinstance(runtime_payload, dict) or not runtime_payload:
@@ -430,10 +567,13 @@ def _load_trader_weights_from_offline_eval(
             required_execution_days = max(0, int(preferred_h) - 1)
             if (
                 str(rolling_account.get("status") or "").strip().lower() != "ok"
-                or int(rolling_account.get("execution_day_count") or 0) < required_execution_days
+                or _int_or_default(rolling_account.get("execution_day_count")) < required_execution_days
             ):
                 continue
             offline_replay = _dict_or_empty(results.get("offline_eval_replay"))
+            effective_plan_root = str(results.get("effective_plan_root") or "").strip()
+            if not effective_plan_root:
+                continue
             items = offline_replay.get("items")
             if not isinstance(items, list):
                 continue
@@ -464,6 +604,22 @@ def _load_trader_weights_from_offline_eval(
                     for trader in trader_types
                 ):
                     continue
+                plan_contract = validate_research_fair25d_plan_contracts(
+                    plan_root=Path(effective_plan_root),
+                    trader_types=list(trader_types),
+                    horizon=int(preferred_h),
+                    window_end=str(window_end),
+                )
+                if str(plan_contract.get("status") or "") != "ok":
+                    if first_rejection is None:
+                        first_rejection = {
+                            "status": "rejected",
+                            "reason": str(plan_contract.get("reason") or "research_plan_contract_invalid"),
+                            "runtime_path": str(runtime_path.as_posix()),
+                            "offline_eval_report_path": str(Path(history_path).as_posix()),
+                            "plan_contract": dict(plan_contract),
+                        }
+                    continue
                 return {
                     "status": "ok",
                     "primary_reason": str(primary_reason or ""),
@@ -473,11 +629,12 @@ def _load_trader_weights_from_offline_eval(
                     "window_end": str(window_end),
                     "alignment_mode": str(alignment_mode),
                     "account_snapshot_root": str(rolling_account.get("account_snapshot_root") or account_root),
-                    "rolling_execution_day_count": int(rolling_account.get("execution_day_count") or 0),
+                    "rolling_execution_day_count": _int_or_default(rolling_account.get("execution_day_count")),
                     "replay_mode": "formal_current_order_based_v1",
+                    "plan_contract": dict(plan_contract),
                     "account_hint": "200kacct" if "200000" in account_root or "200kacct" in runtime_path.name else "",
                 }
-        return None
+        return first_rejection
 
     def _persist_current_window_blocked_equal_weights(reason: str) -> None:
         n = int(len(trader_types))

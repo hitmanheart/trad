@@ -173,7 +173,7 @@ def test_phaseC_signal_contract_rejects_missing_or_invalid_seat_action_mode() ->
                     "owner_trader": "explorer",
                     "seat_id": "explorer",
                     "seat_state_applied": True,
-                    "seat_action_mode": "held_add",
+                    "seat_action_mode": "unsupported_mode",
                 },
             ],
         }
@@ -181,7 +181,7 @@ def test_phaseC_signal_contract_rejects_missing_or_invalid_seat_action_mode() ->
 
     issues = artifact.validate_minimal()
     assert "signals_missing:seat_action_mode:0" in issues
-    assert "signals_invalid:seat_action_mode:1:held_add" in issues
+    assert "signals_invalid:seat_action_mode:1:unsupported_mode" in issues
 
 
 def test_phaseC_signal_contract_rejects_missing_formal_seat_mode_payload_fields() -> None:

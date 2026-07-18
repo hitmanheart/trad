@@ -256,6 +256,51 @@ def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_pat
     assert auto_meta.get("reason") == "partial_trader_scope"
 
 
+def test_execute_lgbm_weekly_training_disables_retry_when_prequential_oos_fails(
+    tmp_path, monkeypatch
+) -> None:
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    for ymd in ("20260324", "20260325"):
+        (daily_dir / f"{ymd}_stock_daily.csv").write_text(
+            "symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8"
+        )
+    monkeypatch.setattr(
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training.get_path_manager",
+        lambda: _PathManagerStub(tmp_path),
+    )
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(),
+    )
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
+        lambda **kwargs: {
+            "status": "failed",
+            "reason": "insufficient_groups_for_split",
+        },
+    )
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
+        lambda **kwargs: pytest.fail("deployment training must not run after OOS failure"),
+    )
+
+    task = DataUpdateTask(
+        task_id="task-oos-failed",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        max_retries=3,
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-oos-failed") is False
+    assert task.error_message == "insufficient_groups_for_split"
+    assert task.max_retries == 0
+    assert task.metadata["retry_policy"] == {
+        "status": "disabled",
+        "reason": "prequential_oos_evidence_not_passed",
+    }
+
+
 def test_execute_lgbm_weekly_training_runs_supervised_style_fit_shadow_hook(tmp_path, monkeypatch) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)
