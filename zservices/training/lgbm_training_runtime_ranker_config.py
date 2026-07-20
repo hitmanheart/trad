@@ -1069,6 +1069,7 @@ def _build_lgbm_training_parameter_snapshot(
     train_window_months: int,
     val_window_months: int,
     test_window_months: int,
+    feature_warmup_trading_days: int,
     sample_time_decay_enabled: bool,
     sample_time_decay_half_life_days: int,
     sample_time_decay_weight_min: float,
@@ -1103,6 +1104,7 @@ def _build_lgbm_training_parameter_snapshot(
         "train_window_months": int(train_window_months),
         "val_window_months": int(val_window_months),
         "test_window_months": int(test_window_months),
+        "feature_warmup_trading_days": int(feature_warmup_trading_days),
         "sample_time_decay_enabled": bool(sample_time_decay_enabled),
         "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
         "sample_time_decay_weight_min": float(sample_time_decay_weight_min),
@@ -1137,6 +1139,7 @@ def _run_lgbm_stock_behavior_preflight_if_needed(
     trader_runtime_specs: Mapping[str, Mapping[str, object]],
     stock_behavior_feature_columns: list[str] | tuple[str, ...],
     ensure_stock_behavior_range_ready: _EnsureStockBehaviorRangeReady,
+    allow_refresh: bool,
 ) -> JsonDict:
     stock_behavior_feature_set = set(stock_behavior_feature_columns)
     feature_scope_details = _mapping_or_empty(feature_scope_tracking.get("feature_scope_details_by_trader"))
@@ -1171,9 +1174,10 @@ def _run_lgbm_stock_behavior_preflight_if_needed(
     stock_behavior_preflight = ensure_stock_behavior_range_ready(
         start_date=str(range_start),
         end_date=str(range_end),
-        allow_refresh=True,
+        allow_refresh=bool(allow_refresh),
         refresh_reason="lgbm_training_preflight",
     )
+    stock_behavior_preflight["allow_refresh"] = bool(allow_refresh)
     _emit_lgbm_ranker_progress(
         {
             "job_id": str(job_id),

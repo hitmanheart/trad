@@ -154,7 +154,8 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
             "models": [
                 {"trader_type": "stable", "success": True},
                 {"trader_type": "trend", "success": True},
-                {"trader_type": "opportunistic", "success": False},
+                {"trader_type": "opportunistic", "success": True},
+                {"trader_type": "explorer", "success": True},
             ],
         }
 
@@ -199,13 +200,13 @@ def test_execute_lgbm_weekly_training_uses_latest_trade_date_as_as_of(tmp_path, 
     auto_promotion_decision = _require_json_dict(auto_promotion.get("decision"))
     assert meta["as_of_date"] == "2026-03-25"
     assert meta["requested_as_of_date"] == "2026-03-26"
-    assert meta["success_trader_count"] == 2
-    assert meta["trader_count"] == 3
+    assert meta["success_trader_count"] == 4
+    assert meta["trader_count"] == 4
     assert meta["version_id"] == "lgbm_ranker__2026-03-25__job123"
     assert meta["style_fit_source_mode"] == "supervised"
     assert meta["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-25__job123"
     assert meta["style_fit_shadow_status"] == "supervised_shadow_pending_refresh"
-    assert style_fit_shadow_maintenance.get("status") == "supervised_shadow_pending_refresh_wait_daily_stock_selection"
+    assert style_fit_shadow_maintenance.get("status") == "supervised_shadow_manifest_update_failed"
     assert auto_promotion_decision.get("auto_adopted") is True
     assert auto_promotion_captured["manifest_path"] == "runtime_data/stock_selection_lgbm_ranker/demo.json"
 
@@ -254,6 +255,181 @@ def test_execute_lgbm_weekly_training_partial_scope_skips_auto_promotion(tmp_pat
     auto_meta = _require_json_dict(weekly_training.get("auto_promotion"))
     assert auto_meta.get("status") == "skipped"
     assert auto_meta.get("reason") == "partial_trader_scope"
+
+
+def test_execute_lgbm_weekly_training_partial_oos_trains_and_promotes_only_eligible_traders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    for ymd in ("20260324", "20260325"):
+        (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8")
+    module_path = (
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_lgbm_weekly_training"
+    )
+    monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(),
+    )
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
+        lambda **kwargs: {
+            "status": "partial_passed",
+            "evidence_id": "preq_partial",
+            "fold_count": 4,
+            "promotion_eligible_traders": ["stable", "explorer"],
+        },
+    )
+    captured_train: dict[str, object] = {}
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        captured_train.update(kwargs)
+        return {
+            "success": True,
+            "version_id": "lgbm_ranker__2026-03-25__partial",
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/partial.json",
+            "models": [
+                {"trader_type": "stable", "success": True},
+                {"trader_type": "explorer", "success": True},
+            ],
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
+        _fake_train,
+    )
+    captured_promotion: dict[str, object] = {}
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_auto_promotion_service.auto_promote_stock_selector_manifest",
+        lambda **kwargs: captured_promotion.update(kwargs) or {"status": "success", "decision": {"auto_adopted": True}},
+    )
+
+    task = DataUpdateTask(
+        task_id="task-partial-oos",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-partial-oos") is True
+    assert captured_train["trader_types"] == ["explorer", "stable"]
+    assert captured_promotion["target_trader_types"] == ["explorer", "stable"]
+
+
+def test_execute_lgbm_weekly_training_promotes_only_final_successful_traders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    for ymd in ("20260324", "20260325"):
+        (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8")
+    module_path = (
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_lgbm_weekly_training"
+    )
+    monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_config_registry.get_stock_selector_config_registry",
+        lambda **kwargs: _RegistryStub(),
+    )
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        return {
+            "success": True,
+            "version_id": "lgbm_ranker__2026-03-25__partial-final",
+            "manifest_path": "runtime_data/stock_selection_lgbm_ranker/partial-final.json",
+            "models": [
+                {"trader_type": "stable", "success": False, "error": "insufficient_groups_for_split"},
+                {"trader_type": "trend", "success": False, "error": "insufficient_groups_for_split"},
+                {"trader_type": "opportunistic", "success": True, "model_path": "/models/opportunistic.pkl"},
+                {"trader_type": "explorer", "success": True, "model_path": "/models/explorer.pkl"},
+            ],
+        }
+
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
+        _fake_train,
+    )
+    captured_promotion: dict[str, object] = {}
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_auto_promotion_service.auto_promote_stock_selector_manifest",
+        lambda **kwargs: captured_promotion.update(kwargs) or {"status": "success", "decision": {"auto_adopted": True}},
+    )
+
+    task = DataUpdateTask(
+        task_id="task-partial-final",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-partial-final") is True
+    assert captured_promotion["target_trader_types"] == ["explorer", "opportunistic"]
+    train_meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    assert train_meta["successful_deployment_traders"] == ["explorer", "opportunistic"]
+    assert train_meta["failed_deployment_traders"] == ["stable", "trend"]
+
+
+def test_execute_lgbm_weekly_training_retry_reuses_completed_manifest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+    daily_dir.mkdir(parents=True, exist_ok=True)
+    for ymd in ("20260324", "20260325"):
+        (daily_dir / f"{ymd}_stock_daily.csv").write_text("symbol,trade_date\n000001.SZ,20260325\n", encoding="utf-8")
+    manifest_path = tmp_path / "runtime_data" / "stock_selection_lgbm_ranker" / "retry.json"
+    manifest_path.parent.mkdir(parents=True, exist_ok=True)
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "job_id": "weekly_lgbm__task-retry__completed",
+                "version_id": "lgbm_ranker__2026-03-25__retry",
+                "training_parameter_snapshot": {"feature_warmup_trading_days": 80},
+                "models": [
+                    {"trader_type": "stable", "success": True, "model_path": "/models/stable.pkl"},
+                    {"trader_type": "trend", "success": True, "model_path": "/models/trend.pkl"},
+                    {"trader_type": "opportunistic", "success": True, "model_path": "/models/opportunistic.pkl"},
+                    {"trader_type": "explorer", "success": True, "model_path": "/models/explorer.pkl"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    module_path = (
+        "zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules."
+        "scheduler_training_mixin_lgbm_weekly_training"
+    )
+    monkeypatch.setattr(f"{module_path}.get_path_manager", lambda: _PathManagerStub(tmp_path))
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime.build_prequential_weekly_oos_evidence",
+        lambda **kwargs: pytest.fail("retry must not rerun prequential OOS"),
+    )
+    monkeypatch.setattr(
+        "zservices.training.lgbm_training_runtime._train_lgbm_ranker_models_from_ssot_daily_snapshots",
+        lambda **kwargs: pytest.fail("retry must not rerun deployment training"),
+    )
+    captured_promotion: dict[str, object] = {}
+    monkeypatch.setattr(
+        "zservices.trading.stock_selector_auto_promotion_service.auto_promote_stock_selector_manifest",
+        lambda **kwargs: captured_promotion.update(kwargs) or {"status": "success", "decision": {"auto_adopted": True}},
+    )
+    task = DataUpdateTask(
+        task_id="task-retry",
+        task_type=DataUpdateTaskType.LGBM_WEEKLY_TRAINING,
+        priority=TaskPriority.NORMAL,
+        metadata={
+            "lgbm_weekly_training": {
+                "job_id": "weekly_lgbm__task-retry__completed",
+                "manifest_path": str(manifest_path),
+                "prequential_oos_evidence": {"status": "passed", "fold_count": 4},
+            }
+        },
+    )
+
+    assert _Host()._execute_lgbm_weekly_training(task, "trace-retry") is True
+    assert captured_promotion["target_trader_types"] == ["explorer", "opportunistic", "stable", "trend"]
+    train_meta = _require_json_dict(task.metadata["lgbm_weekly_training"])
+    assert train_meta["retry_reused_completed_training"] is True
 
 
 def test_execute_lgbm_weekly_training_disables_retry_when_prequential_oos_fails(

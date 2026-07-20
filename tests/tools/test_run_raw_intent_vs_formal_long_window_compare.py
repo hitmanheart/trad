@@ -141,6 +141,12 @@ def _seed_existing_bootstrap_artifacts(
     _write_json(registry_path, registry_payload)
 
 
+def test_prepare_segment_subprocess_bootstraps_standard_composition_root() -> None:
+    assert "from zinfra.di.bootstrap import get_container" in m._PREPARE_SEGMENT_SUBPROCESS_CODE
+    assert "from zinfra.di.service_bootstrap import bootstrap_services" in m._PREPARE_SEGMENT_SUBPROCESS_CODE
+    assert "bootstrap_services(get_container())" in m._PREPARE_SEGMENT_SUBPROCESS_CODE
+
+
 def test_run_raw_intent_vs_formal_long_window_compare_uses_two_round_research_chain(
     tmp_path: Path,
     monkeypatch,

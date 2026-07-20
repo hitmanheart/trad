@@ -623,7 +623,8 @@
 - 历史 `runtime_data/stock_selection_moe_weekly_compare*.json` 若仍存在，只作只读归档，不再作为任何正式入口、门禁或晋级证据。
 - 历史 `runtime_data/moe_training_history.json`、`runtime_data/stock_selection_moe_weekly_compare_last.json`、`runtime_data/stock_selection_moe_weekly_compare_history/`、`runtime_data/stock_selection_moe_shadow_history/` 只保留为旧证据归档；不得删除历史证据，也不得把这些文件重新接回 current 读板。
 - 当前正式口径：
-  - 正式主线已切到 `18m LGBM ranker`
+  - 正式主线为 `LGBM ranker`；周度候选配方使用按 trader 标签成熟日对齐的最近 `6m` 学习窗，并以最近 4 个周度预序 OOS 与当前 registry incumbent 对比后才允许逐席晋级。最终部署模型以完整 6m 成熟样本重训。`18m LGBM` 仅指现任 incumbent 的历史训练配方，不得误读为当前周训默认。
+  - 所有 `6m`、`18m` 与 exact-split 训练额外读取前置 `80` 个交易日计算滚动特征；这些 warmup 日不进入 train / val / test 标签。正式细则以 `docs/architecture/STOCK_SELECTION_TRAINING_GOVERNANCE.md` 和 `docs/architecture/PROJECT_CONTRACTS.md` 为准。
   - 正式训练/正式 selector 的当前版本都以 `runtime_data/stock_selector_registry__global.json::current` 为准，当前已 adopt 最新 4 trader manifest
   - 不再保留 `SL vs LGBM` 自动 compare 脚本、自动调度入口或同名研究服务
 

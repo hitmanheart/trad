@@ -173,6 +173,69 @@ def test_auto_promotion_blocks_without_prequential_oos_evidence(
     assert _require_object(reg.get_current("global"))["version_id"] == "lgbm_ranker__old"
 
 
+def test_auto_promotion_allows_only_prequential_eligible_traders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    import zservices.trading.stock_selector_auto_promotion_service as auto_promotion_service
+    from zservices.trading.stock_selector_auto_promotion_service import auto_promote_stock_selector_manifest
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    runtime_dir = tmp_path / "runtime_data"
+    model_dir = tmp_path / "models"
+    reg = StockSelectorConfigRegistry(base_dir=str(runtime_dir))
+    monkeypatch.setattr(auto_promotion_service, "get_stock_selector_config_registry", lambda **kwargs: reg)
+    reg.set_current(
+        env_tag="global",
+        version_id="lgbm_ranker__old",
+        config={
+            "lgbm_ranker_enabled": True,
+            "lgbm_ranker_model_paths": {
+                "stable": "/models/stable_old.pkl",
+                "trend": "/models/trend_old.pkl",
+                "opportunistic": "/models/opportunistic_old.pkl",
+                "explorer": "/models/explorer_old.pkl",
+            },
+        },
+        metadata={
+            "training_profile_id": "profile_old",
+            "train_window_months": 18,
+            "manifest_path": "runtime_data/old.json",
+            "manifest_as_of_date": "2026-04-13",
+        },
+    )
+    manifest = {
+        "as_of_date": "2026-07-16",
+        "job_id": "partial_oos",
+        "training_profile_id": "profile_6m",
+        "train_window_months": 6,
+        "models": [
+            {"success": True, "trader_type": trader, "model_path": f"/models/{trader}_new.pkl"}
+            for trader in ("stable", "trend", "opportunistic", "explorer")
+        ],
+    }
+    report = auto_promote_stock_selector_manifest(
+        manifest=manifest,
+        manifest_path="runtime_data/new.json",
+        runtime_dir=runtime_dir,
+        model_dir=model_dir,
+        prequential_oos_evidence={
+            "status": "partial_passed",
+            "fold_count": 4,
+            "evidence_id": "preq_partial",
+            "promotion_eligible_traders": ["stable", "explorer"],
+        },
+        target_trader_types=["stable", "explorer"],
+    )
+
+    assert report["status"] == "success"
+    assert _require_object(report["decision"])["auto_adopted"] is True
+    current = _require_object(reg.get_current("global"))
+    paths = _require_object(_require_object(current["config"])["lgbm_ranker_model_paths"])
+    assert paths["stable"] == "/models/stable_new.pkl"
+    assert paths["explorer"] == "/models/explorer_new.pkl"
+    assert paths["trend"] == "/models/trend_old.pkl"
+    assert paths["opportunistic"] == "/models/opportunistic_old.pkl"
+
+
 def test_auto_promotion_blocks_mixed_universe_and_feature_change(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

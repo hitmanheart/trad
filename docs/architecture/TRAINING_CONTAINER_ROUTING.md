@@ -242,9 +242,11 @@
     - 只把最值得提速、且失败可重建的两条缓存目录放到内存盘，验证提速收益，不把整个 `/tmp` 一锅端进内存。
     - `shared_dataset_build_cache`、`rl_training_prepared` 能在容器内显示为 `tmpfs`，同类任务耗时下降，同时没有出现内存顶满或训练异常中断。
   - 当前推荐挂点
-    - `scheduler_iofast / heavy`
-    - `/tmp/selector_quality_repair/shared_dataset_build_cache`
-      - 当前上限：`4G`
+    - `scheduler / scheduler_iofast / heavy`
+  - `/tmp/selector_quality_repair/shared_dataset_build_cache`
+      - 当前上限：`8G`
+      - 只承载短命、可重建的共享扫描与 exact-split fact slice 加速文件；不得因同一 OOS 的多 fold 数据集叠加而单纯放大内存盘。若事实缓存经等价验证后仍超过该上限，优先迁到 Docker named volume，并保持容量不足时跳过缓存、训练继续的语义。
+      - 正式 LGBM 周训由 `scheduler` 消费 request，因此该服务必须挂载同一可重建缓存根；`scheduler_iofast` 与历史兼容 `heavy` 仅复用该加速契约。
     - `/tmp/rl_training_prepared`
       - 当前上限：`2G`
   - 当前不推荐

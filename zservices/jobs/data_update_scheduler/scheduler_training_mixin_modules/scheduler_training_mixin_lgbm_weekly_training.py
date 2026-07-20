@@ -9,9 +9,10 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Protocol, TypedDict, runtime_checkable
 
 from config.path_manager import get_path_manager
 from zinfra.logging import get_logger
@@ -22,6 +23,38 @@ logger = get_logger(__name__)
 
 JsonDict = dict[str, object]
 JsonList = list[object]
+
+
+class _LGBMTrainingRecipe(TypedDict, total=False):
+    risk_adjusted_label: bool
+    risk_adjusted_epsilon: float
+    industry_neutral_label: bool
+    train_window_months: int
+    val_window_months: int
+    test_window_months: int
+    feature_warmup_trading_days: int
+    sample_time_decay_enabled: bool
+    sample_time_decay_half_life_days: int
+    sample_time_decay_weight_min: float
+    sample_time_decay_weight_max: float
+    market_state_weight_enabled: bool
+    market_state_weight_profile: str
+    training_profile_id: str | None
+    excluded_feature_groups: list[str]
+    excluded_features: list[str]
+    feature_scope_spec_by_trader: Mapping[str, object]
+    label_spec_overrides_by_trader: Mapping[str, object]
+    new_feature_coverage_gate_mode: str
+    allow_experimental_research_label_families: bool
+    max_date_yyyymmdd_override: str | None
+    feature_set_version_override: str | None
+    feature_cols_override: list[str]
+    lgbm_ranker_overrides: Mapping[str, object]
+    exact_split_date_ranges: Mapping[str, object]
+    deployment_refit_all_mature_splits: bool
+    shared_dataset_cache_run_id: str | None
+    shared_dataset_source_start_yyyymmdd: str | None
+    stock_behavior_allow_refresh: bool
 
 
 @runtime_checkable
@@ -82,12 +115,93 @@ def _as_list(value: object) -> JsonList:
     return list(value) if isinstance(value, list) else []
 
 
+def _as_str_list(value: object) -> list[str]:
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _apply_lgbm_recipe_overrides(
+    recipe: _LGBMTrainingRecipe,
+    raw_overrides: Mapping[str, object],
+) -> None:
+    """只接受 runtime 已声明的训练配方字段，避免 scheduler metadata 成为无类型旁路。"""
+    if "risk_adjusted_label" in raw_overrides:
+        recipe["risk_adjusted_label"] = bool(raw_overrides["risk_adjusted_label"])
+    if "industry_neutral_label" in raw_overrides:
+        recipe["industry_neutral_label"] = bool(raw_overrides["industry_neutral_label"])
+    if "sample_time_decay_enabled" in raw_overrides:
+        recipe["sample_time_decay_enabled"] = bool(raw_overrides["sample_time_decay_enabled"])
+    if "market_state_weight_enabled" in raw_overrides:
+        recipe["market_state_weight_enabled"] = bool(raw_overrides["market_state_weight_enabled"])
+    if "allow_experimental_research_label_families" in raw_overrides:
+        recipe["allow_experimental_research_label_families"] = bool(raw_overrides["allow_experimental_research_label_families"])
+    if "deployment_refit_all_mature_splits" in raw_overrides:
+        recipe["deployment_refit_all_mature_splits"] = bool(raw_overrides["deployment_refit_all_mature_splits"])
+    if "stock_behavior_allow_refresh" in raw_overrides:
+        recipe["stock_behavior_allow_refresh"] = bool(raw_overrides["stock_behavior_allow_refresh"])
+    if "train_window_months" in raw_overrides:
+        recipe["train_window_months"] = _int_metadata_or_default(raw_overrides["train_window_months"], 0)
+    if "val_window_months" in raw_overrides:
+        recipe["val_window_months"] = _int_metadata_or_default(raw_overrides["val_window_months"], 0)
+    if "test_window_months" in raw_overrides:
+        recipe["test_window_months"] = _int_metadata_or_default(raw_overrides["test_window_months"], 0)
+    if "feature_warmup_trading_days" in raw_overrides:
+        recipe["feature_warmup_trading_days"] = _int_metadata_or_default(raw_overrides["feature_warmup_trading_days"], 0)
+    if "sample_time_decay_half_life_days" in raw_overrides:
+        recipe["sample_time_decay_half_life_days"] = _int_metadata_or_default(raw_overrides["sample_time_decay_half_life_days"], 0)
+    if "risk_adjusted_epsilon" in raw_overrides:
+        recipe["risk_adjusted_epsilon"] = _float_metadata_or_default(raw_overrides["risk_adjusted_epsilon"], 0.005)
+    if "sample_time_decay_weight_min" in raw_overrides:
+        recipe["sample_time_decay_weight_min"] = _float_metadata_or_default(raw_overrides["sample_time_decay_weight_min"], 0.0)
+    if "sample_time_decay_weight_max" in raw_overrides:
+        recipe["sample_time_decay_weight_max"] = _float_metadata_or_default(raw_overrides["sample_time_decay_weight_max"], 0.0)
+    if "market_state_weight_profile" in raw_overrides:
+        recipe["market_state_weight_profile"] = str(raw_overrides["market_state_weight_profile"])
+    if "new_feature_coverage_gate_mode" in raw_overrides:
+        recipe["new_feature_coverage_gate_mode"] = str(raw_overrides["new_feature_coverage_gate_mode"])
+    if "training_profile_id" in raw_overrides:
+        value = raw_overrides["training_profile_id"]
+        recipe["training_profile_id"] = str(value) if value is not None else None
+    if "max_date_yyyymmdd_override" in raw_overrides:
+        value = raw_overrides["max_date_yyyymmdd_override"]
+        recipe["max_date_yyyymmdd_override"] = str(value) if value is not None else None
+    if "feature_set_version_override" in raw_overrides:
+        value = raw_overrides["feature_set_version_override"]
+        recipe["feature_set_version_override"] = str(value) if value is not None else None
+    if "shared_dataset_cache_run_id" in raw_overrides:
+        value = raw_overrides["shared_dataset_cache_run_id"]
+        recipe["shared_dataset_cache_run_id"] = str(value) if value is not None else None
+    if "shared_dataset_source_start_yyyymmdd" in raw_overrides:
+        value = raw_overrides["shared_dataset_source_start_yyyymmdd"]
+        recipe["shared_dataset_source_start_yyyymmdd"] = str(value) if value is not None else None
+    if "excluded_feature_groups" in raw_overrides:
+        recipe["excluded_feature_groups"] = _as_str_list(raw_overrides["excluded_feature_groups"])
+    if "excluded_features" in raw_overrides:
+        recipe["excluded_features"] = _as_str_list(raw_overrides["excluded_features"])
+    if "feature_cols_override" in raw_overrides:
+        recipe["feature_cols_override"] = _as_str_list(raw_overrides["feature_cols_override"])
+    if "feature_scope_spec_by_trader" in raw_overrides:
+        recipe["feature_scope_spec_by_trader"] = _as_dict(raw_overrides["feature_scope_spec_by_trader"])
+    if "label_spec_overrides_by_trader" in raw_overrides:
+        recipe["label_spec_overrides_by_trader"] = _as_dict(raw_overrides["label_spec_overrides_by_trader"])
+    if "lgbm_ranker_overrides" in raw_overrides:
+        recipe["lgbm_ranker_overrides"] = _as_dict(raw_overrides["lgbm_ranker_overrides"])
+    if "exact_split_date_ranges" in raw_overrides:
+        recipe["exact_split_date_ranges"] = _as_dict(raw_overrides["exact_split_date_ranges"])
+
+
 def _int_metadata_or_default(value: object, default: int) -> int:
     """保留 scheduler metadata 的既有数值转换和失败语义。"""
     candidate = value or default
     if isinstance(candidate, (int, float, str, bytes, bytearray)):
         return int(candidate)
     raise TypeError(f"metadata value cannot be converted to int: {type(candidate).__name__}")
+
+
+def _float_metadata_or_default(value: object, default: float) -> float:
+    candidate = value if value is not None else default
+    if isinstance(candidate, (int, float, str, bytes, bytearray)):
+        return float(candidate)
+    raise TypeError(f"metadata value cannot be converted to float: {type(candidate).__name__}")
 
 
 def _resolve_latest_snapshot_window(*, lookback_trading_days: int) -> tuple[str, str, list[str]]:
@@ -127,6 +241,27 @@ def _load_incumbent_training_recipe(*, runtime_dir: Path, registry_current: Json
     recipe["risk_adjusted_epsilon"] = manifest.get("risk_adjusted_epsilon", 0.005)
     recipe["industry_neutral_label"] = bool(manifest.get("industry_neutral_label", True))
     return recipe
+
+
+def _load_completed_training_manifest(*, runtime_dir: Path, raw_path: str) -> JsonDict:
+    """只复用同一 scheduler task 已完成训练的 manifest，避免 retry 重跑确定性工作。"""
+    manifest_path = str(raw_path or "").strip()
+    if manifest_path.startswith("/app/runtime_data/"):
+        path = runtime_dir / manifest_path.removeprefix("/app/runtime_data/")
+    else:
+        candidate = Path(manifest_path)
+        path = candidate if candidate.is_absolute() else runtime_dir.parent / candidate
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    return _as_dict(payload)
+
+
+def _manifest_has_required_feature_warmup(manifest: Mapping[str, object]) -> bool:
+    snapshot = _as_dict(manifest.get("training_parameter_snapshot"))
+    return _int_metadata_or_default(snapshot.get("feature_warmup_trading_days"), 0) >= 80
 
 
 def _reconcile_trad_data_asset_index_best_effort() -> JsonDict:
@@ -248,7 +383,9 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         )
         requested_as_of_date = str(task.metadata.get("as_of_date") or "").strip()
         as_of_date = _to_iso_date(str(end_ymd))
-        job_id = str(task.metadata.get("job_id") or "").strip() or (
+        previous_train_meta = _as_dict(task.metadata.get("lgbm_weekly_training"))
+        previous_job_id = str(previous_train_meta.get("job_id") or "").strip()
+        job_id = str(task.metadata.get("job_id") or "").strip() or previous_job_id or (
             f"weekly_lgbm__{task.task_id}__{_new_lgbm_job_id()}"
         )
         trader_types = task.metadata.get("trader_types")
@@ -260,44 +397,79 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         requested_trader_scope = sorted(trader_list) if trader_list else list(REQUIRED_TRADERS)
         is_full_formal_scope = sorted(requested_trader_scope) == sorted(REQUIRED_TRADERS)
         prequential_oos_evidence: JsonDict | None = None
-        candidate_recipe: JsonDict = {
+        deployment_trader_scope = list(requested_trader_scope)
+        candidate_recipe: _LGBMTrainingRecipe = {
             "risk_adjusted_label": bool(task.metadata.get("risk_adjusted_label", True)),
             "industry_neutral_label": bool(task.metadata.get("industry_neutral_label", True)),
             "train_window_months": 6,
             "val_window_months": 1,
             "test_window_months": 1,
+            "feature_warmup_trading_days": 80,
             "sample_time_decay_half_life_days": 42,
             "deployment_refit_all_mature_splits": True,
         }
         explicit_recipe = task.metadata.get("lgbm_recipe")
         if isinstance(explicit_recipe, dict):
-            candidate_recipe.update(dict(explicit_recipe))
-        if is_full_formal_scope:
-            registry = get_stock_selector_config_registry(bootstrap=True)
-            current_registry = registry.get_current("global") or {}
-            incumbent_recipe = _load_incumbent_training_recipe(
-                runtime_dir=runtime_dir,
-                registry_current=_as_dict(current_registry),
+            _apply_lgbm_recipe_overrides(candidate_recipe, explicit_recipe)
+        previous_manifest_path = str(previous_train_meta.get("manifest_path") or "").strip()
+        previous_oos_evidence = _as_dict(previous_train_meta.get("prequential_oos_evidence"))
+        previous_manifest = _load_completed_training_manifest(
+            runtime_dir=runtime_dir,
+            raw_path=previous_manifest_path,
+        )
+        reused_oos_evidence = bool(
+            previous_manifest
+            and previous_oos_evidence
+            and str(previous_manifest.get("job_id") or "").strip() == str(job_id)
+        )
+        reused_completed_training = bool(
+            reused_oos_evidence and _manifest_has_required_feature_warmup(previous_manifest)
+        )
+        if reused_completed_training:
+            result: JsonDict = dict(previous_manifest)
+            result["success"] = any(
+                isinstance(model, dict) and bool(model.get("success"))
+                for model in _as_list(result.get("models"))
             )
-            formal_context = _build_lgbm_ranker_formal_context()
-            trader_horizons = _as_dict(formal_context.get("trader_horizon_days"))
-            label_lookahead = int(formal_context.get("entry_delay_days") or 1) + max(
-                [_int_metadata_or_default(trader_horizons.get(trader), 1) for trader in requested_trader_scope],
-                default=1,
-            )
-            daily_dir = pm.get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
-            prequential_oos_evidence = build_prequential_weekly_oos_evidence(
-                runtime_dir=runtime_dir,
-                model_dir=model_dir,
-                evidence_id=f"{job_id}__prequential_oos",
-                trading_days=_list_stock_daily_snapshot_days(daily_dir=daily_dir),
-                label_lookahead_trading_days=int(label_lookahead),
-                candidate_recipe=candidate_recipe,
-                incumbent_recipe=incumbent_recipe,
-                trader_types=requested_trader_scope,
-                max_date_yyyymmdd=str(end_ymd),
-            )
-            if str(prequential_oos_evidence.get("status") or "") != "passed":
+            result["manifest_path"] = previous_manifest_path
+            result["retry_reused_completed_training"] = True
+            prequential_oos_evidence = dict(previous_oos_evidence)
+        elif is_full_formal_scope:
+            if reused_oos_evidence:
+                prequential_oos_evidence = dict(previous_oos_evidence)
+            else:
+                registry = get_stock_selector_config_registry(bootstrap=True)
+                current_registry = registry.get_current("global") or {}
+                incumbent_recipe = _load_incumbent_training_recipe(
+                    runtime_dir=runtime_dir,
+                    registry_current=_as_dict(current_registry),
+                )
+                formal_context = _build_lgbm_ranker_formal_context()
+                trader_horizons = _as_dict(formal_context.get("trader_horizon_days"))
+                label_lookahead = _int_metadata_or_default(formal_context.get("entry_delay_days"), 1) + max(
+                    [_int_metadata_or_default(trader_horizons.get(trader), 1) for trader in requested_trader_scope],
+                    default=1,
+                )
+                daily_dir = pm.get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+                prequential_oos_evidence = build_prequential_weekly_oos_evidence(
+                    runtime_dir=runtime_dir,
+                    model_dir=model_dir,
+                    evidence_id=f"{job_id}__prequential_oos",
+                    trading_days=_list_stock_daily_snapshot_days(daily_dir=daily_dir),
+                    label_lookahead_trading_days=int(label_lookahead),
+                    candidate_recipe=candidate_recipe,
+                    incumbent_recipe=incumbent_recipe,
+                    trader_types=requested_trader_scope,
+                    max_date_yyyymmdd=str(end_ymd),
+                )
+            eligible_traders = [
+                str(item).strip().lower()
+                for item in _as_list(prequential_oos_evidence.get("promotion_eligible_traders"))
+                if str(item).strip().lower() in REQUIRED_TRADERS
+            ]
+            if not eligible_traders and str(prequential_oos_evidence.get("status") or "") == "passed":
+                eligible_traders = list(requested_trader_scope)
+            if str(prequential_oos_evidence.get("status") or "") not in {"passed", "partial_passed"} or not eligible_traders:
                 task.metadata["lgbm_weekly_training"] = {
                     "success": False,
                     "job_id": str(job_id),
@@ -313,16 +485,30 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                 }
                 logger.error("[%s] LGBM 周训未通过预序 OOS: %s", trace_id, task.error_message)
                 return False
-        result = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
-            runtime_dir=runtime_dir,
-            model_dir=model_dir,
-            as_of_date=as_of_date,
-            job_id=job_id,
-            trader_types=trader_list,
-            **candidate_recipe,
-        )
+            deployment_trader_scope = sorted(set(eligible_traders))
+        if not reused_completed_training:
+            result = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
+                runtime_dir=runtime_dir,
+                model_dir=model_dir,
+                as_of_date=as_of_date,
+                job_id=job_id,
+                trader_types=deployment_trader_scope,
+                **candidate_recipe,
+            )
         models = _as_list(result.get("models"))
-        success_trader_count = sum(1 for model in models if isinstance(model, dict) and bool(model.get("success")))
+        successful_deployment_traders = sorted(
+            {
+                str(model.get("trader_type") or "").strip().lower()
+                for model in models
+                if (
+                    isinstance(model, dict)
+                    and bool(model.get("success"))
+                    and str(model.get("trader_type") or "").strip().lower() in deployment_trader_scope
+                )
+            }
+        )
+        success_trader_count = int(len(successful_deployment_traders))
+        failed_deployment_traders = sorted(set(deployment_trader_scope).difference(successful_deployment_traders))
         train_meta: JsonDict = {
             "success": bool(result.get("success")),
             "error": str(result.get("error") or ""),
@@ -343,11 +529,19 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
             "style_fit_shadow_status": str(result.get("style_fit_shadow_status") or ""),
             "trader_count": int(len(models)),
             "success_trader_count": int(success_trader_count),
+            "deployment_trader_scope": list(deployment_trader_scope),
+            "successful_deployment_traders": list(successful_deployment_traders),
+            "failed_deployment_traders": list(failed_deployment_traders),
+            "retry_reused_completed_training": bool(reused_completed_training),
             "stock_behavior_preflight": _as_dict(result.get("stock_behavior_preflight")),
         }
         auto_promotion_meta: JsonDict | None = None
         style_fit_shadow_maintenance: JsonDict | None = None
-        full_successful_traders_ready = int(success_trader_count) >= int(len(REQUIRED_TRADERS))
+        successful_deployment_scope_ready = int(success_trader_count) >= int(len(deployment_trader_scope))
+        full_successful_traders_ready = (
+            set(deployment_trader_scope) == set(REQUIRED_TRADERS)
+            and successful_deployment_scope_ready
+        )
         if (
             is_full_formal_scope
             and full_successful_traders_ready
@@ -383,7 +577,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                         "formal_use_allowed": False,
                     }
         if bool(result.get("success")) and str(train_meta.get("manifest_path") or "").strip():
-            if is_full_formal_scope:
+            if is_full_formal_scope and successful_deployment_traders:
                 auto_promotion_meta = auto_promote_stock_selector_manifest(
                     manifest=dict(result),
                     manifest_path=str(train_meta.get("manifest_path") or ""),
@@ -392,6 +586,7 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                     env_tag="global",
                     recent_weeks=8,
                     prequential_oos_evidence=prequential_oos_evidence,
+                    target_trader_types=successful_deployment_traders,
                 )
             else:
                 auto_promotion_meta = {

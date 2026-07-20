@@ -14,7 +14,7 @@ import os
 import pickle
 import re
 import shutil
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import fields, is_dataclass
 from datetime import datetime
 from pathlib import Path
@@ -370,7 +370,7 @@ def _build_shared_dataset_cache_group_payload(
         ),
         # v4 adds the formal stable 12d raw-posterior diagnostic. It must not
         # reuse older cached parts which only retained 5/10/20/60d outcomes.
-        "cache_schema_version": "paired_control_shared_dataset_build_v4",
+        "cache_schema_version": "paired_control_shared_dataset_build_v5_exact_fact_slice",
         "raw_posterior_horizons": [5, 10, 12, 20, 60],
     }
     exact_ranges = {
@@ -610,6 +610,62 @@ def _try_reencode_cached_multi_horizon_dataset_parts(
     return new_parts, new_stats
 
 
+def _try_slice_cached_exact_split_fact_parts(
+    *,
+    cached_key_payload: JsonDict,
+    requested_key_payload: JsonDict,
+    cached_parts_by_trader: JsonDict,
+    cached_stats_by_trader: JsonDict,
+    requests: Sequence[_SharedDatasetRequestLike],
+) -> tuple[dict[str, object], dict[str, object]] | None:
+    """Reuse a broader exact-OOS fact scan without carrying its fold labels forward."""
+    cached_payload = dict(cached_key_payload)
+    requested_payload = dict(requested_key_payload)
+    source_ranges = _as_dict(cached_payload.pop("exact_date_ranges", None))
+    target_ranges = _as_dict(requested_payload.pop("exact_date_ranges", None))
+    if not source_ranges or not target_ranges or cached_payload != requested_payload:
+        return None
+    for split in ("train", "val", "test"):
+        source = _as_dict(source_ranges.get(split))
+        target = _as_dict(target_ranges.get(split))
+        source_start = str(source.get("start") or "")
+        source_end = str(source.get("end") or "")
+        target_start = str(target.get("start") or "")
+        target_end = str(target.get("end") or "")
+        if not source_start or not source_end or not target_start or not target_end:
+            return None
+        if source_start > target_start or target_end > source_end:
+            return None
+    try:
+        from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+            SharedTraderDatasetRequest,
+            slice_shared_ranker_dataset_parts_to_exact_request,
+        )
+    except (ImportError, AttributeError):
+        return None
+    resolved_parts: dict[str, object] = {}
+    resolved_stats: dict[str, object] = {}
+    for raw_request in requests:
+        if not isinstance(raw_request, SharedTraderDatasetRequest):
+            return None
+        trader_type = str(raw_request.trader_type)
+        source_parts = _as_dict(cached_parts_by_trader.get(trader_type))
+        source_stats = _as_dict(cached_stats_by_trader.get(trader_type))
+        if not source_parts or not source_stats:
+            return None
+        sliced = slice_shared_ranker_dataset_parts_to_exact_request(
+            source_parts=source_parts,
+            source_stats=source_stats,
+            request=raw_request,
+        )
+        if sliced is None:
+            return None
+        parts, stats = sliced
+        resolved_parts[trader_type] = parts
+        resolved_stats[trader_type] = stats
+    return resolved_parts, resolved_stats
+
+
 def _try_project_cached_features_with_existing_labels(
     *,
     request: _SharedDatasetRequestLike,
@@ -818,6 +874,38 @@ def _try_resolve_paired_control_shared_dataset_cache_payload(
     if not exact_key_match:
         if not allow_feature_projection:
             return None
+    cached_request_signatures = _as_dict(payload.get("request_signatures_by_trader"))
+    cached_parts_by_trader = _as_dict(payload.get("parts_by_trader"))
+    cached_stats_by_trader = _as_dict(payload.get("stats_by_trader"))
+    requested_traders = [str(req.trader_type) for req in requests]
+    if not exact_key_match:
+        sliced = _try_slice_cached_exact_split_fact_parts(
+            cached_key_payload=cached_key_payload,
+            requested_key_payload=key_payload,
+            cached_parts_by_trader=cached_parts_by_trader,
+            cached_stats_by_trader=cached_stats_by_trader,
+            requests=requests,
+        )
+        if sliced is not None:
+            resolved_parts, resolved_stats = sliced
+            integrity = _validate_shared_dataset_stats_integrity(
+                stats_by_trader={trader_type: resolved_stats.get(trader_type) for trader_type in requested_traders},
+                trader_types=list(requested_traders),
+            )
+            if integrity is None:
+                return (
+                    {trader_type: resolved_parts[trader_type] for trader_type in requested_traders},
+                    {trader_type: resolved_stats[trader_type] for trader_type in requested_traders},
+                    {
+                        "status": "hit_exact_split_fact_slice",
+                        "paired_control_run_id": str(payload.get("paired_control_run_id") or ""),
+                        "cache_key": cache_key,
+                        "cache_path": str(cache_path.as_posix()),
+                        "requested_traders": requested_traders,
+                        "source_exact_split_ranges": cached_key_payload.get("exact_date_ranges"),
+                        "target_exact_split_ranges": key_payload.get("exact_date_ranges"),
+                    },
+                )
         if not _shared_dataset_cache_payload_compatible_except_features(
             cached_key_payload=cached_key_payload,
             requested_key_payload=key_payload,
@@ -826,10 +914,6 @@ def _try_resolve_paired_control_shared_dataset_cache_payload(
         ):
             return None
         projected_feature_view = True
-    cached_request_signatures = _as_dict(payload.get("request_signatures_by_trader"))
-    cached_parts_by_trader = _as_dict(payload.get("parts_by_trader"))
-    cached_stats_by_trader = _as_dict(payload.get("stats_by_trader"))
-    requested_traders = [str(req.trader_type) for req in requests]
     resolved_parts_by_trader: dict[str, object] = {}
     resolved_stats_by_trader: dict[str, object] = {}
     reencoded_traders: list[str] = []
@@ -1014,6 +1098,79 @@ def _recover_paired_control_shared_dataset_cache_capacity(
     }
 
 
+def release_prequential_fold_shared_dataset_cache(
+    *,
+    runtime_dir: Path,
+    paired_control_run_id: str,
+    cache_events: Sequence[Mapping[str, object]],
+) -> JsonDict:
+    """Release only rebuildable cache files owned by a completed OOS fold.
+
+    A global-content entry may be reused across unrelated paired runs.  This
+    lifecycle hook therefore refuses to remove entries unless both the event
+    and serialized payload identify the current fold's cache run id.
+    """
+    run_id = str(paired_control_run_id or "").strip()
+    cache_root = _paired_control_shared_dataset_cache_root(runtime_dir)
+    global_cache_dir = _shared_dataset_global_cache_dir(runtime_dir)
+    try:
+        global_resolved = global_cache_dir.resolve(strict=False)
+    except (OSError, RuntimeError, ValueError):
+        global_resolved = global_cache_dir
+
+    released_paths: list[str] = []
+    skipped: list[JsonDict] = []
+    seen_paths: set[Path] = set()
+    for raw_event in cache_events:
+        event = _as_dict(raw_event)
+        event_path = str(event.get("cache_path") or "").strip()
+        if not run_id or str(event.get("cache_scope") or "") != "global_content" or not event_path:
+            continue
+        if str(event.get("paired_control_run_id") or "") != run_id:
+            skipped.append({"path": event_path, "reason": "foreign_or_missing_run_id"})
+            continue
+        path = Path(event_path)
+        try:
+            resolved = path.resolve(strict=False)
+        except (OSError, RuntimeError, ValueError):
+            skipped.append({"path": event_path, "reason": "path_unresolvable"})
+            continue
+        if resolved in seen_paths:
+            continue
+        seen_paths.add(resolved)
+        if resolved.parent != global_resolved or resolved.suffix != ".pkl":
+            skipped.append({"path": resolved.as_posix(), "reason": "outside_global_cache"})
+            continue
+        if not resolved.exists():
+            skipped.append({"path": resolved.as_posix(), "reason": "already_absent"})
+            continue
+        try:
+            payload = pickle.loads(resolved.read_bytes())
+        except (OSError, pickle.UnpicklingError, TypeError, ValueError):
+            skipped.append({"path": resolved.as_posix(), "reason": "payload_unreadable"})
+            continue
+        payload_dict = _as_dict(payload)
+        if (
+            str(payload_dict.get("cache_scope") or "") != "global_content"
+            or str(payload_dict.get("paired_control_run_id") or "") != run_id
+        ):
+            skipped.append({"path": resolved.as_posix(), "reason": "payload_owner_mismatch"})
+            continue
+        try:
+            resolved.unlink()
+            released_paths.append(resolved.as_posix())
+        except OSError as exc:
+            skipped.append({"path": resolved.as_posix(), "reason": f"unlink_failed:{exc}"})
+
+    return {
+        "status": "released" if released_paths else "skipped",
+        "paired_control_run_id": run_id,
+        "cache_root": str(cache_root.as_posix()),
+        "released_paths": released_paths,
+        "skipped": skipped,
+    }
+
+
 def _persist_paired_control_shared_dataset_cache(
     *,
     runtime_dir: Path,
@@ -1049,7 +1206,7 @@ def _persist_paired_control_shared_dataset_cache(
     merged_stats_by_trader.update({str(k): v for k, v in dict(stats_by_trader or {}).items()})
     merged_request_signatures.update({str(k): str(v) for k, v in request_signatures.items()})
     payload: JsonDict = {
-        "cache_schema_version": "paired_control_shared_dataset_build_v2",
+        "cache_schema_version": "paired_control_shared_dataset_build_v5_exact_fact_slice",
         "paired_control_run_id": run_id,
         "cache_scope": "global_content",
         "cache_group_key": cache_key,
@@ -1068,13 +1225,33 @@ def _persist_paired_control_shared_dataset_cache(
             break
         except OSError as exc:
             no_space_left = getattr(exc, "errno", None) == errno.ENOSPC or "No space left on device" in str(exc)
-            if not no_space_left or attempt_index > 0:
+            if not no_space_left:
                 raise
             cleanup_result = _recover_paired_control_shared_dataset_cache_capacity(
                 runtime_dir=runtime_dir,
                 paired_control_run_id=run_id,
                 current_cache_path=cache_path,
             )
+            if attempt_index > 0:
+                # This cache is a rebuildable accelerator, never training evidence.
+                # A full tmpfs must not discard an otherwise valid OOS result.
+                logger.warning(
+                    "paired_control_shared_dataset_cache_capacity_skipped",
+                    extra={
+                        "paired_control_run_id": run_id,
+                        "cache_path": str(cache_path.as_posix()),
+                        "capacity_recovery": cleanup_result,
+                    },
+                )
+                return {
+                    "status": "skipped_capacity",
+                    "paired_control_run_id": run_id,
+                    "cache_scope": "global_content",
+                    "cache_key": cache_key,
+                    "cache_path": str(cache_path.as_posix()),
+                    "requested_traders": [str(req.trader_type) for req in requests],
+                    "capacity_recovery": dict(cleanup_result or {}),
+                }
             logger.warning(
                 "paired_control_shared_dataset_cache_enospc_recovered",
                 extra={

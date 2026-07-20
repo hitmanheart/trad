@@ -238,7 +238,11 @@ def _build_training_lineage(manifest: Mapping[str, object], *, manifest_path: st
     }
 
 
-def _prequential_oos_gate(evidence: Mapping[str, object] | None) -> JsonDict:
+def _prequential_oos_gate(
+    evidence: Mapping[str, object] | None,
+    *,
+    target_trader_types: set[str] | None = None,
+) -> JsonDict:
     payload = _as_dict(evidence)
     fold_count = payload.get("fold_count")
     try:
@@ -246,13 +250,29 @@ def _prequential_oos_gate(evidence: Mapping[str, object] | None) -> JsonDict:
     except (TypeError, ValueError):
         folds = 0
     status = str(payload.get("status") or "missing").strip().lower()
-    ready = status == "passed" and folds >= 4
+    targets = set(target_trader_types or set(REQUIRED_TRADERS))
+    eligible = {
+        str(item).strip().lower()
+        for item in _list_of_str(payload.get("promotion_eligible_traders"))
+        if str(item).strip()
+    }
+    # Backward-compatible full-pass evidence predates per-trader eligibility.
+    if status == "passed" and not eligible:
+        eligible = set(REQUIRED_TRADERS)
+    ready = (
+        folds >= 4
+        and status in {"passed", "partial_passed"}
+        and bool(targets)
+        and targets.issubset(eligible)
+    )
     return {
         "ready": bool(ready),
         "status": status,
         "fold_count": int(folds),
         "evidence_id": str(payload.get("evidence_id") or ""),
-        "reason": "passed" if ready else ("missing" if not payload else "not_passed_or_insufficient_folds"),
+        "target_trader_types": sorted(targets),
+        "promotion_eligible_traders": sorted(eligible),
+        "reason": "passed" if ready else ("missing" if not payload else "not_passed_or_insufficient_folds_or_targets"),
     }
 
 
@@ -293,6 +313,7 @@ def auto_promote_stock_selector_manifest(
     env_tag: str = "global",
     recent_weeks: int = 8,
     prequential_oos_evidence: Mapping[str, object] | None = None,
+    target_trader_types: list[str] | tuple[str, ...] | None = None,
 ) -> JsonDict:
     runtime_root = Path(runtime_dir)
     generated_at = _utc_now_iso()
@@ -306,8 +327,20 @@ def auto_promote_stock_selector_manifest(
     current_before = _as_dict(registry.get_current(env_tag))
     successful = _successful_models(manifest_payload)
     successful_traders = sorted(successful.keys())
-    missing_traders = [x for x in REQUIRED_TRADERS if x not in successful]
-    prequential_gate = _prequential_oos_gate(prequential_oos_evidence)
+    target_traders = {
+        str(item).strip().lower()
+        for item in list(target_trader_types or [])
+        if str(item).strip()
+    }
+    unknown_targets = sorted(target_traders.difference(set(REQUIRED_TRADERS)))
+    if unknown_targets:
+        raise ValueError(f"invalid_target_trader_types:{','.join(unknown_targets)}")
+    required_traders = sorted(target_traders) if target_traders else list(REQUIRED_TRADERS)
+    missing_traders = [x for x in required_traders if x not in successful]
+    prequential_gate = _prequential_oos_gate(
+        prequential_oos_evidence,
+        target_trader_types=target_traders or set(REQUIRED_TRADERS),
+    )
     current_metadata = _dict_at(current_before, "metadata")
     universe_policy_gate = _universe_policy_change_gate(
         manifest=manifest_payload,
@@ -318,7 +351,8 @@ def auto_promote_stock_selector_manifest(
         "structural_ready": not missing_traders,
         "prequential_oos_ready": bool(prequential_gate["ready"]),
         "universe_policy_ready": bool(universe_policy_gate["ready"]),
-        "required_traders": list(REQUIRED_TRADERS),
+        "required_traders": list(required_traders),
+        "target_trader_types": sorted(target_traders),
         "successful_traders": successful_traders,
         "missing_traders": missing_traders,
         "manifest_path_exists": bool(str(manifest_path).strip()),
@@ -367,6 +401,7 @@ def auto_promote_stock_selector_manifest(
             manifest=dict(manifest_payload),
             manifest_path=str(manifest_path or ""),
             note="weekly_auto_promotion",
+            target_trader_types=sorted(target_traders) or None,
         )
         current_after = dict(current_after)
         before_meta = _dict_at(current_before, "metadata")
@@ -393,6 +428,7 @@ def auto_promote_stock_selector_manifest(
             "notice_ack_required": True,
             "notice_ack_blocks_effective": False,
             "changed_fields": changed_fields,
+            "target_trader_types": sorted(target_traders),
         }
 
     after_effective = current_after or current_before

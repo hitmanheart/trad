@@ -285,7 +285,7 @@ def test_prequential_weekly_fold_plan_uses_last_actual_trading_day() -> None:
     }
 
 
-def test_prequential_weekly_oos_evidence_requires_all_traders_to_be_non_degraded(tmp_path) -> None:
+def test_prequential_weekly_oos_evidence_marks_only_non_degraded_traders_promotion_eligible(tmp_path) -> None:
     from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
 
     trading_days: list[str] = []
@@ -296,10 +296,12 @@ def test_prequential_weekly_oos_evidence_requires_all_traders_to_be_non_degraded
         cursor += timedelta(days=1)
     traders = ("stable", "trend", "opportunistic", "explorer")
     seen_cache_run_ids: dict[str, str] = {}
+    seen_stock_behavior_allow_refresh: dict[str, bool] = {}
 
     def _fake_train(**kwargs: object) -> dict[str, object]:
         job_id = str(kwargs["job_id"])
         seen_cache_run_ids[job_id] = str(kwargs["shared_dataset_cache_run_id"])
+        seen_stock_behavior_allow_refresh[job_id] = bool(kwargs["stock_behavior_allow_refresh"])
         is_candidate = job_id.endswith("candidate")
         models: list[dict[str, object]] = []
         for trader in traders:
@@ -339,11 +341,13 @@ def test_prequential_weekly_oos_evidence_requires_all_traders_to_be_non_degraded
         train_runner=_fake_train,
     )
 
-    assert evidence["status"] == "failed"
+    assert evidence["status"] == "partial_passed"
     assert evidence["fold_count"] == 4
     summary = _require_dict(evidence["summary_by_trader"])
     assert float(_require_dict(summary["stable"])["future_return_delta"]) > 0.0
     assert float(_require_dict(summary["explorer"])["future_return_delta"]) < 0.0
+    assert evidence["promotion_eligible_traders"] == ["stable", "trend", "opportunistic"]
+    assert evidence["rejected_traders"] == ["explorer"]
     fold_rows = evidence["folds"]
     assert isinstance(fold_rows, list)
     assert len(fold_rows) == 4
@@ -354,6 +358,8 @@ def test_prequential_weekly_oos_evidence_requires_all_traders_to_be_non_degraded
         prefix = f"preq_test__fold_{fold_number:02d}"
         assert seen_cache_run_ids[f"{prefix}__candidate"] == cache_run_id
         assert seen_cache_run_ids[f"{prefix}__incumbent"] == cache_run_id
+        assert seen_stock_behavior_allow_refresh[f"{prefix}__candidate"] is False
+        assert seen_stock_behavior_allow_refresh[f"{prefix}__incumbent"] is False
     assert Path(str(evidence["evidence_path"])).is_file()
 
 
@@ -402,6 +408,70 @@ def test_prequential_weekly_oos_evidence_marks_absent_test_metrics(tmp_path) -> 
     assert stable_summary["incumbent_missing_test_metric_reasons"] == ["missing_test_diagnostics"]
     first_fold = _require_dict(evidence["folds"][0])
     assert _require_dict(first_fold["candidate_missing_test_metrics_by_trader"])["stable"] == "missing_test_diagnostics"
+
+
+def test_prequential_weekly_oos_keeps_exam_window_but_respects_recipe_train_windows(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    trading_days: list[str] = []
+    cursor = date(2024, 1, 1)
+    while cursor <= date(2026, 7, 17):
+        if cursor.weekday() < 5:
+            trading_days.append(cursor.isoformat())
+        cursor += timedelta(days=1)
+    captured: dict[str, dict[str, object]] = {}
+
+    def _fake_train(**kwargs: object) -> dict[str, object]:
+        captured[str(kwargs["job_id"])] = dict(kwargs)
+        return {
+            "success": True,
+            "models": [
+                {
+                    "trader_type": "trend",
+                    "success": True,
+                    "horizon_days": 10,
+                    "future_return_diagnostics": {
+                        "test": {
+                            "10d": {
+                                "future_return_mean": 0.01,
+                                "future_excess_return_vs_equal_weight_mean": 0.002,
+                                "future_return_count": 40,
+                                "valid_group_count": 5,
+                            }
+                        }
+                    },
+                }
+            ],
+        }
+
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_recipe_windows",
+        trading_days=trading_days,
+        label_lookahead_trading_days=11,
+        candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
+        incumbent_recipe={"train_window_months": 18, "risk_adjusted_label": True},
+        trader_types=("trend",),
+        max_date_yyyymmdd="20260717",
+        train_runner=_fake_train,
+    )
+
+    assert evidence["schema_version"] == "stock_selector_prequential_oos_v2"
+    first_fold = _require_dict(evidence["folds"][0])
+    candidate_ranges = _require_dict(first_fold["candidate_exact_split_date_ranges"])
+    incumbent_ranges = _require_dict(first_fold["incumbent_exact_split_date_ranges"])
+    assert _require_dict(candidate_ranges["train"])["start"] > _require_dict(incumbent_ranges["train"])["start"]
+    assert candidate_ranges["val"] == incumbent_ranges["val"]
+    assert candidate_ranges["test"] == incumbent_ranges["test"]
+    cache_ids = _require_dict(first_fold["shared_dataset_cache_run_ids"])
+    assert cache_ids["candidate"] == cache_ids["incumbent"]
+    candidate_call = captured["preq_recipe_windows__fold_01__candidate"]
+    incumbent_call = captured["preq_recipe_windows__fold_01__incumbent"]
+    assert candidate_call["exact_split_date_ranges"] == candidate_ranges
+    assert incumbent_call["exact_split_date_ranges"] == incumbent_ranges
+    assert candidate_call["shared_dataset_source_start_yyyymmdd"] == incumbent_call["shared_dataset_source_start_yyyymmdd"]
+    assert candidate_call["shared_dataset_source_start_yyyymmdd"] == _require_dict(incumbent_ranges["train"])["start"].replace("-", "")
 
 
 def test_prequential_weekly_oos_evidence_uses_exact_stable_12d_metric(tmp_path) -> None:
@@ -2535,7 +2605,7 @@ def test_train_lgbm_runtime_reuses_shared_dataset_build_for_same_paired_control_
     assert cache_path.exists()
     assert str(local_cache_root.as_posix()) in str(cache_path.as_posix())
     cache_payload = pickle.loads(cache_path.read_bytes())
-    assert cache_payload["cache_schema_version"] == "paired_control_shared_dataset_build_v2"
+    assert cache_payload["cache_schema_version"] == "paired_control_shared_dataset_build_v5_exact_fact_slice"
     assert cache_payload["cache_storage_mode"] == "compact_numeric_arrays"
     trend_train = cache_payload["parts_by_trader"]["trend"]["parts_X"]["train"][0]
     trend_labels = cache_payload["parts_by_trader"]["trend"]["parts_y"]["train"][0]
@@ -2799,6 +2869,139 @@ def test_shared_dataset_cache_exact_oos_ignores_nominal_month_windows(tmp_path, 
     assert reused is not None
     _parts, _stats, event = reused
     assert event["status"] == "hit"
+
+
+def test_shared_dataset_cache_exact_oos_slices_broader_facts_and_reencodes_labels(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    import zservices.training.lgbm_training_runtime_shared_dataset_helpers as shared_helpers
+    from zservices.training import stock_selection_lgbm_ranker_ssot_dataset_service as dataset_service
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        SharedTraderDatasetRequest,
+        SSOTRankerDatasetConfig,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+
+    def _cfg(train_start: str, train_end: str, train_window_months: int) -> SSOTRankerDatasetConfig:
+        return SSOTRankerDatasetConfig(
+            label_version="label_demo",
+            label_family="raw_return_v1",
+            entry_delay_days=1,
+            horizon_days=5,
+            commission=0.001,
+            slippage=0.002,
+            industry_neutral_label=False,
+            feature_set_version="feature_set_demo",
+            feature_cols=("return_5d", "total_mv_log"),
+            train_window_months=train_window_months,
+            val_window_months=1,
+            test_window_months=1,
+            train_date_start=train_start,
+            train_date_end=train_end,
+            val_date_start="2025-04-01",
+            val_date_end="2025-04-30",
+            test_date_start="2025-05-01",
+            test_date_end="2025-05-30",
+            feature_warmup_trading_days=80,
+            embargo_trading_days=0,
+            start_yyyymmdd="20250101",
+            end_yyyymmdd="20250530",
+        )
+
+    def _encode(values):  # noqa: ANN001
+        return [4 if float(value) > 0.0 else 0 for value in values]
+
+    source_cfg = _cfg("2025-01-01", "2025-03-31", 18)
+    target_cfg = _cfg("2025-03-01", "2025-03-31", 6)
+    source_request = SharedTraderDatasetRequest(trader_type="trend", cfg=source_cfg, encode_relevance=_encode)
+    target_request = SharedTraderDatasetRequest(trader_type="trend", cfg=target_cfg, encode_relevance=_encode)
+
+    def _group(offset: float) -> np.ndarray:
+        return np.asarray([offset + 0.02, offset - 0.01], dtype=float)
+
+    source_parts: dict[str, object] = {
+        "trend": {
+            "feature_cols": ["return_5d", "total_mv_log"],
+            "parts_X": {
+                "train": [
+                    np.asarray([[0.01, 10.0], [0.02, 20.0]], dtype=float),
+                    np.asarray([[0.03, 30.0], [0.04, 40.0]], dtype=float),
+                ],
+                "val": [np.asarray([[0.05, 50.0], [0.06, 60.0]], dtype=float)],
+                "test": [np.asarray([[0.07, 70.0], [0.08, 80.0]], dtype=float)],
+            },
+            "parts_y": {"train": [np.asarray([4, 0]), np.asarray([4, 0])], "val": [np.asarray([4, 0])], "test": [np.asarray([4, 0])]},
+            "raw_label_parts": {"train": [_group(0.0), _group(0.0)], "val": [_group(0.0)], "test": [_group(0.0)]},
+            "group_symbols": {"train": [["000001.SZ", "000002.SZ"], ["000003.SZ", "000004.SZ"]], "val": [["000005.SZ", "000006.SZ"]], "test": [["000007.SZ", "000008.SZ"]]},
+            "group_sizes": {"train": [2, 2], "val": [2], "test": [2]},
+            "group_as_of_dates": {"train": ["2025-01-10", "2025-03-10"], "val": ["2025-04-10"], "test": ["2025-05-10"]},
+            "future_return_parts": {split: {f"{horizon}d": [_group(0.0) for _ in range(count)] for horizon in (5, 10, 12, 20, 60)} for split, count in (("train", 2), ("val", 1), ("test", 1))},
+            "future_max_drawdown_parts": {split: {f"{horizon}d": [np.asarray([-0.01, -0.02], dtype=float) for _ in range(count)] for horizon in (5, 10, 12, 20, 60)} for split, count in (("train", 2), ("val", 1), ("test", 1))},
+        }
+    }
+    source_stats = dataset_service._init_ranker_dataset_stats(
+        cfg=source_cfg,
+        daily_dir=tmp_path,
+        snapshot_days=100,
+        lookahead=6,
+        purge_set_days=0,
+    )
+    source_stats["snapshot_read_success_days"] = 100
+    source_stats["industry_by_symbol"] = {}
+    source_stats["splits"] = {"train": 2, "val": 1, "test": 1}
+
+    direct_slice = dataset_service.slice_shared_ranker_dataset_parts_to_exact_request(
+        source_parts=_require_dict(source_parts["trend"]),
+        source_stats=source_stats,
+        request=target_request,
+    )
+    assert direct_slice is not None
+    persisted = runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="prequential_fold_slice",
+        requests=[source_request],
+        parts_by_trader=source_parts,
+        stats_by_trader={"trend": source_stats},
+    )
+    assert persisted is not None
+    assert persisted["status"] == "written"
+    cache_payload = pickle.loads(Path(str(persisted["cache_path"])).read_bytes())
+    _target_key, target_key_payload, _target_signatures = shared_helpers._build_shared_dataset_cache_group_payload(
+        [target_request]
+    )
+    cached_slice = shared_helpers._try_slice_cached_exact_split_fact_parts(
+        cached_key_payload=_require_dict(cache_payload["cache_group_key_payload"]),
+        requested_key_payload=target_key_payload,
+        cached_parts_by_trader=_require_dict(cache_payload["parts_by_trader"]),
+        cached_stats_by_trader=_require_dict(cache_payload["stats_by_trader"]),
+        requests=[target_request],
+    )
+    assert cached_slice is not None
+    _cached_parts, cached_stats = cached_slice
+    assert shared_helpers._validate_shared_dataset_stats_integrity(
+        stats_by_trader=cached_stats,
+        trader_types=["trend"],
+    ) is None
+    loaded = runtime_mod._try_load_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="prequential_fold_slice",
+        requests=[target_request],
+    )
+
+    assert loaded is not None
+    parts, stats, event = loaded
+    assert event["status"] == "hit_exact_split_fact_slice"
+    trend_parts = _require_dict(parts["trend"])
+    train_dates = _require_list(_require_dict(trend_parts["group_as_of_dates"])["train"])
+    assert train_dates == ["2025-03-10"]
+    assert _require_list(_require_dict(trend_parts["group_as_of_dates"])["val"]) == ["2025-04-10"]
+    assert _require_list(_require_dict(trend_parts["group_as_of_dates"])["test"]) == ["2025-05-10"]
+    assert _require_array(_require_list(_require_dict(trend_parts["parts_y"])["train"])[0]).tolist() == [4, 0]
+    trend_stats = _require_dict(stats["trend"])
+    assert trend_stats["cache_exact_split_fact_slice"] is True
+    assert _require_dict(trend_stats["splits"]) == {"train": 1, "val": 1, "test": 1}
 
 
 def test_paired_control_shared_dataset_cache_projects_wide_feature_view_without_rebuild(tmp_path, monkeypatch) -> None:
@@ -3092,6 +3295,85 @@ def test_paired_control_shared_dataset_cache_reuses_global_content_across_pair_i
     stable_parts = _require_dict(loaded_parts["stable"])
     parts_x = _require_dict(stable_parts["parts_X"])
     np.testing.assert_allclose(_require_array(_require_list(parts_x["train"])[0]), np.asarray([[0.01, 10.0]]))
+
+
+def test_prequential_fold_cache_release_only_removes_current_fold_entry(tmp_path, monkeypatch) -> None:
+    from dataclasses import replace
+
+    import zservices.training.lgbm_training_runtime as runtime_mod
+    from zservices.training.stock_selection_lgbm_ranker_ssot_dataset_service import (
+        SharedTraderDatasetRequest,
+        SSOTRankerDatasetConfig,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    cache_root = tmp_path / "cache"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+    cfg = SSOTRankerDatasetConfig(
+        label_version="label_v7_raw_return_v1_h5",
+        label_family="raw_return_v1",
+        industry_neutral_label=False,
+        feature_set_version="feature_set_demo",
+        feature_cols=("return_5d",),
+        train_month_start=202501,
+        train_month_end=202501,
+        val_month_start=202502,
+        val_month_end=202502,
+        test_month_start=202503,
+        test_month_end=202503,
+        start_yyyymmdd="20250101",
+        end_yyyymmdd="20250331",
+    )
+    request = SharedTraderDatasetRequest(
+        trader_type="stable",
+        cfg=cfg,
+        encode_relevance=lambda values: [4 if float(value) > 0.0 else 0 for value in values],
+    )
+    foreign_request = SharedTraderDatasetRequest(
+        trader_type="stable",
+        cfg=replace(cfg, feature_set_version="feature_set_foreign"),
+        encode_relevance=lambda values: [4 if float(value) > 0.0 else 0 for value in values],
+    )
+    parts: dict[str, object] = {
+        "stable": {
+            "feature_cols": ["return_5d"],
+            "parts_X": {"train": [np.asarray([[0.01]], dtype=float)], "val": [], "test": []},
+            "parts_y": {"train": [np.asarray([4], dtype=int)], "val": [], "test": []},
+        }
+    }
+    stats: dict[str, object] = {"stable": {"success": True, "config": {"feature_set_version": "feature_set_demo"}}}
+    current = runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="fold_current",
+        requests=[request],
+        parts_by_trader=parts,
+        stats_by_trader=stats,
+    )
+    foreign = runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="fold_foreign",
+        requests=[foreign_request],
+        parts_by_trader=parts,
+        stats_by_trader={"stable": {"success": True, "config": {"feature_set_version": "feature_set_foreign"}}},
+    )
+    assert current is not None
+    assert foreign is not None
+    current_path = Path(str(current["cache_path"]))
+    foreign_path = Path(str(foreign["cache_path"]))
+    assert current_path.exists()
+    assert foreign_path.exists()
+
+    released = runtime_mod.release_prequential_fold_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="fold_current",
+        cache_events=[dict(current), dict(foreign)],
+    )
+
+    assert released["status"] == "released"
+    assert current_path.exists() is False
+    assert foreign_path.exists() is True
+    skipped = _require_list(released["skipped"])
+    assert any(_require_dict(item)["reason"] == "foreign_or_missing_run_id" for item in skipped)
 
 
 def test_train_lgbm_runtime_freezes_non_target_trader_to_baseline_results(tmp_path, monkeypatch) -> None:
@@ -3507,3 +3789,64 @@ def test_persist_paired_control_shared_dataset_cache_retries_after_enospc(tmp_pa
     assert stale_dir.exists() is False
     written_payload = pickle.loads(Path(str(out["cache_path"])).read_bytes())
     assert written_payload["paired_control_run_id"] == "pair_current"
+
+
+def test_persist_paired_control_shared_dataset_cache_skips_when_capacity_remains_full(tmp_path, monkeypatch) -> None:
+    import zservices.training.lgbm_training_runtime as runtime_mod
+
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    cache_root = tmp_path / "cache_root"
+    monkeypatch.setenv("STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT", str(cache_root))
+
+    @dataclass
+    class _DummyCfg:
+        feature_set_version: str = "fs_v1"
+        feature_cols: list[str] | None = None
+        train_month_start: int = 202401
+        train_month_end: int = 202412
+        val_month_start: int = 202501
+        val_month_end: int = 202502
+        test_month_start: int = 202503
+        test_month_end: int = 202504
+        start_yyyymmdd: str = "20240101"
+        end_yyyymmdd: str = "20250430"
+
+        def __post_init__(self) -> None:
+            if self.feature_cols is None:
+                self.feature_cols = ["f1", "f2"]
+
+    class _DummyRequest:
+        trader_type = "stable"
+        cfg = _DummyCfg()
+        include_splits = ("train", "val", "test")
+
+        @staticmethod
+        def encode_relevance(values):  # noqa: ANN001
+            return values
+
+    requests = [_DummyRequest()]
+    parts_by_trader: dict[str, object] = {"stable": {"parts_X": {"train": [np.zeros((1, 2), dtype=float)]}}}
+    stats_by_trader: dict[str, object] = {"stable": {"snapshot_days": 1, "lookahead_trading_days": 0}}
+    global_cache_dir = cache_root / runtime_mod._SHARED_DATASET_GLOBAL_CACHE_DIRNAME
+    original_write_bytes = Path.write_bytes
+
+    def _always_full(path_obj: Path, data: bytes) -> int:
+        if path_obj.parent == global_cache_dir:
+            original_write_bytes(path_obj, b"partial-cache")
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return original_write_bytes(path_obj, data)
+
+    monkeypatch.setattr(Path, "write_bytes", _always_full)
+
+    out = runtime_mod._persist_paired_control_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id="pair_current",
+        requests=requests,
+        parts_by_trader=parts_by_trader,
+        stats_by_trader=stats_by_trader,
+    )
+
+    assert out is not None
+    assert out["status"] == "skipped_capacity"
+    assert Path(str(out["cache_path"])).exists() is False

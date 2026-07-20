@@ -285,6 +285,8 @@ def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Pa
     labels = _as_dict(metadata.get("label_version_by_trader"))
     scopes = _as_dict(metadata.get("feature_scope_by_trader"))
     matrix = _as_dict(metadata.get("selector_model_matrix_by_trader"))
+    profile_by_trader = _as_dict(metadata.get("training_profile_id_by_trader"))
+    manifest_by_trader = _as_dict(metadata.get("manifest_path_by_trader"))
 
     assert model_paths["opportunistic"] == "/models/opportunistic_new.pkl"
     assert model_paths["stable"] == "/models/stable_old.pkl"
@@ -297,6 +299,12 @@ def test_targeted_lgbm_manifest_adopt_preserves_other_trader_models(tmp_path: Pa
     assert matrix["trend"]["feature_scope_id"] == "trend_minus_legacy_noise_keep_core_v1"
     assert matrix["opportunistic"]["model_path"] == "/models/opportunistic_new.pkl"
     assert "targeted_adopt" in matrix["opportunistic"]["override_kinds"]
+    assert profile_by_trader["stable"] == "profile_old"
+    assert profile_by_trader["opportunistic"] == "profile_new"
+    assert matrix["stable"]["training_profile_id"] == "profile_old"
+    assert matrix["opportunistic"]["training_profile_id"] == "profile_new"
+    assert manifest_by_trader["stable"] == "runtime_data/old_prod_manifest.json"
+    assert manifest_by_trader["opportunistic"] == "runtime_data/opportunistic_candidate_manifest.json"
     effective = _as_dict(metadata.get("effective_feature_cols_by_trader"))
     assert effective["stable"] == ["feat_stable_old"]
     assert effective["trend"] == ["feat_trend_old"]

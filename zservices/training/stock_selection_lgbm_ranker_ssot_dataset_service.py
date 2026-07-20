@@ -19,6 +19,7 @@ import math
 import time
 from collections import deque
 from collections.abc import Callable, Iterator, Mapping
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 from types import FunctionType
@@ -2011,6 +2012,9 @@ def build_ssot_ranker_datasets_shared_scan(
             "feature_cols": list(cfg.feature_cols),
             "parts_X": {"train": [], "val": [], "test": []},
             "parts_y": {"train": [], "val": [], "test": []},
+            # Keep pre-neutral labels only for rebuildable exact-split cache slices.
+            # They are never a model artifact or promotion evidence.
+            "raw_label_parts": {"train": [], "val": [], "test": []},
             "group_symbols": {"train": [], "val": [], "test": []},
             "group_sizes": {"train": [], "val": [], "test": []},
             "group_as_of_dates": {"train": [], "val": [], "test": []},
@@ -2581,7 +2585,8 @@ def build_ssot_ranker_datasets_shared_scan(
             if len(group_rows) < 2:
                 _increment_stats_counter(stats, "dropped_groups", "too_small")
                 continue
-            pre_neutral_group_y_float = [float(v) for v in list(group_y_float or []) if math.isfinite(float(v))]
+            raw_group_y_float = [float(v) for v in list(group_y_float or [])]
+            pre_neutral_group_y_float = [float(v) for v in raw_group_y_float if math.isfinite(float(v))]
             if bool(getattr(req.cfg, "industry_neutral_label", False)):
                 try:
                     labels_by_sym = {str(s): float(y) for s, y in zip(group_symbols, group_y_float, strict=True)}
@@ -2599,6 +2604,12 @@ def build_ssot_ranker_datasets_shared_scan(
             trader_parts = _dict_str_any(parts_by_trader.get(tt))
             _append_split_payload(trader_parts, "parts_X", str(split), X2)
             _append_split_payload(trader_parts, "parts_y", str(split), y_array)
+            _append_split_payload(
+                trader_parts,
+                "raw_label_parts",
+                str(split),
+                np.asarray(raw_group_y_float, dtype=float),
+            )
             _append_split_payload(trader_parts, "group_symbols", str(split), [str(item) for item in list(group_symbols)])
             _append_split_payload(trader_parts, "group_sizes", str(split), int(X2.shape[0]))
             _append_split_payload(trader_parts, "group_as_of_dates", str(split), str(emit_date))
@@ -2645,6 +2656,184 @@ def build_ssot_ranker_datasets_shared_scan(
             }
             stats_by_trader[tt] = _finalize_future_return_diag_stats(stats)
     return parts_by_trader, stats_by_trader
+
+
+def slice_shared_ranker_dataset_parts_to_exact_request(
+    *,
+    source_parts: Mapping[str, object],
+    source_stats: Mapping[str, object],
+    request: SharedTraderDatasetRequest,
+) -> tuple[JsonDict, JsonDict] | None:
+    """Rebuild one exact OOS split from cached point-in-time facts.
+
+    The source must be a broader same-semantic scan. This deliberately
+    re-applies label neutralization and relevance encoding instead of carrying
+    a source fold's rank labels into a different fold.
+    """
+    cfg = request.cfg
+    exact_ranges = _explicit_split_date_ranges(cfg)
+    if exact_ranges is None:
+        return None
+    source = _dict_str_any(source_parts)
+    raw_source_stats = _dict_str_any(source_stats)
+    source_config = _dict_str_any(raw_source_stats.get("config"))
+    semantic_fields = (
+        "label_version",
+        "label_family",
+        "entry_delay_days",
+        "horizon_days",
+        "commission",
+        "slippage",
+        "risk_adjusted_label",
+        "risk_adjusted_epsilon",
+        "industry_neutral_label",
+        "tail_risk_threshold",
+        "allow_experimental_multi_horizon_label",
+        "feature_set_version",
+        "feature_warmup_trading_days",
+        "embargo_trading_days",
+        "universe_policy_id",
+    )
+    expected = _init_ranker_dataset_stats(
+        cfg=cfg,
+        daily_dir=Path(str(raw_source_stats.get("daily_snapshot_dir") or ".")),
+        snapshot_days=_int_or_zero(raw_source_stats.get("snapshot_days")),
+        lookahead=int(cfg.entry_delay_days) + int(cfg.horizon_days),
+        purge_set_days=_int_or_zero(raw_source_stats.get("purge_set_days")),
+        pandera_strictness=str(raw_source_stats.get("pandera_validation_strictness") or _PANDERA_WARNING_ONLY),
+    )
+    expected_config = _dict_str_any(expected.get("config"))
+    if any(source_config.get(field) != expected_config.get(field) for field in semantic_fields):
+        return None
+    source_feature_cols = [str(value) for value in _list_any(source.get("feature_cols")) if str(value).strip()]
+    if source_feature_cols != [str(value) for value in list(cfg.feature_cols)]:
+        return None
+
+    parts_x = _dict_str_any(source.get("parts_X"))
+    raw_labels = _dict_str_any(source.get("raw_label_parts"))
+    group_symbols = _dict_str_any(source.get("group_symbols"))
+    group_dates = _dict_str_any(source.get("group_as_of_dates"))
+    future_returns = _dict_str_any(source.get("future_return_parts"))
+    future_drawdowns = _dict_str_any(source.get("future_max_drawdown_parts"))
+    if not all((parts_x, raw_labels, group_symbols, group_dates, future_returns, future_drawdowns)):
+        return None
+
+    stats = deepcopy(raw_source_stats)
+    stats["config"] = expected_config
+    stats["splits"] = {"train": 0, "val": 0, "test": 0}
+    stats["cache_exact_split_fact_slice"] = True
+    stats["cache_exact_split_source_ranges"] = deepcopy(source_config.get("split_date_ranges") or {})
+    stats["_future_return_diag_acc"] = expected["_future_return_diag_acc"]
+    stats["_label_distribution_acc"] = expected["_label_distribution_acc"]
+    stats.pop("future_return_diagnostics", None)
+    stats.pop("label_distribution_by_split", None)
+    output: JsonDict = {
+        "feature_cols": list(cfg.feature_cols),
+        "parts_X": {"train": [], "val": [], "test": []},
+        "parts_y": {"train": [], "val": [], "test": []},
+        "raw_label_parts": {"train": [], "val": [], "test": []},
+        "group_symbols": {"train": [], "val": [], "test": []},
+        "group_sizes": {"train": [], "val": [], "test": []},
+        "group_as_of_dates": {"train": [], "val": [], "test": []},
+        "future_return_parts": {split: {} for split in ("train", "val", "test")},
+        "future_max_drawdown_parts": {split: {} for split in ("train", "val", "test")},
+    }
+    industry_by_symbol = {str(key): str(value) for key, value in _dict_str_any(stats.get("industry_by_symbol")).items()}
+    if bool(cfg.industry_neutral_label) and not industry_by_symbol:
+        return None
+
+    for source_split in ("train", "val", "test"):
+        x_groups = _list_any(parts_x.get(source_split))
+        label_groups = _list_any(raw_labels.get(source_split))
+        symbol_groups = _list_any(group_symbols.get(source_split))
+        date_groups = _list_any(group_dates.get(source_split))
+        if not (len(x_groups) == len(label_groups) == len(symbol_groups) == len(date_groups)):
+            return None
+        source_return_parts = _dict_str_any(future_returns.get(source_split))
+        source_drawdown_parts = _dict_str_any(future_drawdowns.get(source_split))
+        for index, raw_date in enumerate(date_groups):
+            as_of_date = str(raw_date or "")
+            target_split = next(
+                (
+                    split
+                    for split, (start, end) in exact_ranges.items()
+                    if str(start) <= as_of_date <= str(end)
+                ),
+                None,
+            )
+            if target_split is None:
+                continue
+            try:
+                x_group = np.asarray(x_groups[index], dtype=float)
+                labels_before_neutral = np.asarray(label_groups[index], dtype=float)
+            except (IndexError, TypeError, ValueError, OverflowError):
+                return None
+            symbols = [str(value) for value in _list_any(symbol_groups[index])]
+            if x_group.ndim != 2 or len(symbols) != x_group.shape[0] or labels_before_neutral.shape != (x_group.shape[0],):
+                return None
+            label_values = [float(value) for value in labels_before_neutral.tolist()]
+            if bool(cfg.industry_neutral_label):
+                labels_by_symbol = {symbol: value for symbol, value in zip(symbols, label_values, strict=True)}
+                neutral = neutralize_labels_by_industry(labels=labels_by_symbol, industry_map=industry_by_symbol)
+                if neutral:
+                    label_values = [float(neutral.get(symbol, value)) for symbol, value in zip(symbols, label_values, strict=True)]
+            y_int = request.encode_relevance(list(label_values))
+            if len(y_int) != len(symbols):
+                return None
+            _append_split_payload(output, "parts_X", str(target_split), x_group)
+            _append_split_payload(
+                output,
+                "parts_y",
+                str(target_split),
+                np.asarray([int(value) for value in y_int], dtype=int),
+            )
+            _append_split_payload(output, "raw_label_parts", str(target_split), labels_before_neutral)
+            _append_split_payload(output, "group_symbols", str(target_split), symbols)
+            _append_split_payload(output, "group_sizes", str(target_split), int(x_group.shape[0]))
+            _append_split_payload(output, "group_as_of_dates", str(target_split), as_of_date)
+            for horizon_key, horizon_groups in source_return_parts.items():
+                groups = _list_any(horizon_groups)
+                if index >= len(groups):
+                    return None
+                _append_nested_split_payload(
+                    output,
+                    "future_return_parts",
+                    str(target_split),
+                    str(horizon_key),
+                    np.asarray(groups[index], dtype=float),
+                )
+            for horizon_key, horizon_groups in source_drawdown_parts.items():
+                groups = _list_any(horizon_groups)
+                if index >= len(groups):
+                    return None
+                _append_nested_split_payload(
+                    output,
+                    "future_max_drawdown_parts",
+                    str(target_split),
+                    str(horizon_key),
+                    np.asarray(groups[index], dtype=float),
+                )
+            _increment_stats_counter(stats, "splits", str(target_split))
+            _update_label_distribution_acc(
+                stats=stats,
+                split=str(target_split),
+                label_values=list(label_values),
+                pre_neutral_values=[float(value) for value in labels_before_neutral.tolist()],
+            )
+            group_returns: dict[int, list[float]] = {}
+            for horizon in _R1_FUTURE_RETURN_HORIZONS:
+                source_groups = _list_any(source_return_parts.get(f"{int(horizon)}d"))
+                if index >= len(source_groups):
+                    return None
+                group_returns[int(horizon)] = [float(value) for value in np.asarray(source_groups[index], dtype=float).tolist()]
+            _update_future_return_diag_acc(
+                stats=stats,
+                split=str(target_split),
+                future_returns_by_horizon=group_returns,
+            )
+    if not any(_list_any(_dict_str_any(output["parts_X"]).get(split)) for split in ("train", "val", "test")):
+        return None
+    return output, _finalize_future_return_diag_stats(stats)
 
 
 def iter_ssot_cross_section_ranker_groups(
@@ -3542,6 +3731,7 @@ __all__ = [
     "SSOTRankerDatasetConfig",
     "SharedTraderDatasetRequest",
     "build_ssot_ranker_datasets_shared_scan",
+    "slice_shared_ranker_dataset_parts_to_exact_request",
     "iter_ssot_cross_section_ranker_groups",
     "calc_feature_non_nan_ratio_by_col",
     "evaluate_new_feature_coverage_gate",

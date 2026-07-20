@@ -44,6 +44,14 @@ from zservices.trading.trading_plan_offline_evaluation_service import (
 )
 
 
+def _bootstrap_cli_services() -> None:
+    """Initialize the standard DI composition root for standalone replay runs."""
+    from zinfra.di.bootstrap import get_container
+    from zinfra.di.service_bootstrap import bootstrap_services
+
+    bootstrap_services(get_container())
+
+
 def _split_csv(raw: str) -> list[str]:
     return [str(item).strip() for item in str(raw or "").split(",") if str(item).strip()]
 
@@ -1545,7 +1553,11 @@ import logging
 import sys
 from pathlib import Path
 
+from zinfra.di.bootstrap import get_container
+from zinfra.di.service_bootstrap import bootstrap_services
 from zservices.trading.production_aligned_replay_service import generate_production_aligned_replay_report
+
+bootstrap_services(get_container())
 
 for logger_name in (
     "trad_data.sources.local.local_loader",
@@ -2246,13 +2258,6 @@ def main(argv: list[str] | None = None) -> int:
     )
     if not snapshot_days:
         raise SystemExit("snapshot_days_empty_in_requested_window")
-    trading_days = _resolve_trading_days(
-        start_date=str(args.start_date),
-        end_date=str(args.end_date),
-        snapshot_root=snapshot_root,
-    )
-    if not trading_days:
-        raise SystemExit("trading_days_empty_in_requested_window")
 
     resume_mode = str(args.resume_mode)
     compare_identity = _build_compare_identity(
@@ -2291,6 +2296,15 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps(out, ensure_ascii=False, indent=2))
         return 0
+
+    _bootstrap_cli_services()
+    trading_days = _resolve_trading_days(
+        start_date=str(args.start_date),
+        end_date=str(args.end_date),
+        snapshot_root=snapshot_root,
+    )
+    if not trading_days:
+        raise SystemExit("trading_days_empty_in_requested_window")
 
     if auto_bootstrap_current_incumbents and resume_mode in {"compare_only", "continue_partial"}:
         expected_bootstrap_artifacts = _expected_bootstrap_artifact_paths(sandbox_root=sandbox_root)

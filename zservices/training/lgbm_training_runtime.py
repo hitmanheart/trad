@@ -102,6 +102,7 @@ from zservices.training.lgbm_training_runtime_shared_dataset_helpers import (
     _persist_paired_control_shared_dataset_cache,
     _try_load_paired_control_shared_dataset_cache,
     _validate_shared_dataset_stats_integrity,
+    release_prequential_fold_shared_dataset_cache,
 )
 
 logger = get_logger(__name__)
@@ -966,18 +967,29 @@ def build_prequential_weekly_oos_evidence(
             "candidate_recipe": dict(candidate),
             "incumbent_recipe": dict(incumbent),
         }
-    train_months = _int_or_default(
+    candidate_train_months = _int_or_default(
         candidate.get("train_window_months"),
         int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
     )
+    incumbent_train_months = _int_or_default(
+        incumbent.get("train_window_months"),
+        int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
+    )
     try:
-        fold_plan = _build_prequential_weekly_fold_plan(
+        candidate_fold_plan = _build_prequential_weekly_fold_plan(
             trading_days=trading_days,
             label_lookahead_trading_days=int(label_lookahead_trading_days),
-            train_window_months=int(train_months),
+            train_window_months=int(candidate_train_months),
+        )
+        incumbent_fold_plan = _build_prequential_weekly_fold_plan(
+            trading_days=trading_days,
+            label_lookahead_trading_days=int(label_lookahead_trading_days),
+            train_window_months=int(incumbent_train_months),
         )
     except (TypeError, ValueError) as exc:
         return {"status": "blocked", "reason": f"prequential_oos_fold_plan_invalid:{exc}"}
+    if len(candidate_fold_plan) != len(incumbent_fold_plan):
+        return {"status": "blocked", "reason": "prequential_oos_fold_count_mismatch"}
 
     runner = train_runner or _train_lgbm_ranker_models_from_ssot_daily_snapshots
     evidence_root = Path(runtime_dir) / "stock_selector_prequential_oos" / str(evidence_id)
@@ -992,35 +1004,77 @@ def build_prequential_weekly_oos_evidence(
         }
         for trader in requested_traders
     }
-    for fold in fold_plan:
-        fold_number = _int_or_default(fold.get("fold_number"), 0)
-        split_ranges = _dict_or_empty(fold.get("exact_split_date_ranges"))
-        test_week = _dict_or_empty(fold.get("test_week"))
+    for candidate_fold, incumbent_fold in zip(candidate_fold_plan, incumbent_fold_plan, strict=True):
+        fold_number = _int_or_default(candidate_fold.get("fold_number"), 0)
+        incumbent_fold_number = _int_or_default(incumbent_fold.get("fold_number"), 0)
+        candidate_split_ranges = _dict_or_empty(candidate_fold.get("exact_split_date_ranges"))
+        incumbent_split_ranges = _dict_or_empty(incumbent_fold.get("exact_split_date_ranges"))
+        test_week = _dict_or_empty(candidate_fold.get("test_week"))
+        incumbent_test_week = _dict_or_empty(incumbent_fold.get("test_week"))
         test_end = str(test_week.get("end") or "")
-        if not test_end or not split_ranges:
+        candidate_val = _dict_or_empty(candidate_split_ranges.get("val"))
+        incumbent_val = _dict_or_empty(incumbent_split_ranges.get("val"))
+        candidate_test = _dict_or_empty(candidate_split_ranges.get("test"))
+        incumbent_test = _dict_or_empty(incumbent_split_ranges.get("test"))
+        same_exam_window = (
+            fold_number == incumbent_fold_number
+            and dict(test_week) == dict(incumbent_test_week)
+            and dict(candidate_val) == dict(incumbent_val)
+            and dict(candidate_test) == dict(incumbent_test)
+            and str(candidate_fold.get("label_mature_cutoff") or "")
+            == str(incumbent_fold.get("label_mature_cutoff") or "")
+        )
+        if not test_end or not candidate_split_ranges or not incumbent_split_ranges:
             return {"status": "blocked", "reason": "prequential_oos_fold_payload_invalid"}
+        if not same_exam_window:
+            return {"status": "blocked", "reason": "prequential_oos_exam_window_mismatch"}
         fold_root = evidence_root / f"fold_{fold_number:02d}"
         shared_dataset_cache_run_id = f"{evidence_id}__fold_{fold_number:02d}__shared_dataset"
+        candidate_train = _dict_or_empty(candidate_split_ranges.get("train"))
+        incumbent_train = _dict_or_empty(incumbent_split_ranges.get("train"))
+        shared_dataset_source_start = min(
+            str(candidate_train.get("start") or ""),
+            str(incumbent_train.get("start") or ""),
+        )
+        if not shared_dataset_source_start:
+            return {"status": "blocked", "reason": "prequential_oos_shared_source_start_missing"}
         shared = {
             "as_of_date": test_end,
             "trader_types": list(requested_traders),
             "max_date_yyyymmdd_override": str(max_date_yyyymmdd),
-            "exact_split_date_ranges": dict(split_ranges),
-            "shared_dataset_cache_run_id": shared_dataset_cache_run_id,
+            # OOS must only consume the already-frozen fact snapshot. The
+            # writable scheduler prepares missing derived facts beforehand.
+            "stock_behavior_allow_refresh": False,
         }
-        candidate_result = runner(
-            runtime_dir=fold_root / "candidate_runtime",
-            model_dir=fold_root / "candidate_models",
-            job_id=f"{evidence_id}__fold_{fold_number:02d}__candidate",
-            **shared,
-            **candidate,
-        )
         incumbent_result = runner(
             runtime_dir=fold_root / "incumbent_runtime",
             model_dir=fold_root / "incumbent_models",
             job_id=f"{evidence_id}__fold_{fold_number:02d}__incumbent",
             **shared,
+            exact_split_date_ranges=dict(incumbent_split_ranges),
+            shared_dataset_cache_run_id=shared_dataset_cache_run_id,
+            shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
             **incumbent,
+        )
+        candidate_result = runner(
+            runtime_dir=fold_root / "candidate_runtime",
+            model_dir=fold_root / "candidate_models",
+            job_id=f"{evidence_id}__fold_{fold_number:02d}__candidate",
+            **shared,
+            exact_split_date_ranges=dict(candidate_split_ranges),
+            shared_dataset_cache_run_id=shared_dataset_cache_run_id,
+            shared_dataset_source_start_yyyymmdd=shared_dataset_source_start.replace("-", ""),
+            **candidate,
+        )
+        candidate_reuse = _dict_or_empty(candidate_result.get("shared_dataset_build_reuse"))
+        candidate_cache_events = [
+            *_list_or_empty(candidate_reuse.get("group_hits")),
+            *_list_or_empty(candidate_reuse.get("group_writes")),
+        ]
+        cache_release = release_prequential_fold_shared_dataset_cache(
+            runtime_dir=runtime_dir,
+            paired_control_run_id=shared_dataset_cache_run_id,
+            cache_events=[item for item in candidate_cache_events if isinstance(item, Mapping)],
         )
         candidate_metrics = _prequential_test_metric_by_trader(candidate_result)
         incumbent_metrics = _prequential_test_metric_by_trader(incumbent_result)
@@ -1037,8 +1091,16 @@ def build_prequential_weekly_oos_evidence(
             {
                 "fold_number": int(fold_number),
                 "shared_dataset_cache_run_id": shared_dataset_cache_run_id,
+                "shared_dataset_cache_run_ids": {
+                    "candidate": shared_dataset_cache_run_id,
+                    "incumbent": shared_dataset_cache_run_id,
+                },
+                "shared_dataset_cache_release": dict(cache_release),
+                "shared_dataset_source_start": shared_dataset_source_start,
                 "test_week": dict(test_week),
-                "exact_split_date_ranges": dict(split_ranges),
+                "candidate_exact_split_date_ranges": dict(candidate_split_ranges),
+                "incumbent_exact_split_date_ranges": dict(incumbent_split_ranges),
+                "exam_window_semantics": "same_test_val_and_maturity_cutoff_recipe_specific_train_v1",
                 "candidate_success": bool(candidate_result.get("success")),
                 "incumbent_success": bool(incumbent_result.get("success")),
                 "candidate_by_trader": dict(candidate_metrics),
@@ -1100,23 +1162,34 @@ def build_prequential_weekly_oos_evidence(
             "future_excess_delta": float(candidate_excess - incumbent_excess),
         }
     all_comparable = all(_dict_or_empty(summary.get(trader)).get("status") == "ready" for trader in requested_traders)
-    all_non_degraded = all(
-        float(_dict_or_empty(summary.get(trader)).get("future_return_delta") or 0.0) >= 0.0
-        and float(_dict_or_empty(summary.get(trader)).get("future_excess_delta") or 0.0) >= 0.0
+    promotion_eligible_traders = [
+        trader
         for trader in requested_traders
-    ) if all_comparable else False
+        if _dict_or_empty(summary.get(trader)).get("status") == "ready"
+        and float(_dict_or_empty(summary.get(trader)).get("future_return_delta") or 0.0) >= 0.0
+        and float(_dict_or_empty(summary.get(trader)).get("future_excess_delta") or 0.0) >= 0.0
+    ]
+    rejected_traders = [trader for trader in requested_traders if trader not in promotion_eligible_traders]
+    all_non_degraded = bool(all_comparable and len(promotion_eligible_traders) == len(requested_traders))
+    status = (
+        "passed"
+        if all_non_degraded
+        else ("partial_passed" if promotion_eligible_traders else "failed")
+    )
     evidence: JsonDict = {
-        "schema_version": "stock_selector_prequential_oos_v1",
+        "schema_version": "stock_selector_prequential_oos_v2",
         "evidence_id": str(evidence_id),
-        "status": "passed" if all_comparable and all_non_degraded else "failed",
+        "status": status,
         "scope": "selector_raw_posterior_only",
-        "fold_count": int(len(fold_plan)),
+        "fold_count": int(len(candidate_fold_plan)),
         "label_lookahead_trading_days": int(label_lookahead_trading_days),
         "candidate_recipe": dict(candidate),
         "incumbent_recipe": dict(incumbent),
         "folds": list(fold_rows),
         "summary_by_trader": dict(summary),
-        "pass_rule": "all_traders_candidate_return_and_excess_not_below_incumbent",
+        "promotion_eligible_traders": list(promotion_eligible_traders),
+        "rejected_traders": list(rejected_traders),
+        "pass_rule": "per_trader_candidate_return_and_excess_not_below_incumbent",
     }
     evidence_root.mkdir(parents=True, exist_ok=True)
     evidence_path = evidence_root / "prequential_oos_evidence.json"
@@ -1138,6 +1211,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     train_window_months: int = STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
     val_window_months: int = STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
     test_window_months: int = STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
+    feature_warmup_trading_days: int = 80,
     sample_time_decay_enabled: bool = STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED,
     sample_time_decay_half_life_days: int = STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS,
     sample_time_decay_weight_min: float = STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN,
@@ -1158,6 +1232,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     exact_split_date_ranges: Mapping[str, object] | None = None,
     deployment_refit_all_mature_splits: bool = False,
     shared_dataset_cache_run_id: str | None = None,
+    shared_dataset_source_start_yyyymmdd: str | None = None,
+    stock_behavior_allow_refresh: bool = True,
 ) -> JsonDict:
     """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
     try:
@@ -1244,6 +1320,15 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
                 window_cfg=window_cfg,
                 exact_split_date_ranges=normalized_exact_split_ranges,
             )
+        source_start = str(shared_dataset_source_start_yyyymmdd or "").strip()
+        if source_start:
+            if not normalized_exact_split_ranges or len(source_start) != 8 or not source_start.isdigit():
+                raise ValueError("shared_dataset_source_start_requires_exact_split_and_yyyymmdd")
+            source_start_iso = date(int(source_start[:4]), int(source_start[4:6]), int(source_start[6:8])).isoformat()
+            train_start = str(_dict_or_empty(normalized_exact_split_ranges.get("train")).get("start") or "")
+            if not train_start or source_start_iso > train_start:
+                raise ValueError("shared_dataset_source_start_must_cover_exact_train_start")
+            window_cfg["start_yyyymmdd"] = source_start
     except LGBM_RUNTIME_ARGUMENT_VALIDATION_EXCEPTIONS as exc:
         return {"success": False, "error": f"invalid_train_window:{exc}", "models": []}
     feature_supply_registry = get_stock_selection_feature_supply_registry(
@@ -1296,6 +1381,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         train_window_months=int(train_window_months),
         val_window_months=int(val_window_months),
         test_window_months=int(test_window_months),
+        feature_warmup_trading_days=max(0, int(feature_warmup_trading_days)),
         sample_time_decay_enabled=bool(sample_time_decay_enabled),
         sample_time_decay_half_life_days=int(sample_time_decay_half_life_days),
         sample_time_decay_weight_min=float(sample_time_decay_weight_min),
@@ -1319,6 +1405,8 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     )
     if normalized_exact_split_ranges:
         training_parameter_snapshot["exact_split_date_ranges"] = dict(normalized_exact_split_ranges)
+    if str(shared_dataset_source_start_yyyymmdd or "").strip():
+        training_parameter_snapshot["shared_dataset_source_start_yyyymmdd"] = str(shared_dataset_source_start_yyyymmdd)
     training_parameter_snapshot["deployment_refit_all_mature_splits"] = bool(
         deployment_refit_all_mature_splits and not normalized_exact_split_ranges
     )
@@ -1513,7 +1601,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
             val_date_end=str(_dict_or_empty(normalized_exact_split_ranges.get("val")).get("end") or ""),
             test_date_start=str(_dict_or_empty(normalized_exact_split_ranges.get("test")).get("start") or ""),
             test_date_end=str(_dict_or_empty(normalized_exact_split_ranges.get("test")).get("end") or ""),
-            feature_warmup_trading_days=80 if normalized_exact_split_ranges else 0,
+            feature_warmup_trading_days=max(0, int(feature_warmup_trading_days)),
             embargo_trading_days=_resolve_dataset_embargo_trading_days(
                 embargo_days=int(embargo_days),
                 exact_split_date_ranges=normalized_exact_split_ranges,
@@ -1571,6 +1659,7 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         trader_runtime_specs=trader_runtime_specs,
         stock_behavior_feature_columns=STOCK_BEHAVIOR_FEATURE_COLUMNS,
         ensure_stock_behavior_range_ready=ensure_stock_behavior_range_ready,
+        allow_refresh=bool(stock_behavior_allow_refresh),
     )
     if stock_behavior_preflight and not bool(stock_behavior_preflight.get("success")):
         return _failure_payload(

@@ -3239,7 +3239,7 @@
   - Docker/app：`lgbm_training_runtime_shared_dataset_helpers.py` + `lgbm_training_runtime.py` targeted `mypy` 通过。
   - Docker/app：LGBM runtime shared dataset/cache 与 quality gate targeted `pytest` 通过，45 passed。
 - 影响面确认
-  - 不改变 `paired_control_shared_dataset_build_v2` cache schema、cache key 字段、request signature、baseline quality merge 字段、`shared_dataset_build_incomplete` 错误码、integrity `by_trader` 字段或 cache recovery 行为。
+  - 当时不改变 `paired_control_shared_dataset_build_v2` cache schema、cache key 字段、request signature、baseline quality merge 字段、`shared_dataset_build_incomplete` 错误码、integrity `by_trader` 字段或 cache recovery 行为。当前该历史 schema 已由 `v5_exact_fact_slice` 替代；现行约束以 `PROJECT_CONTRACTS.md` 为准。
   - 不改变训练样本生成、训练数据内容、模型 latest/history/manifest、reward/observation/action、正式 scheduler 或 auto-promotion 语义；本批只治理 JSON/cache/report 外壳类型边界。
 - 当前效果
   - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2812 -> 2786。
@@ -3259,7 +3259,7 @@
   - Docker/app：`lgbm_training_runtime_shared_dataset_helpers.py` + `lgbm_training_runtime.py` targeted `mypy` 通过。
   - Docker/app：LGBM runtime shared dataset/cache 与 quality gate targeted `pytest` 通过，45 passed。
 - 影响面确认
-  - 不改变 `paired_control_shared_dataset_build_v2` cache schema、exact hit、projected feature view、reencoded hit、requested cache key/path、capacity recovery 或 cache write retry 行为。
+  - 当时不改变 `paired_control_shared_dataset_build_v2` cache schema、exact hit、projected feature view、reencoded hit、requested cache key/path、capacity recovery 或 cache write retry 行为。当前该历史 schema 已由 `v5_exact_fact_slice` 替代；现行约束以 `PROJECT_CONTRACTS.md` 为准。
   - 不改变 numpy arrays parts、pickle 序列化内容、训练样本重编码、模型 latest/history/manifest、reward/observation/action、正式 scheduler 或 auto-promotion 语义；本批只治理 cache 外壳类型边界。
 - 当前效果
   - `zservices` 全体显式 `dict[str, Any]` 粗略计数：2786 -> 2773。

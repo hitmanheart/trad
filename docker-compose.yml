@@ -90,6 +90,10 @@ services:
       - .:/app
       - ./docker_data:/app/docker_data
       - trad_data_unified_snapshot:/snapshot_unified
+    # 正式 LGBM 周训由本服务消费 request；共享数据集缓存必须与训练入口同源。
+    # 该目录仅存可重建的内容寻址中间数据，不承载模型或晋级证据。
+    tmpfs:
+      - /tmp/selector_quality_repair/shared_dataset_build_cache:size=8589934592
     depends_on:
       mongo:
         condition: service_healthy
@@ -105,6 +109,7 @@ services:
       - LANG=zh_CN.UTF-8
       - LC_ALL=zh_CN.UTF-8
       - NVIDIA_VISIBLE_DEVICES=all
+      - STOCK_SELECTION_SHARED_DATASET_CACHE_ROOT=/tmp/selector_quality_repair/shared_dataset_build_cache
       - SECTOR_FEATURE_PROVIDER_CACHE_ROOT=/tmp/sector_feature_provider_cache
     working_dir: /app
     networks:
@@ -141,7 +146,7 @@ services:
       - ./docker_data:/app/docker_data
       - trad_data_unified_snapshot:/app/trad_data/unified:ro
     tmpfs:
-      - /tmp/selector_quality_repair/shared_dataset_build_cache:size=4294967296
+      - /tmp/selector_quality_repair/shared_dataset_build_cache:size=8589934592
       - /tmp/rl_training_prepared:size=2147483648
     depends_on:
       mongo:
@@ -186,7 +191,7 @@ services:
       - ./runtime_data/accounting:/app/runtime_data/accounting:ro
       - trad_data_unified_snapshot:/app/trad_data/unified:ro
     tmpfs:
-      - /tmp/selector_quality_repair/shared_dataset_build_cache:size=4294967296
+      - /tmp/selector_quality_repair/shared_dataset_build_cache:size=8589934592
       - /tmp/rl_training_prepared:size=2147483648
     depends_on:
       mongo:

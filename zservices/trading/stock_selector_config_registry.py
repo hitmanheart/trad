@@ -308,6 +308,10 @@ def _build_selector_model_matrix_metadata(
     training_profile_id: str,
     feature_set_version: str,
     label_family_version: str,
+    training_profile_id_by_trader: Mapping[str, object] | None = None,
+    train_window_months_by_trader: Mapping[str, object] | None = None,
+    manifest_path_by_trader: Mapping[str, object] | None = None,
+    manifest_as_of_date_by_trader: Mapping[str, object] | None = None,
     target_traders: set[str] | None = None,
 ) -> JsonDict:
     targets = set(target_traders or set())
@@ -335,6 +339,10 @@ def _build_selector_model_matrix_metadata(
             override_kinds.append("targeted_adopt")
         selector_model_matrix_by_trader[trader_key] = {
             "model_path": model_path,
+            "training_profile_id": str(_as_dict(training_profile_id_by_trader).get(trader_key) or training_profile_id or ""),
+            "train_window_months": _as_dict(train_window_months_by_trader).get(trader_key),
+            "manifest_path": str(_as_dict(manifest_path_by_trader).get(trader_key) or ""),
+            "manifest_as_of_date": str(_as_dict(manifest_as_of_date_by_trader).get(trader_key) or ""),
             "feature_scope_id": scope_id,
             "feature_scope_signature": str(feature_scope_signature_by_trader.get(trader_key) or ""),
             "label_version": label_version,
@@ -351,6 +359,36 @@ def _build_selector_model_matrix_metadata(
         "per_trader_overrides": per_trader_overrides,
         "selector_model_matrix_by_trader": selector_model_matrix_by_trader,
     }
+
+
+def _resolve_per_trader_lineage(
+    *,
+    current_metadata: Mapping[str, object],
+    manifest: Mapping[str, object],
+    manifest_path: str | None,
+    target_traders: set[str],
+) -> JsonDict:
+    parameter_snapshot = _as_dict(manifest.get("training_parameter_snapshot"))
+    candidate_values = {
+        "training_profile_id": str(manifest.get("training_profile_id") or ""),
+        "train_window_months": parameter_snapshot.get("train_window_months", manifest.get("train_window_months")),
+        "manifest_path": str(manifest_path or ""),
+        "manifest_as_of_date": str(manifest.get("as_of_date") or ""),
+    }
+    result: JsonDict = {}
+    for field, candidate_value in candidate_values.items():
+        current_by_trader = _as_dict(current_metadata.get(f"{field}_by_trader"))
+        fallback = current_metadata.get(field)
+        values: JsonDict = {}
+        for trader_type in STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES:
+            trader_key = str(trader_type)
+            values[trader_key] = (
+                candidate_value
+                if not target_traders or trader_key in target_traders
+                else current_by_trader.get(trader_key, fallback)
+            )
+        result[f"{field}_by_trader"] = values
+    return result
 
 
 def _discover_matching_supervised_shadow_metadata(
@@ -556,6 +594,10 @@ class StockSelectorConfigRegistry:
                     training_profile_id=str(metadata.get("training_profile_id") or ""),
                     feature_set_version=str(metadata.get("feature_set_version") or ""),
                     label_family_version=str(metadata.get("label_family_version") or ""),
+                    training_profile_id_by_trader=_as_dict(metadata.get("training_profile_id_by_trader")),
+                    train_window_months_by_trader=_as_dict(metadata.get("train_window_months_by_trader")),
+                    manifest_path_by_trader=_as_dict(metadata.get("manifest_path_by_trader")),
+                    manifest_as_of_date_by_trader=_as_dict(metadata.get("manifest_as_of_date_by_trader")),
                     target_traders=_target_traders_from_metadata(metadata),
                 )
                 current["metadata"] = {
@@ -762,6 +804,12 @@ class StockSelectorConfigRegistry:
             "lgbm_ranker_enabled": True,
             "lgbm_ranker_model_paths": dict(adopted_paths),
         }
+        per_trader_lineage = _resolve_per_trader_lineage(
+            current_metadata=current_metadata,
+            manifest=manifest,
+            manifest_path=manifest_path,
+            target_traders=target_traders,
+        )
         selector_matrix_metadata = _build_selector_model_matrix_metadata(
             model_paths_by_trader=adopted_paths,
             feature_scope_by_trader=feature_scope_by_trader,
@@ -770,6 +818,10 @@ class StockSelectorConfigRegistry:
             training_profile_id=str(manifest.get("training_profile_id") or ""),
             feature_set_version=str(manifest.get("feature_set_version") or ""),
             label_family_version=str(manifest.get("label_family_version") or ""),
+            training_profile_id_by_trader=_as_dict(per_trader_lineage.get("training_profile_id_by_trader")),
+            train_window_months_by_trader=_as_dict(per_trader_lineage.get("train_window_months_by_trader")),
+            manifest_path_by_trader=_as_dict(per_trader_lineage.get("manifest_path_by_trader")),
+            manifest_as_of_date_by_trader=_as_dict(per_trader_lineage.get("manifest_as_of_date_by_trader")),
             target_traders=target_traders,
         )
         selector_explanation_metadata = _build_selector_explanation_metadata(
@@ -793,10 +845,14 @@ class StockSelectorConfigRegistry:
             "feature_set_version": str(manifest.get("feature_set_version") or ""),
             "label_family_version": str(manifest.get("label_family_version") or ""),
             "training_profile_id": str(manifest.get("training_profile_id") or ""),
+            "training_profile_id_by_trader": _as_dict(per_trader_lineage.get("training_profile_id_by_trader")),
             "universe_policy": dict(universe_policy),
             "train_window_months": training_parameter_snapshot.get(
                 "train_window_months", manifest.get("train_window_months")
             ),
+            "train_window_months_by_trader": _as_dict(per_trader_lineage.get("train_window_months_by_trader")),
+            "manifest_path_by_trader": _as_dict(per_trader_lineage.get("manifest_path_by_trader")),
+            "manifest_as_of_date_by_trader": _as_dict(per_trader_lineage.get("manifest_as_of_date_by_trader")),
             "sample_time_decay_enabled": bool(
                 training_parameter_snapshot.get(
                     "sample_time_decay_enabled", manifest.get("sample_time_decay_enabled", False)
