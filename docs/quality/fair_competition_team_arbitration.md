@@ -27,6 +27,15 @@
   - 仲裁权重（听谁更多）：`zservices/trading/trading_plan_generation_service.py` 内 Phase B2。
   - 执行约束（能否交易/如何调仓）：default/team plan 会应用 TradingPolicy（抑制换手、避免机械清仓）。
 
+### 研究评测与生产资金为什么故意不同
+
+- **生产链**的目标是让下一阶段的团队账户争取更高的风险调整后收益。因此它读取已成熟的 fair25d 证据，按动态仲裁权重影响 Team Signals 融合和 seat budget，再配合平滑与单次变动上限，避免因短期波动频繁大幅换仓。
+- **隔离研究 fair25d**的目标是回答“某一 trader/RL 模型本身是否比另一模型更强”，不是模拟生产账户的最终收益最大化。它固定使用 `evaluation_seat_allocation_mode=equal_seat`：隔离 20 万账户总风险预算为 90%，四个正式 seat 各占 22.5%，并同时固定 Team Signals 融合权重与 seat budget。
+- 这样做是为了消除资金倾斜带来的混杂因素：若强 trader 因上一窗口表现获得更多资金，本窗口收益会同时反映“模型能力”和“资金更多”，无法公平比较 challenger 与 incumbent。固定等席位后，差异主要来自模型/信号、同源选股、执行和风控语义。
+- 边界不可倒置：研究 `equal_seat` 不会读取、写入或覆盖正式仲裁权重 SSOT；生产动态权重也不得回填研究窗口。研究 fair25d 只有在证据完整时，才可作为**下一阶段**生产权重的二级输入。
+- `equal_seat` 不等于同 universe 股票组合诊断的 `equal_weight`。前者固定四个 trader 的资金条件；后者只用于人工显式的股票组合诊断，默认不参与资金分配或模型晋级。
+- 入口、字段和产物定位见 [`docs/howto/team_gate_replay.md`](../howto/team_gate_replay.md) 与 [`docs/howto/evaluation_entrypoints.md`](../howto/evaluation_entrypoints.md)。
+
 ## 2) 关键代码链路（当前结构 → 目标结构）
 
 - 当前结构（已存在）

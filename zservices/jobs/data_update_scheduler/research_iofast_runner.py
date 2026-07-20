@@ -133,6 +133,13 @@ def task_from_research_job(payload: Mapping[str, object]) -> DataUpdateTask:
     )
 
 
+def _build_research_scheduler() -> object:
+    """Use the same composition root as the long-lived formal scheduler."""
+    from bootstrap_app_services import build_data_update_scheduler
+
+    return build_data_update_scheduler()
+
+
 class ResearchJobStore:
     """Durable state for explicit research runners, never a formal request inbox."""
 
@@ -310,9 +317,7 @@ def run_research_job_once(
     if claimed is None:
         return {"status": "skipped", "reason": "job_not_claimable", "job_id": str(job_id)}
     if scheduler_factory is None:
-        from .scheduler import DataUpdateScheduler
-
-        scheduler_factory = DataUpdateScheduler
+        scheduler_factory = _build_research_scheduler
     scheduler = scheduler_factory()
     task = task_from_research_job(claimed)
     try:

@@ -37,7 +37,8 @@
   - 不允许拿新模型的近期表现去对比 incumbent 的历史表现。
   - 历史冠军自己的旧窗口成绩，不得当作未来每一轮研究的永久基线。
   - 当前 challenger 是否更强，默认必须回到当前近期同窗、同语义、正式 fairness compare 口径重新判断。
-  - 若生产计划不足而使用研究链补证，必须在同一隔离 20 万账户、同一最近连续 25d、同一 selection 日期语义下，成对重建 incumbent 与 challenger 计划；研究链只替代公平证据来源，不替代正式 model gate、registry write gate 与冠军登记留痕。
+  - 若生产计划不足而使用研究链补证，必须在同一隔离 20 万账户、同一最近连续 25d、同一 selection 日期语义下，成对重建 incumbent 与 challenger 计划；模型能力 compare 固定 `evaluation_seat_allocation_mode=equal_seat`，即四个 seat 各占全账户 22.5% 风险预算，消除资金倾斜噪音。研究链只替代公平证据来源，不替代正式 model gate、registry write gate 与冠军登记留痕。
+  - `equal_seat` 只是一致的 trader 资金条件，不是股票 `equal_weight` 基线，也不表示生产计划放弃动态仲裁。生产会以已成熟的等席位 fair25d 能力结果计算下一阶段资金权重；本窗口结果不得反向参与本窗口资金分配。
   - 研究 fallback 的账户与派生产物必须留在 run / research 专属目录；不得用正式 `runtime_data/accounting` 充当研究账户，也不得刷新正式 latest。现任冠军的普通 current-incumbents fair25d 只能回答“冠军当前多强”，不能单边证明 challenger 可晋级。
   - paired formal sidecar 除汇总指标外，必须为 challenger 与 incumbent 分别保留同一 replay 产生的轨迹引用：逐日组合净值、成交、订单和费用事实。轨迹只用于归因，不改变 model gate、registry write gate 或正式交易行为。
   - 轨迹产物必须随 training run 落在 `formal_reference_eval/trajectories/<lane>/`，并带 `run_id / trader_type / horizon / plan_root / window`；不得复用全局 `paper_trading_last`，也不得写入正式 `runtime_data/accounting/*`。

@@ -156,7 +156,7 @@
     - Bayes / PositionSizing 默认自动维护已退役；需要重新研究 `auto/Bayes` 时，显式维护命令、容器选择、governed-safe replay 和验收顺序统一看 `docs/howto/bayes_evidence_maintenance.md`；README 不再维护一次性生成命令。
   - 门禁对照（facts-only）：`zservices/trading/trade_gate_offline_compare_service.py`
   - 选股正式主链（facts-only）
-    - 当前正式主线：`18m LGBM ranker`
+    - 当前正式训练主线：`6m LGBM ranker`（`6m` 学习、`1m` 验证、`1m` 检验、`42d` 时间衰减、`80d` 特征 warmup）。已采用的旧 `18m` 模型仅是历史 incumbent；不得再用于训练、OOS 控制组重建或自动周训。
     - 当前正式训练 manifest：以 `runtime_data/stock_selector_registry__global.json::current.metadata.manifest_path` 为准；当前由 registry 指向最新已 adopt 的 4 trader manifest。
     - 当前正式绑定注册表：`runtime_data/stock_selector_registry__global.json`
     - 正式切换工具：`tools/adopt_stock_selector_lgbm_candidate.py`

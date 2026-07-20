@@ -216,7 +216,7 @@
   - `design_version=stock_selection_lgbm_fix_lgbm_2_v1`
   - `feature_set_version=stock_selection_features_v11_1_energy_profile_trader_specific`
   - `label_family_version=label_v7`
-  - `training_profile_id=stock_selection_lgbm_profile_18m_td84_msw_soft_v1`
+  - `training_profile_id=stock_selection_lgbm_profile_6m_td42_msw_soft_v2`
   - 共享正式字段：`structure_pullback_quality / structure_distribution_risk_score`
   - `stable` 保留 v11 边界并排除 energy profile 字段
   - `trend / opportunistic / explorer` 启用 trader-specific energy profile 字段

@@ -243,6 +243,17 @@ def _load_team_budget_arbitration_weights(
     as_of_date: str,
 ) -> tuple[dict[str, float], JsonDict]:
     equal = _normalize_weight_map({}, seat_ids=seat_ids)
+    if str(getattr(cfg, "evaluation_seat_allocation_mode", "production") or "production") == "equal_seat":
+        return equal, {
+            "mode_effective": "equal",
+            "status": "ok",
+            "reason": "research_fair25d_fixed_equal_seat",
+            "evaluation_seat_allocation_mode": "equal_seat",
+            "weights_equal": dict(equal),
+            "weights_candidate": dict(equal),
+            "weights_source": "research_equal_seat",
+            "facts_only": True,
+        }
     path = _arbitration_weights_last_path(cfg)
     diag: JsonDict = {
         "mode_effective": "equal",

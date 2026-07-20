@@ -185,6 +185,10 @@ class TradingPlanGenerationConfig:
     # Sandbox compare callers may override this to avoid polluting formal evidence-backed weights.
     arbitration_weights_last_path_override: str | None = None
     arbitration_weights_history_dir_override: str | None = None
+    # Research-only fair25d input. This is intentionally not loaded from SSOT: a
+    # model comparison may fix four seats to equal capital without changing
+    # production's evidence-driven arbitration policy.
+    evaluation_seat_allocation_mode: str = "production"  # production|equal_seat
     # Phase B3-x: MarketEnv -> trader weight policy.
     # Formal production defaults to off; research compare may still override this
     # field locally for off/shadow/apply A/B evidence.

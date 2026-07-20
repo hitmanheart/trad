@@ -9,23 +9,57 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 JsonDict = dict[str, object]
 
 STOCK_SELECTION_LGBM_DESIGN_VERSION = "stock_selection_lgbm_fix_lgbm_2_v1"
 STOCK_SELECTION_LGBM_FEATURE_SET_VERSION = "stock_selection_features_v11_1_energy_profile_trader_specific"
 STOCK_SELECTION_LGBM_LABEL_FAMILY_VERSION = "label_v7"
-STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID = "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID = "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
 STOCK_SELECTION_LGBM_FORMAL_TRADER_TYPES = ("stable", "trend", "opportunistic", "explorer")
 STOCK_SELECTION_LGBM_SHARED_FEATURE_SCOPE_ID = "shared_scope_all_traders"
-STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS = 18
-STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS = 4
-STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS = 4
+STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS = 6
+STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS = 1
+STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS = 1
 STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_ENABLED = True
-STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS = 84
+STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS = 42
 STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MIN = 0.35
 STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX = 2.00
 STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED = True
 STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE = "market_state_soft_v1"
+
+
+def get_stock_selection_lgbm_formal_recipe() -> JsonDict:
+    """Return the only recipe allowed to create formal LGBM selector artifacts."""
+
+    return {
+        "train_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
+        "val_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS),
+        "test_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS),
+        "feature_warmup_trading_days": 80,
+        "sample_time_decay_half_life_days": int(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS),
+        "training_profile_id": STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
+    }
+
+
+def validate_stock_selection_lgbm_formal_recipe(recipe: Mapping[str, object]) -> str:
+    """Reject metadata that attempts to reopen retired LGBM training windows."""
+
+    for key, expected in get_stock_selection_lgbm_formal_recipe().items():
+        actual = recipe.get(key)
+        if key == "training_profile_id" and actual is None:
+            continue
+        if isinstance(expected, int):
+            try:
+                normalized_actual = int(actual) if actual is not None else int(expected)
+            except (TypeError, ValueError):
+                normalized_actual = None
+            if normalized_actual != int(expected):
+                return f"formal_lgbm_recipe_locked:{key}={actual}:expected={expected}"
+        elif str(actual or "").strip() != str(expected):
+            return f"formal_lgbm_recipe_locked:{key}={actual}:expected={expected}"
+    return ""
 
 STOCK_SELECTION_SUPERVISED_DESIGN_VERSION = "stock_selection_supervised_baseline_v1"
 STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION = "stock_selection_supervised_features_v1"
@@ -151,11 +185,11 @@ def get_stock_selection_lgbm_version_contract() -> JsonDict:
             "profile": STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE,
         },
         "notes": [
-            "fix-lgbm-2 起，18m 是当前正式主线训练窗口；24m 不再作为正式默认口径。",
+            "正式 LGBM 训练固定使用 6m 学习窗、1m 验证窗、1m 检验窗和 42 个交易日时间衰减。",
             "训练模型必须同时留痕 design_version + training_profile_id + 参数快照。",
             "若 manifest / adopt 未显式写出该 design_version 与 training_profile_id，则不能当作 fix-lgbm-2 正式证据。",
             "label_v7 起，explorer 默认标签族从 discovery_balance_v2 升级为 structural_repair_v1；当前默认进一步收窄为 explorer_repair_horizon_confirmation_v1。",
-            "这轮只改 explorer 学习目标，不改 18m 训练窗口、时间衰减、市场状态加权。",
+            "旧 18m/84d manifest 只允许作为历史版本读取或既有同窗证据的对照来源；正式训练、重建和自动周训不得再使用该配方。",
             (
                 "自 2026-04-06 起，LGBM 正式特征主线升级为 v6_sector_top3："
                 "保留 v5 的市场环境/股性/板块热度主干，但正式撤出 4 个弱板块资金流字段，"
@@ -489,6 +523,8 @@ __all__ = [
     "STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_WEIGHT_MAX",
     "STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_ENABLED",
     "STOCK_SELECTION_LGBM_DEFAULT_MARKET_STATE_WEIGHT_PROFILE",
+    "get_stock_selection_lgbm_formal_recipe",
+    "validate_stock_selection_lgbm_formal_recipe",
     "STOCK_SELECTION_SUPERVISED_DESIGN_VERSION",
     "STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION",
     "STOCK_SELECTION_SUPERVISED_LABEL_VERSION",

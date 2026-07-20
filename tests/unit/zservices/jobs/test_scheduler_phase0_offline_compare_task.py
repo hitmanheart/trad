@@ -33,6 +33,8 @@ def test_scheduler_phase0_offline_compare_task_writes_metadata(monkeypatch: pyte
         assert kwargs['position_sizing_mode_on'] == 'market_regime_position_overlay_v1'
         assert kwargs['rebalance_scheduler_mode_off'] == 'static_urgency_v1'
         assert kwargs['rebalance_scheduler_mode_on'] == 'learning_intent_successor_v1'
+        assert kwargs['target_gross_exposure_off'] == 0.65
+        assert kwargs['target_gross_exposure_on'] == 0.85
         return {
             'status': 'ok',
             'generated_at': '2026-03-10T12:00:00+00:00',
@@ -53,6 +55,8 @@ def test_scheduler_phase0_offline_compare_task_writes_metadata(monkeypatch: pyte
             'position_sizing_mode_on': 'market_regime_position_overlay_v1',
             'rebalance_scheduler_mode_off': 'static_urgency_v1',
             'rebalance_scheduler_mode_on': 'learning_intent_successor_v1',
+            'target_gross_exposure_off': '0.65',
+            'target_gross_exposure_on': '0.85',
         },
     )
 

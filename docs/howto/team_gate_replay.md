@@ -20,6 +20,12 @@
   - 验证 fair25d 权重主链的传导效果；不再用 MarketEnv policy 做隔离 `off|shadow|apply` 对照
   - 默认不引入新口径、不再造回测工具（防脑裂）
 
+- 研究 fair25d 与生产资金分配（强约束）
+  - 研究链的 `formal-current` fair25d 首先回答“某个 trader/RL 模型在相同资金条件下是否更强”，因此必须显式写 `evaluation_seat_allocation_mode=equal_seat`：隔离 20 万账户的总风险预算仍为 90%，四个正式 seat 固定各占 22.5%。Team Signals 融合与 team seat budget 必须同时使用这一输入。
+  - 生产链回答“下一阶段团队账户应把更多机会给谁”，因此继续根据已经成熟的 fair25d 证据计算动态仲裁权重，再作用于未来正式计划。生产动态权重绝不回填研究窗口，也不作为 challenger 与 incumbent 的不同资金条件。
+  - 人话：研究先让四个人拿同样的考试卷和时间，测谁的模型更会赚钱；生产再根据已经完成的考试成绩决定以后更信谁。两者目的不同，资金分配不同是刻意设计，不是脑裂。
+  - 禁止误读：`evaluation_seat_allocation_mode=equal_seat` 不是股票组合 `equal_weight` 基线，不代表正式生产退回等权，也不能把研究结果直接写入 registry、订单、仓位或正式仲裁权重 SSOT。
+
 - 产物（SSOT）
   - 计划输出（按日）
     - 交易计划文件读法统一看 `docs/architecture/TRADING_PLAN_RUNTIME_ENTRY_MATRIX.md`
@@ -36,6 +42,7 @@
       - `scope=default_team_only`（只影响 default/team 融合；不改 per-trader 计划）
       - `weights_by_trader`（最终融合权重）
       - `weights_source_mode`（权重来源：disabled/carry_forward/offline_eval_applied/...）
+      - `arbitration_weights.evaluation_seat_allocation_mode`（仅隔离 fair25d 可为 `equal_seat`；正式计划必须为 `production`）
       - `market_env_bias.mode=off`（当前正式默认；`shadow/apply` 只应出现在隔离研究对照）
       - `market_env_bias.apply_candidate=true|false`（历史兼容字段；当前正式生产和长窗研究默认都不 apply）
   - 离线评估报告：
@@ -67,6 +74,7 @@
 
 - 长窗对比（研究/决策用；只写 sandbox，不污染主线运行产物）
   - 当前定位：这是"重大决策研究入口"，不是日常主线；canonical 入口已是 `team_gate_long_window_compare` task/request + `zservices/trading/team_gate_long_window_compare_service.py`。
+  - 术语边界：本节命令中的 `18m` 仅表示 Team Gate 隔离回放的观察期；它不是 LGBM 标签训练窗口，不能据此重开已退役的 `18m/4m/4m/84d` 选股训练配方。
   - 用途：当你要复核 Team Gate / fair25d 当前链路的长窗证据、订单传导与席位/风险边界时，使用这条 sandbox 研究能力。
   - 当前正式限制：长窗 compare 只能回答"Team Gate 这层是否值得更进一步"，不能越权替代 `promotion_evidence` 的项目级真钱门禁，也不能替代 `profit_path_diagnostics` 的跨层归因。
   - 长期能力边界：这条 compare 是 Team Gate 的长期研究/决策能力，应保留；但它不是正式赚钱证据主入口，也不是第二套回测框架。正式赚钱结论仍先看 `trading_plan_offline_eval_last.json`、`promotion_evidence_last.json` 和 `profit_path_diagnostics_last.json`。

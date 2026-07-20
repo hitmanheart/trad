@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from threading import Lock
 from typing import Protocol
@@ -495,7 +496,12 @@ class SchedulerWorkflowFactory:
         with self._host.lock:
             pending[task_sector_env.task_id] = task_sector_env
 
-    def create_weekly_lgbm_training_workflow(self, *, workflow_id: str | None = None) -> str:
+    def create_weekly_lgbm_training_workflow(
+        self,
+        *,
+        workflow_id: str | None = None,
+        lgbm_training_metadata: Mapping[str, object] | None = None,
+    ) -> str:
         active_workflow_id = self._active_lgbm_weekly_workflow_id()
         if active_workflow_id:
             logger.warning(
@@ -513,6 +519,8 @@ class SchedulerWorkflowFactory:
         )
         as_of_date = datetime.date.today().isoformat()
         schedule_job_id = "stock_selection_lgbm_weekly_workflow"
+        requested_training_metadata = dict(lgbm_training_metadata or {})
+        reusable_oos_evidence_path = str(requested_training_metadata.get("prequential_oos_evidence_path") or "").strip()
 
         task_stock_behavior = DataUpdateTask(
             task_id=f"{workflow_id}_stock_behavior_weekly_prepare",
@@ -553,6 +561,13 @@ class SchedulerWorkflowFactory:
                 "training_chain_source": "stock_selection_lgbm_weekly_workflow",
                 "risk_adjusted_label": True,
                 "industry_neutral_label": True,
+                # The workflow accepts only a completed OOS receipt path.  Recipe
+                # overrides are intentionally not propagated from task requests.
+                **(
+                    {"prequential_oos_evidence_path": reusable_oos_evidence_path}
+                    if reusable_oos_evidence_path
+                    else {}
+                ),
             },
             depends_on=[task_stock_behavior.task_id],
             dependent_tasks=[],

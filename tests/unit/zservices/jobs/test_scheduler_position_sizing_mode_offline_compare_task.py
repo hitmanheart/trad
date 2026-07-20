@@ -28,6 +28,7 @@ def test_scheduler_position_sizing_mode_offline_compare_task_writes_metadata(mon
 
     def _fake_report(**kwargs: Any) -> dict[str, Any]:
         assert kwargs['window_end'] == '2026-03-06'
+        assert kwargs['account_snapshot_root'] == 'runtime_data/research_accounts/cash_200000'
         assert kwargs['skip_plan_generation'] is True
         assert kwargs['allow_long_plan_rebuild'] is True
         assert kwargs['max_plan_build_count'] == 180
@@ -47,6 +48,7 @@ def test_scheduler_position_sizing_mode_offline_compare_task_writes_metadata(mon
         metadata={
             'window_end': '2026-03-06',
             'eval_horizon_trading_days': 60,
+            'account_snapshot_root': 'runtime_data/research_accounts/cash_200000',
             'skip_plan_generation': True,
             'allow_long_plan_rebuild': True,
             'max_plan_build_count': 180,
@@ -60,3 +62,27 @@ def test_scheduler_position_sizing_mode_offline_compare_task_writes_metadata(mon
     assert meta.get('generated') is True
     assert meta.get('output_path') == 'runtime_data/position_sizing_mode_offline_compare_last.json'
     assert meta.get('window_end') == '2026-03-06'
+
+
+def test_scheduler_position_sizing_mode_offline_compare_task_propagates_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import zservices.trading.position_sizing_mode_offline_compare_service as svc
+
+    def _failing_report(**_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError('calendar_not_configured')
+
+    monkeypatch.setattr(svc, 'generate_position_sizing_mode_offline_compare_report', _failing_report)
+    task = DataUpdateTask(
+        task_id='ps-fail',
+        task_type=DataUpdateTaskType.POSITION_SIZING_MODE_OFFLINE_COMPARE,
+        priority=TaskPriority.LOW,
+        metadata={'window_end': '2026-03-06'},
+    )
+
+    with pytest.raises(RuntimeError, match='calendar_not_configured'):
+        _Host()._execute_position_sizing_mode_offline_compare(task, trace_id='t1')
+
+    meta = task.metadata['position_sizing_mode_offline_compare']
+    assert _is_json_dict(meta)
+    assert meta == {'generated': False, 'error': 'calendar_not_configured'}

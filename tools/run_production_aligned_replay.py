@@ -114,6 +114,12 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help="结果对齐语义：默认评估当前正式系统；历史归因时才允许 historical-baseline",
     )
     parser.add_argument(
+        "--evaluation-seat-allocation-mode",
+        default="production",
+        choices=["production", "equal_seat"],
+        help="研究 fair25d 的四席资金条件；equal_seat 仅允许 research + formal-current",
+    )
+    parser.add_argument(
         "--readonly-candidate-shadow-field",
         default="off",
         choices=["off", "selection_scores_raw", "effective_scores", "effective_scores_rank_based", "ranked_symbols"],
@@ -159,6 +165,7 @@ def main() -> int:
             args.trader_rl_serving_registry_override_path or ""
         ),
         alignment_mode=str(args.alignment_mode),
+        evaluation_seat_allocation_mode=str(args.evaluation_seat_allocation_mode),
         readonly_candidate_shadow_field=str(args.readonly_candidate_shadow_field),
         trace_id=str(args.trace_id),
         parent_trace_id=str(args.parent_trace_id),

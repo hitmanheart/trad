@@ -38,6 +38,7 @@ class _FakeScheduler:
         self.created: list[tuple[object, object, dict[str, Any]]] = []
         self.daily_workflows: list[dict[str, Any]] = []
         self.weekly_lgbm_workflows: list[str] = []
+        self.weekly_lgbm_training_metadata: list[dict[str, Any]] = []
 
     def create_task(
         self,
@@ -67,9 +68,11 @@ class _FakeScheduler:
         self,
         *,
         workflow_id: str | None = None,
+        lgbm_training_metadata: dict[str, Any] | None = None,
     ) -> str:
         resolved = str(workflow_id or f"weekly_lgbm_training_{len(self.weekly_lgbm_workflows) + 1}")
         self.weekly_lgbm_workflows.append(resolved)
+        self.weekly_lgbm_training_metadata.append(dict(lgbm_training_metadata or {}))
         return resolved
 
 
@@ -199,6 +202,38 @@ def test_task_request_inbox_weekly_lgbm_workflow_uses_scheduler_dag(
         "workflow_id": expected_workflow_id,
         "training_chain_source": "stock_selection_lgbm_weekly_workflow",
     }
+
+
+def test_task_request_inbox_weekly_lgbm_only_passes_completed_oos_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    paths = TaskRequestPaths(base_dir=Path("runtime_data") / "task_requests")
+    submit_task_request(
+        request_type="weekly_lgbm_training_workflow",
+        payload={
+            "lgbm_training_metadata": {
+                "prequential_oos_evidence_path": "stock_selector_prequential_oos/completed/prequential_oos_evidence.json",
+                "train_window_months": 18,
+            }
+        },
+        source="test",
+        paths=paths,
+    )
+
+    scheduler = _FakeScheduler()
+    summary = process_task_request_inbox(
+        scheduler=scheduler,
+        paths=paths,
+        max_per_tick=10,
+        dedupe_ttl_seconds=0,
+    )
+
+    assert summary["accepted"] == 1
+    assert scheduler.weekly_lgbm_training_metadata == [
+        {"prequential_oos_evidence_path": "stock_selector_prequential_oos/completed/prequential_oos_evidence.json"}
+    ]
 
 
 def test_task_request_inbox_fair25d_baseline_refresh_uses_existing_scheduler_task(
@@ -952,6 +987,7 @@ def test_task_request_inbox_accepts_position_sizing_mode_offline_compare(tmp_pat
         payload={
             'window_ends_file': 'runtime_data/window_ends_position_sizing_52.txt',
             'eval_horizon_trading_days': 60,
+            'account_snapshot_root': 'runtime_data/research_accounts/cash_200000',
             'mode_a': 'kelly_cap_only',
             'mode_b': 'bayes_kelly',
             'apply_mode': 'enforce',
@@ -976,6 +1012,7 @@ def test_task_request_inbox_accepts_position_sizing_mode_offline_compare(tmp_pat
     assert priority == TaskPriority.LOW
     assert md.get('window_ends_file') == 'runtime_data/window_ends_position_sizing_52.txt'
     assert md.get('eval_horizon_trading_days') == 60
+    assert md.get('account_snapshot_root') == 'runtime_data/research_accounts/cash_200000'
     assert md.get('mode_a') == 'kelly_cap_only'
     assert md.get('mode_b') == 'bayes_kelly'
     assert md.get('skip_plan_generation') is True
@@ -1344,6 +1381,8 @@ def test_task_request_inbox_accepts_exit_policy_offline_compare(tmp_path: Path, 
             'window_ends_file': 'runtime_data/window_ends_position_sizing_52.txt',
             'eval_horizon_trading_days': 60,
             'exit_policy_horizon_days': 5,
+            'account_snapshot_root': 'runtime_data/research_accounts/current_200k',
+            'position_sizing_mode_requested': 'market_regime_position_overlay_v1',
             'resume': True,
             'continue_on_error': True,
         },
@@ -1363,6 +1402,8 @@ def test_task_request_inbox_accepts_exit_policy_offline_compare(tmp_path: Path, 
     assert md.get('window_ends_file') == 'runtime_data/window_ends_position_sizing_52.txt'
     assert md.get('eval_horizon_trading_days') == 60
     assert md.get('exit_policy_horizon_days') == 5
+    assert md.get('account_snapshot_root') == 'runtime_data/research_accounts/current_200k'
+    assert md.get('position_sizing_mode_requested') == 'market_regime_position_overlay_v1'
     assert md.get('resume') is True
     assert md.get('continue_on_error') is True
     assert md.get('execution_lane') == 'research_iofast'
@@ -1393,6 +1434,8 @@ def test_task_request_inbox_accepts_phase0_offline_compare(tmp_path: Path, monke
             'rebalance_scheduler_mode_on': 'learning_intent_successor_v1',
             'rebalance_scheduler_apply_mode_off': 'enforce',
             'rebalance_scheduler_apply_mode_on': 'enforce',
+            'target_gross_exposure_off': 0.8,
+            'target_gross_exposure_on': 1.0,
         },
         source='test',
         paths=paths,
@@ -1417,6 +1460,8 @@ def test_task_request_inbox_accepts_phase0_offline_compare(tmp_path: Path, monke
     assert md.get('rebalance_scheduler_mode_on') == 'learning_intent_successor_v1'
     assert md.get('rebalance_scheduler_apply_mode_off') == 'enforce'
     assert md.get('rebalance_scheduler_apply_mode_on') == 'enforce'
+    assert md.get('target_gross_exposure_off') == 0.8
+    assert md.get('target_gross_exposure_on') == 1.0
     assert md.get('execution_lane') == 'research_iofast'
     assert md.get('preferred_container') == 'scheduler_iofast'
     assert md.get('resource_class') == 'heavy_research'

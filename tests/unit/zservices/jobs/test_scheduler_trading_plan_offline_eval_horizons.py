@@ -37,7 +37,14 @@ def _required_weight_results(*, horizon: int = 25, effective_status: str = "ok")
     results: dict[str, object] = {}
     for trader in ["stable", "trend", "opportunistic", "explorer"]:
         results[f"{trader}__{int(horizon)}"] = {
-            "effective_25d_evidence": {"status": str(effective_status)},
+            "effective_25d_evidence": {
+                "status": str(effective_status),
+                "days_total": 25,
+                "days_with_any_signal": 20,
+                "effective_signal_ratio": 0.80,
+                "plan_coverage_ratio": 1.0,
+            },
+            "plan_coverage_ratio": 1.0,
             "candidate": {
                 "metrics": {"success": True, "total_return": 0.01},
                 "replay_mode": "formal_current_order_based_v1",
@@ -144,6 +151,37 @@ def test_precheck_forces_regenerate_when_latest_lacks_fair25d_weight_evidence(
     assert precheck["reason"] == "offline_eval_last_missing_required_weight_evidence"
     assert required["ok"] is False
     assert "stable__25" in _require_strings(required["missing_keys"])
+
+
+def test_precheck_rejects_signal_target_position_as_formal_fair25d_evidence(tmp_path: Path) -> None:
+    """Signal-state diagnostics must not masquerade as formal order-execution evidence."""
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir()
+    last_path = runtime_dir / "trading_plan_offline_eval_last.json"
+    results = _required_weight_results(horizon=25, effective_status="ok")
+    for row in results.values():
+        candidate = _require_mapping(_require_mapping(row)["candidate"])
+        candidate["replay_mode"] = "signals_target_position_v1"
+    last_path.write_text(
+        json.dumps({"window_end": "2026-07-03", "results": results}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+    precheck, required = _scheduler()._maybe_force_regenerate_for_required_weight_evidence(
+        precheck={"facts_only": True, "should_generate": False, "reason": "window_end_already_evaluated"},
+        offline_eval_last_path=last_path,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        horizons=[25],
+    )
+
+    assert precheck["should_generate"] is True
+    assert required is not None
+    assert _require_strings(required["invalid_keys"]) == [
+        "stable__25",
+        "trend__25",
+        "opportunistic__25",
+        "explorer__25",
+    ]
 
 
 def test_refresh_arbitration_weights_skips_when_latest_already_current(
@@ -474,6 +512,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_incumbent_fingerprin
                     "replay_mode": "rebuild_all_with_current_incumbents",
                     "window_sampling": "latest_only",
                     "alignment_mode": "formal-current",
+                    "evaluation_seat_allocation_mode": "equal_seat",
                 },
             },
             ensure_ascii=False,
@@ -561,6 +600,7 @@ def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_inv
                     "replay_mode": "rebuild_all_with_current_incumbents",
                     "window_sampling": "latest_only",
                     "alignment_mode": "formal-current",
+                    "evaluation_seat_allocation_mode": "equal_seat",
                 },
             },
             ensure_ascii=False,
@@ -588,6 +628,55 @@ def test_fair25d_baseline_refresh_regenerates_when_research_plan_contract_is_inv
     latest = _require_mapping(plan["latest_research_current_incumbents_fair25d"])
     assert latest["status"] == "rejected"
     assert latest["reason"] == "research_plan_contract_invalid"
+
+
+def test_fair25d_baseline_refresh_regenerates_when_fresh_research_lacks_equal_seat_identity(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-equal-seat reports cannot prove a current model-ability baseline."""
+    monkeypatch.chdir(tmp_path)
+    runtime_dir = tmp_path / "runtime_data"
+    runtime_dir.mkdir()
+    runtime_path = runtime_dir / "production_aligned_replay_runtime__research_current_incumbents_fair25d_20260706_200kacct.json"
+    runtime_path.write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "phase": "finished",
+                "alignment_mode": "formal-current",
+                "request": {
+                    "trader_types": ["stable", "trend", "opportunistic", "explorer"],
+                    "horizons": [25],
+                    "replay_mode": "rebuild_all_with_current_incumbents",
+                    "window_sampling": "latest_only",
+                    "alignment_mode": "formal-current",
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class _Calendar:
+        def get_trading_dates(self, start_date: str, end_date: str) -> list[str]:
+            del start_date, end_date
+            return [f"2026-06-{day:02d}" for day in range(1, 31)] + ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-06"]
+
+    monkeypatch.setattr("zservices.trading.calendar_service.get_calendar_service", lambda: _Calendar())
+    task = DataUpdateTask(
+        task_id="fair25d-missing-equal-seat",
+        task_type=DataUpdateTaskType.TRADING_PLAN_OFFLINE_EVAL,
+        priority=TaskPriority.NORMAL,
+        metadata={"as_of_date": "2026-07-06", "max_stale_trading_days": 3},
+    )
+
+    plan = _scheduler()._build_fair25d_baseline_refresh_plan(task=task)
+
+    assert plan["should_generate"] is True
+    latest = _require_mapping(plan["latest_research_current_incumbents_fair25d"])
+    assert latest["status"] == "rejected"
+    assert latest["reason"] == "research_fair25d_requires_equal_seat_allocation"
 
 
 def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_stale(
@@ -659,6 +748,7 @@ def test_fair25d_baseline_refresh_generates_research_current_incumbents_when_sta
     replay_kwargs = _require_mapping(replay_calls["kwargs"])
     assert replay_kwargs["replay_mode"] == "rebuild_all_with_current_incumbents"
     assert replay_kwargs["alignment_mode"] == "formal-current"
+    assert replay_kwargs["evaluation_seat_allocation_mode"] == "equal_seat"
     assert replay_kwargs["window_sampling"] == "latest_only"
     assert replay_kwargs["horizons"] == [25]
     assert replay_kwargs["write_last"] is False

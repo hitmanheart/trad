@@ -43,6 +43,7 @@ from share.contracts.model_version_contracts import (
     STOCK_SELECTION_SUPERVISED_FEATURE_SET_VERSION,
     STOCK_SELECTION_SUPERVISED_LABEL_VERSION,
     STYLE_FIT_SHADOW_SUPERVISED_LABEL_VERSION,
+    validate_stock_selection_lgbm_formal_recipe,
 )
 from share.utils.stock_selection_feature_builders import (
     ENERGY_PROFILE_CANDIDATE_FEATURE_NAMES,  # noqa: F401 - legacy test/import surface
@@ -102,10 +103,28 @@ from zservices.training.lgbm_training_runtime_shared_dataset_helpers import (
     _persist_paired_control_shared_dataset_cache,
     _try_load_paired_control_shared_dataset_cache,
     _validate_shared_dataset_stats_integrity,
-    release_prequential_fold_shared_dataset_cache,
+    release_prequential_fold_shared_dataset_cache as _release_prequential_fold_shared_dataset_cache,
 )
 
 logger = get_logger(__name__)
+
+
+def release_prequential_fold_shared_dataset_cache(
+    *,
+    runtime_dir: Path,
+    paired_control_run_id: str,
+    cache_events: Sequence[Mapping[str, object]],
+) -> JsonDict:
+    """Compatibility entry point for explicit cache-maintenance callers.
+
+    Prequential OOS no longer invokes this automatically because semantic global
+    fact caches must survive later folds and controlled retries.
+    """
+    return _release_prequential_fold_shared_dataset_cache(
+        runtime_dir=runtime_dir,
+        paired_control_run_id=paired_control_run_id,
+        cache_events=cache_events,
+    )
 _SHARED_DATASET_GLOBAL_CACHE_DIRNAME = _shared_dataset_helpers._SHARED_DATASET_GLOBAL_CACHE_DIRNAME
 _recover_paired_control_shared_dataset_cache_capacity = (
     _shared_dataset_helpers._recover_paired_control_shared_dataset_cache_capacity
@@ -951,6 +970,8 @@ def build_prequential_weekly_oos_evidence(
 
     This is a selector-only raw posterior check. It neither reads nor writes the
     selector registry and cannot be presented as an end-to-end RL promotion.
+    Both sides use the locked formal 6m recipe; legacy manifests are read-only
+    historical evidence and must not be reconstructed here.
     """
     requested_traders = [str(value).strip().lower() for value in trader_types if str(value).strip()]
     if not requested_traders:
@@ -959,6 +980,16 @@ def build_prequential_weekly_oos_evidence(
     incumbent = _prequential_recipe_from_snapshot(incumbent_recipe)
     if not incumbent:
         return {"status": "blocked", "reason": "prequential_oos_incumbent_recipe_missing"}
+    for role, recipe in (("candidate", candidate), ("incumbent", incumbent)):
+        recipe_deviation = validate_stock_selection_lgbm_formal_recipe(recipe)
+        if recipe_deviation:
+            return {
+                "status": "blocked",
+                "reason": f"prequential_oos_{role}_{recipe_deviation}",
+                "scope": "selector_raw_posterior_only",
+                "candidate_recipe": dict(candidate),
+                "incumbent_recipe": dict(incumbent),
+            }
     if _prequential_effective_recipe_signature(candidate) == _prequential_effective_recipe_signature(incumbent):
         return {
             "status": "blocked",
@@ -1067,15 +1098,16 @@ def build_prequential_weekly_oos_evidence(
             **candidate,
         )
         candidate_reuse = _dict_or_empty(candidate_result.get("shared_dataset_build_reuse"))
-        candidate_cache_events = [
-            *_list_or_empty(candidate_reuse.get("group_hits")),
-            *_list_or_empty(candidate_reuse.get("group_writes")),
-        ]
-        cache_release = release_prequential_fold_shared_dataset_cache(
-            runtime_dir=runtime_dir,
-            paired_control_run_id=shared_dataset_cache_run_id,
-            cache_events=[item for item in candidate_cache_events if isinstance(item, Mapping)],
-        )
+        # The global cache key already includes the immutable fact semantics.  Keeping
+        # a validated entry lets later OOS folds and interrupted retries reuse the
+        # expensive all-market scan; it is never promotion evidence.
+        cache_release: JsonDict = {
+            "status": "preserved_global_content",
+            "paired_control_run_id": shared_dataset_cache_run_id,
+            "reason": "semantic_global_cache_reused_across_prequential_folds_and_retries",
+            "group_hits": len(_list_or_empty(candidate_reuse.get("group_hits"))),
+            "group_writes": len(_list_or_empty(candidate_reuse.get("group_writes"))),
+        }
         candidate_metrics = _prequential_test_metric_by_trader(candidate_result)
         incumbent_metrics = _prequential_test_metric_by_trader(incumbent_result)
         candidate_missing_test_metrics = _prequential_missing_test_metric_reasons(
@@ -1235,7 +1267,19 @@ def _train_lgbm_ranker_models_from_ssot_daily_snapshots(
     shared_dataset_source_start_yyyymmdd: str | None = None,
     stock_behavior_allow_refresh: bool = True,
 ) -> JsonDict:
-    """从 stock_daily/daily SSOT 重建历史截面，按 K7 切分训练 LGBMRanker（阶段一）。"""
+    """从 stock_daily/daily SSOT 以唯一正式 6m 配方重建历史截面并训练 LGBMRanker。"""
+    recipe_deviation = validate_stock_selection_lgbm_formal_recipe(
+        {
+            "train_window_months": int(train_window_months),
+            "val_window_months": int(val_window_months),
+            "test_window_months": int(test_window_months),
+            "feature_warmup_trading_days": int(feature_warmup_trading_days),
+            "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
+            "training_profile_id": training_profile_id,
+        }
+    )
+    if recipe_deviation:
+        return {"success": False, "error": recipe_deviation, "models": []}
     try:
         from lightgbm.sklearn import LGBMRanker
     except LGBM_RUNTIME_OPTIONAL_IMPORT_EXCEPTIONS as exc:  # pragma: no cover

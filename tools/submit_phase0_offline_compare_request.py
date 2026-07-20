@@ -36,6 +36,8 @@ def submit_phase0_offline_compare_request(
     max_plan_build_count: int = 40,
     allow_long_plan_rebuild: bool = False,
     max_trade_fraction_per_day: float = 0.5,
+    target_gross_exposure_off: float | None = None,
+    target_gross_exposure_on: float | None = None,
     position_sizing_mode_off: str | None = None,
     position_sizing_mode_on: str | None = None,
     position_sizing_apply_mode_off: str | None = None,
@@ -59,6 +61,10 @@ def submit_phase0_offline_compare_request(
         'allow_long_plan_rebuild': bool(allow_long_plan_rebuild),
         'max_trade_fraction_per_day': float(max_trade_fraction_per_day),
     }
+    if target_gross_exposure_off is not None:
+        payload['target_gross_exposure_off'] = float(target_gross_exposure_off)
+    if target_gross_exposure_on is not None:
+        payload['target_gross_exposure_on'] = float(target_gross_exposure_on)
     if account_snapshot_root is not None and str(account_snapshot_root).strip():
         payload['account_snapshot_root'] = str(account_snapshot_root).strip()
     optional = {
@@ -97,6 +103,8 @@ def main() -> int:
     parser.add_argument('--max-plan-build-count', type=int, default=40)
     parser.add_argument('--allow-long-plan-rebuild', action='store_true')
     parser.add_argument('--max-trade-fraction-per-day', type=float, default=0.5)
+    parser.add_argument('--target-gross-exposure-off', type=float, default=None)
+    parser.add_argument('--target-gross-exposure-on', type=float, default=None)
     parser.add_argument('--position-sizing-mode-off', default=None)
     parser.add_argument('--position-sizing-mode-on', default=None)
     parser.add_argument('--position-sizing-apply-mode-off', default=None)
@@ -121,6 +129,8 @@ def main() -> int:
         max_plan_build_count=int(args.max_plan_build_count),
         allow_long_plan_rebuild=bool(args.allow_long_plan_rebuild),
         max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
+        target_gross_exposure_off=args.target_gross_exposure_off,
+        target_gross_exposure_on=args.target_gross_exposure_on,
         position_sizing_mode_off=args.position_sizing_mode_off,
         position_sizing_mode_on=args.position_sizing_mode_on,
         position_sizing_apply_mode_off=args.position_sizing_apply_mode_off,

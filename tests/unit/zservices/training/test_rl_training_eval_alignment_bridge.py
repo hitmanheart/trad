@@ -637,6 +637,12 @@ def test_formal_reference_sidecar_contract_runtime_channel_is_unique_per_run_id(
     )
 
     assert result_a["runtime_channel"] != result_b["runtime_channel"]
+    request_payload = json.loads(
+        (run_dir_a / "formal_reference_eval" / "formal_reference_eval_request.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert request_payload["evaluation_seat_allocation_mode"] == "equal_seat"
 
 
 def test_execute_formal_reference_eval_sidecar_returns_compare_summary(

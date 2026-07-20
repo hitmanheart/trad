@@ -5,7 +5,7 @@
 主要功能/职责：以“周末 scheduled 离线评估”同路径手动触发一次证据链生成，用于自检报告是否正常。
 
 说明：
-- 该脚本只调用调度器 handler（进程内），不会启动 APScheduler 常驻线程；
+- 该脚本通过正式组合根构造调度器后调用 handler（进程内），不会启动 APScheduler 常驻线程；
 - 会写入 runtime_data/ 与 reports/（SSOT/产物），不应被提交到 git。
 """
 
@@ -48,9 +48,10 @@ def main() -> int:
     )
     args = ap.parse_args()
 
+    from bootstrap_app_services import build_data_update_scheduler
     from share.types.business.data_types import DataUpdateTaskType
     from zinfra.base.audit import generate_trace_id
-    from zservices.jobs.data_update_scheduler import DataUpdateScheduler, DataUpdateSchedulerConfig, DataUpdateTask, TaskPriority
+    from zservices.jobs.data_update_scheduler import DataUpdateScheduler, DataUpdateTask, TaskPriority
 
     trace_id = generate_trace_id()
     task_id = f"manual_offline_eval_{uuid.uuid4().hex[:10]}"
@@ -67,7 +68,10 @@ def main() -> int:
         },
     )
 
-    sched = DataUpdateScheduler(config=DataUpdateSchedulerConfig())
+    # 与常驻 scheduler 使用同一 DI 组合根，避免评估缺少日历或行情服务而写出空报告。
+    sched = build_data_update_scheduler()
+    if not isinstance(sched, DataUpdateScheduler):
+        raise RuntimeError("data_update_scheduler_composition_root_invalid")
 
     ok = bool(sched._execute_trading_plan_offline_eval(task, trace_id))  # noqa: SLF001 (intentional debug entry)
     print(f"handler_ok={ok} trace_id={trace_id} task_id={task_id}")

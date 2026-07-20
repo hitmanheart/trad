@@ -32,6 +32,8 @@ def submit_exit_policy_offline_compare_request(
     exit_policy_horizon_days: int = 5,
     calib_min_samples_per_bucket: int = 20,
     snapshot_root: str = 'runtime_data/stock_selection_history',
+    account_snapshot_root: str | None = None,
+    position_sizing_mode_requested: str = 'kelly_cap_only',
     plan_root_off: str = 'reports/exit_policy_compare/plans_off',
     plan_root_on: str = 'reports/exit_policy_compare/plans_on',
     overwrite_plans: bool = False,
@@ -45,12 +47,15 @@ def submit_exit_policy_offline_compare_request(
         'exit_policy_horizon_days': int(exit_policy_horizon_days),
         'calib_min_samples_per_bucket': int(calib_min_samples_per_bucket),
         'snapshot_root': str(snapshot_root),
+        'position_sizing_mode_requested': str(position_sizing_mode_requested),
         'plan_root_off': str(plan_root_off),
         'plan_root_on': str(plan_root_on),
         'overwrite_plans': bool(overwrite_plans),
         'resume': bool(resume),
         'continue_on_error': bool(continue_on_error),
     }
+    if account_snapshot_root is not None and str(account_snapshot_root).strip():
+        payload['account_snapshot_root'] = str(account_snapshot_root).strip()
     if window_end is not None and str(window_end).strip():
         payload['window_end'] = str(window_end).strip()
     if window_ends is not None and str(window_ends).strip():
@@ -78,6 +83,8 @@ def main() -> int:
     parser.add_argument('--exit-policy-horizon-days', type=int, default=5)
     parser.add_argument('--calib-min-samples-per-bucket', type=int, default=20)
     parser.add_argument('--snapshot-root', default='runtime_data/stock_selection_history')
+    parser.add_argument('--account-snapshot-root', default=None)
+    parser.add_argument('--position-sizing-mode-requested', default='kelly_cap_only')
     parser.add_argument('--plan-root-off', default='reports/exit_policy_compare/plans_off')
     parser.add_argument('--plan-root-on', default='reports/exit_policy_compare/plans_on')
     parser.add_argument('--overwrite-plans', action='store_true')
@@ -95,6 +102,8 @@ def main() -> int:
         exit_policy_horizon_days=int(args.exit_policy_horizon_days),
         calib_min_samples_per_bucket=int(args.calib_min_samples_per_bucket),
         snapshot_root=str(args.snapshot_root),
+        account_snapshot_root=args.account_snapshot_root,
+        position_sizing_mode_requested=str(args.position_sizing_mode_requested),
         plan_root_off=str(args.plan_root_off),
         plan_root_on=str(args.plan_root_on),
         overwrite_plans=bool(args.overwrite_plans),

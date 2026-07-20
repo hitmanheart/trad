@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.fixtures.common import write_json_test_file
 from tools import run_optuna_lgbm_research_once as m
 
@@ -138,11 +140,11 @@ def test_run_optuna_lgbm_research_once_writes_isolated_artifacts(tmp_path: Path,
         allowed_keys=["learning_rate", "num_leaves", "max_depth", "min_child_samples", "feature_fraction"],
         n_trials=2,
         timeout_sec=None,
-        train_window_months=18,
-        val_window_months=4,
-        test_window_months=4,
+        train_window_months=6,
+        val_window_months=1,
+        test_window_months=1,
         sample_time_decay_enabled=True,
-        sample_time_decay_half_life_days=84,
+        sample_time_decay_half_life_days=42,
         sample_time_decay_weight_min=0.5,
         sample_time_decay_weight_max=1.0,
         market_state_weight_enabled=True,
@@ -264,11 +266,11 @@ def test_run_optuna_lgbm_research_once_readonly_minimal_smoke_excludes_stock_beh
         allowed_keys=["learning_rate", "num_leaves", "max_depth", "min_child_samples", "feature_fraction"],
         n_trials=1,
         timeout_sec=None,
-        train_window_months=4,
+        train_window_months=6,
         val_window_months=1,
         test_window_months=1,
         sample_time_decay_enabled=True,
-        sample_time_decay_half_life_days=84,
+        sample_time_decay_half_life_days=42,
         sample_time_decay_weight_min=0.5,
         sample_time_decay_weight_max=1.0,
         market_state_weight_enabled=True,
@@ -282,14 +284,40 @@ def test_run_optuna_lgbm_research_once_readonly_minimal_smoke_excludes_stock_beh
     assert summary["status"] == "completed"
     assert summary["smoke_profile"] == "readonly_minimal"
     assert summary["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
-    assert summary["train_window_months"] == 7
-    assert summary["val_window_months"] == 2
+    assert summary["train_window_months"] == 6
+    assert summary["val_window_months"] == 1
     assert summary["test_window_months"] == 1
     assert captured["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
     assert captured["excluded_features"] == []
-    assert captured["train_window_months"] == 7
-    assert captured["val_window_months"] == 2
+    assert captured["train_window_months"] == 6
+    assert captured["val_window_months"] == 1
     assert captured["test_window_months"] == 1
+
+
+def test_run_optuna_lgbm_research_once_rejects_retired_18m_recipe(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="formal_lgbm_recipe_locked:train_window_months=18:expected=6"):
+        m.run_optuna_lgbm_research_once(
+            config_path=tmp_path / "missing.json",
+            base_runtime_root=tmp_path / "runtime_data",
+            trader_types=["stable"],
+            as_of_date="2026-06-03",
+            section="ranker_train_config",
+            allowed_keys=["learning_rate"],
+            n_trials=1,
+            timeout_sec=None,
+            train_window_months=18,
+            val_window_months=4,
+            test_window_months=4,
+            sample_time_decay_enabled=True,
+            sample_time_decay_half_life_days=84,
+            sample_time_decay_weight_min=0.5,
+            sample_time_decay_weight_max=1.0,
+            market_state_weight_enabled=True,
+            market_state_weight_profile="soft_v1",
+            new_feature_coverage_gate_mode="strict",
+            excluded_feature_groups=[],
+            excluded_features=[],
+        )
 
 
 def test_main_supports_json_output(monkeypatch, capsys) -> None:
@@ -392,11 +420,11 @@ def test_run_optuna_lgbm_research_once_skip_last_pointer_does_not_overwrite_glob
         allowed_keys=["learning_rate", "num_leaves", "max_depth", "min_child_samples", "feature_fraction"],
         n_trials=1,
         timeout_sec=None,
-        train_window_months=18,
-        val_window_months=4,
-        test_window_months=4,
+        train_window_months=6,
+        val_window_months=1,
+        test_window_months=1,
         sample_time_decay_enabled=True,
-        sample_time_decay_half_life_days=84,
+        sample_time_decay_half_life_days=42,
         sample_time_decay_weight_min=0.5,
         sample_time_decay_weight_max=1.0,
         market_state_weight_enabled=True,

@@ -14,6 +14,8 @@ from pathlib import Path
 JsonDict = dict[str, object]
 JsonRows = list[JsonDict]
 
+_FORMAL_TRADER_TYPES = frozenset({"stable", "trend", "opportunistic", "explorer"})
+
 
 def _as_dict(value: object) -> JsonDict:
     return dict(value) if isinstance(value, dict) else {}
@@ -25,6 +27,14 @@ def _as_list(value: object) -> list[object]:
 
 def _int_value(value: object) -> int:
     return int(value) if isinstance(value, int | float | str) and str(value).strip() else 0
+
+
+def _quality_snapshot_covers_all_formal_traders(snapshot: object) -> bool:
+    """Only a complete four-trader snapshot may replace the shared latest pointer."""
+    to_dict = getattr(snapshot, "to_dict", None)
+    payload = _as_dict(to_dict()) if callable(to_dict) else _as_dict(snapshot)
+    by_trader = _as_dict(payload.get("by_trader"))
+    return _FORMAL_TRADER_TYPES.issubset({str(key).strip().lower() for key in by_trader})
 
 
 def _build_manifest_universe_policy(*, ds_by_trader: JsonDict, trader_types: list[str]) -> JsonDict:
@@ -159,6 +169,7 @@ def finalize_ssot_ranker_training_outputs(
             quality_artifact_paths = persist_quality_snapshot(
                 runtime_dir=Path(runtime_dir),
                 snapshot=quality_snapshot,
+                update_last=_quality_snapshot_covers_all_formal_traders(quality_snapshot),
             )
             frozen_quality_snapshot_path = str(
                 quality_artifact_paths.get("history_path") or quality_artifact_paths.get("last_path") or ""

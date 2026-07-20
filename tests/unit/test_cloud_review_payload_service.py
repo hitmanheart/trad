@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator, KeysView
 from pathlib import Path
 from typing import get_type_hints
@@ -123,12 +124,14 @@ def test_generate_cloud_review_payload_reads_required_artifacts_and_writes_test_
     seed_default_cloud_review_inputs(input_root)
     write_cloud_review_prompt(prompt_path)
 
-    payload = _CheckedJson(generate_cloud_review_payload(
-        input_root=input_root,
-        output_root=output_root,
-        prompt_path=prompt_path,
-        write=True,
-    ))
+    payload = _CheckedJson(
+        generate_cloud_review_payload(
+            input_root=input_root,
+            output_root=output_root,
+            prompt_path=prompt_path,
+            write=True,
+        )
+    )
 
     assert payload["status"] == "ok"
     assert payload["read_only"].is_bool(True)
@@ -167,16 +170,52 @@ def test_generate_cloud_review_payload_fail_closed_on_missing_required_inputs(tm
     )
     write_cloud_review_prompt(prompt_path)
 
-    payload = _CheckedJson(generate_cloud_review_payload(
-        input_root=input_root,
-        output_root=output_root,
-        prompt_path=prompt_path,
-        write=True,
-    ))
+    payload = _CheckedJson(
+        generate_cloud_review_payload(
+            input_root=input_root,
+            output_root=output_root,
+            prompt_path=prompt_path,
+            write=True,
+        )
+    )
 
     assert payload["status"] == "missing_required_inputs"
     assert payload["missing_required_inputs"] == ["review_memory", "strategy_quality"]
     assert (output_root / "review" / "cloud_review_payload_last.json").exists()
+
+
+def test_generate_cloud_review_payload_bounds_provider_prompt_but_preserves_local_artifacts(tmp_path: Path) -> None:
+    input_root = tmp_path / "runtime_data"
+    output_root = tmp_path / "runtime_data" / "test"
+    prompt_path = tmp_path / "config" / "prompts" / "cloud_review_reasoning_v1.json"
+
+    seed_default_cloud_review_inputs(input_root)
+    write_cloud_review_prompt(prompt_path)
+    huge_case = {
+        "case_meta": {"as_of_date": "2026-03-28", "source_lane": "real"},
+        "large_repeated_detail": "x" * 300_000,
+    }
+    write_json(input_root / "review" / "review_case_pack_last.json", huge_case)
+
+    payload = generate_cloud_review_payload(
+        input_root=input_root,
+        output_root=output_root,
+        prompt_path=prompt_path,
+        write=True,
+    )
+
+    prompt_bundle = payload.get("prompt_bundle")
+    artifacts = payload.get("artifacts")
+    assert isinstance(prompt_bundle, dict)
+    assert isinstance(artifacts, dict)
+    assert prompt_bundle["cloud_prompt_compacted"] is True
+    assert isinstance(prompt_bundle["cloud_prompt_payload_chars"], int)
+    assert isinstance(prompt_bundle["cloud_prompt_payload_char_limit"], int)
+    assert prompt_bundle["cloud_prompt_payload_chars"] <= prompt_bundle["cloud_prompt_payload_char_limit"]
+    assert len(str(artifacts["review_case_pack"]["large_repeated_detail"])) == 300_000
+    assert "cloud_prompt_truncated" in str(prompt_bundle["user_prompt"])
+    persisted = json.loads((output_root / "review" / "cloud_review_payload_last.json").read_text(encoding="utf-8"))
+    assert persisted["artifacts"]["review_case_pack"]["large_repeated_detail"] == "x" * 300_000
 
 
 def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_path: Path) -> None:
@@ -187,14 +226,16 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     seed_training_post_eval_cloud_review_inputs(input_root)
     write_cloud_review_prompt(prompt_path)
 
-    payload = _CheckedJson(generate_cloud_review_payload(
-        input_root=input_root,
-        output_root=output_root,
-        prompt_path=prompt_path,
-        review_scene="training_post_eval",
-        producer_task_type="rl_high_budget_training",
-        write=True,
-    ))
+    payload = _CheckedJson(
+        generate_cloud_review_payload(
+            input_root=input_root,
+            output_root=output_root,
+            prompt_path=prompt_path,
+            review_scene="training_post_eval",
+            producer_task_type="rl_high_budget_training",
+            write=True,
+        )
+    )
 
     assert payload["status"] == "ok"
     assert payload["review_scene"] == "training_post_eval"
@@ -221,21 +262,11 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["formal_evidence_summary"]["style_fit_shadow_report"]["by_trader"]["stable"]["style_fit_bucket"] == "fit"
     assert payload["formal_evidence_summary"]["held_action_score_report"]["by_trader"]["stable"]["action_hint_counts"]["add_candidate"] == 1
     assert payload["formal_evidence_summary"]["held_action_score_report"]["formal_use_allowed"].is_bool(False)
-    assert payload["formal_input_sources"]["held_action_formal_candidate_evidence"].endswith(
-        "runtime_data/tmp/held_action_formal_candidate_evidence_last.json"
-    )
-    assert payload["formal_input_sources"]["held_action_same_direction_assist_apply_candidate_compare"].endswith(
-        "runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json"
-    )
-    assert payload["formal_input_sources"]["rl_step_c_selection_scores_raw_system_review"].endswith(
-        "runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json"
-    )
-    assert payload["formal_input_sources"]["rl_step_c_effective_scores_system_review"].endswith(
-        "runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json"
-    )
-    assert payload["formal_input_sources"]["rl_step_c_ranked_symbols_system_review"].endswith(
-        "runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json"
-    )
+    assert payload["formal_input_sources"]["held_action_formal_candidate_evidence"].endswith("runtime_data/tmp/held_action_formal_candidate_evidence_last.json")
+    assert payload["formal_input_sources"]["held_action_same_direction_assist_apply_candidate_compare"].endswith("runtime_data/tmp/held_action_same_direction_assist_apply_candidate_compare_last.json")
+    assert payload["formal_input_sources"]["rl_step_c_selection_scores_raw_system_review"].endswith("runtime_data/tmp/rl_step_c_selection_scores_raw_system_review_last.json")
+    assert payload["formal_input_sources"]["rl_step_c_effective_scores_system_review"].endswith("runtime_data/tmp/rl_step_c_effective_scores_system_review_last.json")
+    assert payload["formal_input_sources"]["rl_step_c_ranked_symbols_system_review"].endswith("runtime_data/tmp/rl_step_c_ranked_symbols_system_review_last.json")
     held_candidate = payload["formal_evidence_summary"]["held_action_formal_candidate_evidence"]
     assert held_candidate["formal_use_allowed"].is_bool(False)
     assert held_candidate["same_direction_assist_stage"] == ""
@@ -265,15 +296,8 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert payload["formal_evidence_summary"]["position_sizing_posterior"]["insufficient_windows_sample"] == []
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["status"] == "not_ready"
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["formal_mainline_change_allowed"].is_bool(False)
-    assert (
-        payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"][
-            "profitability_gate_reason"
-        ]
-        == "candidate_beats_equal_weight"
-    )
-    assert payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"][
-        "profitability_gate_core_horizons"
-    ] == ["20", "60"]
+    assert payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"]["profitability_gate_reason"] == "candidate_beats_equal_weight"
+    assert payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"]["profitability_gate_core_horizons"] == ["20", "60"]
     assert payload["formal_evidence_summary"]["rl_closure_readiness"]["current_evidence"]["posterior_reason"] == "too_few_windows_per_trader"
     overview = payload["formal_evidence_summary"]["responsibility_layers_completion_overview"]
     assert overview["current_phase_closure_status"] == "in_progress"
@@ -281,39 +305,17 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert overview["formal_behavior_change_allowed"].is_bool(False)
     assert overview["rl_overall_burden_reduction_claim_allowed"].is_bool(False)
     assert overview["step_c_field_matrix"]["new_readboard_added"].is_bool(False)
-    assert overview["step_c_field_matrix"]["field_reuse_policy"]["rule"] == (
-        "responsibility_handoff_does_not_imply_field_deletion"
-    )
-    assert overview["step_c_field_matrix"]["by_field"]["selection_scores_raw"]["field_status"] == (
-        "zero_behavior_cleanup_applied"
-    )
-    assert overview["step_c_field_matrix"]["by_field"]["selection_scores_raw"]["action_allowed"] == (
-        "runtime_input_removed_output_trace_preserved"
-    )
-    assert overview["step_c_field_matrix"]["by_field"]["effective_scores"]["field_status"] == (
-        "bounded_strength_supplier_formal_wiring_landed_not_deletion"
-    )
-    assert "degraded_trace_to_original_effective_scores" in overview["step_c_field_matrix"]["by_field"][
-        "effective_scores"
-    ]["served_capabilities"]
-    assert overview["step_c_field_matrix"]["by_field"]["ranked_symbols"]["field_status"] == (
-        "blocked_readonly_shadow_only"
-    )
-    assert overview["step_c_field_matrix"]["by_field"]["ranked_symbols"]["deletion_policy"] == (
-        "formal_owner_handoff_applied_but_field_not_deletable_until_remaining_consumers_cleanup"
-    )
-    assert overview["step_c_field_matrix"]["final_status_summary"]["selection_scores_raw"]["final_read"] == (
-        "runtime_input_removed_output_trace_preserved"
-    )
-    assert overview["step_c_field_matrix"]["final_status_summary"]["effective_scores"]["final_read"] == (
-        "bounded_strength_supplier_formal_wiring_landed_not_deletion"
-    )
-    assert overview["step_c_field_matrix"]["final_status_summary"]["ranked_symbols"]["final_read"] == (
-        "explicit_candidate_order_owner_handoff_guarded_not_deletion"
-    )
-    assert "effective_scores_review_is_not_formal_deletion" in overview["step_c_field_matrix"][
-        "misread_guardrails"
-    ]
+    assert overview["step_c_field_matrix"]["field_reuse_policy"]["rule"] == ("responsibility_handoff_does_not_imply_field_deletion")
+    assert overview["step_c_field_matrix"]["by_field"]["selection_scores_raw"]["field_status"] == ("zero_behavior_cleanup_applied")
+    assert overview["step_c_field_matrix"]["by_field"]["selection_scores_raw"]["action_allowed"] == ("runtime_input_removed_output_trace_preserved")
+    assert overview["step_c_field_matrix"]["by_field"]["effective_scores"]["field_status"] == ("bounded_strength_supplier_formal_wiring_landed_not_deletion")
+    assert "degraded_trace_to_original_effective_scores" in overview["step_c_field_matrix"]["by_field"]["effective_scores"]["served_capabilities"]
+    assert overview["step_c_field_matrix"]["by_field"]["ranked_symbols"]["field_status"] == ("blocked_readonly_shadow_only")
+    assert overview["step_c_field_matrix"]["by_field"]["ranked_symbols"]["deletion_policy"] == ("formal_owner_handoff_applied_but_field_not_deletable_until_remaining_consumers_cleanup")
+    assert overview["step_c_field_matrix"]["final_status_summary"]["selection_scores_raw"]["final_read"] == ("runtime_input_removed_output_trace_preserved")
+    assert overview["step_c_field_matrix"]["final_status_summary"]["effective_scores"]["final_read"] == ("bounded_strength_supplier_formal_wiring_landed_not_deletion")
+    assert overview["step_c_field_matrix"]["final_status_summary"]["ranked_symbols"]["final_read"] == ("explicit_candidate_order_owner_handoff_guarded_not_deletion")
+    assert "effective_scores_review_is_not_formal_deletion" in overview["step_c_field_matrix"]["misread_guardrails"]
     layer1_handoff = payload["formal_evidence_summary"]["responsibility_layer_1_capability_handoff"]
     strength_review = layer1_handoff["strength_explanation_supplier_review"]
     assert strength_review["status"] == "ready_for_manual_review_not_deletion"
@@ -327,8 +329,15 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     assert closure_readout["ack_state_source"] == "runtime_data/manual_review_ack.json"
     assert closure_readout["formal_deletion_allowed_after_ack"].is_bool(False)
     assert "delete_effective_scores_runtime_input" in closure_readout["does_not_unlock"]
-    assert "responsibility_layer_1_capability_handoff" in payload["prompt_bundle"]["user_prompt"]
-    assert "strength_explanation_supplier_review" in payload["prompt_bundle"]["user_prompt"]
+    assert "responsibility_layer_1_capability_handoff" in payload["formal_evidence_summary"]
+    prompt_bundle = payload["prompt_bundle"]
+    assert isinstance(prompt_bundle.value, dict)
+    cloud_prompt_payload_chars = prompt_bundle["cloud_prompt_payload_chars"].value
+    cloud_prompt_payload_char_limit = prompt_bundle["cloud_prompt_payload_char_limit"].value
+    assert isinstance(cloud_prompt_payload_chars, int)
+    assert isinstance(cloud_prompt_payload_char_limit, int)
+    assert cloud_prompt_payload_chars <= cloud_prompt_payload_char_limit
+    assert payload["prompt_bundle"]["cloud_prompt_compacted"].is_bool(True)
     step_c_review = payload["formal_evidence_summary"]["rl_step_c_selection_scores_raw_system_review"]
     assert step_c_review["apply_path"] == "readonly_or_zero_behavior"
     assert step_c_review["apply_path_status"] == "ready_for_zero_behavior_cleanup"
@@ -383,32 +392,18 @@ def test_generate_cloud_review_payload_supports_training_post_eval_scene(tmp_pat
     nested_effective_review = payload["formal_evidence_summary"]["rl_step_c_system_reviews"]["effective_scores"]
     assert nested_effective_review["system_review_status"] == "blocked"
     assert nested_effective_review["blocking_reason"] == "formal_behavior_blocked_but_bounded_transfer_review_allowed"
-    assert nested_effective_review["bounded_transfer_review"]["rollback_plan"] == (
-        "restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only"
-    )
+    assert nested_effective_review["bounded_transfer_review"]["rollback_plan"] == ("restore_effective_scores_runtime_input_keep_rank_based_shadow_audit_only")
     ranked_review = payload["formal_evidence_summary"]["rl_step_c_ranked_symbols_system_review"]
     assert ranked_review["field"] == "ranked_symbols"
     assert ranked_review["soft_warnings"] == ["ranked_symbols_is_heavier_than_selection_scores_raw"]
     assert ranked_review["ranked_symbols_blocking_review"]["status"] == "blocked_readonly_shadow_only"
     assert ranked_review["ranked_symbols_blocking_review"]["deletion_allowed"].is_bool(False)
-    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in ranked_review[
-        "ranked_symbols_blocking_review"
-    ]["required_preconditions_before_next_review"]
-    assert ranked_review["ranked_symbols_blocking_review"]["precondition_contracts"][
-        "effective_scores_review_closure"
-    ]["deletion_allowed_after_closure"].is_bool(False)
-    assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"][
-        "no_active_symbols_for_rl_serving_status"
-    ] == "not_observed_worse"
-    assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"][
-        "bounded_transfer_review_allowed_after_evidence_complete"
-    ].is_bool(False)
-    assert ranked_review["ranked_symbols_blocking_review"]["final_safety_contract"][
-        "bounded_transfer_review_allowed"
-    ].is_bool(False)
-    assert "projection_unstable_under_deterministic_shadow_order" in ranked_review[
-        "ranked_symbols_blocking_review"
-    ]["final_safety_contract"]["stop_conditions"]
+    assert "effective_scores_bounded_transfer_review_closed_not_deletion" in ranked_review["ranked_symbols_blocking_review"]["required_preconditions_before_next_review"]
+    assert ranked_review["ranked_symbols_blocking_review"]["precondition_contracts"]["effective_scores_review_closure"]["deletion_allowed_after_closure"].is_bool(False)
+    assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"]["no_active_symbols_for_rl_serving_status"] == "not_observed_worse"
+    assert ranked_review["ranked_symbols_blocking_review"]["readonly_evidence_completeness_review"]["bounded_transfer_review_allowed_after_evidence_complete"].is_bool(False)
+    assert ranked_review["ranked_symbols_blocking_review"]["final_safety_contract"]["bounded_transfer_review_allowed"].is_bool(False)
+    assert "projection_unstable_under_deterministic_shadow_order" in ranked_review["ranked_symbols_blocking_review"]["final_safety_contract"]["stop_conditions"]
     assert "empty_candidate_pool" in ranked_review["ranked_symbols_blocking_review"]["forbidden_actions"]
     nested_ranked_review = payload["formal_evidence_summary"]["rl_step_c_system_reviews"]["ranked_symbols"]
     assert nested_ranked_review["system_review_status"] == "blocked"
@@ -472,13 +467,15 @@ def test_generate_cloud_review_payload_supports_paper_trading_window_scene(tmp_p
     )
     write_cloud_review_prompt(prompt_path)
 
-    payload = _CheckedJson(generate_cloud_review_payload(
-        input_root=input_root,
-        output_root=output_root,
-        prompt_path=prompt_path,
-        producer_task_type="paper_trading_window",
-        write=True,
-    ))
+    payload = _CheckedJson(
+        generate_cloud_review_payload(
+            input_root=input_root,
+            output_root=output_root,
+            prompt_path=prompt_path,
+            producer_task_type="paper_trading_window",
+            write=True,
+        )
+    )
 
     assert payload["status"] == "ok"
     assert payload["review_scene"] == "paper_trading_window"
@@ -499,13 +496,15 @@ def test_generate_cloud_review_payload_accepts_manual_compat_producer_as_trainin
     seed_training_post_eval_cloud_review_inputs(input_root)
     write_cloud_review_prompt(prompt_path)
 
-    payload = _CheckedJson(generate_cloud_review_payload(
-        input_root=input_root,
-        output_root=output_root,
-        prompt_path=prompt_path,
-        producer_task_type="rl_manual_compat_training",
-        write=True,
-    ))
+    payload = _CheckedJson(
+        generate_cloud_review_payload(
+            input_root=input_root,
+            output_root=output_root,
+            prompt_path=prompt_path,
+            producer_task_type="rl_manual_compat_training",
+            write=True,
+        )
+    )
 
     assert payload["status"] == "ok"
     assert payload["review_scene"] == "training_post_eval"
@@ -566,14 +565,16 @@ def test_generate_cloud_review_payload_training_post_eval_prefers_mainline_batch
         },
     )
 
-    payload = _CheckedJson(generate_cloud_review_payload(
-        input_root=input_root,
-        output_root=output_root,
-        prompt_path=prompt_path,
-        review_scene="training_post_eval",
-        producer_task_type="training_post_eval",
-        write=False,
-    ))
+    payload = _CheckedJson(
+        generate_cloud_review_payload(
+            input_root=input_root,
+            output_root=output_root,
+            prompt_path=prompt_path,
+            review_scene="training_post_eval",
+            producer_task_type="training_post_eval",
+            write=False,
+        )
+    )
 
     target = payload["scene_context"]["training_review_target"]
     assert target["source_boundary"] == "formal_training_batch_latest"

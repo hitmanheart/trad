@@ -23,6 +23,18 @@ def _write_selector_model_bundle(tmp_path: Path, container_model_path: str, feat
         pickle.dump({"feature_cols": list(feature_cols)}, f)
 
 
+def test_bootstrap_default_declares_current_6m_formal_profile(tmp_path: Path) -> None:
+    from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
+
+    reg = StockSelectorConfigRegistry(base_dir=str(tmp_path))
+    reg.ensure_bootstrap_defaults(env_tag="global")
+
+    current = _as_dict(reg.get_current("global"))
+    metadata = _as_dict(current.get("metadata"))
+    assert metadata.get("training_profile_id") == "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
+    assert metadata.get("note") == "bootstrap_default_formal_lgbm_6m"
+
+
 def test_adopt_lgbm_manifest_pins_per_trader_model_paths(tmp_path: Path) -> None:
     from zservices.trading.stock_selector_config_registry import StockSelectorConfigRegistry
 

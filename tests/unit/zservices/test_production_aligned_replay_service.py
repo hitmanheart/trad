@@ -320,6 +320,8 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
         offline_eval_report_override_path=str(offline_eval_override_path),
         offline_eval_horizon_override=25,
         runtime_channel="research",
+        alignment_mode="formal-current",
+        evaluation_seat_allocation_mode="equal_seat",
         write_reports=False,
         write_history=False,
     )
@@ -354,6 +356,10 @@ def test_production_aligned_replay_rebuild_all_with_current_incumbents_uses_isol
     assert len(eval_calls) == 1
     assert eval_calls[0]["plan_root"] == effective_plan_root
     assert backfill["offline_eval_horizon_override"] == 25
+    assert backfill["evaluation_seat_allocation_mode"] == "equal_seat"
+    assert report["evaluation_seat_allocation_mode"] == "equal_seat"
+    assert _require_json_dict(report["request"])["evaluation_seat_allocation_mode"] == "equal_seat"
+    assert str(cfg.evaluation_seat_allocation_mode) == "equal_seat"
     assert _require_json_dict(results["offline_eval_report_override"])["status"] == "loaded"
     offline_eval_seed = _require_json_dict(backfill["offline_eval_seed"])
     assert offline_eval_seed["status"] == "seeded"
@@ -380,6 +386,26 @@ def test_production_aligned_replay_blocks_offline_eval_override_on_official_chan
     assert report["status"] == "error"
     assert report["reason"] == "invalid_research_override_request"
     assert "official_runtime_channel_cannot_use_offline_eval_report_override_path" in str(report["error"])
+
+
+def test_production_aligned_replay_blocks_equal_seat_on_official_channel() -> None:
+    import zservices.trading.production_aligned_replay_service as svc
+
+    report = svc.generate_production_aligned_replay_report(
+        start_date="2026-01-05",
+        end_date="2026-01-07",
+        trader_types=["stable"],
+        replay_mode="rebuild_all_with_current_incumbents",
+        runtime_channel="official",
+        alignment_mode="formal-current",
+        evaluation_seat_allocation_mode="equal_seat",
+        write_reports=False,
+        write_history=False,
+    )
+
+    assert report["status"] == "error"
+    assert report["reason"] == "invalid_research_override_request"
+    assert "official_runtime_channel_cannot_use_research_equal_seat_allocation" in str(report["error"])
 
 
 def test_production_aligned_replay_blocks_offline_eval_horizon_override_on_official_channel(

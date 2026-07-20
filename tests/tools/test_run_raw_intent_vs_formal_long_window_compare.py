@@ -1547,6 +1547,7 @@ def test_run_raw_intent_vs_formal_long_window_compare_keeps_explicit_four_trader
     assert replay_calls[-1]["trader_types"] == ["default", "stable", "trend", "opportunistic", "explorer"]
     assert snapshot_build_calls
     assert snapshot_build_calls[0]["owner_trader"] == "stable"
+    assert snapshot_build_calls[0]["cash_allocation_mode"] == "formal_named_seed_from_cash_v1"
     payload = json.loads((tmp_path / "sandbox" / "raw_intent_vs_formal_long_window_compare_last.json").read_text(encoding="utf-8"))
     assert payload["inputs"]["trader_types"] == ["stable", "trend", "opportunistic", "explorer"]
 

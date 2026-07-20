@@ -32,6 +32,7 @@ from typing import TypeAlias
 
 from zinfra.logging import get_logger
 from zservices.trading.calendar_service import TradingCalendarService, get_calendar_service
+from zservices.trading.phase0_offline_compare_service import try_build_compare_account_config
 from zservices.trading.trading_plan_generation_service import (
     TradingPlanGenerationConfig,
     build_trading_plan_generation_config_with_overrides,
@@ -114,6 +115,8 @@ def _parse_args() -> argparse.Namespace:
     ap.add_argument("--exit-policy-horizon-days", type=int, default=5, help="ExitPolicy calibration horizon used for decisions")
     ap.add_argument("--calib-min-samples-per-bucket", type=int, default=20, help="校准桶最小样本数（用于避免 ExitPolicy 永远 keep；仅影响本工具生成的 as_of 校准缓存）")
     ap.add_argument("--snapshot-root", default="runtime_data/stock_selection_history")
+    ap.add_argument("--account-snapshot-root", default=None, help="研究隔离账户快照根；不得指向正式 accounting")
+    ap.add_argument("--position-sizing-mode-requested", default="kelly_cap_only", help="两侧固定使用的 PositionSizing 模式")
     ap.add_argument("--plan-root-off", default="reports/exit_policy_compare/plans_off")
     ap.add_argument("--plan-root-on", default="reports/exit_policy_compare/plans_on")
     ap.add_argument("--overwrite-plans", action="store_true", help="overwrite existing plan files under plan roots")
@@ -486,6 +489,8 @@ def _generate_plans_for_days(
     wes_sorted_asc: list[str],
     calib_cache: dict[str, Path],
     calib_min_samples_per_bucket: int,
+    account_snapshot_root: str | Path | None,
+    position_sizing_mode_requested: str,
 ) -> None:
     cfg = build_trading_plan_generation_config_with_overrides(
         local_market_data_max_behind_symbols=10
@@ -519,7 +524,7 @@ def _generate_plans_for_days(
         cfg_for_day = TradingPlanGenerationConfig(
             **{
                 **cfg.__dict__,
-                "position_sizing_mode_requested_override": "kelly_cap_only",
+                "position_sizing_mode_requested_override": str(position_sizing_mode_requested),
                 "position_sizing_apply_mode_requested_override": "enforce",
                 "rebalance_scheduler_mode_requested_override": "static_urgency_v1",
                 "rebalance_scheduler_apply_mode_requested_override": "enforce",
@@ -546,7 +551,9 @@ def _generate_plans_for_days(
         generate_trading_plan_for_date(
             as_of_date=str(d),
             trader_types=None,
-            account_config={},
+            account_config=try_build_compare_account_config(
+                day=str(d), account_snapshot_root=account_snapshot_root
+            ),
             output_dir=str(out_dir).replace("\\", "/"),
             plan_inputs=plan_inputs,
             config=cfg_for_day,
@@ -596,6 +603,8 @@ def _run_one_window_end(
     wes_sorted_asc: list[str],
     calib_cache: dict[str, Path],
     calib_min_samples_per_bucket: int,
+    account_snapshot_root: str | Path | None,
+    position_sizing_mode_requested: str,
     window_days_override: list[str] | None = None,
     skip_plan_generation: bool = False,
     off_eval_cache_key: Mapping[str, object] | None = None,
@@ -620,6 +629,8 @@ def _run_one_window_end(
             wes_sorted_asc=list(wes_sorted_asc),
             calib_cache=calib_cache,
             calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+            account_snapshot_root=account_snapshot_root,
+            position_sizing_mode_requested=str(position_sizing_mode_requested),
         )
         _generate_plans_for_days(
             days=list(window_days),
@@ -631,6 +642,8 @@ def _run_one_window_end(
             wes_sorted_asc=list(wes_sorted_asc),
             calib_cache=calib_cache,
             calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+            account_snapshot_root=account_snapshot_root,
+            position_sizing_mode_requested=str(position_sizing_mode_requested),
         )
 
     # Run offline-eval on both plan roots (write=False to avoid overwriting global SSOT last).
@@ -697,6 +710,8 @@ def _run_one_window_end(
             "eval_horizon_trading_days": int(hz),
             "exit_policy_horizon_days": int(ep_hz),
             "snapshot_root": str(snapshot_root).replace("\\", "/"),
+            "account_snapshot_root": str(account_snapshot_root or "").replace("\\", "/"),
+            "position_sizing_mode_requested": str(position_sizing_mode_requested),
             "plan_root_off": str(plan_root_off).replace("\\", "/"),
             "plan_root_on": str(plan_root_on).replace("\\", "/"),
             "overwrite_plans": bool(overwrite),
@@ -723,7 +738,7 @@ def _run_one_window_end(
         "notes": [
             "本报告为 facts-only 离线对照：不触发下单、不改写生产配置。",
             "若 plan_missing_days_count > 0，说明计划文件缺口会被 carry-forward；指标解释需结合 coverage。",
-            "本工具会固定 PositionSizing=kelly_cap_only 与 RebalanceScheduler=static_urgency_v1，避免 confounding。",
+            "两侧固定相同 PositionSizing 与 RebalanceScheduler，只比较 ExitPolicy；隔离账户根仅供 research replay 使用。",
         ],
         "usage_contract": _compare_usage_contract(compare_name="exit_policy_offline_compare"),
     }
@@ -753,6 +768,12 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
 
     snapshot_root = Path(str(args.snapshot_root))
     overwrite = bool(args.overwrite_plans)
+    account_snapshot_root = str(getattr(args, "account_snapshot_root", "") or "").strip() or None
+    position_sizing_mode_requested = str(
+        getattr(args, "position_sizing_mode_requested", "kelly_cap_only") or "kelly_cap_only"
+    ).strip()
+    if not position_sizing_mode_requested:
+        raise ValueError("position_sizing_mode_requested_required")
 
     # Pre-scan weekly evidence axis for as-of replay mapping.
     wes_sorted_asc = _list_weekly_window_ends(OFFLINE_EVAL_HIST_DIR)
@@ -767,7 +788,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
         "exit_policy_algo_version": "v1.2_tail_risk_guard_only",
         "snapshot_root": str(snapshot_root).replace("\\", "/"),
         "overwrite_plans": bool(overwrite),
-        "fixed_position_sizing": {"mode_requested": "kelly_cap_only", "apply_mode_requested": "enforce"},
+        "account_snapshot_root": str(account_snapshot_root or "").replace("\\", "/"),
+        "fixed_position_sizing": {"mode_requested": str(position_sizing_mode_requested), "apply_mode_requested": "enforce"},
         "fixed_rebalance_scheduler": {"mode_requested": "static_urgency_v1", "apply_mode_requested": "enforce", "max_trade_fraction_per_day": 0.5},
         "score_return_calibration_asof_mode": "weekly_window_end_leq_day_v1",
         "score_return_calibration_asof_inputs": {
@@ -793,7 +815,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
         "eval_horizon_trading_days": int(hz),
         "snapshot_root": str(snapshot_root).replace("\\", "/"),
         "overwrite_plans": bool(overwrite),
-        "fixed_position_sizing": {"mode_requested": "kelly_cap_only", "apply_mode_requested": "enforce"},
+        "account_snapshot_root": str(account_snapshot_root or "").replace("\\", "/"),
+        "fixed_position_sizing": {"mode_requested": str(position_sizing_mode_requested), "apply_mode_requested": "enforce"},
         "fixed_rebalance_scheduler": {"mode_requested": "static_urgency_v1", "apply_mode_requested": "enforce", "max_trade_fraction_per_day": 0.5},
     }
     off_fp_sha12 = _sha1_12(off_fp_obj)
@@ -860,6 +883,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                 wes_sorted_asc=list(wes_sorted_asc),
                 calib_cache=calib_cache,
                 calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+                account_snapshot_root=account_snapshot_root,
+                position_sizing_mode_requested=str(position_sizing_mode_requested),
             )
             _generate_plans_for_days(
                 days=list(all_days),
@@ -871,6 +896,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                 wes_sorted_asc=list(wes_sorted_asc),
                 calib_cache=calib_cache,
                 calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+                account_snapshot_root=account_snapshot_root,
+                position_sizing_mode_requested=str(position_sizing_mode_requested),
             )
 
     for idx, we in enumerate(window_ends, start=1):
@@ -926,6 +953,8 @@ def _run_compare_from_args(args: argparse.Namespace) -> JsonDict:
                 wes_sorted_asc=list(wes_sorted_asc),
                 calib_cache=calib_cache,
                 calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
+                account_snapshot_root=account_snapshot_root,
+                position_sizing_mode_requested=str(position_sizing_mode_requested),
                 window_days_override=(window_days_by_end.get(str(we)) if is_batch else None),
                 skip_plan_generation=bool(is_batch and all_days),
                 off_eval_cache_key=dict(off_eval_cache_key),
@@ -1071,6 +1100,8 @@ def generate_exit_policy_offline_compare_report(
     exit_policy_horizon_days: int = 5,
     calib_min_samples_per_bucket: int = 20,
     snapshot_root: str = "runtime_data/stock_selection_history",
+    account_snapshot_root: str | None = None,
+    position_sizing_mode_requested: str = "kelly_cap_only",
     plan_root_off: str = "reports/exit_policy_compare/plans_off",
     plan_root_on: str = "reports/exit_policy_compare/plans_on",
     overwrite_plans: bool = False,
@@ -1091,6 +1122,8 @@ def generate_exit_policy_offline_compare_report(
         exit_policy_horizon_days=int(exit_policy_horizon_days),
         calib_min_samples_per_bucket=int(calib_min_samples_per_bucket),
         snapshot_root=str(snapshot_root),
+        account_snapshot_root=(str(account_snapshot_root).strip() if account_snapshot_root is not None else None),
+        position_sizing_mode_requested=str(position_sizing_mode_requested),
         plan_root_off=str(plan_root_off),
         plan_root_on=str(plan_root_on),
         overwrite_plans=bool(overwrite_plans),

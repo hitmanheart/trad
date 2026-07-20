@@ -161,24 +161,24 @@ def _patch_lgbm_runtime_defaults(
         )
 
 
-def test_resolve_lgbm_train_window_uses_single_training_entrypoint() -> None:
+def test_resolve_lgbm_train_window_uses_formal_six_month_recipe() -> None:
     from zservices.training.lgbm_training_runtime import _resolve_lgbm_train_window
 
     out = _resolve_lgbm_train_window(
         max_month=202603,
         max_date_yyyymmdd="20260320",
-        train_window_months=18,
-        val_window_months=4,
-        test_window_months=4,
+        train_window_months=6,
+        val_window_months=1,
+        test_window_months=1,
     )
 
-    assert out["train_month_start"] == 202410
-    assert out["train_month_end"] == 202507
-    assert out["val_month_start"] == 202508
-    assert out["val_month_end"] == 202511
-    assert out["test_month_start"] == 202512
+    assert out["train_month_start"] == 202510
+    assert out["train_month_end"] == 202601
+    assert out["val_month_start"] == 202602
+    assert out["val_month_end"] == 202602
+    assert out["test_month_start"] == 202603
     assert out["test_month_end"] == 202603
-    assert out["start_yyyymmdd"] == "20241001"
+    assert out["start_yyyymmdd"] == "20251001"
 
 
 def test_exact_split_date_ranges_replace_month_window_dates() -> None:
@@ -410,7 +410,7 @@ def test_prequential_weekly_oos_evidence_marks_absent_test_metrics(tmp_path) -> 
     assert _require_dict(first_fold["candidate_missing_test_metrics_by_trader"])["stable"] == "missing_test_diagnostics"
 
 
-def test_prequential_weekly_oos_keeps_exam_window_but_respects_recipe_train_windows(tmp_path) -> None:
+def test_prequential_weekly_oos_keeps_one_formal_training_window(tmp_path) -> None:
     from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
 
     trading_days: list[str] = []
@@ -451,7 +451,7 @@ def test_prequential_weekly_oos_keeps_exam_window_but_respects_recipe_train_wind
         trading_days=trading_days,
         label_lookahead_trading_days=11,
         candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
-        incumbent_recipe={"train_window_months": 18, "risk_adjusted_label": True},
+        incumbent_recipe={"train_window_months": 6, "risk_adjusted_label": False},
         trader_types=("trend",),
         max_date_yyyymmdd="20260717",
         train_runner=_fake_train,
@@ -461,7 +461,7 @@ def test_prequential_weekly_oos_keeps_exam_window_but_respects_recipe_train_wind
     first_fold = _require_dict(evidence["folds"][0])
     candidate_ranges = _require_dict(first_fold["candidate_exact_split_date_ranges"])
     incumbent_ranges = _require_dict(first_fold["incumbent_exact_split_date_ranges"])
-    assert _require_dict(candidate_ranges["train"])["start"] > _require_dict(incumbent_ranges["train"])["start"]
+    assert candidate_ranges["train"] == incumbent_ranges["train"]
     assert candidate_ranges["val"] == incumbent_ranges["val"]
     assert candidate_ranges["test"] == incumbent_ranges["test"]
     cache_ids = _require_dict(first_fold["shared_dataset_cache_run_ids"])
@@ -471,7 +471,47 @@ def test_prequential_weekly_oos_keeps_exam_window_but_respects_recipe_train_wind
     assert candidate_call["exact_split_date_ranges"] == candidate_ranges
     assert incumbent_call["exact_split_date_ranges"] == incumbent_ranges
     assert candidate_call["shared_dataset_source_start_yyyymmdd"] == incumbent_call["shared_dataset_source_start_yyyymmdd"]
-    assert candidate_call["shared_dataset_source_start_yyyymmdd"] == _require_dict(incumbent_ranges["train"])["start"].replace("-", "")
+    assert candidate_call["shared_dataset_source_start_yyyymmdd"] == _require_dict(candidate_ranges["train"])["start"].replace("-", "")
+
+
+def test_prequential_weekly_oos_rejects_retired_eighteen_month_recipe(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import build_prequential_weekly_oos_evidence
+
+    evidence = build_prequential_weekly_oos_evidence(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        evidence_id="preq_retired_recipe",
+        trading_days=(),
+        label_lookahead_trading_days=11,
+        candidate_recipe={"train_window_months": 6, "risk_adjusted_label": True},
+        incumbent_recipe={"train_window_months": 18, "risk_adjusted_label": False},
+        trader_types=("trend",),
+        max_date_yyyymmdd="20260717",
+    )
+
+    assert evidence["status"] == "blocked"
+    assert evidence["reason"] == "prequential_oos_incumbent_formal_lgbm_recipe_locked:train_window_months=18:expected=6"
+
+
+def test_lgbm_runtime_rejects_retired_eighteen_month_recipe_before_loading_data(tmp_path) -> None:
+    from zservices.training.lgbm_training_runtime import _train_lgbm_ranker_models_from_ssot_daily_snapshots
+
+    result = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
+        runtime_dir=tmp_path / "runtime",
+        model_dir=tmp_path / "models",
+        as_of_date="2026-07-17",
+        job_id="retired_recipe_must_not_train",
+        train_window_months=18,
+        val_window_months=4,
+        test_window_months=4,
+        sample_time_decay_half_life_days=84,
+    )
+
+    assert result == {
+        "success": False,
+        "error": "formal_lgbm_recipe_locked:train_window_months=18:expected=6",
+        "models": [],
+    }
 
 
 def test_prequential_weekly_oos_evidence_uses_exact_stable_12d_metric(tmp_path) -> None:
@@ -547,11 +587,11 @@ def test_prequential_weekly_oos_evidence_blocks_identical_effective_recipe(tmp_p
             "risk_adjusted_label": True,
             "risk_adjusted_epsilon": 0.005,
             "industry_neutral_label": True,
-            "train_window_months": 18,
-            "val_window_months": 4,
-            "test_window_months": 4,
+            "train_window_months": 6,
+            "val_window_months": 1,
+            "test_window_months": 1,
             "sample_time_decay_enabled": True,
-            "sample_time_decay_half_life_days": 84,
+            "sample_time_decay_half_life_days": 42,
             "sample_time_decay_weight_min": 0.35,
             "sample_time_decay_weight_max": 2.0,
             "market_state_weight_enabled": True,
@@ -861,7 +901,7 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
 
     assert res["success"] is True
     assert res["design_version"] == "stock_selection_lgbm_fix_lgbm_2_v1"
-    assert res["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert res["training_profile_id"] == "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
     assert res["version_id"] == "lgbm_ranker__2026-03-26__demo_job"
     assert res["style_fit_source_mode"] == "supervised"
     assert res["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-26__demo_job"
@@ -875,14 +915,14 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
 
     manifest_path = Path(str(res["manifest_path"]))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    assert manifest["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert manifest["training_profile_id"] == "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
     assert manifest["version_id"] == "lgbm_ranker__2026-03-26__demo_job"
     assert manifest["style_fit_source_mode"] == "supervised"
     assert manifest["style_fit_shadow_version_id"] == "supervised_shadow::lgbm_ranker__2026-03-26__demo_job"
     assert manifest["style_fit_shadow_label_version"] == "style_fit_shadow_label_trader_aligned_v1"
     assert manifest["style_fit_shadow_artifact_path"] == "runtime_data/tmp/style_fit_shadow_report_last.json"
     assert manifest["style_fit_shadow_status"] == "supervised_shadow_pending_refresh"
-    assert manifest["train_window_months"] == 18
+    assert manifest["train_window_months"] == 6
     assert manifest["sample_time_decay_enabled"] is True
     assert manifest["market_state_weight_enabled"] is True
     assert manifest["feature_scope_by_trader"]["stable"] == "stable_v11_1_structure_plus_market_heat_no_energy_v1"
@@ -895,7 +935,7 @@ def test_train_lgbm_runtime_writes_training_profile_and_sample_weights(tmp_path,
         "selector_quality_repair__20260515T203719Z",
     ]
     assert "formal_v11_1" in str(manifest["scope_decision_note"])
-    assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 84
+    assert manifest["training_parameter_snapshot"]["sample_time_decay_half_life_days"] == 42
     assert manifest["models"][0]["deployment_refit"] == {
         "requested": True,
         "applied": True,
@@ -1647,6 +1687,19 @@ def test_train_lgbm_runtime_accepts_formal_explorer_multi_horizon_label_by_defau
     assert _require_dict(res["training_parameter_snapshot"])["allow_experimental_research_label_families"] is False
 
 
+def test_partial_quality_snapshot_cannot_replace_shared_latest_pointer() -> None:
+    from zservices.training.lgbm_training_runtime_output_helpers import (
+        _quality_snapshot_covers_all_formal_traders,
+    )
+
+    assert _quality_snapshot_covers_all_formal_traders(
+        {"by_trader": {"stable": {}, "trend": {}, "opportunistic": {}, "explorer": {}}}
+    )
+    assert not _quality_snapshot_covers_all_formal_traders(
+        {"by_trader": {"opportunistic": {}, "explorer": {}}}
+    )
+
+
 def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tmp_path, monkeypatch) -> None:
     import zservices.data.stock_behavior_runtime as stock_behavior_runtime
     import zservices.training.lgbm_training_runtime as runtime_mod
@@ -1749,7 +1802,7 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     assert parameter_snapshot["excluded_feature_groups"] == ["stock_behavior_daily_frame"]
     assert "amplitude_mean_20d" in _require_str_list(parameter_snapshot["resolved_excluded_feature_names"])
     assert parameter_snapshot["feature_scope_signature"] == "fgx_stock_behavior_daily_frame"
-    assert res["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert res["training_profile_id"] == "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
 
     manifest_path = Path(str(res["manifest_path"]))
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -1761,19 +1814,19 @@ def test_train_lgbm_runtime_can_exclude_stock_behavior_group_for_repair_scope(tm
     assert manifest["metadata"]["ic_ir_summary"]["stable"]["status"] == "ready"
     assert manifest["metadata"]["ic_ir_summary"]["stable"]["rank_ic_by_horizon"]["5d"]["sample_days"] == 1
     assert "60d" in manifest["metadata"]["ic_ir_summary"]["stable"]["rank_ic_by_horizon"]
-    assert manifest["stock_selection_quality_snapshot_path"].endswith("stock_selection_quality_last.json")
+    assert manifest["stock_selection_quality_snapshot_path"] == ""
     assert "stock_selection_quality_history/" in str(manifest["stock_selection_quality_frozen_snapshot_path"])
     assert manifest["metadata"]["ic_ir_summary"]["stable"]["source_path"] == manifest["stock_selection_quality_frozen_snapshot_path"]
 
     model_path = Path(str(manifest["models"][0]["model_path"]))
     payload = pickle.loads(model_path.read_bytes())
-    assert payload["training_profile_id"] == "stock_selection_lgbm_profile_18m_td84_msw_soft_v1"
+    assert payload["training_profile_id"] == "stock_selection_lgbm_profile_6m_td42_msw_soft_v2"
     assert payload["dataset_weight_summary"]["split_summary"]["train"]["groups"] == 2
     assert payload["future_return_diagnostics"]["val"]["5d"]["future_return_count"] == 1
     assert payload["future_return_diagnostics"]["test"]["5d"]["future_return_count"] == 1
     stock_selection_quality_snapshot_path = res["stock_selection_quality_snapshot_path"]
     assert isinstance(stock_selection_quality_snapshot_path, str)
-    assert stock_selection_quality_snapshot_path.endswith("stock_selection_quality_last.json")
+    assert stock_selection_quality_snapshot_path == ""
     assert "stock_selection_quality_history/" in str(res["stock_selection_quality_frozen_snapshot_path"])
     assert res["stock_selection_quality_history_path"] == res["stock_selection_quality_frozen_snapshot_path"]
     quality_summary_by_trader = _require_dict(res["stock_selection_quality_summary_by_trader"])

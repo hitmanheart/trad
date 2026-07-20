@@ -1397,6 +1397,43 @@ def test_team_seat_budget_uses_arbitration_weights_by_default(tmp_path: Path) ->
     assert str(arb.get("weights_source")) == "trading_plan_arbitration_weights_last"
 
 
+def test_team_seat_budget_uses_fixed_equal_seats_for_research_fair25d(tmp_path: Path) -> None:
+    from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
+
+    cfg = SimpleNamespace(
+        target_gross_exposure=1.0,
+        exposure_cap=0.9,
+        max_position_size=0.3,
+        max_orders_per_trader=3,
+        evaluation_seat_allocation_mode="equal_seat",
+        arbitration_weights_last_path_override=str(tmp_path / "unused_weights.json"),
+    )
+    out = build_team_seat_budget_snapshot(
+        as_of_date="2026-07-03",
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        signals_list=[
+            {"symbol": "000001.SZ", "owner_trader": "stable", "seat_id": "stable"},
+            {"symbol": "000002.SZ", "owner_trader": "trend", "seat_id": "trend"},
+            {"symbol": "000003.SZ", "owner_trader": "opportunistic", "seat_id": "opportunistic"},
+            {"symbol": "000004.SZ", "owner_trader": "explorer", "seat_id": "explorer"},
+        ],
+        account_config={"source": "research", "total_value": 200000.0, "available_cash": 200000.0},
+        cfg=cfg,
+        account_exposure={},
+    )
+
+    budget = _as_dict(out.get("global_budget"))
+    assert _as_dict(budget.get("nav_target_ratio_by_seat")) == {
+        "stable": 0.225,
+        "trend": 0.225,
+        "opportunistic": 0.225,
+        "explorer": 0.225,
+    }
+    arb = _as_dict(out.get("arbitration_weights"))
+    assert arb.get("weights_source") == "research_equal_seat"
+    assert arb.get("evaluation_seat_allocation_mode") == "equal_seat"
+
+
 def test_team_seat_budget_performance_evidence_follows_research_arbitration_source(tmp_path: Path) -> None:
     from zservices.trading.team_seat_budget_snapshot_service import build_team_seat_budget_snapshot
 

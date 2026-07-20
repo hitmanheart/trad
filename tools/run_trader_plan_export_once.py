@@ -5,7 +5,7 @@
 主要功能/职责：以"scheduler 的 TRADER_PLAN_EXPORT handler"同路径手动触发一次计划导出，用于补齐/自检产物。
 
 说明：
-- 该脚本只调用调度器 handler（进程内），不会启动 APScheduler 常驻线程；
+- 该脚本通过正式组合根构造调度器后调用 handler（进程内），不会启动 APScheduler 常驻线程；
 - 会写入 reports/ 与 runtime_data/（SSOT/产物），不应被提交到 git；
 - 默认导出 4 个 trader 的计划文件 + team/final 正式计划文件，便于离线评估/晋升证据链消费。
 - 成功补计划后，默认同步刷新 `runtime_data/trading_plan_brief_last.json`，避免计划已恢复但简报 latest 仍停留旧日期。
@@ -35,11 +35,11 @@ def _resolve_stock_selection_snapshot_path_for_as_of_date(as_of_date: str) -> st
 
 
 def main() -> int:
+    from bootstrap_app_services import build_data_update_scheduler
     from share.types.business.data_types import DataUpdateTaskType
     from zinfra.base.audit import generate_trace_id
     from zservices.jobs.data_update_scheduler import (
         DataUpdateScheduler,
-        DataUpdateSchedulerConfig,
         DataUpdateTask,
         TaskPriority,
     )
@@ -88,7 +88,9 @@ def main() -> int:
         },
     )
 
-    sched = DataUpdateScheduler(config=DataUpdateSchedulerConfig())
+    sched = build_data_update_scheduler()
+    if not isinstance(sched, DataUpdateScheduler):
+        raise RuntimeError("data_update_scheduler_composition_root_invalid")
     print(f"task.metadata.trader_types={task.metadata.get('trader_types')}")
     print(f"task.metadata.plan_generation={task.metadata.get('plan_generation')}")
     print(f"task.metadata.stock_selection_snapshot_paths={task.metadata.get('stock_selection_snapshot_paths')}")

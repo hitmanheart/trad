@@ -46,6 +46,8 @@ def main() -> int:
         STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
         STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
         STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
+        STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
+        validate_stock_selection_lgbm_formal_recipe,
     )
 
     ap = argparse.ArgumentParser()
@@ -131,6 +133,18 @@ def main() -> int:
     sample_time_decay_enabled = _as_bool(args.sample_time_decay_enabled)
     market_state_weight_enabled = _as_bool(args.market_state_weight_enabled)
     training_profile_id = str(args.training_profile_id or "").strip() or None
+    recipe_deviation = validate_stock_selection_lgbm_formal_recipe(
+        {
+            "train_window_months": int(args.train_window_months),
+            "val_window_months": int(args.val_window_months),
+            "test_window_months": int(args.test_window_months),
+            "feature_warmup_trading_days": 80,
+            "sample_time_decay_half_life_days": int(args.sample_time_decay_half_life_days),
+            "training_profile_id": training_profile_id or STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
+        }
+    )
+    if recipe_deviation:
+        ap.error(recipe_deviation)
 
     res = _train_lgbm_ranker_models_from_ssot_daily_snapshots(
         runtime_dir=runtime_dir,

@@ -117,6 +117,8 @@
   - 入口：
     - 服务：`zservices/trading/production_aligned_replay_service.py`
     - CLI：`tools/run_production_aligned_replay.py`
+    - 研究 fair25d 的资金条件：当用途是 RL/Trader 模型能力 compare，CLI/request 必须显式传 `evaluation_seat_allocation_mode=equal_seat`。它固定隔离 20 万账户四席各占 22.5% 风险预算，并同时约束 Team Signals 与 seat budget；生产正式计划仍使用 `production` 动态仲裁。不得将同 universe `equal_weight` 股票组合基线与该字段混读。
+    - 原因：模型 compare 的目标是消除“资金多所以收益多”的噪音；生产仲裁的目标是基于已经成熟的公平证据提高未来团队账户的期望收益。研究窗口不得使用自己的结果即时调权，避免未来信息和循环放大。
   - 适用场景：
     - 指定历史区间，按生产交易日历检查计划覆盖；
     - 必要时先用正式计划主链补齐缺失计划；
@@ -205,6 +207,7 @@
     - 若未显式传 `--bootstrap-current-incumbents-source`，标准入口会在本次 sandbox 启动时自动冻结一份 current incumbents 快照，并把整轮 compare 固定在这份快照上，不再中途跟随 live registry 变化；
     - 自 `2026-06-11` 起，底层 compare `tools/run_raw_intent_vs_formal_long_window_compare.py` 若未显式传 `--bootstrap-current-incumbents-source`，也会在自己的 sandbox 启动时自动冻结一份 current incumbents 快照；但新人默认仍应优先走标准入口；
     - 自 `2026-06-11` 起，若旧 sandbox 走 `resume-mode=compare_only/continue_partial`，但缺少 `_launcher/current_incumbents_source.json` 或两份 `_frozen_incumbents/*` 文件，compare 会直接报错，不再静默补齐；修复方式只有两种：显式传 `--bootstrap-current-incumbents-source` 修旧 sandbox，或直接新开一轮 compare；
+    - 四席 compare 的第二轮账户快照必须保留 `formal_named_seed_from_cash_v1`：按当前统一账户现金比例给四个正式 seat 分配预算，并保留已有持仓 owner；不得把首个 trader 当成唯一现金 owner，否则其余三席会在 serving 前因零可用资金被压成无信号。
     - 标准入口在 compare 成功后，默认继续自动补一份 `light_formal_vs_raw_compare_attribution_last.json`；只有显式传 `--skip-attribution` 时，才会只跑 compare 不补归因；
     - 自 `2026-06-09` 起，`--sandbox-parent` 只能落在 `temp/` 下，禁止传 `reports/trader_plans`、`runtime_data/accounting` 或任何越界路径；
     - 自 `2026-06-09` 晚起，标准入口启动前会先扫描当前容器/宿主机本地长跑冲突；默认只打印 `local_conflicts_warning scheduler_iofast_or_local_busy` 作为显式提醒，若显式传 `--fail-on-local-conflicts`，则在发现 `run_optuna_research* / run_rl_training_from_schedule / sibling compare` 等冲突任务时直接退出；
@@ -624,7 +627,8 @@
 - 历史 `runtime_data/moe_training_history.json`、`runtime_data/stock_selection_moe_weekly_compare_last.json`、`runtime_data/stock_selection_moe_weekly_compare_history/`、`runtime_data/stock_selection_moe_shadow_history/` 只保留为旧证据归档；不得删除历史证据，也不得把这些文件重新接回 current 读板。
 - 当前正式口径：
   - 正式主线为 `LGBM ranker`；周度候选配方使用按 trader 标签成熟日对齐的最近 `6m` 学习窗，并以最近 4 个周度预序 OOS 与当前 registry incumbent 对比后才允许逐席晋级。最终部署模型以完整 6m 成熟样本重训。`18m LGBM` 仅指现任 incumbent 的历史训练配方，不得误读为当前周训默认。
-  - 所有 `6m`、`18m` 与 exact-split 训练额外读取前置 `80` 个交易日计算滚动特征；这些 warmup 日不进入 train / val / test 标签。正式细则以 `docs/architecture/STOCK_SELECTION_TRAINING_GOVERNANCE.md` 和 `docs/architecture/PROJECT_CONTRACTS.md` 为准。
+  - 正式 `6m/1m/1m` 训练额外读取前置 `80` 个交易日计算滚动特征；这些 warmup 日不进入 train / val / test 标签。旧 `18m` manifest 仅可读，不得重新训练或重建其 OOS 控制组。正式细则以 `docs/architecture/STOCK_SELECTION_TRAINING_GOVERNANCE.md` 和 `docs/architecture/PROJECT_CONTRACTS.md` 为准。
+  - 手工训练与 Optuna 研究入口也复用同一配方校验；传入旧 `18m/4m/4m/84d` 会在构建标签前拒绝，避免研究脚本重新引入已经退役的标签窗口。
   - 正式训练/正式 selector 的当前版本都以 `runtime_data/stock_selector_registry__global.json::current` 为准，当前已 adopt 最新 4 trader manifest
   - 不再保留 `SL vs LGBM` 自动 compare 脚本、自动调度入口或同名研究服务
 
@@ -706,10 +710,12 @@
       - 你要看的"数字化原因"：`reason` / `reason_metrics.window_start|window_end|window_trading_days` + `metrics.delta.*`
       - 你要看的"模块是否真的触发"：`artifacts.phase0_effects_on_window_end_plan.position_sizing|rebalance_scheduler`
       - RebalanceScheduler 隔离 A/B：允许显式固定 `position_sizing_mode_off/on=market_regime_position_overlay_v1`，再只切换 `rebalance_scheduler_mode_off/on=static_urgency_v1|learning_intent_successor_v1`；其中 `static_urgency_v1` 是当前正式默认主路径，`learning_intent_successor_v1` 仅用于隔离 compare/diagnostics。2026-06-04 起，independent shadow sample 内的 trader-style profile 也只允许改 urgency，不再改 candidate target。报告同时透传 `metrics.*.turnover / fees_total / slippage_cost_abs / avg_invested_ratio`。人话：只比较"今天推进多少"的执行节奏，不把仓位上限变化混进结论，也不要把候选模式误读成当前正式默认。
+      - 总暴露预算隔离 A/B：显式传 `target_gross_exposure_off/on` 时，两侧必须传入相同的 PositionSizing 与 RebalanceScheduler mode/apply_mode；入口会拒绝混合对照。报告额外记录两侧请求/生效预算和 `gross_exposure_cap_strategy`。人话：只回答“同一批已签字信号在不同总暴露上限下会怎样”，不回答“换了选股、席位或仓位模块会怎样”。
       - 账户输入：默认只读正式账户快照；研究扩窗可显式传 `--account-snapshot-root` 指向隔离账户快照根。快照必须有有效资金或持仓上下文，`status=ok` 但现金/总资产/持仓全 0 的空快照不得用于生成研究计划。
   - Phase 1（卖出/减仓证据，先诊断版；不直接影响订单）：
     - resolved current formal team plan 的 `diagnostics.exit_policy`（人话：把"建议卖/不卖"的数字化证据先落盘；真正影响交易前必须先做离线对照验证）
     - 离线对照（facts-only；不改生产配置）：`tools/submit_exit_policy_offline_compare_request.py`（经 scheduler canonical task 生成）
+      - 当结论要回答当前正式链时，必须显式传同源隔离 `account_snapshot_root` 和两侧相同的 `position_sizing_mode_requested`；它们会写入请求、指纹、报告和隔离计划。旧默认 `kelly_cap_only` 只能解释历史对照，不得与当前 `market_regime_position_overlay_v1` 混读。
       - 你要看的"数字化原因"：`reason` / `reason_metrics.window_start|window_end|window_trading_days` + `metrics.delta.*`
       - 你要看的"实际是否动过仓位"：`artifacts.exit_policy_effects_on_window_end_plan.exit_policy_flags_on_plan`
       - 批量跑（提速 + 可复跑/可续跑；不会改变生产语义）：

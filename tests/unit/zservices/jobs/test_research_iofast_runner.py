@@ -14,7 +14,11 @@ from types import SimpleNamespace
 import pytest
 
 from share.types import TaskStatus
-from zservices.jobs.data_update_scheduler import runner as scheduler_runner, scheduler_task_state_service as state_service_module
+from zservices.jobs.data_update_scheduler import (
+    research_iofast_runner,
+    runner as scheduler_runner,
+    scheduler_task_state_service as state_service_module,
+)
 from zservices.jobs.data_update_scheduler.research_iofast_runner import ResearchJobStore, run_research_job_once
 from zservices.jobs.data_update_scheduler.scheduler_task_state_service import SchedulerTaskStateService
 from zservices.jobs.data_update_scheduler.state_store import DataUpdateTask
@@ -162,3 +166,24 @@ def test_explicit_runner_executes_claimed_job_without_request_inbox(
     assert result == {"status": "succeeded", "job_id": "research-task"}
     assert handled == ["research-task"]
     assert store.next_claimable_job_id() is None
+
+
+def test_explicit_runner_uses_composition_root_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = ResearchJobStore(root=tmp_path / "jobs")
+    store.submit(_research_task())
+    handled: list[str] = []
+    monkeypatch.setattr(scheduler_runner, "run_data_update_task_preflight", lambda **_kwargs: None)
+    monkeypatch.setattr(
+        research_iofast_runner,
+        "_build_research_scheduler",
+        lambda: _RunnerScheduler(handled),
+    )
+
+    result = run_research_job_once(
+        job_id="research-task",
+        runner_id="runner-test",
+        store=store,
+    )
+
+    assert result == {"status": "succeeded", "job_id": "research-task"}
+    assert handled == ["research-task"]

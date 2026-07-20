@@ -110,6 +110,41 @@ def test_build_isolated_account_snapshots_from_portfolio_history_rejects_default
         )
 
 
+def test_build_isolated_account_snapshots_supports_formal_named_cash_seed(
+    tmp_path: Path,
+) -> None:
+    from zservices.trading.held_action_replay_sandbox_service import (
+        build_isolated_account_snapshots_from_portfolio_history,
+    )
+
+    snapshot_root = tmp_path / "sandbox" / "accounting" / "account_snapshot_history"
+    build_isolated_account_snapshots_from_portfolio_history(
+        portfolio_history=[
+            {
+                "date": "2026-01-05",
+                "portfolio_value": 100000.0,
+                "cash": 100000.0,
+                "positions": {},
+            }
+        ],
+        order_history=[],
+        snapshot_root=snapshot_root,
+        trace_id="team_seed_trace",
+        paper_payload_path="runtime_data/demo/paper_trading_last.json",
+        owner_trader="stable",
+        cash_allocation_mode="formal_named_seed_from_cash_v1",
+    )
+
+    latest = json.loads((snapshot_root.parent / "account_snapshot_last.json").read_text(encoding="utf-8"))
+    assert latest["evidence"]["seat_cash_mode"] == "formal_named_seed_from_cash_v1"
+    assert latest["seat_cash_by_id"] == {
+        "explorer": 22500.0,
+        "opportunistic": 22500.0,
+        "stable": 22500.0,
+        "trend": 22500.0,
+    }
+
+
 def test_run_held_action_replay_sandbox_orchestrates_roundtrip(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

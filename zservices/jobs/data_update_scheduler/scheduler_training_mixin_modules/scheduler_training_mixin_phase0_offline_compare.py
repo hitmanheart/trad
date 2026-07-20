@@ -65,6 +65,16 @@ def _execute_phase0_offline_compare(self: object, task: DataUpdateTask, trace_id
             max_plan_build_count=_metadata_int(task.metadata.get('max_plan_build_count'), 40),
             allow_long_plan_rebuild=bool(task.metadata.get('allow_long_plan_rebuild', False)),
             max_trade_fraction_per_day=_metadata_float(task.metadata.get('max_trade_fraction_per_day'), 0.5),
+            target_gross_exposure_off=(
+                _metadata_float(task.metadata.get('target_gross_exposure_off'), 0.0)
+                if task.metadata.get('target_gross_exposure_off') is not None
+                else None
+            ),
+            target_gross_exposure_on=(
+                _metadata_float(task.metadata.get('target_gross_exposure_on'), 0.0)
+                if task.metadata.get('target_gross_exposure_on') is not None
+                else None
+            ),
             position_sizing_mode_off=_metadata_optional_text(task.metadata.get('position_sizing_mode_off')),
             position_sizing_mode_on=_metadata_optional_text(task.metadata.get('position_sizing_mode_on')),
             position_sizing_apply_mode_off=_metadata_optional_text(task.metadata.get('position_sizing_apply_mode_off')),

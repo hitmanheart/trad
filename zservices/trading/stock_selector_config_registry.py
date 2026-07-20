@@ -551,7 +551,7 @@ class StockSelectorConfigRegistry:
                     "selector_engine": "lgbm_ranker",
                     "design_version": STOCK_SELECTION_LGBM_DESIGN_VERSION,
                     "training_profile_id": STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
-                    "note": "bootstrap_default_formal_lgbm_18m",
+                    "note": "bootstrap_default_formal_lgbm_6m",
                 },
             }
             changed = True

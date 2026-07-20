@@ -155,6 +155,7 @@ class _TaskRequestScheduler(Protocol):
         self,
         *,
         workflow_id: str | None = None,
+        lgbm_training_metadata: Mapping[str, object] | None = None,
     ) -> str: ...
 
 
@@ -174,14 +175,29 @@ def _create_weekly_lgbm_training_workflow(
     scheduler: _TaskRequestScheduler,
     *,
     workflow_id: str,
+    lgbm_training_metadata: Mapping[str, object] | None = None,
 ) -> str:
     """Create the existing formal weekly selector workflow in the scheduler process."""
 
     create_workflow = getattr(scheduler, "create_weekly_lgbm_training_workflow", None)
     if callable(create_workflow):
+        if lgbm_training_metadata:
+            return str(
+                create_workflow(
+                    workflow_id=workflow_id,
+                    lgbm_training_metadata=dict(lgbm_training_metadata),
+                )
+            )
         return str(create_workflow(workflow_id=workflow_id))
+    if not lgbm_training_metadata:
+        return str(
+            scheduler._create_weekly_lgbm_training_workflow(workflow_id=workflow_id)  # noqa: SLF001 - compatibility with existing scheduler fakes
+        )
     return str(
-        scheduler._create_weekly_lgbm_training_workflow(workflow_id=workflow_id)  # noqa: SLF001 - compatibility with existing scheduler fakes
+        scheduler._create_weekly_lgbm_training_workflow(  # noqa: SLF001 - compatibility with existing scheduler fakes
+            workflow_id=workflow_id,
+            lgbm_training_metadata=dict(lgbm_training_metadata),
+        )
     )
 
 
@@ -956,9 +972,15 @@ def process_task_request_inbox(
                 workflow_id = str(payload.get("workflow_id") or "").strip()
                 if not workflow_id:
                     workflow_id = f"weekly_lgbm_training_manual_{rid[:8]}"
+                raw_training_metadata = _dict_or_empty(payload.get("lgbm_training_metadata"))
+                evidence_path = str(raw_training_metadata.get("prequential_oos_evidence_path") or "").strip()
+                lgbm_training_metadata = (
+                    {"prequential_oos_evidence_path": evidence_path} if evidence_path else {}
+                )
                 created_workflow_id = _create_weekly_lgbm_training_workflow(
                     scheduler,
                     workflow_id=workflow_id,
+                    lgbm_training_metadata=lgbm_training_metadata,
                 )
                 created_task_ids.append(str(created_workflow_id or workflow_id))
                 resolved["workflow_id"] = str(created_workflow_id or workflow_id)
@@ -1194,6 +1216,7 @@ def process_task_request_inbox(
                     "request_source": str(norm.get("source") or ""),
                     "eval_horizon_trading_days": _int_or_default(payload.get("eval_horizon_trading_days"), 60),
                     "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
+                    "account_snapshot_root": str(payload.get("account_snapshot_root") or "").strip(),
                     "plan_root_a": str(payload.get("plan_root_a") or "reports/position_sizing_mode_compare/plans_a"),
                     "plan_root_b": str(payload.get("plan_root_b") or "reports/position_sizing_mode_compare/plans_b"),
                     "mode_a": str(payload.get("mode_a") or "kelly_cap_only"),
@@ -1296,6 +1319,10 @@ def process_task_request_inbox(
                     "exit_policy_horizon_days": _int_or_default(payload.get("exit_policy_horizon_days"), 5),
                     "calib_min_samples_per_bucket": _int_or_default(payload.get("calib_min_samples_per_bucket"), 20),
                     "snapshot_root": str(payload.get("snapshot_root") or "runtime_data/stock_selection_history"),
+                    "account_snapshot_root": str(payload.get("account_snapshot_root") or "").strip(),
+                    "position_sizing_mode_requested": str(
+                        payload.get("position_sizing_mode_requested") or "kelly_cap_only"
+                    ).strip(),
                     "plan_root_off": str(payload.get("plan_root_off") or "reports/exit_policy_compare/plans_off"),
                     "plan_root_on": str(payload.get("plan_root_on") or "reports/exit_policy_compare/plans_on"),
                     "overwrite_plans": bool(payload.get("overwrite_plans", False)),
@@ -1355,6 +1382,10 @@ def process_task_request_inbox(
                     value = payload.get(key)
                     if value is not None and str(value).strip():
                         phase0_metadata[key] = str(value).strip()
+                for key in ("target_gross_exposure_off", "target_gross_exposure_on"):
+                    value = payload.get(key)
+                    if value is not None and str(value).strip():
+                        phase0_metadata[key] = float(str(value).strip())
                 if not phase0_metadata["window_end"]:
                     raise RuntimeError("phase0_offline_compare_requires_window_end")
                 created_task_ids.append(

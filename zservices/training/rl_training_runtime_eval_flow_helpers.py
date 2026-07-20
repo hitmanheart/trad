@@ -581,6 +581,7 @@ def _build_formal_reference_eval_sidecar_contract(
         "replay_mode": "rebuild_all_with_current_incumbents",
         "window_sampling": "latest_only",
         "alignment_mode": "formal-current",
+        "evaluation_seat_allocation_mode": "equal_seat",
         "fair_compare_window_policy": "latest_continuous_trading_days_25",
         "runtime_channel": str(runtime_channel),
         "incumbent_runtime_channel": f"{str(runtime_channel)}_incumbent",
@@ -610,6 +611,7 @@ def _build_formal_reference_eval_sidecar_contract(
             "do_not_refresh_official_latest",
             "paired_incumbent_and_challenger_registry_overrides",
             "same_25d_same_200k_account",
+            "fixed_equal_seat_capital_for_model_ability_compare",
         ],
         "current_registry_path": str(current_registry_path.as_posix()),
         "missing_expected_traders": list(missing_expected_traders),
@@ -637,6 +639,7 @@ def _build_formal_reference_eval_sidecar_contract(
         "account_snapshot_source": str(account_snapshot_source),
         "account_snapshots": dict(account_snapshots),
         "runtime_channel": str(runtime_channel),
+        "evaluation_seat_allocation_mode": "equal_seat",
         "requested_horizons": list(requested_horizons),
         "selected_trading_days": list(selected_trading_days),
         "start_date": str(request_payload.get("start_date") or ""),
@@ -1067,6 +1070,9 @@ def _execute_formal_reference_eval_sidecar_impl(
             request_source=str(request_payload.get("request_source") or "rl_training_post_eval_sidecar_contract"),
             runtime_channel=str(runtime_channel),
             alignment_mode=str(request_payload.get("alignment_mode") or "formal-current"),
+            evaluation_seat_allocation_mode=str(
+                request_payload.get("evaluation_seat_allocation_mode") or "equal_seat"
+            ),
             readonly_candidate_shadow_field=str(request_payload.get("readonly_candidate_shadow_field") or "off"),
             trading_policy_override_path=str(request_payload.get("trading_policy_override_path") or ""),
             current_incumbents_snapshot_override_path=str(

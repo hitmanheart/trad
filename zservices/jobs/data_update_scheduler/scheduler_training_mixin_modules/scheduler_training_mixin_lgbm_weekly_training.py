@@ -15,6 +15,14 @@ from pathlib import Path
 from typing import Protocol, TypedDict, runtime_checkable
 
 from config.path_manager import get_path_manager
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS,
+    STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
+    STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
+    STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
+    STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
+    validate_stock_selection_lgbm_formal_recipe,
+)
 from zinfra.logging import get_logger
 
 from ..state_store import DataUpdateTask
@@ -95,7 +103,6 @@ LGBM_WEEKLY_TRAINING_TASK_EXCEPTIONS = (
     AttributeError,
     RuntimeError,
 )
-
 
 def _list_stock_daily_snapshot_days(*, daily_dir: Path) -> list[str]:
     days: list[str] = []
@@ -187,6 +194,52 @@ def _apply_lgbm_recipe_overrides(
         recipe["lgbm_ranker_overrides"] = _as_dict(raw_overrides["lgbm_ranker_overrides"])
     if "exact_split_date_ranges" in raw_overrides:
         recipe["exact_split_date_ranges"] = _as_dict(raw_overrides["exact_split_date_ranges"])
+
+
+def _formal_lgbm_recipe_deviation(recipe: Mapping[str, object]) -> str:
+    """Return a deterministic error when formal metadata tries to reopen retired windows."""
+
+    return validate_stock_selection_lgbm_formal_recipe(recipe)
+
+
+def _load_reusable_prequential_oos_evidence(*, runtime_dir: Path, raw_path: object) -> JsonDict:
+    """Load one completed formal OOS receipt without opening a second training path."""
+
+    value = str(raw_path or "").strip().replace("\\", "/")
+    if not value:
+        return {}
+    if value.startswith("/app/runtime_data/"):
+        path = runtime_dir / value.removeprefix("/app/runtime_data/")
+    elif value.startswith("runtime_data/"):
+        path = runtime_dir.parent / value
+    else:
+        path = runtime_dir / value
+    try:
+        path.resolve().relative_to(runtime_dir.resolve())
+        with path.open("r", encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (OSError, TypeError, ValueError, json.JSONDecodeError):
+        return {}
+    evidence = _as_dict(payload)
+    candidate = _as_dict(evidence.get("candidate_recipe"))
+    if (
+        str(evidence.get("schema_version") or "") != "stock_selector_prequential_oos_v2"
+        or str(evidence.get("scope") or "") != "selector_raw_posterior_only"
+        or str(evidence.get("status") or "") not in {"passed", "partial_passed"}
+        or _int_metadata_or_default(evidence.get("fold_count"), 0) != 4
+        or _int_metadata_or_default(candidate.get("train_window_months"), 0)
+        != int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS)
+        or _int_metadata_or_default(candidate.get("val_window_months"), 0)
+        != int(STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS)
+        or _int_metadata_or_default(candidate.get("test_window_months"), 0)
+        != int(STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS)
+        or _int_metadata_or_default(candidate.get("sample_time_decay_half_life_days"), 0)
+        != int(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS)
+    ):
+        return {}
+    evidence["evidence_path"] = str(path.as_posix())
+    evidence["reuse_mode"] = "completed_formal_prequential_oos"
+    return evidence
 
 
 def _int_metadata_or_default(value: object, default: int) -> int:
@@ -401,16 +454,28 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
         candidate_recipe: _LGBMTrainingRecipe = {
             "risk_adjusted_label": bool(task.metadata.get("risk_adjusted_label", True)),
             "industry_neutral_label": bool(task.metadata.get("industry_neutral_label", True)),
-            "train_window_months": 6,
-            "val_window_months": 1,
-            "test_window_months": 1,
+            "train_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
+            "val_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS),
+            "test_window_months": int(STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS),
             "feature_warmup_trading_days": 80,
-            "sample_time_decay_half_life_days": 42,
+            "sample_time_decay_half_life_days": int(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS),
+            "training_profile_id": STOCK_SELECTION_LGBM_TRAINING_PROFILE_ID,
             "deployment_refit_all_mature_splits": True,
         }
         explicit_recipe = task.metadata.get("lgbm_recipe")
         if isinstance(explicit_recipe, dict):
             _apply_lgbm_recipe_overrides(candidate_recipe, explicit_recipe)
+        recipe_deviation = _formal_lgbm_recipe_deviation(candidate_recipe)
+        if recipe_deviation:
+            task.error_message = recipe_deviation
+            task.metadata["lgbm_weekly_training"] = {
+                "success": False,
+                "status": "blocked_before_oos",
+                "reason": recipe_deviation,
+                "candidate_recipe": dict(candidate_recipe),
+            }
+            task.max_retries = 0
+            return False
         previous_manifest_path = str(previous_train_meta.get("manifest_path") or "").strip()
         previous_oos_evidence = _as_dict(previous_train_meta.get("prequential_oos_evidence"))
         previous_manifest = _load_completed_training_manifest(
@@ -444,24 +509,41 @@ def _execute_lgbm_weekly_training(self: object, task: DataUpdateTask, trace_id: 
                     runtime_dir=runtime_dir,
                     registry_current=_as_dict(current_registry),
                 )
-                formal_context = _build_lgbm_ranker_formal_context()
-                trader_horizons = _as_dict(formal_context.get("trader_horizon_days"))
-                label_lookahead = _int_metadata_or_default(formal_context.get("entry_delay_days"), 1) + max(
-                    [_int_metadata_or_default(trader_horizons.get(trader), 1) for trader in requested_trader_scope],
-                    default=1,
-                )
-                daily_dir = pm.get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
-                prequential_oos_evidence = build_prequential_weekly_oos_evidence(
+                prequential_oos_evidence = _load_reusable_prequential_oos_evidence(
                     runtime_dir=runtime_dir,
-                    model_dir=model_dir,
-                    evidence_id=f"{job_id}__prequential_oos",
-                    trading_days=_list_stock_daily_snapshot_days(daily_dir=daily_dir),
-                    label_lookahead_trading_days=int(label_lookahead),
-                    candidate_recipe=candidate_recipe,
-                    incumbent_recipe=incumbent_recipe,
-                    trader_types=requested_trader_scope,
-                    max_date_yyyymmdd=str(end_ymd),
+                    raw_path=task.metadata.get("prequential_oos_evidence_path"),
                 )
+                incumbent_window = _int_metadata_or_default(
+                    incumbent_recipe.get("train_window_months"),
+                    int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS),
+                )
+                if not prequential_oos_evidence and incumbent_window != int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS):
+                    prequential_oos_evidence = {
+                        "status": "blocked",
+                        "reason": "legacy_18m_incumbent_requires_completed_6m_oos_evidence",
+                        "scope": "selector_raw_posterior_only",
+                        "candidate_recipe": dict(candidate_recipe),
+                        "incumbent_recipe": dict(incumbent_recipe),
+                    }
+                elif not prequential_oos_evidence:
+                    formal_context = _build_lgbm_ranker_formal_context()
+                    trader_horizons = _as_dict(formal_context.get("trader_horizon_days"))
+                    label_lookahead = _int_metadata_or_default(formal_context.get("entry_delay_days"), 1) + max(
+                        [_int_metadata_or_default(trader_horizons.get(trader), 1) for trader in requested_trader_scope],
+                        default=1,
+                    )
+                    daily_dir = pm.get_trad_data_root() / "unified" / "raw" / "stock" / "stock_daily" / "daily"
+                    prequential_oos_evidence = build_prequential_weekly_oos_evidence(
+                        runtime_dir=runtime_dir,
+                        model_dir=model_dir,
+                        evidence_id=f"{job_id}__prequential_oos",
+                        trading_days=_list_stock_daily_snapshot_days(daily_dir=daily_dir),
+                        label_lookahead_trading_days=int(label_lookahead),
+                        candidate_recipe=candidate_recipe,
+                        incumbent_recipe=incumbent_recipe,
+                        trader_types=requested_trader_scope,
+                        max_date_yyyymmdd=str(end_ymd),
+                    )
             eligible_traders = [
                 str(item).strip().lower()
                 for item in _as_list(prequential_oos_evidence.get("promotion_eligible_traders"))

@@ -90,6 +90,7 @@ SUPPORTED_ALIGNMENT_MODES = {
     "historical-baseline",
     "research-compare",
 }
+SUPPORTED_EVALUATION_SEAT_ALLOCATION_MODES = {"production", "equal_seat"}
 
 
 def _utc_now_iso() -> str:
@@ -259,6 +260,13 @@ def _normalize_readonly_candidate_shadow_field(raw: str | None) -> str:
     return text if text in SUPPORTED_READONLY_CANDIDATE_SHADOW_FIELDS else "off"
 
 
+def _normalize_evaluation_seat_allocation_mode(raw: str | None) -> str:
+    text = str(raw or "production").strip().lower()
+    if text not in SUPPORTED_EVALUATION_SEAT_ALLOCATION_MODES:
+        raise ValueError(f"unsupported_evaluation_seat_allocation_mode:{text}")
+    return text
+
+
 def _extract_research_max_orders_override(
     trading_policy_override: Mapping[str, object] | None,
 ) -> int | None:
@@ -283,6 +291,7 @@ def _build_replay_plan_generation_config(
     generated_plan_root: Path | None = None,
     trader_rl_serving_registry_path: str | None = None,
     trading_policy_override: Mapping[str, object] | None = None,
+    evaluation_seat_allocation_mode: str = "production",
 ) -> TradingPlanGenerationConfig | None:
     field = _normalize_readonly_candidate_shadow_field(readonly_candidate_shadow_field)
     try:
@@ -323,6 +332,7 @@ def _build_replay_plan_generation_config(
         arbitration_weights_history_dir_override=str(
             (runtime_root / "trading_plan_arbitration_weights_history").as_posix()
         ),
+        evaluation_seat_allocation_mode=str(evaluation_seat_allocation_mode),
     )
 
 
@@ -989,6 +999,7 @@ def _rebuild_all_plans_with_current_incumbents(
     offline_eval_report_override: Mapping[str, object] | None = None,
     offline_eval_horizon_override: int | None = None,
     rolling_research_seed_account_root: Path | None = None,
+    evaluation_seat_allocation_mode: str = "production",
 ) -> JsonDict:
     files_written = 0
     days_with_missing_snapshot = 0
@@ -1007,6 +1018,7 @@ def _rebuild_all_plans_with_current_incumbents(
         generated_plan_root=plan_root,
         trader_rl_serving_registry_path=trader_rl_serving_registry_path,
         trading_policy_override=trading_policy_override,
+        evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
     )
     offline_eval_seed = _seed_replay_offline_eval_report(
         plan_root=plan_root,
@@ -1180,6 +1192,7 @@ def _rebuild_all_plans_with_current_incumbents(
             readonly_candidate_shadow_field
         ),
         "offline_eval_horizon_override": offline_eval_horizon_override,
+        "evaluation_seat_allocation_mode": str(evaluation_seat_allocation_mode),
         "offline_eval_seed": dict(offline_eval_seed),
         "rolling_research_account": {
             **dict(rolling_account),
@@ -1237,6 +1250,7 @@ class ProductionAlignedReplayRequest:
     trading_policy_override_path: str | None = None
     offline_eval_report_override_path: str | None = None
     offline_eval_horizon_override: int | None = None
+    evaluation_seat_allocation_mode: str = "production"
     current_incumbents_snapshot_override_path: str | None = None
     trader_rl_serving_registry_override_path: str | None = None
     trajectory_output_dir: str | None = None
@@ -1252,6 +1266,9 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
     window_sampling = str(request.window_sampling or "latest_only").strip().lower()
     runtime_channel = _normalize_runtime_channel(request.runtime_channel)
     alignment_mode = _normalize_alignment_mode(request.alignment_mode)
+    evaluation_seat_allocation_mode = _normalize_evaluation_seat_allocation_mode(
+        request.evaluation_seat_allocation_mode
+    )
     readonly_candidate_shadow_field = _normalize_readonly_candidate_shadow_field(
         request.readonly_candidate_shadow_field
     )
@@ -1288,6 +1305,10 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         )
         if runtime_channel == DEFAULT_RUNTIME_CHANNEL and request.offline_eval_horizon_override is not None:
             raise ValueError("official_runtime_channel_cannot_use_offline_eval_horizon_override")
+        if evaluation_seat_allocation_mode != "production" and runtime_channel == DEFAULT_RUNTIME_CHANNEL:
+            raise ValueError("official_runtime_channel_cannot_use_research_equal_seat_allocation")
+        if evaluation_seat_allocation_mode != "production" and alignment_mode != "formal-current":
+            raise ValueError("research_equal_seat_requires_formal_current_alignment")
     except ValueError as exc:
         return {
             "run_id": f"production_aligned_replay_{uuid.uuid4().hex[:12]}",
@@ -1297,6 +1318,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
             "alignment_mode": alignment_mode,
             "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
             "offline_eval_horizon_override": request.offline_eval_horizon_override,
+            "evaluation_seat_allocation_mode": evaluation_seat_allocation_mode,
             "generated_at": _utc_now_iso(),
             "status": "error",
             "reason": "invalid_research_override_request",
@@ -1358,6 +1380,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         "alignment_mode": alignment_mode,
         "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
         "offline_eval_horizon_override": request.offline_eval_horizon_override,
+        "evaluation_seat_allocation_mode": evaluation_seat_allocation_mode,
     }
     artifacts_payload: JsonDict = {
         "runtime_status": str(runtime_status_path).replace("\\", "/"),
@@ -1374,6 +1397,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
         "alignment_mode": alignment_mode,
         "readonly_candidate_shadow_field": readonly_candidate_shadow_field,
         "offline_eval_horizon_override": request.offline_eval_horizon_override,
+        "evaluation_seat_allocation_mode": evaluation_seat_allocation_mode,
         "generated_at": _utc_now_iso(),
         "status": "ok",
         "facts_only": True,
@@ -1623,6 +1647,7 @@ def run_production_aligned_replay(request: ProductionAlignedReplayRequest) -> Js
                     ),
                     offline_eval_horizon_override=request.offline_eval_horizon_override,
                     rolling_research_seed_account_root=rolling_research_seed_account_root,
+                    evaluation_seat_allocation_mode=evaluation_seat_allocation_mode,
                 )
         else:
             backfill_summary = _summarize_backfill_result(
@@ -1941,6 +1966,7 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
         "trading_policy_override_path",
         "offline_eval_report_override_path",
         "offline_eval_horizon_override",
+        "evaluation_seat_allocation_mode",
         "current_incumbents_snapshot_override_path",
         "trader_rl_serving_registry_override_path",
         "trajectory_output_dir",
@@ -1987,6 +2013,11 @@ def generate_production_aligned_replay_report(**kwargs: object) -> JsonDict:
             _kwargs_int(kwargs, "offline_eval_horizon_override", 0)
             if kwargs.get("offline_eval_horizon_override") is not None
             else None
+        ),
+        evaluation_seat_allocation_mode=_kwargs_str(
+            kwargs,
+            "evaluation_seat_allocation_mode",
+            "production",
         ),
         current_incumbents_snapshot_override_path=_kwargs_optional_str(
             kwargs,

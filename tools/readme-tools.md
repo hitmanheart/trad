@@ -215,6 +215,7 @@
   - `tools/train_stock_selection_lgbm_ranker_ssot_p0.py`
     - 用途：LGBM 正式训练入口
     - 推荐容器：`scheduler`
+    - 训练配方：固定为 `6m/1m/1m + 42d + 80d warmup`；命令行传入旧 `18m/4m/4m/84d` 会在训练前拒绝。
     - 当前正式版本：`feature_set_version=stock_selection_features_v11_1_energy_profile_trader_specific`
     - 人话：现在正式 LGBM 主链默认已经是 `v11.1`；`v6` 及更早版本只保留给训练研究、历史解释和兼容测试，不再是当前评分 serving 特征。
     - 当前新增：

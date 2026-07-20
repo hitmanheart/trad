@@ -30,6 +30,7 @@ def submit_position_sizing_mode_offline_compare_request(
     window_ends_file: str | None = None,
     eval_horizon_trading_days: int = 60,
     snapshot_root: str = 'runtime_data/stock_selection_history',
+    account_snapshot_root: str | None = None,
     plan_root_a: str = 'reports/position_sizing_mode_compare/plans_a',
     plan_root_b: str = 'reports/position_sizing_mode_compare/plans_b',
     mode_a: str = 'kelly_cap_only',
@@ -63,6 +64,8 @@ def submit_position_sizing_mode_offline_compare_request(
         'max_trade_fraction_per_day': float(max_trade_fraction_per_day),
         'require_evidence': bool(require_evidence),
     }
+    if account_snapshot_root is not None and str(account_snapshot_root).strip():
+        payload['account_snapshot_root'] = str(account_snapshot_root).strip()
     if window_end is not None and str(window_end).strip():
         payload['window_end'] = str(window_end).strip()
     if window_ends is not None and str(window_ends).strip():
@@ -88,6 +91,7 @@ def main() -> int:
     group.add_argument('--window-ends-file', default=None, help='每行一个 YYYY-MM-DD（支持 # 注释）')
     parser.add_argument('--eval-horizon-trading-days', type=int, default=60)
     parser.add_argument('--snapshot-root', default='runtime_data/stock_selection_history')
+    parser.add_argument('--account-snapshot-root', default=None)
     parser.add_argument('--plan-root-a', default='reports/position_sizing_mode_compare/plans_a')
     parser.add_argument('--plan-root-b', default='reports/position_sizing_mode_compare/plans_b')
     parser.add_argument('--mode-a', default='kelly_cap_only', help='off|kelly_cap_only|bayes_kelly|bayes_kelly_sizing_overlay_v0')
@@ -111,6 +115,7 @@ def main() -> int:
         window_ends_file=str(args.window_ends_file) if args.window_ends_file else None,
         eval_horizon_trading_days=int(args.eval_horizon_trading_days),
         snapshot_root=str(args.snapshot_root),
+        account_snapshot_root=args.account_snapshot_root,
         plan_root_a=str(args.plan_root_a),
         plan_root_b=str(args.plan_root_b),
         mode_a=str(args.mode_a),

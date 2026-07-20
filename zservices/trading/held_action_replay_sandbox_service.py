@@ -337,6 +337,7 @@ def build_isolated_account_snapshots_from_portfolio_history(
     trace_id: str,
     paper_payload_path: str,
     owner_trader: str,
+    cash_allocation_mode: str = "single_named_owner_full_cash_v1",
 ) -> JsonDict:
     snapshot_root.mkdir(parents=True, exist_ok=True)
     accounting_root = snapshot_root.parent
@@ -368,13 +369,15 @@ def build_isolated_account_snapshots_from_portfolio_history(
             owner_trader=str(owner_trader),
             formal_seats=formal_seats,
         )
-        if formal_seats and resolved_owner_trader in formal_seats and str(owner_trader).strip() != "default":
+        if cash_allocation_mode == "formal_named_seed_from_cash_v1":
+            seat_cash_by_id = dict(formal_seat_cash_by_id)
+            seat_cash_mode = "formal_named_seed_from_cash_v1"
+        elif cash_allocation_mode == "single_named_owner_full_cash_v1":
             seat_cash_by_id = {seat_id: 0.0 for seat_id in formal_seats}
             seat_cash_by_id[str(resolved_owner_trader)] = float(max(0.0, cash))
             seat_cash_mode = "single_named_owner_full_cash_v1"
         else:
-            seat_cash_by_id = dict(formal_seat_cash_by_id)
-            seat_cash_mode = "formal_named_seed_from_cash_v1"
+            raise ValueError(f"held_action_replay_cash_allocation_mode_invalid:{cash_allocation_mode}")
         seat_reserved_cash_by_id = {seat_id: 0.0 for seat_id in seat_cash_by_id}
         seat_deployable_cash_by_id = {seat_id: float(value) for seat_id, value in seat_cash_by_id.items()}
         positions_raw = _safe_dict(row.get("positions"))

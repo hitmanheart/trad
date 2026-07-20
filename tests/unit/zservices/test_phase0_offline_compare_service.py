@@ -78,6 +78,38 @@ def test_phase0_compare_resolves_rebalance_scheduler_ab_overrides() -> None:
     assert out["rebalance_scheduler_apply_mode_requested"] == "enforce"
 
 
+def test_phase0_compare_gross_exposure_requires_a_strict_single_variable_boundary() -> None:
+    from zservices.trading import phase0_offline_compare_service as svc
+
+    fixed_side = svc.resolve_side_config(
+        side="on",
+        position_sizing_mode="market_regime_position_overlay_v1",
+        position_sizing_apply_mode="enforce",
+        rebalance_scheduler_mode="static_urgency_v1",
+        rebalance_scheduler_apply_mode="enforce",
+    )
+    out = svc.resolve_gross_exposure_compare(
+        target_gross_exposure_off=0.65,
+        target_gross_exposure_on=0.85,
+        side_cfg_off=fixed_side,
+        side_cfg_on=fixed_side,
+        default_target_gross_exposure=0.9,
+    )
+
+    assert out["comparison_scope"] == "target_gross_exposure_only"
+    assert out["target_gross_exposure_off"] == 0.65
+    assert out["target_gross_exposure_on"] == 0.85
+
+    with pytest.raises(ValueError, match="identical_phase0_side_configs"):
+        svc.resolve_gross_exposure_compare(
+            target_gross_exposure_off=0.65,
+            target_gross_exposure_on=0.85,
+            side_cfg_off=fixed_side,
+            side_cfg_on={**fixed_side, "rebalance_scheduler_mode_requested": "off"},
+            default_target_gross_exposure=0.9,
+        )
+
+
 def test_phase0_compare_extracts_execution_cost_metrics() -> None:
     from zservices.trading import phase0_offline_compare_service as svc
 
@@ -425,6 +457,36 @@ def test_phase0_compare_quality_rejects_scheduler_fallback() -> None:
     assert out["metrics_valid"] is True
     assert out["scheduler_ab_useful"] is False
     assert "rebalance_scheduler_on_not_effective_requested_mode" in _require_text_values(out["reasons"])
+
+
+def test_phase0_compare_quality_accepts_gross_exposure_budget_boundary() -> None:
+    from zservices.trading import phase0_offline_compare_service as svc
+
+    metrics = {
+        "success": True,
+        "plan_coverage_ratio": 1.0,
+        "total_return": 0.1,
+        "max_drawdown": -0.02,
+        "trade_count": 3,
+        "turnover": 10000.0,
+        "fees_total": 5.0,
+        "slippage_cost_abs": 1.0,
+    }
+    out = svc.assess_phase0_compare_quality(
+        metrics_off=dict(metrics),
+        metrics_on={**metrics, "total_return": 0.12},
+        effects={
+            "gross_exposure_budget_off": {"target_gross_exposure_after_policy_cash": 0.65},
+            "gross_exposure_budget_on": {"target_gross_exposure_after_policy_cash": 0.85},
+            "order_ab_diff": {"total_abs_order_value_diff": 5000.0},
+        },
+        requested_rebalance_mode_on="static_urgency_v1",
+        comparison_scope="target_gross_exposure_only",
+    )
+
+    assert out["comparison_scope"] == "target_gross_exposure_only"
+    assert out["comparison_useful"] is True
+    assert out["primary_boundary"] == "trading_policy_gross_exposure_cap"
 
 
 def test_phase0_compare_quality_accepts_effective_scheduler_without_order_diff() -> None:

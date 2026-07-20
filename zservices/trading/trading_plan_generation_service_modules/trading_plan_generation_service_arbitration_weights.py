@@ -247,6 +247,19 @@ def _load_trader_weights_from_offline_eval(
     }
     if isinstance(_source_meta, dict) and _source_meta:
         out_diag["evidence_source_meta"] = dict(_source_meta)
+    if str(getattr(cfg, "evaluation_seat_allocation_mode", "production") or "production") == "equal_seat":
+        seat_count = int(len(trader_types))
+        weights = {str(trader): 1.0 / float(seat_count) for trader in trader_types} if seat_count else {}
+        out_diag.update(
+            {
+                "mode": "research_equal_seat",
+                "reason": "research_fair25d_fixed_equal_seat",
+                "weights": dict(weights),
+                "evaluation_seat_allocation_mode": "equal_seat",
+                "persisted": False,
+            }
+        )
+        return weights, out_diag
     if not cfg.enable_offline_eval_weights:
         out_diag["mode"] = "disabled"
         return {}, out_diag
@@ -547,6 +560,14 @@ def _load_trader_weights_from_offline_eval(
             alignment_mode = str(runtime_payload.get("alignment_mode") or request.get("alignment_mode") or "").strip()
             if alignment_mode != "formal-current":
                 continue
+            if str(request.get("evaluation_seat_allocation_mode") or "").strip() != "equal_seat":
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": "research_fair25d_requires_equal_seat_allocation",
+                        "runtime_path": str(runtime_path.as_posix()),
+                    }
+                continue
             if str(request.get("replay_mode") or "").strip() != "rebuild_all_with_current_incumbents":
                 continue
             horizons = request.get("horizons")
@@ -784,7 +805,12 @@ def _load_trader_weights_from_offline_eval(
 
     def _effective_25d_ok(per: object) -> bool:
         status = _effective_25d_status(per)
-        return status == "ok"
+        candidate = _dict_or_empty(_dict_or_empty(per).get("candidate"))
+        return (
+            status == "ok"
+            and str(candidate.get("replay_mode") or "").strip()
+            == "formal_current_order_based_v1"
+        )
 
     # MarketEnv suggestions are still recorded for explainability.
     # NOTE: applying any MarketEnv->weight bias must be evidence-driven and gated.

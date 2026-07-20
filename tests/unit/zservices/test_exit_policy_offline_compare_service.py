@@ -144,11 +144,19 @@ def test_exit_policy_offline_compare_report_contains_usage_contract(
         "_summarize_exit_effects",
         lambda **_kwargs: {"exit_policy_applied_symbols_count": 1, "by_action": {"sell": 1}},
     )
+    generated: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        svc,
+        "_generate_plans_for_days",
+        lambda **kwargs: generated.append(dict(kwargs)),
+    )
 
     out = svc.generate_exit_policy_offline_compare_report(
         window_end="2026-03-06",
         eval_horizon_trading_days=3,
         snapshot_root="runtime_data/stock_selection_history",
+        account_snapshot_root="runtime_data/research_accounts/current_200k",
+        position_sizing_mode_requested="market_regime_position_overlay_v1",
         plan_root_off="reports/exit_policy_compare/plans_off",
         plan_root_on="reports/exit_policy_compare/plans_on",
         overwrite_plans=False,
@@ -162,6 +170,18 @@ def test_exit_policy_offline_compare_report_contains_usage_contract(
         usage_contract.get("current_promote_guidance")
         == "not_valid_for_current_promote_without_formal_current_pair"
     )
+    assert len(generated) == 2
+    assert all(
+        item.get("account_snapshot_root") == "runtime_data/research_accounts/current_200k"
+        for item in generated
+    )
+    assert all(
+        item.get("position_sizing_mode_requested") == "market_regime_position_overlay_v1"
+        for item in generated
+    )
+    inputs = _require_json_dict(out.get("inputs"))
+    assert inputs.get("account_snapshot_root") == "runtime_data/research_accounts/current_200k"
+    assert inputs.get("position_sizing_mode_requested") == "market_regime_position_overlay_v1"
 
 
 def test_exit_policy_offline_compare_print_json_writes_stdout(

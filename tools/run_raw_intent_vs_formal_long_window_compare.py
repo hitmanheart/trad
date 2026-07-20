@@ -2545,6 +2545,9 @@ def main(argv: list[str] | None = None) -> int:
                     trace_id=trace_id,
                     paper_payload_path=round1_paper_path.as_posix(),
                     owner_trader=snapshot_owner_trader,
+                    # This is a four-seat team compare. Keep historical position ownership,
+                    # but preserve the formal four-seat cash split for the next replay.
+                    cash_allocation_mode="formal_named_seed_from_cash_v1",
                 )
 
             existing_round2_root: Path | None = None

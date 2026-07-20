@@ -73,6 +73,60 @@ def _stub_prequential_oos_evidence(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
+def test_formal_lgbm_recipe_rejects_retired_18m_window() -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _formal_lgbm_recipe_deviation,
+    )
+
+    assert (
+        _formal_lgbm_recipe_deviation(
+            {
+                "train_window_months": 18,
+                "val_window_months": 4,
+                "test_window_months": 4,
+                "feature_warmup_trading_days": 80,
+                "sample_time_decay_half_life_days": 84,
+            }
+        )
+        == "formal_lgbm_recipe_locked:train_window_months=18:expected=6"
+    )
+
+
+def test_completed_6m_oos_receipt_can_be_reused_without_rebuilding_control(tmp_path) -> None:
+    from zservices.jobs.data_update_scheduler.scheduler_training_mixin_modules.scheduler_training_mixin_lgbm_weekly_training import (
+        _load_reusable_prequential_oos_evidence,
+    )
+
+    runtime_dir = tmp_path / "runtime_data"
+    evidence_path = runtime_dir / "stock_selector_prequential_oos" / "completed" / "prequential_oos_evidence.json"
+    evidence_path.parent.mkdir(parents=True, exist_ok=True)
+    evidence_path.write_text(
+        json.dumps(
+            {
+                "schema_version": "stock_selector_prequential_oos_v2",
+                "status": "passed",
+                "scope": "selector_raw_posterior_only",
+                "fold_count": 4,
+                "candidate_recipe": {
+                    "train_window_months": 6,
+                    "val_window_months": 1,
+                    "test_window_months": 1,
+                    "sample_time_decay_half_life_days": 42,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = _load_reusable_prequential_oos_evidence(
+        runtime_dir=runtime_dir,
+        raw_path="stock_selector_prequential_oos/completed/prequential_oos_evidence.json",
+    )
+
+    assert result["reuse_mode"] == "completed_formal_prequential_oos"
+    assert result["evidence_path"] == evidence_path.as_posix()
+
+
 def test_execute_stock_behavior_weekly_prepare_uses_recent_snapshot_window(tmp_path, monkeypatch) -> None:
     daily_dir = tmp_path / "trad_data" / "unified" / "raw" / "stock" / "stock_daily" / "daily"
     daily_dir.mkdir(parents=True, exist_ok=True)

@@ -158,6 +158,18 @@ def _parse_args() -> argparse.Namespace:
         default=0.5,
         help="RebalanceScheduler 每日最多推进比例（0~1）",
     )
+    ap.add_argument(
+        "--target-gross-exposure-off",
+        type=float,
+        default=None,
+        help="总暴露预算单变量对照：off 侧 0~1；必须与 on 侧同时传入",
+    )
+    ap.add_argument(
+        "--target-gross-exposure-on",
+        type=float,
+        default=None,
+        help="总暴露预算单变量对照：on 侧 0~1；必须与 off 侧同时传入",
+    )
     ap.add_argument("--position-sizing-mode-off", default=None)
     ap.add_argument("--position-sizing-mode-on", default=None)
     ap.add_argument("--position-sizing-apply-mode-off", default=None)
@@ -359,6 +371,40 @@ def resolve_side_config(
     }
 
 
+def resolve_gross_exposure_compare(
+    *,
+    target_gross_exposure_off: float | None,
+    target_gross_exposure_on: float | None,
+    side_cfg_off: Mapping[str, object],
+    side_cfg_on: Mapping[str, object],
+    default_target_gross_exposure: float,
+) -> JsonDict:
+    """Validate the explicit one-variable budget compare before plan generation."""
+    if target_gross_exposure_off is None and target_gross_exposure_on is None:
+        return {
+            "comparison_scope": "phase0_modules",
+            "target_gross_exposure_off": float(default_target_gross_exposure),
+            "target_gross_exposure_on": float(default_target_gross_exposure),
+            "single_variable_guard": "not_requested",
+        }
+    if target_gross_exposure_off is None or target_gross_exposure_on is None:
+        raise ValueError("gross_exposure_compare_requires_both_sides")
+    off = float(target_gross_exposure_off)
+    on = float(target_gross_exposure_on)
+    if not 0.0 <= off <= 1.0 or not 0.0 <= on <= 1.0:
+        raise ValueError("gross_exposure_compare_target_out_of_range_0_1")
+    if abs(off - on) <= 1e-12:
+        raise ValueError("gross_exposure_compare_requires_distinct_targets")
+    if dict(side_cfg_off) != dict(side_cfg_on):
+        raise ValueError("gross_exposure_compare_requires_identical_phase0_side_configs")
+    return {
+        "comparison_scope": "target_gross_exposure_only",
+        "target_gross_exposure_off": float(off),
+        "target_gross_exposure_on": float(on),
+        "single_variable_guard": "position_sizing_and_rebalance_scheduler_identical",
+    }
+
+
 def _delta(a: object, b: object) -> float | None:
     a_f = _coerce_float(a)
     b_f = _coerce_float(b)
@@ -496,6 +542,7 @@ def assess_phase0_compare_quality(
     metrics_on: Mapping[str, object],
     effects: Mapping[str, object],
     requested_rebalance_mode_on: str,
+    comparison_scope: str = "phase0_modules",
 ) -> JsonDict:
     reasons: list[str] = []
     auxiliary_reasons: list[str] = []
@@ -521,23 +568,36 @@ def assess_phase0_compare_quality(
         elif trade_count <= 0.0:
             reasons.append(f"{side}_trade_count_zero")
 
+    scope = str(comparison_scope or "phase0_modules")
     rb_on = _dict_or_empty(effects.get("rebalance_scheduler_on") or effects.get("rebalance_scheduler"))
     requested_on = str(requested_rebalance_mode_on or "").strip()
-    if requested_on and str(rb_on.get("mode_effective") or "") != requested_on:
-        reasons.append("rebalance_scheduler_on_not_effective_requested_mode")
-    if str(rb_on.get("apply_mode_effective") or "") != "enforce":
-        reasons.append("rebalance_scheduler_on_not_enforced")
+    scheduler_ab_useful = False
+    downstream_order_diff_observable = False
+    if scope == "target_gross_exposure_only":
+        gross_off = _dict_or_empty(effects.get("gross_exposure_budget_off"))
+        gross_on = _dict_or_empty(effects.get("gross_exposure_budget_on"))
+        if not gross_off or not gross_on:
+            reasons.append("gross_exposure_budget_diagnostics_missing")
+        order_diff = _dict_or_empty(effects.get("order_ab_diff"))
+        downstream_order_diff_observable = _to_float(order_diff.get("total_abs_order_value_diff")) > 1e-9
+        if not downstream_order_diff_observable:
+            auxiliary_reasons.append("window_end_orders_no_diff_after_lot_cash_filters")
+    else:
+        if requested_on and str(rb_on.get("mode_effective") or "") != requested_on:
+            reasons.append("rebalance_scheduler_on_not_effective_requested_mode")
+        if str(rb_on.get("apply_mode_effective") or "") != "enforce":
+            reasons.append("rebalance_scheduler_on_not_enforced")
 
-    rb_diff = _dict_or_empty(effects.get("rebalance_scheduler_ab_diff"))
-    scheduled_target_diff = _to_float(rb_diff.get("total_abs_scheduled_target_diff"))
-    scheduled_delta_diff = _to_float(rb_diff.get("total_abs_scheduled_delta_diff"))
-    if scheduled_target_diff <= 1e-9 and scheduled_delta_diff <= 1e-9:
-        reasons.append("rebalance_scheduler_window_end_schedule_no_diff")
+        rb_diff = _dict_or_empty(effects.get("rebalance_scheduler_ab_diff"))
+        scheduled_target_diff = _to_float(rb_diff.get("total_abs_scheduled_target_diff"))
+        scheduled_delta_diff = _to_float(rb_diff.get("total_abs_scheduled_delta_diff"))
+        if scheduled_target_diff <= 1e-9 and scheduled_delta_diff <= 1e-9:
+            reasons.append("rebalance_scheduler_window_end_schedule_no_diff")
 
-    order_diff = _dict_or_empty(effects.get("order_ab_diff"))
-    downstream_order_diff_observable = _to_float(order_diff.get("total_abs_order_value_diff")) > 1e-9
-    if not downstream_order_diff_observable:
-        auxiliary_reasons.append("window_end_orders_no_diff_after_lot_cash_filters")
+        order_diff = _dict_or_empty(effects.get("order_ab_diff"))
+        downstream_order_diff_observable = _to_float(order_diff.get("total_abs_order_value_diff")) > 1e-9
+        if not downstream_order_diff_observable:
+            auxiliary_reasons.append("window_end_orders_no_diff_after_lot_cash_filters")
 
     metrics_valid = not any(
         x.endswith("_metrics_not_success")
@@ -547,27 +607,34 @@ def assess_phase0_compare_quality(
         or x.endswith("_trade_count_invalid")
         for x in reasons
     )
-    scheduler_ab_useful = metrics_valid and not any(
-        x
-        in {
-            "rebalance_scheduler_on_not_effective_requested_mode",
-            "rebalance_scheduler_on_not_enforced",
-            "rebalance_scheduler_window_end_schedule_no_diff",
-        }
-        for x in reasons
-    )
+    if scope == "target_gross_exposure_only":
+        comparison_useful = bool(metrics_valid and "gross_exposure_budget_diagnostics_missing" not in reasons)
+    else:
+        scheduler_ab_useful = metrics_valid and not any(
+            x
+            in {
+                "rebalance_scheduler_on_not_effective_requested_mode",
+                "rebalance_scheduler_on_not_enforced",
+                "rebalance_scheduler_window_end_schedule_no_diff",
+            }
+            for x in reasons
+        )
+        comparison_useful = bool(scheduler_ab_useful)
     return {
         "metrics_valid": bool(metrics_valid),
         "scheduler_ab_useful": bool(scheduler_ab_useful),
+        "comparison_scope": scope,
+        "comparison_useful": bool(comparison_useful),
         "downstream_order_diff_observable": bool(downstream_order_diff_observable),
         "reasons": list(dict.fromkeys(reasons)),
         "auxiliary_reasons": list(dict.fromkeys(auxiliary_reasons)),
-        "recommendation": "expand_window" if scheduler_ab_useful else "do_not_expand_until_window_or_chain_is_valid",
-        "primary_boundary": "rebalance_scheduler_module_output",
+        "recommendation": "expand_window" if comparison_useful else "do_not_expand_until_window_or_chain_is_valid",
+        "primary_boundary": (
+            "trading_policy_gross_exposure_cap" if scope == "target_gross_exposure_only" else "rebalance_scheduler_module_output"
+        ),
         "auxiliary_boundary": "downstream_order_builder_lot_cash_filters",
         "facts_only": True,
     }
-
 
 def _summarize_phase0_effects(*, plan_off_path: Path, plan_on_path: Path) -> JsonDict:
     """Quantify whether Phase0 modules actually took effect on window_end plan (operator-facing)."""
@@ -584,6 +651,25 @@ def _summarize_phase0_effects(*, plan_off_path: Path, plan_on_path: Path) -> Jso
         "degradation_events_on": _list_or_empty(on_diag.get("degradation_events")),
         "facts_only": True,
     }
+
+    def _gross_exposure_summary(diag: Mapping[str, object]) -> JsonDict | None:
+        policy = _dict_or_empty(diag.get("trading_policy"))
+        budgets = _dict_or_empty(policy.get("budgets"))
+        strategy = _dict_or_empty(budgets.get("gross_exposure_cap_strategy"))
+        if not budgets and not strategy:
+            return None
+        return {
+            "target_gross_exposure_after_policy_cash": budgets.get("target_gross_exposure_after_policy_cash"),
+            "target_cash_ratio_effective": budgets.get("target_cash_ratio_effective"),
+            "gross_exposure_cap_strategy": dict(strategy),
+        }
+
+    gross_off = _gross_exposure_summary(off_diag)
+    gross_on = _gross_exposure_summary(on_diag)
+    if gross_off is not None:
+        out["gross_exposure_budget_off"] = gross_off
+    if gross_on is not None:
+        out["gross_exposure_budget_on"] = gross_on
 
     # PositionSizer: count how many symbols were capped (final < base).
     ps = _dict_or_empty(on_diag.get("position_sizing"))
@@ -645,6 +731,8 @@ def generate_phase0_offline_compare_report(
     max_plan_build_count: int = 40,
     allow_long_plan_rebuild: bool = False,
     max_trade_fraction_per_day: float = 0.5,
+    target_gross_exposure_off: float | None = None,
+    target_gross_exposure_on: float | None = None,
     position_sizing_mode_off: str | None = None,
     position_sizing_mode_on: str | None = None,
     position_sizing_apply_mode_off: str | None = None,
@@ -667,6 +755,8 @@ def generate_phase0_offline_compare_report(
         max_plan_build_count=int(max_plan_build_count),
         allow_long_plan_rebuild=bool(allow_long_plan_rebuild),
         max_trade_fraction_per_day=float(max_trade_fraction_per_day),
+        target_gross_exposure_off=target_gross_exposure_off,
+        target_gross_exposure_on=target_gross_exposure_on,
         position_sizing_mode_off=position_sizing_mode_off,
         position_sizing_mode_on=position_sizing_mode_on,
         position_sizing_apply_mode_off=position_sizing_apply_mode_off,
@@ -734,6 +824,13 @@ def generate_phase0_offline_compare_report(
         rebalance_scheduler_mode=args.rebalance_scheduler_mode_on,
         rebalance_scheduler_apply_mode=args.rebalance_scheduler_apply_mode_on,
     )
+    gross_exposure_compare = resolve_gross_exposure_compare(
+        target_gross_exposure_off=args.target_gross_exposure_off,
+        target_gross_exposure_on=args.target_gross_exposure_on,
+        side_cfg_off=side_cfg_off,
+        side_cfg_on=side_cfg_on,
+        default_target_gross_exposure=float(cfg.target_gross_exposure),
+    )
 
     def _plan_generation_cost_for_root(*, plan_root: Path, days_to_build: list[str]) -> JsonDict:
         snapshot_days = 0
@@ -796,9 +893,14 @@ def generate_phase0_offline_compare_report(
     def _gen_one_root(*, plan_root: Path, mode: str) -> None:
         plan_root.mkdir(parents=True, exist_ok=True)
         side_cfg = side_cfg_off if str(mode) == "off" else side_cfg_on
+        gross_exposure_key = "target_gross_exposure_off" if str(mode) == "off" else "target_gross_exposure_on"
+        target_gross_exposure = _try_float(gross_exposure_compare.get(gross_exposure_key))
+        if target_gross_exposure is None:
+            raise RuntimeError("gross_exposure_compare_target_missing_after_validation")
         cfg_for_mode = type(cfg)(
             **{
                 **cfg.__dict__,
+                "target_gross_exposure": float(target_gross_exposure),
                 "position_sizing_mode_requested_override": str(
                     side_cfg["position_sizing_mode_requested"]
                 ),
@@ -889,6 +991,7 @@ def generate_phase0_offline_compare_report(
         metrics_on=m_on,
         effects=effects,
         requested_rebalance_mode_on=side_cfg_on["rebalance_scheduler_mode_requested"],
+        comparison_scope=str(gross_exposure_compare["comparison_scope"]),
     )
 
     delta_total = _delta(m_off.get("total_return"), m_on.get("total_return"))
@@ -906,6 +1009,9 @@ def generate_phase0_offline_compare_report(
         "position_sizing_mode_on": side_cfg_on["position_sizing_mode_requested"],
         "rebalance_scheduler_mode_off": side_cfg_off["rebalance_scheduler_mode_requested"],
         "rebalance_scheduler_mode_on": side_cfg_on["rebalance_scheduler_mode_requested"],
+        "comparison_scope": gross_exposure_compare["comparison_scope"],
+        "target_gross_exposure_off": gross_exposure_compare["target_gross_exposure_off"],
+        "target_gross_exposure_on": gross_exposure_compare["target_gross_exposure_on"],
         "delta_total_return": delta_total,
         "delta_max_drawdown": delta_dd,
         "delta_trade_count": delta_trades,
@@ -944,6 +1050,7 @@ def generate_phase0_offline_compare_report(
             "max_plan_build_count": int(args.max_plan_build_count or 40),
             "allow_long_plan_rebuild": bool(args.allow_long_plan_rebuild),
             "max_trade_fraction_per_day": float(max_frac),
+            "gross_exposure_compare": dict(gross_exposure_compare),
             "plan_generation_cost": dict(plan_generation_cost),
             "side_configs": {
                 "off": dict(side_cfg_off),
@@ -1009,6 +1116,8 @@ def main() -> int:
         max_plan_build_count=int(args.max_plan_build_count),
         allow_long_plan_rebuild=bool(args.allow_long_plan_rebuild),
         max_trade_fraction_per_day=float(args.max_trade_fraction_per_day),
+        target_gross_exposure_off=args.target_gross_exposure_off,
+        target_gross_exposure_on=args.target_gross_exposure_on,
         position_sizing_mode_off=args.position_sizing_mode_off,
         position_sizing_mode_on=args.position_sizing_mode_on,
         position_sizing_apply_mode_off=args.position_sizing_apply_mode_off,

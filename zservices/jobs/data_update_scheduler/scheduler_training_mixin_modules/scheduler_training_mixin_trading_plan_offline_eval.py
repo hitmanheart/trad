@@ -175,7 +175,17 @@ def _offline_eval_has_required_weight_evidence(
                 continue
             if int(horizon) == 25:
                 effective_gate = _dict_or_empty(row.get("effective_25d_evidence"))
-                if str(effective_gate.get("status") or "").strip().lower() != "ok":
+                if (
+                    str(candidate.get("replay_mode") or "").strip()
+                    != "formal_current_order_based_v1"
+                    or str(effective_gate.get("status") or "").strip().lower() != "ok"
+                    or _int_or_default(effective_gate.get("days_total")) < 25
+                    or _int_or_default(effective_gate.get("days_with_any_signal")) < 20
+                    or _float_or_default(effective_gate.get("effective_signal_ratio")) < 0.80
+                    or _float_or_default(
+                        effective_gate.get("plan_coverage_ratio", row.get("plan_coverage_ratio", 0.0))
+                    ) < 1.0
+                ):
                     invalid_keys.append(key)
     return {
         "ok": not missing_keys and not invalid_keys,
@@ -274,7 +284,13 @@ def _research_fair25d_payload_has_effective_evidence(payload: Mapping[str, objec
         if str(candidate.get("replay_mode") or "").strip() != "formal_current_order_based_v1":
             return False
         gate = _dict_or_empty(row.get("effective_25d_evidence"))
-        if str(gate.get("status") or "").strip().lower() != "ok":
+        if (
+            str(gate.get("status") or "").strip().lower() != "ok"
+            or _int_or_default(gate.get("days_total")) < 25
+            or _int_or_default(gate.get("days_with_any_signal")) < 20
+            or _float_or_default(gate.get("effective_signal_ratio")) < 0.80
+            or _float_or_default(gate.get("plan_coverage_ratio", row.get("plan_coverage_ratio", 0.0))) < 1.0
+        ):
             return False
     return True
 
@@ -337,6 +353,14 @@ def _find_latest_research_current_incumbents_fair25d() -> JsonDict:
             if str(runtime_payload.get("phase") or "").strip().lower() not in {"finished", "done", ""}:
                 continue
             if str(runtime_payload.get("alignment_mode") or request.get("alignment_mode") or "").strip() != "formal-current":
+                continue
+            if str(request.get("evaluation_seat_allocation_mode") or "").strip() != "equal_seat":
+                if first_rejection is None:
+                    first_rejection = {
+                        "status": "rejected",
+                        "reason": "research_fair25d_requires_equal_seat_allocation",
+                        "runtime_path": str(runtime_path).replace("\\", "/"),
+                    }
                 continue
             if str(request.get("replay_mode") or "").strip() != "rebuild_all_with_current_incumbents":
                 continue
@@ -612,6 +636,7 @@ def _execute_trading_plan_fair25d_baseline_refresh(
             request_source="scheduler.trading_plan_fair25d_baseline_refresh",
             runtime_channel=str(plan.get("runtime_channel") or ""),
             alignment_mode="formal-current",
+            evaluation_seat_allocation_mode="equal_seat",
             trace_id=str(trace_id),
         )
         status = str(replay.get("status") or "").strip().lower()

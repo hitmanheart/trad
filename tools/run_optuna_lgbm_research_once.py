@@ -23,6 +23,13 @@ _REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from share.contracts.model_version_contracts import (
+    STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS,
+    STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS,
+    STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS,
+    STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS,
+    validate_stock_selection_lgbm_formal_recipe,
+)
 from zservices.training.lgbm_training_runtime import _train_lgbm_ranker_models_from_ssot_daily_snapshots
 
 _MANIFEST_VERSION = "optuna_lgbm_research_manifest_v1"
@@ -30,7 +37,7 @@ _DEFAULT_ALLOWED_KEYS = ("learning_rate", "num_leaves", "max_depth", "min_child_
 _DEFAULT_OBJECTIVE_MODE = "val_ndcg10_primary_v1"
 _DEFAULT_SECONDARY_ACCEPTANCE_MODE = "bend_proxy_v1"
 _READONLY_MINIMAL_SMOKE_EXCLUDED_GROUPS = ("stock_behavior_daily_frame",)
-_READONLY_MINIMAL_SMOKE_MIN_WINDOWS = (7, 2, 1)
+_READONLY_MINIMAL_SMOKE_MIN_WINDOWS = (6, 1, 1)
 _LGBM_STYLE_HORIZON_PRIORITY = {
     "stable": ("20d", "10d", "60d"),
     "trend": ("20d", "10d", "60d"),
@@ -346,6 +353,17 @@ def run_optuna_lgbm_research_once(
     study_tag: str = "",
     write_last_pointer: bool = True,
 ) -> dict[str, Any]:
+    recipe_deviation = validate_stock_selection_lgbm_formal_recipe(
+        {
+            "train_window_months": int(train_window_months),
+            "val_window_months": int(val_window_months),
+            "test_window_months": int(test_window_months),
+            "feature_warmup_trading_days": 80,
+            "sample_time_decay_half_life_days": int(sample_time_decay_half_life_days),
+        }
+    )
+    if recipe_deviation:
+        raise ValueError(recipe_deviation)
     config_payload = _load_optuna_config(config_path)
     param_specs = _resolve_param_specs(config_payload, section=section, allowed_keys=allowed_keys)
     hpo_settings_raw = config_payload.get("hpo_settings")
@@ -600,11 +618,16 @@ def main() -> int:
     parser.add_argument("--n-trials", type=int, default=3, help="默认跑 3 个 research-only trial")
     parser.add_argument("--timeout-sec", type=int, default=0, help="可选 study timeout，0 表示不限制")
     parser.add_argument("--runtime-root", default=str((_REPO_ROOT / "runtime_data").as_posix()), help="基础 runtime root；research 产物写到其 experiments/optuna_lgbm 下")
-    parser.add_argument("--train-window-months", type=int, default=18, help="训练窗口月数")
-    parser.add_argument("--val-window-months", type=int, default=4, help="验证窗口月数")
-    parser.add_argument("--test-window-months", type=int, default=4, help="测试窗口月数")
+    parser.add_argument("--train-window-months", type=int, default=int(STOCK_SELECTION_LGBM_DEFAULT_TRAIN_WINDOW_MONTHS), help="固定为 6")
+    parser.add_argument("--val-window-months", type=int, default=int(STOCK_SELECTION_LGBM_DEFAULT_VAL_WINDOW_MONTHS), help="固定为 1")
+    parser.add_argument("--test-window-months", type=int, default=int(STOCK_SELECTION_LGBM_DEFAULT_TEST_WINDOW_MONTHS), help="固定为 1")
     parser.add_argument("--sample-time-decay-enabled", type=str, default="true", help="true/false")
-    parser.add_argument("--sample-time-decay-half-life-days", type=int, default=84)
+    parser.add_argument(
+        "--sample-time-decay-half-life-days",
+        type=int,
+        default=int(STOCK_SELECTION_LGBM_DEFAULT_SAMPLE_TIME_DECAY_HALF_LIFE_DAYS),
+        help="固定为 42",
+    )
     parser.add_argument("--sample-time-decay-weight-min", type=float, default=0.5)
     parser.add_argument("--sample-time-decay-weight-max", type=float, default=1.0)
     parser.add_argument("--market-state-weight-enabled", type=str, default="true", help="true/false")

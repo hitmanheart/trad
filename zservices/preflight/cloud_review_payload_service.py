@@ -30,6 +30,22 @@ _RUNTIME_REVIEW_DIR = "review"
 DEFAULT_OUTPUT_ROOT = _RUNTIME_ROOT / _RUNTIME_TEST_DIR
 DEFAULT_INPUT_ROOT = _RUNTIME_ROOT
 DEFAULT_PROMPT_PATH = Path("config") / "prompts" / "cloud_review_reasoning_v1.json"
+_CLOUD_PROMPT_PAYLOAD_CHAR_LIMIT = 96_000
+_CLOUD_PROMPT_SECTION_CHAR_LIMITS: dict[str, int] = {
+    "formal_evidence_summary": 20_000,
+    "review_case_pack": 12_000,
+    "review_memory": 5_000,
+    "strategy_quality": 5_000,
+    "stock_selection_quality": 6_000,
+    "style_fit_shadow_report": 6_000,
+    "held_action_score_report": 3_000,
+    "stock_selection_quality_weekly_rollup": 5_000,
+    "stock_selection_quality_regime_slice": 5_000,
+    "stock_selection_factor_governance": 5_000,
+    "trading_plan_brief": 8_000,
+    "market_env_regime_similarity": 3_000,
+    "scene_artifacts": 8_000,
+}
 _SCENE_CATALOG: tuple[dict[str, str], ...] = (
     {
         "scene": "governance_case",
@@ -147,6 +163,118 @@ def _safe_dict(value: object) -> JsonDict:
 
 def _safe_list(value: object) -> list[object]:
     return value if isinstance(value, list) else []
+
+
+def _json_char_len(value: object) -> int:
+    return len(json.dumps(value, ensure_ascii=False, default=str, indent=2))
+
+
+def _compact_cloud_prompt_value(value: object, *, char_limit: int) -> object:
+    """Build a bounded, facts-only provider copy without changing local artifacts."""
+    original_chars = _json_char_len(value)
+    if original_chars <= char_limit:
+        return value
+    if isinstance(value, str):
+        suffix = f"...[cloud_prompt_truncated original_chars={original_chars}]"
+        return value[: max(0, char_limit - len(suffix) - 2)] + suffix
+    if not isinstance(value, (Mapping, list)):
+        return {"cloud_prompt_compacted": True, "original_chars": original_chars}
+
+    if isinstance(value, Mapping):
+        source_items = [(str(key), item) for key, item in value.items()]
+        compacted: JsonDict = {
+            "cloud_prompt_compacted": True,
+            "original_chars": original_chars,
+        }
+        included = 0
+        for key, item in source_items:
+            remaining = char_limit - _json_char_len(compacted) - 64
+            if remaining < 256:
+                break
+            item_limit = min(remaining, max(1_024, char_limit // 6))
+            compacted[key] = _compact_cloud_prompt_value(item, char_limit=item_limit)
+            if _json_char_len(compacted) > char_limit:
+                compacted.pop(key, None)
+                break
+            included += 1
+        omitted = len(source_items) - included
+        if omitted:
+            compacted["cloud_prompt_omitted_entry_count"] = omitted
+        while _json_char_len(compacted) > char_limit:
+            compacted.pop("cloud_prompt_omitted_entry_count", None)
+            if _json_char_len(compacted) <= char_limit:
+                break
+            removable = [key for key in compacted if key not in {"cloud_prompt_compacted", "original_chars"}]
+            if not removable:
+                break
+            compacted.pop(removable[-1], None)
+        return compacted
+
+    source_items = list(value)
+    compacted_items: list[object] = []
+    for item in source_items:
+        remaining = char_limit - _json_char_len(compacted_items) - 256
+        if remaining < 256:
+            break
+        compacted_item = _compact_cloud_prompt_value(item, char_limit=min(remaining, max(1_024, char_limit // 6)))
+        candidate = [*compacted_items, compacted_item]
+        if _json_char_len(candidate) > char_limit - 192:
+            break
+        compacted_items.append(compacted_item)
+    return {
+        "cloud_prompt_compacted": True,
+        "original_chars": original_chars,
+        "items": compacted_items,
+        "cloud_prompt_omitted_entry_count": len(source_items) - len(compacted_items),
+    }
+
+
+def _build_bounded_cloud_prompt_payload(
+    *,
+    as_of_date: str,
+    scene_metadata: CloudReviewSceneMetadata,
+    review_request: CloudReviewAnalysisRequest,
+    formal_evidence_summary: Mapping[str, object],
+    formal_input_sources: Mapping[str, object],
+    artifacts: Mapping[str, JsonDict | None],
+    scene_artifacts: Mapping[str, object],
+) -> JsonDict:
+    compact_artifacts: JsonDict = {}
+    for key, value in artifacts.items():
+        if isinstance(value, dict):
+            compact_artifacts[str(key)] = _compact_cloud_prompt_value(
+                value,
+                char_limit=_CLOUD_PROMPT_SECTION_CHAR_LIMITS.get(str(key), 3_000),
+            )
+    compact_scene_artifacts = _compact_cloud_prompt_value(
+        {key: value for key, value in scene_artifacts.items() if key != "_paths" and isinstance(value, dict)},
+        char_limit=_CLOUD_PROMPT_SECTION_CHAR_LIMITS["scene_artifacts"],
+    )
+    prompt_payload: JsonDict = {
+        "as_of_date": as_of_date,
+        "review_scene": scene_metadata["review_scene"],
+        "evidence_level": scene_metadata["evidence_level"],
+        "window_type": scene_metadata["window_type"],
+        "window_start": scene_metadata["window_start"],
+        "window_end": scene_metadata["window_end"],
+        "producer_task_type": scene_metadata["producer_task_type"],
+        "scene_context": scene_metadata["scene_context"],
+        "model_context": scene_metadata["model_context"],
+        "review_request": review_request,
+        "formal_evidence_summary": _compact_cloud_prompt_value(
+            formal_evidence_summary,
+            char_limit=_CLOUD_PROMPT_SECTION_CHAR_LIMITS["formal_evidence_summary"],
+        ),
+        "formal_input_sources": dict(formal_input_sources),
+        "artifacts": compact_artifacts,
+        "scene_artifacts": compact_scene_artifacts,
+    }
+    if _json_char_len(prompt_payload) <= _CLOUD_PROMPT_PAYLOAD_CHAR_LIMIT:
+        return prompt_payload
+    return cast(
+        JsonDict,
+        _compact_cloud_prompt_value(prompt_payload, char_limit=_CLOUD_PROMPT_PAYLOAD_CHAR_LIMIT),
+    )
 
 
 def _safe_float(value: object) -> float | None:
@@ -520,26 +648,11 @@ def _build_responsibility_split_hint(formal_evidence_summary: Mapping[str, objec
         key: value
         for key, value in hint.items()
         if any(
-            (
-                name in {"offline_eval", "promotion_evidence"}
-                and isinstance(formal_evidence_summary.get(name), dict)
-            )
-            or (
-                name == "stock_selection_quality"
-                and isinstance(formal_evidence_summary.get("stock_selection_quality"), dict)
-            )
-            or (
-                name == "style_fit_shadow_report"
-                and isinstance(formal_evidence_summary.get("style_fit_shadow_report"), dict)
-            )
-            or (
-                name == "held_action_score_report"
-                and isinstance(formal_evidence_summary.get("held_action_score_report"), dict)
-            )
-            or (
-                name == "held_action_formal_candidate_evidence"
-                and isinstance(formal_evidence_summary.get("held_action_formal_candidate_evidence"), dict)
-            )
+            (name in {"offline_eval", "promotion_evidence"} and isinstance(formal_evidence_summary.get(name), dict))
+            or (name == "stock_selection_quality" and isinstance(formal_evidence_summary.get("stock_selection_quality"), dict))
+            or (name == "style_fit_shadow_report" and isinstance(formal_evidence_summary.get("style_fit_shadow_report"), dict))
+            or (name == "held_action_score_report" and isinstance(formal_evidence_summary.get("held_action_score_report"), dict))
+            or (name == "held_action_formal_candidate_evidence" and isinstance(formal_evidence_summary.get("held_action_formal_candidate_evidence"), dict))
             or (
                 name == "held_action_same_direction_assist_apply_candidate_compare"
                 and isinstance(
@@ -554,22 +667,10 @@ def _build_responsibility_split_hint(formal_evidence_summary: Mapping[str, objec
                     dict,
                 )
             )
-            or (
-                name == "held_quality_for_team_gate_shadow"
-                and isinstance(formal_evidence_summary.get("held_quality_for_team_gate_shadow"), dict)
-            )
-            or (
-                name == "position_sizing_posterior"
-                and isinstance(formal_evidence_summary.get("position_sizing_posterior"), dict)
-            )
-            or (
-                name == "team_gate_context"
-                and isinstance(formal_evidence_summary.get("team_gate_context"), dict)
-            )
-            or (
-                name.startswith("profit_path")
-                and isinstance(formal_evidence_summary.get("profit_path"), dict)
-            )
+            or (name == "held_quality_for_team_gate_shadow" and isinstance(formal_evidence_summary.get("held_quality_for_team_gate_shadow"), dict))
+            or (name == "position_sizing_posterior" and isinstance(formal_evidence_summary.get("position_sizing_posterior"), dict))
+            or (name == "team_gate_context" and isinstance(formal_evidence_summary.get("team_gate_context"), dict))
+            or (name.startswith("profit_path") and isinstance(formal_evidence_summary.get("profit_path"), dict))
             or name in {"review_case_pack", "review_memory", "strategy_quality"}
             for name in value
         )
@@ -700,11 +801,7 @@ def _load_training_batch_compact(path: Path) -> JsonDict | None:
         return None
     results_by_trader = _safe_dict(payload.get("results_by_trader_type"))
     trader_types = [str(item) for item in _safe_list(payload.get("trader_types")) if str(item).strip()]
-    completed_traders = [
-        str(trader)
-        for trader, node in results_by_trader.items()
-        if isinstance(node, dict) and str(node.get("status") or "").strip().lower() == "done"
-    ]
+    completed_traders = [str(trader) for trader, node in results_by_trader.items() if isinstance(node, dict) and str(node.get("status") or "").strip().lower() == "done"]
     cloud_review = _safe_dict(payload.get("cloud_review_training_post_eval"))
     return {
         "status": str(payload.get("status") or ""),
@@ -769,11 +866,7 @@ def _build_scene_metadata(
         window_start = str(training_last.get("started_at_utc") or "")
         window_end = str(training_last.get("finished_at_utc") or as_of_date or "")
         scene_paths = _safe_dict(scene_artifacts.get("_paths"))
-        training_source_path = str(
-            training_last.get("_report_path")
-            or scene_paths.get(training_source_key)
-            or ""
-        )
+        training_source_path = str(training_last.get("_report_path") or scene_paths.get(training_source_key) or "")
         scene_context.update(
             {
                 "training_status": str(training_last.get("status") or ""),
@@ -839,9 +932,7 @@ def generate_cloud_review_payload(
     artifact_paths = _artifact_paths(input_root_path)
     scene_paths = _scene_artifact_paths(input_root_path)
     formal_evidence_summary, formal_input_sources = _build_formal_evidence_summary(input_root=input_root_path)
-    loaded: dict[str, JsonDict | None] = {
-        key: _try_read_json(path) for key, path in artifact_paths.items()
-    }
+    loaded: dict[str, JsonDict | None] = {key: _try_read_json(path) for key, path in artifact_paths.items()}
     scene_artifacts: JsonDict = {
         "rl_high_budget_training_last": _try_read_json(scene_paths["rl_high_budget_training_last"]),
         "rl_manual_compat_training_last": _try_read_json(scene_paths["rl_manual_compat_training_last"]),
@@ -873,13 +964,7 @@ def generate_cloud_review_payload(
     review_memory = _safe_dict(loaded.get("review_memory"))
     strategy_quality = _safe_dict(loaded.get("strategy_quality"))
     case_meta = _safe_dict(review_case_pack.get("case_meta"))
-    as_of_date = str(
-        case_meta.get("as_of_date")
-        or review_case_pack.get("as_of_date")
-        or review_memory.get("as_of_date")
-        or strategy_quality.get("as_of_date")
-        or ""
-    )
+    as_of_date = str(case_meta.get("as_of_date") or review_case_pack.get("as_of_date") or review_memory.get("as_of_date") or strategy_quality.get("as_of_date") or "")
     normalized_requested_scene = _normalize_review_scene(review_scene)
     normalized_producer_task_type = str(producer_task_type or "").strip()
     resolved_review_scene = _infer_review_scene(
@@ -902,43 +987,43 @@ def generate_cloud_review_payload(
         review_scene=scene_metadata["review_scene"],
         formal_evidence_summary=formal_evidence_summary,
     )
+    cloud_prompt_payload = _build_bounded_cloud_prompt_payload(
+        as_of_date=as_of_date,
+        scene_metadata=scene_metadata,
+        review_request=review_request,
+        formal_evidence_summary=formal_evidence_summary,
+        formal_input_sources=formal_input_sources,
+        artifacts=loaded,
+        scene_artifacts=scene_artifacts,
+    )
+    cloud_prompt_payload_chars = _json_char_len(cloud_prompt_payload)
     prompt_bundle = {
         "prompt_path": prompt_path_obj.as_posix(),
         "schema_version": str(prompt_contract.get("schema_version") or ""),
         "name": str(prompt_contract.get("name") or ""),
         "system_prompt": str(prompt_contract.get("system_prompt") or ""),
-        "user_prompt": user_prompt_template.format(
-            payload_json=json.dumps(
-                {
-                    "as_of_date": as_of_date,
-                    "review_scene": scene_metadata["review_scene"],
-                    "evidence_level": scene_metadata["evidence_level"],
-                    "window_type": scene_metadata["window_type"],
-                    "window_start": scene_metadata["window_start"],
-                    "window_end": scene_metadata["window_end"],
-                    "producer_task_type": scene_metadata["producer_task_type"],
-                    "scene_context": scene_metadata["scene_context"],
-                    "model_context": scene_metadata["model_context"],
-                    "review_request": review_request,
-                    "formal_evidence_summary": formal_evidence_summary,
-                    "formal_input_sources": formal_input_sources,
-                    "artifacts": {
-                        key: value
-                        for key, value in loaded.items()
-                        if isinstance(value, dict)
-                    },
-                    "scene_artifacts": {
-                        key: value
-                        for key, value in scene_artifacts.items()
-                        if key != "_paths" and isinstance(value, dict)
-                    },
-                },
-                ensure_ascii=False,
-                indent=2,
-            )
-        )
-        if user_prompt_template
-        else "",
+        "cloud_prompt_payload_chars": cloud_prompt_payload_chars,
+        "cloud_prompt_payload_char_limit": _CLOUD_PROMPT_PAYLOAD_CHAR_LIMIT,
+        "cloud_prompt_compacted": cloud_prompt_payload_chars
+        < _json_char_len(
+            {
+                "as_of_date": as_of_date,
+                "review_scene": scene_metadata["review_scene"],
+                "evidence_level": scene_metadata["evidence_level"],
+                "window_type": scene_metadata["window_type"],
+                "window_start": scene_metadata["window_start"],
+                "window_end": scene_metadata["window_end"],
+                "producer_task_type": scene_metadata["producer_task_type"],
+                "scene_context": scene_metadata["scene_context"],
+                "model_context": scene_metadata["model_context"],
+                "review_request": review_request,
+                "formal_evidence_summary": formal_evidence_summary,
+                "formal_input_sources": formal_input_sources,
+                "artifacts": {key: value for key, value in loaded.items() if isinstance(value, dict)},
+                "scene_artifacts": {key: value for key, value in scene_artifacts.items() if key != "_paths" and isinstance(value, dict)},
+            }
+        ),
+        "user_prompt": user_prompt_template.format(payload_json=json.dumps(cloud_prompt_payload, ensure_ascii=False, indent=2)) if user_prompt_template else "",
     }
 
     payload: JsonDict = {
@@ -957,10 +1042,7 @@ def generate_cloud_review_payload(
         "producer_task_type": scene_metadata["producer_task_type"],
         "missing_required_inputs": missing_required,
         "missing_optional_inputs": optional_missing,
-        "input_sources": {
-            key: path.as_posix() if isinstance(loaded.get(key), dict) else None
-            for key, path in artifact_paths.items()
-        },
+        "input_sources": {key: path.as_posix() if isinstance(loaded.get(key), dict) else None for key, path in artifact_paths.items()},
         "scene_context": scene_metadata["scene_context"],
         "model_context": scene_metadata["model_context"],
         "prompt_contract": {
@@ -972,20 +1054,9 @@ def generate_cloud_review_payload(
         "prompt_bundle": prompt_bundle,
         "formal_evidence_summary": formal_evidence_summary,
         "formal_input_sources": formal_input_sources,
-        "artifacts": {
-            key: value
-            for key, value in loaded.items()
-            if isinstance(value, dict)
-        },
-        "scene_artifacts": {
-            key: value
-            for key, value in scene_artifacts.items()
-            if key != "_paths" and isinstance(value, dict)
-        },
-        "scene_input_sources": {
-            key: path
-            for key, path in scene_artifact_paths.items()
-        },
+        "artifacts": {key: value for key, value in loaded.items() if isinstance(value, dict)},
+        "scene_artifacts": {key: value for key, value in scene_artifacts.items() if key != "_paths" and isinstance(value, dict)},
+        "scene_input_sources": {key: path for key, path in scene_artifact_paths.items()},
     }
     if write:
         _safe_write_json(out_last, payload)
@@ -995,6 +1066,7 @@ def generate_cloud_review_payload(
             payload,
         )
     return payload
+
 
 __all__ = [
     "DEFAULT_INPUT_ROOT",

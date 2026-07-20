@@ -148,6 +148,19 @@ def test_offline_eval_reward_prefers_higher_return_and_lower_drawdown(
             },
         },
     )
+    for key, row in _require_mapping(offline["results"]).items():
+        if not str(key).endswith("__25"):
+            continue
+        typed_row = _require_mapping(row)
+        _require_mapping(typed_row["candidate"])["replay_mode"] = "formal_current_order_based_v1"
+        _require_mapping(typed_row["effective_25d_evidence"]).update(
+            {
+                "days_total": 25,
+                "days_with_any_signal": 20,
+                "effective_signal_ratio": 0.80,
+                "plan_coverage_ratio": 1.0,
+            }
+        )
     _write_json(offline_path, offline)
 
     cfg = m.TradingPlanGenerationConfig(
@@ -221,6 +234,17 @@ def test_offline_eval_team_gate_weights_use_fair25d_only(
             },
         },
     )
+    for trader in ["stable", "trend"]:
+        row = _require_mapping(_require_mapping(offline["results"])[f"{trader}__25"])
+        _require_mapping(row["candidate"])["replay_mode"] = "formal_current_order_based_v1"
+        _require_mapping(row["effective_25d_evidence"]).update(
+            {
+                "days_total": 25,
+                "days_with_any_signal": 20,
+                "effective_signal_ratio": 0.80,
+                "plan_coverage_ratio": 1.0,
+            }
+        )
     _write_json(offline_path, offline)
 
     cfg = m.TradingPlanGenerationConfig(
@@ -259,6 +283,40 @@ def test_offline_eval_team_gate_weights_use_fair25d_only(
     trend_per_horizon = _require_mapping(trend["per_horizon"])
     assert list(stable_per_horizon.keys()) == ["25"]
     assert list(trend_per_horizon.keys()) == ["25"]
+
+
+def test_research_equal_seat_weights_ignore_offline_eval_allocation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Fair25d model evaluation fixes capital conditions instead of redistributing them."""
+    from zservices.trading import trading_plan_generation_service as m
+
+    monkeypatch.chdir(tmp_path)
+    cfg = m.TradingPlanGenerationConfig(
+        enable_offline_eval_weights=True,
+        offline_eval_report_path=str(tmp_path / "missing_offline_eval.json"),
+        evaluation_seat_allocation_mode="equal_seat",
+        enable_local_market_data_preflight=False,
+    )
+
+    weights, diag = m.load_trader_weights_from_offline_eval(  # noqa: SLF001
+        cfg=cfg,
+        trader_types=["stable", "trend", "opportunistic", "explorer"],
+        as_of_date="2026-02-14",
+        market_env_trader_suggestions=None,
+    )
+
+    assert weights == {
+        "stable": 0.25,
+        "trend": 0.25,
+        "opportunistic": 0.25,
+        "explorer": 0.25,
+    }
+    diag_mapping = _require_mapping(diag)
+    assert diag_mapping["mode"] == "research_equal_seat"
+    assert diag_mapping["evaluation_seat_allocation_mode"] == "equal_seat"
+    assert diag_mapping["persisted"] is False
 
 
 def test_offline_eval_weights_all_equal_when_metrics_identical(
@@ -583,6 +641,14 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
     for row in research_results.values():
         candidate = _require_mapping(row.get("candidate"))
         candidate["replay_mode"] = "formal_current_order_based_v1"
+        _require_mapping(row.get("effective_25d_evidence")).update(
+            {
+                "days_total": 25,
+                "days_with_any_signal": 20,
+                "effective_signal_ratio": 0.80,
+                "plan_coverage_ratio": 1.0,
+            }
+        )
     research_offline_path = (
         tmp_path
         / "runtime_data"
@@ -645,6 +711,7 @@ def test_fair25d_production_insufficient_uses_research_current_incumbents_fallba
                 "replay_mode": "rebuild_all_with_current_incumbents",
                 "window_sampling": "latest_only",
                 "alignment_mode": "formal-current",
+                "evaluation_seat_allocation_mode": "equal_seat",
                 "account_snapshot_root": "runtime_data/research_accounts/formal_current_fair25/cash_200000_test",
             },
             "report_last_path": str(replay_last_path.as_posix()),
@@ -801,7 +868,7 @@ def test_fair25d_research_fallback_rejects_static_seed_replay(
     assert weights == {"stable": 0.25, "trend": 0.25, "opportunistic": 0.25, "explorer": 0.25}
     assert str(_require_mapping(diag).get("mode") or "") == "equal_weight_fallback"
     fallback_attempt = _require_mapping(_require_mapping(diag).get("research_fair25d_fallback_attempt"))
-    assert str(fallback_attempt.get("status") or "") == "missing"
+    assert str(fallback_attempt.get("status") or "") == "unusable"
 
 
 def test_market_env_weight_policy_shadow_does_not_change_generated_signals(
